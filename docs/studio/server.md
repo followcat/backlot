@@ -49,6 +49,12 @@ A client on another machine (`--server host-a[/backlot]`, `BACKLOT_SERVER`, or `
 - `studio new` sends the cast and the first message as content; the hub parses them and
   canonicalizes `--repo` against its own filesystem, so a client path is never resolved
   locally. `studio new --interactive` stays on the machine whose terminal it uses.
+  `--kind <k>` travels on the same request, so `--server … studio new --kind fix` records the
+  kind on `studio.created` exactly as it would run on the host.
+- `studio kind --kind <k> --reason <r>` travels the same way: the request carries the declared
+  caller, and the hub applies the host's own role and reason rules — you may record it, and the
+  producer may write down what you agreed citing `Binding: #<seq>`; a producer without that
+  citation, or another role, is refused over the server just as on the host.
 - `studio finish` is the person's verb; the queue's caller is `user`.
 - `studio delete` and `studio prune` are reviewed. Their dry run (also over the queue)
   returns `{ report, confirm_token }` where `confirm_token = sha256(canonical JSON of the
