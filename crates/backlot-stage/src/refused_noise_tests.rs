@@ -206,6 +206,14 @@ fn benign_git_probes_and_studio_worktrees_allow_without_refusal() {
     }
 
     let (director_env, _) = env_for(&gs, "director", None);
+    let mut tmp_env = Env {
+        vars: actor_env.vars.clone(),
+    };
+    let not_tmp = gs.scratch.files.join("not-effective-tmp");
+    fs::create_dir_all(&not_tmp).unwrap();
+    tmp_env
+        .vars
+        .insert("TMPDIR".into(), not_tmp.to_string_lossy().into_owned());
     assert_eq!(
         classify_command(
             "git",
