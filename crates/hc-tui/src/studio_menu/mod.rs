@@ -120,10 +120,12 @@ impl MenuRole {
     /// The person's display title: fixed seats use the badge table's
     /// title (`Supervising Producer`), actors their candidate name.
     pub(crate) fn title(&self) -> String {
-        crate::studio::glyphs::RoleBadge::of_role(&self.role)
-            .filter(|b| *b != crate::studio::glyphs::RoleBadge::Actor)
-            .map(|b| b.title().to_string())
-            .unwrap_or_else(|| self.name.clone())
+        match crate::studio::glyphs::RoleBadge::of_role(&self.role) {
+            Some(crate::studio::glyphs::RoleBadge::Supervisor) => {
+                "Supervising Producer · 监制".into()
+            }
+            _ => self.name.clone(),
+        }
     }
 
     pub(crate) fn runner_resumes(&self) -> bool {

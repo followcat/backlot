@@ -844,7 +844,7 @@ async fn the_cast_table_cycles_and_edits() {
     drain_ns(&mut app).await;
     let d = app.new_studio.as_ref().unwrap();
     assert_eq!(d.step, Step::Cast);
-    assert_eq!(d.cast.rows.len(), 5, "three roles + two actors");
+    assert_eq!(d.cast.rows.len(), 6, "four fixed seats + two actors");
     assert_eq!(d.cast.rows[0].key, "producer");
     // Cycle the runner cell: `claude` answers `missing` — only
     // seatable runners cycle in, so the seat stays on `fake`.
@@ -1648,10 +1648,10 @@ async fn the_last_created_cast_prefills_that_machines_next_dialog() {
     key(&mut app, hc_vt::Key::Enter);
     drain_ns(&mut app).await;
     let cast = &app.new_studio.as_ref().unwrap().cast;
-    assert_eq!(cast.rows.len(), 6, "the saved rows came back");
+    assert_eq!(cast.rows.len(), 7, "the saved rows came back");
     assert_eq!(cast.rows[0].effort, 1, "high is index 1 in fake's efforts");
-    assert_eq!(cast.rows[5].key, "actor-c");
-    assert!(cast.rows[5].candidate);
+    assert_eq!(cast.rows[6].key, "actor-c");
+    assert!(cast.rows[6].candidate);
     assert_eq!(
         cast.custom.as_deref(),
         Some(custom_text.as_str()),
