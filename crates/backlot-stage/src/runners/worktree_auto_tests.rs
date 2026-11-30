@@ -1,7 +1,7 @@
 //! Fail-first tests for the `"worktree"` auto-approve mode (0.5.0
-//! phase B2): codex's `-a never`, cmd's `permissions.defaultMode`,
-//! and the guard that still refuses outward actions under each auto
-//! mode.
+//! phase B2): cmd's `permissions.defaultMode` and build/test runner
+//! rules, and the guard that still refuses outward actions under each
+//! auto mode.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -44,34 +44,43 @@ fn ctx<'a>(
     }
 }
 
-fn approval(argv: &[String]) -> Option<&str> {
-    let at = argv.iter().position(|a| a == "-a")?;
-    argv.get(at + 1).map(String::as_str)
+/// A temp studio with a worktree and a scratch base, plus the env a
+/// cmd plan needs and the two paths as strings.
+struct CmdFixture {
+    dir: TestDir,
+    env: BTreeMap<String, String>,
+    wt: String,
+    studio: String,
 }
 
-/// codex: `worktree` runs `-a never` inside the `workspace-write`
-/// sandbox; `standard` keeps `-a on-request`, so the surfaces differ.
-#[test]
-fn codex_worktree_auto_approves_and_standard_stays_on_request() {
-    let env = BTreeMap::new();
-    let std = plan(
-        &actor("codex", "standard"),
-        &ctx(&env, "/home/user/work/t1", "/s"),
-    )
-    .unwrap();
-    assert_eq!(approval(&std.argv), Some("on-request"));
-
-    let wt = plan(
-        &actor("codex", "worktree"),
-        &ctx(&env, "/home/user/work/t1", "/s"),
-    )
-    .unwrap();
-    assert_eq!(approval(&wt.argv), Some("never"));
-    assert!(
-        wt.argv.windows(2).any(|w| w == ["-s", "workspace-write"]),
-        "the filesystem sandbox stays: {:?}",
-        wt.argv
+fn cmd_fixture(tag: &str) -> CmdFixture {
+    let dir = TestDir::new(tag);
+    let home = dir.join("home");
+    let studio = dir.join("state/studios/acme-shop");
+    let worktree = studio.join("work/t1");
+    fs::create_dir_all(home.join(".commandcode")).unwrap();
+    fs::create_dir_all(&worktree).unwrap();
+    let scratch_base = dir.join("scratch");
+    let mut env = BTreeMap::new();
+    env.insert("HOME".into(), home.to_string_lossy().into_owned());
+    env.insert(
+        "COMMANDCODE_SCRATCHPAD_BASE".into(),
+        scratch_base.to_string_lossy().into_owned(),
     );
+    CmdFixture {
+        wt: worktree.to_string_lossy().into_owned(),
+        studio: studio.to_string_lossy().into_owned(),
+        dir,
+        env,
+    }
+}
+
+fn cmd_prep(f: &CmdFixture, profile: &str) -> cmd::CmdPrep {
+    let l = plan(&actor("cmd", profile), &ctx(&f.env, &f.wt, &f.studio)).unwrap();
+    let Some(Prep::Cmd(prep)) = l.prep else {
+        panic!("expected CmdPrep")
+    };
+    prep
 }
 
 /// cmd: `worktree` writes `permissions.defaultMode = "acceptEdits"` so
@@ -81,27 +90,8 @@ fn codex_worktree_auto_approves_and_standard_stays_on_request() {
 #[test]
 #[cfg(unix)]
 fn cmd_worktree_auto_approves_edits_and_standard_is_unchanged() {
-    let dir = TestDir::new("cmd-wt-auto");
-    let home = dir.join("home");
-    let studio = dir.join("state/studios/acme-shop");
-    let worktree = studio.join("work/t1");
-    fs::create_dir_all(home.join(".commandcode")).unwrap();
-    fs::create_dir_all(&worktree).unwrap();
-
-    let scratch_base = dir.join("scratch");
-    let mut env = BTreeMap::new();
-    env.insert("HOME".into(), home.to_string_lossy().into_owned());
-    env.insert(
-        "COMMANDCODE_SCRATCHPAD_BASE".into(),
-        scratch_base.to_string_lossy().into_owned(),
-    );
-    let wt = worktree.to_string_lossy().into_owned();
-    let studio = studio.to_string_lossy().into_owned();
-
-    let l = plan(&actor("cmd", "worktree"), &ctx(&env, &wt, &studio)).unwrap();
-    let Some(Prep::Cmd(prep)) = l.prep else {
-        panic!("expected CmdPrep")
-    };
+    let f = cmd_fixture("cmd-wt-auto");
+    let prep = cmd_prep(&f, "worktree");
     assert_eq!(prep.default_mode.as_deref(), Some("acceptEdits"));
     cmd::prepare(&prep).unwrap();
     let parsed: serde_json::Value =
@@ -115,18 +105,15 @@ fn cmd_worktree_auto_approves_edits_and_standard_is_unchanged() {
         .iter()
         .map(|v| v.as_str().unwrap())
         .collect();
-    let scratch_base = scratch_base.to_string_lossy().into_owned();
-    let home = home.to_string_lossy().into_owned();
+    let scratch_base = f.dir.join("scratch").to_string_lossy().into_owned();
+    let home = f.dir.join("home").to_string_lossy().into_owned();
     assert_eq!(dirs.len(), 2, "{dirs:?}");
-    assert_eq!(dirs[0], studio.as_str());
+    assert_eq!(dirs[0], f.studio.as_str());
     assert!(dirs[1].starts_with(&scratch_base), "{dirs:?}");
     assert!(!dirs.contains(&home.as_str()), "{dirs:?}");
 
     // standard keeps the three-key permissions object.
-    let l = plan(&actor("cmd", "standard"), &ctx(&env, &wt, &studio)).unwrap();
-    let Some(Prep::Cmd(prep)) = l.prep else {
-        panic!("expected CmdPrep")
-    };
+    let prep = cmd_prep(&f, "standard");
     assert_eq!(prep.default_mode, None);
     cmd::prepare(&prep).unwrap();
     let parsed: serde_json::Value =
@@ -134,10 +121,58 @@ fn cmd_worktree_auto_approves_edits_and_standard_is_unchanged() {
     assert!(parsed["permissions"].get("defaultMode").is_none());
 }
 
-/// The guard still refuses the outward actions under every changed
-/// runner's auto mode: an outward push, a `gh` write, `ssh`, and a
-/// `git` read outside the work area. The auto mode is the runner's;
-/// the boundary is backlot's.
+/// cmd: `worktree` pre-allows the build and test runners the live
+/// prompts came from; `standard` and `readonly` pre-allow none of
+/// them, and the general shells/fetchers stay out of every profile.
+#[test]
+fn cmd_worktree_auto_approves_build_and_test_runners() {
+    let f = cmd_fixture("cmd-wt-build");
+    let worktree = cmd_prep(&f, "worktree");
+    for runner in cmd::BUILD_RUNNERS {
+        assert!(
+            worktree
+                .allow
+                .iter()
+                .any(|r| r == &format!("Shell({runner}:*)")),
+            "worktree misses build runner `{runner}`: {:?}",
+            worktree.allow
+        );
+    }
+    // The general shells and fetchers are never build runners.
+    for banned in [
+        "Shell(sh:*)",
+        "Shell(bash:*)",
+        "Shell(zsh:*)",
+        "Shell(curl:*)",
+        "Shell(wget:*)",
+        "Shell(env:*)",
+    ] {
+        assert!(
+            !worktree.allow.iter().any(|r| r == banned),
+            "worktree auto-allowed `{banned}`: {:?}",
+            worktree.allow
+        );
+    }
+
+    for profile in ["standard", "readonly"] {
+        let prep = cmd_prep(&f, profile);
+        for runner in cmd::BUILD_RUNNERS {
+            assert!(
+                !prep
+                    .allow
+                    .iter()
+                    .any(|r| r == &format!("Shell({runner}:*)")),
+                "{profile} pre-allowed build runner `{runner}`: {:?}",
+                prep.allow
+            );
+        }
+    }
+}
+
+/// The guard still refuses the outward actions under each auto mode:
+/// an outward push, a `gh` write, `ssh`, and a `git` read outside the
+/// work area. The auto mode is the runner's; the boundary is
+/// backlot's.
 #[test]
 fn the_guard_refuses_outward_actions_under_each_worktree_auto_mode() {
     let dir = TestDir::new("wt-auto-guard");
@@ -150,7 +185,7 @@ fn the_guard_refuses_outward_actions_under_each_worktree_auto_mode() {
     let env = BTreeMap::new();
     let guard = Env::default();
     let policy = PushPolicy::default();
-    for runner in ["claude", "codex", "cmd"] {
+    for runner in ["claude", "cmd"] {
         let l = plan(
             &actor(runner, "worktree"),
             &ctx(&env, "/home/user/work/t1", "/s"),
@@ -167,7 +202,6 @@ fn the_guard_refuses_outward_actions_under_each_worktree_auto_mode() {
                     .unwrap();
                 assert_eq!(l.argv[at + 1], "acceptEdits", "{runner}");
             }
-            "codex" => assert_eq!(approval(&l.argv), Some("never"), "{runner}"),
             "cmd" => {
                 let Some(Prep::Cmd(p)) = &l.prep else {
                     panic!("expected CmdPrep")

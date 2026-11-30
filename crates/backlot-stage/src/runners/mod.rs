@@ -96,8 +96,9 @@ pub(crate) fn native_read_only() -> impl Iterator<Item = &'static str> {
 /// already auto-approves inside the role's own worktree (devin's
 /// `smart`, agy's `always-proceed`, cline's `--yolo`), or because no
 /// safe auto mode exists that keeps file writes inside the worktree
-/// (opencode).
-pub(crate) const IDENTICAL_WORKTREE_RUNNERS: &[&str] = &["devin", "agy", "cline", "opencode"];
+/// (codex under `workspace-write`, opencode).
+pub(crate) const IDENTICAL_WORKTREE_RUNNERS: &[&str] =
+    &["devin", "agy", "cline", "codex", "opencode"];
 
 /// Worktree-scoped shell command stems pre-allowed in `"worktree"` for
 /// runners whose matcher splits compound commands per segment:

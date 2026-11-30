@@ -165,9 +165,14 @@ fn cmd_worktree_writes_diagnostics_scratch_dir_and_worktree_path_rules() {
             "missing READ_ONLY `{ro}` in {allow:?}"
         );
     }
-    // The build interpreter an actor runs inside its own worktree is
-    // auto-approved; `standard` keeps it gated.
-    assert!(allow.contains(&"Shell(python3:*)".to_string()), "{allow:?}");
+    // The build and test runners an actor runs inside its own
+    // worktree are auto-approved; `standard` keeps them gated.
+    for runner in cmd::BUILD_RUNNERS {
+        assert!(
+            allow.contains(&format!("Shell({runner}:*)")),
+            "missing build runner `{runner}` in {allow:?}"
+        );
+    }
     assert!(
         allow.contains(&format!("Shell(cd {wt_str}:*)")),
         "{allow:?}"
@@ -182,14 +187,15 @@ fn cmd_worktree_writes_diagnostics_scratch_dir_and_worktree_path_rules() {
     for forbidden in [
         "Shell(git:*)",
         "Shell(git branch:*)",
-        "Shell(cargo:*)",
         "Shell(backlot:*)",
         "Shell(curl:*)",
         "Shell(wget:*)",
         "Shell(pip:*)",
-        "Shell(uv:*)",
         "Shell(colab:*)",
-        "Shell(python:*)",
+        "Shell(bash:*)",
+        "Shell(sh:*)",
+        "Shell(zsh:*)",
+        "Shell(env:*)",
         "Shell(bash -c:*)",
         "Shell(sh -c:*)",
     ] {
@@ -618,7 +624,7 @@ fn identical_worktree_runners_produce_same_plan_for_standard_and_worktree() {
 
     assert_eq!(
         IDENTICAL_WORKTREE_RUNNERS,
-        ["devin", "agy", "cline", "opencode"]
+        ["devin", "agy", "cline", "codex", "opencode"]
     );
     for runner in IDENTICAL_WORKTREE_RUNNERS {
         let c = LaunchCtx {

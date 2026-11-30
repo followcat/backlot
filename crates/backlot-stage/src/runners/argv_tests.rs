@@ -507,9 +507,7 @@ fn codex_argv() {
     let env = BTreeMap::new();
     let trust = "-c";
     let trust_val = "projects={\"/home/user/acme-shop\"={trust_level=\"trusted\"}}";
-    // `standard` asks on request; `worktree` never asks and keeps the
-    // `workspace-write` filesystem sandbox as its boundary.
-    for (profile, approval) in [("standard", "on-request"), ("worktree", "never")] {
+    for profile in ["standard", "worktree"] {
         let l = plan(&actor("codex", profile), &ctx(&env, None, None)).unwrap();
         assert_eq!(
             l.argv,
@@ -524,7 +522,7 @@ fn codex_argv() {
                 "-s",
                 "workspace-write",
                 "-a",
-                approval
+                "on-request"
             ]
         );
         assert_eq!(l.session, Session::PostLaunch);
@@ -546,7 +544,7 @@ fn codex_argv() {
                 "-s",
                 "workspace-write",
                 "-a",
-                approval,
+                "on-request",
                 "more"
             ]
         );

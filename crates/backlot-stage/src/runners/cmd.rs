@@ -48,6 +48,17 @@ pub const CMD_PREP_FAILED: &str = "cmd prep failed";
 /// name; another provider's id still goes in as free text.
 pub const MODELS: &[&str] = &["deepseek/deepseek-v4.1-flash", "deepseek/deepseek-v4-pro"];
 
+/// Build and test runners pre-allowed under `"worktree"`. The live
+/// prompts came from build and check scripts; each of these still
+/// spawns through `PATH`, so the guard shims see everything they
+/// run, and `npm`/`cargo` publish are refused by their own shims.
+/// Deliberately absent: the general shells (`sh`, `bash`, `zsh`), the
+/// network fetchers (`curl`, `wget`), `env`, and any bare family.
+pub(crate) const BUILD_RUNNERS: &[&str] = &[
+    "node", "npm", "npx", "pnpm", "yarn", "cargo", "make", "pytest", "uv", "go", "python",
+    "python3",
+];
+
 /// The per-launch filesystem work: the workdir's settings file and
 /// where the user's MCP servers are listed.
 #[derive(Debug, Clone, PartialEq)]
@@ -147,10 +158,12 @@ fn allow_rules_for(
         for cmd in super::WORKTREE_DIAGNOSTICS {
             rules.push(format!("Shell({cmd}:*)"));
         }
-        // The build and check interpreters an actor inside its own
-        // worktree runs without a prompt; the guard shims still see
-        // anything they spawn through `PATH`.
-        rules.push("Shell(python3:*)".to_string());
+        // The build and check runners an actor inside its own worktree
+        // runs without a prompt; the guard shims still see anything
+        // they spawn through `PATH`.
+        for cmd in BUILD_RUNNERS {
+            rules.push(format!("Shell({cmd}:*)"));
+        }
         for cmd in super::worktree_scoped_commands(role, cwd, expressible) {
             rules.push(format!("Shell({cmd}:*)"));
         }
