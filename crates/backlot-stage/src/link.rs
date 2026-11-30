@@ -19,6 +19,27 @@ pub struct Link {
     pub core_id: String,
 }
 
+/// Unit-test seam: a remote endpoint dials a scripted Unix-socket core
+/// instead of ssh while `Link.endpoint` keeps the remote identity under
+/// test. Production never reads this variable.
+#[cfg(test)]
+fn test_dial_endpoint(env: &Env, endpoint: &Endpoint) -> Endpoint {
+    let Endpoint::Remote(remote) = endpoint else {
+        return endpoint.clone();
+    };
+    let Some(socket) = env.get("BACKLOT_TEST_REMOTE_SOCKET") else {
+        return endpoint.clone();
+    };
+    let socket = PathBuf::from(socket);
+    Endpoint::Local(endpoint::Local {
+        session: remote.session.clone(),
+        holder_socket: socket.with_extension("holder.sock"),
+        state: socket.with_extension("state"),
+        config: socket.with_extension("config.toml"),
+        socket,
+    })
+}
+
 /// `cli::Env` (string map) as the endpoint layer's os-string map.
 pub(crate) fn endpoint_env(env: &Env) -> endpoint::Env {
     env.vars
@@ -37,7 +58,11 @@ pub async fn connect(
 ) -> Result<Link, Fail> {
     let endpoint = endpoint::resolve(&endpoint_env(env), session, remote, &endpoint::Sys)
         .map_err(|e| Fail::refused(format!("cannot resolve the hc endpoint: {e}")))?;
-    let client = Client::connect(&endpoint, None).await.map_err(|e| {
+    #[cfg(test)]
+    let dial = test_dial_endpoint(env, &endpoint);
+    #[cfg(not(test))]
+    let dial = endpoint.clone();
+    let client = Client::connect(&dial, None).await.map_err(|e| {
         Fail::refused(format!(
             "cannot reach the hc core: {e}\nset BACKLOT_STATE_DIR to use a state directory without a core"
         ))
