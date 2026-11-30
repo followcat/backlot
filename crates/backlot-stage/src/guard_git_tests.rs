@@ -441,6 +441,11 @@ fn hole2_always_refuse_flags_aliases_hookspath_and_escaping_paths() {
     let mut esc_env = Env {
         vars: gs.env.vars.clone(),
     };
+    let not_tmp = gs.scratch.files.join("not-effective-tmp");
+    fs::create_dir_all(&not_tmp).unwrap();
+    esc_env
+        .vars
+        .insert("TMPDIR".into(), not_tmp.to_string_lossy().into_owned());
     esc_env.vars.insert(
         "GIT_DIR".into(),
         outside.join(".git").to_string_lossy().into(),
