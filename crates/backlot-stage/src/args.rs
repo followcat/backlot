@@ -165,6 +165,9 @@ pub enum Cmd {
     /// `tell hollywood "<text>"`: the user's line to the overseer.
     TellHollywood {
         text: String,
+        /// `--about <studio>`: the line is about this studio (never
+        /// the caller's BACKLOT_STUDIO scope).
+        about: Option<String>,
     },
     TaskNew {
         title: String,

@@ -242,6 +242,7 @@ fn message_directions_are_fixed() {
         text: Some("hi".into()),
         file: None,
         source_seq: None,
+        about: None,
     };
     assert!(validate(&state, &nhw("user", msg("hollywood", None))).is_ok());
     assert!(validate(&state, &nhw("hollywood", msg("user", None))).is_ok());
@@ -287,6 +288,7 @@ fn hollywood_only_tells_the_producer() {
                     file: Some("messages/9-m.md".into()),
                     purpose: None,
                     source_seq: None,
+                    about: None,
                 },
             )
         ),
@@ -301,12 +303,14 @@ fn hollywood_only_tells_the_producer() {
             file: None,
             purpose: Some("plan".into()),
             source_seq: None,
+            about: None,
         },
         EventKind::MessageQueued {
             to: "director".into(),
             file: None,
             purpose: None,
             source_seq: None,
+            about: None,
         },
         // Reports are the director's and producer's — never Hollywood's,
         // not even to the producer.
@@ -360,6 +364,7 @@ fn message_seen_validates_role_sender_and_status() {
         text: Some(text.into()),
         file: None,
         source_seq: None,
+        about: None,
     };
     apply(&mut state, &hev(1, "user", user_msg("queued")));
     apply(
@@ -373,6 +378,7 @@ fn message_seen_validates_role_sender_and_status() {
                 text: None,
                 file: Some("messages/2-prompt.md".into()),
                 source_seq: Some(9),
+                about: None,
             },
         ),
     );

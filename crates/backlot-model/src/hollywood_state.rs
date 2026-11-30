@@ -81,6 +81,7 @@ pub struct HMessage {
     pub from: String,
     pub to: String,
     pub studio: Option<String>,
+    pub about: Option<String>,
     pub text: Option<String>,
     pub file: Option<String>,
     /// For a stage notice, the source event's seq — in `studio`'s
@@ -299,12 +300,14 @@ pub fn apply(state: &mut HollywoodState, e: &HollywoodEvent) {
             text,
             file,
             source_seq,
+            about,
         } => state.messages.push(HMessage {
             seq: e.seq,
             ts_ms: e.ts_ms,
             from: e.by.role.clone(),
             to: to.clone(),
             studio: studio.clone(),
+            about: about.clone(),
             text: text.clone(),
             file: file.clone(),
             source_seq: *source_seq,

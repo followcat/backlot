@@ -222,12 +222,22 @@ impl App {
     fn hollywood_frame_scroll(&mut self, delta: isize) {
         let (visible, _) = self.hollywood_frame_window();
         let total = if self.hollywood_hits.strip {
+            // The strip scrolls the pinned general chip together with the
+            // studios; `[+ new]` stays fixed outside the window.
             self.hollywood_frames()
                 .iter()
-                .filter(|t| matches!(t, crate::hollywood::Target::Studio(_)))
+                .filter(|t| {
+                    matches!(
+                        t,
+                        crate::hollywood::Target::HollywoodFrame
+                            | crate::hollywood::Target::Studio(_)
+                    )
+                })
                 .count()
         } else {
-            self.hollywood_frames().len()
+            // Expanded frames pin the general frame statically; only the
+            // studio/new frames after it use `frame_scroll`.
+            self.hollywood_frames().len().saturating_sub(1)
         };
         let max = total.saturating_sub(visible);
         let next = self.hollywood.frame_scroll as isize + delta;

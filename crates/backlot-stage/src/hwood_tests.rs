@@ -513,6 +513,7 @@ fn answers_flag_marks_user_tells_seen_and_rejects_bad_seqs() {
                     text: None,
                     file: Some(format!("messages/{seq}-prompt.md")),
                     source_seq: Some(9),
+                    about: None,
                 },
             ),
             files: Vec::new(),

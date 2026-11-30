@@ -27,6 +27,15 @@ impl App {
         if self.hollywood.selected.as_ref() != Some(&target) {
             self.hollywood.chip_index = None;
         }
+        match &target {
+            Target::HollywoodFrame => {
+                self.hollywood.compose_target = hollywood::ComposeTarget::Hollywood;
+            }
+            Target::Studio(key) => {
+                self.hollywood.compose_target = hollywood::ComposeTarget::Studio(key.clone());
+            }
+            _ => {}
+        }
         self.hollywood.selected = Some(target);
         self.hollywood_remember_selected();
         self.hollywood_sync_editing();
@@ -92,11 +101,18 @@ impl App {
         let frames = self.hollywood_frames();
         let active_studio = self.hollywood.active_studio.clone().map(Target::Studio);
         let current_studio = self.studio.current.clone().map(Target::Studio);
-        let target = self
-            .hollywood
-            .last_upper
-            .clone()
+        let compose = match &self.hollywood.compose_target {
+            hollywood::ComposeTarget::Hollywood => Some(Target::HollywoodFrame),
+            hollywood::ComposeTarget::Studio(key) => Some(Target::Studio(key.clone())),
+        };
+        let target = compose
             .filter(|t| frames.contains(t))
+            .or_else(|| {
+                self.hollywood
+                    .last_upper
+                    .clone()
+                    .filter(|t| frames.contains(t))
+            })
             .or_else(|| active_studio.filter(|t| frames.contains(t)))
             .or_else(|| current_studio.filter(|t| frames.contains(t)))
             .or_else(|| frames.first().cloned());
@@ -106,6 +122,35 @@ impl App {
         self.hollywood_select(target);
         self.hollywood_keep_frame_visible();
         true
+    }
+
+    /// `←`/`→` in an empty compose draft: step the compose target
+    /// through `✦ hollywood` and the studios, never `[+ new]`.
+    pub(crate) fn hollywood_compose_target_move(&mut self, delta: isize) {
+        let frames = self.hollywood_frames();
+        if frames.len() <= 1 {
+            self.hollywood.compose_target = hollywood::ComposeTarget::Hollywood;
+            return;
+        }
+        // The final frame is `[+ new]`; it is selectable but never a
+        // compose target, so the ladder ends at the last studio.
+        let last_target = frames
+            .iter()
+            .rposition(|t| !matches!(t, Target::NewStudio))
+            .unwrap_or(0);
+        let current = match &self.hollywood.compose_target {
+            hollywood::ComposeTarget::Hollywood => 0,
+            hollywood::ComposeTarget::Studio(key) => frames
+                .iter()
+                .position(|t| matches!(t, Target::Studio(k) if k == key))
+                .unwrap_or(0),
+        };
+        let next = (current as isize + delta).clamp(0, last_target as isize) as usize;
+        self.hollywood.compose_target = match frames.get(next) {
+            Some(Target::Studio(key)) => hollywood::ComposeTarget::Studio(key.clone()),
+            _ => hollywood::ComposeTarget::Hollywood,
+        };
+        self.hollywood.last_upper = frames.get(next).cloned();
     }
 
     /// ← / → (`h` / `l`) in `Studios`: move the studio/new-studio cursor

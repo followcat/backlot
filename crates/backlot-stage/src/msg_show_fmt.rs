@@ -67,6 +67,7 @@ pub(crate) fn find_answer_for_ask(
                 file,
                 purpose,
                 source_seq,
+                ..
             } => {
                 if ev.by.role == asker && to == "user" && purpose.as_deref() == Some("ask") {
                     return Ok(None);

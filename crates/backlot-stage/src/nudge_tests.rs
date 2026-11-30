@@ -89,6 +89,7 @@ fn plan_request() -> EventKind {
         file: None,
         purpose: Some("plan".into()),
         source_seq: None,
+        about: None,
     }
 }
 
@@ -270,6 +271,7 @@ async fn working_or_busy_owners_are_never_nudged() {
             file: Some("messages/9-note.md".into()),
             purpose: None,
             source_seq: Some(9),
+            about: None,
         },
     );
     let state = store::load_state(&dir).unwrap();
@@ -486,6 +488,7 @@ async fn the_owed_attention_follows_its_step_not_the_role() {
             file: Some("messages/6-dispatch.md".into()),
             purpose: Some("dispatch".into()),
             source_seq: None,
+            about: None,
         },
     );
     record(
@@ -592,6 +595,7 @@ fn a_dropped_message_does_not_count_as_queued() {
                 file: Some("messages/3-attention.md".into()),
                 purpose: None,
                 source_seq: Some(3),
+                about: None,
             },
         ),
     );
@@ -639,6 +643,7 @@ fn a_nudge_and_a_notice_share_a_source_seq() {
                 file: Some("messages/5-delivered.md".into()),
                 purpose: None,
                 source_seq: Some(5),
+                about: None,
             },
         ),
     );
@@ -661,6 +666,7 @@ fn a_nudge_and_a_notice_share_a_source_seq() {
                 file: Some("messages/5-nudge.md".into()),
                 purpose: Some("nudge".into()),
                 source_seq: Some(5),
+                about: None,
             },
         ),
     );
@@ -738,6 +744,7 @@ fn queue_nudge(
                 file: Some(file.into()),
                 purpose: Some("nudge".into()),
                 source_seq: Some(key),
+                about: None,
             },
         ),
     );
@@ -842,6 +849,7 @@ fn a_commit_or_a_work_area_move_is_activity() {
         file: Some("messages/7-ask.md".into()),
         purpose: None,
         source_seq: None,
+        about: None,
     };
 
     for activity in ["ledger", "work-area"] {
@@ -930,6 +938,7 @@ fn ask_user(seq: u64, role: &str) -> backlot_model::Event {
             file: Some(format!("messages/{seq}-ask.md")),
             purpose: Some("ask".into()),
             source_seq: None,
+            about: None,
         },
     )
 }
@@ -1043,6 +1052,7 @@ fn the_first_nudge_after_an_answer_waits_nudge_after_from_the_answer() {
             file: Some("messages/8-answer.md".into()),
             purpose: None,
             source_seq: None,
+            about: None,
         },
     ));
     let state = replay(&events);

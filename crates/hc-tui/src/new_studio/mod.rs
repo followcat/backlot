@@ -84,6 +84,9 @@ pub(crate) struct NewStudio {
     pub model_edit: Option<TextEditor>,
     /// `⏎`/`space` on a model cell opens the runner's catalog list.
     pub model_pick: Option<ModelPick>,
+    /// `space` on RUNNER opens the runner picker; choosing one chains
+    /// straight into that runner's model picker.
+    pub runner_pick: Option<ModelPick>,
     /// Step 4: the dry run and the create call.
     pub dry: Probe<String>,
     pub dry_gen: u64,
@@ -118,6 +121,8 @@ pub(crate) enum NsHit {
     /// A row in the open model list — the index into its filtered
     /// rows, like `Repo`'s.
     ModelPick(usize),
+    /// A row in the open runner list.
+    RunnerPick(usize),
     StartToggle,
     NoGitToggle,
     Create,
@@ -173,6 +178,7 @@ impl NewStudio {
             },
             model_edit: None,
             model_pick: None,
+            runner_pick: None,
             dry: Probe::Pending,
             dry_gen: 0,
             start_stage: true,
@@ -214,6 +220,45 @@ impl NewStudio {
         {
             let current = runner.models.get(row.model).cloned().unwrap_or_default();
             self.model_pick = Some(ModelPick::open(&runner.models, &current));
+        }
+    }
+
+    /// `space` on RUNNER: every seatable runner as the same kind of
+    /// filtered list the MODEL cell uses.
+    pub(crate) fn open_runner_pick(&mut self) {
+        if let Probe::Done(runners) = &self.runners
+            && let Some(row) = self.cast.rows.get(self.cast.sel)
+        {
+            let current = runners
+                .get(row.runner)
+                .map(|r| r.runner.as_str())
+                .unwrap_or("");
+            self.runner_pick = Some(ModelPick::runners(runners, current));
+        }
+    }
+
+    /// Seat `runner` on the selected row and reset model/effort to
+    /// that runner's defaults.
+    pub(crate) fn seat_runner(&mut self, runner: &str) {
+        if let Probe::Done(runners) = &self.runners
+            && let Some(index) = runners.iter().position(|r| r.runner == runner && r.found())
+            && let Some(row) = self.cast.rows.get_mut(self.cast.sel)
+        {
+            row.runner = index;
+            row.model = 0;
+            row.effort = 0;
+        }
+    }
+
+    /// Move focus to EFFORT when the row's runner has effort values.
+    pub(crate) fn focus_effort_if_any(&mut self) {
+        if let Probe::Done(runners) = &self.runners
+            && let Some(row) = self.cast.rows.get(self.cast.sel)
+            && runners
+                .get(row.runner)
+                .is_some_and(|r| !r.efforts.is_empty())
+        {
+            self.cast.col = 2;
         }
     }
 

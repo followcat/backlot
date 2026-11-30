@@ -238,10 +238,15 @@ fn copy_to(subdir: &str, seq: u64, src: &Path, label: Option<&str>) -> PendingFi
 }
 
 /// `tell hollywood "<text>"` — recorded; delivery is H3.
-fn tell_hollywood(common: &Common, env: &Env, text: &str) -> Result<String, Fail> {
+fn tell_hollywood(
+    common: &Common,
+    env: &Env,
+    text: &str,
+    about: Option<&str>,
+) -> Result<String, Fail> {
     let base = base_of(common, env)?;
     let by = by_for(common, env);
-    let res = crate::verbs_hwood::tell_hollywood(&base, by, text, &[])?;
+    let res = crate::verbs_hwood::tell_hollywood(&base, by, text, about, &[])?;
     Ok(crate::verbs_hwood::format_tell_hollywood(&res))
 }
 
@@ -432,6 +437,7 @@ pub fn mirror_tell(base: &Path, by: &EventBy, studio: &str, file: &Path) -> Resu
                     text: None,
                     file: Some(pf.dest.clone()),
                     source_seq: None,
+                    about: None,
                 },
             ),
             files: vec![pf],
@@ -444,7 +450,10 @@ pub fn mirror_tell(base: &Path, by: &EventBy, studio: &str, file: &Path) -> Resu
 /// `hollywood`/`card`/`tell hollywood` — the overseer-ledger commands.
 pub fn run(common: Common, cmd: Cmd, env: &Env) -> Result<String, Fail> {
     match cmd {
-        Cmd::TellHollywood { ref text } => tell_hollywood(&common, env, text),
+        Cmd::TellHollywood {
+            ref text,
+            ref about,
+        } => tell_hollywood(&common, env, text, about.as_deref()),
         Cmd::Hollywood(HollywoodCmd::Propose {
             ref action,
             ref why,

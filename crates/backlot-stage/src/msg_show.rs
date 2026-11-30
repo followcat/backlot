@@ -157,6 +157,7 @@ fn build_view(
             file,
             purpose,
             source_seq,
+            ..
         } => populate_queued(
             dir,
             events,

@@ -106,6 +106,7 @@ fn dispatch(seq: u64) -> Event {
             file: Some("messages/dispatch.md".into()),
             purpose: Some("dispatch".into()),
             source_seq: None,
+            about: None,
         },
     )
 }
@@ -337,6 +338,7 @@ fn gate_off_steps_and_wanted_are_byte_identical_to_baseline() {
                 file: None,
                 purpose: Some("plan".into()),
                 source_seq: None,
+                about: None,
             },
         ),
     ];

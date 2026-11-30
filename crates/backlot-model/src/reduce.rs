@@ -564,6 +564,7 @@ pub fn apply(state: &mut StudioState, event: &Event) {
             file,
             purpose,
             source_seq,
+            ..
         } => {
             state.messages.push(Message {
                 seq,

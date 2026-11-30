@@ -120,6 +120,16 @@ least. Check it with `studio new --dry-run`, then propose the
 `studio-new` card as above. Applied, the cast is copied in, the studio
 is recorded and the brief becomes the new producer's first message.
 
+
+## Scoped person lines
+
+A person line that starts with `[<studio>]` is that person's request
+about that studio: act on that studio, and propose every resulting card
+with that `--studio`. A line without the prefix is general — new
+studios, cross-studio questions, or Hollywood itself. When a scoped
+line clearly names a different studio in its text, ask the person
+rather than guessing which one they meant.
+
 ## Notices
 
 The stage writes notices to your inbox — attention raised, a prompt

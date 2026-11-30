@@ -334,6 +334,14 @@ impl App {
         self.hollywood_enter_expanded();
     }
 
+    /// The compose target as a `StudioKey` for `tell hollywood --about`.
+    pub(crate) fn hollywood_about_target(&self) -> Option<crate::studio::StudioKey> {
+        match &self.hollywood.compose_target {
+            crate::hollywood::ComposeTarget::Hollywood => None,
+            crate::hollywood::ComposeTarget::Studio(key) => Some(key.clone()),
+        }
+    }
+
     /// Sync `hollywood.history` from `HollywoodSummary.exchange`.
     pub(crate) fn sync_hollywood_history(&mut self) {
         let machines = self.panel_summaries();

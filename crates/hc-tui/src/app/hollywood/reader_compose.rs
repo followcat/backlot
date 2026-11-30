@@ -319,7 +319,8 @@ impl App {
                 self.hollywood.history.record_send(&line);
                 self.hollywood.input.clear();
                 self.last_dispatched_action_id = None;
-                self.run_action(studio_cmds::tell_hollywood(&line));
+                let about = self.hollywood_about_target();
+                self.run_action(studio_cmds::tell_hollywood(&line, about.as_ref()));
                 "hollywood".to_owned()
             }
         };

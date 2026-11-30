@@ -176,6 +176,7 @@ fn a_queued_message_keeps_targeting_the_roles_terminal() {
             file: Some("messages/3-plan.md".into()),
             purpose: None,
             source_seq: None,
+            about: None,
         },
     ));
     events.push(recast(4, "director"));

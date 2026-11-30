@@ -31,6 +31,12 @@ pub(crate) fn talk_text_width(width: u16, _who: &str) -> usize {
 /// The body a talk row draws. A Call Sheet reply names its target in
 /// the body (`you` stays the speaker), so it cannot read as a line to Hollywood.
 pub(crate) fn talk_body(line: &Exchange) -> std::borrow::Cow<'_, str> {
+    if line.who == "user"
+        && line.kind.as_deref() != Some("callsheet-reply")
+        && let Some(about) = line.about.as_deref().filter(|a| !a.is_empty())
+    {
+        return std::borrow::Cow::Owned(format!("[{about}] {}", line.text));
+    }
     if line.who == "user" && line.kind.as_deref() == Some("callsheet-reply") {
         return std::borrow::Cow::Owned(format!(
             "→ {}  {}",

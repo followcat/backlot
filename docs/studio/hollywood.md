@@ -489,7 +489,16 @@ the send.
 
 ```sh
 backlot tell hollywood "watch acme-shop for stalls"
+backlot tell hollywood --about acme-shop "change the producer runner"
 ```
+
+`--about <studio>` scopes your line to one existing studio, finished studios included; it is
+deliberately separate from `--studio`, so `BACKLOT_STUDIO` can never scope a line by accident. A
+studio on another machine is named `<machine>/<studio>` (for example `host-b/acme-shop`), the same
+machine-qualified form the client derives from the chip's `StudioKey`; the display spelling
+`acme-shop · host-b` is accepted too. `--about` is valid only for `tell hollywood`. A scoped line
+reaches Hollywood as `[acme-shop] <line>`; in a merged person-lane delivery and in the long-line
+`messages/user-<top>.md` file, every line keeps its own prefix.
 
 The stage runs a **two-lane inbox** for Hollywood:
 
@@ -513,6 +522,11 @@ The stage runs a **two-lane inbox** for Hollywood:
 - **`--answers <seq>[,<seq>]`.** Pass `--answers` on `hollywood propose` or `hollywood report` when
   acting on queued tells you saw early; the stage appends `message.seen` (`by_seq`) so those tells
   are never pasted into the terminal again (already-delivered or seen seqs are skipped silently).
+
+A line that starts with `[<studio>]` is the person's request about that studio: Hollywood acts
+on that studio and proposes cards with that `--studio`. A line without a prefix is general — new
+studios, cross-studio questions, or Hollywood itself. When a scoped line clearly names a different
+studio, Hollywood asks rather than guesses.
 
 ### What Hollywood is fed: facts with their age and class
 
@@ -587,3 +601,5 @@ read-only set — `smart` alone governs it. `backlot guide` is on every list, th
 
 - **H5**: a real agent under an approved run — everything above is runner-agnostic and fake-tested.
 - **Mobile (`wherdr`) opening design UI**: `backlot/1` (`StudioSummary.design`), `design/*` report reads, and the `plugin.backlot.req` actions (`design-sign`, `design-start-round`, `tell`) are implemented on the hub, while `wherdr` client cards and buttons are not built yet.
+
+

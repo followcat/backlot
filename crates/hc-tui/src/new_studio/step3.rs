@@ -78,6 +78,11 @@ fn role_col_width(width: u16) -> u16 {
 /// from every column — the spec's one studio key map.
 pub(crate) fn hint_tiers(col: usize) -> &'static [&'static str] {
     match col {
+        0 => &[
+            "tab col  ↑↓ role  space pick  ←→ change  ⏎ dry-run  a add  x remove  ^E editor  esc back",
+            "tab col  ↑↓  space pick  ←→ change  ⏎ dry-run  a/x  ^E  esc",
+            "tab  space pick  ⏎ dry-run  esc",
+        ],
         1 => &[
             "tab col  ↑↓ role  space pick  ←→ change  ⏎ dry-run  a add  x remove  ^E editor  esc back",
             "tab col  ↑↓  space pick  ←→ change  ⏎ dry-run  a/x  ^E  esc",
@@ -190,8 +195,12 @@ pub(crate) fn draw(b: &mut Buffer, body: Rect, d: &NewStudio, p: &Palette, hits:
         return;
     }
 
-    // An open MODEL list owns the body until `⏎` seats or `esc`
-    // drops it — the table is behind it.
+    // An open runner/model list owns the body until `⏎` seats or
+    // `esc` drops it — the table is behind it.
+    if let Some(pick) = &d.runner_pick {
+        draw_model_pick(b, body, y, d, pick, p, hits);
+        return;
+    }
     if let Some(pick) = &d.model_pick {
         draw_model_pick(b, body, y, d, pick, p, hits);
         return;
@@ -275,6 +284,7 @@ pub(crate) fn draw(b: &mut Buffer, body: Rect, d: &NewStudio, p: &Palette, hits:
             },
             runner
                 .and_then(|r| r.models.get(row.model).cloned())
+                .map(|m| format!("{m} ▾"))
                 .unwrap_or_else(|| "-".into()),
             runner
                 .and_then(|r| {
@@ -463,19 +473,25 @@ fn draw_model_pick(
     };
     let runner = runners.get(row.runner);
     let runner_name = runner.map(|r| r.runner.as_str()).unwrap_or("-");
-    let current = runner
-        .and_then(|r| r.models.get(row.model))
-        .map(String::as_str)
-        .unwrap_or_default();
+    let current = if pick.runner {
+        runner_name
+    } else {
+        runner
+            .and_then(|r| r.models.get(row.model))
+            .map(String::as_str)
+            .unwrap_or_default()
+    };
     let overlay_bg = crate::chrome::popup_frame::overlay_bg(p);
     let head_style = Style::default()
         .fg(p.accent)
         .bg(overlay_bg)
         .add_modifier(Modifier::BOLD);
-    let head = crate::chrome::text::truncate_end(
-        &format!(" Model for {} · {runner_name}:", row.key),
-        body.width as usize,
-    );
+    let title = if pick.runner {
+        format!(" Runner for {}:", row.key)
+    } else {
+        format!(" Model for {} · {runner_name}:", row.key)
+    };
+    let head = crate::chrome::text::truncate_end(&title, body.width as usize);
     let head_w = crate::chrome::text::display_width(&head) as u16;
     put_text(b, body.x, y, body.width, &head, head_style);
     // The filter is always live — untouched the tail is the hint,
@@ -566,7 +582,11 @@ fn draw_model_pick(
                 Style::default().fg(p.overlay0).bg(rbg),
             );
         }
-        hits.push(line, NsHit::ModelPick(i));
+        if pick.runner {
+            hits.push(line, NsHit::RunnerPick(i));
+        } else {
+            hits.push(line, NsHit::ModelPick(i));
+        }
         y += 1;
         if y >= body.bottom() {
             break;

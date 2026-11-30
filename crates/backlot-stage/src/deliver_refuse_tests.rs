@@ -224,6 +224,7 @@ fn queued_message(dir: &Path) {
             file: None,
             purpose: None,
             source_seq: None,
+            about: None,
         },
     );
     // A started role is live with a terminal; the stage reads `live`

@@ -240,6 +240,7 @@ pub(crate) fn propose_in_studio(
                     file: Some(dest.clone()),
                     purpose: Some("repo_note".into()),
                     source_seq: None,
+                    about: None,
                 },
             ),
             files: vec![PendingFile {

@@ -24,6 +24,7 @@ mod switch;
 use super::*;
 use crate::app::input::{MouseButton, MouseEventKind, MouseInput, UiEvent};
 use crate::hollywood::{LayerMode, Target};
+use crate::studio::StudioKey;
 use backlot_stage::config::HollywoodCfg;
 use hc_proto::watch::{DocKey, Document};
 

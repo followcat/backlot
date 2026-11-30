@@ -110,9 +110,9 @@ async fn the_wheel_scrolls_the_frames_sideways() {
     let mut app = app_with_hollywood();
     // Narrow enough that the chip strip overflows: the four frames
     // do not all fit, so the window can move sideways.
-    app.area = (50, 18);
+    app.area = (90, 18);
     app.hollywood.mode = LayerMode::Expanded;
-    draw_to(&mut app, 50, 18);
+    draw_to(&mut app, 90, 18);
     // Over the chips the wheel scrolls the frame window.
     let frame = app
         .hollywood_hits
@@ -120,7 +120,17 @@ async fn the_wheel_scrolls_the_frames_sideways() {
         .iter()
         .find(|(_, t)| matches!(t, Target::Studio(_)))
         .map(|(rect, _)| *rect)
-        .expect("a frame");
+        .unwrap_or_else(|| {
+            panic!(
+                "no studio hit: strip={} rows={:?}",
+                app.hollywood_hits.strip,
+                app.hollywood_hits
+                    .rows
+                    .iter()
+                    .map(|(r, t)| (*r, t.clone()))
+                    .collect::<Vec<_>>()
+            )
+        });
     app.on_mouse(mouse(MouseEventKind::ScrollDown, frame.x + 1, frame.y));
     assert!(app.hollywood.frame_scroll > 0, "the frames scrolled");
     app.on_mouse(mouse(MouseEventKind::ScrollUp, frame.x + 1, frame.y));

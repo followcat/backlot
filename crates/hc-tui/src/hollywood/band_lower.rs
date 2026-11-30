@@ -103,6 +103,8 @@ pub(super) fn draw_input(
     suppress_highlights: bool,
     activity: HollywoodActivity,
     handoff_active: bool,
+    local: &str,
+    multi: bool,
     palette: &Palette,
     hits: &mut HollywoodRender,
 ) {
@@ -190,6 +192,10 @@ pub(super) fn draw_input(
         field.y,
         right_clasp_x,
         hollywood.reply_to.as_ref(),
+        match &hollywood.compose_target {
+            crate::hollywood::ComposeTarget::Hollywood => None,
+            crate::hollywood::ComposeTarget::Studio(key) => Some((key, Some(local), multi)),
+        },
         palette,
     );
     let badge_w = badge.as_ref().map_or(0, |(b, _)| display_width(b) as u16);
@@ -202,7 +208,12 @@ pub(super) fn draw_input(
     let placeholder = match hollywood.reply_to.as_ref() {
         Some((_, role)) => format!("reply to {role}…"),
         None if handoff_active => "tell hollywood  (draft kept across switch)".to_owned(),
-        None => "tell hollywood…".to_owned(),
+        None => match &hollywood.compose_target {
+            crate::hollywood::ComposeTarget::Hollywood => "tell hollywood…".to_owned(),
+            crate::hollywood::ComposeTarget::Studio(key) => {
+                format!("tell hollywood about {}…", key.id)
+            }
+        },
     };
     if editing {
         hits.cursor = crate::chrome::text_editor::render(

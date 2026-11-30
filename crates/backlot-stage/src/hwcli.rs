@@ -172,6 +172,9 @@ pub fn generate() -> String {
             );
         }
     }
+    out.push_str(
+        "\n### Scoped person lines\n\n         A person line that starts with `[<studio>]` is the person's request about that studio: act on that studio and propose cards with that `--studio`. A line without the prefix is general — new studios, cross-studio questions, or Hollywood itself. When a scoped line clearly names a different studio, ask the person rather than guess.\n",
+    );
     out
 }
 

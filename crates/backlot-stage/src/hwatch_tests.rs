@@ -166,6 +166,7 @@ async fn stage_hsample_reads_signals_and_summary_publishes_work_and_pending() {
                     text: Some("check studios".into()),
                     file: None,
                     source_seq: None,
+                    about: None,
                 },
             ),
             files: Vec::new(),

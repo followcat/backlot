@@ -6,6 +6,7 @@ use ratatui::style::Style;
 use crate::chrome::palette::Palette;
 use crate::chrome::render::put_text;
 use crate::chrome::text::display_width;
+use crate::panel::data::studio_label;
 
 /// Room the ladder tries to leave for the draft after chip + ` │ `.
 const MIN_TEXT_CELLS: u16 = 12;
@@ -21,13 +22,41 @@ fn fits(label: &str, span: u16) -> bool {
 
 /// The chip for the compose target. A reply never disappears: at the
 /// narrowest it is still its `↩` glyph.
-pub(super) fn compose_chip(
+pub(crate) fn compose_chip(
     reply_to: Option<&(crate::studio::StudioKey, String)>,
+    target: Option<(&crate::studio::StudioKey, Option<&str>, bool)>,
     span: u16,
 ) -> ComposeChip {
     let Some((studio, role)) = reply_to else {
+        let Some((key, local, multi)) = target else {
+            return ComposeChip {
+                text: "hollywood".into(),
+                reply: false,
+            };
+        };
+        let label = studio_label(&key.id, key.machine.as_deref(), local, multi).fit(24);
+        let full = format!("hollywood · {label}");
+        if fits(&full, span) {
+            return ComposeChip {
+                text: full,
+                reply: false,
+            };
+        }
+        let spark = format!("✦ · {label}");
+        if fits(&spark, span) {
+            return ComposeChip {
+                text: spark,
+                reply: false,
+            };
+        }
+        if fits(&label, span) {
+            return ComposeChip {
+                text: label,
+                reply: false,
+            };
+        }
         return ComposeChip {
-            text: "hollywood".into(),
+            text: "✦".into(),
             reply: false,
         };
     };
@@ -60,13 +89,14 @@ pub(super) fn draw_compose_chip(
     y: u16,
     right: u16,
     reply_to: Option<&(crate::studio::StudioKey, String)>,
+    target: Option<(&crate::studio::StudioKey, Option<&str>, bool)>,
     palette: &Palette,
 ) -> u16 {
     let span = right.saturating_sub(x);
     if span == 0 {
         return right;
     }
-    let chip = compose_chip(reply_to, span);
+    let chip = compose_chip(reply_to, target, span);
     let field_bg = palette.elevation().raised_field;
     let style = if chip.reply {
         Style::default().fg(palette.teal).bg(field_bg)

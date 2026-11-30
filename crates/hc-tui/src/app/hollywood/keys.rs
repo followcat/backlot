@@ -96,6 +96,15 @@ impl App {
             {
                 self.hollywood.clear_reply();
             }
+            if matches!(code, KeyCode::Left | KeyCode::Right)
+                && modifiers.is_empty()
+                && self.hollywood.input.as_str().is_empty()
+                && self.hollywood.reply_to.is_none()
+            {
+                let delta = if code == KeyCode::Left { -1 } else { 1 };
+                self.hollywood_compose_target_move(delta);
+                return;
+            }
             if code == KeyCode::Up && modifiers.is_empty() {
                 self.sync_hollywood_history();
                 let current = self.hollywood.input.as_str().to_owned();
@@ -131,16 +140,30 @@ impl App {
             return;
         }
         if matches!(code, KeyCode::Right | KeyCode::Char('l')) && plain {
-            match self.hollywood_active_section() {
-                Section::Studios => self.hollywood_frame_move(1),
-                Section::Waiting | Section::Hollywood => self.hollywood_chip_move(1),
+            if self.hollywood.selected == Some(Target::Input)
+                && self.hollywood.input.as_str().is_empty()
+                && self.hollywood.reply_to.is_none()
+            {
+                self.hollywood_compose_target_move(1);
+            } else {
+                match self.hollywood_active_section() {
+                    Section::Studios => self.hollywood_frame_move(1),
+                    Section::Waiting | Section::Hollywood => self.hollywood_chip_move(1),
+                }
             }
             return;
         }
         if matches!(code, KeyCode::Left | KeyCode::Char('h')) && plain {
-            match self.hollywood_active_section() {
-                Section::Studios => self.hollywood_frame_move(-1),
-                Section::Waiting | Section::Hollywood => self.hollywood_chip_move(-1),
+            if self.hollywood.selected == Some(Target::Input)
+                && self.hollywood.input.as_str().is_empty()
+                && self.hollywood.reply_to.is_none()
+            {
+                self.hollywood_compose_target_move(-1);
+            } else {
+                match self.hollywood_active_section() {
+                    Section::Studios => self.hollywood_frame_move(-1),
+                    Section::Waiting | Section::Hollywood => self.hollywood_chip_move(-1),
+                }
             }
             return;
         }

@@ -165,6 +165,11 @@ pub enum HollywoodKind {
         file: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         source_seq: Option<u64>,
+        /// The studio a user's line is about, when scoped. Kept
+        /// separate from `studio`, which names a notice/producer
+        /// mirror's owning studio.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        about: Option<String>,
     },
     /// The stage's lifecycle word for Hollywood's own terminal (H3):
     /// `started` when the stage ran or adopted it, `resumed` after a

@@ -92,6 +92,7 @@ fn dispatch_ev() -> EventKind {
         file: Some("messages/dispatch.md".into()),
         purpose: Some("dispatch".into()),
         source_seq: None,
+        about: None,
     }
 }
 
@@ -289,6 +290,7 @@ fn intra_round_order_and_user_input_and_supplement_refs_enforced() {
             file: Some("messages/7-tell.md".into()),
             purpose: None,
             source_seq: None,
+            about: None,
         },
     ));
     let waiting_user = replay(&events);

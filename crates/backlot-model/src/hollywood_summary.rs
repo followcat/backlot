@@ -130,6 +130,9 @@ pub struct Exchange {
     /// Reserved for schema parity with studio exchange entries; omitted on wire.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub task: Option<String>,
+    /// The studio this user line was scoped to with `--about`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub about: Option<String>,
     /// Ledger timestamp in milliseconds, omitted when `0`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ts_ms: Option<u64>,
@@ -372,6 +375,7 @@ fn exchange(state: &HollywoodState) -> Vec<Exchange> {
                 kind: Some("tell".into()),
                 card_state: None,
                 task: None,
+                about: m.about.as_deref().map(cap),
                 ts_ms: (m.ts_ms > 0).then_some(m.ts_ms),
                 text: cap_headline(text),
                 has_body: m.file.is_some(),
@@ -384,6 +388,7 @@ fn exchange(state: &HollywoodState) -> Vec<Exchange> {
             kind: Some("report".into()),
             card_state: None,
             task: None,
+            about: None,
             ts_ms: (r.ts_ms > 0).then_some(r.ts_ms),
             text: cap_headline(&r.headline),
             has_body: r.body.is_some(),
@@ -400,6 +405,7 @@ fn exchange(state: &HollywoodState) -> Vec<Exchange> {
                     kind: Some("card".into()),
                     card_state: Some(c.state.as_str().into()),
                     task: None,
+                    about: None,
                     ts_ms: (c.ts_ms > 0).then_some(c.ts_ms),
                     text: cap_headline(&card_line(c)),
                     has_body: false,

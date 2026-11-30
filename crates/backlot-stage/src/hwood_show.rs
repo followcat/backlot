@@ -37,12 +37,18 @@ pub fn show(common: &Common, env: &Env, seq: u64) -> Result<String, Fail> {
             }
             Ok(out)
         }
-        HollywoodKind::MessageSent { text, file, .. } => {
+        HollywoodKind::MessageSent {
+            text, file, about, ..
+        } => {
+            let scope = about
+                .as_deref()
+                .map(|a| format!("[{a}] "))
+                .unwrap_or_default();
             if let Some(rel) = file {
                 let body = read_hollywood_file(&hdir, rel, "messages")?;
-                Ok(body.trim_end_matches('\n').to_string())
+                Ok(format!("{scope}{}", body.trim_end_matches('\n')))
             } else if let Some(inline) = text {
-                Ok(inline.trim_end_matches('\n').to_string())
+                Ok(format!("{scope}{}", inline.trim_end_matches('\n')))
             } else {
                 Err(Fail::refused(format!(
                     "hollywood message #{seq} has no body"

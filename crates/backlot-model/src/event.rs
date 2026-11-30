@@ -743,6 +743,10 @@ pub enum EventKind {
         /// its source's seq — a stage restart repeats nothing.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         source_seq: Option<u64>,
+        /// The studio a Hollywood-bound line is about, when scoped.
+        /// Additive: ledgers written before this field replay unchanged.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        about: Option<String>,
     },
     /// `target` is the seq of the `message.queued` event.
     #[serde(rename = "message.delivered")]

@@ -31,6 +31,7 @@ fn plan_request() -> EventKind {
         file: None,
         purpose: Some("plan".into()),
         source_seq: None,
+        about: None,
     }
 }
 
@@ -40,6 +41,7 @@ fn dispatch() -> EventKind {
         file: Some("messages/6-note.md".into()),
         purpose: Some("dispatch".into()),
         source_seq: None,
+        about: None,
     }
 }
 
@@ -410,6 +412,7 @@ fn a_nudge_is_no_call() {
                 file: Some("messages/4-nudge.md".into()),
                 purpose: Some("nudge".into()),
                 source_seq: Some(3),
+                about: None,
             },
         ),
     ]);

@@ -195,10 +195,10 @@ role navigation cleanly from Compose):
 | Keys | Action |
 |---|---|
 | `Tab`/`Shift+Tab` | Cycle the 3-zone ring in screen order (`WAITING` → `HOLLYWOOD` compose → `STUDIOS`), skipping empty zones; `Shift+Tab` reverses |
-| `←`/`→`, `h`/`l` | In `STUDIOS`: move between studio chips/frames (including `[+ new]`); in `WAITING` / `HOLLYWOOD`: move the highlighted action chip across the selected item |
+| `←`/`→`, `h`/`l` | In `STUDIOS`: move across the leading `[✦ hollywood]`, studio chips/frames and `[+ new]`; in Compose with an empty draft: step the same compose target, skipping `[+ new]` (with text, they move the cursor); in `WAITING` / `HOLLYWOOD`: move the highlighted action chip across the selected item |
 | `↓`/`↑`, `j`/`k` | In Compose: plain `↑`/`↓` recall prior `user` messages to Hollywood (consecutive repeats collapsed, live draft saved/restored past newest). In Resting: step across visible rows (`WAITING ↔ HOLLYWOOD ↔ STUDIOS`) with zone expansion following focus |
-| `1`–`9`, `0` | Jump to a studio frame, `0` to the new-studio frame |
-| `Enter` | In Compose: send `tell hollywood` and stay ready on `›` (empty rests). On a waiting row: run the highlighted action chip (`allow y` by default on a prompt, `show ↵` on a card, `open ↵` focuses the role terminal); on a studio frame, headline or talk row: open or read it |
+| `1`–`9`, `0` | Jump to a frame (`1` is `[✦ hollywood]`), `0` to the new-studio frame; `Home` reaches `[✦ hollywood]` |
+| `Enter` | In Compose: send `tell hollywood` — with `--about <studio>` when a studio is the target — and stay ready on `›` (empty rests). On a waiting row: run the highlighted action chip (`allow y` by default on a prompt, `show ↵` on a card, `open ↵` focuses the role terminal); on a studio frame, headline or talk row: open or read it |
 | `y` / `d` | On a prompt row: `backlot approve … allow` / `deny` on the prompt's machine — only when the runner can answer (a runner with no approval key shows `answer in its terminal` and these keys do nothing there) |
 | `p` | On a prompt row: peek at the role's live screen, read-only |
 | `s` | On a stage row or a stopped-stage frame: `backlot stage start` on that machine |
@@ -211,6 +211,15 @@ role navigation cleanly from Compose):
 | `?` | The key list, in `Ctrl+B ?` |
 | `PageUp`/`PageDown` | Scroll the waiting list |
 | `Esc` | In Compose: rest on `›` keeping any draft (even when empty). In Resting: collapse to the pill |
+
+
+The STUDIOS strip starts with `[✦ hollywood]`; the expanded frames layout starts with a small
+`✦ hollywood` / `general` frame. The selected strip item is the compose target, with `✦ hollywood`
+the default for general requests. Selecting `[+ new]` never changes the target. The compose chip
+shortens `hollywood · memory-next` through `✦ · memory-next` and `memory-next` to `✦`; the placeholder
+reads `tell hollywood about memory-next…` for a studio target. A reply (`↩ studio · role`) still
+overrides the chip until `Esc` returns to the target. The target persists for the client run, but a
+studio that disappears resets it to `✦ hollywood`.
 
 A click on a row selects it and acts like `Enter`; a click on a chip runs that chip's action.
 A right-click on the title or a row opens the context menu; a click on the input line opens it
@@ -268,7 +277,7 @@ reachability and `backlot --version`.
 |---|---|
 | 1 Machine & Repo | `Tab` between the machine list and the repository list; `↑`/`↓` move; `→`/`←` descend/ascend a directory; a printable key filters live; `Enter` picks the repository. A machine without `backlot`, or offline, shows its reason and cannot be picked; a repository another studio uses warns. Git repositories lead, workspaces follow, plain `will git init` directories come last; dot-directories stay hidden until the filter starts with `.`. |
 | 2 ID & Title | `Tab`/`↑`/`↓` between fields; the id validates live against `[a-z0-9][a-z0-9_-]*` and that machine's existing studios; `Enter` continues. |
-| 3 Cast | `↑`/`↓` pick the role, `Tab` moves across the runner/model/effort cells, `←`/`→` (or `h`/`l`) cycle the focused cell, and `Space` opens the model list on a MODEL cell (on RUNNER/EFFORT it takes the next value); `Enter` runs the step-4 dry run from every column, and inside the open model list it seats the pick first. `a` adds an actor candidate, `x` removes one; `e` on a model cell types a free-text model; `Ctrl+E` edits the generated cast.toml in `$EDITOR` and reloads it; `Ctrl+R` re-probes. |
+| 3 Cast | `↑`/`↓` pick the role, `Tab` moves across the runner/model/effort cells, `←`/`→` (or `h`/`l`) cycle the focused cell. `Space` opens the runner list on RUNNER — seating a runner with `Enter` chains into that runner's model list — opens the model list on MODEL, and takes the next value on EFFORT; a click on RUNNER opens the runner list too. Choosing a model seats it and moves to EFFORT when the runner has efforts; `Esc` in the chained model list keeps the new runner's default model. `Enter` runs the step-4 dry run from every column outside a list, and inside an open list it seats the pick first. `a` adds an actor candidate, `x` removes one; `e` on a model cell types a free-text model; `Ctrl+E` edits the generated cast.toml in `$EDITOR` and reloads it; `Ctrl+R` re-probes. |
 | 4 Check & Start | `Space` toggles `[x] Ensure stage is running`; `Enter` runs `backlot studio new` on the target machine — over hc's `terminal.run` when it is remote — then `stage start` when checked, and the new producer's terminal takes focus. At `80×24` the checkbox label is truncated clear of the `Create ⏎` button. |
 
 The dialog creates a studio on any attached machine: every question is answered by running

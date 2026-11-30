@@ -116,6 +116,7 @@ fn all_fourteen_verbs_match_cli_ledger_events_with_via_doc() {
     let th_res: TellHollywoodResult = run_doc!(
         TellHollywoodResult,
         ReqAction::TellHollywood {
+            about: None,
             text: "check line".into(),
             answers: vec![doc_user_tell_seq],
         }

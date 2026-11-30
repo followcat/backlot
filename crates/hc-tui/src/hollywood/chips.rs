@@ -10,7 +10,7 @@ use ratatui::style::{Color, Modifier, Style};
 use super::items::WaitBucket;
 use super::rows::{Frame, wait_studio_key};
 use super::sheet::{Conn, Status, Wait};
-use super::{MARGIN, Target};
+use super::{ComposeTarget, MARGIN, Target};
 use crate::chrome::palette::Palette;
 use crate::chrome::render::put_text;
 use crate::chrome::text::display_width;
@@ -36,6 +36,9 @@ struct StripView<'a> {
     narrow: bool,
     local: Option<&'a str>,
     multi: bool,
+    compose_target: Option<&'a StudioKey>,
+    compose_hollywood: bool,
+    compose_focused: bool,
 }
 
 fn studio_segs(
@@ -66,7 +69,19 @@ fn studio_segs(
     if view.active_studio == Some(&studio.key()) {
         segs.push(("▸".into(), palette.accent, false));
     }
-    segs.push((label.fit(18), palette.text, false));
+    let compose_marked = view.compose_focused
+        && view.compose_target.is_some_and(|key| {
+            key.id == studio.studio.id && key.machine.as_deref() == studio.machine
+        });
+    segs.push((
+        label.fit(18),
+        if compose_marked {
+            palette.accent
+        } else {
+            palette.text
+        },
+        compose_marked,
+    ));
     segs.push((" ".into(), palette.text, false));
     segs.push((health.glyph().to_string(), health.color(palette), false));
     if b > 0 {
@@ -117,6 +132,7 @@ fn strip_widths(
     let widths = frames
         .iter()
         .filter_map(|f| match f {
+            Frame::Hollywood => Some(15),
             Frame::Studio(studio) => {
                 let segs = studio_segs(*studio, waits, status, view, palette);
                 Some(segs_width(&segs))
@@ -178,18 +194,32 @@ pub(crate) fn strip_reveal_scroll(
         .iter()
         .filter(|f| matches!(f, Frame::Studio(_)))
         .count();
-    if studios_n == 0 {
+    let chips_n = frames.iter().filter(|f| !matches!(f, Frame::New)).count();
+    if chips_n == 0 {
         return 0;
     }
-    let target = target_idx.min(studios_n - 1);
+    let target = target_idx.min(chips_n - 1);
     let view = StripView {
         active_studio,
         narrow: width < 60,
         local,
         multi,
+        compose_target: None,
+        compose_hollywood: false,
+        compose_focused: false,
     };
     let (widths, chips_start, new_x) =
         strip_widths(width, studios_n, frames, waits, status, view, palette);
+    // Prefer the leftmost window that shows the target. The pinned
+    // general chip means index 0 is a real target too; keeping a stale
+    // positive scroll would hide it even when it and the selected studio
+    // fit together.
+    for start in 0..=current_scroll.min(target) {
+        let (drawn, _) = fit_from(&widths, start, chips_start, new_x);
+        if target < start + drawn.max(1) {
+            return start;
+        }
+    }
     let mut start = current_scroll.min(target);
     loop {
         let (drawn, _) = fit_from(&widths, start, chips_start, new_x);
@@ -210,6 +240,8 @@ pub(crate) fn render(
     status: &Status<'_>,
     active_studio: Option<&StudioKey>,
     selected: Option<&Target>,
+    compose_target: &ComposeTarget,
+    compose_focused: bool,
     scroll: usize,
     focused: bool,
     local: Option<&str>,
@@ -226,14 +258,15 @@ pub(crate) fn render(
     let gilt = elev.gilt_style(elev.surface);
     let wide = rect.width >= 20;
     let label_offset = if wide { MARGIN + 1 } else { 1 };
-    let studios: Vec<(StudioRef<'_>, Target)> = frames
+    let chips: Vec<(Option<StudioRef<'_>>, Target)> = frames
         .iter()
         .filter_map(|f| match f {
-            Frame::Studio(s) => Some((*s, f.target())),
+            Frame::Hollywood => Some((None, f.target())),
+            Frame::Studio(s) => Some((Some(*s), f.target())),
             Frame::New => None,
         })
         .collect();
-    let studios_n = studios.len();
+    let studios_n = chips.iter().filter(|(s, _)| s.is_some()).count();
 
     if focused && !suppress_highlights {
         put_text(buf, rect.x, rect.y, 1, "▌", base.fg(palette.accent));
@@ -259,11 +292,18 @@ pub(crate) fn render(
     }
     out.label_rect = Rect::new(rect.x, rect.y, label_offset + label_w, 1);
 
+    let (ct_key, ct_hw) = match compose_target {
+        ComposeTarget::Studio(key) => (Some(key), false),
+        ComposeTarget::Hollywood => (None, true),
+    };
     let view = StripView {
         active_studio,
         narrow: rect.width < 60,
         local,
         multi,
+        compose_target: ct_key,
+        compose_hollywood: ct_hw,
+        compose_focused,
     };
     let (widths, chips_rel_start, new_rel_x) =
         strip_widths(rect.width, studios_n, frames, waits, status, view, palette);
@@ -297,15 +337,29 @@ pub(crate) fn render(
             .push((Rect::new(new_x, rect.y, NEW_CHIP_W, 1), Target::NewStudio));
     }
 
-    let start = if studios_n == 0 {
+    let start = if chips.is_empty() {
         0
     } else {
-        scroll.min(studios_n - 1)
+        scroll.min(chips.len() - 1)
     };
     let (count, more_right) = fit_from(&widths, start, chips_rel_start, new_rel_x);
     let mut x = chips_start;
-    for (studio, target) in studios.into_iter().skip(start).take(count) {
-        let segs = studio_segs(studio, waits, status, view, palette);
+    for (studio, target) in chips.into_iter().skip(start).take(count) {
+        let segs = match studio {
+            Some(studio) => studio_segs(studio, waits, status, view, palette),
+            None => {
+                let marked = view.compose_focused && view.compose_hollywood;
+                vec![
+                    ("[".into(), elev.muted_surface, false),
+                    (
+                        "✦ hollywood".into(),
+                        if marked { palette.accent } else { palette.text },
+                        marked,
+                    ),
+                    ("]".into(), elev.muted_surface, false),
+                ]
+            }
+        };
         let w = segs_width(&segs);
         let sel = !suppress_highlights && selected == Some(&target);
         let bg = chip_bg(sel, palette);

@@ -424,6 +424,7 @@ impl App {
                     kind: Some("callsheet-reply".into()),
                     card_state: None,
                     task: None,
+                    about: None,
                     ts_ms: Some(crate::update_state::now_ms()),
                     text: line.clone(),
                     has_body: false,
@@ -433,7 +434,8 @@ impl App {
             }
             self.run_action(studio_cmds::tell(&studio, &role, &line));
         } else {
-            self.run_action(studio_cmds::tell_hollywood(&line));
+            let about = self.hollywood_about_target();
+            self.run_action(studio_cmds::tell_hollywood(&line, about.as_ref()));
         }
     }
 }

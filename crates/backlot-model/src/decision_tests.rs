@@ -16,6 +16,7 @@ fn decision_msg(to: &str, file: Option<&str>) -> EventKind {
         file: file.map(String::from),
         purpose: Some("decision".into()),
         source_seq: None,
+        about: None,
     }
 }
 
@@ -135,6 +136,7 @@ fn decision_never_wakes_closed_role_or_writer() {
             file: Some("messages/7-tell.md".into()),
             purpose: None,
             source_seq: None,
+            about: None,
         },
     ));
     assert!(

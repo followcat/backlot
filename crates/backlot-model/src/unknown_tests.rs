@@ -62,6 +62,7 @@ fn unknown_kind_parses_advances_seq_refuses_writes_and_marks_summary() {
                 file: None,
                 purpose: None,
                 source_seq: None,
+                about: None,
             },
         ),
     )

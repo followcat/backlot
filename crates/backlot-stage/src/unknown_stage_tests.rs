@@ -82,6 +82,7 @@ fn append_msg(dir: &std::path::Path, to: &str) {
                     file: None,
                     purpose: None,
                     source_seq: None,
+                    about: None,
                 },
             ),
             files: Vec::new(),

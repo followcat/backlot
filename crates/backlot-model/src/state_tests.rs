@@ -46,6 +46,7 @@ fn script() -> Vec<Event> {
                 file: Some("messages/10-note.md".into()),
                 purpose: None,
                 source_seq: None,
+                about: None,
             },
         ),
         ev(11, "stage", EventKind::MessageDelivered { target: 10 }),
@@ -250,6 +251,7 @@ fn message_dropped_marks_the_message() {
                     file: Some("messages/3-attention.md".into()),
                     purpose: None,
                     source_seq: Some(3),
+                    about: None,
                 },
             ),
             (

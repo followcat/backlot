@@ -332,6 +332,7 @@ impl Stage {
                     file: Some(dest),
                     purpose: None,
                     source_seq: Some(n.source_seq),
+                    about: None,
                 },
             )?;
             grew = true;

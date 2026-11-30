@@ -17,6 +17,7 @@ fn plan_request(seq: u64) -> Event {
             file: None,
             purpose: Some("plan".into()),
             source_seq: None,
+            about: None,
         },
     )
 }
@@ -30,6 +31,7 @@ fn dispatch(seq: u64) -> Event {
             file: Some("messages/d.md".into()),
             purpose: Some("dispatch".into()),
             source_seq: None,
+            about: None,
         },
     )
 }

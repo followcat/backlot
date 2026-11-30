@@ -23,10 +23,15 @@ pub(crate) fn dispatch_action(base: &Path, env: &Env, action: ReqAction) -> Resu
             let caller = Caller::doc_user(studio);
             to_json(verbs::tell_text(base, env, &caller, role, &text)?)
         }
-        ReqAction::TellHollywood { text, answers } => to_json(verbs_hwood::tell_hollywood(
+        ReqAction::TellHollywood {
+            text,
+            about,
+            answers,
+        } => to_json(verbs_hwood::tell_hollywood(
             base,
             EventBy::doc("user"),
             &text,
+            about.as_deref(),
             &answers,
         )?),
         ReqAction::CardApply { id } => to_json(verbs_hwood::card_apply(

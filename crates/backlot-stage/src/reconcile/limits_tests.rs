@@ -85,6 +85,7 @@ fn msg(seq: u64, to: &str, purpose: &str) -> Event {
             file: None,
             purpose: Some(purpose.into()),
             source_seq: None,
+            about: None,
         },
     )
 }

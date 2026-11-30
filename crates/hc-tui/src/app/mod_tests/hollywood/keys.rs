@@ -79,11 +79,13 @@ async fn expanded_keys_walk_the_frames_and_the_band() {
     assert!(app.hollywood.editing);
     key(&mut app, hc_vt::Key::Tab);
     assert!(!app.hollywood.editing);
+    assert_eq!(app.hollywood.selected, Some(Target::HollywoodFrame));
+    // → / l move within STUDIOS frames and clamp at `+ new studio`.
+    key(&mut app, hc_vt::Key::Char('l'));
     assert_eq!(
         app.hollywood.selected,
         Some(Target::Studio("acme-shop".into()))
     );
-    // → / l move within STUDIOS frames and clamp at `+ new studio`.
     key(&mut app, hc_vt::Key::Char('l'));
     assert_eq!(
         app.hollywood.selected,
@@ -154,10 +156,7 @@ async fn tab_switches_sections_from_compose_while_keeping_draft_and_section_memo
     key(&mut app, hc_vt::Key::Tab);
     assert!(!app.hollywood.editing);
     assert_eq!(app.hollywood.input.as_str(), "hi");
-    assert_eq!(
-        app.hollywood.selected,
-        Some(Target::Studio("acme-shop".into()))
-    );
+    assert_eq!(app.hollywood.selected, Some(Target::HollywoodFrame));
     key(&mut app, hc_vt::Key::Tab);
     assert_eq!(app.hollywood.selected, Some(Target::Card("c3".into())));
     key(&mut app, hc_vt::Key::Tab);
@@ -168,10 +167,7 @@ async fn tab_switches_sections_from_compose_while_keeping_draft_and_section_memo
     key_mods(&mut app, hc_vt::Key::BackTab, hc_vt::Mods::SHIFT);
     assert_eq!(app.hollywood.selected, Some(Target::Card("c3".into())));
     key_mods(&mut app, hc_vt::Key::BackTab, hc_vt::Mods::SHIFT);
-    assert_eq!(
-        app.hollywood.selected,
-        Some(Target::Studio("acme-shop".into()))
-    );
+    assert_eq!(app.hollywood.selected, Some(Target::HollywoodFrame));
     key_mods(&mut app, hc_vt::Key::BackTab, hc_vt::Mods::SHIFT);
     assert_eq!(app.hollywood.selected, Some(Target::Input));
     assert!(app.hollywood.editing);
@@ -218,7 +214,7 @@ async fn lower_section_arrows_walk_hollywood_ask_live_and_input_without_looping(
             Target::Talk(8),
             Target::HollywoodLive,
             Target::Input,
-            Target::Studio("acme-shop".into()),
+            Target::HollywoodFrame,
         ]
     );
     // ↑ walks back up across Input -> Live -> Talk -> Headline -> Waiting without wrapping past top.
@@ -440,10 +436,7 @@ async fn home_end_move_the_sheet_or_the_lines_cursor() {
     assert_eq!(app.hollywood.selected, Some(Target::Input));
     assert!(!app.hollywood.editing);
     key(&mut app, hc_vt::Key::Home);
-    assert_eq!(
-        app.hollywood.selected,
-        Some(Target::Studio("acme-shop".into()))
-    );
+    assert_eq!(app.hollywood.selected, Some(Target::HollywoodFrame));
     assert!(!app.hollywood.editing);
     // Compose: Home/End are the editor's own — cursor, not rows.
     key(&mut app, hc_vt::Key::Char('i'));
@@ -456,6 +449,95 @@ async fn home_end_move_the_sheet_or_the_lines_cursor() {
     key(&mut app, hc_vt::Key::Char('y'));
     assert_eq!(app.hollywood.input.as_str(), "xabcy");
     assert_eq!(app.hollywood.selected, Some(Target::Input));
+}
+
+#[tokio::test]
+async fn the_compose_target_moves_with_empty_compose_arrows_digits_zero_and_home() {
+    let mut app = app_with_hollywood();
+    app.area = (120, 24);
+    alt_y(&mut app);
+    assert!(app.hollywood.editing);
+    assert_eq!(app.hollywood.input.as_str(), "");
+    assert_eq!(
+        app.hollywood.compose_target,
+        crate::hollywood::ComposeTarget::Hollywood
+    );
+
+    // Empty-compose arrows move only the target, never leave Compose.
+    key(&mut app, hc_vt::Key::ArrowRight);
+    assert_eq!(app.hollywood.selected, Some(Target::Input));
+    assert_eq!(
+        app.hollywood.compose_target,
+        crate::hollywood::ComposeTarget::Studio(crate::studio::StudioKey::local("acme-shop"))
+    );
+    key(&mut app, hc_vt::Key::ArrowRight);
+    assert_eq!(
+        app.hollywood.compose_target,
+        crate::hollywood::ComposeTarget::Studio(crate::studio::StudioKey::local("beta-tools"))
+    );
+    key(&mut app, hc_vt::Key::ArrowRight);
+    assert_eq!(
+        app.hollywood.compose_target,
+        crate::hollywood::ComposeTarget::Studio(crate::studio::StudioKey::local("beta-tools")),
+        "`+ new` is never a target"
+    );
+
+    // Once text exists arrows belong to the editor; deleting the text
+    // gives them back to the target.
+    key(&mut app, hc_vt::Key::Char('x'));
+    key(&mut app, hc_vt::Key::ArrowLeft);
+    assert_eq!(
+        app.hollywood.compose_target,
+        crate::hollywood::ComposeTarget::Studio(crate::studio::StudioKey::local("beta-tools"))
+    );
+    key(&mut app, hc_vt::Key::ArrowRight);
+    key(&mut app, hc_vt::Key::Backspace);
+    key(&mut app, hc_vt::Key::ArrowLeft);
+    assert_eq!(
+        app.hollywood.compose_target,
+        crate::hollywood::ComposeTarget::Studio(crate::studio::StudioKey::local("acme-shop"))
+    );
+
+    // Resting digits count the leading general frame; `0` selects new
+    // without changing the target, and `Home` returns to general.
+    key(&mut app, hc_vt::Key::Escape);
+    key(&mut app, hc_vt::Key::Char('1'));
+    assert_eq!(app.hollywood.selected, Some(Target::HollywoodFrame));
+    assert_eq!(
+        app.hollywood.compose_target,
+        crate::hollywood::ComposeTarget::Hollywood
+    );
+    key(&mut app, hc_vt::Key::Char('2'));
+    assert_eq!(
+        app.hollywood.compose_target,
+        crate::hollywood::ComposeTarget::Studio(crate::studio::StudioKey::local("acme-shop"))
+    );
+    key(&mut app, hc_vt::Key::Char('0'));
+    assert_eq!(app.hollywood.selected, Some(Target::NewStudio));
+    assert_eq!(
+        app.hollywood.compose_target,
+        crate::hollywood::ComposeTarget::Studio(crate::studio::StudioKey::local("acme-shop")),
+        "`+ new` leaves the target alone"
+    );
+    key(&mut app, hc_vt::Key::Home);
+    assert_eq!(app.hollywood.selected, Some(Target::HollywoodFrame));
+    assert_eq!(
+        app.hollywood.compose_target,
+        crate::hollywood::ComposeTarget::Hollywood
+    );
+}
+
+#[tokio::test]
+async fn a_disappearing_studio_resets_its_compose_target_to_general() {
+    let mut app = app_with_hollywood();
+    app.hollywood.compose_target =
+        crate::hollywood::ComposeTarget::Studio(crate::studio::StudioKey::local("acme-shop"));
+    app.view.documents_mut().remove(&doc_key());
+    app.reconcile_published_view();
+    assert_eq!(
+        app.hollywood.compose_target,
+        crate::hollywood::ComposeTarget::Hollywood
+    );
 }
 
 #[tokio::test]
@@ -523,7 +605,7 @@ async fn six_studios_recast_cards_keep_selection_tab_cycle_and_waiting_scroll() 
     // Tab cycles Hollywood -> Studios -> Waiting (c1372) -> Hollywood.
     assert_eq!(app.hollywood.selected, Some(Target::Input));
     key(&mut app, hc_vt::Key::Tab);
-    assert!(matches!(app.hollywood.selected, Some(Target::Studio(_))));
+    assert_eq!(app.hollywood.selected, Some(Target::HollywoodFrame));
     key(&mut app, hc_vt::Key::Tab);
     assert_eq!(app.hollywood.selected, Some(Target::Card("c1372".into())));
     key(&mut app, hc_vt::Key::Tab);

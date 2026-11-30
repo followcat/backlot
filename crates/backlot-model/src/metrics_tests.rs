@@ -25,6 +25,7 @@ fn hmsg(
         text: file.is_none().then(|| "hi".into()),
         file: file.map(str::to_string),
         source_seq: src,
+        about: None,
     };
     hevt(seq, ts_ms, role, kind)
 }

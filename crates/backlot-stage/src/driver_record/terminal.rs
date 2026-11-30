@@ -152,6 +152,7 @@ async fn a_delivery_send_issues_one_terminal_send() {
                     // A source seq would have the notice pass queue a
                     // second item; without one this is the only send.
                     source_seq: None,
+                    about: None,
                 },
             ),
             files: Vec::new(),

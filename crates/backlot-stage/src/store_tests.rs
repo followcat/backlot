@@ -21,6 +21,7 @@ fn msg(i: impl std::fmt::Display) -> NewEvent {
             file: Some(format!("messages/{i}.md")),
             purpose: None,
             source_seq: None,
+            about: None,
         },
     )
 }

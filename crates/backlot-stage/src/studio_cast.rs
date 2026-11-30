@@ -233,6 +233,7 @@ pub(crate) fn record(
                             file: Some(dest.clone()),
                             purpose: Some("consult-answer".into()),
                             source_seq: Some(consult.seq),
+                            about: None,
                         },
                     ),
                     files: vec![store::PendingFile {
