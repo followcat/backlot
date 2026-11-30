@@ -116,6 +116,23 @@ fn seed_base_with_actor(dir: &Path) -> u64 {
     )
 }
 
+/// Record the review's producer verdict as already handled, keeping
+/// these tests focused on mail addressed to the closed actor.
+fn verdict_sent(dir: &Path, review_seq: u64) {
+    let q = append_ev(
+        dir,
+        "stage",
+        EventKind::MessageQueued {
+            to: "producer".into(),
+            file: Some(format!("messages/{review_seq}-verdict.md")),
+            purpose: None,
+            source_seq: Some(review_seq),
+            about: None,
+        },
+    );
+    append_ev(dir, "stage", EventKind::MessageDelivered { target: q });
+}
+
 fn drops(dir: &Path) -> Vec<(u64, String)> {
     store::load_events(dir)
         .unwrap()
@@ -152,11 +169,12 @@ async fn drops_mail_when_actor_is_closed_exited_finished_or_recast() {
             target: deliv_notice_seq,
         },
     );
-    append_ev(
+    let review_seq = append_ev(
         &dir,
         "director",
         reviewed("t1", 1, Verdict::Accepted, vec![]),
     );
+    verdict_sent(&dir, review_seq);
     append_ev(
         &dir,
         "stage",
@@ -594,11 +612,12 @@ async fn dropped_actor_mail_no_longer_counts_as_pending_and_stays_visible() {
             target: deliv_notice_seq,
         },
     );
-    append_ev(
+    let review_seq = append_ev(
         &dir,
         "director",
         reviewed("t1", 1, Verdict::Accepted, vec![]),
     );
+    verdict_sent(&dir, review_seq);
     append_ev(
         &dir,
         "stage",
@@ -638,7 +657,7 @@ async fn dropped_actor_mail_no_longer_counts_as_pending_and_stays_visible() {
         &Default::default(),
     );
     assert!(
-        status_out.contains("messages: 0 queued, 1 delivered, 1 dropped"),
+        status_out.contains("messages: 0 queued, 2 delivered, 1 dropped"),
         "{status_out}"
     );
     assert!(

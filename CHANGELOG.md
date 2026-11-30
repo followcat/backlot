@@ -12,10 +12,11 @@ v0.1.20), see [hc-tui's changelog](https://github.com/followcat/hc-tui/blob/main
 
 ### Added
 
-- **Role-scoped path permits.** `backlot permit grant --person <role> --path <abs-path> --reason <r>` lets the person hand one role a checkout outside its ordinary work area; guarded git commands may work there until revocation, and Claude, Command Code, cursor and cline receive the path in their native permission settings.
+- **The producer now hears every review verdict.** A director-recorded review queues a factual `verdict` notice for the producer with the task, delivery, conclusion, commit range, report/findings paths and accepted count; a producer's own light-path review stays quiet, and the rework-cap crossing keeps only its existing `at-cap` notice; same-review notices dedup by label, and a crash-safe `verdict-horizon` file keeps pre-upgrade reviews from flooding the producer.
 - **Supervisor phase 1: the seat and consult.** Studios can cast an optional Supervising Producer (`[supervisor]`, badge Ⓢ) that fixed roles, actors and the person consult on hard problems; the stage seats it only while an answer is owed, caps actor consults per task, copies actor consults to the director, resumes the supervisor's session across consults, and shows the role in status, the panel, the New Studio dialog and the guides.
 - **Tell Hollywood which studio you mean.** The Call Sheet's compose line now has a target: `✦ hollywood` for a general line, or a studio picked from the STUDIOS strip (`←`/`→` on an empty line, a digit, or a click). A scoped line is sent as `backlot tell hollywood --about <studio>` and reaches Hollywood prefixed `[<studio>]`.
 - **New Studio step 3 picks the runner, then the model.** `space` or a click on RUNNER opens the installed runners, and choosing one goes straight to that runner's model list.
+- **Role-scoped path permits.** `backlot permit grant --person <role> --path <abs-path> --reason <r>` lets the person hand one role a checkout outside its ordinary work area; guarded git commands may work there until revocation, and Claude, Command Code, cursor and cline receive the path in their native permission settings.
 
 ### Changed
 
@@ -26,10 +27,10 @@ v0.1.20), see [hc-tui's changelog](https://github.com/followcat/hc-tui/blob/main
 
 ### Fixed
 
-- **Throwaway git repositories under the system temp dir no longer hit work-area containment.** The exemption applies only when the effective cwd and the resolved git common dir are both under the resolved `$TMPDIR` (or `/tmp`); linked temp worktrees backed elsewhere remain refused. `git reflog` and `git reflog show` are now read-only, while `expire` and `delete` stay writes.
 - **A role waiting on your answer no longer gets nudged or flagged for the same blocked step.** An owed step is held while its owner has an open ask sent after the step came due — and a director's step while the producer has one — any already-open `owed` attention clears as `waiting on the user`, `status` and the panel name the ask being waited on, the nudge clock restarts when you answer, and a bare `role.progress` no longer counts as that answer.
 - **`--remote <host>` read commands now read the remote host.** `studio list`, `status`, `records`, `msg show` and `studio cast show` run through the remote core instead of scanning a same-named local state directory, unsupported `--remote` commands say to run on the host or use `--server`, and `studio delete --remote` keeps its remote output and failure text (#264).
 - **Usage meters are no longer mistaken for rate limits, and relative reset windows no longer slide.** A meter below 100% is informational, a 100% meter parses its full compound reset, repeat relative-reset reads stay one attention/screen episode inside tolerance, and only a genuinely later reset or changed account supersedes it.
+- **Throwaway git repositories under the system temp dir no longer hit work-area containment.** The exemption applies only when the effective cwd and the resolved git common dir are both under the resolved `$TMPDIR` (or `/tmp`); linked temp worktrees backed elsewhere remain refused. `git reflog` and `git reflog show` are now read-only, while `expire` and `delete` stay writes.
 
 ## 0.4.36 — 2026-11-28
 

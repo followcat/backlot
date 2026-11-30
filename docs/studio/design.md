@@ -182,7 +182,7 @@ If an actor goes quiet without delivering, the stage reminds it once and then ra
   | `blocked` | the task is no longer blocked | `no longer blocked` |
   | `resumed` | the task is terminal | `task closed` |
   | `nudge` | the step keyed by `source_seq` is no longer in `next_steps` | `step done` |
-  | `recovered`, `denied`, `req` | never | — |
+  | `recovered`, `denied`, `req`, `verdict` | never | — |
 
   A dropped message counts as handled in the notices' dedup set — it is never re-queued — while staying out of the
   outbox and the nudge pass's idle count, and it is never marked `message.delivered`. Messages without a
@@ -204,7 +204,7 @@ If an actor goes quiet without delivering, the stage reminds it once and then ra
   7. `stalled`
   8. `lost`
   9. `owed`
-  10. role-written messages and reports, in seq order
+  10. role-written messages, reports and `verdict`, in seq order
   11. `req`
   12. `nudge`
   13. `resumed`

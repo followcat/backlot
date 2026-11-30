@@ -190,6 +190,8 @@ mod verbs_decide;
 mod verbs_design;
 mod verbs_fmt;
 mod verbs_hwood;
+mod verdict_horizon;
+mod verdict_notice;
 mod watch;
 mod watchdog;
 mod wizard;
@@ -515,6 +517,8 @@ mod unknown_stage_tests;
 mod unknown_tests;
 #[cfg(test)]
 mod usage_tests;
+#[cfg(test)]
+mod verdict_notice_tests;
 #[cfg(test)]
 mod watch_tests;
 #[cfg(test)]
