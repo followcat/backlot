@@ -23,6 +23,40 @@ impl App {
             self.new_studio = None;
             return;
         }
+        // The runner list owns keys while open. `esc` keeps the old
+        // runner; Enter seats the pick and chains into its model list.
+        if d.runner_pick.is_some() {
+            match key.input.key {
+                Key::Escape => d.runner_pick = None,
+                Key::Enter => {
+                    let runner = d
+                        .runner_pick
+                        .as_ref()
+                        .and_then(|pick| pick.chosen().map(str::to_string));
+                    d.runner_pick = None;
+                    if let Some(runner) = runner {
+                        d.seat_runner(&runner);
+                        d.open_model_pick();
+                    }
+                }
+                Key::ArrowUp | Key::ArrowDown => {
+                    let pick = d.runner_pick.as_mut().unwrap();
+                    let n = pick.visible().len();
+                    if n > 0 {
+                        let delta = if key.input.key == Key::ArrowUp { -1 } else { 1 };
+                        pick.sel = (pick.sel as isize + delta).rem_euclid(n as isize) as usize;
+                    }
+                }
+                _ => {
+                    let pick = d.runner_pick.as_mut().unwrap();
+                    if pick.filter.handle_key(key) == Some(true) {
+                        pick.sel = 0;
+                        pick.scroll = 0;
+                    }
+                }
+            }
+            return;
+        }
         // The model list owns keys while open: `↑↓` move, typing
         // narrows it live, `⏎` seats the row's model, `esc` drops
         // the list and keeps the old value — the repo picker's
@@ -38,6 +72,7 @@ impl App {
                     d.model_pick = None;
                     if let Some(model) = model {
                         d.seat_model(&model);
+                        d.focus_effort_if_any();
                     }
                 }
                 Key::ArrowUp | Key::ArrowDown => {
@@ -449,9 +484,11 @@ impl App {
                 d.cast.remove();
             }
             Key::Char(' ') if key.input.mods == Mods::NONE => {
-                // MODEL opens its catalog; RUNNER and EFFORT have no
-                // sub-picker, so space takes their next value.
-                if d.cast.col == 1 {
+                // RUNNER and MODEL open their pickers; EFFORT still
+                // takes its next value.
+                if d.cast.col == 0 {
+                    d.open_runner_pick();
+                } else if d.cast.col == 1 {
                     d.open_model_pick();
                 } else {
                     let runners = match &d.runners {
@@ -607,8 +644,8 @@ impl App {
             if self
                 .new_studio
                 .as_ref()
-                .is_some_and(|d| d.model_pick.is_some())
-                && !matches!(hit, NsHit::ModelPick(_))
+                .is_some_and(|d| d.model_pick.is_some() || d.runner_pick.is_some())
+                && !matches!(hit, NsHit::ModelPick(_) | NsHit::RunnerPick(_))
             {
                 return;
             }
@@ -699,6 +736,20 @@ impl App {
                         d.model_pick = None;
                         if let Some(model) = model {
                             d.seat_model(&model);
+                            d.focus_effort_if_any();
+                        }
+                    }
+                }
+                NsHit::RunnerPick(i) => {
+                    if let Some(d) = &mut self.new_studio
+                        && let Some(pick) = &mut d.runner_pick
+                    {
+                        pick.sel = *i;
+                        let runner = pick.chosen().map(str::to_string);
+                        d.runner_pick = None;
+                        if let Some(runner) = runner {
+                            d.seat_runner(&runner);
+                            d.open_model_pick();
                         }
                     }
                 }

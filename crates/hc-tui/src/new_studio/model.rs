@@ -381,6 +381,8 @@ pub(crate) fn id_error(id: &str, existing: &[String]) -> Result<(), String> {
 /// the step-1 repository picker's own idiom.
 #[derive(Debug)]
 pub(crate) struct ModelPick {
+    /// `true` when this list is picking a runner rather than a model.
+    pub runner: bool,
     /// The offer rows: `"auto"` first, then the catalog deduped —
     /// a pick commits the entry's name verbatim, like `e` typed it.
     pub options: Vec<String>,
@@ -399,6 +401,26 @@ impl ModelPick {
         options.extend(models.iter().filter(|m| m.as_str() != "auto").cloned());
         let sel = options.iter().position(|m| m == current).unwrap_or(0);
         ModelPick {
+            runner: false,
+            options,
+            sel,
+            scroll: 0,
+            filter: TextEditor::new("", false),
+        }
+    }
+
+    /// The RUNNER cell's picker: every seatable runner, current first
+    /// selected. It deliberately reuses the model list's filter and
+    /// window behavior — the two chained lists are the same control.
+    pub(crate) fn runners(rows: &[RunnerRow], current: &str) -> Self {
+        let options: Vec<String> = rows
+            .iter()
+            .filter(|r| r.found())
+            .map(|r| r.runner.clone())
+            .collect();
+        let sel = options.iter().position(|r| r == current).unwrap_or(0);
+        ModelPick {
+            runner: true,
             options,
             sel,
             scroll: 0,
