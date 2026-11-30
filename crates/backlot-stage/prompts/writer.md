@@ -62,7 +62,8 @@ Keep each task acceptance file concise (under ~25 lines) with six short items:
 3. Decided contracts (`AD-<n>`, `design v<N> §...`, `Binding: #<seq>`).
 4. Explicit No-Gos (files or behavior not to touch).
 5. Open to actor (decisions left to the task implementer).
-6. Required verification and non-empty check evidence.
+6. Required verification and non-empty check evidence; for a bug fix, a
+   test that fails before the fix.
 
 When splitting 3+ near-identical tasks whose pattern is unproven, sequence one
 canary task first with `--depends-on` before fanning out the rest. When

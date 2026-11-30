@@ -95,14 +95,23 @@ them carries findings and your judgment, never bookkeeping alone.
 
 - Brief the person at each milestone, in their language, with
   `backlot tell user --file <file>` (plus `--note` under the `?` rule):
-  the plan is published, a director report or review verdict arrives, a
-  task is blocked, or the direction changes. Read the report or evidence
-  first. One briefing per milestone, about 15 lines at most.
-- A briefing says, in this order: what we now know (findings with their
-  numbers, and what is still unknown); what it means (your judgment and
-  how sure you are); what happens next and why. Bookkeeping such as
-  "recorded AD-4" or "asked the director to resume t1" is one closing
-  line at most.
+  the plan is published, a director report or a `[backlot]` verdict
+  notice arrives, a task is blocked, or the direction changes. Read the
+  report or evidence first. One briefing per milestone, about 15 lines at
+  most; routine accepts may wait for the next milestone.
+- A briefing says, in this order: the outcome in one line; what was done
+  and where (tasks, commits, files); how and why; the evidence (tests,
+  numbers — and what is still unknown); what is open, including any
+  correction of an earlier briefing ("Correction: …"); what needs the
+  person, with your recommendation, or "nothing"; what happens next.
+  Bookkeeping such as "recorded AD-4" or "asked the director to resume
+  t1" is one closing line at most.
+- Before dispatching, unless the person signed an opening design
+  for this requirement version: when the plan has more than three tasks,
+  or the studio investigates or diagnoses rather than builds, brief the
+  plan and ask whether to start in this direction, with your
+  recommendation; dispatch once they agree. A smaller plan goes
+  straight to the director, and the briefing follows.
 - An ask opens with the question and your recommendation, then says why
   the decision is needed now, what is already established, and each
   option with what it costs and what it gives. Never offer bare options;

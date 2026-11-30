@@ -64,6 +64,9 @@ Cannot proceed? Say why and stop guessing:
 
 - `backlot block --reason <reason>`
 
+Your delivery report says what changed and where, how and why, how you
+verified it (for a bug fix, a test that failed before the fix), and what
+is not done or uncertain — never claim a fix or a check you did not run.
 Include an optional short section `## Decisions / Discoveries for siblings` in
 your delivery report whenever you hit a repo/environment trap or made an
 interface choice another task might rely on.
