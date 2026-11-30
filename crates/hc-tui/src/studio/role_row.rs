@@ -83,7 +83,7 @@ const BADGES: &[BadgeSpec] = &[
         badge: RoleBadge::Supervisor,
         glyph: "Ⓢ",
         token: BadgeToken::Rose,
-        title: "Supervising Producer",
+        title: "Supervising Producer · 监制",
     },
     BadgeSpec {
         key: "actor",
@@ -151,6 +151,21 @@ mod badge_table_tests {
                 spec.glyph
             );
         }
+    }
+
+    #[test]
+    fn supervisor_label_carries_the_cjk_credit() {
+        let role: backlot_model::event::RoleSummary = serde_json::from_value(serde_json::json!({
+            "role": "supervisor",
+            "name": "supervisor",
+            "runner": "fake",
+            "model": "m",
+            "state": "live"
+        }))
+        .unwrap();
+        let label = super::role_label(&role);
+        assert!(label.contains('Ⓢ'), "{label}");
+        assert!(label.contains("监制"), "{label}");
     }
 }
 
