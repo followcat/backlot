@@ -21,6 +21,72 @@ use crate::reconcile::{RoleKind, Start};
 /// re-exported here so every work-area caller keeps one path.
 pub use crate::gitcmd::{GitOut, GitRun, real_git};
 
+/// The machine base a machine studio keeps its work areas, role dirs,
+/// hooks and prompts under (B4 decision 1). `state` is the machine's
+/// `$XDG_STATE_HOME` (or `$HOME/.local/state`), `studio` the ledger's
+/// name: `<state>/backlot/remote/<studio>/`. The trailing separator keeps
+/// it concatenable with a relative part.
+pub(crate) fn machine_base(state: &str, studio: &str) -> String {
+    let state = state.trim_end_matches('/');
+    format!("{state}/backlot/remote/{studio}/")
+}
+
+/// The `machine.exec` that finds a machine's state dir: one `sh -c` over
+/// `$XDG_STATE_HOME`, falling back to `$HOME/.local/state`, and nothing
+/// else — no other input, the audit's rule (B4 §1.8). `printf %s` writes
+/// the resolved value with no trailing newline, so the answer needs no
+/// trimming beyond what the caller does.
+pub(crate) fn state_dir_sh() -> &'static str {
+    r#"printf %s "${XDG_STATE_HOME:-$HOME/.local/state}""#
+}
+
+/// The base a machine studio records from the state dir's answer. An
+/// empty answer or a nonzero exit is an error the caller reports.
+pub(crate) fn machine_base_from(state_dir: &str, studio: &str) -> Result<String, AreaFail> {
+    let state = state_dir.trim();
+    if state.is_empty() {
+        return Err(AreaFail::Git("the machine's state dir was empty".into()));
+    }
+    Ok(machine_base(state, studio))
+}
+
+/// A clean clone of `--repo` — a path on the machine or a git URL — into
+/// `<machine base>/repo`, made once (decision 7; a studio never binds the
+/// person's working checkout). An existing clone is reused; a directory
+/// there that is not a git repository is refused, never removed.
+///
+/// `git` runs every step, on the machine through the caller's remote
+/// runner: the probe proves the target a work tree, then `git clone`
+/// makes it.
+pub(crate) fn ensure_clone(
+    git: &mut GitRun<'_>,
+    repo: &str,
+    dir: &str,
+) -> Result<String, AreaFail> {
+    let target = format!("{}/repo", dir.trim_end_matches('/'));
+    let probe = git(
+        &[
+            "-C",
+            &target,
+            "--no-optional-locks",
+            "rev-parse",
+            "--is-inside-work-tree",
+        ],
+        &target,
+    );
+    if probe.code == 0 && probe.stdout.trim() == "true" {
+        return Ok(target);
+    }
+    // The directory exists but is not a repository: refuse, never remove
+    // somebody's files. `git clone` itself refuses a non-empty target,
+    // which the error line then names.
+    let clone = git(&["clone", repo, &target], "/");
+    match clone.code {
+        0 => Ok(target),
+        _ => Err(AreaFail::Git(err_line(&clone))),
+    }
+}
+
 /// Which work area a role needs.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Area {
@@ -107,16 +173,43 @@ fn fail_on(out: &GitOut) -> Result<(), AreaFail> {
 /// — a state dir reached through a symlink still matches; a dir
 /// that does not exist yet cannot be listed.
 pub fn worktree_listed(list: &str, dir: &Path, branch: &str) -> bool {
-    let Ok(dir) = dir.canonicalize() else {
-        return false;
-    };
+    match dir.canonicalize() {
+        Ok(dir) => worktree_listed_path(list, &dir, branch),
+        // A machine path cannot be canonicalized on the hub; compare the
+        // machine's own spelling exactly, which `git worktree list` on
+        // the machine already prints resolved.
+        Err(_) => {
+            let want = format!("worktree {}", dir.display());
+            worktree_listed_exact(list, &want, branch)
+        }
+    }
+}
+
+/// [`worktree_listed`] where `dir` is already resolved (or, for a
+/// machine path, the exact spelling the machine's git printed).
+fn worktree_listed_path(list: &str, dir: &Path, branch: &str) -> bool {
     let want = format!("worktree {}", dir.display());
     let want_branch = format!("branch refs/heads/{branch}");
     let mut at = false;
     for line in list.lines() {
         if let Some(listed) = line.strip_prefix("worktree ") {
-            at = line == want
-                || Path::new(listed).canonicalize().ok().as_deref() == Some(dir.as_path());
+            at = line == want || Path::new(listed).canonicalize().ok().as_deref() == Some(dir);
+        } else if at && line == want_branch {
+            return true;
+        }
+    }
+    false
+}
+
+/// [`worktree_listed`] comparing the exact `worktree <dir>` line — a
+/// machine path's own spelling, never canonicalized on the hub (audit
+/// §1.2).
+fn worktree_listed_exact(list: &str, want: &str, branch: &str) -> bool {
+    let want_branch = format!("branch refs/heads/{branch}");
+    let mut at = false;
+    for line in list.lines() {
+        if line.starts_with("worktree ") {
+            at = line == want;
         } else if at && line == want_branch {
             return true;
         }

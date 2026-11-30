@@ -279,6 +279,7 @@ fn auto_answer_coverage_accepts_readonly_and_refuses_secret() {
         push: Default::default(),
         design_gate: backlot_model::event::DesignGate::Off,
         machine: None,
+        worker_dir: None,
     });
     let mut env = crate::cli::Env::default();
     env.vars.insert(

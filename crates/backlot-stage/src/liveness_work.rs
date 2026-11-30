@@ -58,6 +58,27 @@ pub(crate) fn role_work_roots(dir: &Path, state: &StudioState, role: &str) -> Ve
     roots
 }
 
+/// A machine studio's role work roots (B4 slice 3): the same layout as
+/// [`role_work_roots`] but under the machine base the stage recorded, so
+/// the paths are the machine's own spelling. A no-git studio shares one
+/// root; a machine studio binds one clone, so there are no members.
+pub(crate) fn machine_role_work_roots(base: &str, state: &StudioState, role: &str) -> Vec<PathBuf> {
+    let Some(cfg) = state.studio.as_ref() else {
+        return Vec::new();
+    };
+    if cfg.no_git {
+        return vec![PathBuf::from(&cfg.repo)];
+    }
+    let work = match role {
+        "director" => PathBuf::from(base).join("work").join("integration"),
+        _ => match actor_task(role) {
+            Some(task) => PathBuf::from(base).join("work").join(task),
+            None => PathBuf::from(base).join("repo"),
+        },
+    };
+    vec![work]
+}
+
 /// Inspect `HEAD`, resolved ref, `.git/index` mtime, and (when `run_status` is
 /// set) a hash of `git --no-optional-locks status --porcelain` across `roots`.
 /// Never walks `target/`, `node_modules/`, or `.git/objects/`.
@@ -106,6 +127,55 @@ pub(crate) fn real_work_area(
         {
             let ns = dur.as_nanos();
             snap.index_mtime_ns = Some(snap.index_mtime_ns.map_or(ns, |cur| cur.max(ns)));
+        }
+    }
+    if run_status && ran_ok {
+        snap.status_hash = Some(fnv1a64(status_buf.as_bytes()));
+    }
+    snap
+}
+
+/// A machine studio's work-area sample (B4 slice 3): `HEAD` and an
+/// optional `git status --porcelain` hash, all through `git` on the
+/// machine. No `.git/index` mtime — `file.read` has none — so the status
+/// hash and the HEAD signature alone must be able to move the WorkArea
+/// source (the audit's rule, §1.8).
+pub(crate) fn machine_work_area(
+    roots: &[PathBuf],
+    run_status: bool,
+    git: &mut GitRun<'_>,
+) -> WorkAreaSnap {
+    let mut snap = WorkAreaSnap::default();
+    let mut status_buf = String::new();
+    let mut ran_ok = false;
+    for root in roots {
+        let root_s = root.to_string_lossy().into_owned();
+        let head = git(
+            &["-C", &root_s, "--no-optional-locks", "rev-parse", "HEAD"],
+            &root_s,
+        );
+        if head.code == 0 {
+            snap.head_sig
+                .push_str(&format!("{root_s}|{}\n", head.stdout.trim()));
+        }
+        if run_status {
+            let out = git(
+                &[
+                    "--no-optional-locks",
+                    "-C",
+                    &root_s,
+                    "status",
+                    "--porcelain",
+                ],
+                &root_s,
+            );
+            if out.code == 0 {
+                ran_ok = true;
+                status_buf.push_str(&root_s);
+                status_buf.push('\n');
+                status_buf.push_str(&out.stdout);
+                status_buf.push('\0');
+            }
         }
     }
     if run_status && ran_ok {

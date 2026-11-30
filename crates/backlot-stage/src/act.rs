@@ -222,6 +222,9 @@ struct LaunchCall<'a> {
     launch: &'a runners::Launch,
     runner_env: BTreeMap<String, String>,
     prompt_hash: Option<String>,
+    /// The work area `ensure` just produced — a hub path for a hub
+    /// studio, the machine base's role dir for a machine studio.
+    cwd: &'a str,
 }
 
 /// The labels a role terminal carries (design.md "Role terminals").
@@ -254,6 +257,100 @@ pub(crate) fn role_tab(state: &StudioState, role: &str, task: Option<&str>) -> S
 }
 
 impl Stage {
+    /// The work area of a role in a machine studio (B4 slice 3): find the
+    /// machine base once (recording `studio.worker`), make the clean clone
+    /// of the bound repo there, then lay the worktrees under the base. Git
+    /// runs on the machine through `machine.exec`. The returned string is
+    /// the machine path a `terminal.run` cwd takes.
+    async fn ensure_machine_area(
+        &self,
+        dir: &Path,
+        state: &StudioState,
+        studio: &str,
+        machine: &str,
+        start: &Start,
+        area: &workareas::Area,
+    ) -> Result<Result<String, AreaFail>, Fail> {
+        // A no-git studio has no work areas and shares its bound path
+        // between every role, exactly like a hub studio; it needs neither
+        // the machine base nor a clone.
+        if start.no_git {
+            return Ok(Ok(start.repo.clone()));
+        }
+        // The base: the recorded `worker_dir`, or one `machine.exec` that
+        // finds the machine's state dir. A replay reads the recorded path
+        // and never calls the machine again.
+        let base = match state.studio.as_ref().and_then(|s| s.worker_dir.clone()) {
+            Some(base) => base,
+            None => {
+                // One blocking `machine.exec` finds the state dir; run it
+                // off the current-thread runtime so the core's pump can
+                // deliver the reply.
+                let exec = self.exec_bridge.clone();
+                let machine_name = machine.to_string();
+                let found = tokio::task::spawn_blocking(move || {
+                    crate::remote_git::exec_line(
+                        &exec,
+                        &machine_name,
+                        workareas::state_dir_sh(),
+                        crate::remote_git::git_timeout_secs(),
+                    )
+                })
+                .await
+                .map_err(|e| Fail::refused(format!("machine exec task: {e}")))?;
+                let state_dir = match found {
+                    Ok(out) if out.code == 0 => out.stdout,
+                    Ok(out) => return Ok(Err(AreaFail::Git(workareas::err_line(&out)))),
+                    Err(e) => return Ok(Err(AreaFail::Git(e.line()))),
+                };
+                let base = match workareas::machine_base_from(&state_dir, studio) {
+                    Ok(base) => base,
+                    Err(fail) => return Ok(Err(fail)),
+                };
+                record(dir, EventKind::StudioWorker { path: base.clone() })?;
+                base
+            }
+        };
+        // Git runs on the machine through `machine.exec{on}`. The git seam
+        // is synchronous but the stage's runtime is current-thread and the
+        // core's pump runs on it, so a blocking remote git call must run on
+        // a blocking thread — otherwise the pump could never deliver the
+        // reply and the tick would deadlock.
+        let machine_name = machine.to_string();
+        let exec = self.exec_bridge.clone();
+        let repo_in = start.repo.clone();
+        let base_in = base.clone();
+        let studio_in = studio.to_string();
+        let area_in = area.clone();
+        let no_git = start.no_git;
+        let ensured = tokio::task::spawn_blocking(move || {
+            let remote = crate::driver::HcRemoteDriver::with_exec(
+                machine_name,
+                crate::driver::shared_git(),
+                exec,
+            );
+            let mut git = remote.owned_git();
+            // The clean clone: a machine studio binds a clone the stage
+            // makes from the given repo — a path on the machine or a git
+            // URL — never the person's working checkout (decision 7).
+            let repo = workareas::ensure_clone(&mut *git, &repo_in, &base_in)?;
+            // The worktrees go under the machine base. A workspace on a
+            // machine is a single clone, so `members` is empty here.
+            workareas::ensure(
+                &mut *git,
+                &studio_in,
+                &repo,
+                &[],
+                no_git,
+                Path::new(&base_in),
+                &area_in,
+            )
+        })
+        .await
+        .map_err(|e| Fail::refused(format!("machine git task: {e}")))?;
+        Ok(ensured.map(|p| p.to_string_lossy().into_owned()))
+    }
+
     /// `terminal.kill` then `terminal.rm`, tolerating a terminal that
     /// is already gone. `address` is the hc address (`t7`).
     pub(crate) async fn remove(&self, address: &str) -> Result<(), Fail> {
@@ -277,6 +374,7 @@ impl Stage {
             launch,
             runner_env,
             prompt_hash,
+            cwd,
         } = call;
         // A runner's per-launch filesystem prep — cursor's
         // isolated tree — before anything starts. A failure is an
@@ -347,19 +445,20 @@ impl Stage {
         let role_dir = dir.join("roles").join(&start.role);
         crate::guard::prepare_role_with(&*self.driver, &role_dir, &self.exe_dir)
             .map_err(|e| Fail::refused(format!("guard files: {e}")))?;
-        let cwd = workareas::role_dir(dir, &start.repo, &start.role, start.no_git);
-        // B4 slice 3: `cwd` is a hub path today. A machine studio needs
-        // the same directory on the machine (the machine base, decision
-        // 1); slice 3 makes `workareas::ensure` produce it there.
-        // A studio with a machine (B4) launches on it: `terminal.run{on}`
-        // and the answer's `host-b/t7`, which the ledger records and
-        // every later call addresses. A studio without one launches here
-        // exactly as before.
+        // The cwd is the work area `ensure` produced: a hub path for a
+        // hub studio, the machine base's own role dir for a machine
+        // studio (B4 slice 3). A studio with a machine launches on it:
+        // `terminal.run{on}` and the answer's `host-b/t7`, which the
+        // ledger records and every later call addresses.
         let machine = state.studio.as_ref().and_then(|s| s.machine.clone());
         let remote;
         let driver: &dyn crate::driver::MachineDriver = match &machine {
             Some(name) => {
-                remote = crate::driver::HcRemoteDriver::with_git(name.clone(), self.git.clone());
+                remote = crate::driver::HcRemoteDriver::with_exec(
+                    name.clone(),
+                    self.git.clone(),
+                    self.exec_bridge.clone(),
+                );
                 &remote
             }
             None => &*self.driver,
@@ -370,7 +469,7 @@ impl Stage {
                 RunParams {
                     argv: launch.argv.clone(),
                     name: Some(start.terminal.clone()),
-                    cwd: Some(cwd.to_string_lossy().into_owned()),
+                    cwd: Some(cwd.to_string()),
                     env: role_env(
                         studio,
                         start,
@@ -594,26 +693,33 @@ impl Stage {
                 // The role's work area (D10): a pure plan over the
                 // injected git runner. A failure raises the matching
                 // attention once per role and reason and the start
-                // retries on a later tick.
+                // retries on a later tick. A machine studio's work area
+                // lives on the machine, under its base (B4 decision 1);
+                // a hub studio's is exactly as before.
                 let area = workareas::area_of(start);
-                // B4 slice 3: a machine studio's work area must live on
-                // the machine (`machine.exec{on}` and the machine base
-                // from decision 1). Today this ensures it on the hub and
-                // hands the hub path to `terminal.run`; slice 3 moves it.
-                let cwd = match workareas::ensure(
-                    &mut *self.driver.git(),
-                    studio,
-                    &start.repo,
-                    &start.members,
-                    start.no_git,
-                    dir,
-                    &area,
-                ) {
+                let machine = state.studio.as_ref().and_then(|s| s.machine.clone());
+                let ensured = match &machine {
+                    Some(name) => {
+                        self.ensure_machine_area(dir, state, studio, name, start, &area)
+                            .await?
+                    }
+                    None => workareas::ensure(
+                        &mut *self.driver.git(),
+                        studio,
+                        &start.repo,
+                        &start.members,
+                        start.no_git,
+                        dir,
+                        &area,
+                    )
+                    .map(|p| p.to_string_lossy().into_owned()),
+                };
+                let cwd = match ensured {
                     Ok(cwd) => {
                         for kind in work_area_cleared_events(state, &start.role) {
                             record(dir, kind)?;
                         }
-                        cwd.to_string_lossy().into_owned()
+                        cwd
                     }
                     Err(fail) => {
                         let (reason, detail) = match fail {
@@ -738,6 +844,7 @@ impl Stage {
                                 launch: launch.as_ref(),
                                 runner_env,
                                 prompt_hash,
+                                cwd: &cwd,
                             })
                             .await?
                         {

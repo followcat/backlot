@@ -429,6 +429,7 @@ fn audit_start_prompt_clean_context_and_role_instructions() {
             push: Default::default(),
             design_gate: DesignGate::Off,
             machine: None,
+            worker_dir: None,
         }),
         ..StudioState::default()
     };

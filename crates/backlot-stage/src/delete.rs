@@ -19,7 +19,7 @@ use crate::delete_ops::{
     utc_stamp_now,
 };
 use crate::delete_render::format_report;
-use crate::driver::{LocalDriver, MachineDriver};
+use crate::driver::LocalDriver;
 use crate::link;
 use crate::prune::{self, Plan, Step};
 use crate::store;
@@ -209,9 +209,14 @@ pub(crate) async fn execute(
         }
     }
 
-    // Step 3: Prune worktrees and branches safely.
+    // Step 3: Prune worktrees and branches safely. A machine studio's
+    // trees live on its machine under its base, and git runs there through
+    // `machine.exec`; a hub studio keeps its dir and local git.
     let cfg = state.studio.as_ref().expect("checked studio exists");
-    let mut git = driver.git();
+    let work_dir = crate::remote_git::work_base(Some(cfg), &dir).unwrap_or_else(|| dir.clone());
+    let prune_driver =
+        crate::remote_git::driver_for(Some(cfg), crate::driver::shared_git(), client);
+    let mut git = prune_driver.git();
     let git = &mut **git;
     let (plan, mut steps) = prune::plan(git, cfg);
     let repos = match plan {
@@ -225,7 +230,17 @@ pub(crate) async fn execute(
     };
     for repo in repos {
         let label = (!cfg.members.is_empty()).then(|| prune::member_leaf(&repo));
-        match prune::prune_studio(git, id, &dir, &repo, label.as_deref(), dry_run, force) {
+        let remote = cfg.machine.is_some();
+        match prune::prune_studio_tree(
+            git,
+            id,
+            &work_dir,
+            &repo,
+            label.as_deref(),
+            dry_run,
+            force,
+            remote,
+        ) {
             Ok(more) => steps.extend(more),
             Err(e) if cfg.members.is_empty() => return Err(e),
             Err(e) => steps.push(Step::KeptRepo(

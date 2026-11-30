@@ -429,6 +429,7 @@ fn binding(repo: &str, members: &[&str], no_git: bool) -> StudioConfig {
         push: Default::default(),
         design_gate: backlot_model::event::DesignGate::Off,
         machine: None,
+        worker_dir: None,
     }
 }
 

@@ -161,6 +161,10 @@ pub(crate) struct Stage {
     /// fake in tests. Shared with `driver`, so a test's replacement is
     /// what every routed git call uses.
     pub(crate) git: crate::driver::SharedGit,
+    /// The `machine.exec` bridge a machine studio's git, base discovery
+    /// and clone run through (B4 slice 3). Built once from `client`; a
+    /// test may replace it with a fake.
+    pub(crate) exec_bridge: crate::remote_git::ExecBridge,
     /// How a stage check spawns — `checkrun::real_spawn` live, a
     /// fake in tests.
     pub(crate) spawn_check: Box<checkrun::Spawn>,
@@ -1101,6 +1105,7 @@ impl Stage {
     /// `sample_work`/`deliver` need no base or state dir.
     pub(crate) fn for_test(client: Client) -> Stage {
         let git = crate::driver::shared_git();
+        let exec_bridge = crate::remote_git::client_bridge(client.clone());
         Stage {
             client,
             base: PathBuf::new(),
@@ -1111,6 +1116,7 @@ impl Stage {
             exec: Box::new(discover::real_exec),
             driver: Box::new(crate::driver::LocalDriver::with_git(git.clone())),
             git,
+            exec_bridge,
             spawn_check: Box::new(checkrun::real_spawn),
             checking: std::cell::RefCell::new(BTreeMap::new()),
             spawn_outward: Box::new(checkrun::real_spawn_argv),
@@ -1254,6 +1260,7 @@ async fn run_impl(
         None => exe_dir.to_string_lossy().into_owned(),
     };
     let git = crate::driver::shared_git();
+    let exec_bridge = crate::remote_git::client_bridge(link.client.clone());
     let mut stage = Stage {
         client: link.client.clone(),
         base: base.clone(),
@@ -1264,6 +1271,7 @@ async fn run_impl(
         exec: Box::new(discover::real_exec),
         driver: Box::new(crate::driver::LocalDriver::with_git(git.clone())),
         git,
+        exec_bridge,
         spawn_check: Box::new(checkrun::real_spawn),
         checking: std::cell::RefCell::new(BTreeMap::new()),
         spawn_outward: Box::new(checkrun::real_spawn_argv),

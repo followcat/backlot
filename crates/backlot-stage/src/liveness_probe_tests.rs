@@ -138,6 +138,7 @@ fn restart_keeps_stall_open_until_newer_evidence() {
         terminal_working: false,
         activity_revision: None,
         local_machine: false,
+        work_area_remote: false,
         pid: None,
         work_roots: &[],
         ledger: Some(&old_ledger),

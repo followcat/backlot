@@ -402,6 +402,48 @@ pub(crate) fn resolve_base(
     }
 }
 
+/// The driver a studio's range/cast/deliver gate runs git through: a
+/// [`crate::driver::LocalDriver`] for a hub studio; for a machine studio,
+/// an [`crate::driver::HcRemoteDriver`] whose git runs `machine.exec{on}`.
+/// A machine studio needs the core, so this connects once; a caller
+/// already inside an async runtime (the request queue) cannot block a new
+/// one here, so it keeps the hub driver — slice 5 moves the role CLI fully
+/// onto the machine.
+fn gate_driver(state: &backlot_model::state::StudioState) -> Box<dyn crate::driver::MachineDriver> {
+    let git = crate::driver::shared_git();
+    let machine = state.studio.as_ref().and_then(|s| s.machine.clone());
+    let Some(machine) = machine else {
+        return Box::new(crate::driver::LocalDriver::with_git(git));
+    };
+    if tokio::runtime::Handle::try_current().is_ok() {
+        // B4 slice 5: the role CLI on the machine resolves its own range.
+        return Box::new(crate::driver::LocalDriver::with_git(git));
+    }
+    // The terminal carries the core pin (`HC_SESSION`/`HC_CORE_SOCKET`);
+    // one connection gives the `machine.exec` bridge. A failure leaves the
+    // local runner, whose git then reports the machine path as missing and
+    // the check refuses with a clear error rather than pretending.
+    match crate::link::runtime().and_then(|rt| {
+        rt.block_on(async { crate::link::connect(&crate::cli::Env::process(), None, None).await })
+    }) {
+        Ok(link) => Box::new(crate::driver::HcRemoteDriver::with_exec(
+            machine,
+            git,
+            crate::remote_git::client_bridge(link.client),
+        )),
+        Err(_) => Box::new(crate::driver::LocalDriver::with_git(git)),
+    }
+}
+
+/// The hub studio dir a studio's work areas sit under, or its machine base
+/// for a machine studio — the `work/<task>` root the range gate reads.
+pub(crate) fn work_root(state: &backlot_model::state::StudioState, hub_dir: &Path) -> PathBuf {
+    match crate::remote_git::work_base(state.studio.as_ref(), hub_dir) {
+        Some(base) => base,
+        None => hub_dir.to_path_buf(),
+    }
+}
+
 /// Run the command; the string is printed on stdout on success.
 pub fn run(args: &[String], env: &Env) -> Result<String, Fail> {
     run_stdin(args, env, None)
@@ -566,14 +608,21 @@ pub(crate) fn exec_event(
         if t.cast.is_none() {
             return Err(Fail::refused(format!("task '{task}' has no cast")));
         }
-        let driver = crate::driver::LocalDriver::new();
+        let driver = gate_driver(&state);
+        let wroot = work_root(&state, &dir);
         if t.is_readonly_or_audit() {
             if commits.is_some() {
                 return Err(Fail::refused(format!(
                     "task '{task}' is readonly: omit --commits and pass --report only"
                 )));
             }
-            crate::range::check_readonly_clean_with(&driver, &dir, &caller.studio, &task, &state)?;
+            crate::range::check_readonly_clean_with(
+                &*driver,
+                &wroot,
+                &caller.studio,
+                &task,
+                &state,
+            )?;
             *commits = Some(String::new());
         } else {
             let Some(spec) = commits.as_deref() else {
@@ -583,8 +632,8 @@ pub(crate) fn exec_event(
                 )));
             };
             *commits = Some(crate::range::check_range_with(
-                &driver,
-                &dir,
+                &*driver,
+                &wroot,
                 &caller.studio,
                 &task,
                 &state,
@@ -611,8 +660,9 @@ pub(crate) fn exec_event(
     {
         let task = caller.task.clone().unwrap_or_default();
         let state = load(&dir)?;
-        let driver = crate::driver::LocalDriver::new();
-        crate::range::check_dependencies_with(&driver, &dir, &caller.studio, &state, &task)?;
+        let driver = gate_driver(&state);
+        let wroot = work_root(&state, &dir);
+        crate::range::check_dependencies_with(&*driver, &wroot, &caller.studio, &state, &task)?;
     }
     // Hollywood's own ledger keeps its copy of a message it sent a
     // studio's producer (R26) — the `message.queued` just recorded is

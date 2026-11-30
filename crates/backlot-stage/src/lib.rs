@@ -50,6 +50,7 @@ pub(crate) mod doc_req;
 mod draft;
 mod driver;
 mod exchange_read;
+mod exec_bridge;
 mod gitcmd;
 mod guard;
 mod guard_git;
@@ -150,6 +151,7 @@ mod readonly_path;
 mod reasons;
 pub mod reconcile;
 mod relabel;
+mod remote_git;
 pub mod render;
 mod repo_note;
 mod repos;
@@ -331,6 +333,8 @@ mod guard_line_tests;
 mod guard_tests;
 #[cfg(test)]
 mod guide_tests;
+#[cfg(test)]
+mod machine_git_tests;
 #[cfg(test)]
 mod machine_tests;
 

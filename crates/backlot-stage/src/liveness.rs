@@ -45,6 +45,10 @@ pub(crate) struct ObserveInput<'a> {
     pub terminal_working: bool,
     pub activity_revision: Option<u64>,
     pub local_machine: bool,
+    /// The role runs on another machine (B4): its work area is sampled
+    /// through `machine.exec` (no hub `/proc`, no `.git/index` mtime), so
+    /// the WorkArea source runs even though `local_machine` is false.
+    pub work_area_remote: bool,
     pub pid: Option<u32>,
     pub work_roots: &'a [PathBuf],
     pub ledger: Option<&'a RoleLastEvent>,
@@ -130,7 +134,9 @@ impl Evidence {
             }
             ev.procs = to_proc_map(tree);
         }
-        if input.local_machine && !input.work_roots.is_empty() {
+        let sample_work_area =
+            (input.local_machine || input.work_area_remote) && !input.work_roots.is_empty();
+        if sample_work_area {
             ev.last_status_sample_ms = Some(now_ms);
             let snap = work_read(input.work_roots, true, git);
             if has_work_area(&snap) {
@@ -170,6 +176,10 @@ impl Evidence {
         self.check_screen(input, now_ms, &mut moved);
         if input.local_machine {
             self.check_procs(input, now_ms, proc_read, &mut moved);
+        }
+        // A machine role's work area is sampled too (no hub `/proc`), so
+        // the status hash and HEAD can move the source on their own.
+        if input.local_machine || input.work_area_remote {
             self.check_work_area(input.work_roots, now_ms, work_read, git, &mut moved);
         }
         if let Some(ev) = input.ledger

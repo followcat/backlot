@@ -67,6 +67,7 @@ fn summary(studio: &str, roles: Vec<RoleSummary>) -> Summary {
             next: None,
             repo: None,
             machine: None,
+            worker_dir: None,
             ready_to_finish: false,
             tasks_done: 0,
             tasks_total: 0,

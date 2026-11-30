@@ -282,6 +282,7 @@ fn evidence_tracks_last_work_area_change_ms_and_resets_on_file_or_commit() {
         terminal_working: true,
         activity_revision: None,
         local_machine: true,
+        work_area_remote: false,
         pid: None,
         work_roots: &roots,
         ledger: None,
