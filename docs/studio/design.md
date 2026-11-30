@@ -8,6 +8,16 @@ The film studio is what the user sees and talks to. Under it are three plain mec
 entry point (the producer), a ledger that holds requirements, tasks and evidence, and independent work areas for actors.
 Role conversations do not drive the work by themselves. A task moves only when the ledger records that it moved.
 
+A backlot studio is one production. Its credits are:
+
+| backlot | Credit | 中文 | Badge |
+|---|---|---|---|
+| the person | Executive Producer / showrunner: final cut | 出品人 / 总制片 | — |
+| Hollywood | studio or network executive | 片方 | ✦ |
+| `supervisor` | **Supervising Producer**: #2, acts for the showrunner | 监制 | **Ⓢ** |
+| `producer` | Producer: carries out the EP's vision, liaison, reports | 执行制片 | Ⓟ |
+| `director` / `writer` / actors | Director / Writer / cast | 导演 / 编剧 / 演员 | Ⓓ Ⓦ Ⓐ |
+
 Alternatives considered for R03: a flat agent group chat loses the single entry point and has no owner for integration.
 A pure task graph is good for ordering but gives the user nothing to talk to. A shared blackboard alone has no one
 accountable for acceptance. The studio combines the useful parts of each.
@@ -42,16 +52,16 @@ It carries out and records decisions; it does not make them. Judgement belongs t
 The cast's `[limits]` table caps how many live roles one runner may carry — `claude = 3`, `devin = 1` — an account's
 rate limit is shared by every session on it. Every live role on the runner counts, fixed roles and actors alike, and a
 role being started counts too; a missing runner is unlimited. A wanted start that would pass the cap waits — held
-starts go in the order producer, director, writer, then actors by task priority and task seq — retried every tick
+starts go in the order producer, director, writer, supervisor, then actors by task priority and task seq — retried every tick
 until a slot frees, with nothing recorded for the wait. `backlot status` and the panel show
 `waiting for a <runner> slot` on the held role. The cap is per studio: two studios on one account each count only
 their own roles. `studio new` refuses a cap that can never sit its fixed roles — under the producer-and-director
-count on the runner, or at their count while the writer or a candidate shares it — because no seat could ever free
+count on the runner, or at their count while the writer, the supervisor or a candidate shares it — because no seat could ever free
 for the rest. A held role accrues no task budget and owes nothing until its first `role.started`, which then becomes
 the floor for its obligations' age.
 
 On top of the per-runner caps, the cast's `max_actors` (default 4) caps how many actors play at once. Only actors
-count — the producer, the director and the writer never fill an actor slot — and an actor being started counts too.
+count — the fixed roles never fill an actor slot — and an actor being started counts too.
 A candidate is a *kind* of actor, not a person: one candidate may be cast to several tasks at once, each cast a
 separate actor with its own terminal, worktree and branch. A wanted actor past the cap waits with
 `waiting for an actor slot` (distinct from a `[limits]` wait) and starts the tick an actor closes; `backlot status`

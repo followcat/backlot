@@ -75,7 +75,7 @@ prints `already at ledger v1`.
 | `role.approval` | role, decision (`allow` or `deny`) |
 | `studio.finished` | reason |
 | `studio.reopened` | reason, optional `card` — `user` only; clears the finished marker so recasts, cast changes and new tasks work again |
-| `studio.halted` | `reason` — any studio role (`producer`, `director`, `writer`, `actor-<task>-c<n>`) or `user`; freezes new `task.cast` / `dispatch` without killing or pausing running tasks |
+| `studio.halted` | `reason` — any studio role (`producer`, `director`, `writer`, `supervisor`, `actor-<task>-c<n>`) or `user`; freezes new `task.cast` / `dispatch` without killing or pausing running tasks |
 | `studio.resumed` | optional `note`, optional `false_positive` (`bool`, omitted when false) — `director`, `producer`, or `user` only; clears the active halt |
 | `req.version` | version, file, summary |
 | `plan.published` | kind (plan, acceptance), file, requirement version |
@@ -156,7 +156,7 @@ Three `message.queued` purposes carry fixed meanings: `plan request` records `pl
 `ask` as the explicit person-question mark. The writer is wanted from a
 `plan` message until the next `dispatch`; other plain `tell`/`ask` messages carry no purpose, so a
 plain `tell user` (or `tell user --note`) remains a report and never becomes a question merely
-because it is newest. When a studio role (`producer`, `director`, `writer`, or `actor-<task>-c<n>`)
+because it is newest. When a studio role (`producer`, `director`, `writer`, `supervisor`, or `actor-<task>-c<n>`)
 calls `backlot tell user` via the CLI with `?` or `？` outside inline code spans, fenced code blocks,
 and URL query strings (`?key=`), the CLI requires either `--ask` (record a question) or `--note`
 (explicitly send as plain information) and refuses with exit code 2 otherwise; `plugin.backlot.req`
@@ -165,6 +165,8 @@ and URL query strings (`?key=`), the CLI requires either `--ask` (record a quest
 delivery until the role writes to the ledger again — so a tell to a role closed as `no longer
 desired` starts it again and delivers the message, the way a `plan` request does. A `tell` to an
 actor whose task is finished or abandoned is refused; the note names the task and its state.
+
+Two `message.queued` purposes carry supervision: `consult` is every tell to `supervisor`, and `consult-answer` is the supervisor's source-linked answer (`source_seq` names the consult). An unanswered consult makes the supervisor wanted after the writer and before actors, and emits a `supervisor owes an answer to consult <seq>` step; the answer releases the seat. An actor's consult also owes the director a source-linked copy that does not keep the director wanted on its own.
 
 Two additional `message.queued` purposes carry structured coordination without adding new studio
 event kinds:
@@ -198,7 +200,7 @@ At send time every queued message carrying a `source_seq` is checked against the
 and sends nothing — the table of what counts as stale is in `design.md`. Queued mail addressed to
 a specific task actor (`actor-<task>-c<n>`) whose session has closed for good (finished, closed,
 or exited with no resume and no live terminal for that actor id) likewise drops with reason
-`actor_closed`; mail to fixed roles (`producer`, `director`, `writer`) and to paused, recovering,
+`actor_closed`; mail to fixed roles (`producer`, `director`, `writer`, `supervisor`) and to paused, recovering,
 reopened, restarting, or still-live actors is kept. A dropped message is
 never pending again — not for the outbox, not for the idle rule that gates nudges — but it still
 counts as handled in the dedup set, so the same notice is never re-queued; a dropped message is
