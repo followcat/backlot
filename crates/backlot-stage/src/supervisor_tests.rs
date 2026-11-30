@@ -86,8 +86,7 @@ fn cast_parse_good_unknown_key_and_review_refused() {
 #[test]
 fn seating_rule_names_supervisor() {
     let (sc, env) = scratch();
-    let seated = cast_with_supervisor(2).replace("runner = \"fake\"", "runner = \"fake\"")
-        + "\n[limits]\nfake = 2\n";
+    let seated = cast_with_supervisor(2) + "\n[limits]\nfake = 2\n";
     let cast = fixture(&sc, "seat.toml", &seated);
     let msg = usage(
         &env,

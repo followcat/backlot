@@ -108,7 +108,7 @@ impl RoleBadge {
     pub(crate) fn of_glyph(glyph: char) -> Option<RoleBadge> {
         BADGES
             .iter()
-            .find(|s| s.glyph.chars().next() == Some(glyph))
+            .find(|s| s.glyph.starts_with(glyph))
             .map(|s| s.badge)
     }
 
