@@ -138,6 +138,7 @@ fn setup_studio(dir: &Path, producer_runner: &str, actor_runner: &str) {
     append(
         "user",
         EventKind::StudioCreated {
+            studio_kind: None,
             title: "acme-shop".into(),
             repo: "/home/user/acme-shop".into(),
             members: Vec::new(),

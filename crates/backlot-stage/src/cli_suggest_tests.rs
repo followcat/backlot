@@ -27,6 +27,7 @@ fn actor_a() -> ActorIdentity {
 /// candidate suggest's cross-studio join needs is `actor-a`.
 fn studio_created(repo: &str) -> EventKind {
     EventKind::StudioCreated {
+        studio_kind: None,
         title: repo.into(),
         repo: format!("/home/user/{repo}"),
         members: Vec::new(),

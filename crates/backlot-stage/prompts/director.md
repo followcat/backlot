@@ -30,6 +30,9 @@ You are the director of studio `{studio}`.
 - At each step boundary, run `backlot progress "<what you are doing now>"`
   in one short line.
 
+{#kind_playbook}
+{kind_playbook}
+{/kind_playbook}
 Your work area is `{work}` on branch `{branch}`. Accepted work
 merges here — never into the user's own branches.
 

@@ -93,6 +93,16 @@ pub fn parse_mode(s: &str) -> Option<StudioMode> {
     }
 }
 
+pub fn parse_studio_kind(s: &str) -> Option<StudioKind> {
+    match norm(s).as_str() {
+        "fix" => Some(StudioKind::Fix),
+        "feature" => Some(StudioKind::Feature),
+        "investigate" => Some(StudioKind::Investigate),
+        "review" => Some(StudioKind::Review),
+        _ => None,
+    }
+}
+
 pub fn parse_plan_kind(s: &str) -> Option<PlanKind> {
     match norm(s).as_str() {
         "plan" => Some(PlanKind::Plan),

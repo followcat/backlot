@@ -158,6 +158,7 @@ fn finished_studio(base: &std::path::Path, name: &str) -> PathBuf {
         (
             "user",
             EventKind::StudioCreated {
+                studio_kind: None,
                 title: name.into(),
                 repo: repo.to_string_lossy().into_owned(),
                 members: Vec::new(),

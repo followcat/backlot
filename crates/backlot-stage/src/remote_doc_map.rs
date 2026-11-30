@@ -210,6 +210,7 @@ pub(super) fn map(
             dry_run,
             interactive,
             mode,
+            kind,
             init,
             no_git,
             ask,
@@ -218,6 +219,11 @@ pub(super) fn map(
                 return Err(Fail::usage(
                     "studio new --interactive runs where the terminal is; \
                      pass --title, --repo and --cast for a remote studio",
+                ));
+            }
+            if kind.is_some() {
+                return Err(Fail::usage(
+                    "`--kind` on `studio new` runs on the host, not over `--server`",
                 ));
             }
             let id = crate::cli::studio_name(common, env)?;

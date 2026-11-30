@@ -60,6 +60,7 @@ fn seed_with(dir: &Path, with_check: bool, no_git: bool) {
     std::fs::create_dir_all(dir.join("repo")).unwrap();
     let repo = dir.join("repo").to_string_lossy().into_owned();
     let mut created = EventKind::StudioCreated {
+        studio_kind: None,
         title: "acme".into(),
         repo: repo.clone(),
         members: Vec::new(),

@@ -121,6 +121,7 @@ mod tests {
                     requirement_version: 1,
                     req_file: None,
                     mode: backlot_model::event::StudioMode::Standard,
+                    kind: None,
                     open_reviews: 0,
                     waiting: 0,
                     error: None,

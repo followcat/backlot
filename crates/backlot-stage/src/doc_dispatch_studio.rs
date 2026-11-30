@@ -185,6 +185,7 @@ fn studio_new(
         dry_run: false,
         interactive: false,
         mode,
+        kind: None,
         init,
         no_git,
         ask: ask_file

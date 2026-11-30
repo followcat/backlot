@@ -111,6 +111,7 @@ fn setup_studio(dir: &std::path::Path, limit_s: u32) {
     };
     for kind in [
         EventKind::StudioCreated {
+            studio_kind: None,
             title: "acme".into(),
             repo: dir.join("repo").to_string_lossy().into_owned(),
             members: Vec::new(),

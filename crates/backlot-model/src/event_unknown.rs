@@ -9,6 +9,7 @@ use crate::event::{Event, EventBy, EventKind, default_ledger_version};
 pub const KNOWN_EVENT_KINDS: &[&str] = &[
     "studio.created",
     "studio.cast",
+    "studio.kind",
     "role.started",
     "role.lost",
     "role.resumed",

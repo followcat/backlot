@@ -13,6 +13,7 @@ pub(crate) fn studio_new(common: &mut Common, it: &mut It) -> Result<(Common, Cm
     let mut repo = None;
     let mut cast_file = None;
     let mut mode = None;
+    let mut kind = None;
     let mut dry_run = false;
     let mut interactive = false;
     let mut init = false;
@@ -38,6 +39,10 @@ pub(crate) fn studio_new(common: &mut Common, it: &mut It) -> Result<(Common, Cm
             "--mode" => mode = Some(parse_mode(&it.value("--mode", U_STUDIO)?)?),
             _ if eq(&arg, "--mode").is_some() => {
                 mode = Some(parse_mode(eq(&arg, "--mode").unwrap())?)
+            }
+            "--kind" => kind = Some(parse_studio_kind(&it.value("--kind", U_STUDIO)?)?),
+            _ if eq(&arg, "--kind").is_some() => {
+                kind = Some(parse_studio_kind(eq(&arg, "--kind").unwrap())?)
             }
             "--ask" => ask_text = Some(it.value("--ask", U_STUDIO)?),
             _ if eq(&arg, "--ask").is_some() => ask_text = eq(&arg, "--ask").map(String::from),
@@ -88,6 +93,7 @@ pub(crate) fn studio_new(common: &mut Common, it: &mut It) -> Result<(Common, Cm
             dry_run,
             interactive: true,
             mode,
+            kind,
             init,
             no_git,
             ask,
@@ -102,6 +108,7 @@ pub(crate) fn studio_new(common: &mut Common, it: &mut It) -> Result<(Common, Cm
                 dry_run,
                 interactive: false,
                 mode,
+                kind,
                 init,
                 no_git,
                 ask,
@@ -120,6 +127,47 @@ fn parse_mode(v: &str) -> Result<backlot_model::event::StudioMode, Fail> {
             U_STUDIO,
         )
     })
+}
+
+/// `fix|feature|investigate|review` for `--kind`.
+fn parse_studio_kind(v: &str) -> Result<backlot_model::event::StudioKind, Fail> {
+    backlot_model::correct::parse_studio_kind(v).ok_or_else(|| {
+        usage(
+            format!("bad --kind '{v}', want fix|feature|investigate|review"),
+            U_STUDIO,
+        )
+    })
+}
+
+/// `backlot studio kind --kind <k> --reason <r>`: record or change the
+/// studio's kind — the person's, or the producer writing down what the
+/// person agreed.
+pub(crate) fn studio_kind(common: &mut Common, it: &mut It) -> Result<(Common, Cmd), Fail> {
+    let mut kind = None;
+    let mut reason = None;
+    while let Some(arg) = it.next() {
+        if arg == "-h" || arg == "--help" {
+            return Ok((std::mem::take(common), Cmd::Help(U_STUDIO_KIND)));
+        }
+        if common_flag(it, common, &arg, U_STUDIO_KIND)? {
+            continue;
+        }
+        match arg.as_str() {
+            "--kind" => kind = Some(parse_studio_kind(&it.value("--kind", U_STUDIO_KIND)?)?),
+            _ if eq(&arg, "--kind").is_some() => {
+                kind = Some(parse_studio_kind(eq(&arg, "--kind").unwrap())?)
+            }
+            "--reason" => reason = Some(it.value("--reason", U_STUDIO_KIND)?),
+            _ if eq(&arg, "--reason").is_some() => reason = eq(&arg, "--reason").map(String::from),
+            _ => return Err(usage(format!("unexpected argument '{arg}'"), U_STUDIO_KIND)),
+        }
+    }
+    let kind = kind.ok_or_else(|| usage("missing --kind", U_STUDIO_KIND))?;
+    let reason = reason.ok_or_else(|| usage("missing --reason", U_STUDIO_KIND))?;
+    if reason.trim().is_empty() {
+        return Err(usage("--reason must not be empty", U_STUDIO_KIND));
+    }
+    Ok((std::mem::take(common), Cmd::StudioKind { kind, reason }))
 }
 
 /// `--repo` must be absolute: a relative path would bind the studio

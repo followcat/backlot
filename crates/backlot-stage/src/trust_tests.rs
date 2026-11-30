@@ -140,6 +140,7 @@ fn seeded(dir: &Path) {
             event: backlot_model::NewEvent::new(
                 backlot_model::EventBy::role("user"),
                 EventKind::StudioCreated {
+                    studio_kind: None,
                     title: "acme-shop".into(),
                     repo: "/home/user/acme-shop".into(),
                     members: Vec::new(),

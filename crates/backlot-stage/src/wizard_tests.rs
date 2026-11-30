@@ -65,6 +65,7 @@ fn args() -> WizardArgs {
         cast_file: None,
         dry_run: false,
         mode: None,
+        kind: None,
     }
 }
 
@@ -145,6 +146,7 @@ fn flags_answer_their_own_questions() {
         cast_file: Some(PathBuf::from(cast)),
         dry_run: false,
         mode: None,
+        kind: None,
     };
     let common = Common {
         studio: Some("flag-shop".into()),

@@ -144,6 +144,7 @@ async fn setup_ask(runner: &str) -> (TestDir, Stage, Arc<Mutex<FakeCore>>, LiveT
         &dir,
         "user",
         EventKind::StudioCreated {
+            studio_kind: None,
             title: "acme-shop".into(),
             repo: "/home/user/acme-shop".into(),
             members: Vec::new(),

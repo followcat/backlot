@@ -150,6 +150,37 @@ pub enum StudioMode {
     Experimental,
 }
 
+/// The kind of development a studio carries out (0.5.0 phase C): the
+/// flow, templates, evidence and questions it uses. Absent until the
+/// person chooses one — the producer proposes it in its first
+/// briefing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StudioKind {
+    Fix,
+    Feature,
+    Investigate,
+    Review,
+}
+
+impl StudioKind {
+    /// The wire and display word.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            StudioKind::Fix => "fix",
+            StudioKind::Feature => "feature",
+            StudioKind::Investigate => "investigate",
+            StudioKind::Review => "review",
+        }
+    }
+}
+
+impl std::fmt::Display for StudioKind {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
 /// What the writer publishes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -450,6 +481,12 @@ pub enum EventKind {
         no_git: bool,
         #[serde(default)]
         mode: StudioMode,
+        /// The kind the person chose at creation (`fix`, `feature`,
+        /// `investigate`, `review`). Absent on ledgers written before
+        /// kinds, and on a studio whose producer has not recorded one
+        /// yet. Spelled `studio_kind` because the event tag is `kind`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        studio_kind: Option<StudioKind>,
         roles: Box<RoleConfigs>,
         candidates: Vec<Candidate>,
         #[serde(default = "default_rework_cap")]
@@ -535,6 +572,17 @@ pub enum EventKind {
         /// idempotence key on a restart, like `role.recast`'s.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         card: Option<String>,
+    },
+    /// `studio.kind`: the studio's kind changed after creation. The
+    /// person records it, or the producer writes down what the person
+    /// agreed (citing `Binding: #<seq>` in `reason`). The reduced
+    /// state keeps the newest kind.
+    #[serde(rename = "studio.kind")]
+    StudioKindSet {
+        /// The new kind. Spelled `studio_kind` because the event tag
+        /// is `kind`.
+        studio_kind: StudioKind,
+        reason: String,
     },
     #[serde(rename = "role.started")]
     RoleStarted {
@@ -1029,6 +1077,7 @@ impl EventKind {
         match self {
             EventKind::StudioCreated { .. } => "studio.created",
             EventKind::StudioCast { .. } => "studio.cast",
+            EventKind::StudioKindSet { .. } => "studio.kind",
             EventKind::RoleStarted { .. } => "role.started",
             EventKind::RoleLost { .. } => "role.lost",
             EventKind::RoleResumed { .. } => "role.resumed",

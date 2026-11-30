@@ -848,6 +848,7 @@ async fn stage_studio_launches_fresh_resume_and_recast_trust_work_area() {
     let sdir = crate::store::studio_dir(dir.path(), "acme-shop");
     let agy_actor = ident(Some("high"));
     let created = EventKind::StudioCreated {
+        studio_kind: None,
         title: "acme-shop".into(),
         repo: repo.to_string_lossy().into_owned(),
         members: Vec::new(),

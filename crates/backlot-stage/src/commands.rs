@@ -556,6 +556,7 @@ pub fn build(caller: &Caller, cmd: Cmd, env: &Env, base: &Path) -> Result<Pendin
             dry_run,
             interactive,
             mode,
+            kind,
             init,
             no_git,
             // The first message is `exec_event`'s own second append —
@@ -618,6 +619,7 @@ pub fn build(caller: &Caller, cmd: Cmd, env: &Env, base: &Path) -> Result<Pendin
                         // `--mode` on the command line wins over the
                         // cast file's `mode`; both default to standard.
                         mode: mode.or(cast.mode).unwrap_or_default(),
+                        studio_kind: kind,
                         roles: Box::new(RoleConfigs {
                             producer: cast.producer,
                             director: cast.director,
@@ -1027,6 +1029,16 @@ pub fn build(caller: &Caller, cmd: Cmd, env: &Env, base: &Path) -> Result<Pendin
                 ))
             }))
         }
+        Cmd::StudioKind { kind, reason } => Ok(Box::new(move |_, _| {
+            Ok(pending(
+                EventKind::StudioKindSet {
+                    studio_kind: kind,
+                    reason,
+                },
+                by,
+                Vec::new(),
+            ))
+        })),
         Cmd::Halt { reason } => Ok(Box::new(move |_, _| {
             Ok(pending(
                 EventKind::StudioHalted { reason },

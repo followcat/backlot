@@ -194,6 +194,7 @@ fn studio(base: &Path, name: &str) -> PathBuf {
             event: NewEvent::new(
                 EventBy::role("user"),
                 EventKind::StudioCreated {
+                    studio_kind: None,
                     title: name.into(),
                     repo: repo.to_string_lossy().into_owned(),
                     members: Vec::new(),

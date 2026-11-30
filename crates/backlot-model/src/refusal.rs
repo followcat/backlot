@@ -257,6 +257,11 @@ pub enum Refusal {
     NotHalted,
     /// `backlot halt` with an empty or whitespace-only reason.
     EmptyHaltReason,
+    /// `studio.kind` with an empty or whitespace-only reason.
+    EmptyKindReason,
+    /// A producer's `studio.kind` reason without a `Binding: #<seq>`
+    /// citation of the person's agreement.
+    KindNeedsBinding,
     /// Dispatch (`task.cast`) refused while the studio is halted.
     StudioHalted {
         by: String,
@@ -555,6 +560,11 @@ impl fmt::Display for Refusal {
             Refusal::AlreadyHalted => write!(f, "studio is already halted"),
             Refusal::NotHalted => write!(f, "studio is not halted"),
             Refusal::EmptyHaltReason => write!(f, "halt reason must not be empty"),
+            Refusal::EmptyKindReason => write!(f, "studio kind reason must not be empty"),
+            Refusal::KindNeedsBinding => write!(
+                f,
+                "the producer records a kind only for what the person agreed; cite `Binding: #<seq>` in the reason"
+            ),
             Refusal::StudioHalted { by, reason } => {
                 write!(f, "studio is halted by {by}: {reason}")
             }

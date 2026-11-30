@@ -82,6 +82,10 @@ const DOCS: &[Topic] = &[
         name: "testing",
         body: include_str!("../../../docs/studio/testing.md"),
     },
+    Topic {
+        name: "usage",
+        body: include_str!("../../../docs/studio/usage.md"),
+    },
 ];
 
 /// Every topic name the binary carries, in file-declaration order.
