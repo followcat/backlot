@@ -473,3 +473,13 @@ bytes, the same way as a drop.
 A paste that cannot work never fails silently. When the clipboard holds no image and no readable image file, `Ctrl+V`
 still reaches the program, and a notice says so. When nothing can read the clipboard at all (no display, no tool, or a
 clipboard owner that stopped answering), the notice says why.
+
+
+### Hollywood compose target
+
+The STUDIOS strip starts with `[✦ hollywood]`; the expanded frames layout starts with a small
+`✦ hollywood` / `general` frame. The selected strip item is the compose target. `←`/`→` in STUDIOS,
+a click, `1`–`9`, or `Home` move it; `0` remains the new-studio frame and `[+ new]` never becomes a
+target. While the compose draft is empty, `←`/`→` step the same target and the hint bar reads
+`←→ target`; once text exists they move the text cursor. A studio target sends
+`backlot tell hollywood --about <studio>`; `✦ hollywood` sends an unscoped general line.
