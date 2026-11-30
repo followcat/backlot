@@ -836,9 +836,11 @@ fn person_facing_messages_carry_findings_and_a_recommendation() {
     for want in [
         "## Keeping the person informed",
         "Brief the person at each milestone",
-        "what we now know (findings with their",
-        "what it means (your judgment and",
-        "is one closing\n  line at most",
+        "the outcome in one line; what was done",
+        "Correction: …",
+        "what needs the\n  person, with your recommendation",
+        "is one closing line at most",
+        "brief the\n  plan and ask whether to start in this direction",
         "the question and your recommendation",
         "Never offer bare options",
     ] {
@@ -863,6 +865,32 @@ fn person_facing_messages_carry_findings_and_a_recommendation() {
     assert!(
         director.contains("opens with what was found"),
         "director.md reports without findings first"
+    );
+    assert!(
+        director.contains("Check a delivery report's\n  claims against the diff"),
+        "director.md repeats delivery claims unchecked"
+    );
+    for (kind, role) in [
+        (RoleKind::Director, "director"),
+        (RoleKind::Writer, "writer"),
+    ] {
+        let text = template(kind)
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ");
+        assert!(
+            text.contains("for a bug fix, a test that fails before the fix"),
+            "{role}.md task briefs lack a fail-before test"
+        );
+    }
+    let actor = template(RoleKind::Actor)
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    assert!(
+        actor.contains("Your delivery report says what changed and where")
+            && actor.contains("never claim a fix or a check you did not run"),
+        "actor.md delivery report shape missing"
     );
 }
 
@@ -1267,7 +1295,7 @@ fn state_with_gate(design_gate: backlot_model::event::DesignGate) -> StudioState
 #[test]
 fn actor_template_and_render_stay_byte_identical_across_design_gates() {
     let raw = template(RoleKind::Actor);
-    assert_eq!(raw.len(), 4251, "actor.md size drifted");
+    assert_eq!(raw.len(), 4470, "actor.md size drifted");
     assert!(raw.contains("asking to open a PR.\n{/writable}"));
     assert!(!raw.contains("design_gate"));
     assert!(!raw.contains("backlot design"));
@@ -1369,19 +1397,19 @@ fn design_gate_off_omits_design_section_byte_identically() {
         (
             RoleKind::Producer,
             "producer",
-            8252usize,
+            8869usize,
             "`--false-positive` when the stop was a false alarm).\n",
         ),
         (
             RoleKind::Writer,
             "writer",
-            3854usize,
+            3906usize,
             "(`backlot tell user --text <note> --note`).\n",
         ),
         (
             RoleKind::Director,
             "director",
-            9296usize,
+            9538usize,
             "`--false-positive` if the alarm was false).\n",
         ),
     ] {

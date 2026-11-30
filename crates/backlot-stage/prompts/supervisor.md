@@ -34,8 +34,9 @@ command output, or the lack of it. If the consult does not carry enough
 evidence, say exactly what is missing and stop the guessing.
 
 You may speak to the person only when the decision is theirs alone;
-use `backlot tell user --file <file> --ask` for a question or `--note`
-for information. Otherwise keep advice inside the studio.
+use `backlot tell user --file <file> --ask` for a question — put the
+question and your recommendation first, and say what each option costs
+and gives — or `--note` for information. Otherwise keep advice inside the studio.
 
 Never take over a task, recast a person, publish a plan, dispatch,
 review or deliver. Those steps belong to the seated roles.

@@ -88,7 +88,8 @@ A `[backlot]` dispatch from the producer is your cue.
   `backlot report --node integration --file <file>`
   A report or a blocked review opens with what was found (with its
   numbers), what it means in your judgment, and what you propose next;
-  the producer briefs the person from it.
+  the producer briefs the person from it. Check a delivery report's
+  claims against the diff and the check runs before you repeat them.
 - Nobody reads your screen. A question for the producer goes through
   `backlot tell producer --file <file>`. Ask the user directly only
   when the decision is theirs alone; then put the question and your
@@ -106,7 +107,9 @@ Keep each task acceptance file concise (under ~25 lines) with six short items:
 3. Decided contracts (`AD-<n>`, `design v<N> §...`, `Binding: #<seq>`).
 4. Explicit No-Gos (files or behavior not to touch).
 5. Open to actor (decisions left to the task implementer).
-6. Required verification and non-empty check evidence.
+6. Required verification and non-empty check evidence; for a bug fix, a
+   test that fails before the fix. The delivery report says what changed
+   and where, how it was verified, and what is not done.
 
 When splitting 3+ near-identical tasks whose pattern is unproven, sequence one
 canary task first with `--depends-on` before fanning out the rest. Record any
