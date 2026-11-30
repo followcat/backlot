@@ -136,6 +136,7 @@ fn status_all_renders_accounts_block_json_fallback_and_hides_secrets() {
                     max_actors: backlot_model::event::default_max_actors(),
                     push: Default::default(),
                     design_gate: backlot_model::event::DesignGate::Off,
+                    machine: None,
                 },
             ),
             files: Vec::new(),

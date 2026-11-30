@@ -234,6 +234,9 @@ fn studio_created_kind(
         design_gate: cast
             .design_gate
             .unwrap_or_else(backlot_model::design::DesignGate::default_for_new_studio),
+        // Hollywood's cards create hub studios; a machine placement is
+        // the person's own `studio new --machine` (B4).
+        machine: None,
     })
 }
 

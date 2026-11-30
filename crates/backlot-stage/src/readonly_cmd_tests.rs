@@ -278,6 +278,7 @@ fn auto_answer_coverage_accepts_readonly_and_refuses_secret() {
         max_actors: backlot_model::event::default_max_actors(),
         push: Default::default(),
         design_gate: backlot_model::event::DesignGate::Off,
+        machine: None,
     });
     let mut env = crate::cli::Env::default();
     env.vars.insert(

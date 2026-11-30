@@ -72,6 +72,7 @@ pub fn studio_kind() -> EventKind {
         max_actors: default_max_actors(),
         push: PushPolicy::default(),
         design_gate: DesignGate::Off,
+        machine: None,
     }
 }
 

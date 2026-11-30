@@ -530,6 +530,12 @@ pub enum EventKind {
         /// Opening design gate policy; absent on old logs reads as `Off`.
         #[serde(default, skip_serializing_if = "DesignGate::is_off")]
         design_gate: DesignGate,
+        /// The machine the studio's roles run on (B4): `None` — the
+        /// common case, and every ledger written before B4 — means the
+        /// hub. A named machine launches its role terminals there
+        /// (`terminal.run{on}`) and addresses them `machine/t7`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        machine: Option<String>,
     },
     /// `studio.cast`: the studio's cast changed after creation — the
     /// person's own `studio cast set`, or a card the stage carries out

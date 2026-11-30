@@ -26,6 +26,8 @@ pub(crate) struct WizardArgs {
     pub dry_run: bool,
     pub mode: Option<backlot_model::event::StudioMode>,
     pub kind: Option<backlot_model::event::StudioKind>,
+    /// `--machine <name>` (B4): the machine the studio's roles run on.
+    pub machine: Option<String>,
 }
 
 /// The `$VISUAL`/`$EDITOR` seam — the edited file stays where it is.
@@ -306,6 +308,7 @@ pub(crate) fn run_io(
                 init,
                 no_git: false,
                 ask: None,
+                machine: args.machine.clone(),
             },
             env,
             &base,

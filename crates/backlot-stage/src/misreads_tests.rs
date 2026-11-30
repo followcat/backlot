@@ -169,6 +169,7 @@ fn setup_studio(dir: &Path, producer_runner: &str, actor_runner: &str) {
             max_actors: backlot_model::event::default_max_actors(),
             push: Default::default(),
             design_gate: backlot_model::event::DesignGate::Off,
+            machine: None,
         },
     );
     append(

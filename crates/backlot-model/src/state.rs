@@ -60,6 +60,12 @@ pub struct StudioConfig {
     /// Opening design gate policy; absent on old logs reads as `Off`.
     #[serde(default, skip_serializing_if = "DesignGate::is_off")]
     pub design_gate: DesignGate,
+    /// The machine the studio's roles run on (B4). `None` — the default
+    /// and every ledger written before B4 — is the hub. A named machine
+    /// launches its role terminals there and addresses them
+    /// `machine/t7`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub machine: Option<String>,
 }
 
 /// Task lifecycle (ledger.md task-state diagram). `Running` covers the

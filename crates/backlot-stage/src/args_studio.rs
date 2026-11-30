@@ -18,6 +18,7 @@ pub(crate) fn studio_new(common: &mut Common, it: &mut It) -> Result<(Common, Cm
     let mut interactive = false;
     let mut init = false;
     let mut no_git = false;
+    let mut machine = None;
     // `--ask <text>` / `--ask-file <f>` — the wizard's first message
     // to the producer; one source only.
     let mut ask_text = None;
@@ -54,6 +55,12 @@ pub(crate) fn studio_new(common: &mut Common, it: &mut It) -> Result<(Common, Cm
             "--interactive" => interactive = true,
             "--init" => init = true,
             "--no-git" => no_git = true,
+            "--machine" => machine = Some(machine_name(it.value("--machine", U_STUDIO)?)?),
+            _ if eq(&arg, "--machine").is_some() => {
+                machine = Some(machine_name(
+                    eq(&arg, "--machine").unwrap_or_default().to_string(),
+                )?)
+            }
             _ => return Err(usage(format!("unexpected argument '{arg}'"), U_STUDIO)),
         }
     }
@@ -97,6 +104,7 @@ pub(crate) fn studio_new(common: &mut Common, it: &mut It) -> Result<(Common, Cm
             init,
             no_git,
             ask,
+            machine,
         },
         false => {
             let repo = repo.ok_or_else(|| usage("missing --repo", U_STUDIO))?;
@@ -112,6 +120,7 @@ pub(crate) fn studio_new(common: &mut Common, it: &mut It) -> Result<(Common, Cm
                 init,
                 no_git,
                 ask,
+                machine,
             }
         }
     };
@@ -1202,4 +1211,19 @@ pub(crate) fn ask(common: &mut Common, it: &mut It) -> Result<(Common, Cmd), Fai
             command: None,
         },
     ))
+}
+
+/// `--machine <name>`: refused before anything is recorded when the name
+/// could not be a machine (see `cli::valid_machine_name`).
+fn machine_name(name: String) -> Result<String, Fail> {
+    if crate::cli::valid_machine_name(&name) {
+        Ok(name)
+    } else {
+        Err(usage(
+            format!(
+                "bad machine name '{name}': want [A-Za-z0-9._-]{{1,64}} starting with a letter or digit"
+            ),
+            U_STUDIO,
+        ))
+    }
 }

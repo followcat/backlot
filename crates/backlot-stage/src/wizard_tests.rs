@@ -66,6 +66,7 @@ fn args() -> WizardArgs {
         dry_run: false,
         mode: None,
         kind: None,
+        machine: None,
     }
 }
 
@@ -147,6 +148,7 @@ fn flags_answer_their_own_questions() {
         dry_run: false,
         mode: None,
         kind: None,
+        machine: None,
     };
     let common = Common {
         studio: Some("flag-shop".into()),

@@ -91,6 +91,7 @@ fn seed_with(dir: &Path, with_check: bool, no_git: bool) {
         max_actors: backlot_model::event::default_max_actors(),
         push: Default::default(),
         design_gate: backlot_model::event::DesignGate::Off,
+        machine: None,
     };
     if with_check {
         let EventKind::StudioCreated { checks, .. } = &mut created else {

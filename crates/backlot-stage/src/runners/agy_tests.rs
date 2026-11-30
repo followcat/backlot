@@ -879,6 +879,7 @@ async fn stage_studio_launches_fresh_resume_and_recast_trust_work_area() {
         max_actors: backlot_model::event::default_max_actors(),
         push: Default::default(),
         design_gate: backlot_model::event::DesignGate::Off,
+        machine: None,
     };
     for (role, kind) in [
         ("user", created),

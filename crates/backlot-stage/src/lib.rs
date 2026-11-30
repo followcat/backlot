@@ -331,6 +331,8 @@ mod guard_line_tests;
 mod guard_tests;
 #[cfg(test)]
 mod guide_tests;
+#[cfg(test)]
+mod machine_tests;
 
 #[cfg(test)]
 mod hcard_tests;

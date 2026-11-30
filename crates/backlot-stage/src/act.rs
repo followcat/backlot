@@ -348,8 +348,23 @@ impl Stage {
         crate::guard::prepare_role_with(&*self.driver, &role_dir, &self.exe_dir)
             .map_err(|e| Fail::refused(format!("guard files: {e}")))?;
         let cwd = workareas::role_dir(dir, &start.repo, &start.role, start.no_git);
-        let run = self
-            .driver
+        // B4 slice 3: `cwd` is a hub path today. A machine studio needs
+        // the same directory on the machine (the machine base, decision
+        // 1); slice 3 makes `workareas::ensure` produce it there.
+        // A studio with a machine (B4) launches on it: `terminal.run{on}`
+        // and the answer's `host-b/t7`, which the ledger records and
+        // every later call addresses. A studio without one launches here
+        // exactly as before.
+        let machine = state.studio.as_ref().and_then(|s| s.machine.clone());
+        let remote;
+        let driver: &dyn crate::driver::MachineDriver = match &machine {
+            Some(name) => {
+                remote = crate::driver::HcRemoteDriver::with_git(name.clone(), self.git.clone());
+                &remote
+            }
+            None => &*self.driver,
+        };
+        let run = driver
             .run(
                 &self.client,
                 RunParams {
@@ -581,6 +596,10 @@ impl Stage {
                 // attention once per role and reason and the start
                 // retries on a later tick.
                 let area = workareas::area_of(start);
+                // B4 slice 3: a machine studio's work area must live on
+                // the machine (`machine.exec{on}` and the machine base
+                // from decision 1). Today this ensures it on the hub and
+                // hands the hub path to `terminal.run`; slice 3 moves it.
                 let cwd = match workareas::ensure(
                     &mut *self.driver.git(),
                     studio,

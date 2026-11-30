@@ -60,6 +60,7 @@ fn studio_dir_with_started_role(base: &Path, name: &str, role: &str, runner: &st
                     max_actors: backlot_model::event::default_max_actors(),
                     push: Default::default(),
                     design_gate: backlot_model::event::DesignGate::Off,
+                    machine: None,
                 },
             ),
             files: Vec::new(),

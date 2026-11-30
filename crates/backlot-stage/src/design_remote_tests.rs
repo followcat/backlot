@@ -65,6 +65,7 @@ fn seed_design_studio(base: &Path) {
                     max_actors: backlot_model::event::default_max_actors(),
                     push: Default::default(),
                     design_gate: DesignGate::Required,
+                    machine: None,
                 },
             ),
             files: Vec::new(),

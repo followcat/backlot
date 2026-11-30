@@ -214,6 +214,7 @@ pub(super) fn map(
             init,
             no_git,
             ask,
+            machine,
         } => {
             if *interactive {
                 return Err(Fail::usage(
@@ -224,6 +225,11 @@ pub(super) fn map(
             if kind.is_some() {
                 return Err(Fail::usage(
                     "`--kind` on `studio new` runs on the host, not over `--server`",
+                ));
+            }
+            if machine.is_some() {
+                return Err(Fail::usage(
+                    "`--machine` on `studio new` runs on the host, not over `--server`",
                 ));
             }
             let id = crate::cli::studio_name(common, env)?;

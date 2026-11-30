@@ -151,6 +151,22 @@ pub(crate) fn check_studio_name(name: &str) -> Result<String, Fail> {
     }
 }
 
+/// An hc machine name for `studio new --machine` (B4): 1–64 ASCII
+/// letters, digits, `.`, `_` or `-`, starting with a letter or digit.
+/// It becomes the `on` of `terminal.run` and the prefix of every
+/// recorded address (`<machine>/t7`), so an empty name or one with a
+/// `/` would record an address that names some other terminal.
+pub fn valid_machine_name(name: &str) -> bool {
+    (1..=64).contains(&name.len())
+        && name
+            .chars()
+            .next()
+            .is_some_and(|c| c.is_ascii_alphanumeric())
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
+}
+
 /// The acting agent's name: lowercase letters, digits and `-`, 1–32
 /// characters. Anything else could not be told apart from a role in a
 /// record.

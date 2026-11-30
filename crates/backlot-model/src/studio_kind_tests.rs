@@ -27,6 +27,7 @@ fn event(kind: Option<StudioKind>) -> EventKind {
             max_actors,
             push,
             design_gate,
+            machine,
             ..
         } => EventKind::StudioCreated {
             title,
@@ -48,6 +49,7 @@ fn event(kind: Option<StudioKind>) -> EventKind {
             max_actors,
             push,
             design_gate,
+            machine,
         },
         other => panic!("testkit studio kind changed: {other:?}"),
     }

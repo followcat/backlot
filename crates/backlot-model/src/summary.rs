@@ -106,6 +106,11 @@ pub struct StudioSummary {
     /// directory (U2). Documents an older stage wrote have none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub repo: Option<String>,
+    /// The machine the studio's roles run on (B4). `None` is the hub —
+    /// the common case, and every document an older stage wrote. A
+    /// named machine's role terminals are addressed `machine/t7`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub machine: Option<String>,
     /// Every task the ledger knows is terminal and `studio.finished`
     /// was never written — the work is done, the finish is still the
     /// user's. Documents an older stage wrote read as `false`.
@@ -685,6 +690,7 @@ pub fn summary_with_running(
                     error: Some(error),
                     next: None,
                     repo: None,
+                    machine: None,
                     ready_to_finish: false,
                     tasks_done: 0,
                     tasks_total: 0,
@@ -816,6 +822,7 @@ pub fn summary_with_running(
                 cap(&text)
             }),
             repo: Some(cap(&cfg.repo)),
+            machine: cfg.machine.as_deref().map(cap),
             ready_to_finish: !state.tasks.is_empty()
                 && state.tasks.values().all(|t| t.status.is_terminal())
                 && state.finished.is_none(),
