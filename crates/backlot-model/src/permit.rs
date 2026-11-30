@@ -12,12 +12,14 @@ pub enum PermitScope {
     Studio,
 }
 
-/// What a grant covers: a shell command stem or a file-edit path rule.
+/// What a grant covers: a shell command stem, a file-edit path rule,
+/// or a filesystem tree a role may work in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PermitKind {
     Shell,
     Edit,
+    Path,
 }
 
 /// One active grant reduced from `permit.granted`; a `permit.revoked`

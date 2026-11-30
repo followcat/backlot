@@ -403,9 +403,18 @@ fn suppressed_probe_refusals_emit_no_ledger_events() {
     let tmp_dir = gs.scratch.files.join("unrelated-tmp");
     fs::create_dir_all(&tmp_dir).unwrap();
     git(&tmp_dir, &["init", "-b", "main"]);
+    let dedicated_tmp = gs.scratch.dir.join("tmp");
+    fs::create_dir_all(&dedicated_tmp).unwrap();
+    let mut tmp_env = Env {
+        vars: actor_env.vars.clone(),
+    };
+    tmp_env.vars.insert(
+        "TMPDIR".into(),
+        dedicated_tmp.to_string_lossy().into_owned(),
+    );
     let (code_tmp, _) = run_in(
         &argv(&["git", "--", "--no-pager", "log", "-1", "--oneline"]),
-        &actor_env,
+        &tmp_env,
         &tmp_dir,
         false,
     );
@@ -416,7 +425,7 @@ fn suppressed_probe_refusals_emit_no_ledger_events() {
             &argv(&["--no-pager", "log", "-1", "--oneline"]),
             &policy,
             &tmp_dir,
-            &actor_env
+            &tmp_env
         ),
         GuardVerdict::Refuse { .. }
     ));
@@ -627,10 +636,19 @@ fn real_writes_pushes_merges_and_outside_reaches_still_refuse_and_record() {
         ExitCode::from(126)
     );
     // 3. Explicit outside-reach git (`-C /outside` and `GIT_DIR=/outside/.git`).
+    let dedicated_tmp = gs.scratch.dir.join("tmp");
+    fs::create_dir_all(&dedicated_tmp).unwrap();
+    let mut outside_env = Env {
+        vars: actor_env.vars.clone(),
+    };
+    outside_env.vars.insert(
+        "TMPDIR".into(),
+        dedicated_tmp.to_string_lossy().into_owned(),
+    );
     assert_eq!(
         run_in(
             &argv(&["git", "--", "-C", outside.to_str().unwrap(), "status"]),
-            &actor_env,
+            &outside_env,
             &gs.work,
             false
         )
@@ -638,7 +656,7 @@ fn real_writes_pushes_merges_and_outside_reaches_still_refuse_and_record() {
         ExitCode::from(126)
     );
     let mut esc_env = Env {
-        vars: actor_env.vars.clone(),
+        vars: outside_env.vars.clone(),
     };
     esc_env.vars.insert(
         "GIT_DIR".into(),

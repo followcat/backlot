@@ -445,7 +445,12 @@ pub fn apply_permits(
         .filter(|p| p.kind == backlot_model::event::PermitKind::Edit)
         .map(|p| p.rule.as_str())
         .collect();
-    if rules.is_empty() && edits.is_empty() {
+    let paths: Vec<&str> = permits
+        .iter()
+        .filter(|p| p.kind == backlot_model::event::PermitKind::Path)
+        .map(|p| p.rule.as_str())
+        .collect();
+    if rules.is_empty() && edits.is_empty() && paths.is_empty() {
         return;
     }
     let clean = |r: &str| !r.contains(['(', ')', ',', '*', '?', '[', ']', '{', '}', '\\']);
@@ -466,6 +471,13 @@ pub fn apply_permits(
                 {
                     prep.allow.push(format!("Shell({rule}:*)"));
                 }
+                for path in paths.iter().filter(|p| clean(p)) {
+                    let dir = (*path).to_string();
+                    if !prep.additional_dirs.contains(&dir) {
+                        prep.additional_dirs.push(dir.clone());
+                        launch.argv.extend(["--add-dir".into(), dir]);
+                    }
+                }
             }
         }
         "cursor" => {
@@ -478,7 +490,7 @@ pub fn apply_permits(
                 }
                 // cursor's own picker offers `Add Write(<path>) to allowlist?`;
                 // that exact measured form is safe for a canonical file path.
-                for path in edits.iter().filter(|p| clean(p)) {
+                for path in edits.iter().chain(paths.iter()).filter(|p| clean(p)) {
                     prep.allow.push(format!("Write({path})"));
                 }
             }
@@ -504,8 +516,19 @@ pub fn apply_permits(
             }
             // Claude Code's permission language uses Edit(<path>) for its
             // file-edit tool; exact canonical paths carry no glob suffix.
-            for path in edits.iter().filter(|p| clean(p)) {
+            for path in edits.iter().chain(paths.iter()).filter(|p| clean(p)) {
                 value.push_str(&format!(",Edit({path})"));
+            }
+        }
+        "cline" => {
+            if let Some(Prep::Cline(prep)) = launch.prep.as_mut() {
+                for path in paths.iter().filter(|p| clean(p)) {
+                    let escaped = path.replace('"', "\\\"");
+                    prep.hook_content = prep.hook_content.replace(
+                        "\"$worktree\"/*)",
+                        &format!("\"$worktree\"/*|\"{escaped}\"|\"{escaped}\"/*)"),
+                    );
+                }
             }
         }
         _ => {}

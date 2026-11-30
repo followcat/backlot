@@ -418,7 +418,11 @@ re-raise one `stall_limit_s` later.
   `--help`), `git` metadata (`--version`/`--help`), layout-only `git rev-parse`, and studio-wide
   read-only `git` queries (`work/*`, bound repo, members; with `GIT_OPTIONAL_LOCKS=0` outside a
   role's own worktree so status probes never contend for index locks); evidence-backed noisy
-  read-only git probe refusals (`git path outside work area` without explicit outside-reach options
+  throwaway repositories wholly under the resolved system temp dir (`$TMPDIR`, else `/tmp`) may run
+  local git commands there — including `git init` — but a temp worktree whose common git dir is
+  elsewhere is still outside; role-scoped path permits (`backlot permit grant`) add exactly the
+  granted tree to git containment without weakening push rules. Bare `git reflog` and
+  `git reflog show` count as reads; `expire` and `delete` remain writes. Evidence-backed noisy
   and config overrides for `alias.*`, `core.fsmonitor`, `core.hooksPath`, `submodule.recurse`)
   suppress `role.refused`/`outward action` in favor of a `stage.log` counter, while
   `git hooksPath tampered` and `unknown git global option` still record. It is not a determined-escape sandbox: invoking an absolute binary path (for example

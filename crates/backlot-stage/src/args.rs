@@ -60,9 +60,22 @@ impl ApprovalScope {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PermitCmd {
-    List { role: Option<String>, json: bool },
-    Log { role: String, json: bool },
-    Revoke { id: String },
+    Grant {
+        person: String,
+        path: String,
+        reason: String,
+    },
+    List {
+        role: Option<String>,
+        json: bool,
+    },
+    Log {
+        role: String,
+        json: bool,
+    },
+    Revoke {
+        id: String,
+    },
 }
 
 pub enum Cmd {
@@ -714,6 +727,7 @@ pub fn parse(args: &[String]) -> Result<(Common, Cmd), Fail> {
         "card" => args_hwood::card(&mut common, &mut it),
         "design" => args_design::design(&mut common, &mut it),
         "permit" => match it.next().as_deref() {
+            Some("grant") => args_task::permit_grant(&mut common, &mut it),
             Some("list") => args_task::permit_list(&mut common, &mut it),
             Some("log") => args_task::permit_log(&mut common, &mut it),
             Some("revoke") => args_task::permit_revoke(&mut common, &mut it),

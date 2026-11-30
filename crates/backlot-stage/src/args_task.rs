@@ -851,6 +851,47 @@ pub(crate) fn permit_list(common: &mut Common, it: &mut It) -> Result<(Common, C
     ))
 }
 
+/// `permit grant --person <role> --path <abs-path> --reason <r>` — the
+/// person hands one role a checkout outside its ordinary work area.
+pub(crate) fn permit_grant(common: &mut Common, it: &mut It) -> Result<(Common, Cmd), Fail> {
+    let mut person = None;
+    let mut path = None;
+    let mut reason = None;
+    while let Some(arg) = it.next() {
+        if arg == "-h" || arg == "--help" {
+            return Ok((
+                std::mem::take(common),
+                Cmd::Help(crate::args_usage::U_PERMIT),
+            ));
+        }
+        if common_flag(it, common, &arg, crate::args_usage::U_PERMIT)? {
+            continue;
+        }
+        match arg.as_str() {
+            "--person" => person = Some(it.value("--person", crate::args_usage::U_PERMIT)?),
+            "--path" => path = Some(it.value("--path", crate::args_usage::U_PERMIT)?),
+            "--reason" => reason = Some(it.value("--reason", crate::args_usage::U_PERMIT)?),
+            _ if eq(&arg, "--person").is_some() => person = eq(&arg, "--person").map(String::from),
+            _ if eq(&arg, "--path").is_some() => path = eq(&arg, "--path").map(String::from),
+            _ if eq(&arg, "--reason").is_some() => reason = eq(&arg, "--reason").map(String::from),
+            _ => {
+                return Err(usage(
+                    format!("unexpected argument '{arg}'"),
+                    crate::args_usage::U_PERMIT,
+                ));
+            }
+        }
+    }
+    Ok((
+        std::mem::take(common),
+        Cmd::Permit(crate::args::PermitCmd::Grant {
+            person: person.ok_or_else(|| usage("missing --person", crate::args_usage::U_PERMIT))?,
+            path: path.ok_or_else(|| usage("missing --path", crate::args_usage::U_PERMIT))?,
+            reason: reason.ok_or_else(|| usage("missing --reason", crate::args_usage::U_PERMIT))?,
+        }),
+    ))
+}
+
 /// `permit log --role <role> [--json]` — recent read-only auto-allows,
 /// person-only for the same reason as `permit list`.
 pub(crate) fn permit_log(common: &mut Common, it: &mut It) -> Result<(Common, Cmd), Fail> {

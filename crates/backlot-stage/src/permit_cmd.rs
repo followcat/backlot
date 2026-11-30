@@ -444,6 +444,112 @@ pub(crate) fn permit_revoke_base(
     Ok(format!("revoked permit {id}"))
 }
 
+fn valid_path_grant(
+    raw: &str,
+    env: &Env,
+    state_base: &Path,
+    studio_dir: &Path,
+) -> Result<String, Fail> {
+    if raw.trim().is_empty() || raw.contains(['\n', '\r', '\0']) {
+        return Err(Fail::usage("a path permit needs one clean absolute path"));
+    }
+    let path = PathBuf::from(raw);
+    if !path.is_absolute() {
+        return Err(Fail::refused("a path permit needs an absolute path"));
+    }
+    if path
+        .components()
+        .any(|c| matches!(c, std::path::Component::ParentDir))
+    {
+        return Err(Fail::refused("a path permit cannot contain `..`"));
+    }
+    if !path.is_dir() {
+        return Err(Fail::refused(
+            "a path permit must name an existing directory",
+        ));
+    }
+    let resolved = deepest_canonical(&path);
+    if resolved == Path::new("/") {
+        return Err(Fail::refused("a path permit cannot name `/`"));
+    }
+    // `Path::starts_with` compares whole components. A grant must not
+    // be the home directory or any ancestor of it. It must not contain
+    // the backlot state directory, where the ledgers would become
+    // editable, nor lie inside a studio or archive tree under it.
+    if env
+        .get("HOME")
+        .is_some_and(|h| !h.is_empty() && deepest_canonical(Path::new(h)).starts_with(&resolved))
+    {
+        return Err(Fail::refused(
+            "a path permit cannot name the person's home directory or a parent of it",
+        ));
+    }
+    let state_base = deepest_canonical(state_base);
+    let studio_dir = deepest_canonical(studio_dir);
+    let ledger_trees = [
+        studio_dir,
+        state_base.join("studios"),
+        crate::store::archive_dir(&state_base),
+    ];
+    if state_base.starts_with(&resolved) || ledger_trees.iter().any(|d| resolved.starts_with(d)) {
+        return Err(Fail::refused(
+            "a path permit cannot contain or lie inside the backlot state directory",
+        ));
+    }
+    if secret_path(&resolved) {
+        return Err(Fail::refused("a path permit cannot name a secret path"));
+    }
+    Ok(resolved.to_string_lossy().into_owned())
+}
+
+/// Grant one role a filesystem path for git work, for a validated user caller.
+pub(crate) fn permit_grant_base(
+    base: &Path,
+    caller: &crate::cli::Caller,
+    env: &Env,
+    person: &str,
+    path: &str,
+    reason: &str,
+) -> Result<String, Fail> {
+    if caller.role != "user" {
+        return Err(Fail::refused("permit administration is the user's"));
+    }
+    if person.trim().is_empty() || reason.trim().is_empty() {
+        return Err(Fail::usage("permit grant needs --person and --reason"));
+    }
+    let dir = store::studio_dir(base, &caller.studio);
+    let rule = valid_path_grant(path, env, base, &dir)?;
+    let by = EventBy {
+        role: caller.role.clone(),
+        session: caller.session.clone(),
+        via: caller.via.clone(),
+    };
+    let mut grant_id = String::new();
+    store::append(&dir, |state, next_seq| {
+        if !state.roles.contains_key(person) && backlot_model::state::actor_task(person).is_none() {
+            return Err(Fail::refused(format!("no role '{person}'")));
+        }
+        let key = role_key(state, person);
+        grant_id = format!("p{next_seq}");
+        Ok::<_, Fail>(pending(
+            EventKind::PermitGranted {
+                id: grant_id.clone(),
+                scope: PermitScope::Role,
+                role: Some(key),
+                permit_kind: PermitKind::Path,
+                rule: rule.clone(),
+                outward: false,
+                from: 0,
+                runner: "manual".into(),
+            },
+            &by,
+        ))
+    })?;
+    Ok(format!(
+        "granted path permit {grant_id} for {person}: {rule} ({reason})\n"
+    ))
+}
+
 /// `permit list` / `permit revoke`.
 pub(crate) fn permit(
     common: &Common,
@@ -458,6 +564,11 @@ pub(crate) fn permit(
     }
     let dir = store::studio_dir(base, &caller.studio);
     match cmd {
+        PermitCmd::Grant {
+            person,
+            path,
+            reason,
+        } => permit_grant_base(base, &caller, env, person, path, reason),
         PermitCmd::List { role, json } => {
             let value = permit_list_base(base, &caller, role.as_deref())?;
             if *json {

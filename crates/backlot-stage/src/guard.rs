@@ -99,6 +99,7 @@ pub(crate) struct StudioGuardInfo {
     pub readonly: bool,
     pub studio: Option<String>,
     pub audit_tasks: std::collections::BTreeSet<String>,
+    pub permit_roots: Vec<PathBuf>,
 }
 
 /// Load studio `PushPolicy` and role work area from the ledger.
@@ -114,6 +115,7 @@ pub(crate) fn load_studio_guard_info(env: &Env) -> StudioGuardInfo {
             readonly: false,
             studio: None,
             audit_tasks: std::collections::BTreeSet::new(),
+            permit_roots: Vec::new(),
         };
     };
     let studio = sdir
@@ -130,6 +132,7 @@ pub(crate) fn load_studio_guard_info(env: &Env) -> StudioGuardInfo {
             readonly: false,
             studio,
             audit_tasks: std::collections::BTreeSet::new(),
+            permit_roots: Vec::new(),
         };
     };
     let Some(cfg) = state.studio.as_ref() else {
@@ -142,6 +145,7 @@ pub(crate) fn load_studio_guard_info(env: &Env) -> StudioGuardInfo {
             readonly: false,
             studio,
             audit_tasks: std::collections::BTreeSet::new(),
+            permit_roots: Vec::new(),
         };
     };
     let work_area = crate::workareas::role_dir(&sdir, &cfg.repo, &role, cfg.no_git);
@@ -154,6 +158,12 @@ pub(crate) fn load_studio_guard_info(env: &Env) -> StudioGuardInfo {
         .filter(|t| t.is_readonly_or_audit())
         .map(|t| t.id.clone())
         .collect();
+    let key = backlot_model::permit::role_key(&state, &role);
+    let permit_roots = backlot_model::permit::grants_for(&state, &key)
+        .into_iter()
+        .filter(|p| p.kind == backlot_model::event::PermitKind::Path)
+        .map(|p| PathBuf::from(&p.rule))
+        .collect();
     StudioGuardInfo {
         policy: cfg.push.clone(),
         role_dir,
@@ -163,6 +173,7 @@ pub(crate) fn load_studio_guard_info(env: &Env) -> StudioGuardInfo {
         readonly,
         studio,
         audit_tasks,
+        permit_roots,
     }
 }
 

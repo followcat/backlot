@@ -175,6 +175,14 @@ pub(crate) fn is_read_only_git_cmd(parsed: &GitParsed) -> bool {
                 .map(String::as_str);
             matches!(pos.next(), None | Some("get-url"))
         }
+        Some("reflog") => {
+            let action = parsed
+                .sub_args
+                .iter()
+                .find(|a| !a.starts_with('-'))
+                .map(String::as_str);
+            !matches!(action, Some("expire" | "delete"))
+        }
         Some("config") => {
             let is_read = parsed.sub_args.iter().any(|a| {
                 matches!(

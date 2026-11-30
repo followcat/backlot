@@ -319,6 +319,8 @@ mod finish_sweep_tests;
 #[cfg(test)]
 mod gitcmd_tests;
 #[cfg(test)]
+mod guard_dev_tests;
+#[cfg(test)]
 mod guard_git_review1_tests;
 #[cfg(test)]
 mod guard_git_tests;
@@ -391,6 +393,8 @@ mod outward_card_tests;
 mod outward_exec_tests;
 #[cfg(test)]
 mod permit_cmd_tests;
+#[cfg(test)]
+mod permit_path_tests;
 #[cfg(test)]
 mod permit_rules_tests;
 #[cfg(test)]
