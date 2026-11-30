@@ -21,6 +21,15 @@ use crate::event::{EventKind, NewEvent, TaskStateChange};
 use crate::refusal::Refusal;
 use crate::state::{StudioState, actor_task};
 
+/// The fixed seats a studio cast can name, in display and slot order.
+pub const FIXED_ROLES: &[&str] = &["producer", "director", "writer", "supervisor"];
+
+/// Whether `role` is one fixed seat's key. The supervisor is optional
+/// in a cast, but its key is fixed wherever fixed-role rules apply.
+pub fn is_fixed(role: &str) -> bool {
+    FIXED_ROLES.contains(&role)
+}
+
 /// The refusal a refused role sees: `role '<r>' cannot do this; <who> can`.
 fn cannot(role: &str, who: &'static str) -> Refusal {
     Refusal::RoleBound {
@@ -119,8 +128,9 @@ pub fn check(state: &StudioState, new: &NewEvent) -> Result<(), Refusal> {
             {
                 Ok(())
             }
-            EventKind::MessageQueued { purpose, .. }
-                if purpose.as_deref().is_none_or(|p| p == "ask") =>
+            EventKind::MessageQueued { to, purpose, .. }
+                if purpose.as_deref().is_none_or(|p| p == "ask")
+                    || (purpose.as_deref() == Some("consult") && to == "supervisor") =>
             {
                 Ok(())
             }
@@ -131,6 +141,27 @@ pub fn check(state: &StudioState, new: &NewEvent) -> Result<(), Refusal> {
                 role: target, task, ..
             } if target == role && task.as_deref().is_none_or(|t| t == own) => Ok(()),
             _ => Err(cannot(role, who_can(&new.kind))),
+        };
+    }
+    if role == "supervisor" {
+        let ok = match &new.kind {
+            EventKind::MessageQueued { to, purpose, .. } => {
+                (purpose.as_deref() == Some("consult-answer"))
+                    || (to == "user" && matches!(purpose.as_deref(), None | Some("ask")))
+            }
+            EventKind::TaskState { state, .. } if *state == TaskStateChange::Blocked => true,
+            EventKind::RoleProgress {
+                role: target,
+                task: None,
+                ..
+            } if target == role => true,
+            EventKind::RoleRefused { .. } | EventKind::OutwardRequested { .. } => true,
+            _ => false,
+        };
+        return if ok {
+            Ok(())
+        } else {
+            Err(cannot(role, who_can(&new.kind)))
         };
     }
     if role == "writer" {
@@ -189,7 +220,10 @@ pub fn check(state: &StudioState, new: &NewEvent) -> Result<(), Refusal> {
         role: target, task, ..
     } = &new.kind
     {
-        return if matches!(role, "producer" | "director") && target == role && task.is_none() {
+        return if matches!(role, "producer" | "director" | "supervisor")
+            && target == role
+            && task.is_none()
+        {
             Ok(())
         } else {
             Err(cannot(role, who_can(&new.kind)))

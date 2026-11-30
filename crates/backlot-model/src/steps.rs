@@ -360,6 +360,19 @@ pub fn next_steps(state: &StudioState) -> Vec<Step> {
         });
     }
 
+    for consult in crate::wanted::owed_consults(state) {
+        out.push(Step {
+            key: consult.seq,
+            label: format!("answer to consult {}", consult.seq),
+            owner: "supervisor".into(),
+            command: format!(
+                "backlot tell {} --answer {} --file <file>",
+                consult.from, consult.seq
+            ),
+            since_ms: consult.delivered_ms.unwrap_or(consult.ts_ms),
+        });
+    }
+
     // A start a `[limits]` cap still holds owes nothing — no step,
     // so no nudge and no `owed` attention can name a terminal that
     // does not exist. A live role's obligation ages from the later

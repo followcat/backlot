@@ -306,7 +306,7 @@ fn digest_studio(input: &StudioDigestInput, since_ms: u64) -> StudioDigest {
         .collect();
     open_attentions.sort_by_key(|a| (a.ts_ms, a.role.clone()));
 
-    let mut roles: BTreeSet<&str> = ["producer", "director", "writer"].into_iter().collect();
+    let mut roles: BTreeSet<&str> = crate::roles::FIXED_ROLES.iter().copied().collect();
     for r in state.roles.keys() {
         roles.insert(r.as_str());
     }

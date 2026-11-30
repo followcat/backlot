@@ -83,7 +83,7 @@ pub(crate) fn task_summary(state: &StudioState, task: &Task) -> TaskSummary {
 /// recorded role is listed — a closed person stays while the studio
 /// is live (R19), so there is no count cap.
 pub(crate) fn role_keys(state: &StudioState) -> Vec<&str> {
-    const FIXED: [&str; 3] = ["producer", "director", "writer"];
+    const FIXED: &[&str] = crate::roles::FIXED_ROLES;
     let mut actors: Vec<&str> = state
         .roles
         .keys()
@@ -98,7 +98,8 @@ pub(crate) fn role_keys(state: &StudioState) -> Vec<&str> {
             .then(a.cmp(b))
     });
     FIXED
-        .into_iter()
+        .iter()
+        .copied()
         .filter(|k| state.roles.contains_key(*k) || state.fixed_identity(k).is_some())
         .chain(actors)
         .collect()

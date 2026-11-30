@@ -17,8 +17,8 @@ pub const SUPPORTED_RUNNERS: &[&str] = &[
     "fake", "claude", "codex", "devin", "opencode", "cursor", "cmd", "cline", "agy",
 ];
 
-/// The three fixed roles this event may name.
-pub const FIXED_ROLES: &[&str] = &["producer", "director", "writer"];
+/// The fixed roles this event may name.
+pub use crate::roles::FIXED_ROLES;
 
 /// Feedback note when recasting a fixed role that has not started yet.
 pub fn unstarted_note(state: &StudioState, role: &str) -> Option<&'static str> {
@@ -27,6 +27,7 @@ pub fn unstarted_note(state: &StudioState, role: &str) -> Option<&'static str> {
     }
     Some(match role {
         "writer" => "writer starts when the director asks for a plan",
+        "supervisor" => "supervisor starts when it is first asked",
         "producer" => "producer starts with the studio",
         "director" => "director starts with the studio",
         _ => return None,
@@ -101,6 +102,7 @@ pub fn seats(
     producer: &ActorIdentity,
     director: &ActorIdentity,
     writer: &ActorIdentity,
+    supervisor: Option<&ActorIdentity>,
     candidates: &[Candidate],
     limits: &BTreeMap<String, u32>,
 ) -> Result<(), Refusal> {
@@ -115,8 +117,9 @@ pub fn seats(
                 cap: *cap,
             });
         }
-        let someone_waits =
-            writer.runner == *runner || candidates.iter().any(|c| c.runner == *runner);
+        let someone_waits = writer.runner == *runner
+            || supervisor.is_some_and(|s| s.runner == *runner)
+            || candidates.iter().any(|c| c.runner == *runner);
         if *cap == fixed && someone_waits {
             return Err(Refusal::LimitsUnseated {
                 runner: runner.clone(),
@@ -147,7 +150,14 @@ fn check_limits(state: &StudioState, role: &str, actor: &ActorIdentity) -> Resul
     ) else {
         return Ok(());
     };
-    seats(producer, director, writer, &cfg.candidates, &cfg.limits)
+    seats(
+        producer,
+        director,
+        writer,
+        identity("supervisor"),
+        &cfg.candidates,
+        &cfg.limits,
+    )
 }
 
 /// The person a recast names: one of the three fixed roles, or an
@@ -155,9 +165,7 @@ fn check_limits(state: &StudioState, role: &str, actor: &ActorIdentity) -> Resul
 /// one an actor's newest cast mints — and the event uses it as-is, so
 /// a recast keeps the key (and terminal name) and only the identity
 /// moves.
-pub fn is_fixed(role: &str) -> bool {
-    FIXED_ROLES.contains(&role)
-}
+pub use crate::roles::is_fixed;
 
 /// The identity a recast of `person` would replace, or `None` for a key
 /// that names no person. A fixed role answers its newest identity; an

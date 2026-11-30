@@ -97,12 +97,48 @@ impl Candidate {
     }
 }
 
-/// Configured identities of the long-lived roles.
+/// The default number of supervisor consults one task may carry.
+pub const fn default_consult_cap() -> u32 {
+    2
+}
+
+/// The optional supervisor's configuration: the fixed-role identity
+/// plus `consult_cap`, the number of consults one task may carry.
+/// Duplicated rather than flattened so the cast file can keep strict
+/// unknown-key handling on this table.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SupervisorConfig {
+    #[serde(flatten)]
+    pub actor: ActorIdentity,
+    #[serde(default = "default_consult_cap")]
+    pub consult_cap: u32,
+}
+
+impl SupervisorConfig {
+    /// The identity half, as every fixed-role rule consumes it.
+    pub fn actor(&self) -> &ActorIdentity {
+        &self.actor
+    }
+
+    /// This configuration with its identity half replaced (a recast),
+    /// keeping `consult_cap` — the cap is cast policy, not identity.
+    pub fn with_actor(&self, actor: &ActorIdentity) -> Self {
+        SupervisorConfig {
+            actor: actor.clone(),
+            consult_cap: self.consult_cap,
+        }
+    }
+}
+
+/// Configured identities of the long-lived roles. `supervisor` is
+/// optional and absent on ledgers written before the role existed.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RoleConfigs {
     pub producer: ActorIdentity,
     pub director: ActorIdentity,
     pub writer: ActorIdentity,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub supervisor: Option<SupervisorConfig>,
 }
 
 /// Studio process mode; experimental production is a later milestone.

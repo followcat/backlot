@@ -38,6 +38,11 @@ pub fn to_toml(s: &CastSettings) -> String {
         let _ = write!(out, "\n[{name}]\n");
         actor(&mut out, ident);
     }
+    if let Some(sup) = &s.roles.supervisor {
+        out.push_str("\n[supervisor]\n");
+        actor(&mut out, sup.actor());
+        let _ = writeln!(out, "consult_cap = {}", sup.consult_cap);
+    }
     for c in &s.candidates {
         out.push_str("\n[[candidates]]\n");
         let _ = writeln!(out, "name = {}", string(&c.name));

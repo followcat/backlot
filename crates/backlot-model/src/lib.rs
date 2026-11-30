@@ -159,6 +159,8 @@ mod summary_standby_tests;
 #[cfg(test)]
 mod summary_tests;
 #[cfg(test)]
+mod supervisor_tests;
+#[cfg(test)]
 mod unknown_tests;
 #[cfg(test)]
 mod usage_tests;

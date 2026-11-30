@@ -177,6 +177,44 @@ pub fn diff(old: &CastSettings, new: &CastSettings) -> CastDiff {
             });
         }
     }
+    match (&old.roles.supervisor, &new.roles.supervisor) {
+        (Some(o), Some(n)) if o.actor() != n.actor() => d.roles.push(IdentityRow {
+            role: "supervisor".into(),
+            was: o.actor().clone(),
+            now: n.actor().clone(),
+        }),
+        (o, n) if o.is_some() != n.is_some() => d.fields.push(ValueRow {
+            field: "supervisor".into(),
+            was: o
+                .as_ref()
+                .map(|s| label(s.actor()))
+                .unwrap_or_else(|| "none".into()),
+            now: n
+                .as_ref()
+                .map(|s| label(s.actor()))
+                .unwrap_or_else(|| "none".into()),
+        }),
+        _ => {}
+    }
+    if old.roles.supervisor.as_ref().map(|s| s.consult_cap)
+        != new.roles.supervisor.as_ref().map(|s| s.consult_cap)
+    {
+        d.fields.push(ValueRow {
+            field: "supervisor.consult_cap".into(),
+            was: old
+                .roles
+                .supervisor
+                .as_ref()
+                .map(|s| s.consult_cap.to_string())
+                .unwrap_or_else(|| "none".into()),
+            now: new
+                .roles
+                .supervisor
+                .as_ref()
+                .map(|s| s.consult_cap.to_string())
+                .unwrap_or_else(|| "none".into()),
+        });
+    }
     d.candidates = candidates(old, new);
     d.limits = limits(old, new);
     d.checks = checks(old, new);

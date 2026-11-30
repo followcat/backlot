@@ -859,7 +859,7 @@ impl StudioState {
     /// record (`Task.cast`), which a recast of the actor key rewrites.
     pub fn fixed_identity(&self, role: &str) -> Option<&ActorIdentity> {
         let cfg = self.studio.as_ref()?;
-        if !matches!(role, "producer" | "director" | "writer") {
+        if !crate::roles::is_fixed(role) {
             return None;
         }
         self.recasts
@@ -870,14 +870,16 @@ impl StudioState {
             .or(match role {
                 "producer" => Some(&cfg.roles.producer),
                 "director" => Some(&cfg.roles.director),
-                _ => Some(&cfg.roles.writer),
+                "writer" => Some(&cfg.roles.writer),
+                "supervisor" => cfg.roles.supervisor.as_ref().map(|s| s.actor()),
+                _ => None,
             })
     }
 
     /// Current effective identity of any studio role (`producer`, `director`,
     /// `writer`, or `actor-<task>-c<n>`).
     pub fn role_actor(&self, role: &str) -> Option<ActorIdentity> {
-        if matches!(role, "producer" | "director" | "writer") {
+        if crate::roles::is_fixed(role) {
             return self.fixed_identity(role).cloned();
         }
         if let Some(task_id) = actor_task(role)

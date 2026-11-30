@@ -82,6 +82,12 @@ impl CastSettings {
                 producer: state.fixed_identity("producer")?.clone(),
                 director: state.fixed_identity("director")?.clone(),
                 writer: state.fixed_identity("writer")?.clone(),
+                supervisor: cfg.roles.supervisor.as_ref().map(|sup| {
+                    state
+                        .fixed_identity("supervisor")
+                        .map(|id| sup.with_actor(id))
+                        .unwrap_or_else(|| sup.clone())
+                }),
             },
             candidates: cfg.candidates.clone(),
             rework_cap: cfg.rework_cap,
@@ -98,7 +104,7 @@ impl CastSettings {
         })
     }
 
-    /// The three roles, then every candidate — every identity the
+    /// The fixed roles, then every candidate — every identity the
     /// cast file's effort, cline-model and profile rules apply to.
     pub fn identities(&self) -> impl Iterator<Item = ActorIdentity> + '_ {
         [
@@ -107,6 +113,7 @@ impl CastSettings {
             self.roles.writer.clone(),
         ]
         .into_iter()
+        .chain(self.roles.supervisor.iter().map(|s| s.actor().clone()))
         .chain(self.candidates.iter().map(|c| c.actor()))
     }
 
@@ -220,6 +227,7 @@ pub fn check_runnable(state: &StudioState, new: &CastSettings) -> Result<(), Ref
         &new.roles.producer,
         &new.roles.director,
         &new.roles.writer,
+        new.roles.supervisor.as_ref().map(|s| s.actor()),
         &new.candidates,
         &new.limits,
     )
