@@ -262,6 +262,11 @@ pub enum Refusal {
     /// A producer's `studio.kind` reason without a `Binding: #<seq>`
     /// citation of the person's agreement.
     KindNeedsBinding,
+    /// `studio.worker` recorded for a studio that has no machine — every
+    /// hub studio; its work areas are on the hub and need no base.
+    WorkerOnHubStudio,
+    /// `studio.worker` naming a path that is not absolute on the machine.
+    WorkerPathNotAbsolute,
     /// Dispatch (`task.cast`) refused while the studio is halted.
     StudioHalted {
         by: String,
@@ -564,6 +569,11 @@ impl fmt::Display for Refusal {
             Refusal::KindNeedsBinding => write!(
                 f,
                 "the producer records a kind only for what the person agreed; cite `Binding: #<seq>` in the reason"
+            ),
+            Refusal::WorkerOnHubStudio => write!(f, "a studio with no machine has no machine base"),
+            Refusal::WorkerPathNotAbsolute => write!(
+                f,
+                "the machine base must be an absolute path on the machine"
             ),
             Refusal::StudioHalted { by, reason } => {
                 write!(f, "studio is halted by {by}: {reason}")

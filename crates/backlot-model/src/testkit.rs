@@ -76,6 +76,15 @@ pub fn studio_kind() -> EventKind {
     }
 }
 
+/// The same `studio.created` bound to a machine (`host-b`).
+pub fn studio_on_machine(machine: &str) -> EventKind {
+    let mut kind = studio_kind();
+    if let EventKind::StudioCreated { machine: field, .. } = &mut kind {
+        *field = Some(machine.to_string());
+    }
+    kind
+}
+
 /// A declared stage check for `studio.created`.
 pub fn check_decl(name: &str, run: &str, timeout_s: u64) -> CheckDecl {
     CheckDecl::new(name, run, timeout_s)

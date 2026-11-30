@@ -246,6 +246,13 @@ pub fn check(state: &StudioState, new: &NewEvent) -> Result<(), Refusal> {
             Err(cannot(role, "the user"))
         };
     }
+    if let EventKind::StudioWorker { .. } = &new.kind {
+        return if role == "stage" {
+            Ok(())
+        } else {
+            Err(cannot(role, "the stage"))
+        };
+    }
     // Recording or changing the studio's kind is the person's, or the
     // producer's when it writes down what the person agreed.
     if let EventKind::StudioKindSet { .. } = &new.kind {
@@ -324,6 +331,7 @@ fn who_can(kind: &EventKind) -> &'static str {
         | EventKind::AttentionEscalated { .. }
         | EventKind::AttentionCleared { .. }
         | EventKind::TaskChecked { .. }
+        | EventKind::StudioWorker { .. }
         | EventKind::OutwardCompleted { .. } => "the stage",
         EventKind::AskAcknowledged { .. } => "the user",
         EventKind::PermitGranted { .. } | EventKind::PermitRevoked { .. } => "the user",

@@ -10,6 +10,7 @@ pub const KNOWN_EVENT_KINDS: &[&str] = &[
     "studio.created",
     "studio.cast",
     "studio.kind",
+    "studio.worker",
     "role.started",
     "role.lost",
     "role.resumed",
