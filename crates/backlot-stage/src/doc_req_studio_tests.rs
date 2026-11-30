@@ -43,6 +43,7 @@ fn studio_new_and_finish_record_the_local_cli_lines_and_events() {
             repo: "/home/user/acme-shop".into(),
             cast: FAKE_CAST.into(),
             mode: None,
+            studio_kind: None,
             init: false,
             no_git: false,
             ask: Some("first thing\n".into()),
@@ -133,6 +134,7 @@ fn studio_new_dry_run_and_refusals_match_the_local_command() {
             repo: repo_arg.clone(),
             cast: FAKE_CAST.into(),
             mode: None,
+            studio_kind: None,
             init: false,
             no_git: true,
             ask: Some("first thing\n".into()),
@@ -167,6 +169,7 @@ fn studio_new_dry_run_and_refusals_match_the_local_command() {
             repo: repo_arg.clone(),
             cast: FAKE_CAST.into(),
             mode: None,
+            studio_kind: None,
             init: false,
             no_git: true,
             ask: None,
@@ -190,6 +193,7 @@ fn studio_new_dry_run_and_refusals_match_the_local_command() {
             repo: "relative/shop".into(),
             cast: FAKE_CAST.into(),
             mode: None,
+            studio_kind: None,
             init: false,
             no_git: false,
             ask: None,
@@ -292,6 +296,7 @@ fn remote_studio_new_without_design_gate_defaults_to_required() {
             repo: "/home/user/acme-shop".into(),
             cast: FAKE_CAST.into(),
             mode: None,
+            studio_kind: None,
             init: false,
             no_git: true,
             ask: None,
@@ -305,4 +310,125 @@ fn remote_studio_new_without_design_gate_defaults_to_required() {
         state.studio.unwrap().design_gate,
         backlot_model::design::DesignGate::Required
     );
+}
+
+/// The kind travels on the server request, the same way `--mode`
+/// does: `--server … studio new --kind fix` records `studio.created`
+/// with the kind and nothing else changes.
+#[test]
+fn remote_studio_new_records_the_kind() {
+    use backlot_model::event::StudioKind;
+
+    let dir = TestDir::new("blops-remote-kind");
+    let env = env_for(&dir, &make_fake_runner(&dir));
+    let mut server = Server::start(&env);
+    let made: StudioNewResult = server.typed(
+        &ReqAction::StudioNew {
+            id: "acme-shop".into(),
+            title: "Shop".into(),
+            repo: "/home/user/acme-shop".into(),
+            cast: FAKE_CAST.into(),
+            mode: None,
+            studio_kind: Some(StudioKind::Fix),
+            init: false,
+            no_git: true,
+            ask: None,
+            dry_run: false,
+        },
+        None,
+    );
+    assert_eq!(made.seq, Some(1));
+    let events = load(&env, "acme-shop");
+    match &events[0].kind {
+        backlot_model::EventKind::StudioCreated { studio_kind, .. } => {
+            assert_eq!(*studio_kind, Some(StudioKind::Fix));
+        }
+        other => panic!("wrong event: {other:?}"),
+    }
+}
+
+/// `--server … studio kind` records `studio.kind`. The person may
+/// record it; the producer may write down what the person agreed,
+/// citing `Binding: #<seq>`; without that citation the producer is
+/// refused over the server exactly as on the host.
+#[test]
+fn remote_studio_kind_records_the_event_and_applies_the_role_rules() {
+    use backlot_model::event::StudioKind;
+    use backlot_model::req_results::StudioKindResult;
+
+    let dir = TestDir::new("blops-remote-kind-set");
+    let env = env_for(&dir, &make_fake_runner(&dir));
+    let mut server = Server::start(&env);
+    server.typed::<StudioNewResult>(
+        &ReqAction::StudioNew {
+            id: "acme-shop".into(),
+            title: "Shop".into(),
+            repo: "/home/user/acme-shop".into(),
+            cast: FAKE_CAST.into(),
+            mode: None,
+            studio_kind: None,
+            init: false,
+            no_git: true,
+            ask: None,
+            dry_run: false,
+        },
+        None,
+    );
+
+    let set = |kind, reason: &str, as_role: Option<&str>| ReqAction::StudioKindSet {
+        studio: "acme-shop".into(),
+        studio_kind: kind,
+        reason: reason.into(),
+        as_role: as_role.map(str::to_owned),
+    };
+
+    // The person records it.
+    let made: StudioKindResult = server.typed(
+        &set(StudioKind::Feature, "agreed in the briefing", None),
+        None,
+    );
+    assert_eq!(made.studio, "acme-shop");
+    assert_eq!(made.kind, StudioKind::Feature);
+
+    // The producer writes down what the person agreed, citing it.
+    server.typed::<StudioKindResult>(
+        &set(
+            StudioKind::Investigate,
+            "Binding: #12 the person chose investigate",
+            Some("producer"),
+        ),
+        None,
+    );
+
+    // Without the citation the producer is refused over the server.
+    let refused_line =
+        err_line(&server.send(&set(StudioKind::Fix, "agreed", Some("producer")), None));
+    assert!(refused_line.contains("Binding"), "{refused_line}");
+
+    // A writer may not record the kind at all.
+    let writer = err_line(&server.send(&set(StudioKind::Review, "agreed", Some("writer")), None));
+    assert!(writer.contains("cannot do this"), "{writer}");
+
+    let events = load(&env, "acme-shop");
+    assert!(events.iter().any(|e| matches!(
+        e.kind,
+        backlot_model::EventKind::StudioKindSet {
+            studio_kind: StudioKind::Feature,
+            ..
+        }
+    )));
+    assert!(events.iter().any(|e| matches!(
+        e.kind,
+        backlot_model::EventKind::StudioKindSet {
+            studio_kind: StudioKind::Investigate,
+            ..
+        }
+    )));
+    assert!(!events.iter().any(|e| matches!(
+        e.kind,
+        backlot_model::EventKind::StudioKindSet {
+            studio_kind: StudioKind::Fix | StudioKind::Review,
+            ..
+        }
+    )));
 }

@@ -371,6 +371,13 @@ impl App {
         if entry.shape() == new_studio::PathShape::Plain {
             argv.push(if d.no_git { "--no-git" } else { "--init" }.into());
         }
+        // The chosen kind rides `--kind <k>` — locally and over the
+        // server alike; the default adds nothing and lets the producer
+        // propose one.
+        if let Some(kind) = d.kind {
+            argv.push("--kind".into());
+            argv.push(kind.as_str().into());
+        }
         // The first message: on a server it travels as content (the
         // request queue has no client temp path); otherwise it is
         // written to a temp file on the target machine and passed as
@@ -804,7 +811,7 @@ impl App {
                 new_studio::Step2Field::Build => {
                     d.build.insert(text);
                 }
-                new_studio::Step2Field::Mode => {}
+                new_studio::Step2Field::Mode | new_studio::Step2Field::Kind => {}
             }
         }
         true

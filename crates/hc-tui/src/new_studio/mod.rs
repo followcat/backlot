@@ -22,8 +22,9 @@ mod step4;
 mod tests;
 
 pub(crate) use model::{
-    CastTable, MachineRow, MachineState, ModelPick, PathShape, Probe, RepoEntry, RepoKind, Repos,
-    RunnerRow, Step, Step1Pane, id_error, parse_repos, parse_runners, studio_id, title_prefill,
+    CastTable, KIND_CHOICES, MachineRow, MachineState, ModelPick, PathShape, Probe, RepoEntry,
+    RepoKind, Repos, RunnerRow, Step, Step1Pane, cycle_kind, id_error, kind_index, kind_label,
+    parse_repos, parse_runners, studio_id, title_prefill,
 };
 
 use ratatui::buffer::Buffer;
@@ -43,6 +44,9 @@ pub(crate) enum Step2Field {
     Id,
     Title,
     Mode,
+    /// The studio's kind (0.5 phase C2) — a five-value choice like
+    /// `Mode`: `space` opens its list, `←`/`→` cycle it.
+    Kind,
     Build,
 }
 
@@ -67,6 +71,13 @@ pub(crate) struct NewStudio {
     pub field: Step2Field,
     /// The studio's production mode (R14) — `standard` default.
     pub mode: backlot_model::event::StudioMode,
+    /// The studio's kind (0.5 phase C2). `None` is the default — no
+    /// `--kind`, the producer proposes one. Never remembered: every
+    /// studio starts at the default.
+    pub kind: Option<backlot_model::event::StudioKind>,
+    /// `space`/a click on the Kind field opens its choice list; `←`/`→`
+    /// cycle the field without it.
+    pub kind_pick: Option<usize>,
     /// The optional "what should this studio build?" brief, edited on
     /// step 2 — multi-line: `alt+⏎`, paste or `^E` add lines. Empty
     /// means today's behaviour: the producer asks first.
@@ -112,6 +123,10 @@ pub(crate) enum NsHit {
     IdField,
     TitleField,
     ModeField,
+    /// The step-2 kind choice row; a click opens its list.
+    KindField,
+    /// A row in the open kind list — the index into [`KIND_CHOICES`].
+    KindPick(usize),
     /// The step-2 "what should this studio build?" body rows.
     BuildField,
     CastCell {
@@ -164,6 +179,8 @@ impl NewStudio {
             title: TextEditor::new("", false),
             field: Step2Field::Id,
             mode: backlot_model::event::StudioMode::Standard,
+            kind: None,
+            kind_pick: None,
             build: crate::studio_dialog::BodyEditor::default(),
             prefilled_for: None,
             studios: Vec::new(),
@@ -400,8 +417,9 @@ pub(crate) fn render_styled(
             "esc",
         ],
         Step::IdTitle => &[
-            "tab/↑↓ next field  ←→ mode  alt+⏎ line  ^E editor  ⏎ continue  esc back",
-            "tab field  ←→ mode  ^E editor  ⏎ continue  esc back",
+            "tab/↑↓ next field  ←→ mode/kind  space kind  alt+⏎ line  ^E editor  ⏎ continue  esc back",
+            "tab field  ←→ mode/kind  space kind  ^E editor  ⏎ continue  esc back",
+            "tab  ←→  ⏎  esc",
             "tab  ⏎  esc",
         ],
         Step::Cast if d.model_pick.is_some() => {

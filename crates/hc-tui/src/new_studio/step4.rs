@@ -101,7 +101,11 @@ pub(crate) fn draw(b: &mut Buffer, body: Rect, d: &NewStudio, p: &Palette, hits:
         Some(super::PathShape::Plain) => " --init",
         _ => "",
     };
-    let cmd = format!("backlot studio new{flag} --dry-run");
+    let kind = d
+        .kind
+        .map(|k| format!(" --kind {}", k.as_str()))
+        .unwrap_or_default();
+    let cmd = format!("backlot studio new{flag}{kind} --dry-run");
     if display_fits(body.width, &text, &cmd) {
         put_text(
             b,
@@ -167,6 +171,12 @@ pub(crate) fn draw(b: &mut Buffer, body: Rect, d: &NewStudio, p: &Palette, hits:
         &format!("{} — \"{}\"", d.id.as_str(), d.title.as_str()),
     );
     y += 1;
+    // The chosen kind, when one was picked — the default leaves the
+    // producer to propose one, so the card says nothing.
+    if let Some(kind) = d.kind {
+        card_line(b, body, y, p, "Kind", &format!("{kind}"));
+        y += 1;
+    }
     // The build brief's first line — the requirement the producer
     // starts from; absent when the field was left empty.
     if let Some((first, more)) = d.build_summary().map(|line| {

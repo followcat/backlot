@@ -233,6 +233,19 @@ impl StudioLabel {
     }
 }
 
+/// A studio's short kind tag for the Lot and the Call Sheet (0.5 phase
+/// C2): `fix`, `feat`, `inv`, `rev` — `None` for a kindless studio, so
+/// nothing draws beside its title.
+pub(crate) fn kind_tag(kind: Option<backlot_model::event::StudioKind>) -> Option<&'static str> {
+    use backlot_model::event::StudioKind;
+    kind.map(|k| match k {
+        StudioKind::Fix => "fix",
+        StudioKind::Feature => "feat",
+        StudioKind::Investigate => "inv",
+        StudioKind::Review => "rev",
+    })
+}
+
 /// A studio's header text: `id`, or `id · machine`. A remote studio
 /// names its machine always (R3-N1) — `· host-b` is the only cue its
 /// terminals run off-core; the local name still reads only while the

@@ -116,6 +116,25 @@ impl App {
             }
             return;
         }
+        // The open Kind list owns keys: `↑↓` move, `⏎` picks, `esc`
+        // closes keeping the current value.
+        if d.kind_pick.is_some() {
+            let n = new_studio::KIND_CHOICES.len();
+            match key.input.key {
+                Key::Escape => d.kind_pick = None,
+                Key::Enter => {
+                    let sel = d.kind_pick.take().unwrap_or(0);
+                    d.kind = new_studio::KIND_CHOICES[sel.min(n - 1)];
+                }
+                Key::ArrowUp | Key::ArrowDown => {
+                    let delta = if key.input.key == Key::ArrowUp { -1 } else { 1 };
+                    let cur = d.kind_pick.unwrap_or(0);
+                    d.kind_pick = Some((cur as isize + delta).rem_euclid(n as isize) as usize);
+                }
+                _ => {}
+            }
+            return;
+        }
         match key.input.key {
             Key::Escape => {
                 // 4 → 3 → 2 → 1 → closed, values kept (the spec's
@@ -317,7 +336,8 @@ impl App {
                 d.field = match d.field {
                     Step2Field::Id => Step2Field::Title,
                     Step2Field::Title => Step2Field::Mode,
-                    Step2Field::Mode => Step2Field::Build,
+                    Step2Field::Mode => Step2Field::Kind,
+                    Step2Field::Kind => Step2Field::Build,
                     Step2Field::Build => Step2Field::Id,
                 };
             }
@@ -327,7 +347,8 @@ impl App {
                     Step2Field::Id => Step2Field::Build,
                     Step2Field::Title => Step2Field::Id,
                     Step2Field::Mode => Step2Field::Title,
-                    Step2Field::Build => Step2Field::Mode,
+                    Step2Field::Kind => Step2Field::Mode,
+                    Step2Field::Build => Step2Field::Kind,
                 };
             }
             Key::Enter => {
@@ -359,6 +380,19 @@ impl App {
                             };
                         }
                     }
+                    // 0.5 phase C2: the kind is a five-value choice —
+                    // `space` opens its list, `←`/`→` cycle the value,
+                    // other keys do nothing.
+                    Step2Field::Kind => match key.input.key {
+                        Key::Char(' ') => d.kind_pick = Some(new_studio::kind_index(d.kind)),
+                        Key::ArrowLeft | Key::Char('h') => {
+                            d.kind = new_studio::cycle_kind(d.kind, -1);
+                        }
+                        Key::ArrowRight | Key::Char('l') => {
+                            d.kind = new_studio::cycle_kind(d.kind, 1);
+                        }
+                        _ => {}
+                    },
                     Step2Field::Id => {
                         d.id.handle_key(key);
                     }
@@ -649,6 +683,15 @@ impl App {
             {
                 return;
             }
+            // The open Kind list owns the mouse the same way.
+            if self
+                .new_studio
+                .as_ref()
+                .is_some_and(|d| d.kind_pick.is_some())
+                && !matches!(hit, NsHit::KindPick(_))
+            {
+                return;
+            }
             match hit {
                 NsHit::Machine(i) => {
                     let i = *i;
@@ -705,6 +748,22 @@ impl App {
                             StudioMode::Standard => StudioMode::Experimental,
                             StudioMode::Experimental => StudioMode::Standard,
                         };
+                    }
+                }
+                // A click on the Kind field focuses it and opens its
+                // list, as a click on RUNNER opens the runner list.
+                NsHit::KindField => {
+                    if let Some(d) = &mut self.new_studio {
+                        d.field = Step2Field::Kind;
+                        d.kind_pick = Some(new_studio::kind_index(d.kind));
+                    }
+                }
+                NsHit::KindPick(i) => {
+                    if let Some(d) = &mut self.new_studio {
+                        // A click picks outright — the menu rows' rule.
+                        d.kind =
+                            new_studio::KIND_CHOICES[(*i).min(new_studio::KIND_CHOICES.len() - 1)];
+                        d.kind_pick = None;
                     }
                 }
                 NsHit::BuildField => {

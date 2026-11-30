@@ -2167,7 +2167,8 @@ async fn type_build(app: &mut App, text: &str) {
     }
     key(app, hc_vt::Key::Enter);
     assert_eq!(app.new_studio.as_ref().unwrap().step, Step::IdTitle);
-    // Fields cycle Id → Title → Mode → Build.
+    // Fields cycle Id → Title → Mode → Kind → Build.
+    key(app, hc_vt::Key::Tab);
     key(app, hc_vt::Key::Tab);
     key(app, hc_vt::Key::Tab);
     key(app, hc_vt::Key::Tab);
@@ -2347,4 +2348,152 @@ async fn new_studio_dialog_creates_studio_with_design_gate_required() {
         state.studio.unwrap().design_gate,
         backlot_model::design::DesignGate::Required
     );
+}
+
+// ---------- 0.5 phase C2: the Kind field ----------
+
+/// The dry-run argv from a recorded sink, last one wins.
+fn dry_argv(recorded: &Recorded) -> Vec<String> {
+    recorded
+        .lock()
+        .unwrap()
+        .iter()
+        .rfind(|(_, argv, _)| argv.last().is_some_and(|a| a == "--dry-run"))
+        .map(|(_, argv, _)| argv.clone())
+        .expect("a dry-run call")
+}
+
+/// The Kind field starts at the default — no `--kind` on the argv.
+#[tokio::test]
+async fn the_default_kind_adds_no_kind_flag() {
+    let (mut app, recorded) = dialog_app().await;
+    to_step4(&mut app).await;
+    let argv = dry_argv(&recorded);
+    assert!(!argv.iter().any(|a| a == "--kind"), "dry argv: {argv:?}");
+    assert_eq!(app.new_studio.as_ref().unwrap().kind, None);
+}
+
+/// Choosing `investigate` on the Kind field adds `--kind investigate`
+/// to the dry run — the argv and the shown command both carry it.
+#[tokio::test]
+async fn choosing_investigate_adds_the_kind_to_the_argv() {
+    let (mut app, recorded) = dialog_app().await;
+    // Step 1: repo → step 2.
+    key(&mut app, hc_vt::Key::Tab);
+    key(&mut app, hc_vt::Key::Enter);
+    assert_eq!(app.new_studio.as_ref().unwrap().step, Step::IdTitle);
+    // Tab to the Kind field: Id → Title → Mode → Kind.
+    for _ in 0..3 {
+        key(&mut app, hc_vt::Key::Tab);
+    }
+    assert_eq!(app.new_studio.as_ref().unwrap().field, Step2Field::Kind);
+    // Cycle to `investigate` (default → fix → feature → investigate).
+    for _ in 0..3 {
+        key(&mut app, hc_vt::Key::ArrowRight);
+    }
+    assert_eq!(
+        app.new_studio.as_ref().unwrap().kind,
+        Some(backlot_model::event::StudioKind::Investigate)
+    );
+    // Continue to the dry run.
+    key(&mut app, hc_vt::Key::Enter);
+    drain_ns(&mut app).await;
+    key(&mut app, hc_vt::Key::Enter);
+    drain_ns(&mut app).await;
+    assert_eq!(app.new_studio.as_ref().unwrap().step, Step::CheckStart);
+    let argv = dry_argv(&recorded);
+    let at = argv
+        .iter()
+        .position(|a| a == "--kind")
+        .unwrap_or_else(|| panic!("--kind in the argv: {argv:?}"));
+    assert_eq!(argv[at + 1], "investigate", "dry argv: {argv:?}");
+    // The shown command carries it too.
+    let text = screen_lines(&draw_to(&mut app, 160, 40)).join("\n");
+    assert!(text.contains("--kind investigate"), "the command: {text}");
+}
+
+/// `space` on the Kind field opens its list; `⏎` picks the row.
+#[tokio::test]
+async fn space_opens_the_kind_list() {
+    let (mut app, _) = dialog_app().await;
+    key(&mut app, hc_vt::Key::Tab);
+    key(&mut app, hc_vt::Key::Enter);
+    for _ in 0..3 {
+        key(&mut app, hc_vt::Key::Tab);
+    }
+    assert_eq!(app.new_studio.as_ref().unwrap().field, Step2Field::Kind);
+    assert!(app.new_studio.as_ref().unwrap().kind_pick.is_none());
+    key(&mut app, hc_vt::Key::Char(' '));
+    assert!(
+        app.new_studio.as_ref().unwrap().kind_pick.is_some(),
+        "space opened the list"
+    );
+    // ↓ to `fix` then ⏎ picks it.
+    key(&mut app, hc_vt::Key::ArrowDown);
+    key(&mut app, hc_vt::Key::Enter);
+    let d = app.new_studio.as_ref().unwrap();
+    assert!(d.kind_pick.is_none(), "⏎ closed the list");
+    assert_eq!(d.kind, Some(backlot_model::event::StudioKind::Fix));
+}
+
+/// A click on the Kind field opens the list, and a click on a row picks.
+#[tokio::test]
+async fn a_click_opens_the_kind_list_and_picks() {
+    let (mut app, _) = dialog_app().await;
+    key(&mut app, hc_vt::Key::Tab);
+    key(&mut app, hc_vt::Key::Enter);
+    draw_to(&mut app, 100, 36);
+    let field_hit = app
+        .ns_hits
+        .cells
+        .iter()
+        .find_map(|(rect, hit)| match hit {
+            crate::new_studio::NsHit::KindField => Some((rect.x + 1, rect.y)),
+            _ => None,
+        })
+        .expect("the Kind field is clickable");
+    app.on_mouse(MouseInput {
+        col: field_hit.0,
+        row: field_hit.1,
+        kind: MouseEventKind::Down(MouseButton::Left),
+        mods: hc_vt::Mods::NONE,
+        sgr_position: None,
+    });
+    assert!(
+        app.new_studio.as_ref().unwrap().kind_pick.is_some(),
+        "a click opened the list"
+    );
+    // Render again to get the list's row hits, then click `review`
+    // (the last row).
+    draw_to(&mut app, 100, 36);
+    let review_hit = app
+        .ns_hits
+        .cells
+        .iter()
+        .find_map(|(rect, hit)| match hit {
+            crate::new_studio::NsHit::KindPick(4) => Some((rect.x + 1, rect.y)),
+            _ => None,
+        })
+        .expect("the review row is clickable");
+    app.on_mouse(MouseInput {
+        col: review_hit.0,
+        row: review_hit.1,
+        kind: MouseEventKind::Down(MouseButton::Left),
+        mods: hc_vt::Mods::NONE,
+        sgr_position: None,
+    });
+    let d = app.new_studio.as_ref().unwrap();
+    assert!(d.kind_pick.is_none(), "the pick closed the list");
+    assert_eq!(d.kind, Some(backlot_model::event::StudioKind::Review));
+}
+
+/// The kind is never remembered: each new dialog starts at the default.
+#[tokio::test]
+async fn the_kind_is_not_remembered_between_dialogs() {
+    let (mut app, _) = dialog_app().await;
+    app.new_studio.as_mut().unwrap().kind = Some(backlot_model::event::StudioKind::Fix);
+    app.new_studio = None;
+    app.new_studio_open(None);
+    drain_ns(&mut app).await;
+    assert_eq!(app.new_studio.as_ref().unwrap().kind, None);
 }

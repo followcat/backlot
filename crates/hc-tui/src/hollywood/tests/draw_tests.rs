@@ -394,8 +394,153 @@ fn a_ready_studios_chip_draws_the_ready_mark() {
     assert!(!text.contains("[gamma-site ✓"), "{text}");
 }
 
-// ---------- the footer ----------
+// ---------- 0.5 phase C2: the kind tag ----------
 
+/// Every kind draws its short tag beside the strip chip's title; a
+/// kindless studio draws none.
+#[test]
+fn the_strip_chip_names_each_kind_and_none_for_kindless() {
+    use backlot_model::event::StudioKind;
+    let palette = palettes()[0].clone();
+    let area = Rect::new(0, 0, 80, 24);
+    for (kind, tag) in [
+        (StudioKind::Fix, "fix"),
+        (StudioKind::Feature, "feat"),
+        (StudioKind::Investigate, "inv"),
+        (StudioKind::Review, "rev"),
+    ] {
+        let mut summary = summary();
+        summary.studios[0].kind = Some(kind);
+        let (buf, _) = draw(
+            area,
+            Some(&summary),
+            true,
+            &layer(LayerMode::Expanded),
+            false,
+            &palette,
+        );
+        let text = lines(&buf, area).join("\n");
+        assert!(
+            text.contains(&format!("[acme-shop {tag}")),
+            "the {tag} tag beside the title:\n{text}"
+        );
+    }
+    // The kindless fixture's chips carry no tag.
+    let mut summary = summary();
+    summary.studios[0].kind = None;
+    let (buf, _) = draw(
+        area,
+        Some(&summary),
+        true,
+        &layer(LayerMode::Expanded),
+        false,
+        &palette,
+    );
+    let text = lines(&buf, area).join("\n");
+    assert!(text.contains("[acme-shop "), "{text}");
+    for tag in ["fix", "feat", "inv", "rev"] {
+        assert!(
+            !text.contains(&format!("[acme-shop {tag}")),
+            "kindless shows no {tag} tag:\n{text}"
+        );
+    }
+}
+
+/// At a narrow strip the tag drops first, keeping the title readable.
+/// Exercised against `chips::render` directly so width is the only
+/// variable.
+#[test]
+fn the_strip_tag_drops_first_at_a_narrow_width() {
+    use crate::hollywood::chips;
+    let mut summary = summary();
+    summary.studios[0].kind = Some(backlot_model::event::StudioKind::Fix);
+    let ms = machines(Some(&summary));
+    let frames = crate::hollywood::rows::frames(&ms);
+    let palette = palettes()[0].clone();
+    let status: &crate::hollywood::sheet::Status = &stage_up;
+    let compose = crate::hollywood::ComposeTarget::Hollywood;
+    let draw_strip = |width: u16| {
+        let rect = Rect::new(0, 0, width, 1);
+        let mut buf = Buffer::empty(rect);
+        chips::render(
+            &mut buf,
+            rect,
+            &frames,
+            &[],
+            status,
+            None,
+            None,
+            &compose,
+            false,
+            0,
+            false,
+            None,
+            false,
+            false,
+            &palette,
+        );
+        row_of(&buf, rect, 0)
+    };
+    // Wide enough: the tag rides beside the title.
+    let wide = draw_strip(120);
+    assert!(
+        wide.contains("[acme-shop fix"),
+        "the tag rides wide:\n{wide}"
+    );
+    // Narrow (< 60 still reads the strip as narrow) yet wide enough to
+    // draw acme-shop's chip: the tag drops, the id survives.
+    let narrow = draw_strip(58);
+    assert!(narrow.contains("[acme-shop"), "the id survives:\n{narrow}");
+    assert!(!narrow.contains(" fix"), "the tag dropped first:\n{narrow}");
+}
+
+/// The expanded frame carries the tag beside its title, in a dim
+/// secondary colour — never the bolt title style.
+#[test]
+fn an_expanded_frame_names_the_kind_tag() {
+    let mut summary = summary();
+    summary.studios[0].kind = Some(backlot_model::event::StudioKind::Fix);
+    let palette = palettes()[0].clone();
+    let area = Rect::new(0, 0, 160, 45);
+    let (buf, hits) = draw(
+        area,
+        Some(&summary),
+        true,
+        &selecting(LayerMode::Expanded, Target::Studio("acme-shop".into())),
+        false,
+        &palette,
+    );
+    let frame = frame_hit(&hits, &Target::Studio("acme-shop".into())).expect("acme-shop");
+    let top = row_of(&buf, area, frame.y);
+    assert!(
+        top.contains("acme-shop fix"),
+        "the tag on the frame:\n{top}"
+    );
+    // The tag is dim (muted_surface), not the title's accent/text.
+    let weak_fg = palette.elevation().muted_surface;
+    let tag_fg = (frame.x..frame.x + frame.width)
+        .find(|x| buf[(*x, frame.y)].symbol() == "f")
+        .map(|x| buf[(x, frame.y)].fg);
+    assert_eq!(tag_fg, Some(weak_fg), "the tag draws in the dim colour");
+}
+
+#[test]
+fn the_frame_tag_drops_before_the_title_truncates() {
+    // The "drops first" rule, exercised directly: the tag shows only
+    // while the full title still fits beside it.
+    use crate::hollywood::frames_draw::tag_shows;
+    // `acme-shop` (9) + ` fix ` (5, the separator and the tag's own
+    // trailing space) fit in 24; the frame's id keeps its room and the
+    // tag rides beside it.
+    assert!(tag_shows(24, 9, 5));
+    // At 12 columns the full title plus the tag do not fit — the tag
+    // drops rather than truncating the title.
+    assert!(!tag_shows(12, 9, 5));
+    // A tagless studio never shows one.
+    assert!(!tag_shows(40, 9, 0));
+}
+
+// ---------- the footer ----------
 #[test]
 fn a_prompt_row_footer_names_y_d_answer() {
     // D9: alice's user-owned prompt is a sheet row — its footer
