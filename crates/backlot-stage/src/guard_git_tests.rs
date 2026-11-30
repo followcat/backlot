@@ -438,9 +438,15 @@ fn hole2_always_refuse_flags_aliases_hookspath_and_escaping_paths() {
     let outside = gs.scratch.files.join("outside");
     fs::create_dir_all(&outside).unwrap();
     git(&outside, &["init", "-b", "main"]);
+    let dedicated_tmp = gs.scratch.dir.join("tmp");
+    fs::create_dir_all(&dedicated_tmp).unwrap();
     let mut esc_env = Env {
         vars: gs.env.vars.clone(),
     };
+    esc_env.vars.insert(
+        "TMPDIR".into(),
+        dedicated_tmp.to_string_lossy().into_owned(),
+    );
     esc_env.vars.insert(
         "GIT_DIR".into(),
         outside.join(".git").to_string_lossy().into(),
@@ -472,6 +478,13 @@ fn hole2_always_refuse_flags_aliases_hookspath_and_escaping_paths() {
     ));
 
     // Escaping `-C /outside` is refused with role_dir context.
+    let mut outside_env = Env {
+        vars: gs.env.vars.clone(),
+    };
+    outside_env.vars.insert(
+        "TMPDIR".into(),
+        dedicated_tmp.to_string_lossy().into_owned(),
+    );
     let (code_c, msg_c) = run_in(
         &argv(&[
             "git",
@@ -482,7 +495,7 @@ fn hole2_always_refuse_flags_aliases_hookspath_and_escaping_paths() {
             "origin",
             "feat/login",
         ]),
-        &gs.env,
+        &outside_env,
         &gs.work,
         false,
     );

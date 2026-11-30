@@ -79,6 +79,78 @@ fn throwaway_temp_repos_allow_local_git_work() {
 }
 
 #[test]
+fn temp_repo_redirects_follow_the_resolved_target() {
+    let gs = setup_git_studio(CAST_TOML);
+    let tmp = TestDir::new("bl-redirect-tmp");
+    let mut env = dev_env(&gs.env, &tmp);
+    let repo = tmp.join("p/workflow-git");
+    fs::create_dir_all(&repo).unwrap();
+    let rp = repo.to_str().unwrap();
+
+    for cmd in [
+        vec!["git", "--", "-C", rp, "init", "-b", "main"],
+        vec!["git", "--", "-C", rp, "status"],
+    ] {
+        let (code, msg) = run_in(&argv(&cmd), &env, &gs.work, false);
+        assert_eq!(code, ExitCode::SUCCESS, "{cmd:?}: {msg:?}");
+    }
+    fs::write(repo.join("f"), "one\n").unwrap();
+    for cmd in [
+        vec!["git", "--", "-C", rp, "add", "."],
+        vec![
+            "git",
+            "--",
+            "-C",
+            rp,
+            "-c",
+            "user.name=alice",
+            "-c",
+            "user.email=alice@host-a",
+            "commit",
+            "-m",
+            "one",
+        ],
+    ] {
+        let (code, msg) = run_in(&argv(&cmd), &env, &gs.work, false);
+        assert_eq!(code, ExitCode::SUCCESS, "{cmd:?}: {msg:?}");
+    }
+
+    let git_dir = repo.join(".git");
+    let (code, msg) = run_in(
+        &argv(&[
+            "git",
+            "--",
+            "--git-dir",
+            git_dir.to_str().unwrap(),
+            "--work-tree",
+            rp,
+            "status",
+        ]),
+        &env,
+        &gs.work,
+        false,
+    );
+    assert_eq!(
+        code,
+        ExitCode::SUCCESS,
+        "explicit temp git/work tree: {msg:?}"
+    );
+
+    let tmp_cwd = tmp.join("cwd");
+    fs::create_dir_all(&tmp_cwd).unwrap();
+    env.vars.insert(
+        "GIT_DIR".into(),
+        gs.repo.join(".git").to_string_lossy().into_owned(),
+    );
+    let (code, msg) = run_in(&argv(&["git", "--", "status"]), &env, &tmp_cwd, false);
+    assert_eq!(
+        code,
+        ExitCode::from(126),
+        "studio GIT_DIR must refuse: {msg:?}"
+    );
+}
+
+#[test]
 fn temp_worktree_with_common_dir_outside_temp_stays_refused() {
     let gs = setup_git_studio(CAST_TOML);
     let tmp = TestDir::new("bl-tmpcommon");

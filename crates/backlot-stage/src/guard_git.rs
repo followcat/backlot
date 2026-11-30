@@ -307,35 +307,45 @@ fn temp_repo_exception(
     parsed: &GitParsed,
     eff_cwd: &Path,
 ) -> Option<PathBuf> {
-    // Explicit redirects are outside-reach evidence, not ordinary work in
-    // the process's own throwaway checkout.
-    if !parsed.c_dirs.is_empty()
-        || !parsed.git_dir_flags.is_empty()
-        || !parsed.work_tree_flags.is_empty()
-        || ctx.env.get("GIT_DIR").is_some_and(|v| !v.is_empty())
-        || ctx.env.get("GIT_WORK_TREE").is_some_and(|v| !v.is_empty())
-        || ctx.env.get("GIT_COMMON_DIR").is_some_and(|v| !v.is_empty())
-    {
-        return None;
-    }
     let temp = system_temp_root(ctx);
-    let neff = normalize_resolve(ctx.cwd, eff_cwd);
+    // Redirects are not blanket refusals: their resolved target is the
+    // tree that must be throwaway. An explicit work tree wins; otherwise
+    // the effective cwd is also git's work-tree base.
+    let target = parsed
+        .work_tree_flags
+        .last()
+        .map(String::as_str)
+        .or_else(|| ctx.env.get("GIT_WORK_TREE").filter(|v| !v.is_empty()))
+        .map(|raw| normalize_resolve(eff_cwd, Path::new(raw)))
+        .unwrap_or_else(|| eff_cwd.to_path_buf());
+    let neff = normalize_resolve(ctx.cwd, &target);
     if !path_inside(&neff, std::slice::from_ref(&temp)) {
         return None;
     }
     // Backlot's own scratch/state tree is never throwaway merely because a
     // test or small system keeps that tree under TMPDIR.
-    if let Some(state_dir) = ctx.env.get("BACKLOT_STATE_DIR").filter(|v| !v.is_empty()) {
-        let state_dir = normalize_resolve(ctx.cwd, Path::new(state_dir));
-        if path_inside(&neff, &[state_dir]) {
-            return None;
-        }
+    let state_dir = ctx
+        .env
+        .get("BACKLOT_STATE_DIR")
+        .filter(|v| !v.is_empty())
+        .map(|raw| normalize_resolve(ctx.cwd, Path::new(raw)));
+    if state_dir
+        .as_ref()
+        .is_some_and(|dir| path_inside(&neff, std::slice::from_ref(dir)))
+    {
+        return None;
     }
     let common = selected_common_dir(ctx, parsed, eff_cwd).or_else(|| {
         (parsed.subcmd.as_deref() == Some("init"))
             .then(|| init_common_dir_fallback(parsed, eff_cwd, ctx.env))
     })?;
     if !path_inside(&common, std::slice::from_ref(&temp)) {
+        return None;
+    }
+    if state_dir
+        .as_ref()
+        .is_some_and(|dir| path_inside(&common, std::slice::from_ref(dir)))
+    {
         return None;
     }
     // A studio repository under TMPDIR is still the studio's repository,
