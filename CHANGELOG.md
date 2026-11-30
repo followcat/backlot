@@ -23,6 +23,7 @@ v0.1.20), see [hc-tui's changelog](https://github.com/followcat/hc-tui/blob/main
 
 - **A role waiting on your answer no longer gets nudged or flagged for the same blocked step.** An owed step is held while its owner has an open ask sent after the step came due — and a director's step while the producer has one — any already-open `owed` attention clears as `waiting on the user`, `status` and the panel name the ask being waited on, the nudge clock restarts when you answer, and a bare `role.progress` no longer counts as that answer.
 - **`--remote <host>` read commands now read the remote host.** `studio list`, `status`, `records`, `msg show` and `studio cast show` run through the remote core instead of scanning a same-named local state directory, unsupported `--remote` commands say to run on the host or use `--server`, and `studio delete --remote` keeps its remote output and failure text (#264).
+- **Usage meters are no longer mistaken for rate limits, and relative reset windows no longer slide.** A meter below 100% is informational, a 100% meter parses its full compound reset, repeat relative-reset reads stay one attention/screen episode inside tolerance, and only a genuinely later reset or changed account supersedes it.
 
 ## 0.4.36 — 2026-11-28
 
