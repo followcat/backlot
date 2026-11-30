@@ -23,7 +23,10 @@ fn setup(prefix: &str) -> (TestDir, RemoteCore, Env) {
 
 fn assert_run_shape(run: &hc_proto::terminal::RunParams) {
     assert!(run.wait, "the remote command is waited");
-    assert!(run.rm, "the remote terminal removes itself");
+    assert!(
+        !run.rm,
+        "terminal.run leaves the output readable; explicit rm cleans up"
+    );
     assert!(run.no_parent);
     assert!(run.no_notify);
     assert_eq!(run.timeout, Some(30.0));
@@ -203,6 +206,107 @@ fn remote_studio_cast_show_forwards() {
     assert!(line.contains("'--session' 'work'"), "{line}");
     assert!(!line.contains("'--remote'"), "{line}");
     assert_eq!(core.rms(), ["t1"]);
+}
+
+#[test]
+fn remote_timeout_kills_and_removes_the_terminal() {
+    let (_dir, core, env) = setup("blrr-timeout");
+    core.script_timeout();
+
+    let err = cli::run(
+        &args(&[
+            "status",
+            "--studio",
+            "acme-shop",
+            "--remote",
+            "host-b",
+            "--session",
+            "work",
+        ]),
+        &env,
+    )
+    .expect_err("a wait timeout is a refusal");
+    assert_eq!(err.message(), "remote status timed out");
+    assert_eq!(core.kills(), ["t1"]);
+    assert_eq!(core.rms(), ["t1"]);
+}
+
+#[test]
+fn remote_result_error_cleans_the_started_terminal() {
+    let (_dir, core, env) = setup("blrr-runerr");
+    core.script_error();
+
+    let err = cli::run(
+        &args(&[
+            "status",
+            "--studio",
+            "acme-shop",
+            "--remote",
+            "host-b",
+            "--session",
+            "work",
+        ]),
+        &env,
+    )
+    .expect_err("the run error is returned");
+    assert!(
+        err.message()
+            .starts_with("remote status failed: unavailable"),
+        "{}",
+        err.message()
+    );
+    assert_eq!(core.rms(), ["t1"]);
+}
+
+#[test]
+fn remote_studio_delete_returns_output_and_failure_text() {
+    let (_dir, core, env) = setup("blrr-delete");
+
+    core.script_run("delete-report", 0);
+    let out = cli::run(
+        &args(&[
+            "--remote",
+            "host-b",
+            "--session",
+            "work",
+            "studio",
+            "delete",
+            "acme-shop",
+            "--json",
+        ]),
+        &env,
+    )
+    .expect("remote studio delete");
+    assert_eq!(out, "delete-report");
+
+    core.script_run("delete failure text", 2);
+    let err = cli::run(
+        &args(&[
+            "--remote",
+            "host-b",
+            "--session",
+            "work",
+            "studio",
+            "delete",
+            "acme-shop",
+            "--json",
+        ]),
+        &env,
+    )
+    .expect_err("remote delete failure");
+    assert_eq!(err.message(), "delete failure text");
+
+    let runs = core.runs();
+    assert_eq!(runs.len(), 2);
+    for run in &runs {
+        assert_run_shape(run);
+        let line = run.line.as_deref().unwrap();
+        assert!(line.contains("'studio' 'delete' 'acme-shop'"), "{line}");
+        assert!(line.contains("'--session' 'work'"), "{line}");
+        assert!(line.contains("'--as' 'user'"), "{line}");
+        assert!(line.contains("'--json'"), "{line}");
+    }
+    assert_eq!(core.rms(), ["t1", "t2"]);
 }
 
 #[test]

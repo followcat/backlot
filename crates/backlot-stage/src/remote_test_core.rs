@@ -1,7 +1,7 @@
 //! Scripted remote-core socket for the `--remote` CLI tests: no ssh,
-//! no real machine, only the framed hello/run/rm slice the helper uses.
+//! no real machine, only the framed hello and terminal slice the helper uses.
 
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, VecDeque};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, mpsc};
 use std::thread::JoinHandle;
@@ -10,7 +10,7 @@ use hc_proto::codec::{Reader, Writer};
 use hc_proto::frame::{CONTROL_CHANNEL, Frame, Kind};
 use hc_proto::jsonrpc::{ErrResponse, Id, OkResponse, Request, Response, RpcError, Version};
 use hc_proto::method;
-use hc_proto::terminal::{RunParams, TerminalParams};
+use hc_proto::terminal::{ListParams, RunParams, TerminalParams};
 use serde_json::{Value, json};
 use tokio::net::{UnixListener, UnixStream};
 use tokio::sync::broadcast;
@@ -19,6 +19,8 @@ use tokio::sync::broadcast;
 struct RunReply {
     output: String,
     exit_code: i32,
+    ended: bool,
+    error: bool,
 }
 
 #[derive(Default)]
@@ -27,6 +29,8 @@ struct State {
     next_id: u32,
     replies: VecDeque<RunReply>,
     runs: Vec<RunParams>,
+    terminals: BTreeMap<String, (RunParams, String, Option<i32>)>,
+    kills: Vec<String>,
     rms: Vec<String>,
 }
 
@@ -88,11 +92,39 @@ impl RemoteCore {
         self.state.lock().unwrap().replies.push_back(RunReply {
             output: output.into(),
             exit_code,
+            ended: true,
+            error: false,
+        });
+    }
+
+    /// The next `terminal.run` starts a terminal but answers with an
+    /// error, as a failed post-start result read can.
+    pub(crate) fn script_error(&self) {
+        self.state.lock().unwrap().replies.push_back(RunReply {
+            output: String::new(),
+            exit_code: 0,
+            ended: true,
+            error: true,
+        });
+    }
+
+    /// The next waited `terminal.run` reaches its wait timeout with the
+    /// program still live.
+    pub(crate) fn script_timeout(&self) {
+        self.state.lock().unwrap().replies.push_back(RunReply {
+            output: String::new(),
+            exit_code: 0,
+            ended: false,
+            error: false,
         });
     }
 
     pub(crate) fn runs(&self) -> Vec<RunParams> {
         self.state.lock().unwrap().runs.clone()
+    }
+
+    pub(crate) fn kills(&self) -> Vec<String> {
+        self.state.lock().unwrap().kills.clone()
     }
 
     pub(crate) fn rms(&self) -> Vec<String> {
@@ -129,7 +161,14 @@ async fn serve(stream: UnixStream, state: Arc<Mutex<State>>) {
         "version": "0.1.25",
         "core": {"id": core_id, "name": "host-b", "hostname": "host-b"},
         "framed": true,
-        "methods": [method::HELLO, method::TERMINAL_RUN, method::TERMINAL_RM],
+        "methods": [
+            method::HELLO,
+            method::TERMINAL_RUN,
+            method::TERMINAL_LIST,
+            method::TERMINAL_GET,
+            method::TERMINAL_KILL,
+            method::TERMINAL_RM
+        ],
         "features": []
     });
     let response = ok_response(hello_req.id, hello);
@@ -181,41 +220,113 @@ fn dispatch(req: &Request, state: &Arc<Mutex<State>>) -> Result<Value, RpcError>
             let reply = st.replies.pop_front().unwrap_or(RunReply {
                 output: String::new(),
                 exit_code: 0,
+                ended: true,
+                error: false,
             });
-            let mut result = json!({
-                "address": address,
-                "name": params.name,
-                "labels": params.labels,
-                "argv": params.argv,
-                "cwd": "/home/user",
-                "state": "finished",
-                "pid": 4242,
-                "exit_code": reply.exit_code,
-                "reason": "exited",
-                "created_ms": 1_700_000_000_000u64,
-                "screen": "exact",
-                "cols": 80,
-                "rows": 24
-            });
+            let state = if reply.ended { "finished" } else { "live" }.to_string();
+            let exit_code = reply.ended.then_some(reply.exit_code);
+            st.terminals
+                .insert(address.clone(), (params.clone(), state.clone(), exit_code));
+            if reply.error {
+                return Err(RpcError::new(
+                    -32000,
+                    "unavailable",
+                    "terminal result read failed",
+                    "",
+                ));
+            }
+            let mut result = terminal_json(&address, &params, &state, exit_code);
             if params.wait {
-                result["output"] = json!(reply.output);
+                // A real core removes an `rm` terminal as soon as the
+                // program exits, before the wait can read its screen.
+                let output = if params.rm {
+                    String::new()
+                } else {
+                    reply.output
+                };
+                result["output"] = json!(output);
                 result["wait"] = json!({
                     "terminal": address,
-                    "ended": true,
-                    "reason": "exit",
+                    "ended": reply.ended,
+                    "reason": if reply.ended { "exit" } else { "timeout" },
                     "turn": 0,
-                    "exit_code": reply.exit_code
+                    "exit_code": reply.ended.then_some(reply.exit_code)
                 });
             }
             Ok(result)
         }
+        method::TERMINAL_LIST => {
+            let params: ListParams = parse_params(req)?;
+            let mut terminals = Vec::new();
+            let mut hidden_finished = 0;
+            for (address, (run, state, exit_code)) in &st.terminals {
+                let matches = params
+                    .labels
+                    .iter()
+                    .all(|(key, value)| run.labels.get(key) == Some(value));
+                if !matches {
+                    continue;
+                }
+                if !params.all && state == "finished" {
+                    hidden_finished += 1;
+                    continue;
+                }
+                terminals.push(terminal_json(address, run, state, *exit_code));
+            }
+            Ok(json!({
+                "terminals": terminals,
+                "hidden_finished": hidden_finished,
+                "machines": []
+            }))
+        }
+        method::TERMINAL_GET => {
+            let params: TerminalParams = parse_params(req)?;
+            let Some((run, state, exit_code)) = st.terminals.get(&params.terminal) else {
+                return Err(RpcError::new(-32000, "not_found", "no terminal", ""));
+            };
+            Ok(terminal_json(&params.terminal, run, state, *exit_code))
+        }
+        method::TERMINAL_KILL => {
+            let params: TerminalParams = parse_params(req)?;
+            st.kills.push(params.terminal.clone());
+            let Some(terminal) = st.terminals.get_mut(&params.terminal) else {
+                return Err(RpcError::new(-32000, "not_found", "no terminal", ""));
+            };
+            terminal.1 = "finished".into();
+            terminal.2 = Some(-15);
+            Ok(terminal_json(
+                &params.terminal,
+                &terminal.0,
+                &terminal.1,
+                terminal.2,
+            ))
+        }
         method::TERMINAL_RM => {
             let params: TerminalParams = parse_params(req)?;
-            st.rms.push(params.terminal);
+            st.rms.push(params.terminal.clone());
+            st.terminals.remove(&params.terminal);
             Ok(json!({}))
         }
         other => Err(RpcError::new(-32601, "unknown_method", other, "")),
     }
+}
+
+fn terminal_json(address: &str, params: &RunParams, state: &str, exit_code: Option<i32>) -> Value {
+    json!({
+        "address": address,
+        "name": params.name,
+        "labels": params.labels,
+        "argv": params.argv,
+        "cwd": "/home/user",
+        "state": state,
+        "pid": 4242,
+        "exit_code": exit_code,
+        "reason": if state == "finished" { "exited" } else { "running" },
+        "created_ms": 1_700_000_000_000u64,
+        "screen": "exact",
+        "cols": 80,
+        "rows": 24
+    })
 }
 
 fn parse_params<T: serde::de::DeserializeOwned>(req: &Request) -> Result<T, RpcError> {
