@@ -58,7 +58,10 @@ pub struct Outbound {
 }
 
 /// The `[backlot]` line one queued item sends — a file names the
-/// file, a file-less message says what is wanted.
+/// file, a file-less message says what is wanted. `dir` is the base the
+/// path is spelled with (the hub studio dir for a hub role, the machine
+/// studio mirror for a machine role — the file itself is mirrored there
+/// first, B4 slice 4).
 pub(crate) fn line(
     from: &str,
     to: &str,
@@ -81,18 +84,79 @@ pub(crate) fn line(
 /// purpose, a report by its file. A `prompt` notice is the one stage
 /// message whose words are its own: the file's body is sent verbatim,
 /// so the role reads the changed-prompt line itself rather than a
-/// pointer to it.
-fn item_line(it: &OutItem, dir: &Path) -> String {
+/// pointer to it. `read_dir` is where the file's body is read (the hub);
+/// `name_dir` is what a pointer names (the hub, or the machine mirror).
+fn item_line(it: &OutItem, read_dir: &Path, name_dir: &Path) -> String {
     match it {
         OutItem::Message(m) if m.purpose.as_deref() == Some("prompt") => m
             .file
             .as_deref()
-            .and_then(|f| std::fs::read_to_string(dir.join(f)).ok())
+            .and_then(|f| std::fs::read_to_string(read_dir.join(f)).ok())
             .map(|body| body.trim_end().to_string())
-            .unwrap_or_else(|| line(&m.from, &m.to, m.file.as_deref(), m.purpose.as_deref(), dir)),
-        OutItem::Message(m) => line(&m.from, &m.to, m.file.as_deref(), m.purpose.as_deref(), dir),
-        OutItem::Report(r) => line(&r.from, &r.to, Some(&r.file), None, dir),
+            .unwrap_or_else(|| {
+                line(
+                    &m.from,
+                    &m.to,
+                    m.file.as_deref(),
+                    m.purpose.as_deref(),
+                    name_dir,
+                )
+            }),
+        OutItem::Message(m) => line(
+            &m.from,
+            &m.to,
+            m.file.as_deref(),
+            m.purpose.as_deref(),
+            name_dir,
+        ),
+        OutItem::Report(r) => line(&r.from, &r.to, Some(&r.file), None, name_dir),
     }
+}
+
+/// Copy one outbound's studio files to a machine studio's mirror (B4
+/// slice 4): each message's or report's file names a path under the hub
+/// studio dir; the same relative path is rewritten under the mirror root
+/// through the file bridge, so the line (which names the mirror) points at
+/// a readable file. The digest file is copied too. Only the files this
+/// send names are copied — never the whole studio dir, `events.jsonl`,
+/// state or credentials. The hub stays the source of truth.
+fn mirror_outbound(
+    machine: &str,
+    exec: &crate::remote_git::ExecBridge,
+    files: &crate::remote_git::FileBridge,
+    hub_dir: &Path,
+    mirror_root: &Path,
+    items: &[crate::digest::OutItem],
+    digest: Option<&str>,
+) {
+    let remote = crate::driver::HcRemoteDriver::with_bridges(
+        machine,
+        crate::driver::shared_git(),
+        exec.clone(),
+        files.clone(),
+    );
+    let mirror = crate::studio_mirror::StudioMirror::new(&remote, Path::new(&base_of(mirror_root)));
+    for it in items {
+        let rel = match it {
+            crate::digest::OutItem::Message(m) => m.file.as_deref(),
+            crate::digest::OutItem::Report(r) => Some(r.file.as_str()),
+        };
+        if let Some(rel) = rel {
+            let _ = mirror.copy_if_present(&hub_dir.join(rel), rel);
+        }
+    }
+    if let Some(rel) = digest {
+        let _ = mirror.copy_if_present(&hub_dir.join(rel), rel);
+    }
+}
+
+/// The machine base a mirror root (`<base>/studio`) sits under — the
+/// `StudioMirror` re-appends `studio/`, so strip it once here.
+fn base_of(mirror_root: &Path) -> std::path::PathBuf {
+    mirror_root
+        .parent()
+        .map(Path::to_path_buf)
+        .unwrap_or_else(|| mirror_root.to_path_buf())
 }
 
 /// Every role's pending items, one `Outbound` each. Messages and
@@ -102,7 +166,16 @@ fn item_line(it: &OutItem, dir: &Path) -> String {
 /// `stage → <role>` line naming the file and the count — the items
 /// inside sit in the digest's priority order (`digest::rank`), ties
 /// by seq.
+#[cfg_attr(not(test), allow(dead_code))]
 pub fn outbox(state: &StudioState, dir: &Path) -> Vec<Outbound> {
+    outbox_named(state, dir, dir)
+}
+
+/// [`outbox`] with a separate `name_dir` for the paths the lines point
+/// at — the machine studio mirror for a machine role (B4 slice 4), so
+/// its lines name mirror paths while the bodies are read from the hub
+/// `dir`. Files are mirrored by the caller before the send goes out.
+pub fn outbox_named(state: &StudioState, dir: &Path, name_dir: &Path) -> Vec<Outbound> {
     let mut by_role: BTreeMap<String, Vec<OutItem>> = BTreeMap::new();
     for m in &state.messages {
         if !m.delivered && !m.dropped && m.to != "user" && m.purpose.as_deref() != Some("repo_note")
@@ -126,13 +199,13 @@ pub fn outbox(state: &StudioState, dir: &Path) -> Vec<Outbound> {
         .map(|(role, mut items)| {
             items.sort_by_key(|it| (digest::rank(it), it.seq()));
             let (text, digest) = match items.as_slice() {
-                [one] => (item_line(one, dir), None),
+                [one] => (item_line(one, dir, name_dir), None),
                 many => {
                     let file = digest::file_name(many);
                     (
                         format!(
                             "[backlot] stage → {role}: read {} ({} items)",
-                            dir.join(&file).display(),
+                            name_dir.join(&file).display(),
                             many.len()
                         ),
                         Some(file),
@@ -415,7 +488,18 @@ impl Stage {
             }
         }
 
-        for out in outbox(state, dir) {
+        // A machine studio's role reads its messages and reports under
+        // the studio mirror, not the hub studio dir (B4 slice 4): each
+        // queued file is copied to the mirror before the send names it,
+        // and the line names the mirror path. A hub role's `name_dir` is
+        // the hub studio dir — unchanged.
+        let machine = state.studio.as_ref().and_then(|s| s.machine.clone());
+        let base = state.studio.as_ref().and_then(|s| s.worker_dir.clone());
+        let name_dir = match (&machine, &base) {
+            (Some(_), Some(base)) => Path::new(base).join("studio"),
+            _ => dir.to_path_buf(),
+        };
+        for out in outbox_named(state, dir, &name_dir) {
             let pair = (studio.to_string(), out.role.clone());
             let Some(name) = reconcile::terminal_name(studio, &out.role) else {
                 continue;
@@ -451,8 +535,33 @@ impl Stage {
                     std::fs::create_dir_all(parent)
                         .map_err(|e| Fail::refused(format!("digest file: {e}")))?;
                 }
-                std::fs::write(&path, digest::body(&out.items, dir))
+                std::fs::write(&path, digest::body_named(&out.items, dir, &name_dir))
                     .map_err(|e| Fail::refused(format!("digest file: {e}")))?;
+            }
+            // A machine role's files go to the mirror before the send.
+            // The copy blocks on the file bridge, so it runs off-thread —
+            // the `machine.exec` rule.
+            if let (Some(machine_name), Some(_base)) = (&machine, &base) {
+                let hub = dir.to_path_buf();
+                let mirror_root = name_dir.clone();
+                let machine_name = machine_name.clone();
+                let exec = self.exec_bridge.clone();
+                let files = self.files_bridge.clone();
+                let items = out.items.clone();
+                let digest = out.digest.clone();
+                tokio::task::spawn_blocking(move || {
+                    mirror_outbound(
+                        &machine_name,
+                        &exec,
+                        &files,
+                        &hub,
+                        &mirror_root,
+                        &items,
+                        digest.as_deref(),
+                    )
+                })
+                .await
+                .map_err(|e| Fail::refused(format!("mirror task: {e}")))?;
             }
             let send = self.driver.send_handle(&self.client);
             let address = live

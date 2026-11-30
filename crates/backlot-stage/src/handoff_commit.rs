@@ -190,6 +190,7 @@ impl Stage {
                     role: HOLLYWOOD,
                     checks: &[],
                     answer_trust: self.stage_cfg.get().answer_trust,
+                    machine: false,
                 },
             ) && let Some(prep) = launch.prep.as_ref()
             {

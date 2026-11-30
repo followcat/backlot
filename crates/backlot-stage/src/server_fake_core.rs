@@ -9,6 +9,7 @@ use hc_proto::codec::{Reader, Writer};
 use hc_proto::doc::{DocGetParams, DocGetResult, DocSetParams, DocSetResult};
 use hc_proto::events::SubscribeResult;
 use hc_proto::exec::ExecParams;
+use hc_proto::file::{FileReadParams, FileReadResult, FileResult, FileWriteParams};
 use hc_proto::frame::{CONTROL_CHANNEL, Frame, Kind};
 use hc_proto::hello::{CoreInfo, HelloParams, HelloResult};
 use hc_proto::jsonrpc::{
@@ -45,6 +46,39 @@ struct State {
     exec_table: Vec<ExecScript>,
     /// Every recorded `machine.exec`, in order.
     execs: Vec<ExecParams>,
+    /// Scripted `file.read` answers, matched by `(on, path)`. A call with
+    /// no match answers an empty file, so a test scripts only what it
+    /// inspects.
+    file_reads: Vec<FileReadScript>,
+    /// Every recorded `file.read`, in order.
+    reads: Vec<FileReadParams>,
+    /// Every recorded `file.write`, in order — with the decoded bytes, so a
+    /// test asserts what was written and on which machine.
+    writes: Vec<FileWriteRecord>,
+}
+
+/// One scripted `file.read` answer: matched by machine and exact path.
+#[allow(dead_code)]
+#[derive(Clone)]
+pub(crate) struct FileReadScript {
+    /// `on` the call must carry, or `None` for any machine.
+    pub on: Option<String>,
+    /// The exact path the call must name.
+    pub path: String,
+    /// The text the answer carries.
+    pub text: String,
+    /// Total lines the answer claims (defaults to a count from `text`).
+    pub lines: Option<u64>,
+    /// Answer a `not_found` RPC error instead — a missing file.
+    pub missing: bool,
+}
+
+/// One recorded `file.write`: the machine, path and decoded body.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct FileWriteRecord {
+    pub on: Option<String>,
+    pub path: String,
+    pub body: Vec<u8>,
 }
 
 /// One scripted `machine.exec` answer: matched by machine, argv prefix and
@@ -205,6 +239,24 @@ impl FakeHcCore {
     pub(crate) fn execs(&self) -> Vec<ExecParams> {
         self.state.lock().unwrap().execs.clone()
     }
+
+    /// Every recorded `file.read`, in order.
+    pub(crate) fn reads(&self) -> Vec<FileReadParams> {
+        self.state.lock().unwrap().reads.clone()
+    }
+
+    /// Every recorded `file.write`, in order, with the decoded body.
+    pub(crate) fn writes(&self) -> Vec<FileWriteRecord> {
+        self.state.lock().unwrap().writes.clone()
+    }
+
+    /// The recorded writes whose path ends with `suffix`.
+    pub(crate) fn writes_ending(&self, suffix: &str) -> Vec<FileWriteRecord> {
+        self.writes()
+            .into_iter()
+            .filter(|w| w.path.ends_with(suffix))
+            .collect()
+    }
 }
 
 /// The fake's answer for one `machine.exec`: encode the scripted stdout
@@ -243,6 +295,44 @@ fn exec_answer(st: &mut State, params: &ExecParams) -> Value {
         "truncated": truncated,
         "ms": 1,
     })
+}
+
+/// The fake's answer for one `file.read`: the scripted text for `(on,
+/// path)`, an empty file when nothing matched, or a `not_found` error.
+fn file_read_answer(st: &mut State, params: &FileReadParams) -> Result<Value, RpcError> {
+    st.reads.push(params.clone());
+    let matched = st.file_reads.iter().find(|s| {
+        s.on.as_deref()
+            .is_none_or(|on| params.on.as_deref() == Some(on))
+            && s.path == params.path
+    });
+    match matched {
+        Some(s) if s.missing => Err(RpcError::new(
+            -32000,
+            error_kind::NOT_FOUND,
+            "no such file",
+            "",
+        )),
+        Some(s) => {
+            let lines = s
+                .lines
+                .unwrap_or_else(|| s.text.lines().count().max(1) as u64);
+            Ok(serde_json::to_value(FileReadResult {
+                text: s.text.clone(),
+                first: 1,
+                last: lines,
+                lines,
+            })
+            .expect("json serialize"))
+        }
+        None => Ok(serde_json::to_value(FileReadResult {
+            text: String::new(),
+            first: 0,
+            last: 0,
+            lines: 0,
+        })
+        .expect("json serialize")),
+    }
 }
 
 impl Drop for FakeHcCore {
@@ -327,6 +417,8 @@ async fn serve_conn(
             "terminal.keys",
             "terminal.label",
             method::MACHINE_EXEC,
+            method::FILE_READ,
+            method::FILE_WRITE,
             method::DOC_GET,
             method::DOC_SET,
             method::EVENTS_SUBSCRIBE,
@@ -512,6 +604,23 @@ fn dispatch_request(req: &Request, state: &Arc<Mutex<State>>) -> Result<Value, R
         method::MACHINE_EXEC => {
             let p: ExecParams = parse_params(req)?;
             Ok(exec_answer(&mut st, &p))
+        }
+        method::FILE_READ => {
+            let p: FileReadParams = parse_params(req)?;
+            return file_read_answer(&mut st, &p);
+        }
+        method::FILE_WRITE => {
+            let p: FileWriteParams = parse_params(req)?;
+            let body = hc_proto::base64::decode(&p.data).unwrap_or_default();
+            st.writes.push(FileWriteRecord {
+                on: p.on.clone(),
+                path: p.path.clone(),
+                body,
+            });
+            serde_json::to_value(FileResult {
+                path: p.path,
+                bytes: 0,
+            })
         }
         other => {
             return Err(RpcError::new(-32601, error_kind::UNKNOWN_METHOD, other, ""));

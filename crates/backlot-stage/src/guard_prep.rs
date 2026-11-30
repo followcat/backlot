@@ -154,7 +154,12 @@ fn passthrough_hook_script(hook: &str) -> String {
 /// Write per-role shims (`<role_dir>/bin/*`) and git hooks
 /// (`<role_dir>/git-hooks/*`), rewritten before every launch/resume.
 pub(crate) fn prepare_role(role_dir: &Path, exe_dir: &str) -> std::io::Result<()> {
-    prepare_role_with(&crate::driver::LocalDriver::new(), role_dir, exe_dir)
+    let backlot_bin = Path::new(exe_dir).join("backlot");
+    prepare_role_bin(
+        &crate::driver::LocalDriver::new(),
+        role_dir,
+        &backlot_bin.to_string_lossy(),
+    )
 }
 
 /// [`prepare_role`] through a [`MachineDriver`], so each shim and hook
@@ -165,7 +170,18 @@ pub(crate) fn prepare_role_with(
     exe_dir: &str,
 ) -> std::io::Result<()> {
     let backlot_bin = Path::new(exe_dir).join("backlot");
-    let quoted_bin = shell_quote(&backlot_bin.to_string_lossy());
+    prepare_role_bin(driver, role_dir, &backlot_bin.to_string_lossy())
+}
+
+/// Write the shims and hooks with `backlot_bin` as the program each one
+/// `exec`s — the hub's `backlot` for a hub role, the machine's for a
+/// machine role (B4 slice 4).
+pub(crate) fn prepare_role_bin(
+    driver: &dyn crate::driver::MachineDriver,
+    role_dir: &Path,
+    backlot_bin: &str,
+) -> std::io::Result<()> {
+    let quoted_bin = shell_quote(backlot_bin);
 
     let bin_dir = role_dir.join("bin");
     driver.create_dir_all(&bin_dir)?;

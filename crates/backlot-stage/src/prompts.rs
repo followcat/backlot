@@ -89,43 +89,62 @@ pub fn render(template: &str, fields: &BTreeMap<String, String>) -> String {
     out
 }
 
-/// Every placeholder a start's prompt fills: the studio, the role
-/// and its task, the requirement file and version, the work folder
-/// and branch the terminal starts in, and the checks block — the
-/// declared checks by `name` and `run` that `--check <name>` names,
-/// or the sentence saying the cast declares none.
-fn fields(
+/// The requirement file's studio-relative path, or `None` before any
+/// version exists.
+fn req_rel(state: &StudioState) -> Option<String> {
+    (state.requirement_version != 0).then(|| format!("req/v{}.md", state.requirement_version))
+}
+
+/// The design file's studio-relative path — `design/v<n>.md`, or the
+/// `design/` dir before a version exists.
+fn design_rel(state: &StudioState) -> String {
+    if state.requirement_version == 0 {
+        "design".to_string()
+    } else {
+        format!("design/v{}.md", state.requirement_version)
+    }
+}
+
+/// A task's acceptance list studio-relative path, or `None` for a role
+/// with no task.
+fn task_acceptance_rel(state: &StudioState, start: &Start) -> Option<String> {
+    let id = start.task.as_ref()?;
+    state.tasks.get(id).map(|t| t.acceptance.clone())
+}
+
+/// The field map from explicit strings, so the same render serves a hub
+/// role (paths under the hub studio dir) and a machine role (paths under
+/// the machine's mirror and work base). `studio_dir` is the path the
+/// prompt's `{studio_dir}` text takes; every other path is already the
+/// spelling the role reads.
+#[allow(clippy::too_many_arguments)]
+fn fields_with_paths(
     studio: &str,
-    dir: &Path,
+    studio_dir: String,
     start: &Start,
     state: &StudioState,
-    work: &Path,
-    repo_notes_snapshot: Option<&Path>,
+    work: String,
+    req_rel: Option<String>,
+    design_rel: String,
+    acceptance_rel: Option<String>,
 ) -> BTreeMap<String, String> {
-    let req = if state.requirement_version == 0 {
-        String::new()
-    } else {
-        dir.join(format!("req/v{}.md", state.requirement_version))
-            .to_string_lossy()
-            .into_owned()
-    };
+    let base = PathBuf::from(&studio_dir);
+    let req = req_rel
+        .map(|rel| base.join(rel).to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let design_file = base.join(&design_rel).to_string_lossy().into_owned();
     let design_gate = match state.studio.as_ref().map(|s| s.design_gate) {
         Some(backlot_model::design::DesignGate::Required) => "required",
         _ => "off",
-    };
-    let design_file = if state.requirement_version == 0 {
-        dir.join("design").to_string_lossy().into_owned()
-    } else {
-        dir.join(format!("design/v{}.md", state.requirement_version))
-            .to_string_lossy()
-            .into_owned()
     };
     let (task, title, acceptance) = match &start.task {
         Some(id) => match state.tasks.get(id) {
             Some(t) => (
                 id.clone(),
                 t.title.clone(),
-                dir.join(&t.acceptance).to_string_lossy().into_owned(),
+                acceptance_rel
+                    .map(|rel| base.join(rel).to_string_lossy().into_owned())
+                    .unwrap_or_default(),
             ),
             None => (id.clone(), String::new(), String::new()),
         },
@@ -141,7 +160,7 @@ fn fields(
     // repository — the prompt names them so the actor commits in the
     // member its change belongs to (D10).
     let work = match start.members.is_empty() {
-        true => work.to_string_lossy().into_owned(),
+        true => work,
         false => {
             let names: Vec<String> = start
                 .members
@@ -151,7 +170,7 @@ fn fields(
                 .collect();
             format!(
                 "{} — one worktree per member repository inside: {}",
-                work.display(),
+                work,
                 names.join(", ")
             )
         }
@@ -200,13 +219,6 @@ fn fields(
         ));
         block
     };
-    let repo_notes = match repo_notes_snapshot {
-        Some(snap) => format!(
-            "\n\nRepo notes approved by the person in earlier studios on this repo: read {} before planning.",
-            snap.display()
-        ),
-        None => String::new(),
-    };
     let kind_playbook = match crate::playbook::body(state.kind, start.kind) {
         "" => String::new(),
         body => format!("{body}\n"),
@@ -214,7 +226,7 @@ fn fields(
     BTreeMap::from([
         ("studio".into(), studio.into()),
         ("kind_playbook".into(), kind_playbook),
-        ("studio_dir".into(), dir.to_string_lossy().into_owned()),
+        ("studio_dir".into(), studio_dir),
         ("role".into(), start.kind.name().into()),
         ("task".into(), task),
         ("title".into(), title),
@@ -236,7 +248,7 @@ fn fields(
                 "no".into()
             },
         ),
-        ("repo_notes".into(), repo_notes),
+        ("repo_notes".into(), String::new()),
         (
             "person_only_actions".into(),
             crate::person_only::rendered_section(design_gate == "required"),
@@ -327,30 +339,93 @@ fn mode_guidance(kind: RoleKind, state: &StudioState) -> &'static str {
     }
 }
 
-/// Render the role's prompt to `<dir>/prompts/<role>.md` and return
-/// the path — the work folder is the area `ensure` made (or will).
-pub fn prepare(
+/// Where a rendered prompt's paths point: the work folder the role
+/// stands in, the studio dir its `{studio_dir}` text names, and the paths
+/// its `{req_file}`, `{design_file}` and `{acceptance}` fields take. A hub
+/// role's paths are all under the hub studio dir; a machine role's point
+/// at the machine's mirror and work base (B4 slice 4). `hub_studio_dir`
+/// is always the hub studio dir the mirror copies its files from.
+pub(crate) struct PromptView {
+    pub work: String,
+    pub studio_dir: String,
+    pub hub_studio_dir: PathBuf,
+    pub req_rel: Option<String>,
+    pub design_rel: String,
+    pub acceptance_rel: Option<String>,
+    /// The repo-notes snapshot text's path (a mirror path for a machine
+    /// role), when one applies.
+    pub repo_notes: Option<String>,
+}
+
+/// The hub view of a start's prompt — every path under the hub studio
+/// `dir`.
+pub(crate) fn hub_view(
     dir: &Path,
+    start: &Start,
+    state: &StudioState,
+    repo_notes_snapshot: Option<&Path>,
+) -> PromptView {
+    PromptView {
+        work: workareas::role_dir(dir, &start.repo, &start.role, start.no_git)
+            .to_string_lossy()
+            .into_owned(),
+        studio_dir: dir.to_string_lossy().into_owned(),
+        hub_studio_dir: dir.to_path_buf(),
+        req_rel: req_rel(state),
+        design_rel: design_rel(state),
+        acceptance_rel: task_acceptance_rel(state, start),
+        repo_notes: repo_notes_snapshot.map(|p| p.to_string_lossy().into_owned()),
+    }
+}
+
+/// The machine view of a start's prompt: `{work}` is the machine work area
+/// the role stands in, `{studio_dir}` and the req/design/acceptance paths
+/// are under the `<base>/studio/` mirror, and the repo-notes snapshot is
+/// its mirror path. `hub_studio_dir` stays the hub dir to copy from.
+pub(crate) fn machine_view(
+    hub_dir: &Path,
+    machine_work: &str,
+    mirror_root: &str,
+    start: &Start,
+    state: &StudioState,
+    repo_notes: Option<String>,
+) -> PromptView {
+    PromptView {
+        work: machine_work.to_string(),
+        studio_dir: mirror_root.to_string(),
+        hub_studio_dir: hub_dir.to_path_buf(),
+        req_rel: req_rel(state),
+        design_rel: design_rel(state),
+        acceptance_rel: task_acceptance_rel(state, start),
+        repo_notes,
+    }
+}
+
+/// Render the role's prompt text — no file written — from its `view`.
+pub(crate) fn render_prompt(
     studio: &str,
     start: &Start,
     state: &StudioState,
-) -> io::Result<PathBuf> {
-    let prompts = dir.join("prompts");
-    fs::create_dir_all(&prompts)?;
-    let work = workareas::role_dir(dir, &start.repo, &start.role, start.no_git);
-    let repo_notes_snapshot = if matches!(start.kind, RoleKind::Director | RoleKind::Writer) {
-        crate::repo_note::sync_studio_snapshot(dir, &start.repo)?
-    } else {
-        None
-    };
-    let fields = fields(
+    view: &PromptView,
+) -> String {
+    let mut fields = fields_with_paths(
         studio,
-        dir,
+        view.studio_dir.clone(),
         start,
         state,
-        &work,
-        repo_notes_snapshot.as_deref(),
+        view.work.clone(),
+        view.req_rel.clone(),
+        view.design_rel.clone(),
+        view.acceptance_rel.clone(),
     );
+    if let Some(note) = &view.repo_notes {
+        fields.insert(
+            "repo_notes".into(),
+            format!(
+                "\n\nRepo notes approved by the person in earlier studios on this repo: read {note} before planning."
+            ),
+        );
+    }
     let mut text = render(template(start.kind), &fields);
     // A role whose previous agent ran a different identity is taking
     // the role over: it must read the state it inherits before acting.
@@ -366,15 +441,85 @@ pub fn prepare(
         text.push_str(&render(RECAST, &fields));
     }
     text.push_str(mode_guidance(start.kind, state));
+    text
+}
+
+/// Render the role's prompt to `<dir>/prompts/<role>.md` and return
+/// the path — the work folder is the area `ensure` made (or will).
+pub fn prepare(
+    dir: &Path,
+    studio: &str,
+    start: &Start,
+    state: &StudioState,
+) -> io::Result<PathBuf> {
+    let prompts = dir.join("prompts");
+    fs::create_dir_all(&prompts)?;
+    let repo_notes_snapshot = if matches!(start.kind, RoleKind::Director | RoleKind::Writer) {
+        crate::repo_note::sync_studio_snapshot(dir, &start.repo)?
+    } else {
+        None
+    };
+    let view = hub_view(dir, start, state, repo_notes_snapshot.as_deref());
+    let text = render_prompt(studio, start, state, &view);
     let file = prompts.join(format!("{}.md", start.role));
     fs::write(&file, text)?;
     Ok(file)
+}
+
+/// Render the role's prompt on the hub and write it to the **machine**
+/// role dir through `driver`, then return the machine path the first
+/// prompt line must name (B4 slice 4). The text is rendered exactly as a
+/// hub prompt, but its `{work}`, `{req_file}`, `{design_file}`,
+/// `{acceptance}`, `{studio_dir}` and repo-notes paths are `view`'s —
+/// machine paths under the work base and studio mirror. Each studio file
+/// the view names is copied to the mirror first.
+pub(crate) fn prepare_machine(
+    driver: &dyn crate::driver::MachineDriver,
+    mirror: &crate::studio_mirror::StudioMirror<'_>,
+    role_dir: &Path,
+    studio: &str,
+    start: &Start,
+    state: &StudioState,
+    view: &PromptView,
+) -> io::Result<(String, String)> {
+    // Copy the studio files the prompt names to the mirror first, so the
+    // role finds each where the prompt says.
+    let mut rels: Vec<&str> = Vec::new();
+    if let Some(req) = &view.req_rel {
+        rels.push(req);
+    }
+    if state.requirement_version != 0 {
+        rels.push(&view.design_rel);
+    }
+    if let Some(acc) = &view.acceptance_rel {
+        rels.push(acc);
+    }
+    if let Some(notes) = &view.repo_notes
+        && let Some(rel) = notes.rsplit_once("studio/").map(|(_, r)| r)
+    {
+        rels.push(rel);
+    }
+    for rel in rels {
+        let hub = view.hub_studio_dir.join(rel);
+        let _ = mirror.copy_if_present(&hub, rel)?;
+    }
+    let text = render_prompt(studio, start, state, view);
+    driver.create_dir_all(role_dir)?;
+    let path = role_dir.join("prompt.md");
+    driver.write_file(&path, text.as_bytes())?;
+    Ok((path.to_string_lossy().into_owned(), text))
 }
 
 /// Lowercase hex SHA-256 of the rendered prompt file recorded on `role.started`.
 pub(crate) fn file_sha256(path: &Path) -> Option<String> {
     let bytes = fs::read(path).ok()?;
     Some(backlot_model::hollywood::sha256_hex(&bytes))
+}
+
+/// Lowercase hex SHA-256 of prompt text — the hash a machine role records
+/// without reading its file back (B4 slice 4).
+pub(crate) fn text_sha256(text: &str) -> String {
+    backlot_model::hollywood::sha256_hex(text.as_bytes())
 }
 
 /// The one-line first prompt a fresh start gets.
@@ -390,4 +535,19 @@ pub fn first_file(dir: &Path, role: &str, line: &str) -> io::Result<PathBuf> {
     let file = prompts.join(format!("{role}.first.txt"));
     fs::write(&file, format!("{line}\n"))?;
     Ok(file)
+}
+
+/// `devin`'s first-prompt file for a machine role: written through
+/// `driver` to `role_dir/<role>.first.txt`, its machine line naming the
+/// machine prompt file (B4 slice 4).
+pub(crate) fn first_file_machine(
+    driver: &dyn crate::driver::MachineDriver,
+    role_dir: &Path,
+    role: &str,
+    line: &str,
+) -> io::Result<String> {
+    driver.create_dir_all(role_dir)?;
+    let file = role_dir.join(format!("{role}.first.txt"));
+    driver.write_file(&file, format!("{line}\n").as_bytes())?;
+    Ok(file.to_string_lossy().into_owned())
 }

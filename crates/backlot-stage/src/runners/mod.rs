@@ -23,7 +23,7 @@ pub mod devin;
 mod devin_tests;
 pub(crate) mod dialog;
 mod fake;
-mod hook_files;
+pub(crate) mod hook_files;
 pub(crate) mod normalise;
 mod normalise_strip;
 pub mod opencode;
@@ -198,12 +198,25 @@ pub(crate) enum PrepNote {
 /// Run the launch's prep; the error string is the attention's
 /// detail. It never holds content read from a runner's files.
 pub(crate) fn prepare(prep: &Prep) -> Result<Option<PrepNote>, String> {
+    prepare_with(&crate::driver::LocalDriver::new(), prep, None)
+}
+
+/// [`prepare`] through a driver, so a machine role's prep files land on
+/// the machine (B4 slice 4). `backlot` overrides the hook command's
+/// program — the machine's `<studio_dir>/bin/backlot` — when given.
+pub(crate) fn prepare_with(
+    driver: &dyn crate::driver::MachineDriver,
+    prep: &Prep,
+    backlot: Option<&str>,
+) -> Result<Option<PrepNote>, String> {
     match prep {
-        Prep::Cursor(p) => cursor::prepare(p).map(|open| open.then_some(PrepNote::CursorDirOpen)),
-        Prep::Cmd(p) => cmd::prepare(p),
-        Prep::Cline(p) => cline::prepare(p).map(|_| None),
-        Prep::Agy(p) => agy::prepare(p),
-        Prep::Devin(p) => devin::prepare(p),
+        Prep::Cursor(p) => {
+            cursor::prepare_with(driver, p).map(|open| open.then_some(PrepNote::CursorDirOpen))
+        }
+        Prep::Cmd(p) => cmd::prepare_with(driver, p, backlot),
+        Prep::Cline(p) => cline::prepare_with(driver, p).map(|_| None),
+        Prep::Agy(p) => agy::prepare_with(driver, p, backlot),
+        Prep::Devin(p) => devin::prepare_with(driver, p, backlot),
     }
 }
 
@@ -316,6 +329,30 @@ pub struct LaunchCtx<'a> {
     /// Whether `[stage] answer_trust` is on — adapters that trust
     /// the role's work area at launch (`agy`) omit trust when `false`.
     pub answer_trust: bool,
+    /// Whether this role runs on another machine (`host-b`). A machine
+    /// role's hook commands and shims name the machine's `backlot` —
+    /// `<studio_dir>/bin/backlot` — not this exe, and its prep files land
+    /// on the machine's work area and role dir (B4 slice 4).
+    pub machine: bool,
+}
+
+impl LaunchCtx<'_> {
+    /// The `backlot` program a role's hooks and shims name: the machine's
+    /// `<studio_dir>/bin/backlot` for a machine role (until slice 8
+    /// installs one), this exe's live path otherwise.
+    pub fn backlot_exe(&self) -> String {
+        if self.machine {
+            return std::path::Path::new(self.studio_dir)
+                .join("bin")
+                .join("backlot")
+                .to_string_lossy()
+                .into_owned();
+        }
+        let raw = std::env::current_exe().unwrap_or_else(|_| std::path::PathBuf::from("backlot"));
+        claude::live_exe(raw, |p| p.exists())
+            .to_string_lossy()
+            .into_owned()
+    }
 }
 
 /// A role that cannot start, as `attention.raised` records it.

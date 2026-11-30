@@ -101,6 +101,73 @@ pub fn tail(path: &Path) -> String {
     }
 }
 
+/// A machine signals read's verdict (B4 slice 4).
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum RemoteTail {
+    /// The file read; its last [`TAIL_BYTES`] as text (empty for a missing
+    /// file — `tail` prints nothing then and exits 0).
+    Text(String),
+    /// The call timed out, was truncated, or failed: the stage keeps the
+    /// last known tail and raises no false `working`.
+    KeepLast,
+}
+
+/// The machine role's `signals.jsonl` tail, through `machine.exec
+/// ["tail", "-c", "16384", <file>]` (B4 slice 4).
+///
+/// The hub's tail is a **byte** window ([`TAIL_BYTES`]); `file.read` is
+/// line-windowed and cannot express it. `tail -c` keeps the window
+/// exactly — the same last 16 KB the hub reads — and drops the partial
+/// first line a mid-line cut leaves, so a machine session's last line is
+/// classified exactly as a hub session's. A missing file is empty (not an
+/// error); a timeout or truncation keeps the last known tail.
+///
+/// This blocks on the worker bridge, so the caller runs it off the
+/// current-thread runtime.
+pub(crate) fn tail_remote(
+    exec: &crate::remote_git::ExecBridge,
+    machine: &str,
+    path: &str,
+) -> RemoteTail {
+    let params = hc_proto::exec::ExecParams {
+        on: Some(machine.to_string()),
+        argv: vec![
+            "tail".into(),
+            "-c".into(),
+            TAIL_BYTES.to_string(),
+            path.to_string(),
+        ],
+        timeout: Some(crate::remote_git::git_timeout_secs()),
+        ..Default::default()
+    };
+    let out = match exec(params) {
+        Ok(out) => out,
+        // A transport timeout or a closed wire: keep the last tail.
+        Err(_) => return RemoteTail::KeepLast,
+    };
+    if out.timed_out || out.truncated {
+        return RemoteTail::KeepLast;
+    }
+    let Some(text) = out.stdout_text() else {
+        return RemoteTail::KeepLast;
+    };
+    if out.code.unwrap_or(-1) != 0 {
+        // `tail` on a missing file (or an unreadable one) — empty, and no
+        // failure: a session that wrote nothing has no signal.
+        return RemoteTail::Text(String::new());
+    }
+    // `tail -c` gives the whole file when it fits; a window that exactly
+    // fills `TAIL_BYTES` may start mid-line, so drop its partial first
+    // line — exactly the hub's rule for a cut window.
+    if text.len() as u64 >= TAIL_BYTES {
+        return RemoteTail::Text(match text.find('\n') {
+            Some(i) => text[i + 1..].to_string(),
+            None => String::new(),
+        });
+    }
+    RemoteTail::Text(text)
+}
+
 /// One line as a [`Signal`], when it parses and names `session_id`
 /// — `None` for another session's line or an unparseable one.
 fn parse(line: &str, session_id: &str) -> Option<Signal> {

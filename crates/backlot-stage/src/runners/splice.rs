@@ -4,20 +4,6 @@
 //! cursor `authInfo`, keep their bytes. Shared by the cursor and cmd
 //! adapters; moved here to keep `mod.rs` about the adapter registry.
 
-/// A stage-written file, mode 600 — a runner's config file can end
-/// up holding account material once the agent has run.
-#[cfg(unix)]
-pub(crate) fn write600(path: &std::path::Path, content: &[u8]) -> std::io::Result<()> {
-    use std::os::unix::fs::PermissionsExt;
-    std::fs::write(path, content)?;
-    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))
-}
-
-#[cfg(not(unix))]
-pub(crate) fn write600(path: &std::path::Path, content: &[u8]) -> std::io::Result<()> {
-    std::fs::write(path, content)
-}
-
 /// A JSON string literal in `text` starting at `at` (which must be
 /// the opening quote): its end offset, or `None` when unterminated.
 pub(crate) fn string_end(text: &str, at: usize) -> Option<usize> {

@@ -41,6 +41,7 @@ fn role_ctx<'a>(
         role,
         checks,
         answer_trust: true,
+        machine: false,
     }
 }
 

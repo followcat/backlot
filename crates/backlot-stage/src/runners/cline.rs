@@ -24,7 +24,6 @@ use backlot_model::event::CheckDecl;
 use backlot_model::state::actor_task;
 
 use super::cline_hook::{self, Spec};
-use super::splice::write600;
 use super::{Launch, LaunchCtx, PlanError, Prep, Session, predates_start};
 
 /// The attention reason a failed `prepare` raises.
@@ -279,37 +278,47 @@ pub(crate) fn allow_commands_for(role: &str, checks: &[CheckDecl], readonly: boo
 /// through the hook. A failure is the caller's attention: without the
 /// hook the role would run every tool unguarded. Never an
 /// informational `true`.
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn prepare(prep: &ClinePrep) -> Result<bool, String> {
+    prepare_with(&crate::driver::LocalDriver::new(), prep)
+}
+
+/// [`prepare`] through a driver, so a machine role's hook, MCP mask and
+/// signals file land on the machine's work area (B4 slice 4). Cline's
+/// hook script names `backlot` on `PATH`, so no program path is built
+/// here — the machine's role `bin/` shim serves it.
+pub(crate) fn prepare_with(
+    driver: &dyn crate::driver::MachineDriver,
+    prep: &ClinePrep,
+) -> Result<bool, String> {
     let io = |what: &'static str| move |e: std::io::Error| format!("{what}: {e}");
     let cline = prep.cwd.join(".cline");
-    std::fs::create_dir_all(cline.join("hooks")).map_err(io(".cline dirs"))?;
-    write755(&prep.hook, prep.hook_content.as_bytes()).map_err(io("PreToolUse.sh"))?;
+    driver
+        .create_dir_all(&cline.join("hooks"))
+        .map_err(io(".cline dirs"))?;
+    driver
+        .write_file_mode(&prep.hook, prep.hook_content.as_bytes(), 0o755)
+        .map_err(io("PreToolUse.sh"))?;
     if let Some(parent) = prep.mcp.parent() {
-        std::fs::create_dir_all(parent).map_err(io("cline-mcp.json"))?;
+        driver
+            .create_dir_all(parent)
+            .map_err(io("cline-mcp.json"))?;
     }
-    write600(&prep.mcp, cline_hook::MCP_MASK.as_bytes()).map_err(io("cline-mcp.json"))?;
+    driver
+        .write_file_mode(&prep.mcp, cline_hook::MCP_MASK.as_bytes(), 0o600)
+        .map_err(io("cline-mcp.json"))?;
     if let Some(parent) = prep.signals.parent() {
-        std::fs::create_dir_all(parent).map_err(io("cline-signals.jsonl"))?;
+        driver
+            .create_dir_all(parent)
+            .map_err(io("cline-signals.jsonl"))?;
     }
-    std::fs::write(&prep.signals, "").map_err(io("cline-signals.jsonl"))?;
-    if let Some(exclude) = super::hook_files::exclude_path(&prep.cwd) {
-        super::hook_files::exclude_add(&exclude, "/.cline/")?;
+    driver
+        .write_file(&prep.signals, b"")
+        .map_err(io("cline-signals.jsonl"))?;
+    if let Some(exclude) = super::hook_files::exclude_path_with(driver, &prep.cwd) {
+        super::hook_files::exclude_add_with(driver, &exclude, "/.cline/")?;
     }
     Ok(false)
-}
-
-/// An executable stage-written file, mode 0755 — cline runs the hook
-/// itself, so the write and the mode are one step.
-#[cfg(unix)]
-fn write755(path: &Path, content: &[u8]) -> std::io::Result<()> {
-    use std::os::unix::fs::PermissionsExt;
-    std::fs::write(path, content)?;
-    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755))
-}
-
-#[cfg(not(unix))]
-fn write755(path: &Path, content: &[u8]) -> std::io::Result<()> {
-    std::fs::write(path, content)
 }
 
 pub fn plan(identity: &ActorIdentity, ctx: &LaunchCtx) -> Result<Launch, PlanError> {

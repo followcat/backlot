@@ -38,6 +38,7 @@ pub(super) fn ctx<'a>(
         role: "producer",
         checks: &[],
         answer_trust: true,
+        machine: false,
     }
 }
 

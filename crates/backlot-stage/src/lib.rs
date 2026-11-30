@@ -182,6 +182,7 @@ mod studio_cast;
 mod studio_check;
 mod studio_fmt;
 mod studio_list;
+mod studio_mirror;
 mod supervise;
 mod tell_guard;
 mod transcript;
@@ -333,6 +334,8 @@ mod guard_line_tests;
 mod guard_tests;
 #[cfg(test)]
 mod guide_tests;
+#[cfg(test)]
+mod machine_files_tests;
 #[cfg(test)]
 mod machine_git_tests;
 #[cfg(test)]

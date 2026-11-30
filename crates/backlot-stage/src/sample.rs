@@ -79,7 +79,38 @@ impl Stage {
             .roles
             .get(w.role)
             .and_then(|r| r.session_id.as_deref());
-        let signal_tail = session.map(|_| signals::tail(&signals::signals_path(w.dir, w.role)));
+        // A hub role's signals tail is a local byte window; a machine
+        // role's comes through `machine.exec ["tail", "-c", …]` (B4 slice
+        // 4), run off-thread because the exec bridge blocks. A timed-out
+        // read keeps the last known tail (never a fresh empty file).
+        let machine = w.state.studio.as_ref().and_then(|s| s.machine.clone());
+        let base = w.state.studio.as_ref().and_then(|s| s.worker_dir.clone());
+        let signal_tail: Option<String> = match (&machine, &base, session) {
+            (Some(name), Some(base), Some(_)) => {
+                let sig_rel = format!("roles/{}/signals.jsonl", w.role);
+                let sig_path = format!("{}/{}", base.trim_end_matches('/'), sig_rel);
+                let exec = self.exec_bridge.clone();
+                let machine_name = name.clone();
+                let read = tokio::task::spawn_blocking(move || {
+                    signals::tail_remote(&exec, &machine_name, &sig_path)
+                })
+                .await
+                .ok();
+                match read {
+                    Some(signals::RemoteTail::Text(t)) => {
+                        self.machine_tail
+                            .borrow_mut()
+                            .insert(pair.clone(), t.clone());
+                        Some(t)
+                    }
+                    // Keep the last tail: a timeout or truncation must not
+                    // read as an empty file and raise a false `working`.
+                    _ => self.machine_tail.borrow().get(&pair).cloned(),
+                }
+            }
+            (_, _, Some(_)) => Some(signals::tail(&signals::signals_path(w.dir, w.role))),
+            _ => None,
+        };
         let (signal, request, signal_state) = session
             .zip(signal_tail.as_deref())
             .map(|(sid, tail)| {

@@ -287,6 +287,7 @@ impl Stage {
                 role: HOLLYWOOD,
                 checks: &[],
                 answer_trust: self.stage_cfg.get().answer_trust,
+                machine: false,
             },
         );
         match runners::decide_start(

@@ -165,6 +165,10 @@ pub(crate) struct Stage {
     /// and clone run through (B4 slice 3). Built once from `client`; a
     /// test may replace it with a fake.
     pub(crate) exec_bridge: crate::remote_git::ExecBridge,
+    /// The `file.read`/`file.write` bridge a machine studio's role files
+    /// run through (B4 slice 4). Built once from `client`; a test may
+    /// replace it with a fake.
+    pub(crate) files_bridge: crate::remote_git::FileBridge,
     /// How a stage check spawns — `checkrun::real_spawn` live, a
     /// fake in tests.
     pub(crate) spawn_check: Box<checkrun::Spawn>,
@@ -231,6 +235,10 @@ pub(crate) struct Stage {
     /// session (S9f) — the first work source, the signal stall's
     /// clock and the approval bind's request identity.
     pub(crate) last_signal: std::cell::RefCell<BTreeMap<(String, String), signals::Signal>>,
+    /// `(studio, role)` → the last machine signals tail the stage read
+    /// (B4 slice 4), kept so a timed-out or truncated `machine.exec`
+    /// reuses it instead of reading as a fresh empty file.
+    pub(crate) machine_tail: std::cell::RefCell<BTreeMap<(String, String), String>>,
     /// `(studio, role)` → screen interrupt marker tracker so leftover
     /// scrollback markers from an earlier interrupted turn never cancel
     /// a newer turn's fresh working signal.
@@ -1106,6 +1114,7 @@ impl Stage {
     pub(crate) fn for_test(client: Client) -> Stage {
         let git = crate::driver::shared_git();
         let exec_bridge = crate::remote_git::client_bridge(client.clone());
+        let files_bridge = crate::remote_git::client_file_bridge(client.clone());
         Stage {
             client,
             base: PathBuf::new(),
@@ -1117,6 +1126,7 @@ impl Stage {
             driver: Box::new(crate::driver::LocalDriver::with_git(git.clone())),
             git,
             exec_bridge,
+            files_bridge,
             spawn_check: Box::new(checkrun::real_spawn),
             checking: std::cell::RefCell::new(BTreeMap::new()),
             spawn_outward: Box::new(checkrun::real_spawn_argv),
@@ -1138,6 +1148,7 @@ impl Stage {
             signin_since: std::cell::RefCell::new(BTreeMap::new()),
             idle_since: std::cell::RefCell::new(BTreeMap::new()),
             last_signal: std::cell::RefCell::new(BTreeMap::new()),
+            machine_tail: std::cell::RefCell::new(BTreeMap::new()),
             interrupt_track: std::cell::RefCell::new(BTreeMap::new()),
             liveness: std::cell::RefCell::new(BTreeMap::new()),
             proc_read: Box::new(crate::liveness_probe::real_proc_tree),
@@ -1261,6 +1272,7 @@ async fn run_impl(
     };
     let git = crate::driver::shared_git();
     let exec_bridge = crate::remote_git::client_bridge(link.client.clone());
+    let files_bridge = crate::remote_git::client_file_bridge(link.client.clone());
     let mut stage = Stage {
         client: link.client.clone(),
         base: base.clone(),
@@ -1272,6 +1284,7 @@ async fn run_impl(
         driver: Box::new(crate::driver::LocalDriver::with_git(git.clone())),
         git,
         exec_bridge,
+        files_bridge,
         spawn_check: Box::new(checkrun::real_spawn),
         checking: std::cell::RefCell::new(BTreeMap::new()),
         spawn_outward: Box::new(checkrun::real_spawn_argv),
@@ -1293,6 +1306,7 @@ async fn run_impl(
         signin_since: std::cell::RefCell::new(BTreeMap::new()),
         idle_since: std::cell::RefCell::new(BTreeMap::new()),
         last_signal: std::cell::RefCell::new(BTreeMap::new()),
+        machine_tail: std::cell::RefCell::new(BTreeMap::new()),
         interrupt_track: std::cell::RefCell::new(BTreeMap::new()),
         liveness: std::cell::RefCell::new(BTreeMap::new()),
         proc_read: Box::new(crate::liveness_probe::real_proc_tree),
