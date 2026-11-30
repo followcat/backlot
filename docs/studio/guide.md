@@ -421,8 +421,13 @@ studio keeps its shells for as long as it stays in the document.
 
 Four direct keys (`Alt+PageUp`/`Alt+PageDown` for studios following `studio-follow`, `Alt+Up`/`Alt+Down` for roles and shells) preserve active keyboard focus in `Lot`, `Tree`, or `Cast` when one of them holds the ring. `Alt+L` enters the active studio on its priority landing row (`Ctrl+B y` opens `Lot(Studios)`, `Ctrl+B t` / `Ctrl+B a` focus left `Tree` / `Cast` with `Tab` between them). Targeted `t`/`r` compose and `TALK` delivery status cues (`… sending…`, `… queued · <reason>`, `✓ delivered`, `⠶ thinking…`) track every message until a reply arrives (use `w` or `Switch agent…` for `backlot hollywood switch`).
 
-Every studio command also accepts `--session <s>` and `--remote <t>` to reach another core, the
-same flags the TUI takes.
+Studio commands accept `--session <s>` and `--remote <t>`, the same core flags the TUI takes.
+Over `--remote`, these reads run on that host through its own `backlot`: `studio list`,
+`status`, `records`, `msg show` and `studio cast show`. Other studio-state commands do not
+scan a same-named local directory; they refuse with `--remote is not supported` and name the
+host to run on (or `--server` for server-routed actions). `stage start|stop --remote` and
+`studio delete --remote` keep their own remote behavior, and remote studio placement is still
+refused.
 
 ## Talking to the producer
 
@@ -490,7 +495,12 @@ it from `<state_dir>/repo-notes/<hash>.md`.
 
 ```sh
 backlot status --studio acme-shop
+backlot --remote host-b --session work status --studio acme-shop --json
 ```
+
+`status`, `records`, `msg show <seq>` and `studio cast show` all accept the same `--remote`
+read forwarding; the remote command uses the endpoint's remote `--session` and never carries
+the local caller's `--as`, `--via` or `--server` flags.
 
 For each working role, `backlot status` adds `(live) · working <dur> · "<progress>" <age> ago · <running> <dur>` (omitting missing parts); `backlot status --json` includes `progress` (`{ text, ts_ms }`) and live descendant `running` (`{ cmd, since_ms }`) per working role while leaving `doing` unchanged for older clients. Agents running inside a role terminal (`BACKLOT_ROLE` + `BACKLOT_STUDIO`, or `BACKLOT_ROLE=hollywood` onto `hollywood/events.jsonl`) can update their quoted `<progress>` note voluntarily at step boundaries — never required, never audited — via `backlot progress "running the parity suite"` (or `--file /home/user/note.md`, `--text "running the parity suite"`, or `--stdin`); calling `backlot progress "note"` outside a role environment fails with exit code 2 naming `BACKLOT_ROLE` / `BACKLOT_STUDIO`.
 
@@ -510,7 +520,7 @@ backlot studio list
 backlot studio list --json
 backlot studio list --archived
 backlot studio restore acme-shop-20260101T120000Z --name acme-shop-2
-backlot --remote host-b studio list
+backlot --remote host-b studio list --archived
 ```
 
 The client shows the archive too: when `studio list --archived --json` on a machine is
