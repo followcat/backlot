@@ -62,6 +62,7 @@ fn obs<'a>(now_ms: u64, pid: Option<u32>, screen: &'a str) -> ObserveInput<'a> {
         terminal_working: false,
         activity_revision: None,
         local_machine: true,
+        work_area_remote: false,
         pid,
         work_roots: &[],
         ledger: None,

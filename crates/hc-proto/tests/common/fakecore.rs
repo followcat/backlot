@@ -24,6 +24,7 @@ pub const ALL_METHODS: &[&str] = &[
     "terminal.attach",
     "events.subscribe",
     "machine.list",
+    "machine.exec",
     "doc.get",
     "doc.set",
 ];

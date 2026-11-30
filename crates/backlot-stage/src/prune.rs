@@ -21,7 +21,7 @@ use std::path::{Path, PathBuf};
 use backlot_model::state::StudioConfig;
 
 use crate::cli::Fail;
-use crate::driver::{LocalDriver, MachineDriver};
+use crate::driver::MachineDriver;
 use crate::prune_paths::{shown, under};
 use crate::store;
 use crate::workareas::{GitRun, err_line};
@@ -122,7 +122,10 @@ pub(crate) fn member_leaf(member: &str) -> String {
 /// `git` is injected so the planning tests stay fast and pure; the
 /// caller passes [`real_git`] in production. `branch_label` names the
 /// repository in branch lines when a workspace has several — the
-/// branch name alone cannot say which member lost it.
+/// branch name alone cannot say which member lost it. Test-only: the
+/// stage and CLI call [`prune_studio_tree`] with the studio's own
+/// `remote` flag.
+#[cfg(test)]
 pub(crate) fn prune_studio(
     git: &mut GitRun<'_>,
     studio: &str,
@@ -131,6 +134,25 @@ pub(crate) fn prune_studio(
     branch_label: Option<&str>,
     dry_run: bool,
     force: bool,
+) -> Result<Vec<Step>, Fail> {
+    prune_studio_tree(git, studio, dir, repo, branch_label, dry_run, force, false)
+}
+
+/// [`prune_studio`] with an explicit `remote` flag: a machine studio's
+/// worktrees live on its machine, so `tree.exists()` on the hub is
+/// meaningless — git answered the machine's own list, and the tree is
+/// there. A hub studio keeps the local existence check (a worktree whose
+/// folder a person removed needs only `worktree prune`).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn prune_studio_tree(
+    git: &mut GitRun<'_>,
+    studio: &str,
+    dir: &Path,
+    repo: &str,
+    branch_label: Option<&str>,
+    dry_run: bool,
+    force: bool,
+    remote: bool,
 ) -> Result<Vec<Step>, Fail> {
     let list = git(&["-C", repo, "worktree", "list", "--porcelain"], repo);
     if list.code != 0 {
@@ -152,7 +174,7 @@ pub(crate) fn prune_studio(
             continue;
         }
         let label = shown(&tree, dir);
-        if !tree.exists() {
+        if !remote && !tree.exists() {
             missing.push(label);
             continue;
         }
@@ -285,19 +307,14 @@ pub(crate) fn run(
     force: bool,
     json: bool,
 ) -> Result<String, Fail> {
-    report_with(
-        &LocalDriver::new(),
-        base,
-        studio,
-        all_finished,
-        dry_run,
-        force,
-    )
-    .and_then(|r| crate::prune_render::format_report(&r, json))
+    report(base, studio, all_finished, dry_run, force)
+        .and_then(|r| crate::prune_render::format_report(&r, json))
 }
 
 /// The plan/outcome as a struct, shared by the CLI and the request
-/// queue.
+/// queue. A machine studio's worktrees live on its machine, so the pass
+/// connects the core to prune them through `machine.exec`; a hub studio
+/// uses local git as before.
 pub(crate) fn report(
     base: &Path,
     studio: Option<String>,
@@ -305,17 +322,17 @@ pub(crate) fn report(
     dry_run: bool,
     force: bool,
 ) -> Result<PruneReport, Fail> {
-    report_with(
-        &LocalDriver::new(),
-        base,
-        studio,
-        all_finished,
-        dry_run,
-        force,
-    )
+    // A machine studio needs the core to reach its machine; without a
+    // client we cannot prune it, and the CLI's `report` is called from a
+    // sync context. The request queue calls [`report_dyn`] with the
+    // stage's client; the plain CLI path here only reaches hub studios.
+    report_dyn(base, studio, all_finished, dry_run, force, None)
 }
 
-/// [`report`] through a driver's git runner.
+/// [`report_dyn`]'s sibling for a caller that injects the git runner —
+/// the seam tests drive this with a recording driver. Works under each
+/// studio's own work base.
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn report_with(
     driver: &dyn MachineDriver,
     base: &Path,
@@ -329,13 +346,62 @@ pub(crate) fn report_with(
         (None, true) => store::studios(base).map_err(|e| Fail::refused(e.to_string()))?,
         _ => return Err(Fail::usage("give a studio or --all-finished, not both")),
     };
+    let mut out = Vec::new();
+    for name in names {
+        let dir = store::studio_dir(base, &name);
+        if !dir.join("events.jsonl").is_file() {
+            if all_finished {
+                continue;
+            }
+            return Err(Fail::refused(format!("no studio '{name}'")));
+        }
+        let state = store::load_state(&dir).map_err(crate::hwood::store_fail)?;
+        if state.finished.is_none() {
+            if all_finished {
+                continue;
+            }
+            return Err(Fail::usage(format!(
+                "studio '{name}' is not finished; prune never touches a live studio"
+            )));
+        }
+        let Some(cfg) = &state.studio else {
+            return Err(Fail::refused(format!("studio '{name}' has no events")));
+        };
+        let Some(work_dir) = crate::remote_git::work_base(Some(cfg), &dir) else {
+            out.push(PruneStudioReport {
+                studio: name,
+                finished: true,
+                dry_run,
+                steps: Vec::new(),
+            });
+            continue;
+        };
+        report_one(driver, cfg, &name, &work_dir, dry_run, force, &mut out)?;
+    }
+    Ok(PruneReport { studios: out })
+}
+
+/// [`report`] with an optional connected core — the request queue already
+/// holds the stage's client, so a machine studio reuses it.
+pub(crate) fn report_dyn(
+    base: &Path,
+    studio: Option<String>,
+    all_finished: bool,
+    dry_run: bool,
+    force: bool,
+    client: Option<&hc_proto::client::Client>,
+) -> Result<PruneReport, Fail> {
+    let names = match (&studio, all_finished) {
+        (Some(name), false) => vec![crate::cli::check_studio_name(name)?],
+        (None, true) => store::studios(base).map_err(|e| Fail::refused(e.to_string()))?,
+        _ => return Err(Fail::usage("give a studio or --all-finished, not both")),
+    };
     if names.is_empty() {
         return Ok(PruneReport {
             studios: Vec::new(),
         });
     }
-    let mut git = driver.git();
-    let git = &mut **git;
+    let git = crate::driver::shared_git();
     let mut studios = Vec::new();
     for name in names {
         let dir = store::studio_dir(base, &name);
@@ -358,40 +424,79 @@ pub(crate) fn report_with(
         let Some(cfg) = &state.studio else {
             return Err(Fail::refused(format!("studio '{name}' has no events")));
         };
-        // Which repositories hold this studio's trees. A no-git
-        // binding has none and a broken member is reported kept, so
-        // either way the pass still reaches the state records; only
-        // a single-repository binding with no work tree refuses.
-        let (plan, mut steps) = plan(git, cfg);
-        let repos = match plan {
-            Plan::NotWorkTree => {
-                return Err(Fail::refused(format!(
-                    "studio '{name}': {} is not a git work tree",
-                    cfg.repo
-                )));
-            }
-            Plan::Repos(repos) => repos,
+        // A machine studio's worktrees and clone live under its machine
+        // base, and git runs on the machine; a hub studio keeps its own
+        // dir and local git. A machine studio whose base the stage has not
+        // recorded yet has no machine tree to prune, so its state records
+        // are reported unchanged.
+        let Some(work_dir) = crate::remote_git::work_base(Some(cfg), &dir) else {
+            studios.push(PruneStudioReport {
+                studio: name,
+                finished: true,
+                dry_run,
+                steps: Vec::new(),
+            });
+            continue;
         };
-        for repo in repos {
-            // A workspace names the member in its branch lines; a
-            // single repository needs no such qualifier.
-            let label = (!cfg.members.is_empty()).then(|| member_leaf(&repo));
-            match prune_studio(git, &name, &dir, &repo, label.as_deref(), dry_run, force) {
-                Ok(more) => steps.extend(more),
-                // A member that passes its probe but then refuses a
-                // git step is kept as a whole and the others still
-                // run: one member's trouble never strands the studio.
-                // A single repository keeps its failure, as before.
-                Err(e) if cfg.members.is_empty() => return Err(e),
-                Err(e) => steps.push(Step::KeptRepo(member_leaf(&repo), e.message().to_string())),
-            }
-        }
-        studios.push(PruneStudioReport {
-            studio: name,
-            finished: true,
+        let driver = crate::remote_git::driver_for(Some(cfg), git.clone(), client);
+        report_one(
+            &*driver,
+            cfg,
+            &name,
+            &work_dir,
             dry_run,
-            steps,
-        });
+            force,
+            &mut studios,
+        )?;
     }
     Ok(PruneReport { studios })
+}
+
+/// One studio's prune through `driver`, its work trees under `work_dir`.
+fn report_one(
+    driver: &dyn MachineDriver,
+    cfg: &backlot_model::state::StudioConfig,
+    name: &str,
+    work_dir: &Path,
+    dry_run: bool,
+    force: bool,
+    out: &mut Vec<PruneStudioReport>,
+) -> Result<(), Fail> {
+    let mut git = driver.git();
+    let git = &mut **git;
+    let (plan, mut steps) = plan(git, cfg);
+    let repos = match plan {
+        Plan::NotWorkTree => {
+            return Err(Fail::refused(format!(
+                "studio '{name}': {} is not a git work tree",
+                cfg.repo
+            )));
+        }
+        Plan::Repos(repos) => repos,
+    };
+    for repo in repos {
+        let label = (!cfg.members.is_empty()).then(|| member_leaf(&repo));
+        let remote = cfg.machine.is_some();
+        match prune_studio_tree(
+            git,
+            name,
+            work_dir,
+            &repo,
+            label.as_deref(),
+            dry_run,
+            force,
+            remote,
+        ) {
+            Ok(more) => steps.extend(more),
+            Err(e) if cfg.members.is_empty() => return Err(e),
+            Err(e) => steps.push(Step::KeptRepo(member_leaf(&repo), e.message().to_string())),
+        }
+    }
+    out.push(PruneStudioReport {
+        studio: name.to_string(),
+        finished: true,
+        dry_run,
+        steps,
+    });
+    Ok(())
 }

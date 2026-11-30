@@ -8,11 +8,13 @@
 //! codecs, endpoint discovery, transport and the concurrent RPC client.
 //! Subscription recovery and reconnect live one layer up.
 
+pub mod base64;
 pub mod client;
 pub mod codec;
 pub mod doc;
 pub mod endpoint;
 pub mod events;
+pub mod exec;
 pub mod frame;
 pub mod hello;
 pub mod inventory;
@@ -66,6 +68,8 @@ pub mod method {
     pub const EVENTS_SUBSCRIBE: &str = "events.subscribe";
     /// The machines this core has added.
     pub const MACHINE_LIST: &str = "machine.list";
+    /// Run a program here or on a machine (`on`), argv or a shell line.
+    pub const MACHINE_EXEC: &str = "machine.exec";
     /// Read an opaque JSON document and its version.
     pub const DOC_GET: &str = "doc.get";
     /// Compare-and-set an opaque document at its current version.

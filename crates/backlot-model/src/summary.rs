@@ -111,6 +111,12 @@ pub struct StudioSummary {
     /// named machine's role terminals are addressed `machine/t7`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub machine: Option<String>,
+    /// A machine studio's base directory on its machine (B4 decision 1):
+    /// the work areas, role dirs, hooks and prompts live there. `None`
+    /// for a hub studio, and for a machine studio before the stage finds
+    /// it on the first `ensure`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub worker_dir: Option<String>,
     /// Every task the ledger knows is terminal and `studio.finished`
     /// was never written — the work is done, the finish is still the
     /// user's. Documents an older stage wrote read as `false`.
@@ -691,6 +697,7 @@ pub fn summary_with_running(
                     next: None,
                     repo: None,
                     machine: None,
+                    worker_dir: None,
                     ready_to_finish: false,
                     tasks_done: 0,
                     tasks_total: 0,
@@ -823,6 +830,7 @@ pub fn summary_with_running(
             }),
             repo: Some(cap(&cfg.repo)),
             machine: cfg.machine.as_deref().map(cap),
+            worker_dir: cfg.worker_dir.as_deref().map(cap),
             ready_to_finish: !state.tasks.is_empty()
                 && state.tasks.values().all(|t| t.status.is_terminal())
                 && state.finished.is_none(),

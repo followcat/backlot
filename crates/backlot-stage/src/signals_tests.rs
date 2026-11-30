@@ -381,6 +381,7 @@ fn the_signal_stall_rule() {
         terminal_working: false,
         activity_revision: None,
         local_machine: false,
+        work_area_remote: false,
         pid: None,
         work_roots: &[],
         ledger: None,

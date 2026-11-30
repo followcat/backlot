@@ -590,6 +590,14 @@ pub enum EventKind {
         studio_kind: StudioKind,
         reason: String,
     },
+    /// `studio.worker`: the machine base a machine studio's files and work
+    /// areas live under on its machine (B4 decision 1). The stage records
+    /// it once, on the first `ensure`, after one `machine.exec` finds the
+    /// machine's state dir; a replay reads the path back from here and
+    /// never calls the machine again. It is the stage's own bookkeeping —
+    /// no role records it — and a hub studio never has one.
+    #[serde(rename = "studio.worker")]
+    StudioWorker { path: String },
     #[serde(rename = "role.started")]
     RoleStarted {
         role: String,
@@ -1090,6 +1098,7 @@ impl EventKind {
             EventKind::StudioCreated { .. } => "studio.created",
             EventKind::StudioCast { .. } => "studio.cast",
             EventKind::StudioKindSet { .. } => "studio.kind",
+            EventKind::StudioWorker { .. } => "studio.worker",
             EventKind::RoleStarted { .. } => "role.started",
             EventKind::RoleLost { .. } => "role.lost",
             EventKind::RoleResumed { .. } => "role.resumed",

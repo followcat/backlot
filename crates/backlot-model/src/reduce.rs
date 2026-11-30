@@ -83,7 +83,17 @@ pub fn apply(state: &mut StudioState, event: &Event) {
                 push: push.clone(),
                 design_gate: *design_gate,
                 machine: machine.clone(),
+                worker_dir: None,
             });
+            state.targets.insert(seq, SeqTarget::Studio);
+        }
+        // The machine base the stage found on the first `ensure` (B4
+        // decision 1): recorded once so a replay never calls the machine
+        // again. A newer event wins, so a moved base heals on record.
+        EventKind::StudioWorker { path } => {
+            if let Some(cfg) = state.studio.as_mut() {
+                cfg.worker_dir = Some(path.clone());
+            }
             state.targets.insert(seq, SeqTarget::Studio);
         }
         // A cast change after creation: every cast setting moves; the

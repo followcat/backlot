@@ -90,7 +90,7 @@ pub(crate) async fn dispatch(
             all_finished,
             dry_run,
             force,
-        } => prune_cmd(&stage.base, studio, all_finished, dry_run, force, token),
+        } => prune_cmd(stage, studio, all_finished, dry_run, force, token),
         ReqAction::StudioDelete {
             studio,
             dry_run,
@@ -309,24 +309,33 @@ fn studio_reopen(base: &Path, env: &Env, studio: String, reason: String) -> Resu
 }
 
 fn prune_cmd(
-    base: &Path,
+    stage: &Stage,
     studio: Option<String>,
     all_finished: bool,
     dry_run: bool,
     force: bool,
     token: Option<String>,
 ) -> Result<Value, Fail> {
+    let base = &stage.base;
+    let client = Some(&stage.client);
     let studio = resolve_prune_studio(studio, all_finished)?;
     if dry_run {
-        let report = prune::report(base, studio, all_finished, true, force)?;
+        let report = prune::report_dyn(base, studio, all_finished, true, force, client)?;
         return to_json(StudioPlan {
             confirm_token: confirm::token(&report)?,
             report,
         });
     }
-    let fresh = prune::report(base, studio.clone(), all_finished, true, force)?;
+    let fresh = prune::report_dyn(base, studio.clone(), all_finished, true, force, client)?;
     confirm::verify(&fresh, token.as_deref())?;
-    to_json(prune::report(base, studio, all_finished, false, force)?)
+    to_json(prune::report_dyn(
+        base,
+        studio,
+        all_finished,
+        false,
+        force,
+        client,
+    )?)
 }
 
 fn resolve_prune_studio(

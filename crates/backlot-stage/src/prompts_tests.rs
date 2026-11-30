@@ -110,6 +110,7 @@ fn studio_config(checks: Vec<CheckDecl>) -> StudioConfig {
         push: Default::default(),
         design_gate: backlot_model::event::DesignGate::Off,
         machine: None,
+        worker_dir: None,
     }
 }
 

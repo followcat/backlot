@@ -11,6 +11,7 @@ use super::error::CallError;
 use super::{Client, lock};
 use crate::OpenRpcDocument;
 use crate::doc::{DocGetParams, DocGetResult, DocSetParams, DocSetResult};
+use crate::exec::{ExecParams, ExecResult};
 use crate::machine::MachineListResult;
 use crate::method;
 use crate::terminal::{
@@ -135,6 +136,15 @@ impl Client {
     pub async fn machine_list(&self) -> Result<MachineListResult, CallError> {
         let result = self.call(method::MACHINE_LIST, None).await?;
         serde_json::from_value(result).map_err(CallError::Shape)
+    }
+
+    /// `machine.exec`: run a program here or on a machine. State-changing —
+    /// never replayed automatically. `stdout`/`stderr` stay base64 in the
+    /// result; use [`ExecResult::stdout_bytes`] or
+    /// [`ExecResult::stdout_text`]. A per-call deadline must cover the
+    /// core's own `timeout`.
+    pub async fn machine_exec(&self, params: ExecParams) -> Result<ExecResult, CallError> {
+        self.call_typed(method::MACHINE_EXEC, &params).await
     }
 
     /// `doc.get`: an opaque JSON document and its version.

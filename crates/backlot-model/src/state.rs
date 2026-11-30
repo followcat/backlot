@@ -66,6 +66,15 @@ pub struct StudioConfig {
     /// `machine/t7`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub machine: Option<String>,
+    /// A machine studio's base directory on its machine (B4 decision 1):
+    /// `<XDG_STATE_HOME:-$HOME/.local/state>/backlot/remote/<studio>/`.
+    /// It holds the work areas, the role dirs, the hooks, the prompts
+    /// and `signals.jsonl`; the ledger and the summary stay on the hub.
+    /// `None` for a hub studio and for a machine studio before its base
+    /// is first found — the stage records it in a `studio.worker` event,
+    /// and a replay reads it back without calling the machine again.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub worker_dir: Option<String>,
 }
 
 /// Task lifecycle (ledger.md task-state diagram). `Running` covers the

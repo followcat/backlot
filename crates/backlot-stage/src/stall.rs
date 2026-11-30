@@ -125,8 +125,19 @@ impl crate::daemon::Stage {
             .map(|t| t.status);
         let is_eligible = eligible(role, task, work);
         let local_machine = self.is_local && !w.term.address.contains('/');
+        // A role on another machine (B4): no hub `/proc`, but its work
+        // area is sampled through `machine.exec`, so the status-hash (and
+        // HEAD) source still moves and can clear a stall on its own.
+        let machine = state.studio.as_ref().and_then(|s| s.machine.clone());
+        let worker_dir = state.studio.as_ref().and_then(|s| s.worker_dir.clone());
+        let work_area_remote = !local_machine && machine.is_some();
         let work_roots = if local_machine {
             role_work_roots(dir, state, role)
+        } else if work_area_remote {
+            match &worker_dir {
+                Some(base) => crate::liveness_work::machine_role_work_roots(base, state, role),
+                None => Vec::new(),
+            }
         } else {
             Vec::new()
         };
@@ -141,24 +152,69 @@ impl crate::daemon::Stage {
             terminal_working,
             activity_revision: w.term.activity_revision,
             local_machine,
+            work_area_remote,
             pid: w.term.pid,
             work_roots: &work_roots,
             ledger: state.last_by_role.get(role),
         };
 
+        // A machine role's work area is sampled through `machine.exec` on
+        // the machine. The git seam is blocking and the stage runtime is
+        // current-thread, so the sample runs off-thread and its snapshot is
+        // fed to the evidence track through a fixed reader; no `/proc`, and
+        // no `.git/index` mtime (the audit's rule, §1.8).
+        let mut remote_snap: Option<crate::liveness_work::WorkAreaSnap> = None;
+        if work_area_remote && !work_roots.is_empty() {
+            let exec = self.exec_bridge.clone();
+            let machine_name = machine.clone().unwrap_or_default();
+            let roots = work_roots.clone();
+            remote_snap = tokio::task::spawn_blocking(move || {
+                let remote = crate::driver::HcRemoteDriver::with_exec(
+                    machine_name,
+                    crate::driver::shared_git(),
+                    exec,
+                );
+                let mut runner = remote.owned_git();
+                crate::liveness_work::machine_work_area(&roots, true, &mut *runner)
+            })
+            .await
+            .ok();
+        }
+        let remote_read: Box<crate::liveness_work::WorkAreaRead> = match remote_snap.clone() {
+            Some(snap) => Box::new(move |_, _, _| snap.clone()),
+            None => Box::new(crate::liveness_work::machine_work_area),
+        };
+        let work_read: &crate::liveness_work::WorkAreaRead = if work_area_remote {
+            &*remote_read
+        } else {
+            &*self.work_area_read
+        };
+
         let limit_ms = u64::from(state.stall_limit_s()) * 1000;
         let open = open_stall(state, role);
         let (cleared_action, raise_snap, work_change_ms, blocked_intervals) = {
+            // The git runner lives only inside this block: a machine role's
+            // snapshot is precomputed so its reader ignores the runner; a
+            // hub role uses the stage's shared local one (so a test's
+            // replacement reaches it). Dropped before any await below.
+            let mut local = self.git_runner();
+            let mut noop = |_: &[&str], _: &str| crate::workareas::GitOut {
+                code: -1,
+                stdout: String::new(),
+                stderr: "unused".into(),
+            };
+            let git: &mut crate::workareas::GitRun<'static> = if work_area_remote {
+                &mut noop
+            } else {
+                &mut **local
+            };
             let mut map = self.liveness.borrow_mut();
-            let mut git = self.git_runner();
             let ev = map
                 .entry(pair.clone())
                 .and_modify(|e| {
-                    e.observe(&input, &*self.proc_read, &*self.work_area_read, &mut **git);
+                    e.observe(&input, &*self.proc_read, work_read, git);
                 })
-                .or_insert_with(|| {
-                    Evidence::new(&input, &*self.proc_read, &*self.work_area_read, &mut **git)
-                });
+                .or_insert_with(|| Evidence::new(&input, &*self.proc_read, work_read, git));
             ev.record_work(now_ms, work == Work::Blocked);
             let change_ms = ev.work_area_change_ms();
             let blocked = ev.blocked_intervals().to_vec();

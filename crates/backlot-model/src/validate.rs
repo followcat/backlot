@@ -879,6 +879,19 @@ pub fn validate(state: &StudioState, new: &NewEvent) -> Result<(), Refusal> {
             }
             Ok(())
         }
+        // The stage records the machine base once, on the first
+        // `ensure`; only a machine studio has one, and the path is
+        // absolute on that machine.
+        EventKind::StudioWorker { path } => {
+            let cfg = require_studio(state)?;
+            if cfg.machine.is_none() {
+                return Err(Refusal::WorkerOnHubStudio);
+            }
+            if !path.starts_with('/') {
+                return Err(Refusal::WorkerPathNotAbsolute);
+            }
+            Ok(())
+        }
         EventKind::StudioHalted { reason } => {
             require_studio(state)?;
             if state.finished.is_some() {

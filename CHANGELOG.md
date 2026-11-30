@@ -10,6 +10,10 @@ v0.1.20), see [hc-tui's changelog](https://github.com/followcat/hc-tui/blob/main
 
 ## Unreleased
 
+### Added
+
+- **Machine studios, in progress (B4 slice 3).** A machine studio's git and work areas now live on its machine. On the first `ensure` the stage finds the machine's state dir with one `machine.exec`, records the studio's base (`<state>/backlot/remote/<studio>/`) on the hub as `studio.worker`, makes a clean clone of `--repo` there once, and lays `work/integration` and `work/<task>` on the machine — every git call (`paths`, `range`, `prune`/`delete`, the work-area liveness probe) runs through `machine.exec{on}`, and a role's `terminal.run` gets the machine work-area path as `cwd`. A machine role's `WorkArea` liveness source is the machine's `git status --porcelain` hash, so a status change alone can clear a stall even with no `.git/index` mtime over the wire. The client gains a typed `machine.exec` (`ExecParams`/`ExecResult`, base64 output decoded, `timed_out`/`truncated` an error). A studio with no machine is unchanged, and its old ledgers replay as before. Files, prompts, hooks, the role CLI and guards on the machine are still to come (B4 slices 4–9) ([docs/studio/server.md](docs/studio/server.md)).
+
 ## 0.5.1 — 2026-11-30
 
 ### Fixed

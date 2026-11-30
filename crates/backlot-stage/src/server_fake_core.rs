@@ -8,6 +8,7 @@ use std::thread::JoinHandle;
 use hc_proto::codec::{Reader, Writer};
 use hc_proto::doc::{DocGetParams, DocGetResult, DocSetParams, DocSetResult};
 use hc_proto::events::SubscribeResult;
+use hc_proto::exec::ExecParams;
 use hc_proto::frame::{CONTROL_CHANNEL, Frame, Kind};
 use hc_proto::hello::{CoreInfo, HelloParams, HelloResult};
 use hc_proto::jsonrpc::{
@@ -38,6 +39,37 @@ struct State {
     /// Every `terminal.read` / `send` / `keys` / `label` / `run`, in
     /// order, so a test asserts the method and its params.
     calls: Vec<Call>,
+    /// Scripted `machine.exec` answers, matched by `(on, argv prefix)` or
+    /// by a `sh -c` line. A call with no match answers exit 0 and empty
+    /// output, so a test scripts only what it inspects.
+    exec_table: Vec<ExecScript>,
+    /// Every recorded `machine.exec`, in order.
+    execs: Vec<ExecParams>,
+}
+
+/// One scripted `machine.exec` answer: matched by machine, argv prefix and
+/// (for the state-dir probe) a shell line.
+#[derive(Clone)]
+pub(crate) struct ExecScript {
+    /// `on` the call must carry, or `None` for any machine.
+    pub on: Option<String>,
+    /// The argv prefix the call's argv must start with, `None` for any.
+    pub argv_prefix: Option<Vec<String>>,
+    /// The shell line the call must carry, `None` for any.
+    pub line: Option<String>,
+    /// Stdout of the answer (not base64; encoded on the way out).
+    pub stdout: String,
+    /// Stderr of the answer.
+    pub stderr: String,
+    /// The exit code.
+    pub code: i32,
+    /// Answer `timed_out: true`.
+    pub timed_out: bool,
+    /// Answer `truncated: true`.
+    pub truncated: bool,
+    /// Answer only once: the first matching call consumes it, so a test can
+    /// script a sequence of answers for the same prefix in insertion order.
+    pub once: bool,
 }
 
 /// Fake `hc` core running on a dedicated OS thread with a Unix socket.
@@ -146,6 +178,71 @@ impl FakeHcCore {
             .cloned()
             .collect()
     }
+
+    /// Script one `machine.exec` answer. Later scripts are matched in
+    /// insertion order; a call with no match answers exit 0, empty.
+    pub(crate) fn script_exec(&self, script: ExecScript) {
+        self.state.lock().unwrap().exec_table.push(script);
+    }
+
+    /// Script the state-dir probe: any `sh -c` line answers `state_dir`
+    /// and exit 0.
+    pub(crate) fn script_state_dir(&self, state_dir: &str) {
+        self.script_exec(ExecScript {
+            on: None,
+            argv_prefix: None,
+            line: Some(crate::workareas::state_dir_sh().to_string()),
+            stdout: state_dir.to_string(),
+            stderr: String::new(),
+            code: 0,
+            timed_out: false,
+            truncated: false,
+            once: false,
+        });
+    }
+
+    /// Every recorded `machine.exec`, in order.
+    pub(crate) fn execs(&self) -> Vec<ExecParams> {
+        self.state.lock().unwrap().execs.clone()
+    }
+}
+
+/// The fake's answer for one `machine.exec`: encode the scripted stdout
+/// and stderr, or a clean empty success when nothing matched.
+fn exec_answer(st: &mut State, params: &ExecParams) -> Value {
+    st.execs.push(params.clone());
+    let matched = st.exec_table.iter().position(|s| {
+        s.on.as_deref()
+            .is_none_or(|on| params.on.as_deref() == Some(on))
+            && s.line
+                .as_deref()
+                .is_none_or(|line| params.line.as_deref() == Some(line))
+            && s.argv_prefix.as_ref().is_none_or(|prefix| {
+                params.argv.len() >= prefix.len() && params.argv[..prefix.len()] == prefix[..]
+            })
+    });
+    // A `once` script is consumed, so a sequence of answers for one prefix
+    // is delivered in insertion order.
+    let script = matched.map(|i| {
+        if st.exec_table[i].once {
+            st.exec_table.remove(i)
+        } else {
+            st.exec_table[i].clone()
+        }
+    });
+    let (stdout, stderr, code, timed_out, truncated) = match script {
+        Some(s) => (s.stdout, s.stderr, s.code, s.timed_out, s.truncated),
+        None => (String::new(), String::new(), 0, false, false),
+    };
+    serde_json::json!({
+        "stdout": hc_proto::base64::encode(stdout.as_bytes()),
+        "stderr": hc_proto::base64::encode(stderr.as_bytes()),
+        "code": code,
+        "signal": serde_json::Value::Null,
+        "timed_out": timed_out,
+        "truncated": truncated,
+        "ms": 1,
+    })
 }
 
 impl Drop for FakeHcCore {
@@ -229,6 +326,7 @@ async fn serve_conn(
             "terminal.send",
             "terminal.keys",
             "terminal.label",
+            method::MACHINE_EXEC,
             method::DOC_GET,
             method::DOC_SET,
             method::EVENTS_SUBSCRIBE,
@@ -411,6 +509,10 @@ fn dispatch_request(req: &Request, state: &Arc<Mutex<State>>) -> Result<Value, R
             terminals: st.terminals.clone(),
             channel: None,
         }),
+        method::MACHINE_EXEC => {
+            let p: ExecParams = parse_params(req)?;
+            Ok(exec_answer(&mut st, &p))
+        }
         other => {
             return Err(RpcError::new(-32601, error_kind::UNKNOWN_METHOD, other, ""));
         }

@@ -16,10 +16,14 @@ use crate::workareas::{self, GitRun};
 
 /// `work/<task>` under the studio dir — the git context for every
 /// range check. A missing area means the actor's terminal never ran:
-/// the stage makes it when the actor starts.
-fn work_area(dir: &Path, task: &str) -> Result<PathBuf, Fail> {
+/// the stage makes it when the actor starts. The probe goes through
+/// `git`, so it answers on the hub and on a machine alike (a machine
+/// path is not on this filesystem).
+fn work_area(git: &mut GitRun<'_>, dir: &Path, task: &str) -> Result<PathBuf, Fail> {
     let work = dir.join("work").join(task);
-    if work.is_dir() {
+    let cwd = work.to_string_lossy().into_owned();
+    let probe = git(&["-C", &cwd, "rev-parse", "--is-inside-work-tree"], &cwd);
+    if probe.code == 0 {
         Ok(work)
     } else {
         Err(Fail::refused(format!(
@@ -115,8 +119,8 @@ pub fn check_range_with(
     }
     let branch = format!("backlot/{studio}/{task}");
     if cfg.members.is_empty() {
-        let work = work_area(dir, task)?;
         let mut git = driver.git();
+        let work = work_area(&mut *git, dir, task)?;
         return resolve(&mut **git, &work, &branch, range);
     }
     let mut resolved = Vec::new();
@@ -143,7 +147,8 @@ pub fn check_range_with(
                 )));
             }
             [m] => {
-                let work = work_area(dir, &format!("{task}/{}", leaf(m)))?;
+                let mut runner = driver.git();
+                let work = work_area(&mut **runner, dir, &format!("{task}/{}", leaf(m)))?;
                 let sha = {
                     let mut git = driver.git();
                     resolve(&mut **git, &work, &branch, &bare)?
@@ -179,11 +184,13 @@ pub fn check_readonly_clean_with(
         return Ok(());
     }
     let areas: Vec<PathBuf> = if cfg.members.is_empty() {
-        vec![work_area(dir, task)?]
+        let mut git = driver.git();
+        vec![work_area(&mut *git, dir, task)?]
     } else {
+        let mut git = driver.git();
         cfg.members
             .iter()
-            .map(|m| work_area(dir, &format!("{task}/{}", leaf(m))))
+            .map(|m| work_area(&mut *git, dir, &format!("{task}/{}", leaf(m))))
             .collect::<Result<Vec<_>, _>>()?
     };
     let branch = format!("backlot/{studio}/{task}");
@@ -269,11 +276,12 @@ fn tip_on_branch(
         return false;
     };
     let work = dir.join("work").join(task).join(leaf(member));
-    if !work.is_dir() {
-        return false;
-    }
     let cwd = work.to_string_lossy().into_owned();
     let mut runner = driver.git();
+    // The probe goes through `git` so it answers on a machine path too.
+    if runner(&["-C", &cwd, "rev-parse", "--is-inside-work-tree"], &cwd).code != 0 {
+        return false;
+    }
     let mut git = |args: &[&str]| runner(args, &cwd);
     let tip = git(&[
         "rev-parse",

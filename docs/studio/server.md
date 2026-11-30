@@ -78,7 +78,8 @@ The hub-local CLI keeps writing the ledger directly, with no token. Remote studi
 ## Machine studios (B4, in progress)
 
 The end goal of B4 (0.6.0) is a studio whose repository and roles live on another machine while
-its ledger stays on the hub. Slice 2 is the first visible step; the rest is still to come.
+its ledger stays on the hub. Slices 2 and 3 are the first visible steps; the rest is still to
+come.
 
 What works after this slice:
 
@@ -90,20 +91,29 @@ What works after this slice:
   `terminal.run{on: "host-b"}` and records the machine-qualified address the core answers
   (`host-b/t7`). Every later call — `terminal.read`, `send`, `keys`, `label`, `kill`, `rm`, `keep`
   — addresses that qualified terminal, so a screen sample, a send or a kill reaches host-b.
+- **Git and work areas run on the machine (slice 3).** On the first `ensure` the stage finds the
+  machine's state dir with one `machine.exec` (`${XDG_STATE_HOME:-$HOME/.local/state}` through
+  `sh -c`), records the studio's base — `<that>/backlot/remote/<studio>/` — on the hub as
+  `studio.worker`, and replays the same path without calling the machine again. It makes a clean
+  clone of `--repo` (a path on the machine or a git URL) into `<base>/repo` once, and lays
+  `work/integration` and `work/<task>` under the base through `machine.exec{on}`. Every git call
+  — `paths`, `range`, `prune`/`delete`, the work-area probe — runs on the machine, and the role's
+  `terminal.run` gets the machine work-area path as `cwd`. An existing clone is reused; a
+  non-git directory there is refused, never removed.
+- **Liveness on the machine (slice 3).** A machine role's `WorkArea` source is the machine's own
+  `git status --porcelain` hash (and `HEAD`); with no `.git/index` mtime over the wire, the status
+  hash alone can move the source and clear a stall.
 - `studio new --machine` is the person's own local command. It is refused over `--server`/`--remote`
   (those place studios on the hub), and a machine studio's `--repo` is resolved on the hub for now.
 
-What does **not** work yet (B4 slices 3–9):
+What does **not** work yet (B4 slices 4–9):
 
-- **Git and work areas on the machine (slice 3).** The work area is still created on the hub and
-  its hub path is handed to `terminal.run`, so a machine role's `cwd` names a hub directory. The
-  stage marks these spots `// B4 slice 3`.
 - **Files, prompts, hooks and `signals.jsonl` over the wire (slice 4).** The files the stage writes
   for a role — guard shims, hook settings, the prompt file — still land on the hub.
 - **The role CLI on the machine (slice 5/6), guards and their policy there (slice 7), and
   installing the matching `backlot` on the machine (slice 8).** Until these land, a machine role's
   `backlot` verbs and guards do not reach the hub ledger, and no version handshake checks host-b's
-  `backlot`.
+  `backlot`. A machine studio's `deliver`/`cast` gate still needs the core to reach the machine.
 - **A dropped hub↔machine line (slice 9).** It is not yet handled as "paused" rather than "lost".
 
 ## Adopting existing `<core_id>` state

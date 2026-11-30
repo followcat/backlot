@@ -1370,6 +1370,7 @@ fn summary_exposes_current_requirement_file_when_present() {
         push: Default::default(),
         design_gate: crate::event::DesignGate::Off,
         machine: None,
+        worker_dir: None,
     });
     let s0 = summary(
         &[("acme-shop".into(), no_req)],

@@ -145,17 +145,41 @@ pub fn shared_git() -> SharedGit {
 pub struct HcRemoteDriver {
     machine: String,
     inner: LocalDriver,
+    /// The stage's `machine.exec` bridge; git, base discovery and the
+    /// clone run through it on the machine.
+    exec: crate::remote_git::ExecBridge,
+    /// The machine git runner, built on first use from the bridge and
+    /// cached, so one driver reuses it.
+    remote_git: RefCell<Option<Box<GitRun<'static>>>>,
 }
 
 impl HcRemoteDriver {
-    /// A remote driver whose file and git calls use the stage's shared
-    /// git runner, so the launch's git side matches the rest of the
-    /// stage (slice 3 wires that runner to the machine).
-    pub fn with_git(machine: impl Into<String>, git: SharedGit) -> HcRemoteDriver {
+    /// A remote driver whose git, base discovery and clone run on the
+    /// machine through `machine.exec{on}`, given the stage's shared git
+    /// runner and its `machine.exec` bridge.
+    pub fn with_exec(
+        machine: impl Into<String>,
+        git: SharedGit,
+        exec: crate::remote_git::ExecBridge,
+    ) -> HcRemoteDriver {
         HcRemoteDriver {
             machine: machine.into(),
             inner: LocalDriver::with_git(git),
+            exec,
+            remote_git: RefCell::new(None),
         }
+    }
+
+    /// An owned machine git runner, for a caller that needs the runner to
+    /// outlive a borrow — the liveness pass, whose `Evidence` sampling
+    /// runs across a `RefCell` borrow.
+    pub(crate) fn owned_git(&self) -> Box<GitRun<'static>> {
+        Arc::new(crate::remote_git::RemoteGit::new(
+            self.machine.clone(),
+            self.exec.clone(),
+            crate::remote_git::git_timeout_secs(),
+        ))
+        .runner()
     }
 }
 
@@ -246,8 +270,18 @@ impl MachineDriver for HcRemoteDriver {
     }
 
     fn git(&self) -> RefMut<'_, Box<GitRun<'static>>> {
-        // B4 slice 3: git runs on the machine, through `machine.exec{on}`.
-        self.inner.git()
+        // Git runs on the machine through `machine.exec{on}`, behind the
+        // stage's git seam.
+        let mut slot = self.remote_git.borrow_mut();
+        if slot.is_none() {
+            let remote = Arc::new(crate::remote_git::RemoteGit::new(
+                self.machine.clone(),
+                self.exec.clone(),
+                crate::remote_git::git_timeout_secs(),
+            ));
+            *slot = Some(remote.runner());
+        }
+        RefMut::map(slot, |slot| slot.as_mut().expect("just built"))
     }
 
     fn create_dir_all(&self, path: &Path) -> io::Result<()> {

@@ -172,3 +172,5 @@ mod validate_delete_tests;
 mod validate_extra_tests;
 #[cfg(test)]
 mod validate_tests;
+#[cfg(test)]
+mod worker_tests;
