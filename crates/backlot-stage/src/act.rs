@@ -213,6 +213,12 @@ pub(crate) fn work_area_cleared_events(state: &StudioState, role: &str) -> Vec<E
         .collect()
 }
 
+/// The attention detail a launch refused for want of a role token carries:
+/// the refusal's own line (the token never exists to name). `// B4 slice 5`.
+pub(crate) fn launch_token_refusal(e: &Fail) -> String {
+    format!("role token: {}", e.message())
+}
+
 /// The lifecycle event a successful `terminal.run` appends:
 /// `role.resumed` with the start's reason — `reopened` for a held
 /// person's reopen, `recovered` for a lost role, `restarted` for a
@@ -751,13 +757,31 @@ impl Stage {
         // A machine role gets a fresh token whose `sha256` derives its
         // document pair (`bl.r.<rid>` / `bl.a.<rid>`, B4 slice 5): the
         // stage issues it once per launch and keeps only `<rid>`. A hub
-        // role gets none and keeps the local append path unchanged.
+        // role gets none and keeps the local append path unchanged. A launch
+        // with no OS randomness is refused (no weak token) through the same
+        // attention path a refused launch uses.
         let (token, rid) = match &machine {
             Some(_) => {
                 let mut docs = crate::role_docs::RoleDocs::load(dir);
-                let (rid, token) =
-                    docs.issue(studio, &start.role, &start.terminal, crate::live::now_ms());
-                (Some(token), Some(rid))
+                match docs.issue(studio, &start.role, &start.terminal, crate::live::now_ms()) {
+                    Ok((rid, token)) => (Some(token), Some(rid)),
+                    Err(e) => {
+                        if !attention_open(state, &start.role, reasons::LAUNCH_REFUSED) {
+                            record(
+                                dir,
+                                EventKind::AttentionRaised {
+                                    role: start.role.clone(),
+                                    reason: reasons::LAUNCH_REFUSED.into(),
+                                    detail: launch_token_refusal(&e),
+                                    needs_user: false,
+                                    account: None,
+                                    reset_at_ms: None,
+                                },
+                            )?;
+                        }
+                        return Ok(false);
+                    }
+                }
             }
             None => (None, None),
         };

@@ -24,7 +24,14 @@ use crate::cli::Fail;
 const ROLE_DOCS_FILE: &str = "role-docs.json";
 const ROLE_DOCS_SCHEMA: &str = "backlot-role-docs/1";
 
-fn fresh_token() -> String {
+/// The one line a launch refuses with when the OS cannot supply randomness.
+pub(crate) const NO_RANDOMNESS: &str = "no system randomness for the role token";
+
+/// 128 bits of OS randomness as hex. There is **no** weaker fallback: a token
+/// built from the clock and the pid is guessable, and a guessable token lets a
+/// process forge a role's documents. When `/dev/urandom` cannot be read the
+/// launch is refused with [`NO_RANDOMNESS`], never issued a weak token.
+fn fresh_token() -> Result<String, Fail> {
     let mut bytes = [0u8; 16];
     #[cfg(unix)]
     {
@@ -33,33 +40,10 @@ fn fresh_token() -> String {
             .and_then(|mut f| f.read_exact(&mut bytes))
             .is_ok()
         {
-            return hex(&bytes);
+            return Ok(hex(&bytes));
         }
     }
-    // Uniqueness only, never secrecy — the same fallback the runner
-    // session ids use when there is no `/dev/urandom`.
-    use std::hash::{Hash, Hasher};
-    use std::sync::atomic::{AtomicU64, Ordering};
-    static COUNTER: AtomicU64 = AtomicU64::new(0);
-    let nanos = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_nanos())
-        .unwrap_or(0);
-    let seed = || {
-        let mut h = std::collections::hash_map::DefaultHasher::new();
-        (
-            nanos,
-            std::process::id(),
-            COUNTER.fetch_add(1, Ordering::Relaxed),
-        )
-            .hash(&mut h);
-        h.finish().to_le_bytes()
-    };
-    let (a, b) = (seed(), seed());
-    let mut out = [0u8; 16];
-    out[..8].copy_from_slice(&a);
-    out[8..].copy_from_slice(&b);
-    hex(&out)
+    Err(Fail::refused(NO_RANDOMNESS))
 }
 
 fn hex(bytes: &[u8]) -> String {
@@ -136,11 +120,13 @@ impl RoleDocs {
         role: &str,
         terminal: &str,
         ts_ms: u64,
-    ) -> (String, String) {
+    ) -> Result<(String, String), Fail> {
+        // The token first: a launch with no OS randomness is refused before
+        // any record is touched, so it leaves no half-written entry.
+        let token = fresh_token()?;
         self.file
             .entries
             .retain(|_, e| !(e.studio == studio && e.role == role));
-        let token = fresh_token();
         let rid = role_rid(&token);
         self.file.next_seq += 1;
         self.file.entries.insert(
@@ -156,7 +142,7 @@ impl RoleDocs {
             },
         );
         let _ = self.save();
-        (rid, token)
+        Ok((rid, token))
     }
 
     /// The terminal address the launch answered, for the rid issued.
@@ -283,7 +269,9 @@ mod tests {
     fn a_fresh_token_hashes_to_a_twelve_hex_rid_and_is_not_stored() {
         let dir = TestDir::new("backlot-role-docs");
         let mut docs = RoleDocs::load(&dir);
-        let (rid, token) = docs.issue("acme", "producer", "bl-acme-producer", 1);
+        let (rid, token) = docs
+            .issue("acme", "producer", "bl-acme-producer", 1)
+            .expect("os randomness is available in a test");
         assert_eq!(rid.len(), 12);
         assert!(rid.bytes().all(|b| b.is_ascii_hexdigit()));
         assert_eq!(rid, role_rid(&token));
@@ -299,8 +287,12 @@ mod tests {
     fn a_relaunched_role_replaces_its_rid() {
         let dir = TestDir::new("backlot-role-docs");
         let mut docs = RoleDocs::load(&dir);
-        let (old, _) = docs.issue("acme", "producer", "bl-acme-producer", 1);
-        let (new, _) = docs.issue("acme", "producer", "bl-acme-producer", 2);
+        let (old, _) = docs
+            .issue("acme", "producer", "bl-acme-producer", 1)
+            .unwrap();
+        let (new, _) = docs
+            .issue("acme", "producer", "bl-acme-producer", 2)
+            .unwrap();
         assert_ne!(old, new);
         assert!(docs.record(&old).is_none(), "the old rid is dropped");
         assert_eq!(docs.rid_for("acme", "producer"), Some(new));
@@ -310,9 +302,23 @@ mod tests {
     fn a_remembered_ack_is_returned_for_a_duplicate() {
         let dir = TestDir::new("backlot-role-docs");
         let mut docs = RoleDocs::load(&dir);
-        let (rid, _) = docs.issue("acme", "producer", "bl-acme-producer", 1);
+        let (rid, _) = docs
+            .issue("acme", "producer", "bl-acme-producer", 1)
+            .unwrap();
         let ack = RoleAck::ok_text("req-1", 1, "done");
         docs.remember(&rid, ack.clone());
         assert_eq!(docs.cached_ack(&rid, "req-1"), Some(ack));
+    }
+
+    /// The launch's refusal maps the no-randomness failure to its own line,
+    /// never a panic and never a weak token. The mapping is tested directly —
+    /// `/dev/urandom` is not faked.
+    #[test]
+    fn a_launch_without_randomness_refuses_with_its_own_line() {
+        let refusal = Fail::refused(NO_RANDOMNESS);
+        assert_eq!(refusal.message(), "no system randomness for the role token");
+        // The launch's refusal path names the reason as attention detail.
+        let detail = crate::act::launch_token_refusal(&refusal);
+        assert!(detail.contains("randomness"), "{detail}");
     }
 }
