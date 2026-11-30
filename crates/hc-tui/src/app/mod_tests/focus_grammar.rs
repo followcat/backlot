@@ -409,7 +409,8 @@ async fn modal_grammar_fixes_across_sheet_update_wizard_dialogs_and_menu() {
     key(&mut upd, hc_vt::Key::Tab);
     assert!(upd.update_modal.as_ref().unwrap().focused_button.is_some());
 
-    // 3. NewStudio Step 2: BackTab and ArrowUp step fields backward (Id -> Build -> Mode -> Title).
+    // 3. NewStudio Step 2: BackTab and ArrowUp step fields backward
+    // (Id -> Build -> Kind -> Mode -> Title).
     let mut wiz = grammar_app(false, false);
     wiz.new_studio_open(None);
     wiz.new_studio.as_mut().unwrap().step = Step::IdTitle;
@@ -423,7 +424,7 @@ async fn modal_grammar_fixes_across_sheet_update_wizard_dialogs_and_menu() {
     key(&mut wiz, hc_vt::Key::ArrowUp);
     assert_eq!(
         wiz.new_studio.as_ref().unwrap().field,
-        Step2Field::Mode,
+        Step2Field::Kind,
         "ArrowUp in Step 2 must go backward"
     );
 
