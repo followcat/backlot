@@ -28,6 +28,7 @@ fn consult(seq: u64, from: &str) -> crate::event::Event {
             file: Some(format!("messages/{seq}-q.md")),
             purpose: Some("consult".into()),
             source_seq: None,
+            about: None,
         },
     )
 }
@@ -41,6 +42,7 @@ fn answer(seq: u64, consult_seq: u64, to: &str) -> crate::event::Event {
             file: Some(format!("messages/{seq}-a.md")),
             purpose: Some("consult-answer".into()),
             source_seq: Some(consult_seq),
+            about: None,
         },
     )
 }
@@ -150,6 +152,7 @@ fn supervisor_whitelist_refuses_production_steps() {
             file: Some("messages/x.md".into()),
             purpose: None,
             source_seq: None,
+            about: None,
         },
     );
     assert!(crate::validate::validate(&state, &write).is_err());

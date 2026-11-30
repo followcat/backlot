@@ -1594,6 +1594,7 @@ fn ask_user(seq: u64, role: &str) -> Event {
             file: Some(format!("messages/{seq}-ask.md")),
             purpose: Some("ask".into()),
             source_seq: None,
+            about: None,
         },
     )
 }
@@ -1658,6 +1659,7 @@ fn real_role_actions_still_answer_the_roles_ask() {
             file: Some("messages/8-note.md".into()),
             purpose: Some("ask".into()),
             source_seq: None,
+            about: None,
         },
     ] {
         let mut events = blocked_unblock_events();

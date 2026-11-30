@@ -354,6 +354,7 @@ fn a_held_next_step_names_the_open_ask() {
                 file: Some("messages/7-ask.md".into()),
                 purpose: Some("ask".into()),
                 source_seq: None,
+                about: None,
             },
         ),
     ]);

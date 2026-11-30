@@ -938,6 +938,7 @@ fn ask_user(seq: u64, role: &str) -> backlot_model::Event {
             file: Some(format!("messages/{seq}-ask.md")),
             purpose: Some("ask".into()),
             source_seq: None,
+            about: None,
         },
     )
 }
@@ -1051,6 +1052,7 @@ fn the_first_nudge_after_an_answer_waits_nudge_after_from_the_answer() {
             file: Some("messages/8-answer.md".into()),
             purpose: None,
             source_seq: None,
+            about: None,
         },
     ));
     let state = replay(&events);

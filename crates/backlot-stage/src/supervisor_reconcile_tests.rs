@@ -27,6 +27,7 @@ fn consult(seq: u64) -> Event {
             file: Some("messages/q.md".into()),
             purpose: Some("consult".into()),
             source_seq: None,
+            about: None,
         },
     )
 }
