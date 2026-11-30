@@ -409,6 +409,12 @@ pub struct RoleState {
     /// clears it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub recovered_seq: Option<u64>,
+    /// The last recorded SHA-256 hex of the role's rendered prompt —
+    /// `role.started`'s or `role.resumed`'s. A resume compares its own
+    /// render against it to tell whether the prompt changed. Absent on
+    /// ledgers written before resumes carried one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prompt_hash: Option<String>,
     /// When the stage last answered a dialog on this role's screen
     /// (`stage.answered`) — the drawer's `trust answered by stage`
     /// line. Bookkeeping only: no attention, nothing to clear.

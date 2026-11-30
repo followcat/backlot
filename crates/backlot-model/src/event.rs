@@ -621,6 +621,12 @@ pub enum EventKind {
         session_id: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         reason: Option<String>,
+        /// SHA-256 hex of the role prompt rendered for this resume, so a
+        /// later resume can tell whether the prompt changed since. Absent
+        /// on ledgers written before the field, and when no prompt could
+        /// be rendered.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        prompt_hash: Option<String>,
     },
     /// The stage released the role on purpose (no longer desired, a
     /// recast replacement, an orphan). Distinct from `role.lost`: the

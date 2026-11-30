@@ -10,6 +10,10 @@ v0.1.20), see [hc-tui's changelog](https://github.com/followcat/hc-tui/blob/main
 
 ## Unreleased
 
+### Fixed
+
+- **A resumed role learns that its prompt changed.** `backlot restart --person <role>` without `--fresh` resumes the recorded session, and the stage used to skip the role's prompt entirely — so after an upgrade a resumed producer or director kept working from the old prompt (0.5.0's report shape and milestone briefs never reached it) and the only way to load the new one was `--fresh`, which throws the conversation away. Every resume now renders the role's prompt afresh, compares its hash with the role's last recorded start/resume hash, and — when they differ or none is recorded — queues one notice naming the version and the rendered prompt file, delivered through the ordinary path only when the role is idle and never over a prompt or a dialog. The hash is recorded on `role.resumed` (`prompt_hash`, optional) so an unchanged prompt sends nothing and the same prompt never repeats; older ledgers replay and upgrade unchanged. Hollywood keeps its own lifecycle and prompt, unaffected.
+
 ## 0.5.0 — 2026-11-30
 
 ### Added

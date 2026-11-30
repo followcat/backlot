@@ -78,9 +78,18 @@ pub(crate) fn line(
 }
 
 /// The line one item sends on its own — a message by its file or
-/// purpose, a report by its file.
+/// purpose, a report by its file. A `prompt` notice is the one stage
+/// message whose words are its own: the file's body is sent verbatim,
+/// so the role reads the changed-prompt line itself rather than a
+/// pointer to it.
 fn item_line(it: &OutItem, dir: &Path) -> String {
     match it {
+        OutItem::Message(m) if m.purpose.as_deref() == Some("prompt") => m
+            .file
+            .as_deref()
+            .and_then(|f| std::fs::read_to_string(dir.join(f)).ok())
+            .map(|body| body.trim_end().to_string())
+            .unwrap_or_else(|| line(&m.from, &m.to, m.file.as_deref(), m.purpose.as_deref(), dir)),
         OutItem::Message(m) => line(&m.from, &m.to, m.file.as_deref(), m.purpose.as_deref(), dir),
         OutItem::Report(r) => line(&r.from, &r.to, Some(&r.file), None, dir),
     }

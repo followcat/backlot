@@ -443,6 +443,7 @@ async fn lifecycle_events_after_ask_do_not_clear_it() {
                 session_id: Some("s-prod-2".into()),
                 actor: None,
                 reason: Some(RECOVERED.into()),
+                prompt_hash: None,
             },
         ),
     ] {

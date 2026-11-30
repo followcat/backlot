@@ -264,12 +264,14 @@ fn a_resume_launch_records_role_resumed_with_the_asked_session() {
             actor,
             session_id,
             reason,
+            prompt_hash,
         } => {
             assert_eq!(role, "producer");
             assert_eq!(terminal.as_deref(), Some("t7"));
             assert!(actor.is_some());
             assert_eq!(session_id.as_deref(), Some("sess-1"));
             assert_eq!(reason.as_deref(), Some("reopened"));
+            assert_eq!(prompt_hash, None);
         }
         other => panic!("a resume must record role.resumed, got {other:?}"),
     }
