@@ -249,7 +249,7 @@ fn tell_hollywood_about_scopes_validates_and_shows() {
 
 #[test]
 fn hollywood_message_sent_replays_without_about() {
-    let text = r#"{"seq":1,"ts_ms":1,"by":{"role":"user","session":null,"via":null},"kind":["message.sent",{"to":"hollywood","studio":null,"text":"hello","file":null,"source_seq":null}]}"#;
+    let text = r#"{"seq":1,"ts_ms":1,"by":{"role":"user","session":null,"via":null},"kind":"message.sent","to":"hollywood","studio":null,"text":"hello","file":null,"source_seq":null}"#;
     let ev: backlot_model::hollywood::HollywoodEvent = serde_json::from_str(text).unwrap();
     match ev.kind {
         HollywoodKind::MessageSent { about, .. } => assert_eq!(about, None),

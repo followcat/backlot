@@ -21,10 +21,11 @@ fn the_frames_are_the_studios_then_the_new_studio_entry() {
     let summary = summary();
     let list = machines(Some(&summary));
     let all = frames(&list);
-    assert_eq!(all.len(), 4);
+    assert_eq!(all.len(), 5);
     assert_eq!(
         all.iter().map(|f| f.target()).collect::<Vec<_>>(),
         vec![
+            Target::HollywoodFrame,
             Target::Studio("acme-shop".into()),
             Target::Studio("beta-tools".into()),
             Target::Studio("gamma-site".into()),
@@ -38,8 +39,9 @@ fn the_frames_are_the_studios_then_the_new_studio_entry() {
 #[test]
 fn a_missing_document_still_offers_the_entry() {
     let all = frames(&[]);
-    assert_eq!(all.len(), 1);
-    assert!(matches!(all[0], Frame::New));
+    assert_eq!(all.len(), 2);
+    assert!(matches!(all[0], Frame::Hollywood));
+    assert!(matches!(all[1], Frame::New));
 }
 
 #[test]
@@ -81,7 +83,7 @@ fn without_an_agent_the_band_is_the_setup_line() {
     assert_eq!(rows.len(), 3);
     assert!(matches!(rows.last(), Some(Row::Setup)));
     assert!(!waits.is_empty());
-    assert_eq!(frames(&list).len(), 4);
+    assert_eq!(frames(&list).len(), 5);
 }
 
 #[test]

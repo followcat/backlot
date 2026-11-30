@@ -110,3 +110,53 @@ fn compose_target_rows_match_their_width_ladder() {
         assert_eq!(compose_row(width, true).0, reply);
     }
 }
+
+#[test]
+fn a_studio_target_uses_the_width_ladder_and_the_general_target_stays_hollywood() {
+    let key = StudioKey::local("memory-next");
+    let target = Some((&key, None, false));
+    assert_eq!(
+        crate::hollywood::compose_chip::compose_chip(None, target, 100).text,
+        "hollywood · memory-next"
+    );
+    assert_eq!(
+        crate::hollywood::compose_chip::compose_chip(None, target, 30).text,
+        "memory-next"
+    );
+    assert_eq!(
+        crate::hollywood::compose_chip::compose_chip(None, target, 16).text,
+        "✦"
+    );
+    assert_eq!(
+        crate::hollywood::compose_chip::compose_chip(None, None, 100).text,
+        "hollywood"
+    );
+}
+
+#[test]
+fn a_scoped_user_talk_row_carries_its_target_tag() {
+    let scoped = backlot_model::summary::Exchange {
+        seq: 1,
+        ts_ms: Some(2),
+        who: "user".into(),
+        to: None,
+        kind: None,
+        text: "check the producer".into(),
+        about: Some("memory-next".into()),
+        card_state: None,
+        task: None,
+        has_body: false,
+    };
+    assert_eq!(
+        crate::hollywood::talk::talk_body(&scoped),
+        "[memory-next] check the producer"
+    );
+    let plain = backlot_model::summary::Exchange {
+        about: None,
+        ..scoped
+    };
+    assert_eq!(
+        crate::hollywood::talk::talk_body(&plain),
+        "check the producer"
+    );
+}

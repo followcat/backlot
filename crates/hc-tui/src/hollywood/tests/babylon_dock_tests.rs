@@ -215,7 +215,7 @@ fn babylon_dock_renders_across_all_sizes_and_focuses_preserving_sill_rails_cross
                         "╟── HOLLYWOOD ─────────────────────────────────────────────────────────────────────────────────────── 3m · 3 earlier ──╢",
                         "║ ✦ hollywood  acme-shop 全部 12 项任务已验收通过；已提三张换角卡 c1372、c1373、c1374 等你确认，如有疑问可按 o 查看。  ║",
                         "╟─┤ › hollywood │ tell hollywood…                                                                                    ├─╢",
-                        "╟─ STUDIOS 6 ─ [▸acme-shop ✓ 3c] [beta-api ✓] [gamma-web ● 1/4] [delta-ops ● 2/5] [eps-ui ● 0/3] ────────── › [+ new] ─╢",
+                        "╟─ STUDIOS 6 ─ [✦ hollywood] [▸acme-shop ✓ 3c] [beta-api ✓] [gamma-web ● 1/4] [delta-ops ● 2/5] ─────────── › [+ new] ─╢",
                         "║ a/x card  i tell  tab ←→ ↑↓ ⏎  m menu  ? help  esc                                                                   ║",
                         "╚══▪══▪══▪══▪══▪══▪══▪══▪══▪══▪══▪══▪══▪══▪══▪══▪══▪══▪══╡ ✦ ╞══▪══▪══▪══▪══▪══▪══▪══▪══▪══▪══▪══▪══▪══▪══▪══▪══▪══▪══▪╝",
                     ],
@@ -231,8 +231,8 @@ fn babylon_dock_renders_across_all_sizes_and_focuses_preserving_sill_rails_cross
                         "▌ ✦ hollywood  acme-shop 全部 12 项任务已验收通过；已提三张换角卡 c1372、c1373、c1374 等你确认，如有疑问可按        3m ║",
                         "▌              o 查看。                                                                                                ║",
                         "╠═╡ › hollywood │ tell hollywood…                                                                                    ╞═╣",
-                        "╟─ STUDIOS 6 ─ [▸acme-shop ✓ 3c] [beta-api ✓] [gamma-web ● 1/4] [delta-ops ● 2/5] [eps-ui ● 0/3] ────────── › [+ new] ─╢",
-                        "║ ⏎ send  ↑↓ history  tab next zone  esc rows  alt+y close                                                             ║",
+                        "╟─ STUDIOS 6 ─ [✦ hollywood] [▸acme-shop ✓ 3c] [beta-api ✓] [gamma-web ● 1/4] [delta-ops ● 2/5] ─────────── › [+ new] ─╢",
+                        "║ ⏎ send  ←→ target  ↑↓ history  tab next zone  esc rows                                                               ║",
                         "╚══▪══▪══▪══▪══▪══▪══▪══▪══▪══▪══▪══▪══▪══▪══▪══▪══▪══▪══╡ ✦ ╞══▪══▪══▪══▪══▪══▪══▪══▪══▪══▪══▪══▪══▪══▪══▪══▪══▪══▪══▪╝",
                     ],
                     "STUDIOS" => &[
@@ -422,7 +422,7 @@ fn short_terminal_24_rows_8_waits_blocking_prompt_keeps_sill_and_red_tally() {
                     "▌ ▎ ✓ READY acme-shop · 12/13 tasks accepted                                   ║",
                     "▌ ▎ ✓ READY beta-api · 13/13 tasks accepted                                    ║",
                     "╟─┤ › hollywood │ tell hollywood…                                            ├─╢",
-                    "╟─ STUDIOS 6 ─ [acme-shop ✓ 3c] [beta-api ✓] [gamma-web ● !1] ───── › [+ new] ─╢",
+                    "╟─ STUDIOS 6 ─ [✦ hollywood] [acme-shop ✓ 3c] [beta-api ✓] ──────── › [+ new] ─╢",
                     "╚▪══▪══▪══▪══▪══▪══▪══▪══▪══▪══▪══▪══╡ ✦ ╞══▪══▪══▪══▪══▪══▪══▪══▪══▪══▪══▪══▪═╝",
                 ]
             );
@@ -474,7 +474,7 @@ fn short_terminal_24_rows_8_waits_blocking_prompt_keeps_sill_and_red_tally() {
                     "║ ▎ ✓ READY acme-shop · 12/13 tasks accepted                                   ║",
                     "▌ ✦ hw   acme-shop 全部 12 项任务已验收通过；已提三张换角卡 c…  3m · 3 earlier ║",
                     "╟─┤ › hollywood │ tell hollywood…                                            ├─╢",
-                    "╟─ STUDIOS 6 ─ [acme-shop ✓ 3c] [beta-api ✓] [gamma-web ● !1] ───── › [+ new] ─╢",
+                    "╟─ STUDIOS 6 ─ [✦ hollywood] [acme-shop ✓ 3c] [beta-api ✓] ──────── › [+ new] ─╢",
                     "╚▪══▪══▪══▪══▪══▪══▪══▪══▪══▪══▪══▪══╡ ✦ ╞══▪══▪══▪══▪══▪══▪══▪══▪══▪══▪══▪══▪═╝",
                 ]
             );

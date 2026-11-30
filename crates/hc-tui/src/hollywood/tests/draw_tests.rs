@@ -260,7 +260,13 @@ fn an_error_studio_shows_it_in_red() {
         area,
         Some(&summary),
         true,
-        &selecting(LayerMode::Expanded, Target::Studio("acme-shop".into())),
+        &selecting(
+            LayerMode::Expanded,
+            Target::Studio(crate::studio::StudioKey {
+                machine: Some("host-b".into()),
+                id: "acme-shop".into(),
+            }),
+        ),
         false,
         &palette,
     );
@@ -772,10 +778,14 @@ fn a_row_without_answers_never_names_their_keys() {
             &palette,
         );
         let text = lines(&buf, area).join("\n");
-        assert!(
-            text.contains("i tell  tab ←→ ↑↓ ⏎  m menu  ? help  esc"),
-            "{selected:?}: {text}"
-        );
+        if selected == Target::Input {
+            assert!(text.contains("←→ target"), "{selected:?}: {text}");
+        } else {
+            assert!(
+                text.contains("i tell  tab ←→ ↑↓ ⏎  m menu  ? help  esc"),
+                "{selected:?}: {text}"
+            );
+        }
         assert!(!text.contains("y/d answer"), "{selected:?}: {text}");
         assert!(!text.contains("a/x card"), "{selected:?}: {text}");
         assert!(!text.contains("f finish"), "{selected:?}: {text}");
@@ -1421,8 +1431,23 @@ fn the_new_studio_frame_is_always_last_and_dashed() {
         .map(|(rect, _)| *rect)
         .collect();
     assert_eq!(studios.len(), 3);
+    let order: Vec<&Target> = hits
+        .rows
+        .iter()
+        .filter(|(_, t)| {
+            matches!(
+                t,
+                Target::HollywoodFrame | Target::Studio(_) | Target::NewStudio
+            )
+        })
+        .map(|(_, t)| t)
+        .collect();
     assert!(
-        studios.iter().all(|frame| frame.x < new.x),
+        matches!(order.first(), Some(Target::HollywoodFrame)),
+        "general Hollywood is the first frame"
+    );
+    assert!(
+        matches!(order.last(), Some(Target::NewStudio)),
         "the entry is the last frame"
     );
     let top = row_of(&buf, area, new.y);
@@ -1474,7 +1499,6 @@ fn a_remote_studios_frame_titles_its_machine() {
         &palettes()[0],
     );
     let text = lines(&buf, area).join("\n");
-    assert!(text.contains("acme-shop · Local"), "{text}");
     assert!(text.contains("acme-shop · host-b"), "{text}");
     // The remote studio is its own frame — a hit keyed by machine.
     let key = crate::studio::StudioKey {

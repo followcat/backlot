@@ -311,3 +311,54 @@ async fn single_notice_under_400b_delivers_inline() {
         .unwrap_or(false);
     assert!(!has_digest);
 }
+
+fn scoped_person(seq: u64, about: Option<&str>, text: &str) -> backlot_model::hollywood::HMessage {
+    backlot_model::hollywood::HMessage {
+        seq,
+        ts_ms: seq * 1000,
+        from: "user".into(),
+        to: "hollywood".into(),
+        studio: None,
+        about: about.map(str::to_string),
+        text: Some(text.into()),
+        file: None,
+        source_seq: None,
+        delivered: false,
+        dropped: false,
+        seen: false,
+    }
+}
+
+#[test]
+fn scoped_person_lines_keep_their_prefix_single_merged_and_in_overflow_file() {
+    let tmp = TestDir::new("backlot-hdeliver-scoped-prefix");
+    let hdir = store::hollywood_dir(tmp.path());
+    let one = scoped_person(1, Some("acme-shop"), "change the producer");
+    let two = scoped_person(2, Some("memory-next"), "use a cheaper model");
+    let three = scoped_person(3, None, "general question");
+
+    let single = crate::hdeliver_fmt::person_payload(&[&one], &[], &[], &hdir).unwrap();
+    assert!(
+        single.contains("user → hollywood: [acme-shop] change the producer"),
+        "{single}"
+    );
+
+    let merged =
+        crate::hdeliver_fmt::person_payload(&[&one, &two, &three], &[], &[], &hdir).unwrap();
+    assert!(
+        merged.contains("1. [acme-shop] change the producer")
+            && merged.contains("2. [memory-next] use a cheaper model")
+            && merged.contains("3. general question"),
+        "{merged}"
+    );
+
+    let long1 = scoped_person(4, Some("acme-shop"), &"a".repeat(1300));
+    let long2 = scoped_person(5, Some("memory-next"), &"b".repeat(1300));
+    let overflow = crate::hdeliver_fmt::person_payload(&[&long1, &long2], &[], &[], &hdir).unwrap();
+    assert!(overflow.contains("messages/user-5.md"), "{overflow}");
+    let body = fs::read_to_string(hdir.join("messages/user-5.md")).unwrap();
+    assert!(
+        body.contains("1. [acme-shop] ") && body.contains("2. [memory-next] "),
+        "{body}"
+    );
+}
