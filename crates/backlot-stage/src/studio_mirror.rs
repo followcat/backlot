@@ -13,7 +13,7 @@
 //! (overwritten) on the way out and is never read back.
 
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 use crate::driver::MachineDriver;
 
@@ -40,6 +40,18 @@ impl<'a> StudioMirror<'a> {
     /// Copy the hub file `hub` to `rel` under the mirror (creating a
     /// missing folder) and answer the mirror path as the role spells it.
     pub(crate) fn copy(&self, hub: &Path, rel: &str) -> io::Result<String> {
+        if !mirrorable(rel) {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                format!("not a studio file a role reads: {rel}"),
+            ));
+        }
+        if std::fs::symlink_metadata(hub)?.file_type().is_symlink() {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                format!("a symlink is never mirrored: {rel}"),
+            ));
+        }
         let dest = self.root.join(rel);
         if let Some(parent) = dest.parent() {
             self.driver.create_dir_all(parent)?;
@@ -53,9 +65,37 @@ impl<'a> StudioMirror<'a> {
     /// not — the one case a named-but-absent file is skipped rather than
     /// failing the launch.
     pub(crate) fn copy_if_present(&self, hub: &Path, rel: &str) -> io::Result<Option<String>> {
-        match std::fs::metadata(hub) {
+        match std::fs::symlink_metadata(hub) {
             Ok(m) if m.is_file() => self.copy(hub, rel).map(Some),
             _ => Ok(None),
         }
+    }
+}
+
+/// The studio folders whose files a role is pointed at, plus the
+/// repo-notes snapshot. Everything else in the studio dir — the ledger,
+/// state, permits, prompts of other roles — never leaves the hub.
+const MIRRORED_DIRS: &[&str] = &["req", "design", "plan", "tasks", "messages", "reports"];
+
+/// Whether `rel` may be copied to the mirror: a plain relative path (no
+/// root, no `..`, no `.`) under one of [`MIRRORED_DIRS`], or exactly
+/// `repo-notes.md`. A path from the ledger is checked here so a bad one
+/// can never write outside `<base>/studio/` on the machine.
+pub(crate) fn mirrorable(rel: &str) -> bool {
+    let path = Path::new(rel);
+    let mut parts = Vec::new();
+    for c in path.components() {
+        match c {
+            Component::Normal(n) => match n.to_str() {
+                Some(n) => parts.push(n),
+                None => return false,
+            },
+            _ => return false,
+        }
+    }
+    match parts.as_slice() {
+        ["repo-notes.md"] => true,
+        [dir, _, ..] => MIRRORED_DIRS.contains(dir),
+        _ => false,
     }
 }

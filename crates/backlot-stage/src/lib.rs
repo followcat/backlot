@@ -455,6 +455,8 @@ mod role_cmd_tests;
 mod route_tests;
 #[cfg(test)]
 mod sample_tests;
+#[cfg(test)]
+mod studio_mirror_tests;
 
 #[cfg(test)]
 mod server_adopt_tests;
