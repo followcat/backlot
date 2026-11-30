@@ -920,6 +920,14 @@ the runner supports resume by id and a session id was recorded; `--fresh` starts
 the role's prompt instead. The ledger records the role as `restarted`, which the panel and
 Hollywood read.
 
+A resume now also brings the role the **new prompt**. On every resume the stage renders the role's
+prompt afresh and compares its hash with the one recorded on the role's last start or resume. When
+they differ — as after an upgrade that changed the prompt — it queues the role one notice, naming
+the rendered prompt file, that it should read it now and carry on; the notice is delivered like any
+message, only when the role is idle and never over a prompt or a dialog. So after an upgrade a plain
+`restart` (a resume) brings in the new prompt and keeps the conversation — you do not need `--fresh`.
+The recorded hash keeps an unchanged prompt from sending the notice twice.
+
 `restart` is the user's or the director's. It refuses a closed person (`closed — use reopen`) and a
 finished studio (`the studio is finished — reopen or restore it first`). The three fixed seats —
 producer, director, writer — are always live while the studio runs, so `close` on one refuses:

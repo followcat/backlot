@@ -150,7 +150,7 @@ pub fn apply(state: &mut StudioState, event: &Event) {
             actor,
             session_id,
             reason,
-            ..
+            prompt_hash,
         }
         | EventKind::RoleResumed {
             role,
@@ -158,11 +158,19 @@ pub fn apply(state: &mut StudioState, event: &Event) {
             session_id,
             actor,
             reason,
+            prompt_hash,
         } => {
             let entry = state.roles.entry(role.clone()).or_default();
             entry.live = true;
             entry.closed = false;
             entry.since_ms = ts;
+            // The prompt a start or resume rendered is the role's latest
+            // word on its own instructions: a later resume compares
+            // against it. `None` — an older ledger, or a render that
+            // failed — leaves whatever the role last recorded.
+            if prompt_hash.is_some() {
+                entry.prompt_hash = prompt_hash.clone();
+            }
             // The start a restart asked for is done; the role's newest
             // move is the `restarted` word the summary shows. Any
             // other start leaves the word behind.

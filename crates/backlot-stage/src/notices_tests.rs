@@ -421,6 +421,7 @@ fn a_recovered_resume_owes_the_role_one_notice() {
                 actor: Some(actor("a")),
                 session_id: Some("sess-1".into()),
                 reason: Some(reason.into()),
+                prompt_hash: None,
             },
         )
     };
