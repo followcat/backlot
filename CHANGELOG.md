@@ -10,6 +10,8 @@ v0.1.20), see [hc-tui's changelog](https://github.com/followcat/hc-tui/blob/main
 
 ## Unreleased
 
+## 0.5.0 — 2026-11-30
+
 ### Added
 
 - **Machine studios, in progress (B4 slice 2).** `backlot studio new --machine host-b …` records the machine on `studio.created` and carries it through the reduced config, `backlot status` and the summary; a machine studio's role terminals launch there (`terminal.run{on: "host-b"}`) and are recorded and addressed by their machine-qualified address (`host-b/t7`) for reads, sends, keys, labels, kills and removals. A studio with no machine is unchanged. Git, work areas, files, hooks, the role CLI and guards on the machine are not wired yet (B4 slices 3–8); work areas stay on the hub for now ([docs/studio/server.md](docs/studio/server.md)).
