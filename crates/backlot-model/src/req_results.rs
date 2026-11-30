@@ -219,6 +219,14 @@ pub struct StudioNewResult {
     pub notes: Vec<String>,
 }
 
+/// Result of `studio kind` — the `studio.kind` event the CLI prints.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StudioKindResult {
+    pub studio: String,
+    pub seq: u64,
+    pub kind: crate::event::StudioKind,
+}
+
 /// Result of `studio finish`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StudioFinishResult {

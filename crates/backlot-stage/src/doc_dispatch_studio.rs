@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use backlot_model::event::StudioMode;
 use backlot_model::req_results::{
-    StudioFinishResult, StudioNewResult, StudioPlan, StudioReopenResult,
+    StudioFinishResult, StudioKindResult, StudioNewResult, StudioPlan, StudioReopenResult,
 };
 use backlot_model::req_wire::ReqAction;
 use serde_json::Value;
@@ -24,6 +24,7 @@ pub(crate) fn handles(action: &ReqAction) -> bool {
     matches!(
         action,
         ReqAction::StudioNew { .. }
+            | ReqAction::StudioKindSet { .. }
             | ReqAction::StudioFinish { .. }
             | ReqAction::StudioReopen { .. }
             | ReqAction::StudioPrune { .. }
@@ -51,6 +52,7 @@ pub(crate) async fn dispatch(
             repo,
             cast,
             mode,
+            studio_kind,
             init,
             no_git,
             ask,
@@ -63,11 +65,18 @@ pub(crate) async fn dispatch(
             repo,
             cast,
             mode,
+            studio_kind,
             init,
             no_git,
             ask,
             dry_run,
         ),
+        ReqAction::StudioKindSet {
+            studio,
+            studio_kind: kind,
+            reason,
+            as_role,
+        } => studio_kind(&stage.base, env, studio, kind, reason, as_role),
         ReqAction::StudioFinish {
             studio,
             reason,
@@ -146,6 +155,7 @@ fn studio_new(
     repo: String,
     cast: String,
     mode: Option<StudioMode>,
+    studio_kind: Option<backlot_model::event::StudioKind>,
     init: bool,
     no_git: bool,
     ask: Option<String>,
@@ -185,7 +195,7 @@ fn studio_new(
         dry_run: false,
         interactive: false,
         mode,
-        kind: None,
+        kind: studio_kind,
         init,
         no_git,
         ask: ask_file
@@ -215,6 +225,41 @@ fn studio_new(
         ask_seq,
         first_message: None,
         notes: Vec::new(),
+    })
+}
+
+/// `studio kind --kind <k> --reason <r>` over the queue: the caller the
+/// CLI declared in `as_role` (the person, or the producer citing
+/// `Binding: #<seq>`) records the `studio.kind` event. The local CLI
+/// resolves the same caller from `--as`/`BACKLOT_ROLE`, and the model's
+/// append gate and validators apply the identical role and reason rules
+/// here, so the server refuses exactly what the host would.
+fn studio_kind(
+    base: &Path,
+    env: &Env,
+    studio: String,
+    studio_kind: backlot_model::event::StudioKind,
+    reason: String,
+    as_role: Option<String>,
+) -> Result<Value, Fail> {
+    let id = check_studio_name(&studio)?;
+    let role = as_role.unwrap_or_else(|| "user".into());
+    let mut caller = Caller::doc_user(&id);
+    caller.role = role;
+    let built = commands::build(
+        &caller,
+        Cmd::StudioKind {
+            kind: studio_kind,
+            reason,
+        },
+        env,
+        base,
+    )?;
+    let event = store::append(&store::studio_dir(base, &id), built)?;
+    to_json(StudioKindResult {
+        studio: id,
+        seq: event.seq,
+        kind: studio_kind,
     })
 }
 

@@ -195,6 +195,12 @@ pub fn format_ack_json(action: &ReqAction, ack: ResAck, json: bool) -> Result<St
         ReqAction::StudioNew { .. } => {
             crate::studio_fmt::studio_new(&parse_res::<StudioNewResult>(&ack)?)
         }
+        ReqAction::StudioKindSet { .. } => {
+            let res: backlot_model::req_results::StudioKindResult = parse_res(&ack)?;
+            // The same one-line confirmation the local `render::confirm`
+            // prints for a `studio.kind` append.
+            format!("event {}: studio.kind {}", res.seq, res.kind)
+        }
         ReqAction::StudioFinish { .. } => {
             crate::studio_fmt::studio_finish(&parse_res::<StudioFinishResult>(&ack)?)
         }
