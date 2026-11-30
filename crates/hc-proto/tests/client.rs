@@ -326,6 +326,68 @@ async fn machine_exec_sends_on_argv_cwd_timeout_and_decodes_base64() {
 }
 
 #[tokio::test]
+async fn file_read_and_write_send_on_path_and_decode() {
+    let (mut core, read, write) = fakecore::pair(64 * 1024);
+    let server = tokio::spawn(async move {
+        core.serve_hello(fakecore::ALL_METHODS).await;
+        let req = loop {
+            let req = core.read_request().await;
+            if req["method"] == "file.write" {
+                break req;
+            }
+        };
+        assert_eq!(req["params"]["on"], "host-b");
+        assert_eq!(req["params"]["path"], "/base/roles/director/prompt.md");
+        assert_eq!(
+            hc_proto::base64::decode(req["params"]["data"].as_str().unwrap()).unwrap(),
+            b"Read me.\n"
+        );
+        core.reply(
+            &req["id"],
+            json!({"path": "/base/roles/director/prompt.md", "bytes": 9}),
+        )
+        .await;
+        let req = loop {
+            let req = core.read_request().await;
+            if req["method"] == "file.read" {
+                break req;
+            }
+        };
+        assert_eq!(req["params"]["on"], "host-b");
+        assert_eq!(req["params"]["path"], "/base/roles/director/signals.jsonl");
+        assert_eq!(req["params"]["offset"], 2);
+        assert_eq!(req["params"]["limit"], 5);
+        core.reply(
+            &req["id"],
+            json!({"text": "a\nb\n", "first": 2, "last": 3, "lines": 9}),
+        )
+        .await;
+        core
+    });
+    let client = client_open(read, write).await;
+    let wrote = timeout(client.file_write(hc_proto::file::FileWriteParams::new(
+        Some("host-b".into()),
+        "/base/roles/director/prompt.md".into(),
+        b"Read me.\n",
+    )))
+    .await
+    .unwrap();
+    assert_eq!(wrote.bytes, 9);
+    let got = timeout(client.file_read(hc_proto::file::FileReadParams {
+        on: Some("host-b".into()),
+        path: "/base/roles/director/signals.jsonl".into(),
+        cwd: None,
+        offset: Some(2),
+        limit: Some(5),
+    }))
+    .await
+    .unwrap();
+    assert_eq!(got.text, "a\nb\n");
+    assert_eq!(got.lines, 9);
+    timeout(server).await.unwrap();
+}
+
+#[tokio::test]
 async fn typed_calls_cover_the_whole_surface() {
     let (mut core, read, write) = fakecore::pair(64 * 1024);
     let server = tokio::spawn(async move {

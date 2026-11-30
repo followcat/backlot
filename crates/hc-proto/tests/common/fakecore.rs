@@ -25,6 +25,8 @@ pub const ALL_METHODS: &[&str] = &[
     "events.subscribe",
     "machine.list",
     "machine.exec",
+    "file.read",
+    "file.write",
     "doc.get",
     "doc.set",
 ];

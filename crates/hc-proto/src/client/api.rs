@@ -12,6 +12,7 @@ use super::{Client, lock};
 use crate::OpenRpcDocument;
 use crate::doc::{DocGetParams, DocGetResult, DocSetParams, DocSetResult};
 use crate::exec::{ExecParams, ExecResult};
+use crate::file::{FileReadParams, FileReadResult, FileResult, FileWriteParams};
 use crate::machine::MachineListResult;
 use crate::method;
 use crate::terminal::{
@@ -145,6 +146,17 @@ impl Client {
     /// core's own `timeout`.
     pub async fn machine_exec(&self, params: ExecParams) -> Result<ExecResult, CallError> {
         self.call_typed(method::MACHINE_EXEC, &params).await
+    }
+
+    /// `file.read`: a text file's line window, here or on a machine.
+    pub async fn file_read(&self, params: FileReadParams) -> Result<FileReadResult, CallError> {
+        self.call_typed(method::FILE_READ, &params).await
+    }
+
+    /// `file.write`: write a text file here or on a machine. State-changing
+    /// — never replayed automatically.
+    pub async fn file_write(&self, params: FileWriteParams) -> Result<FileResult, CallError> {
+        self.call_typed(method::FILE_WRITE, &params).await
     }
 
     /// `doc.get`: an opaque JSON document and its version.
