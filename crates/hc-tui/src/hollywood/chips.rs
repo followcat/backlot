@@ -82,6 +82,14 @@ fn studio_segs(
         },
         compose_marked,
     ));
+    // The kind tag rides beside the title (0.5 phase C2) — the first
+    // thing to drop: a narrow strip leaves the title readable rather
+    // than squeezing the tag in.
+    if !view.narrow
+        && let Some(tag) = crate::panel::data::kind_tag(studio.studio.kind)
+    {
+        segs.push((format!(" {tag}"), palette.subtext0, false));
+    }
     segs.push((" ".into(), palette.text, false));
     segs.push((health.glyph().to_string(), health.color(palette), false));
     if b > 0 {

@@ -1366,3 +1366,48 @@ fn compact_studio_names_are_bold_text_and_focused_hints_prioritize_tab_when_room
     );
     assert!(usize::from(crate::chrome::render::hint_bar_width(&narrow_pairs)) <= 24);
 }
+
+// ---------- 0.5 phase C2: the kind tag on the Lot row ----------
+
+/// The Lot block's header names the kind beside the title; a kindless
+/// studio names none.
+#[test]
+fn the_lot_block_header_names_each_kind_and_none_for_kindless() {
+    use backlot_model::event::StudioKind;
+    let area = Rect::new(0, 0, 40, 30);
+    for (kind, tag) in [
+        (Some(StudioKind::Fix), "fix"),
+        (Some(StudioKind::Feature), "feat"),
+        (Some(StudioKind::Investigate), "inv"),
+        (Some(StudioKind::Review), "rev"),
+    ] {
+        let mut summary = summary();
+        summary.studios[0].kind = kind;
+        let (buf, _) = draw(
+            area,
+            Some(&summary),
+            &panel(PanelMode::Expanded),
+            Some("acme-shop"),
+        );
+        let text = lines(&buf, area).join("\n");
+        assert!(
+            text.contains(&format!("acme-shop {tag}")),
+            "the {tag} tag on the header:\n{text}"
+        );
+    }
+    let mut summary = summary();
+    summary.studios[0].kind = None;
+    let (buf, _) = draw(
+        area,
+        Some(&summary),
+        &panel(PanelMode::Expanded),
+        Some("acme-shop"),
+    );
+    let text = lines(&buf, area).join("\n");
+    for tag in ["fix", "feat", "inv", "rev"] {
+        assert!(
+            !text.contains(&format!("acme-shop {tag}")),
+            "kindless shows no {tag} tag:\n{text}"
+        );
+    }
+}
