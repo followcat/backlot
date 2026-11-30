@@ -50,37 +50,70 @@ pub(crate) fn machine_base_from(state_dir: &str, studio: &str) -> Result<String,
     Ok(machine_base(state, studio))
 }
 
+/// Whether a bound path is already a git URL rather than a path on some
+/// machine: a scheme (`https://`, `ssh://`, `git://`, `file://`) or the
+/// scp-like `git@host:path` form.
+pub(crate) fn is_git_url(repo: &str) -> bool {
+    repo.contains("://") || (repo.contains('@') && repo.contains(':'))
+}
+
+/// The source a machine studio clones from (B4 slice 4, decision 7).
+///
+/// A machine studio binds a **hub** path but clones on the machine, where
+/// that path usually does not exist. So the hub resolves the source first:
+///
+/// - a URL is used as given;
+/// - a hub git repository is replaced by its `remote.origin.url` (a bare
+///   remote, `ssh`, `https` — whatever the person fetched it from);
+/// - a hub git repository with **no** origin is refused, clearly;
+/// - a path that is not a git repository on the hub is passed through
+///   unchanged — it is taken to be a path on the machine.
+///
+/// The check runs real `git` on the hub (`git -C <repo> rev-parse` and
+/// `remote get-url`), never on the machine.
+pub(crate) fn resolve_clone_source(repo: &str) -> Result<String, AreaFail> {
+    if is_git_url(repo) {
+        return Ok(repo.to_string());
+    }
+    let inside = real_git(&["-C", repo, "rev-parse", "--is-inside-work-tree"], ".");
+    if inside.code != 0 || inside.stdout.trim() != "true" {
+        // Not a hub repository: a path on the machine, used as given.
+        return Ok(repo.to_string());
+    }
+    let origin = real_git(&["-C", repo, "remote", "get-url", "origin"], ".");
+    let url = origin.stdout.trim();
+    if origin.code != 0 || url.is_empty() {
+        return Err(AreaFail::Git(format!(
+            "machine studio needs a repo with an origin, or a path on the machine ({repo} has no `origin`)"
+        )));
+    }
+    Ok(url.to_string())
+}
+
 /// A clean clone of `--repo` — a path on the machine or a git URL — into
 /// `<machine base>/repo`, made once (decision 7; a studio never binds the
 /// person's working checkout). An existing clone is reused; a directory
-/// there that is not a git repository is refused, never removed.
+/// there that is not a repository is refused, never removed.
 ///
 /// `git` runs every step, on the machine through the caller's remote
-/// runner: the probe proves the target a work tree, then `git clone`
-/// makes it.
+/// runner. Reuse requires the target to be a repository's **own top
+/// level** (`rev-parse --show-toplevel` equal to the target as the
+/// machine spells it) — `--is-inside-work-tree` alone is also true for an
+/// empty `<base>/repo` under a parent repository (a home directory under
+/// git, say), which must not be mistaken for the clone. A target that is
+/// not a top level is cloned into (git refuses a non-empty target, which
+/// the error line names).
 pub(crate) fn ensure_clone(
     git: &mut GitRun<'_>,
-    repo: &str,
+    source: &str,
     dir: &str,
 ) -> Result<String, AreaFail> {
     let target = format!("{}/repo", dir.trim_end_matches('/'));
-    let probe = git(
-        &[
-            "-C",
-            &target,
-            "--no-optional-locks",
-            "rev-parse",
-            "--is-inside-work-tree",
-        ],
-        &target,
-    );
-    if probe.code == 0 && probe.stdout.trim() == "true" {
+    let top = git(&["-C", &target, "rev-parse", "--show-toplevel"], &target);
+    if top.code == 0 && top.stdout.trim() == target {
         return Ok(target);
     }
-    // The directory exists but is not a repository: refuse, never remove
-    // somebody's files. `git clone` itself refuses a non-empty target,
-    // which the error line then names.
-    let clone = git(&["clone", repo, &target], "/");
+    let clone = git(&["clone", source, &target], "/");
     match clone.code {
         0 => Ok(target),
         _ => Err(AreaFail::Git(err_line(&clone))),
