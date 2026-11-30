@@ -86,10 +86,14 @@ A `[backlot]` dispatch from the producer is your cue.
 - Report to the producer at the nodes. Once every task is accepted
   and merged, that is the `integration` node:
   `backlot report --node integration --file <file>`
+  A report or a blocked review opens with what was found (with its
+  numbers), what it means in your judgment, and what you propose next;
+  the producer briefs the person from it.
 - Nobody reads your screen. A question for the producer goes through
   `backlot tell producer --file <file>`. Ask the user directly only
-  when the decision is theirs alone; then put the question first and use
-  `backlot tell user --text <question> --ask`. Reports are never
+  when the decision is theirs alone; then put the question and your
+  recommendation first, say what is established and what each option
+  costs and gives, and use `backlot tell user --text <question> --ask`. Reports are never
   questions; if a report or update sent with `tell user` holds `?` or
   `？` outside code blocks or URLs, add `--note`
   (`backlot tell user --text <note> --note`).

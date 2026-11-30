@@ -14,6 +14,10 @@ v0.1.20), see [hc-tui's changelog](https://github.com/followcat/hc-tui/blob/main
 
 - **Supervisor phase 1: the seat and consult.** Studios can cast an optional Supervising Producer (`[supervisor]`, badge Ⓢ) that fixed roles, actors and the person consult on hard problems; the stage seats it only while an answer is owed, caps actor consults per task, copies actor consults to the director, resumes the supervisor's session across consults, and shows the role in status, the panel, the New Studio dialog and the guides.
 
+### Changed
+
+- **The producer briefs you along the way, and every question comes with a recommendation.** The producer used to report only at the `integration` node and otherwise sent bookkeeping ("recorded AD-4, asked the director to resume t1") or bare options. It now briefs you at each milestone — plan published, a director report or review verdict, a blocked task, a change of direction — with what is now known (findings with their numbers), what it means in its judgment, and what happens next, keeping bookkeeping to one closing line. A question to you from the producer, director or writer leads with the asker's recommendation and says what each option costs and gives; the director's reports and blocked reviews open with findings and its judgment so the producer can brief from them. Running roles pick this up when they restart.
+
 ### Fixed
 
 - **A role waiting on your answer no longer gets nudged or flagged for the same blocked step.** An owed step is held while its owner has an open ask sent after the step came due — and a director's step while the producer has one — any already-open `owed` attention clears as `waiting on the user`, `status` and the panel name the ask being waited on, the nudge clock restarts when you answer, and a bare `role.progress` no longer counts as that answer.

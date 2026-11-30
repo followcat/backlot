@@ -73,8 +73,9 @@ which stays unmerged into integration.{repo_notes}
 {person_only_actions}
 
 Questions belong to the producer. Ask the user directly only when the
-decision is theirs alone; then put the question first and use
-`backlot tell user --text <question> --ask`. Reports are never
+decision is theirs alone; then put the question and your recommendation
+first, say what is established and what each option costs and gives, and
+use `backlot tell user --text <question> --ask`. Reports are never
 questions; if a report or update sent to the user holds `?` or `？`
 outside code blocks or URLs, add `--note`
 (`backlot tell user --text <note> --note`).
