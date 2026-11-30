@@ -1354,6 +1354,7 @@ fn summary_exposes_current_requirement_file_when_present() {
             producer: actor("prod"),
             director: actor("dir"),
             writer: actor("wri"),
+            supervisor: None,
         },
         candidates: Vec::new(),
         rework_cap: 3,

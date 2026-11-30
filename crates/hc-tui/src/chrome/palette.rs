@@ -51,6 +51,8 @@ pub struct Palette {
     pub teal: Color,
     /// Interrupted / warning states.
     pub peach: Color,
+    /// Supervising Producer badge pink.
+    pub rose: Color,
 }
 
 pub use crate::config::THEME_NAMES;
@@ -124,6 +126,7 @@ impl ModeThemeColors {
             blue: custom.blue.clone(),
             teal: custom.teal.clone(),
             peach: custom.peach.clone(),
+            rose: custom.rose.clone(),
         }
     }
 }
@@ -149,6 +152,7 @@ fn apply_overrides(palette: &mut Palette, custom: &ModeThemeColors) {
         (&mut palette.blue, &custom.blue),
         (&mut palette.teal, &custom.teal),
         (&mut palette.peach, &custom.peach),
+        (&mut palette.rose, &custom.rose),
     ] {
         if let Some(c) = value {
             *slot = parse_color(c);

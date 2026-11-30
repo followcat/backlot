@@ -187,7 +187,7 @@ fn the_runnable_refusals_hold() {
     );
     let msg = usage(&env, &format!("studio cast set --file {unseated}"));
     assert!(
-        msg.contains("leaves no slot for the writer or an actor"),
+        msg.contains("leaves no slot for the writer, the supervisor or an actor"),
         "{msg}"
     );
     // Nothing was recorded.

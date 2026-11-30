@@ -122,7 +122,7 @@ pub(super) fn divider_count(studio: &StudioSummary) -> usize {
 /// summary's order. Closed roles come after (S2 §2).
 pub(crate) fn live_roles(studio: &StudioSummary) -> Vec<&RoleSummary> {
     let mut out: Vec<&RoleSummary> = Vec::new();
-    for fixed in ["producer", "director", "writer"] {
+    for fixed in backlot_model::roles::FIXED_ROLES.iter().copied() {
         out.extend(
             studio
                 .roles
@@ -130,9 +130,12 @@ pub(crate) fn live_roles(studio: &StudioSummary) -> Vec<&RoleSummary> {
                 .filter(|r| r.role == fixed && r.state != "closed"),
         );
     }
-    out.extend(studio.roles.iter().filter(|r| {
-        r.state != "closed" && !matches!(r.role.as_str(), "producer" | "director" | "writer")
-    }));
+    out.extend(
+        studio
+            .roles
+            .iter()
+            .filter(|r| r.state != "closed" && !backlot_model::roles::is_fixed(r.role.as_str())),
+    );
     out
 }
 

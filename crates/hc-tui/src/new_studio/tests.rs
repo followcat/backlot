@@ -198,3 +198,41 @@ fn a_failed_dry_run_shows_the_first_line_and_the_reason() {
         "the error's reason is missing:\n{dump}"
     );
 }
+
+#[test]
+fn cast_table_has_an_optional_supervisor_row_none_by_default() {
+    use super::model::{CastTable, RunnerRow};
+
+    let runners = vec![RunnerRow {
+        runner: "fake".into(),
+        status: "found".into(),
+        version: None,
+        path: None,
+        needs_path: false,
+        models: vec!["model-a".into()],
+        efforts: vec!["high".into()],
+    }];
+    let mut table = CastTable::draft(&runners);
+    let row = table
+        .rows
+        .iter()
+        .find(|r| r.key == "supervisor")
+        .expect("step 3 carries a supervisor row");
+    assert!(!row.enabled, "the supervisor row starts as none");
+    assert!(
+        !table
+            .toml(&runners, backlot_model::event::StudioMode::Standard)
+            .contains("[supervisor]")
+    );
+
+    table.sel = table
+        .rows
+        .iter()
+        .position(|r| r.key == "supervisor")
+        .unwrap();
+    table.col = 0;
+    table.cycle(&runners, 1);
+    let toml = table.toml(&runners, backlot_model::event::StudioMode::Standard);
+    assert!(toml.contains("[supervisor]"), "{toml}");
+    assert!(toml.contains("runner = \"fake\""), "{toml}");
+}

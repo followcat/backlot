@@ -857,6 +857,7 @@ async fn stage_studio_launches_fresh_resume_and_recast_trust_work_area() {
             producer: agy_actor.clone(),
             director: agy_actor.clone(),
             writer: agy_actor.clone(),
+            supervisor: None,
         }),
         candidates: vec![Candidate {
             name: "actor-a".into(),

@@ -35,6 +35,7 @@ fn seed_studio(dir: &Path, title: &str) {
             producer: actor(),
             director: actor(),
             writer: actor(),
+            supervisor: None,
         }),
         candidates: vec![Candidate {
             name: "actor-a".into(),

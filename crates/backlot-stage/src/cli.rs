@@ -618,6 +618,7 @@ pub(crate) fn exec_event(
             source,
             ask,
             note,
+            answer: None,
         } if h_mirror.is_none() => {
             let file = match source {
                 crate::args::TextSource::File(p) => p,

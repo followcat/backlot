@@ -22,8 +22,35 @@ fn rank(role: &str) -> u8 {
         "producer" => 0,
         "director" => 1,
         "writer" => 2,
-        _ => 3,
+        "supervisor" => 3,
+        _ => 4,
     }
+}
+
+/// Whether the consult with `seq` has its `consult-answer` yet.
+pub fn consult_answered(state: &StudioState, seq: u64) -> bool {
+    state
+        .messages
+        .iter()
+        .any(|m| m.purpose.as_deref() == Some("consult-answer") && m.source_seq == Some(seq))
+}
+
+/// The consults addressed to the supervisor that still wait for an
+/// answer, oldest first. A stage closure notice is itself a
+/// `consult-answer`, so it closes the consult here too.
+pub fn owed_consults(state: &StudioState) -> Vec<&crate::state::Message> {
+    let mut out: Vec<_> = state
+        .messages
+        .iter()
+        .filter(|m| {
+            m.to == "supervisor"
+                && m.purpose.as_deref() == Some("consult")
+                && !m.dropped
+                && !consult_answered(state, m.seq)
+        })
+        .collect();
+    out.sort_by_key(|m| m.seq);
+    out
 }
 
 /// An actor's slot order: task priority high first, then the task's
@@ -60,12 +87,12 @@ fn writer_wanted(state: &StudioState) -> bool {
 /// write the role made before the message reached it from closing the
 /// role first.
 fn tell_holds(state: &StudioState, role: &str) -> bool {
-    let Some(m) = state
-        .messages
-        .iter()
-        .rev()
-        .find(|m| m.to == role && m.purpose.is_none() && m.source_seq.is_none() && !m.dropped)
-    else {
+    let Some(m) = state.messages.iter().rev().find(|m| {
+        m.to == role
+            && (m.purpose.is_none() && m.source_seq.is_none()
+                || m.purpose.as_deref() == Some("consult-answer"))
+            && !m.dropped
+    }) else {
         return false;
     };
     if !m.delivered {
@@ -113,6 +140,15 @@ pub fn wanted_roles(state: &StudioState) -> Vec<Wanted> {
                 actor: fixed("writer", &cfg.roles.writer),
             });
         }
+        if let Some(sup) = &cfg.roles.supervisor
+            && !owed_consults(state).is_empty()
+        {
+            out.push(Wanted {
+                role: "supervisor".into(),
+                task: None,
+                actor: fixed("supervisor", sup.actor()),
+            });
+        }
         for t in state.tasks.values() {
             // Cast and not closed: running, delivered or awaiting
             // rework all keep their person until the task closes.
@@ -134,10 +170,14 @@ pub fn wanted_roles(state: &StudioState) -> Vec<Wanted> {
     // task is done or abandoned, and the tell is refused at append
     // time (see `validate`). A finished studio wakes nobody.
     if state.finished.is_none() {
-        for (role, fallback) in [
+        let mut wakeups: Vec<(&str, &ActorIdentity)> = vec![
             ("writer", &cfg.roles.writer),
             ("director", &cfg.roles.director),
-        ] {
+        ];
+        if let Some(sup) = &cfg.roles.supervisor {
+            wakeups.push(("supervisor", sup.actor()));
+        }
+        for (role, fallback) in wakeups {
             if out.iter().any(|w| w.role == role) || !tell_holds(state, role) {
                 continue;
             }

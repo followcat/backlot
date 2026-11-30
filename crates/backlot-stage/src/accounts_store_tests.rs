@@ -45,6 +45,7 @@ fn studio_dir_with_started_role(base: &Path, name: &str, role: &str, runner: &st
                         producer: actor(runner, "opus-5-5"),
                         director: actor(runner, "sonnet-5"),
                         writer: actor(runner, "sonnet-5"),
+                        supervisor: None,
                     }),
                     candidates: Vec::new(),
                     rework_cap: 2,

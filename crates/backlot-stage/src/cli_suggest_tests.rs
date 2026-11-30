@@ -36,6 +36,7 @@ fn studio_created(repo: &str) -> EventKind {
             producer: actor_a(),
             director: actor_a(),
             writer: actor_a(),
+            supervisor: None,
         }),
         candidates: vec![Candidate {
             name: "actor-a".into(),

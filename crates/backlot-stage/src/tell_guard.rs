@@ -14,8 +14,7 @@ pub(crate) const REFUSAL_MSG: &str = "this reads as a question to the person: ad
 
 /// Whether `role` is a studio role subject to the `tell user` question guard.
 pub(crate) fn is_studio_role(role: &str) -> bool {
-    matches!(role, "producer" | "director" | "writer")
-        || backlot_model::state::actor_task(role).is_some()
+    backlot_model::roles::is_fixed(role) || backlot_model::state::actor_task(role).is_some()
 }
 
 /// Refuse an unflagged `tell user` from a studio CLI caller when the body looks like a question.

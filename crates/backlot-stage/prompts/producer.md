@@ -177,3 +177,15 @@ off.
    - On `--skip`, if an approved plan already exists, dispatch directly;
      otherwise follow the normal `plan` → `dispatch` flow.
 {/design_gate}
+{#supervisor}
+
+## Consulting the supervisor
+
+When you are stuck on a hard decision after one real attempt, consult
+the supervisor instead of guessing: `backlot tell supervisor --file
+<file>` (actors add `--task <task>`). Include the task, the commit
+range, what you tried and what you need — the supervisor cannot see
+your context. Actors may consult at most {consult_cap} times per task
+(counting only actors' consults), and the director gets a copy of each actor
+consult.
+{/supervisor}

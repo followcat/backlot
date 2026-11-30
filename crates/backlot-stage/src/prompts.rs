@@ -17,6 +17,7 @@ use crate::workareas;
 const PRODUCER: &str = include_str!("../prompts/producer.md");
 const DIRECTOR: &str = include_str!("../prompts/director.md");
 const WRITER: &str = include_str!("../prompts/writer.md");
+const SUPERVISOR: &str = include_str!("../prompts/supervisor.md");
 const ACTOR: &str = include_str!("../prompts/actor.md");
 /// The section a fixed role's first prompt gains when `role.recast`
 /// replaced the agent that used to play it.
@@ -32,6 +33,7 @@ pub fn template(kind: RoleKind) -> &'static str {
         RoleKind::Producer => PRODUCER,
         RoleKind::Director => DIRECTOR,
         RoleKind::Writer => WRITER,
+        RoleKind::Supervisor => SUPERVISOR,
         RoleKind::Actor => ACTOR,
     }
 }
@@ -73,6 +75,8 @@ pub fn render(template: &str, fields: &BTreeMap<String, String>) -> String {
     let mut out = apply_block(template, "design_gate", required);
     out = apply_block(&out, "readonly", readonly);
     out = apply_block(&out, "writable", !readonly);
+    let has_supervisor = fields.get("supervisor").map(String::as_str) == Some("yes");
+    out = apply_block(&out, "supervisor", has_supervisor);
     for (k, v) in fields {
         out = out.replace(&format!("{{{k}}}"), v);
     }
@@ -209,6 +213,18 @@ fn fields(
         ("design_gate".into(), design_gate.into()),
         ("design_file".into(), design_file),
         ("permission_profile".into(), profile.into()),
+        (
+            "supervisor".into(),
+            if state
+                .studio
+                .as_ref()
+                .is_some_and(|s| s.roles.supervisor.is_some())
+            {
+                "yes".into()
+            } else {
+                "no".into()
+            },
+        ),
         ("repo_notes".into(), repo_notes),
         (
             "person_only_actions".into(),
@@ -217,6 +233,15 @@ fn fields(
         ("work".into(), work),
         ("branch".into(), branch),
         ("checks".into(), checks),
+        (
+            "consult_cap".into(),
+            state
+                .studio
+                .as_ref()
+                .and_then(|s| s.roles.supervisor.as_ref())
+                .map_or_else(backlot_model::event::default_consult_cap, |s| s.consult_cap)
+                .to_string(),
+        ),
         (
             "actor_cap".into(),
             state
@@ -276,6 +301,7 @@ fn mode_guidance(kind: RoleKind, state: &StudioState) -> &'static str {
             "criteria a delivery can actually be checked against —\n",
             "numbers, outputs, behaviors — not aspirations.\n",
         ),
+        RoleKind::Supervisor => "",
         RoleKind::Actor => concat!(
             "\n## Experimental production\n",
             "\n",

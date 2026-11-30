@@ -182,7 +182,7 @@ impl Stage {
 
         let mut role_observations: Vec<(String, String, String, String)> = Vec::new();
         for (studio, state) in &self.cached {
-            for role in ["producer", "director", "writer"] {
+            for role in backlot_model::roles::FIXED_ROLES.iter().copied() {
                 if let Some((runner, model)) = studio_role_runner_model(state, role) {
                     role_observations.push((
                         studio.clone(),
@@ -193,7 +193,7 @@ impl Stage {
                 }
             }
             for (role, rs) in &state.roles {
-                if matches!(role.as_str(), "producer" | "director" | "writer") {
+                if backlot_model::roles::is_fixed(role.as_str()) {
                     continue;
                 }
                 if let Some(actor) = rs.actor.as_ref() {

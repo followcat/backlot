@@ -111,12 +111,23 @@ impl MenuRole {
     /// The three fixed seats `close` cannot release (L1): their rows
     /// offer restart/recast instead, never `Close`.
     pub(crate) fn fixed_seat(&self) -> bool {
-        matches!(self.role.as_str(), "producer" | "director" | "writer")
+        backlot_model::roles::is_fixed(self.role.as_str())
     }
 
     /// The runner keeps a resumable session, so a restart defaults to
     /// `Resume its session`. `false` when the runner is unknown — the
     /// dialog then starts on `Fresh start`.
+    /// The person's display title: fixed seats use the badge table's
+    /// title (`Supervising Producer`), actors their candidate name.
+    pub(crate) fn title(&self) -> String {
+        match crate::studio::glyphs::RoleBadge::of_role(&self.role) {
+            Some(crate::studio::glyphs::RoleBadge::Supervisor) => {
+                "Supervising Producer · 监制".into()
+            }
+            _ => self.name.clone(),
+        }
+    }
+
     pub(crate) fn runner_resumes(&self) -> bool {
         self.runner
             .as_deref()

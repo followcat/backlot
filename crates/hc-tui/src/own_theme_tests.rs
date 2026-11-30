@@ -259,6 +259,7 @@ fn backlot_midnight_matches_the_original_backlot_token_for_token() {
         green: Color::Rgb(143, 214, 148),
         yellow: Color::Rgb(242, 222, 121),
         red: Color::Rgb(242, 96, 124),
+        rose: Color::Rgb(240, 0, 184),
         blue: Color::Rgb(130, 180, 245),
         teal: Color::Rgb(107, 209, 196),
         peach: Color::Rgb(242, 139, 98),
@@ -288,6 +289,7 @@ fn babylon_night_and_day_match_the_design_table() {
         yellow: Color::Rgb(0xf6, 0xd9, 0x73),
         green: Color::Rgb(0x7c, 0xd6, 0x90),
         red: Color::Rgb(0xee, 0x52, 0x66),
+        rose: Color::Rgb(240, 0, 184),
     };
     let day = Palette {
         accent: Color::Rgb(0x8c, 0x53, 0x0a),
@@ -309,6 +311,7 @@ fn babylon_night_and_day_match_the_design_table() {
         yellow: Color::Rgb(0x87, 0x55, 0x00),
         green: Color::Rgb(0x24, 0x6b, 0x3b),
         red: Color::Rgb(0xb8, 0x22, 0x35),
+        rose: Color::Rgb(173, 20, 87),
     };
     assert_eq!(Palette::backlot(), night);
     assert_eq!(Palette::backlot_day(), day);

@@ -43,6 +43,7 @@ fn seed_design_studio(base: &Path) {
                         producer: fake_id("model-f"),
                         director: fake_id("model-f"),
                         writer: fake_id("model-f"),
+                        supervisor: None,
                     }),
                     candidates: vec![backlot_model::event::Candidate {
                         name: "actor-a".into(),

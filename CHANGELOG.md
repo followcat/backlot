@@ -10,6 +10,10 @@ v0.1.20), see [hc-tui's changelog](https://github.com/followcat/hc-tui/blob/main
 
 ## Unreleased
 
+### Added
+
+- **Supervisor phase 1: the seat and consult.** Studios can cast an optional Supervising Producer (`[supervisor]`, badge Ⓢ) that fixed roles, actors and the person consult on hard problems; the stage seats it only while an answer is owed, caps actor consults per task, copies actor consults to the director, resumes the supervisor's session across consults, and shows the role in status, the panel, the New Studio dialog and the guides.
+
 ### Fixed
 
 - **`--remote <host>` read commands now read the remote host.** `studio list`, `status`, `records`, `msg show` and `studio cast show` run through the remote core instead of scanning a same-named local state directory, unsupported `--remote` commands say to run on the host or use `--server`, and `studio delete --remote` keeps its remote output and failure text (#264).

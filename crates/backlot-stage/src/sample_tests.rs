@@ -208,6 +208,7 @@ fn studio_with_limit(dir: &Path, stall_limit_s: u32) {
                         producer: actor(),
                         director: actor(),
                         writer: actor(),
+                        supervisor: None,
                     }),
                     candidates: vec![backlot_model::event::Candidate {
                         name: "actor-a".into(),

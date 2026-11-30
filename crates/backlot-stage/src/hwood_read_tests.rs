@@ -121,6 +121,7 @@ fn status_all_renders_accounts_block_json_fallback_and_hides_secrets() {
                         producer: claude_actor.clone(),
                         director: claude_actor.clone(),
                         writer: claude_actor.clone(),
+                        supervisor: None,
                     }),
                     candidates: Vec::new(),
                     rework_cap: 2,

@@ -414,6 +414,7 @@ fn binding(repo: &str, members: &[&str], no_git: bool) -> StudioConfig {
             producer: actor(),
             director: actor(),
             writer: actor(),
+            supervisor: None,
         },
         candidates: Vec::new(),
         rework_cap: 2,

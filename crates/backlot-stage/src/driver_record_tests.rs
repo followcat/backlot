@@ -69,6 +69,7 @@ fn seed_with(dir: &Path, with_check: bool, no_git: bool) {
             producer: actor(),
             director: actor(),
             writer: actor(),
+            supervisor: None,
         }),
         candidates: vec![backlot_model::event::Candidate {
             name: "actor-a".into(),

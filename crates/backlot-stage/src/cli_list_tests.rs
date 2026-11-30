@@ -49,6 +49,7 @@ fn created(title: &str, repo: &str) -> EventKind {
             producer: identity(),
             director: identity(),
             writer: identity(),
+            supervisor: None,
         }),
         candidates: Vec::new(),
         rework_cap: 2,

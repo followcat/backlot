@@ -106,8 +106,7 @@ pub(crate) enum ReaderOAction {
 
 /// Fixed studio seats that remain reopenable even when closed without a saved session.
 pub(crate) fn is_fixed_seat(role: &str) -> bool {
-    matches!(role, "producer" | "director" | "writer")
-        || (!role.starts_with("actor") && role != "hollywood")
+    backlot_model::roles::is_fixed(role) || (!role.starts_with("actor") && role != "hollywood")
 }
 
 impl ReaderMeta {

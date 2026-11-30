@@ -525,6 +525,7 @@ impl App {
             .cast
             .rows
             .iter()
+            .filter(|row| row.enabled)
             .filter_map(|row| {
                 let runner = runners.get(row.runner)?;
                 Some(crate::preferences::SavedCastRow {

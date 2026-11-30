@@ -178,14 +178,15 @@ timeout_s = 120
 | `[producer]` | Identity of the producer: the role you talk to. Required. |
 | `[director]` | Identity of the director: splits the plan into tasks, casts actors, reviews. Required. |
 | `[writer]` | Identity of the writer: drafts the plan and acceptance list with the producer. Required. |
+| `[supervisor]` | Optional Supervising Producer (监制). Same identity keys as the other fixed roles plus `consult_cap` (integer at least 1, default 2): the number of actor consults one task may carry. Unknown keys refuse; `review` is not part of this phase. |
 | `[[candidates]]` | One table per actor the director may cast. `name` is what `backlot cast --actor` takes. Optional — but with none, `cast` refuses everyone and no task can run; only the fixed roles start. |
 | `rework_cap` | Rework rounds the director may ask for per task before the call goes to you via the producer. Optional; default 2. |
 | `stall_limit_s` | Seconds a live role's screen may stay unchanged while it counts as working before a `stalled` attention raises. Optional; default 600. Must be at least 1. |
 | `nudge_after_s` | Seconds an owed step's owner may sit idle — live, waiting, nothing queued or in flight — before the stage queues it one `nudge` message (counted from the later of the step becoming owed and the idle stretch starting). Optional; default 180. Must be at least 1. |
 | `escalate_after_s` | Seconds after that nudge was delivered, or after the owner's last ledger write if that is later, during which the step may stay owed and the owner idle before an `owed` attention raises. Optional; default 600. Must be at least 1. |
 | `task_budget_s` | Running-time budget per task in seconds, counted from the task's first actor `role.started` to its close, leaving out paused stretches — a cast a `[limits]` cap still holds has used nothing. A running or delivered task past it raises one `over budget` attention — the director and the producer are told; nothing is killed or paused. Optional; unset means no budget. Must be at least 1. |
-| `[limits]` | Live-role cap per runner in this studio — `claude = 3` starts no fourth live role on `claude` until a slot frees. Fixed roles and actors count alike, a role being started counts, and a runner with no entry is unlimited. Held starts go producer, director, writer, then actors by task priority and seq, and the waiting role shows `waiting for a <runner> slot`. Per studio: two studios on one account each count only their own roles. A `0` is refused — a runner is limited by a real number or absent. The cap must seat its fixed roles first — the producer and the director stay live for the studio's whole run — so `studio new` refuses a cap under their count on the runner, or at their count while the writer or a candidate shares it: nobody else could ever sit. |
-| `max_actors` | The studio-wide actor cap: how many actors play at once. Optional; default 4. Only actors count — the producer, the director and the writer never fill an actor slot — and an actor being started counts too. A wanted actor past the cap waits (`waiting for an actor slot`, separate from a `[limits]` runner wait) and starts the tick one actor closes. A candidate is a *kind* of actor: one candidate can be cast to several tasks at once, so several actors share its identity. Must be at least 1 — a studio with no actor slot can never cast. `backlot status` shows `actors <live>/<cap>`. |
+| `[limits]` | Live-role cap per runner in this studio — `claude = 3` starts no fourth live role on `claude` until a slot frees. Fixed roles and actors count alike, a role being started counts, and a runner with no entry is unlimited. Held starts go producer, director, writer, supervisor, then actors by task priority and seq, and the waiting role shows `waiting for a <runner> slot`. Per studio: two studios on one account each count only their own roles. A `0` is refused — a runner is limited by a real number or absent. The cap must seat its fixed roles first — the producer and the director stay live for the studio's whole run — so `studio new` refuses a cap under their count on the runner, or at their count while the writer, the supervisor or a candidate shares it: nobody else could ever sit. |
+| `max_actors` | The studio-wide actor cap: how many actors play at once. Optional; default 4. Only actors count — the fixed roles never fill an actor slot — and an actor being started counts too. A wanted actor past the cap waits (`waiting for an actor slot`, separate from a `[limits]` runner wait) and starts the tick one actor closes. A candidate is a *kind* of actor: one candidate can be cast to several tasks at once, so several actors share its identity. Must be at least 1 — a studio with no actor slot can never cast. `backlot status` shows `actors <live>/<cap>`. |
 | `runner` | The agent CLI that fills the role: `claude`, `codex`, `devin`, `opencode`, `cursor`, `cmd`, `cline` or `agy`. (`fake` is the test runner shipped for the suite — never put it in a real cast file.) |
 | `model` | The model name, passed to the runner's own flag. A `cline` model must be a `cline-pass/<model>` id: the provider is taken from it, and any other id is refused. |
 | `effort` | Optional. Thinking depth, passed to the runner's own flag where it has one (Claude `--effort` — `low`, `medium`, `high`, `xhigh` or `max`; Codex `model_reasoning_effort` — the same plus `ultra`; agy `--effort` — `low` through `max`; cline `--thinking` — `none`, `low`, `medium`, `high` or `xhigh`). `cursor` and `devin` carry the depth in the model id, `cmd`'s flag writes global config and `opencode`'s launch carries none, so all four omit it — a set `effort` on `cursor` or `cmd` is refused, on `devin` or `opencode` ignored. |
@@ -356,7 +357,7 @@ requirement instead of the producer's opening "What would you like us to build?"
 `backlot stage start` starts `backlot-stage`, a terminal on the same core that runs the
 scheduling loop. It is idempotent — a second `stage start` says it is already running. The stage
 then reads the ledger and starts the producer and the director as `bl-acme-shop-producer` and
-`bl-acme-shop-director`; the writer joins when a plan is wanted, and an actor's terminal is named
+`bl-acme-shop-director`; the writer joins when a plan is wanted, the supervisor when a consult is owed, and an actor's terminal is named
 for its task (`bl-acme-shop-t1`). Role terminals are ordinary `hc` terminals: each studio is its
 own space in the client with its people as tabs, and `hc ls` lists them all. The stage narrates
 what it does as `stage: …` lines on its own stderr — a terminal starts, a card lands, a summary
@@ -1511,3 +1512,25 @@ With no `[hollywood]` the bar is still there in its no-agent form (studios, the 
 frame and the setup line), on `Alt+Y`, with no timer; `backlot --plain` has no bar at all and
 the screen is the herdr screen. A `key` value that cannot be bound falls back to `alt+y` with a
 notice naming the file, never echoing the value.
+
+## Consulting the supervisor
+
+A studio with `[supervisor]` seats a Supervising Producer only when advice is owed. Before its first start the panel and `backlot status` show the dim standby row: `supervisor starts when it is first asked`.
+
+Any fixed role, the person, or an actor on its own task consults it with:
+
+```sh
+backlot tell supervisor --file q.md --as director
+backlot tell supervisor --file q.md --task t3 --as actor-t3-c1
+```
+
+Every tell to `supervisor` is a consult (`purpose = "consult"`). Include the task, commit range, what was tried and what is needed; the supervisor cannot see the asker's context. Actor consults are capped at `consult_cap` per task across all actor askers, and the director receives a source-linked copy that does not by itself keep the director wanted. Past the cap the command refuses and says to ask the director.
+
+The supervisor answers with:
+
+```sh
+backlot tell <asker> --answer <seq> --file a.md --as supervisor
+```
+
+Only the supervisor may use `--answer`; the seq must be an unanswered consult and the recipient its original asker. The answer records `purpose = "consult-answer"` with `source_seq` naming the consult. While it is owed, `backlot status` shows `supervisor owes an answer to consult <seq>` in the next-step list; `backlot msg show <seq>` prints consult and answer together. When no consult is owed the stage releases the seat; when another arrives it resumes the supervisor's recorded session where the runner supports resume, unless a recast changed the identity. Removing the supervisor from the cast closes owed consults with a stage answer naming each consult seq.
+

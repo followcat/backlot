@@ -106,6 +106,8 @@ pub(crate) struct CastFile {
     pub(crate) director: ActorIdentity,
     pub(crate) writer: ActorIdentity,
     #[serde(default)]
+    pub(crate) supervisor: Option<backlot_model::event::SupervisorConfig>,
+    #[serde(default)]
     pub(crate) candidates: Vec<Candidate>,
     #[serde(default)]
     pub(crate) check_env: Vec<String>,
@@ -132,6 +134,23 @@ pub(crate) fn read_cast(path: &Path) -> Result<CastFile, Fail> {
         must_exist(path, "--cast")?;
         fs::read_to_string(path).map_err(|e| Fail::usage(format!("--cast: {e}")))?
     };
+    if let Ok(value) = toml::from_str::<toml::Table>(&text)
+        && let Some(table) = value.get("supervisor").and_then(toml::Value::as_table)
+    {
+        for key in table.keys() {
+            if key == "review" {
+                return Err(Fail::usage(
+                    "supervisor.review comes later; this phase seats only consult",
+                ));
+            }
+            if !matches!(
+                key.as_str(),
+                "runner" | "model" | "effort" | "permission_profile" | "consult_cap"
+            ) {
+                return Err(Fail::usage(format!("unknown supervisor key '{key}'")));
+            }
+        }
+    }
     let cast: CastFile = toml::from_str(&text)
         .map_err(|e| Fail::usage(format!("--cast {}: {e}", path.display())))?;
     // Zero stalls every waiting screen at once — the limit needs a
@@ -160,6 +179,9 @@ pub(crate) fn read_cast(path: &Path) -> Result<CastFile, Fail> {
     if cast.max_actors == Some(0) {
         return Err(Fail::usage("max_actors must be at least 1"));
     }
+    if cast.supervisor.as_ref().is_some_and(|s| s.consult_cap == 0) {
+        return Err(Fail::usage("supervisor.consult_cap must be at least 1"));
+    }
     // The effort rule is the runner's caps: required (with its
     // levels), accepted-and-ignored, or absent. A level set on a
     // runner with no setting would lie in the ledger, so it is
@@ -170,11 +192,19 @@ pub(crate) fn read_cast(path: &Path) -> Result<CastFile, Fail> {
         ("director", &cast.director.runner, &cast.director.effort),
         ("writer", &cast.writer.runner, &cast.writer.effort),
     ];
-    for (who, runner, effort) in roles.into_iter().chain(
-        cast.candidates
-            .iter()
-            .map(|c| (c.name.as_str(), &c.runner, &c.effort)),
-    ) {
+    for (who, runner, effort) in roles
+        .into_iter()
+        .chain(
+            cast.supervisor
+                .iter()
+                .map(|s| ("supervisor", &s.actor.runner, &s.actor.effort)),
+        )
+        .chain(
+            cast.candidates
+                .iter()
+                .map(|c| (c.name.as_str(), &c.runner, &c.effort)),
+        )
+    {
         if let Err(problem) = backlot_model::caps::check_effort(runner, effort.as_deref()) {
             return Err(Fail::usage(format!(
                 "{who}: {}",
@@ -198,11 +228,15 @@ pub(crate) fn read_cast(path: &Path) -> Result<CastFile, Fail> {
                  the producer and the director stay live on {runner}"
             )));
         }
-        let someone_waits =
-            cast.writer.runner == *runner || cast.candidates.iter().any(|c| c.runner == *runner);
+        let someone_waits = cast.writer.runner == *runner
+            || cast
+                .supervisor
+                .as_ref()
+                .is_some_and(|s| s.actor.runner == *runner)
+            || cast.candidates.iter().any(|c| c.runner == *runner);
         if *cap == fixed && someone_waits {
             return Err(Fail::usage(format!(
-                "limits.{runner} = {cap} leaves no slot for the writer or an actor: \
+                "limits.{runner} = {cap} leaves no slot for the writer, the supervisor or an actor: \
                  the producer and the director stay live on {runner}"
             )));
         }
@@ -247,6 +281,7 @@ pub(crate) fn cast_runners(cast: &CastFile) -> std::collections::BTreeSet<String
         &cast.writer.runner,
     ]
     .into_iter()
+    .chain(cast.supervisor.iter().map(|s| &s.actor.runner))
     .chain(cast.candidates.iter().map(|c| &c.runner))
     .cloned()
     .collect()
@@ -295,6 +330,7 @@ pub(crate) fn tell_cmd(
     file: PathBuf,
     ask: bool,
     note: bool,
+    answer: Option<u64>,
     guard: bool,
 ) -> Result<PendingBuilder, Fail> {
     if ask && note {
@@ -305,6 +341,108 @@ pub(crate) fn tell_cmd(
     }
     if note && role != "user" {
         return Err(Fail::usage("--note only applies to tell user"));
+    }
+    if answer.is_some() && (ask || note) {
+        return Err(Fail::usage(
+            "--answer does not combine with --ask or --note",
+        ));
+    }
+    if let Some(target) = answer {
+        if caller.role != "supervisor" {
+            return Err(Fail::usage("only the supervisor may use --answer"));
+        }
+        must_exist(&file, "--file")?;
+        let by = caller.by();
+        let to = role.to_string();
+        return Ok(Box::new(move |state, seq| {
+            let consult = state
+                .messages
+                .iter()
+                .find(|m| {
+                    m.seq == target
+                        && m.to == "supervisor"
+                        && m.purpose.as_deref() == Some("consult")
+                })
+                .ok_or_else(|| Fail::usage(format!("no unanswered consult #{target}")))?;
+            if consult.from != to {
+                return Err(Fail::usage(format!(
+                    "consult #{target} belongs to {}; answer {} instead",
+                    consult.from, consult.from
+                )));
+            }
+            if backlot_model::wanted::consult_answered(state, target) {
+                return Err(Fail::usage(format!(
+                    "consult #{target} is already answered"
+                )));
+            }
+            let pf = copy_to("messages", seq, &file, None);
+            Ok(pending(
+                EventKind::MessageQueued {
+                    to,
+                    file: Some(pf.dest.clone()),
+                    purpose: Some("consult-answer".into()),
+                    source_seq: Some(target),
+                },
+                by,
+                vec![pf],
+            ))
+        }));
+    }
+    if role == "supervisor" {
+        if caller.role == "supervisor" {
+            return Err(Fail::usage("the supervisor may not consult itself"));
+        }
+        if let Some(own) = backlot_model::state::actor_task(&caller.role) {
+            if caller.task.as_deref() != Some(own) {
+                return Err(Fail::usage(
+                    "an actor consults the supervisor only with --task naming its own task",
+                ));
+            }
+        } else if !matches!(
+            caller.role.as_str(),
+            "user" | "producer" | "director" | "writer"
+        ) {
+            return Err(Fail::usage(format!(
+                "role '{}' cannot consult the supervisor",
+                caller.role
+            )));
+        }
+        must_exist(&file, "--file")?;
+        let by = caller.by();
+        return Ok(Box::new(move |state, seq| {
+            if let Some(own) = backlot_model::state::actor_task(&by.role) {
+                let cap = state
+                    .studio
+                    .as_ref()
+                    .and_then(|s| s.roles.supervisor.as_ref())
+                    .map_or_else(backlot_model::event::default_consult_cap, |s| s.consult_cap);
+                let used = state
+                    .messages
+                    .iter()
+                    .filter(|m| {
+                        m.to == "supervisor"
+                            && m.purpose.as_deref() == Some("consult")
+                            && backlot_model::state::actor_task(&m.from) == Some(own)
+                    })
+                    .count() as u32;
+                if used >= cap {
+                    return Err(Fail::usage(format!(
+                        "task {own} has reached its consult cap ({cap}); ask the director"
+                    )));
+                }
+            }
+            let pf = copy_to("messages", seq, &file, None);
+            Ok(pending(
+                EventKind::MessageQueued {
+                    to: "supervisor".into(),
+                    file: Some(pf.dest.clone()),
+                    purpose: Some("consult".into()),
+                    source_seq: None,
+                },
+                by,
+                vec![pf],
+            ))
+        }));
     }
     must_exist(&file, "--file")?;
     if guard && role == "user" && !ask && !note {
@@ -480,6 +618,7 @@ pub fn build(caller: &Caller, cmd: Cmd, env: &Env, base: &Path) -> Result<Pendin
                             producer: cast.producer,
                             director: cast.director,
                             writer: cast.writer,
+                            supervisor: cast.supervisor,
                         }),
                         candidates: cast.candidates,
                         rework_cap: cast.rework_cap.unwrap_or_else(default_rework_cap),
@@ -611,7 +750,16 @@ pub fn build(caller: &Caller, cmd: Cmd, env: &Env, base: &Path) -> Result<Pendin
             source,
             ask,
             note,
-        } => tell_cmd(caller, &role, source_file(&source)?, ask, note, true),
+            answer,
+        } => tell_cmd(
+            caller,
+            &role,
+            source_file(&source)?,
+            ask,
+            note,
+            answer,
+            true,
+        ),
         Cmd::Report { node, file, .. } => {
             must_exist(&file, "--file")?;
             let to = report_to(&caller.role)?;

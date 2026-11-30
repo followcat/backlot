@@ -323,7 +323,7 @@ pub fn validate(state: &StudioState, new: &NewEvent) -> Result<(), Refusal> {
             // run: the stage wants them again the tick after a close,
             // so a close cannot stick. Restart one, or finish the
             // studio (L1).
-            if matches!(role.as_str(), "producer" | "director" | "writer") {
+            if crate::roles::is_fixed(role.as_str()) {
                 return Err(Refusal::FixedSeat(role.clone()));
             }
             // An actor that is not held has nothing to release: it

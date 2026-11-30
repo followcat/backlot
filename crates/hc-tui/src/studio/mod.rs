@@ -313,6 +313,7 @@ impl Studio {
 pub(crate) fn standby_hint(role: &str) -> &'static str {
     match role {
         "writer" => "starts when the director plans",
+        "supervisor" => "starts when it is first asked",
         _ => "starts with the studio",
     }
 }

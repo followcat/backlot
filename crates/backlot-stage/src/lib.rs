@@ -475,6 +475,10 @@ mod store_tests;
 #[cfg(test)]
 mod studio_cast_tests;
 #[cfg(test)]
+mod supervisor_reconcile_tests;
+#[cfg(test)]
+mod supervisor_tests;
+#[cfg(test)]
 mod tell_guard_tests;
 #[cfg(test)]
 mod trust_tests;

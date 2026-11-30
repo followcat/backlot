@@ -309,7 +309,7 @@ re-raise one `stall_limit_s` later.
   ticks; `fake` is exempt. A post-launch runner (`codex`, `devin`, `cursor`) also defers its start while a
   live role in the same runner-and-folder pair still lacks a session id.
 - **`[limits]` caps live roles per runner, per studio.** The cast table's `<runner> = <n>` holds a
-  wanted start back once `<n>` live roles — fixed and actor alike, a being-started one included —
+  wanted start back once `<n>` live roles — fixed (producer, director, writer and the optional supervisor) and actor alike, a being-started one included —
   sit on that runner. Held starts retry each tick in a fixed order (producer, director, writer,
   then actors by task priority and seq) and the wait writes nothing to the ledger. The scope is
   the studio: two studios on one account each count only their own roles, so a shared account's
@@ -510,3 +510,6 @@ re-raise one `stall_limit_s` later.
 `fake` is the test runner the suite drives. The binary carries the path to `tools/fake-runner.sh`
 compiled in from its build tree — on an installed release that path usually does not even exist —
 and a cast file should not use it either way.
+
+
+The optional supervisor counts like the writer for `[limits]` seating: it is not always live, but a cap that leaves no slot beyond the always-live producer and director is refused when the supervisor shares that runner. It never counts in `max_actors`.

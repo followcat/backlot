@@ -144,6 +144,32 @@ pub fn owed(state: &StudioState, dir: &Path) -> Vec<Notice> {
         .map(|s| s.checks.as_slice())
         .unwrap_or(&[]);
     let mut out = Vec::new();
+    // An actor's consult is copied to the director. The notice is
+    // source-linked and purpose-free, so it informs the director but
+    // never keeps that seat wanted on its own.
+    for m in &state.messages {
+        if m.to != "supervisor" || m.purpose.as_deref() != Some("consult") || sent.contains(&m.seq)
+        {
+            continue;
+        }
+        let Some(task) = backlot_model::state::actor_task(&m.from) else {
+            continue;
+        };
+        let file = m
+            .file
+            .as_deref()
+            .map(|f| dir.join(f).display().to_string())
+            .unwrap_or_else(|| format!("consult #{}", m.seq));
+        out.push(Notice {
+            source_seq: m.seq,
+            to: "director".into(),
+            label: "consult-copy",
+            body: format!(
+                "# consult copy: {task}\n\n`{}` consulted the supervisor for task `{task}` (consult #{}).\n\nRead the consult: `{}`\n",
+                m.from, m.seq, file,
+            ),
+        });
+    }
     for t in state.tasks.values() {
         for d in &t.deliveries {
             if sent.contains(&d.seq) {

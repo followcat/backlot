@@ -57,6 +57,7 @@ pub fn studio_kind() -> EventKind {
             producer: actor("prod"),
             director: actor("dir"),
             writer: actor("wri"),
+            supervisor: None,
         }),
         candidates: vec![candidate("actor-a", "a"), candidate("actor-b", "b")],
         rework_cap: 2,

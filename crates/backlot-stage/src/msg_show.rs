@@ -318,6 +318,40 @@ fn populate_queued(
     if purpose == Some("ask") {
         view.answer = find_answer_for_ask(dir, events, state, pos, &ev.by.role)?;
     }
+    if purpose == Some("consult") {
+        view.answer = events[pos + 1..]
+            .iter()
+            .find(|a| {
+                matches!(
+                    &a.kind,
+                    EventKind::MessageQueued {
+                        purpose: Some(p),
+                        source_seq: Some(src),
+                        ..
+                    } if p == "consult-answer" && *src == ev.seq
+                )
+            })
+            .map(|a| {
+                let (file, to) = match &a.kind {
+                    EventKind::MessageQueued { file, to, .. } => (file.clone(), to.clone()),
+                    _ => (None, String::new()),
+                };
+                let body = file
+                    .as_deref()
+                    .and_then(|rel| read_studio_file(dir, rel).ok())
+                    .unwrap_or_default();
+                MsgAnswerView {
+                    seq: a.seq,
+                    kind: "consult-answer".into(),
+                    from: a.by.role.clone(),
+                    to,
+                    ts_ms: a.ts_ms,
+                    when: format_when(a.ts_ms),
+                    file,
+                    body,
+                }
+            });
+    }
     Ok(())
 }
 

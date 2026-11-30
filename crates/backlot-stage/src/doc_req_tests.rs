@@ -71,6 +71,7 @@ fn seed_studio(base: &Path, name: &str) {
                         producer: actor_fake(),
                         director: actor_fake(),
                         writer: actor_fake(),
+                        supervisor: None,
                     }),
                     candidates: Vec::new(),
                     rework_cap: 3,

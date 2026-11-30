@@ -52,7 +52,7 @@ pub fn area_of(start: &Start) -> Area {
                 .or_else(|| actor_task(&start.role).map(String::from))
                 .unwrap_or_else(|| start.role.clone()),
         ),
-        RoleKind::Producer | RoleKind::Writer => Area::Repo,
+        RoleKind::Producer | RoleKind::Writer | RoleKind::Supervisor => Area::Repo,
     }
 }
 

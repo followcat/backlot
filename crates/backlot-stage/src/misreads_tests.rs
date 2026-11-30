@@ -147,6 +147,7 @@ fn setup_studio(dir: &Path, producer_runner: &str, actor_runner: &str) {
                 producer: actor_identity(producer_runner),
                 director: actor_identity("fake"),
                 writer: actor_identity("fake"),
+                supervisor: None,
             }),
             candidates: vec![backlot_model::event::Candidate {
                 name: "actor-a".into(),
