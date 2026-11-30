@@ -82,12 +82,11 @@ pub fn carries(cmd: &Cmd) -> bool {
 }
 
 /// Translate a role command into a [`RoleAction`], reading any file body on
-/// the machine. A command `carries` rejects is a programming error here.
-pub fn to_action(env: &Env, cmd: &Cmd) -> Result<RoleAction, Fail> {
-    let task = env
-        .get("BACKLOT_TASK")
-        .filter(|s| !s.is_empty())
-        .map(String::from);
+/// the machine. `task` is the request's task — `--task`, else `BACKLOT_TASK`
+/// — resolved by the dispatcher; the hub decides whether a role may name it
+/// (an actor key's task is always its own). A command `carries` rejects is a
+/// programming error here.
+pub fn to_action(cmd: &Cmd, task: Option<String>) -> Result<RoleAction, Fail> {
     Ok(match cmd {
         Cmd::Deliver {
             commits,

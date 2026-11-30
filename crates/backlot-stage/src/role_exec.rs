@@ -32,12 +32,20 @@ fn staged(kind: &str, body: &str) -> Result<(crate::doc_dispatch_studio::TempFil
     Ok((file, path))
 }
 
-/// The task a role works on, from its env — never from the request body.
-fn task_of(env: &Env, role: &str) -> Option<String> {
-    env.get("BACKLOT_TASK")
-        .filter(|s| !s.is_empty())
-        .map(String::from)
-        .or_else(|| backlot_model::state::actor_task(role).map(String::from))
+/// The task one request acts on. An actor key's task is always its own —
+/// `actor-task-c<n>` names the task, so the request cannot move it, and the
+/// model's role gate would refuse it anyway (B4 slice 5). A fixed role
+/// (director, writer, producer) or the person uses the request's task, else
+/// its `BACKLOT_TASK`.
+fn request_task(role: &str, request: Option<String>, env: &Env) -> Option<String> {
+    if let Some(own) = backlot_model::state::actor_task(role) {
+        return Some(own.to_string());
+    }
+    request.or_else(|| {
+        env.get("BACKLOT_TASK")
+            .filter(|s| !s.is_empty())
+            .map(String::from)
+    })
 }
 
 /// One role request run on the hub, returning the text the local verb prints.
@@ -59,14 +67,14 @@ pub async fn execute_action(
             checks,
             usage,
         } => {
-            caller.task = task.or_else(|| task_of(env, role));
+            caller.task = request_task(role, task, env);
             let (_keep, report) = staged("report", &report)?;
             deliver(
                 stage, env, dir, studio, caller, commits, report, checks, usage,
             )
         }
         RoleAction::Progress { text } => {
-            caller.task = task_of(env, role);
+            caller.task = request_task(role, None, env);
             let (_keep, path) = staged("progress", &text)?;
             run_build(
                 stage,
@@ -85,7 +93,7 @@ pub async fn execute_action(
             note,
             answer,
         } => {
-            caller.task = task_of(env, role);
+            caller.task = request_task(role, None, env);
             let (_keep, path) = staged("message", &text)?;
             run_build(
                 stage,
@@ -102,12 +110,12 @@ pub async fn execute_action(
             )
         }
         RoleAction::Ask { text } => {
-            caller.task = task_of(env, role);
+            caller.task = request_task(role, None, env);
             let (_keep, file) = staged("message", &text)?;
             run_build(stage, env, dir, caller, Cmd::Ask { file })
         }
         RoleAction::Block { task, reason } => {
-            caller.task = task.or_else(|| task_of(env, role));
+            caller.task = request_task(role, task, env);
             run_build(stage, env, dir, caller, Cmd::Block { reason })
         }
         RoleAction::Review {
@@ -118,7 +126,7 @@ pub async fn execute_action(
             findings,
             upstream_changes,
         } => {
-            caller.task = task.or_else(|| task_of(env, role));
+            caller.task = request_task(role, task, env);
             let mut keeps = Vec::new();
             let findings = match findings {
                 Some(f) => {
@@ -155,7 +163,7 @@ pub async fn execute_action(
             delivery,
             findings,
         } => {
-            caller.task = task.or_else(|| task_of(env, role));
+            caller.task = request_task(role, task, env);
             let (_keep, file) = staged("findings", &findings)?;
             run_build(
                 stage,
@@ -194,7 +202,7 @@ pub async fn execute_action(
             change,
             reason,
         } => {
-            caller.task = task.or_else(|| task_of(env, role));
+            caller.task = request_task(role, task, env);
             run_build(stage, env, dir, caller, Cmd::TaskState { change, reason })
         }
         RoleAction::Cast {
@@ -204,11 +212,11 @@ pub async fn execute_action(
             priority,
             readonly,
         } => {
-            caller.task = task.or_else(|| task_of(env, role));
+            caller.task = request_task(role, task, env);
             cast(stage, env, dir, caller, actor, reason, priority, readonly)
         }
         RoleAction::Report { node, text } => {
-            caller.task = task_of(env, role);
+            caller.task = request_task(role, None, env);
             let (_keep, file) = staged("report", &text)?;
             run_build(stage, env, dir, caller, Cmd::Report { node, file })
         }
