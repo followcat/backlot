@@ -120,6 +120,7 @@ fn read_config(path: &Path) -> Result<String, String> {
 /// shipped tools stay reachable. `BACKLOT_ROLE` is the ledger key —
 /// `actor-<task>-c<n>` for an actor, never the bare kind name —
 /// because it is what the role records under.
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn role_env(
     studio: &str,
     start: &Start,
@@ -128,6 +129,34 @@ pub(crate) fn role_env(
     path_env: &str,
     adapter_env: BTreeMap<String, String>,
     runner_env: BTreeMap<String, String>,
+) -> BTreeMap<String, String> {
+    role_env_with_token(
+        studio,
+        start,
+        state_dir,
+        exe_dir,
+        path_env,
+        adapter_env,
+        runner_env,
+        None,
+    )
+}
+
+/// [`role_env`] plus a machine role's `BACKLOT_ROLE_TOKEN` (B4 slice 5): the
+/// per-launch token whose `sha256` derives the role's document pair. A hub
+/// role passes `None` and gets no token — its path is unchanged, the local
+/// `BACKLOT_STATE_DIR` append. The token never reaches the ledger, the
+/// summary, a log line or a document; only the role's env carries it.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn role_env_with_token(
+    studio: &str,
+    start: &Start,
+    state_dir: &str,
+    exe_dir: &str,
+    path_env: &str,
+    adapter_env: BTreeMap<String, String>,
+    runner_env: BTreeMap<String, String>,
+    token: Option<&str>,
 ) -> BTreeMap<String, String> {
     let mut env = adapter_env;
     let configured_path = runner_env.get("PATH").cloned();
@@ -142,6 +171,9 @@ pub(crate) fn role_env(
         env.insert("BACKLOT_TASK".into(), task.clone());
     }
     env.insert("BACKLOT_STATE_DIR".into(), state_dir.into());
+    if let Some(token) = token {
+        env.insert("BACKLOT_ROLE_TOKEN".into(), token.into());
+    }
     let role_dir = crate::guard::studio_role_dir(state_dir, studio, &start.role);
     crate::guard::apply_env(
         &mut env,
@@ -716,6 +748,19 @@ impl Stage {
             }
             _ => {}
         }
+        // A machine role gets a fresh token whose `sha256` derives its
+        // document pair (`bl.r.<rid>` / `bl.a.<rid>`, B4 slice 5): the
+        // stage issues it once per launch and keeps only `<rid>`. A hub
+        // role gets none and keeps the local append path unchanged.
+        let (token, rid) = match &machine {
+            Some(_) => {
+                let mut docs = crate::role_docs::RoleDocs::load(dir);
+                let (rid, token) =
+                    docs.issue(studio, &start.role, &start.terminal, crate::live::now_ms());
+                (Some(token), Some(rid))
+            }
+            None => (None, None),
+        };
         let run = driver
             .run(
                 &self.client,
@@ -723,7 +768,7 @@ impl Stage {
                     argv: launch.argv.clone(),
                     name: Some(start.terminal.clone()),
                     cwd: Some(cwd.to_string()),
-                    env: role_env(
+                    env: role_env_with_token(
                         studio,
                         start,
                         &self.state_dir,
@@ -731,6 +776,7 @@ impl Stage {
                         &self.path_env,
                         launch.env.clone(),
                         runner_env,
+                        token.as_deref(),
                     ),
                     labels: labels(studio, state, start),
                     no_parent: true,
@@ -760,6 +806,11 @@ impl Stage {
             }
             Err(e) => return Err(fatal(e)),
         };
+        // Record the terminal address the launch answered, so a restarted
+        // stage keeps recognising this role's documents (B4 slice 5).
+        if let Some(rid) = &rid {
+            crate::role_docs::RoleDocs::load(dir).set_address(rid, &address);
+        }
         let start_reason = state
             .roles
             .get(&start.role)

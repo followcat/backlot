@@ -257,6 +257,21 @@ impl FakeHcCore {
             .filter(|w| w.path.ends_with(suffix))
             .collect()
     }
+
+    /// A document stored under `name` (one fake core serves the hub and the
+    /// machine, so `on` does not split the store).
+    pub(crate) fn doc_named(&self, name: &str) -> Option<(u64, Value)> {
+        self.state.lock().unwrap().docs.get(name).cloned()
+    }
+
+    /// Store a document under `name` directly, as the role's own core or the
+    /// hub would after an append.
+    pub(crate) fn set_doc_named(&self, name: &str, value: Value) -> u64 {
+        let mut st = self.state.lock().unwrap();
+        let next = st.docs.get(name).map(|(v, _)| *v + 1).unwrap_or(1);
+        st.docs.insert(name.to_string(), (next, value));
+        next
+    }
 }
 
 /// The fake's answer for one `machine.exec`: encode the scripted stdout
@@ -578,12 +593,22 @@ fn dispatch_request(req: &Request, state: &Arc<Mutex<State>>) -> Result<Value, R
         }
         method::DOC_GET => {
             let p: DocGetParams = parse_params(req)?;
-            let (version, value) = st.docs.get(&p.name).cloned().unwrap_or((0, Value::Null));
+            st.calls.push(Call {
+                method: req.method.clone(),
+                params: params.clone(),
+            });
+            let key = doc_key(&p.on, &p.name);
+            let (version, value) = st.docs.get(&key).cloned().unwrap_or((0, Value::Null));
             serde_json::to_value(DocGetResult { value, version })
         }
         method::DOC_SET => {
             let p: DocSetParams = parse_params(req)?;
-            let cur = st.docs.get(&p.name).map(|(v, _)| *v).unwrap_or(0);
+            st.calls.push(Call {
+                method: req.method.clone(),
+                params: params.clone(),
+            });
+            let key = doc_key(&p.on, &p.name);
+            let cur = st.docs.get(&key).map(|(v, _)| *v).unwrap_or(0);
             if p.version != cur {
                 return Err(RpcError::new(
                     -32000,
@@ -593,7 +618,7 @@ fn dispatch_request(req: &Request, state: &Arc<Mutex<State>>) -> Result<Value, R
                 ));
             }
             let next = cur + 1;
-            st.docs.insert(p.name, (next, p.value));
+            st.docs.insert(key, (next, p.value));
             serde_json::to_value(DocSetResult { version: next })
         }
         method::EVENTS_SUBSCRIBE => serde_json::to_value(SubscribeResult {
@@ -627,6 +652,15 @@ fn dispatch_request(req: &Request, state: &Arc<Mutex<State>>) -> Result<Value, R
         }
     };
     Ok(val.expect("json serialize"))
+}
+
+/// A document's storage key. One fake core is both the hub and the machine,
+/// so `doc.get{on: "host-b", name}` and the role's own local
+/// `doc.set{name}` reach the **same** store — exactly what the hub's
+/// `doc.get{on}` does when it routes to the machine's core. The `on` is
+/// still recorded in `calls`, so a test asserts which side asked.
+fn doc_key(_on: &Option<String>, name: &str) -> String {
+    name.to_string()
 }
 
 fn find_term<'a>(terms: &'a mut [Terminal], id: &str) -> Result<&'a mut Terminal, RpcError> {

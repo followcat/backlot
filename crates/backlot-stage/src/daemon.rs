@@ -389,6 +389,16 @@ impl Stage {
         self.git.borrow_mut()
     }
 
+    /// The machine a studio's roles run on, from its cached config — `None`
+    /// for a hub studio. The role-document consumer reads each rid's
+    /// `doc.get{on}` through it (B4 slice 5).
+    pub(crate) fn studio_machine(&self, studio: &str) -> Option<String> {
+        self.cached
+            .get(studio)
+            .and_then(|s| s.studio.as_ref())
+            .and_then(|c| c.machine.clone())
+    }
+
     /// `eprintln!` each distinct line once — a studio stuck in a
     /// failing pass reports its error without spamming every tick.
     fn log_once(&mut self, studio: &str, msg: &str) {
@@ -691,6 +701,26 @@ impl Stage {
             }
             self.act(name, &dir, state, &action, real_slot_free, blocked)
                 .await?;
+        }
+        // A machine studio's role documents (B4 slice 5): drain each issued
+        // rid's `bl.r.<rid>` on the machine and write its answer to
+        // `bl.a.<rid>`. A hub studio issued none, so this is a no-op and no
+        // `doc.*` traffic is made for its roles.
+        if state
+            .studio
+            .as_ref()
+            .and_then(|s| s.machine.as_ref())
+            .is_some()
+        {
+            let mut docs = crate::role_docs::RoleDocs::load(&dir);
+            if !docs.is_empty() {
+                match crate::role_consume::drain_studio(self, &mut docs, &dir, name, now_ms).await {
+                    Ok(0) => {}
+                    Ok(_) => {}
+                    Err(e @ Fail::Core(_)) => return Err(e),
+                    Err(e) => crate::stagelog::stage_log!("{name}: role docs: {}", e.message()),
+                }
+            }
         }
         // A finished studio's dead panes: the kill landed, the record
         // did not. Ownership is the `backlot.studio` label, so another
