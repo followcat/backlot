@@ -24,6 +24,9 @@ pub(crate) fn run_stdin_with_host(
     if let Cmd::Help(u) = cmd {
         return Ok(format!("{u}\n{}", crate::args::COMMON));
     }
+    if let Some(res) = crate::remote_read::route(args, &common, &cmd, env) {
+        return res;
+    }
     check_identity(&common, env)?;
     if matches!(cmd, Cmd::Design(crate::args::DesignCmd::Sign { .. })) {
         crate::proc_guard::check_cli_gate(crate::proc_guard::CliVerb::DesignSign, &common, env)?;
@@ -31,7 +34,7 @@ pub(crate) fn run_stdin_with_host(
     if matches!(cmd, Cmd::StudioCheck(_)) {
         crate::proc_guard::check_cli_gate(crate::proc_guard::CliVerb::StudioCheck, &common, env)?;
     }
-    // `-` and `--stdin` are one stream: stage them before the remote
+    // `-` and `--stdin` are one stream: stage them before the server
     // route, the reads, the wizard or the write can ask for them again.
     let _staged = crate::stdin_stage::materialize(&mut cmd, stdin)?;
     if matches!(

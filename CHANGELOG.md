@@ -10,6 +10,10 @@ v0.1.20), see [hc-tui's changelog](https://github.com/followcat/hc-tui/blob/main
 
 ## Unreleased
 
+### Fixed
+
+- **`--remote <host>` read commands now read the remote host.** `studio list`, `status`, `records`, `msg show` and `studio cast show` run through the remote core instead of scanning a same-named local state directory, unsupported `--remote` commands say to run on the host or use `--server`, and `studio delete --remote` keeps its remote output and failure text (#264).
+
 ## 0.4.36 — 2026-11-28
 
 ### Added

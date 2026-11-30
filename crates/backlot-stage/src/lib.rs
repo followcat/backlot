@@ -442,6 +442,12 @@ mod sample_tests;
 mod server_adopt_tests;
 
 #[cfg(test)]
+mod remote_test_core;
+
+#[cfg(test)]
+mod remote_reads_tests;
+
+#[cfg(test)]
 mod server_fake_core;
 
 #[cfg(test)]
@@ -513,6 +519,8 @@ pub mod remote_doc_cli;
 mod remote_doc_cli_tests;
 #[cfg(test)]
 mod remote_doc_studio_tests;
+mod remote_exec;
+mod remote_read;
 pub mod server_cfg;
 #[cfg(test)]
 mod server_cfg_tests;
