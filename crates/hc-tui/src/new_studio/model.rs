@@ -50,6 +50,48 @@ impl Step {
     }
 }
 
+/// The Kind field's five choices, in order: the default (no `--kind`)
+/// first, then the four kinds (0.5 phase C2). The dialog starts at
+/// the default every time — the kind is never remembered per machine.
+pub(crate) const KIND_CHOICES: [Option<backlot_model::event::StudioKind>; 5] = [
+    None,
+    Some(backlot_model::event::StudioKind::Fix),
+    Some(backlot_model::event::StudioKind::Feature),
+    Some(backlot_model::event::StudioKind::Investigate),
+    Some(backlot_model::event::StudioKind::Review),
+];
+
+/// A kind choice's one-line hint — the words `docs/studio/usage.md`
+/// uses for each.
+pub(crate) fn kind_label(kind: Option<backlot_model::event::StudioKind>) -> &'static str {
+    use backlot_model::event::StudioKind;
+    match kind {
+        None => "let the producer propose",
+        Some(StudioKind::Fix) => "fix — a bug with a repro",
+        Some(StudioKind::Feature) => "feature — a new behaviour",
+        Some(StudioKind::Investigate) => "investigate — a question, answered with evidence",
+        Some(StudioKind::Review) => "review — a read-only audit",
+    }
+}
+
+/// Where `kind` sits in [`KIND_CHOICES`] — the picker's preselection.
+pub(crate) fn kind_index(kind: Option<backlot_model::event::StudioKind>) -> usize {
+    KIND_CHOICES
+        .iter()
+        .position(|choice| *choice == kind)
+        .unwrap_or(0)
+}
+
+/// Step the kind choice by `delta` across [`KIND_CHOICES`], wrapping at
+/// both ends — the `←`/`→` cycle.
+pub(crate) fn cycle_kind(
+    kind: Option<backlot_model::event::StudioKind>,
+    delta: isize,
+) -> Option<backlot_model::event::StudioKind> {
+    let n = KIND_CHOICES.len();
+    KIND_CHOICES[(kind_index(kind) as isize + delta).rem_euclid(n as isize) as usize]
+}
+
 /// Which half of step 1 the keys act on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Step1Pane {

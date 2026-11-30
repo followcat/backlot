@@ -175,7 +175,133 @@ pub(crate) fn draw(b: &mut Buffer, body: Rect, d: &NewStudio, p: &Palette, hits:
         y += 2;
     }
 
+    if let Some(sel) = d.kind_pick {
+        // The open kind list owns the room below the field. `space`
+        // opened it; a click or `⏎` picks, `esc` closes keeping the
+        // current value — the runner list's idiom.
+        y = draw_kind_field(b, body, y, d, p, hits);
+        draw_kind_pick(b, body, y, sel, super::kind_index(d.kind), p, hits);
+        return;
+    }
+
+    y = draw_kind_field(b, body, y, d, p, hits);
     draw_build(b, body, y, d, p, hits);
+}
+
+/// The Kind field (0.5 phase C2): a five-value choice on its own row —
+/// the label, the chosen hint, and the `space opens · ←→ cycle` cue.
+/// The focused field takes the selection surface like the others.
+fn draw_kind_field(
+    b: &mut Buffer,
+    body: Rect,
+    y: u16,
+    d: &NewStudio,
+    p: &Palette,
+    hits: &mut NsHits,
+) -> u16 {
+    let overlay_bg = crate::chrome::popup_frame::overlay_bg(p);
+    let raised = p.elevation().raised_on_overlay;
+    let label = Style::default().fg(p.text).bg(overlay_bg);
+    if y >= body.bottom() {
+        return y;
+    }
+    put_text(b, body.x, y, body.width, " Kind", label);
+    let mut y = y + 1;
+    if y >= body.bottom() {
+        return y;
+    }
+    let field = Rect::new(body.x, y, body.width, 1);
+    let focused = d.field == Step2Field::Kind;
+    let bg = if focused { raised } else { overlay_bg };
+    b.set_style(field, Style::default().fg(p.text).bg(bg));
+    let hint = super::kind_label(d.kind);
+    let chosen = Style::default().fg(p.accent).bg(bg);
+    let x = crate::chrome::render::put_segment(
+        b,
+        field.x + 1,
+        y,
+        field.right(),
+        &format!(" {hint}"),
+        chosen,
+    );
+    crate::chrome::render::put_segment(
+        b,
+        x,
+        y,
+        field.right(),
+        &crate::chrome::text::truncate_end(
+            "  · space opens, ←→ cycle",
+            field.right().saturating_sub(x) as usize,
+        ),
+        Style::default().fg(p.overlay0).bg(bg),
+    );
+    hits.push(field, NsHit::KindField);
+    y += 2;
+    y
+}
+
+/// The open Kind list: each [`KIND_CHOICES`] entry on its own row with
+/// its hint, the current choice wearing `‹ ›`, the selection a `▸` — the
+/// model list's layout, one level up.
+fn draw_kind_pick(
+    b: &mut Buffer,
+    body: Rect,
+    mut y: u16,
+    sel: usize,
+    current: usize,
+    p: &Palette,
+    hits: &mut NsHits,
+) {
+    let overlay_bg = crate::chrome::popup_frame::overlay_bg(p);
+    if y >= body.bottom() {
+        return;
+    }
+    put_text(
+        b,
+        body.x,
+        y,
+        body.width,
+        &crate::chrome::text::truncate_end(
+            " Choose the kind (↑↓ move, ⏎ pick, esc cancel):",
+            body.width as usize,
+        ),
+        Style::default()
+            .fg(p.accent)
+            .bg(overlay_bg)
+            .add_modifier(ratatui::style::Modifier::BOLD),
+    );
+    y += 1;
+    for (i, kind) in super::KIND_CHOICES.iter().enumerate() {
+        if y >= body.bottom() {
+            break;
+        }
+        let line = Rect::new(body.x, y, body.width, 1);
+        let selected = i == sel;
+        let rbg = super::row_text_bg(selected, p);
+        if selected {
+            super::selected_row(b, line, p);
+            put_text(b, body.x, y, 1, "▸", Style::default().fg(p.accent).bg(rbg));
+        }
+        let hint = super::kind_label(*kind);
+        let text = if i == current {
+            format!("‹ {hint} ›")
+        } else {
+            hint.to_string()
+        };
+        let _ = crate::chrome::render::put_segment(
+            b,
+            body.x + 2,
+            y,
+            body.right(),
+            &format!(
+                " {}",
+                crate::chrome::text::truncate_end(&text, body.width as usize - 3)
+            ),
+            Style::default().fg(p.text).bg(rbg),
+        );
+        hits.push(line, NsHit::KindPick(i));
+        y += 1;
+    }
 }
 
 /// The optional multi-line "What should this studio build?" brief —

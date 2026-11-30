@@ -101,6 +101,106 @@ fn studio_new_reads_cast_and_ask_locally_and_keeps_the_repo_spelling() {
     assert_eq!(cast, "cast from stdin");
 }
 
+/// `--kind` travels on the `studio new` request, the same way `--mode`
+/// does — no longer refused over `--server`.
+#[test]
+fn studio_new_kind_maps_over_the_server() {
+    let dir = TestDir::new("blops-kind-map");
+    let cast = dir.join("cast.toml");
+    fs::write(&cast, "cast body").unwrap();
+
+    let act = action(
+        vec![
+            "studio".into(),
+            "new".into(),
+            "--studio".into(),
+            "acme-shop".into(),
+            "--title".into(),
+            "Shop".into(),
+            "--repo".into(),
+            "/home/user/acme-shop".into(),
+            "--cast".into(),
+            cast.to_string_lossy().into_owned(),
+            "--kind".into(),
+            "fix".into(),
+        ],
+        &env(),
+        None,
+    );
+    let ReqAction::StudioNew { studio_kind, .. } = act else {
+        panic!("expected studio-new");
+    };
+    assert_eq!(studio_kind, Some(backlot_model::event::StudioKind::Fix));
+
+    // No `--kind` leaves it out for the producer to propose.
+    let act = action(
+        vec![
+            "studio".into(),
+            "new".into(),
+            "--studio".into(),
+            "acme-shop".into(),
+            "--title".into(),
+            "Shop".into(),
+            "--repo".into(),
+            "/home/user/acme-shop".into(),
+            "--cast".into(),
+            cast.to_string_lossy().into_owned(),
+        ],
+        &env(),
+        None,
+    );
+    let ReqAction::StudioNew { studio_kind, .. } = act else {
+        panic!("expected studio-new");
+    };
+    assert_eq!(studio_kind, None);
+}
+
+/// `studio kind` maps to the queue request, carrying the caller the
+/// local CLI resolves so the stage applies the same role gate: the
+/// person by default, the producer with `--as producer`.
+#[test]
+fn studio_kind_maps_over_the_server_with_the_declared_caller() {
+    let act = action(
+        vec![
+            "studio".into(),
+            "kind".into(),
+            "--studio".into(),
+            "acme-shop".into(),
+            "--kind".into(),
+            "investigate".into(),
+            "--reason".into(),
+            "Binding: #3 agreed".into(),
+        ],
+        &env(),
+        None,
+    );
+    let ReqAction::StudioKindSet {
+        studio,
+        studio_kind,
+        reason,
+        as_role,
+    } = act
+    else {
+        panic!("expected studio-kind");
+    };
+    assert_eq!(studio, "acme-shop");
+    assert_eq!(studio_kind, backlot_model::event::StudioKind::Investigate);
+    assert_eq!(reason, "Binding: #3 agreed");
+    assert_eq!(as_role, None, "the person is the default caller");
+
+    // The producer's `--as` travels as `as_role` — it is not refused by
+    // the client's person-only gate the way other remote verbs are.
+    let act = action(
+        words("studio kind --studio acme-shop --kind fix --reason agreed --as producer"),
+        &env(),
+        None,
+    );
+    let ReqAction::StudioKindSet { as_role, .. } = act else {
+        panic!("expected studio-kind");
+    };
+    assert_eq!(as_role.as_deref(), Some("producer"));
+}
+
 #[test]
 fn studio_finish_maps_and_stays_the_persons_verb() {
     let act = action(

@@ -445,6 +445,8 @@ mod restart_cmd_tests;
 #[cfg(test)]
 mod restore_tests;
 #[cfg(test)]
+mod resume_prompt_tests;
+#[cfg(test)]
 mod role_cmd_tests;
 #[cfg(test)]
 mod route_tests;

@@ -80,6 +80,8 @@ pub(crate) fn rank(it: &OutItem) -> u8 {
             "nudge" => 13,
             "resumed" => 14,
             "recovered" => 15,
+            // A resume's prompt-changed notice: bookkeeping, last.
+            "prompt" => 16,
             // A person's message (`tell`/`ask`/`dispatch`, `plan`)
             // or an unlabelled source — after the notices.
             _ => 11,
@@ -97,7 +99,20 @@ pub fn body(items: &[OutItem], dir: &Path) -> String {
         let _ = writeln!(out, "## {} (seq {})\n", it.label(), it.seq());
         match it {
             OutItem::Message(m) => match (m.source_seq.is_some(), m.file.as_deref()) {
-                // A stage-written notice: inline the body it wrote.
+                // A stage-written notice: inline the body it wrote. A
+                // `prompt` notice is the stage's own words too and inlines
+                // the same way, so a digest carries the line itself.
+                (_, Some(f)) if m.purpose.as_deref() == Some("prompt") => {
+                    match fs::read_to_string(dir.join(f)) {
+                        Ok(text) => {
+                            out.push_str(text.trim_end());
+                            out.push('\n');
+                        }
+                        Err(_) => {
+                            let _ = writeln!(out, "read {}", dir.join(f).display());
+                        }
+                    }
+                }
                 (true, Some(f)) => match fs::read_to_string(dir.join(f)) {
                     Ok(text) => {
                         out.push_str(text.trim_end());

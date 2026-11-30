@@ -255,6 +255,7 @@ fn an_open_cannot_resume_clears() {
             actor: Some(actor("a")),
             session_id: Some("sess-1".into()),
             reason: Some(RECOVERED.into()),
+            prompt_hash: None,
         },
     ));
     let view = live(&[("bl-acme-shop-producer", "t6")]);

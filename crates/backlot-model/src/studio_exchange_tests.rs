@@ -674,6 +674,7 @@ fn restart_recast_resume_and_progress_after_ask_do_not_clear_it() {
             session_id: Some("s-prod".into()),
             actor: None,
             reason: Some(crate::event::RECOVERED.into()),
+            prompt_hash: None,
         },
     ));
 

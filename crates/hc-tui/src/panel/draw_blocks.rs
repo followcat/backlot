@@ -229,6 +229,22 @@ pub(super) fn draw_top(
         );
         fill_start += 4;
     }
+    // The kind tag follows the title (0.5 phase C2) in a dim secondary
+    // colour. It drops first when the header runs short — the `exp`
+    // badge keeps its place — so the id stays readable.
+    if let Some(tag) = crate::panel::data::kind_tag(studio.studio.kind)
+        && fill_start + tag.len() as u16 + 1 < id_end
+    {
+        put_text(
+            buf,
+            fill_start,
+            rect.y,
+            tag.len() as u16,
+            tag,
+            Style::default().fg(palette.overlay0),
+        );
+        fill_start += tag.len() as u16 + 1;
+    }
     draw_rule_segment(
         buf,
         rect.x,

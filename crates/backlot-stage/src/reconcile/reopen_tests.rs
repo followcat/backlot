@@ -192,6 +192,7 @@ fn release_returns_a_live_role_to_the_stop_path() {
             actor: Some(actor("a")),
             session_id: Some("sess-1".into()),
             reason: Some("reopened".into()),
+            prompt_hash: None,
         },
     ));
     // Live and held: desired through the hold — nothing for it.

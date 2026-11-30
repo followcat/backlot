@@ -25,7 +25,12 @@ pub(super) fn map(
                 "a recast is the user's — BACKLOT_ROLE is set",
             ));
         }
-        check_user_caller(common, env)?;
+        // `studio kind` is the person's or the producer's — the stage
+        // applies that same role gate to the carried `as_role`, so the
+        // person-only check below does not apply to it.
+        if !matches!(cmd, Cmd::StudioKind { .. }) {
+            check_user_caller(common, env)?;
+        }
     }
     let mapped = match cmd {
         Cmd::Tell { role, source, .. } => {
@@ -222,11 +227,6 @@ pub(super) fn map(
                      pass --title, --repo and --cast for a remote studio",
                 ));
             }
-            if kind.is_some() {
-                return Err(Fail::usage(
-                    "`--kind` on `studio new` runs on the host, not over `--server`",
-                ));
-            }
             if machine.is_some() {
                 return Err(Fail::usage(
                     "`--machine` on `studio new` runs on the host, not over `--server`",
@@ -254,10 +254,28 @@ pub(super) fn map(
                 repo,
                 cast,
                 mode: *mode,
+                studio_kind: *kind,
                 init: *init,
                 no_git: *no_git,
                 ask,
                 dry_run: *dry_run,
+            })
+        }
+        Cmd::StudioKind { kind, reason } => {
+            let (kind, reason) = (*kind, reason.clone());
+            // The caller the local CLI would resolve — the person, or the
+            // producer writing down what the person agreed. `as_role` is
+            // sent so the stage applies the same role gate and reason
+            // rule that `commands::build` holds on the host.
+            let as_role = common
+                .role
+                .clone()
+                .or_else(|| env.get("BACKLOT_ROLE").map(String::from));
+            with_studio(common, env, move |studio| ReqAction::StudioKindSet {
+                studio,
+                studio_kind: kind,
+                reason,
+                as_role,
             })
         }
         Cmd::StudioFinish { reason, force } => {

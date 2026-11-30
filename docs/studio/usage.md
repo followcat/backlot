@@ -16,6 +16,14 @@ backlot studio kind --kind feature --reason "Binding: #12 the person chose featu
 (citing the message in `reason`). `backlot status` and the summary document both show the current
 kind.
 
+From hc-tui's New Studio dialog the kind is the **Kind** field on step 2, beside the title and the
+build brief: `let the producer propose` (the default, no `--kind`), `fix`, `feature`, `investigate`
+or `review`. `space` opens the list, `←`/`→` cycle it, and a click opens it. The choice rides
+`--kind <k>` on the `studio new` run — locally and over a server alike — and is never remembered:
+every studio starts at the default. A studio with a kind shows a short tag beside its title — `fix`,
+`feat`, `inv`, `rev` — in the STUDIOS strip, the expanded Call Sheet frames and the Lot row; a
+kindless studio shows none, and at a narrow width the tag drops before the title truncates.
+
 ## fix — a bug with a repro
 
 - **Flow.** The first task reproduces the bug as a failing test or repro script, unless the ask

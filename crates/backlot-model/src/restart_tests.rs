@@ -79,6 +79,7 @@ fn a_restart_is_a_request_the_start_clears() {
                 actor: Some(actor("a")),
                 session_id: Some("sess-p".into()),
                 reason: Some("restarted".into()),
+                prompt_hash: None,
             },
         ),
     );

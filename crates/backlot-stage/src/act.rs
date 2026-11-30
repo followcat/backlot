@@ -202,6 +202,7 @@ pub(crate) fn start_event(
             actor: Some(start.actor.clone()),
             session_id: Some(resume.session.clone()),
             reason: Some(resume.reason.into()),
+            prompt_hash,
         },
         None => EventKind::RoleStarted {
             role: start.role.clone(),
@@ -212,6 +213,82 @@ pub(crate) fn start_event(
             prompt_hash,
         },
     }
+}
+
+/// The resume's `prompt changed` notice: the file under `messages/`
+/// that carries it, and its body. The body names the absolute path a
+/// fresh start would point the role at — the rendered `<role>.md`, or
+/// `devin`'s `prompts/<role>.first.txt`, written now so the path
+/// exists.
+fn prompt_notice_body(
+    dir: &Path,
+    start: &Start,
+    prompt_file: &Path,
+) -> Result<(String, String), Fail> {
+    let target = if start.actor.runner == "devin" {
+        let line = prompts::first_line(prompt_file);
+        prompts::first_file(dir, &start.role, &line)
+            .map_err(|e| Fail::refused(format!("prompt: {e}")))?
+    } else {
+        prompt_file.to_path_buf()
+    };
+    let body = format!(
+        "Your role prompt was updated (backlot {}). Read {} now and follow it from here on; your work so far and the studio's records still stand.\n",
+        env!("CARGO_PKG_VERSION"),
+        target.display()
+    );
+    Ok((format!("messages/prompt-{}.md", start.role), body))
+}
+
+/// Record `role.resumed` and, when one is owed, its `prompt changed`
+/// notice in one append: a crash can never record the new hash without
+/// the notice it owed, nor queue the notice without the hash that keeps
+/// it from repeating.
+fn record_resume(
+    dir: &Path,
+    kind: EventKind,
+    role: &str,
+    notice: Option<(String, String)>,
+) -> Result<(), Fail> {
+    if !dir.join("events.jsonl").is_file() {
+        return Err(Fail::refused("studio archived"));
+    }
+    let queued = match notice {
+        Some((dest, body)) => {
+            let path = dir.join(&dest);
+            if let Some(parent) = path.parent() {
+                std::fs::create_dir_all(parent)
+                    .map_err(|e| Fail::refused(format!("notice file: {e}")))?;
+            }
+            std::fs::write(&path, body).map_err(|e| Fail::refused(format!("notice file: {e}")))?;
+            Some(EventKind::MessageQueued {
+                to: role.to_string(),
+                file: Some(dest),
+                purpose: Some("prompt".into()),
+                source_seq: None,
+                about: None,
+            })
+        }
+        None => None,
+    };
+    let events = std::iter::once(kind).chain(queued);
+    store::append_many(dir, move |_state, _seq| {
+        Ok::<_, std::convert::Infallible>(
+            events
+                .map(|kind| store::Pending {
+                    event: NewEvent::new(EventBy::role("stage"), kind),
+                    files: Vec::new(),
+                })
+                .collect::<Vec<_>>(),
+        )
+    })
+    .map_err(|e| match e {
+        StoreError::Io(e) => Fail::refused(format!("append: {e}")),
+        StoreError::Corrupt(c) => Fail::refused(format!("{c}")),
+        StoreError::Refused(r) => Fail::refused(format!("{r}")),
+        StoreError::Build(_) => unreachable!("the build closure cannot fail"),
+    })?;
+    Ok(())
 }
 
 struct LaunchCall<'a> {
@@ -225,6 +302,10 @@ struct LaunchCall<'a> {
     /// The work area `ensure` just produced — a hub path for a hub
     /// studio, the machine base's role dir for a machine studio.
     cwd: &'a str,
+    /// The prompt-changed notice a resume owes — the file under
+    /// `messages/` and its body — recorded in the same append as
+    /// `role.resumed`, so a crash cannot record one without the other.
+    prompt_notice: Option<(String, String)>,
 }
 
 /// The labels a role terminal carries (design.md "Role terminals").
@@ -375,6 +456,7 @@ impl Stage {
             runner_env,
             prompt_hash,
             cwd,
+            prompt_notice,
         } = call;
         // A runner's per-launch filesystem prep — cursor's
         // isolated tree — before anything starts. A failure is an
@@ -512,10 +594,17 @@ impl Stage {
             .get(&start.role)
             .and_then(|r| r.restart.as_ref())
             .and_then(|r| r.fresh.then_some(RESTARTED));
-        record(
-            dir,
-            start_event(start, launch, &address, start_reason, prompt_hash),
-        )?;
+        let kind = start_event(start, launch, &address, start_reason, prompt_hash);
+        match kind {
+            // A resume records its `role.resumed` and any owed `prompt
+            // changed` notice together — both or neither.
+            EventKind::RoleResumed { .. } => {
+                record_resume(dir, kind, &start.role, prompt_notice)?;
+            }
+            _ => {
+                record(dir, kind)?;
+            }
+        }
         crate::stagelog::stage_log!("started {} as {}", start.role, start.terminal);
         Ok(true)
     }
@@ -685,6 +774,7 @@ impl Stage {
                         actor: desired_actor(state, role).cloned(),
                         session_id: Some(session.clone()),
                         reason: Some(RECOVERED.into()),
+                        prompt_hash: None,
                     },
                 )?;
                 crate::stagelog::stage_log!("resumed {role} on live terminal {address}");
@@ -747,9 +837,22 @@ impl Stage {
                 };
                 // A fresh start renders the role's prompt file and
                 // gets the one line pointing at it (a file path for
-                // `devin`); a resume gets no first prompt.
-                let (prompt, prompt_hash) = match &start.resume {
-                    Some(_) => (None, None),
+                // `devin`); a resume renders the same file but passes
+                // no first prompt — the runner would ignore it. A
+                // resume's render failure is not fatal: the terminal
+                // was never asked to carry a prompt on a resume before,
+                // so it resumes without a hash and is told next time.
+                let (prompt, prompt_hash, prompt_file) = match &start.resume {
+                    Some(_) => match prompts::prepare(dir, studio, start, state) {
+                        Ok(file) => (None, prompts::file_sha256(&file), Some(file)),
+                        Err(e) => {
+                            crate::stagelog::stage_log!(
+                                "{}: prompt render failed on resume: {e}",
+                                start.role
+                            );
+                            (None, None, None)
+                        }
+                    },
                     None => {
                         let file = prompts::prepare(dir, studio, start, state)
                             .map_err(|e| Fail::refused(format!("prompt: {e}")))?;
@@ -762,8 +865,26 @@ impl Stage {
                         } else {
                             Some(line)
                         };
-                        (cmd_prompt, hash)
+                        (cmd_prompt, hash, None)
                     }
+                };
+                // A resume whose rendered prompt differs from the last
+                // recorded hash leaves the role working from old
+                // instructions: it is owed one notice naming the new
+                // file, delivered like any message (only when it is
+                // idle). An unchanged hash sends nothing.
+                let prompt_notice = match (&prompt_hash, prompt_file) {
+                    (Some(hash), Some(file))
+                        if start.resume.is_some()
+                            && state
+                                .roles
+                                .get(&start.role)
+                                .and_then(|r| r.prompt_hash.as_deref())
+                                != Some(hash.as_str()) =>
+                    {
+                        Some(prompt_notice_body(dir, start, &file)?)
+                    }
+                    _ => None,
                 };
                 let studio_dir = dir.to_string_lossy();
                 let ctx = LaunchCtx {
@@ -845,6 +966,7 @@ impl Stage {
                                 runner_env,
                                 prompt_hash,
                                 cwd: &cwd,
+                                prompt_notice,
                             })
                             .await?
                         {

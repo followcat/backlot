@@ -18,6 +18,13 @@ fn on(fg: Color, bg: Color) -> Style {
     Style::default().fg(fg).bg(bg)
 }
 
+/// Whether the kind tag fits beside the full title in `base_budget`
+/// columns — the "drops first" rule: only when the whole title still
+/// fits beside it does the tag show.
+pub(crate) fn tag_shows(base_budget: u16, full_w: u16, tag_w: u16) -> bool {
+    tag_w > 0 && full_w <= base_budget.saturating_sub(tag_w)
+}
+
 /// Draw one studio frame (`7`, `5`, or `3` rows tall).
 #[allow(clippy::too_many_arguments)]
 pub(super) fn draw_studio(
@@ -47,7 +54,16 @@ pub(super) fn draw_studio(
             buf[(x, y)].set_style(on(border, bg));
         }
     }
-    draw_chrome(buf, rect, label, selected, active, compose, palette);
+    draw_chrome(
+        buf,
+        rect,
+        label,
+        crate::panel::data::kind_tag(studio.studio.kind),
+        selected,
+        active,
+        compose,
+        palette,
+    );
 
     let inner = rect.width.saturating_sub(4);
     draw_state_row(buf, rect, inner, studio, status, bg, palette);
@@ -74,10 +90,12 @@ pub(super) fn draw_studio(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn draw_chrome(
     buf: &mut Buffer,
     rect: Rect,
     label: &StudioLabel,
+    kind_tag: Option<&'static str>,
     selected: bool,
     active: bool,
     compose: bool,
@@ -100,8 +118,26 @@ fn draw_chrome(
     put_text(buf, rect.x, rect.y, 1, tl, edge);
     put_text(buf, rect.x + 1, rect.y, 1, h, edge);
     let prefix = if active { "▸ " } else { "" };
-    let budget = rect.width.saturating_sub(6 + prefix.chars().count() as u16) as usize;
-    let id = label.fit(budget);
+    let base_budget = rect.width.saturating_sub(6 + prefix.chars().count() as u16);
+    // The kind tag sits after the id. It is the first thing to drop:
+    // it shows only while the full title still fits beside it, so a
+    // narrower frame keeps the id readable instead of squeezing a tag
+    // in and truncating the title.
+    let tag = kind_tag.map(str::to_string);
+    // `1 + tag` columns: the separating space the title already ends
+    // with, then the tag and its own trailing space.
+    let tag_w = tag
+        .as_ref()
+        .map(|t| t.chars().count() as u16 + 1)
+        .unwrap_or(0);
+    let full_w = crate::chrome::text::display_width(&label.full) as u16;
+    let show_tag = tag_shows(base_budget, full_w, tag_w);
+    let budget = if show_tag {
+        base_budget - tag_w
+    } else {
+        base_budget
+    };
+    let id = label.fit(budget as usize);
     let title = format!(" {prefix}{id} ");
     let title_style = on(
         if selected || compose {
@@ -113,8 +149,24 @@ fn draw_chrome(
     )
     .add_modifier(Modifier::BOLD);
     let title_w = title.chars().count() as u16;
-    let used = 2 + title_w;
     put_text(buf, rect.x + 2, rect.y, title_w, &title, title_style);
+    let mut used = 2 + title_w;
+    // The kind tag rides after the title in the dim secondary colour,
+    // never bold — a quiet cue, not a title (0.5 phase C2). The title
+    // already ends with a space, so the tag sits directly on `used`.
+    if let Some(tag) = tag.as_ref().filter(|_| show_tag) {
+        let tag_text = format!("{tag} ");
+        let tag_w = tag_text.chars().count() as u16;
+        put_text(
+            buf,
+            rect.x + used,
+            rect.y,
+            tag_w,
+            &tag_text,
+            on(elev.muted_surface, elev.surface),
+        );
+        used += tag_w;
+    }
     if active && used >= 5 {
         put_text(
             buf,

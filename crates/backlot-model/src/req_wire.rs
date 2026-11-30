@@ -7,7 +7,7 @@
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 
-use crate::event::{Priority, StudioMode};
+use crate::event::{Priority, StudioKind, StudioMode};
 pub use crate::req_catalog::*;
 pub use crate::req_results::*;
 
@@ -320,6 +320,10 @@ pub enum ReqAction {
         cast: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         mode: Option<StudioMode>,
+        /// `--kind`: the development kind recorded on `studio.created`;
+        /// absent leaves it for the producer to propose.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        studio_kind: Option<StudioKind>,
         #[serde(default, skip_serializing_if = "crate::event::is_false")]
         init: bool,
         #[serde(default, skip_serializing_if = "crate::event::is_false")]
@@ -328,6 +332,20 @@ pub enum ReqAction {
         ask: Option<String>,
         #[serde(default, skip_serializing_if = "crate::event::is_false")]
         dry_run: bool,
+    },
+    /// `studio kind --kind <k> --reason <r>`: the person records or
+    /// changes the studio's kind, or the producer writes down what the
+    /// person agreed (citing `Binding: #<seq>`). `as_role` is the
+    /// caller the local CLI would resolve from `--as`/`BACKLOT_ROLE`;
+    /// the stage applies the same role gate and reason rule.
+    #[serde(rename = "studio-kind")]
+    StudioKindSet {
+        studio: String,
+        studio_kind: StudioKind,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        reason: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        as_role: Option<String>,
     },
     StudioFinish {
         studio: String,
