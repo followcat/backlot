@@ -92,9 +92,12 @@ pub(crate) fn native_read_only() -> impl Iterator<Item = &'static str> {
 }
 
 /// Runners whose `"worktree"` `permission_profile` emits the exact same
-/// settings/flags as `"standard"`.
-pub(crate) const IDENTICAL_WORKTREE_RUNNERS: &[&str] =
-    &["devin", "agy", "cline", "codex", "opencode"];
+/// settings/flags as `"standard"` — either because their standard mode
+/// already auto-approves inside the role's own worktree (devin's
+/// `smart`, agy's `always-proceed`, cline's `--yolo`), or because no
+/// safe auto mode exists that keeps file writes inside the worktree
+/// (opencode).
+pub(crate) const IDENTICAL_WORKTREE_RUNNERS: &[&str] = &["devin", "agy", "cline", "opencode"];
 
 /// Worktree-scoped shell command stems pre-allowed in `"worktree"` for
 /// runners whose matcher splits compound commands per segment:
@@ -667,5 +670,7 @@ mod readonly_tests;
 mod resolve_tests;
 #[cfg(test)]
 mod work_tests;
+#[cfg(test)]
+mod worktree_auto_tests;
 #[cfg(test)]
 mod worktree_profile_tests;

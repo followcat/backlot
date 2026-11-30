@@ -28,8 +28,15 @@ pub const MODELS: &[&str] = &[
 ];
 
 pub fn plan(identity: &ActorIdentity, ctx: &LaunchCtx) -> Result<Launch, PlanError> {
-    let sandbox = match identity.permission_profile.as_str() {
-        "standard" | "worktree" | "readonly" => "workspace-write",
+    // `worktree` runs the strongest approval mode that keeps codex's
+    // own filesystem sandbox in place: `-s workspace-write` already
+    // confines every write to the working directory, so
+    // `-a never` auto-runs commands inside it and refuses (rather
+    // than prompting) anything the sandbox would not allow.
+    // `standard` and `readonly` keep `-a on-request`.
+    let (sandbox, approval) = match identity.permission_profile.as_str() {
+        "standard" | "readonly" => ("workspace-write", "on-request"),
+        "worktree" => ("workspace-write", "never"),
         other => return Err(PlanError::profile(other)),
     };
     let mut argv = vec!["codex".to_string()];
@@ -49,7 +56,7 @@ pub fn plan(identity: &ActorIdentity, ctx: &LaunchCtx) -> Result<Launch, PlanErr
         "-s".into(),
         sandbox.into(),
         "-a".into(),
-        "on-request".into(),
+        approval.into(),
     ]);
     if let Some(p) = ctx.prompt {
         argv.push(p.into());

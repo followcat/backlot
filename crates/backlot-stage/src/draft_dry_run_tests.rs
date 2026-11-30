@@ -1,6 +1,7 @@
 //! Fail-first tests for `studio new --dry-run` noting when a cast asks
 //! for `worktree` on runners whose `standard` and `worktree` profiles are
-//! identical (`devin`, `agy`, `cline`, `codex`, `opencode`).
+//! identical (`devin`, `agy`, `cline`, `opencode`). `codex` and `cmd`
+//! now differ and carry no note.
 
 use std::fs;
 use std::path::Path;
@@ -114,11 +115,17 @@ model = "opencode/m"
 permission_profile = "worktree"
 "#;
     let out = write_and_run_dry(&scratch, &env, &repo_dir, "mixed-a", mixed_cast);
-    assert!(out.contains("codex"), "{out}");
-    assert!(out.contains("opencode"), "{out}");
+    assert!(
+        out.contains("opencode"),
+        "opencode still matches standard under worktree: {out}"
+    );
     assert!(
         out.contains("same") || out.contains("identical"),
         "expected note explaining worktree matches standard: {out}"
+    );
+    assert!(
+        !out.contains("codex"),
+        "codex now has a distinct worktree profile: {out}"
     );
     assert!(
         !out.contains("cmd"),

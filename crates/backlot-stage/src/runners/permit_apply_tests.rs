@@ -65,6 +65,7 @@ fn apply_permits_writes_native_shell_and_edit_forms() {
         global_mcp: PathBuf::from("/tmp/mcp.json"),
         signals: PathBuf::from("/tmp/signals.jsonl"),
         readonly: false,
+        default_mode: None,
     }));
     apply_permits(&mut cmd, "cmd", &permits);
     let Prep::Cmd(p) = cmd.prep.unwrap() else {
@@ -138,6 +139,7 @@ fn exec_capable_rule_families_stay_ledger_only_and_devin_rules_are_cleaned() {
                     global_mcp: PathBuf::from("/tmp/mcp.json"),
                     signals: PathBuf::from("/tmp/signals.jsonl"),
                     readonly: false,
+                    default_mode: None,
                 }),
                 "cursor" => Prep::Cursor(super::cursor::CursorPrep {
                     root: PathBuf::from("/tmp/cursor"),

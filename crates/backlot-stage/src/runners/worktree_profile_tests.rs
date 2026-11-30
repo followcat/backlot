@@ -165,6 +165,9 @@ fn cmd_worktree_writes_diagnostics_scratch_dir_and_worktree_path_rules() {
             "missing READ_ONLY `{ro}` in {allow:?}"
         );
     }
+    // The build interpreter an actor runs inside its own worktree is
+    // auto-approved; `standard` keeps it gated.
+    assert!(allow.contains(&"Shell(python3:*)".to_string()), "{allow:?}");
     assert!(
         allow.contains(&format!("Shell(cd {wt_str}:*)")),
         "{allow:?}"
@@ -187,7 +190,6 @@ fn cmd_worktree_writes_diagnostics_scratch_dir_and_worktree_path_rules() {
         "Shell(uv:*)",
         "Shell(colab:*)",
         "Shell(python:*)",
-        "Shell(python3:*)",
         "Shell(bash -c:*)",
         "Shell(sh -c:*)",
     ] {
@@ -616,7 +618,7 @@ fn identical_worktree_runners_produce_same_plan_for_standard_and_worktree() {
 
     assert_eq!(
         IDENTICAL_WORKTREE_RUNNERS,
-        ["devin", "agy", "cline", "codex", "opencode"]
+        ["devin", "agy", "cline", "opencode"]
     );
     for runner in IDENTICAL_WORKTREE_RUNNERS {
         let c = LaunchCtx {
