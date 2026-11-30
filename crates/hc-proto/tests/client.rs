@@ -275,6 +275,57 @@ async fn eof_during_hello_is_closed() {
 }
 
 #[tokio::test]
+async fn machine_exec_sends_on_argv_cwd_timeout_and_decodes_base64() {
+    let (mut core, read, write) = fakecore::pair(64 * 1024);
+    let server = tokio::spawn(async move {
+        core.serve_hello(fakecore::ALL_METHODS).await;
+        let req = loop {
+            let req = core.read_request().await;
+            if req["method"] == "machine.exec" {
+                break req;
+            }
+        };
+        assert_eq!(req["params"]["on"], "host-b");
+        assert_eq!(
+            req["params"]["argv"],
+            json!(["git", "-C", "/repo", "status"])
+        );
+        assert_eq!(req["params"]["cwd"], "/repo");
+        assert_eq!(req["params"]["timeout"], 60.0);
+        assert_eq!(req["params"]["line"], serde_json::Value::Null);
+        core.reply(
+            &req["id"],
+            json!({
+                "stdout": hc_proto::base64::encode(b" M file\n"),
+                "stderr": hc_proto::base64::encode(b""),
+                "code": 0,
+                "signal": serde_json::Value::Null,
+                "timed_out": false,
+                "truncated": false,
+                "ms": 12,
+            }),
+        )
+        .await;
+        core
+    });
+    let client = client_open(read, write).await;
+    let out = timeout(client.machine_exec(hc_proto::exec::ExecParams {
+        on: Some("host-b".into()),
+        argv: vec!["git".into(), "-C".into(), "/repo".into(), "status".into()],
+        cwd: Some("/repo".into()),
+        timeout: Some(60.0),
+        ..Default::default()
+    }))
+    .await
+    .unwrap();
+    assert_eq!(out.code, Some(0));
+    assert!(!out.timed_out && !out.truncated);
+    assert_eq!(out.stdout_text().as_deref(), Some(" M file\n"));
+    assert_eq!(out.stderr_text().as_deref(), Some(""));
+    timeout(server).await.unwrap();
+}
+
+#[tokio::test]
 async fn typed_calls_cover_the_whole_surface() {
     let (mut core, read, write) = fakecore::pair(64 * 1024);
     let server = tokio::spawn(async move {
