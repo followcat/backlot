@@ -97,9 +97,20 @@ fn path_grant_validation_and_person_gate() {
     );
     let outside = scratch.files.join("checkout");
     fs::create_dir_all(&outside).unwrap();
+    let inside_state = scratch.dir.join("studios").join("acme-shop").join("work");
+    fs::create_dir_all(&inside_state).unwrap();
+    let above_state = scratch.dir.parent().unwrap().to_path_buf();
     for (path, why) in [
         ("/".to_string(), "root"),
         (scratch.dir.to_string_lossy().into_owned(), "state dir"),
+        (
+            inside_state.to_string_lossy().into_owned(),
+            "inside the state dir",
+        ),
+        (
+            above_state.to_string_lossy().into_owned(),
+            "a parent of the state dir",
+        ),
     ] {
         let err = crate::cli_testkit::refused(
             &env,
@@ -122,6 +133,14 @@ fn path_grant_validation_and_person_gate() {
         ),
     );
     assert!(err.contains("home"), "{err}");
+    let err = crate::cli_testkit::refused(
+        &henv,
+        &format!(
+            "permit grant --person director --path {} --reason x --as user",
+            scratch.files.display()
+        ),
+    );
+    assert!(err.contains("home"), "a parent of home: {err}");
     let err = crate::cli_testkit::refused(
         &env,
         &format!(

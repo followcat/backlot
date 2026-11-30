@@ -472,19 +472,28 @@ fn valid_path_grant(
     if resolved == Path::new("/") {
         return Err(Fail::refused("a path permit cannot name `/`"));
     }
+    // `Path::starts_with` compares whole components. A grant must not
+    // be the home directory or any ancestor of it. It must not contain
+    // the backlot state directory, where the ledgers would become
+    // editable, nor lie inside a studio or archive tree under it.
     if env
         .get("HOME")
-        .is_some_and(|h| !h.is_empty() && resolved == deepest_canonical(Path::new(h)))
+        .is_some_and(|h| !h.is_empty() && deepest_canonical(Path::new(h)).starts_with(&resolved))
     {
         return Err(Fail::refused(
-            "a path permit cannot name the person's home directory",
+            "a path permit cannot name the person's home directory or a parent of it",
         ));
     }
     let state_base = deepest_canonical(state_base);
     let studio_dir = deepest_canonical(studio_dir);
-    if resolved == state_base || resolved == studio_dir {
+    let ledger_trees = [
+        studio_dir,
+        state_base.join("studios"),
+        crate::store::archive_dir(&state_base),
+    ];
+    if state_base.starts_with(&resolved) || ledger_trees.iter().any(|d| resolved.starts_with(d)) {
         return Err(Fail::refused(
-            "a path permit cannot name the backlot state directory",
+            "a path permit cannot contain or lie inside the backlot state directory",
         ));
     }
     if secret_path(&resolved) {

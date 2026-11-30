@@ -215,6 +215,7 @@ fn apply_permits_writes_native_path_forms() {
         global_mcp: PathBuf::from("/tmp/mcp.json"),
         signals: PathBuf::from("/tmp/signals.jsonl"),
         readonly: false,
+        default_mode: None,
     }));
     apply_permits(&mut cmd, "cmd", &permits);
     let Prep::Cmd(p) = cmd.prep.unwrap() else {
