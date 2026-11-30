@@ -296,3 +296,19 @@ fn resolve_os_matches_resolve_precedence() {
         })
     );
 }
+
+/// The shipped binary hands only `COMMANDS` words to the studio CLI;
+/// `server` was missing, so `backlot server run|start|stop|adopt|service`
+/// fell through to the TUI's parser and failed with "unexpected argument".
+#[test]
+fn the_binary_routes_the_server_verb_to_the_studio_cli() {
+    let args: Vec<String> = ["server", "--help"].map(String::from).to_vec();
+    assert_eq!(
+        crate::cli::maybe_run(&args),
+        Some(std::process::ExitCode::SUCCESS)
+    );
+    // `--server <host>` alone is still the TUI's client flag, even for a
+    // host named `server`.
+    let tui: Vec<String> = ["--server", "server"].map(String::from).to_vec();
+    assert!(crate::cli::maybe_run(&tui).is_none());
+}
