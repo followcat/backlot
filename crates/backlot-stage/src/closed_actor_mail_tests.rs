@@ -127,6 +127,7 @@ fn verdict_sent(dir: &Path, review_seq: u64) {
             file: Some(format!("messages/{review_seq}-verdict.md")),
             purpose: None,
             source_seq: Some(review_seq),
+            about: None,
         },
     );
     append_ev(dir, "stage", EventKind::MessageDelivered { target: q });
