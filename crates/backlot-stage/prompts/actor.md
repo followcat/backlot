@@ -82,3 +82,15 @@ requested: fix what it names, then deliver again the same way.
   `backlot ask --run --why <reason> -- <command>`, then wait for the
   `outward` notice. Push the branch before asking to open a PR.
 {/writable}
+{#supervisor}
+
+## Consulting the supervisor
+
+When you are stuck on a hard decision after one real attempt, consult
+the supervisor instead of guessing: `backlot tell supervisor --file
+<file>` (actors add `--task <task>`). Include the task, the commit
+range, what you tried and what you need — the supervisor cannot see
+your context. An actor's studio allows at most {consult_cap} consults
+per task across all askers, and the director gets a copy of each actor
+consult.
+{/supervisor}

@@ -206,3 +206,15 @@ evaluate buildability and submit
   resume with `backlot resume --note <text>` (add `--false-positive` if the stop
   turned out to be unnecessary).
 {/design_gate}
+{#supervisor}
+
+## Consulting the supervisor
+
+When you are stuck on a hard decision after one real attempt, consult
+the supervisor instead of guessing: `backlot tell supervisor --file
+<file>` (actors add `--task <task>`). Include the task, the commit
+range, what you tried and what you need — the supervisor cannot see
+your context. An actor's studio allows at most {consult_cap} consults
+per task across all askers, and the director gets a copy of each actor
+consult.
+{/supervisor}

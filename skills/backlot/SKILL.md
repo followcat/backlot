@@ -7,7 +7,7 @@ description: Drive backlot studios — the coding agents a person directs like a
 
 backlot is a terminal client for the `hc` multiplexer with a studio layer. A studio is one
 requirement worked by a cast of agent CLIs: a producer you talk to, a director who splits,
-reviews and integrates the work, a writer who plans, and actors who do the tasks. An
+reviews and integrates the work, a writer who plans, actors who do the tasks, and an optional supervisor who answers hard consults. An
 append-only ledger records every step, and talking never moves a task — a `backlot` command does.
 
 ## Find the studio
@@ -119,3 +119,7 @@ file, a dry-run command or the card request text, and tell the person.
 `backlot guide <topic>` prints the docs of the installed version. Topics: `agents`, `design`,
 `guide`, `hollywood`, `ledger`, `limits`, `metrics`, `panel`, `plan`, `progress`, `requests`,
 `requirements`, `runners`, `server`, `testing`. `backlot guide --grep <word>` searches them all.
+
+## Consulting the supervisor
+
+When the studio has a supervisor and you are stuck after one real attempt, write the task, commit range, what you tried and what you need, then run `backlot tell supervisor --file <file> --as user`. Actor consults add `--task <task>`, are capped by the cast's `consult_cap`, and copy the director. The supervisor answers with a source-linked `consult-answer`.
