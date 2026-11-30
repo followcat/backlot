@@ -451,7 +451,7 @@ fn role_lifecycle_items(
         StudioAct::Permissions,
     )];
     out.push(item(
-        format!("Restart {}", role.name),
+        format!("Restart {}", role.title()),
         Some('r'),
         StudioAct::Restart,
     ));
@@ -462,7 +462,7 @@ fn role_lifecycle_items(
     if !role.fixed_seat() && allow_close {
         // An actor or held seat still closes; a fixed seat cannot.
         out.push(item(
-            format!("Close {}…", role.name),
+            format!("Close {}…", role.title()),
             Some('c'),
             StudioAct::Close,
         ));

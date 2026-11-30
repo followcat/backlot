@@ -268,7 +268,11 @@ pub(crate) fn draw(b: &mut Buffer, body: Rect, d: &NewStudio, p: &Palette, hits:
         );
         let runner = runners.get(row.runner);
         let cells = [
-            runner.map(|r| r.runner.as_str()).unwrap_or("-").to_string(),
+            if row.enabled {
+                runner.map(|r| r.runner.as_str()).unwrap_or("-").to_string()
+            } else {
+                "none".into()
+            },
             runner
                 .and_then(|r| r.models.get(row.model).cloned())
                 .unwrap_or_else(|| "-".into()),
@@ -405,7 +409,11 @@ pub(crate) fn draw(b: &mut Buffer, body: Rect, d: &NewStudio, p: &Palette, hits:
 fn detail_line(d: &NewStudio, runners: &[RunnerRow]) -> Option<(String, Option<String>)> {
     let row = d.cast.rows.get(d.cast.sel)?;
     let runner = runners.get(row.runner);
-    let name = runner.map(|r| r.runner.as_str()).unwrap_or("-");
+    let name = if row.enabled {
+        runner.map(|r| r.runner.as_str()).unwrap_or("-")
+    } else {
+        "none"
+    };
     let model = runner
         .and_then(|r| r.models.get(row.model))
         .map(String::as_str)

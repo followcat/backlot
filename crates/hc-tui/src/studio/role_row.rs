@@ -20,51 +20,136 @@ pub(crate) enum RoleBadge {
     Producer,
     Director,
     Writer,
+    Supervisor,
     Actor,
 }
 
-impl RoleBadge {
-    /// The ledger role key's badge — `producer`, `director`, `writer`
-    /// and anything under `actor`.
-    pub(crate) fn of_role(role: &str) -> Option<RoleBadge> {
-        match role {
-            "producer" => Some(RoleBadge::Producer),
-            "director" => Some(RoleBadge::Director),
-            "writer" => Some(RoleBadge::Writer),
-            _ if role.starts_with("actor") => Some(RoleBadge::Actor),
-            _ => None,
+/// One palette token name in the badge table.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum BadgeToken {
+    Mauve,
+    Blue,
+    Teal,
+    Rose,
+    Peach,
+}
+
+impl BadgeToken {
+    fn color(self, palette: &Palette) -> Color {
+        match self {
+            BadgeToken::Mauve => palette.mauve,
+            BadgeToken::Blue => palette.blue,
+            BadgeToken::Teal => palette.teal,
+            BadgeToken::Rose => palette.rose,
+            BadgeToken::Peach => palette.peach,
         }
+    }
+}
+
+struct BadgeSpec {
+    key: &'static str,
+    badge: RoleBadge,
+    glyph: &'static str,
+    token: BadgeToken,
+    title: &'static str,
+}
+
+/// The one badge table: role key → glyph, palette token and title.
+/// Actor keys are prefixes (`actor-<task>-c<n>`); fixed keys exact.
+const BADGES: &[BadgeSpec] = &[
+    BadgeSpec {
+        key: "producer",
+        badge: RoleBadge::Producer,
+        glyph: "Ⓟ",
+        token: BadgeToken::Mauve,
+        title: "Producer",
+    },
+    BadgeSpec {
+        key: "director",
+        badge: RoleBadge::Director,
+        glyph: "Ⓓ",
+        token: BadgeToken::Blue,
+        title: "Director",
+    },
+    BadgeSpec {
+        key: "writer",
+        badge: RoleBadge::Writer,
+        glyph: "Ⓦ",
+        token: BadgeToken::Teal,
+        title: "Writer",
+    },
+    BadgeSpec {
+        key: "supervisor",
+        badge: RoleBadge::Supervisor,
+        glyph: "Ⓢ",
+        token: BadgeToken::Rose,
+        title: "Supervising Producer",
+    },
+    BadgeSpec {
+        key: "actor",
+        badge: RoleBadge::Actor,
+        glyph: "Ⓐ",
+        token: BadgeToken::Peach,
+        title: "Actor",
+    },
+];
+
+impl RoleBadge {
+    /// The ledger role key's badge — fixed roles exactly, actors by prefix.
+    pub(crate) fn of_role(role: &str) -> Option<RoleBadge> {
+        BADGES
+            .iter()
+            .find(|s| s.key == role || (s.key == "actor" && role.starts_with("actor")))
+            .map(|s| s.badge)
     }
 
     /// The badge a glyph stands for — the drawing helper reads a label
     /// back to the role it colours.
     pub(crate) fn of_glyph(glyph: char) -> Option<RoleBadge> {
-        match glyph {
-            'Ⓟ' => Some(RoleBadge::Producer),
-            'Ⓓ' => Some(RoleBadge::Director),
-            'Ⓦ' => Some(RoleBadge::Writer),
-            'Ⓐ' => Some(RoleBadge::Actor),
-            _ => None,
-        }
+        BADGES
+            .iter()
+            .find(|s| s.glyph.chars().next() == Some(glyph))
+            .map(|s| s.badge)
     }
 
     pub(crate) fn glyph(self) -> &'static str {
-        match self {
-            RoleBadge::Producer => "Ⓟ",
-            RoleBadge::Director => "Ⓓ",
-            RoleBadge::Writer => "Ⓦ",
-            RoleBadge::Actor => "Ⓐ",
-        }
+        BADGES
+            .iter()
+            .find(|s| s.badge == self)
+            .map(|s| s.glyph)
+            .unwrap_or("")
     }
 
-    /// The role's fixed theme token: producer `mauve`, director `blue`,
-    /// writer `teal`, actor `peach`.
+    /// The role's fixed theme token from the badge table.
     pub(crate) fn color(self, palette: &Palette) -> Color {
-        match self {
-            RoleBadge::Producer => palette.mauve,
-            RoleBadge::Director => palette.blue,
-            RoleBadge::Writer => palette.teal,
-            RoleBadge::Actor => palette.peach,
+        BADGES
+            .iter()
+            .find(|s| s.badge == self)
+            .map(|s| s.token.color(palette))
+            .unwrap_or(palette.text)
+    }
+
+    /// The role title used where a menu or drawer has room.
+    pub(crate) fn title(self) -> &'static str {
+        BADGES
+            .iter()
+            .find(|s| s.badge == self)
+            .map(|s| s.title)
+            .unwrap_or("Role")
+    }
+}
+
+#[cfg(test)]
+mod badge_table_tests {
+    #[test]
+    fn badge_glyphs_are_unique() {
+        let mut seen = std::collections::BTreeSet::new();
+        for spec in super::BADGES {
+            assert!(
+                seen.insert(spec.glyph),
+                "duplicate badge glyph {}",
+                spec.glyph
+            );
         }
     }
 }
@@ -79,6 +164,7 @@ pub(crate) fn role_label(role: &RoleSummary) -> String {
     match (badge, role.task.as_deref()) {
         (RoleBadge::Actor, Some(task)) => format!("{} {task}", badge.glyph()),
         (RoleBadge::Actor, None) => format!("{} {}", badge.glyph(), role.name),
+        (RoleBadge::Supervisor, _) => format!("{} {}", badge.glyph(), badge.title()),
         _ => badge.glyph().to_string(),
     }
 }
