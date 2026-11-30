@@ -277,10 +277,12 @@ fn write_private(path: &Path, body: &[u8]) -> Result<(), Fail> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::TestDir;
 
     #[test]
     fn a_fresh_token_hashes_to_a_twelve_hex_rid_and_is_not_stored() {
-        let mut docs = RoleDocs::load(Path::new(""));
+        let dir = TestDir::new("backlot-role-docs");
+        let mut docs = RoleDocs::load(&dir);
         let (rid, token) = docs.issue("acme", "producer", "bl-acme-producer", 1);
         assert_eq!(rid.len(), 12);
         assert!(rid.bytes().all(|b| b.is_ascii_hexdigit()));
@@ -295,7 +297,8 @@ mod tests {
 
     #[test]
     fn a_relaunched_role_replaces_its_rid() {
-        let mut docs = RoleDocs::load(Path::new(""));
+        let dir = TestDir::new("backlot-role-docs");
+        let mut docs = RoleDocs::load(&dir);
         let (old, _) = docs.issue("acme", "producer", "bl-acme-producer", 1);
         let (new, _) = docs.issue("acme", "producer", "bl-acme-producer", 2);
         assert_ne!(old, new);
@@ -305,7 +308,8 @@ mod tests {
 
     #[test]
     fn a_remembered_ack_is_returned_for_a_duplicate() {
-        let mut docs = RoleDocs::load(Path::new(""));
+        let dir = TestDir::new("backlot-role-docs");
+        let mut docs = RoleDocs::load(&dir);
         let (rid, _) = docs.issue("acme", "producer", "bl-acme-producer", 1);
         let ack = RoleAck::ok_text("req-1", 1, "done");
         docs.remember(&rid, ack.clone());
