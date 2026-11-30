@@ -712,6 +712,7 @@ fn version_asks_the_launch_program() {
         role: "producer",
         checks: &[],
         answer_trust: true,
+        machine: false,
     };
     let ident = |runner: &str| ActorIdentity {
         runner: runner.into(),

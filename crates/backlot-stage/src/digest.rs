@@ -93,7 +93,16 @@ pub(crate) fn rank(it: &OutItem) -> u8 {
 /// (seq <n>)` section each. A stage-written notice's body is inlined;
 /// a role-written file and a report are named by path; a file-less
 /// message shows the `[backlot]` line it would have sent alone.
+#[cfg_attr(not(test), allow(dead_code))]
 pub fn body(items: &[OutItem], dir: &Path) -> String {
+    body_named(items, dir, dir)
+}
+
+/// [`body`] with a separate `name_dir` for the paths it names — the
+/// machine studio mirror for a machine role (B4 slice 4), so the digest's
+/// "read <path>" lines point where the role can read them, while the
+/// bodies are read from the hub `dir`.
+pub fn body_named(items: &[OutItem], dir: &Path, name_dir: &Path) -> String {
     let mut out = String::new();
     for it in items {
         let _ = writeln!(out, "## {} (seq {})\n", it.label(), it.seq());
@@ -109,7 +118,7 @@ pub fn body(items: &[OutItem], dir: &Path) -> String {
                             out.push('\n');
                         }
                         Err(_) => {
-                            let _ = writeln!(out, "read {}", dir.join(f).display());
+                            let _ = writeln!(out, "read {}", name_dir.join(f).display());
                         }
                     }
                 }
@@ -120,24 +129,24 @@ pub fn body(items: &[OutItem], dir: &Path) -> String {
                     }
                     // The file is gone — name it instead of failing.
                     Err(_) => {
-                        let _ = writeln!(out, "read {}", dir.join(f).display());
+                        let _ = writeln!(out, "read {}", name_dir.join(f).display());
                     }
                 },
                 // A role-written file is named, never inlined.
                 (_, Some(f)) => {
-                    let _ = writeln!(out, "read {}", dir.join(f).display());
+                    let _ = writeln!(out, "read {}", name_dir.join(f).display());
                 }
                 // A file-less message shows its own send line.
                 _ => {
                     let _ = writeln!(
                         out,
                         "{}",
-                        crate::deliver::line(&m.from, &m.to, None, m.purpose.as_deref(), dir)
+                        crate::deliver::line(&m.from, &m.to, None, m.purpose.as_deref(), name_dir)
                     );
                 }
             },
             OutItem::Report(r) => {
-                let _ = writeln!(out, "read {}", dir.join(&r.file).display());
+                let _ = writeln!(out, "read {}", name_dir.join(&r.file).display());
             }
         }
         out.push('\n');

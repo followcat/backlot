@@ -322,6 +322,7 @@ fn devin_hollywood_launch_writes_and_passes_a_prompt_file() {
             role: HOLLYWOOD,
             checks: &[],
             answer_trust: true,
+            machine: false,
         },
     )
     .expect("devin plan");
@@ -354,6 +355,7 @@ fn devin_hollywood_launch_writes_and_passes_a_prompt_file() {
             role: HOLLYWOOD,
             checks: &[],
             answer_trust: true,
+            machine: false,
         },
     )
     .expect("devin resume plan");

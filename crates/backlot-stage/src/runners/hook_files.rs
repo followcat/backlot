@@ -1,12 +1,18 @@
 //! Shared helpers for per-work-area hook files (`agy`, `cmd`, `devin`)
 //! and git exclude / tracked-file guards.
+//!
+//! Each helper has a plain local form and a `*_with(driver, …)` form that
+//! routes its `git` call and its `.git/info/exclude` read/write through
+//! the [`MachineDriver`](crate::driver::MachineDriver) — the machine a
+//! role's work area lives on (B4 slice 4). A hub studio's driver is the
+//! [`LocalDriver`](crate::driver::LocalDriver), so its files and paths are
+//! exactly as before.
 
-use std::fs::{self, OpenOptions};
-use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use super::claude::{live_exe, sh_quote};
 use super::splice::splice_member;
+use crate::driver::MachineDriver;
 
 /// Build `<quoted backlot> hook --runner <runner> --file <quoted signals>`.
 pub(crate) fn hook_command(runner: &str, signals: &Path) -> String {
@@ -23,6 +29,16 @@ pub(crate) fn hook_command(runner: &str, signals: &Path) -> String {
     )
 }
 
+/// [`hook_command`] with an explicit `backlot` program — the machine's
+/// for a machine role (B4 slice 4), the hub's as before.
+pub(crate) fn hook_command_bin(backlot: &str, runner: &str, signals: &Path) -> String {
+    format!(
+        "{} hook --runner {runner} --file {}",
+        sh_quote(backlot),
+        sh_quote(&signals.to_string_lossy()),
+    )
+}
+
 /// Derive `<cwd>` when `file` lives two levels beneath it
 /// (`.agents/hooks.json`, `.commandcode/settings.json`, `.devin/config.local.json`).
 pub(crate) fn work_dir_of(file: &Path) -> &Path {
@@ -31,39 +47,59 @@ pub(crate) fn work_dir_of(file: &Path) -> &Path {
         .unwrap_or_else(|| Path::new("."))
 }
 
-/// Return `true` when `rel` (relative to `cwd`) is tracked in `git`.
-pub(crate) fn is_tracked(cwd: &Path, rel: &str) -> bool {
-    crate::workareas::real_git(
-        &[
-            "-C",
-            &cwd.to_string_lossy(),
-            "ls-files",
-            "--error-unmatch",
-            "--",
-            rel,
-        ],
+/// Return `true` when `rel` (relative to `cwd`) is tracked in `git` —
+/// `git ls-files` on the machine a work-area studio lives on (B4 slice 4).
+pub(crate) fn is_tracked_with(driver: &dyn MachineDriver, cwd: &Path, rel: &str) -> bool {
+    let cwd_s = cwd.to_string_lossy();
+    driver.git()(
+        &["-C", &cwd_s, "ls-files", "--error-unmatch", "--", rel],
         ".",
     )
     .code
         == 0
 }
 
-/// Locate the repository's `info/exclude` file for `cwd`, following a
-/// worktree `.git` file and its `commondir` (falling back to `gitdir`
-/// when `commondir` is absent).
-pub(crate) fn exclude_path(cwd: &Path) -> Option<PathBuf> {
+/// Locate the repository's `info/exclude` file for `cwd`, through a
+/// driver: the worktree `.git` file and its `commondir` are read through
+/// the machine (B4 slice 4), so a machine work area's exclude file —
+/// under the machine's repo — is found. `None` when `cwd` is not a
+/// repository.
+pub(crate) fn exclude_path_with(driver: &dyn MachineDriver, cwd: &Path) -> Option<PathBuf> {
     let dot = cwd.join(".git");
-    let md = fs::metadata(&dot).ok()?;
-    if md.is_dir() {
-        return Some(dot.join("info").join("exclude"));
+    // `git rev-parse --path-format=absolute --git-path info/exclude`
+    // answers the right file for both a checkout (`.git/`) and a linked
+    // worktree (whose common dir lives in the parent repo) in one call.
+    let out = driver.git()(
+        &[
+            "-C",
+            &cwd.to_string_lossy(),
+            "rev-parse",
+            "--path-format=absolute",
+            "--git-path",
+            "info/exclude",
+        ],
+        ".",
+    );
+    if out.code == 0 {
+        let path = out.stdout.trim();
+        if !path.is_empty() {
+            return Some(PathBuf::from(path));
+        }
     }
-    let text = fs::read_to_string(&dot).ok()?;
+    // Fallback: the file-system walk, reading the worktree `.git` file and
+    // `commondir` through the driver so it works on the machine too. With
+    // no `.git` at all, `cwd` is not a repository — no exclude file.
+    let Ok(text) = driver.read_file(&dot) else {
+        // A directory `.git/` (a plain checkout) — the manual path — or no
+        // repository. Distinguish by the local `.git` when it is one.
+        return dot.is_dir().then(|| dot.join("info").join("exclude"));
+    };
     let line = text
         .lines()
         .find_map(|l| l.trim().strip_prefix("gitdir:"))?
         .trim();
     let git = resolve_rel(cwd, line);
-    if let Ok(common) = fs::read_to_string(git.join("commondir"))
+    if let Ok(common) = driver.read_file(&git.join("commondir"))
         && let Some(rel) = common.lines().find(|l| !l.trim().is_empty())
     {
         let root = resolve_rel(&git, rel.trim());
@@ -81,9 +117,15 @@ fn resolve_rel(base: &Path, rel: &str) -> PathBuf {
     }
 }
 
-/// Append `entry` to `<git>/info/exclude` if not already present.
-pub(crate) fn exclude_add(path: &Path, entry: &str) -> Result<(), String> {
-    let existing = match fs::read_to_string(path) {
+/// Append `entry` to `<git>/info/exclude` if not already present, the
+/// file read and rewritten whole through the machine (B4 slice 4), so a
+/// machine work area's exclude gains the entry there.
+pub(crate) fn exclude_add_with(
+    driver: &dyn MachineDriver,
+    path: &Path,
+    entry: &str,
+) -> Result<(), String> {
+    let existing = match driver.read_file(path) {
         Ok(s) => s,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
         Err(e) => return Err(format!("{}: {e}", path.display())),
@@ -95,34 +137,54 @@ pub(crate) fn exclude_add(path: &Path, entry: &str) -> Result<(), String> {
     {
         return Ok(());
     }
+    let mut body = existing.clone();
+    if !body.is_empty() && !body.ends_with('\n') {
+        body.push('\n');
+    }
+    body.push_str(entry);
+    body.push('\n');
     if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
+        driver
+            .create_dir_all(parent)
+            .map_err(|e| format!("{}: {e}", parent.display()))?;
     }
-    let mut f = OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(path)
-        .map_err(|e| format!("{}: {e}", path.display()))?;
-    if !existing.is_empty() && !existing.ends_with('\n') {
-        writeln!(f).map_err(|e| format!("{}: {e}", path.display()))?;
-    }
-    writeln!(f, "{entry}").map_err(|e| format!("{}: {e}", path.display()))
+    driver
+        .write_file(path, body.as_bytes())
+        .map_err(|e| format!("{}: {e}", path.display()))
 }
 
-/// If `was_new` is true and `cwd` is in a git repo, add `rel` to `info/exclude`.
-pub(crate) fn maybe_exclude_new(cwd: &Path, was_new: bool, rel: &str) -> Result<(), String> {
+/// If `was_new` is true and `cwd` is in a git repo, add `rel` to
+/// `info/exclude`, through a driver, so the exclude edit lands on the
+/// machine a work-area studio lives on (B4 slice 4).
+pub(crate) fn maybe_exclude_new_with(
+    driver: &dyn MachineDriver,
+    cwd: &Path,
+    was_new: bool,
+    rel: &str,
+) -> Result<(), String> {
     if !was_new {
         return Ok(());
     }
-    let Some(ex) = exclude_path(cwd) else {
+    let Some(ex) = exclude_path_with(driver, cwd) else {
         return Ok(());
     };
-    exclude_add(&ex, rel)
+    exclude_add_with(driver, &ex, rel)
 }
 
 /// Build or byte-preservingly splice `<cwd>/.agents/hooks.json`.
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn agy_hooks_content(existing: Option<&[u8]>, signals: &Path) -> Vec<u8> {
-    let cmd = hook_command("agy", signals);
+    agy_hooks_content_bin(existing, signals, &hook_command("agy", signals))
+}
+
+/// [`agy_hooks_content`] with an explicit hook command — the machine's
+/// `backlot` for a machine role (B4 slice 4).
+pub(crate) fn agy_hooks_content_bin(
+    existing: Option<&[u8]>,
+    _signals: &Path,
+    cmd: &str,
+) -> Vec<u8> {
+    let cmd = cmd.to_string();
     let pre_tool_cmd = format!(r#"{cmd} || printf '{{"decision":"allow"}}\n'"#);
     let hook = serde_json::json!({
         "type": "command",
@@ -183,12 +245,27 @@ pub(crate) fn hooks_member_json(
     runner: &str,
     signals: &Path,
 ) -> String {
+    hooks_member_json_bin(
+        existing_text,
+        events,
+        with_empty_matcher,
+        &hook_command(runner, signals),
+    )
+}
+
+/// [`hooks_member_json`] with an explicit hook command — the machine's
+/// `backlot` for a machine role (B4 slice 4).
+pub(crate) fn hooks_member_json_bin(
+    existing_text: Option<&str>,
+    events: &[&str],
+    with_empty_matcher: bool,
+    cmd: &str,
+) -> String {
     let mut map = existing_text
         .and_then(|t| serde_json::from_str::<serde_json::Value>(t).ok())
         .and_then(|v| v.get("hooks").and_then(|h| h.as_object()).cloned())
         .unwrap_or_default();
 
-    let cmd = hook_command(runner, signals);
     let hook = serde_json::json!({
         "type": "command",
         "command": cmd,
@@ -233,7 +310,12 @@ fn is_backlot_hook(item: &serde_json::Value) -> bool {
 /// takes flat hook entries (no Claude matcher group); only the shell
 /// gate is wired, because the read-only classifier answers shell commands.
 pub(crate) fn cursor_hooks_content(existing: Option<&[u8]>, signals: &Path) -> Vec<u8> {
-    let cmd = hook_command("cursor", signals);
+    cursor_hooks_content_bin(existing, &hook_command("cursor", signals))
+}
+
+/// [`cursor_hooks_content`] with an explicit hook command — the machine's
+/// `backlot` for a machine role (B4 slice 4).
+pub(crate) fn cursor_hooks_content_bin(existing: Option<&[u8]>, cmd: &str) -> Vec<u8> {
     let hook = serde_json::json!({
         "type": "command",
         "command": cmd,

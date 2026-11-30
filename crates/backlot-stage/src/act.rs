@@ -5,7 +5,7 @@
 //! live terminal to adopt.
 
 use std::collections::BTreeMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use backlot_model::EventBy;
 use backlot_model::event::{ActorIdentity, Event, EventKind, NewEvent, RECOVERED, RESTARTED};
@@ -240,6 +240,118 @@ fn prompt_notice_body(
     Ok((format!("messages/prompt-{}.md", start.role), body))
 }
 
+/// The `prompt changed` notice body for a **machine** role: the target is
+/// the machine path the prompt file lives at (readable on the machine),
+/// so no hub file is touched (B4 slice 4).
+fn machine_prompt_notice_body(start: &Start, prompt_file: &Path) -> (String, String) {
+    let body = format!(
+        "Your role prompt was updated (backlot {}). Read {} now and follow it from here on; your work so far and the studio's records still stand.\n",
+        env!("CARGO_PKG_VERSION"),
+        prompt_file.display()
+    );
+    (format!("messages/prompt-{}.md", start.role), body)
+}
+
+/// A rendered machine role's prompt: the first prompt (fresh start), the
+/// text hash for the ledger, and the file a resume's notice names.
+type MachinePrompt = (Option<String>, Option<String>, Option<PathBuf>);
+
+/// Render a machine role's prompt on the hub, mirror the studio files it
+/// names, and write the prompt (and `devin`'s first-prompt file) to the
+/// machine role dir (B4 slice 4). Returns `(first prompt, hash, file)`:
+/// the first prompt for a fresh start, the text hash for the ledger, and
+/// the file the resume's notice names. This runs on a blocking thread —
+/// its file calls block on the worker bridge.
+#[allow(clippy::too_many_arguments)]
+fn machine_prompt(
+    machine: &str,
+    base: &str,
+    exec: crate::remote_git::ExecBridge,
+    files: crate::remote_git::FileBridge,
+    hub_dir: &Path,
+    studio: &str,
+    cwd: &str,
+    start: &Start,
+    state: &StudioState,
+    resume: bool,
+    devin: bool,
+) -> Result<MachinePrompt, Fail> {
+    let remote = crate::driver::HcRemoteDriver::with_bridges(
+        machine,
+        crate::driver::shared_git(),
+        exec,
+        files,
+    );
+    let mirror = crate::studio_mirror::StudioMirror::new(&remote, Path::new(base));
+    let machine_role_dir = Path::new(base).join("roles").join(&start.role);
+    let view = prompts::machine_view(hub_dir, cwd, &mirror.root_str(), start, state, None);
+    let prepared = prompts::prepare_machine(
+        &remote,
+        &mirror,
+        &machine_role_dir,
+        studio,
+        start,
+        state,
+        &view,
+    );
+    if resume {
+        return match prepared {
+            Ok((file, text)) => Ok((
+                None,
+                Some(prompts::text_sha256(&text)),
+                Some(PathBuf::from(file)),
+            )),
+            Err(e) => {
+                crate::stagelog::stage_log!("{}: prompt render failed on resume: {e}", start.role);
+                Ok((None, None, None))
+            }
+        };
+    }
+    let (file, text) = prepared.map_err(|e| Fail::refused(format!("prompt: {e}")))?;
+    let hash = Some(prompts::text_sha256(&text));
+    let line = prompts::first_line(Path::new(&file));
+    let cmd_prompt = if devin {
+        let f = prompts::first_file_machine(&remote, &machine_role_dir, &start.role, &line)
+            .map_err(|e| Fail::refused(format!("prompt: {e}")))?;
+        Some(f)
+    } else {
+        Some(line)
+    };
+    Ok((cmd_prompt, hash, None))
+}
+
+/// The role's pre-launch files through one driver: the runner's prep, its
+/// hook settings (or a truncated signals file), and the guard shims. The
+/// outer `Option` is the prep's note when a prep ran; the inner result is
+/// that prep's own verdict. `backlot` overrides the shims' and hooks'
+/// program (a machine role's), `None` uses `exe_dir/backlot`.
+fn write_launch_files(
+    driver: &dyn crate::driver::MachineDriver,
+    prep: &Option<runners::Prep>,
+    hooks: &Option<runners::HookSetup>,
+    signals: Option<&Path>,
+    role_dir: &Path,
+    exe_dir: &str,
+    backlot: Option<&str>,
+) -> Result<Option<Result<Option<runners::PrepNote>, String>>, Fail> {
+    let prep_result = prep
+        .as_ref()
+        .map(|p| runners::prepare_with(driver, p, backlot));
+    if let Some(hooks) = hooks {
+        prepare_hooks_with(driver, hooks).map_err(|e| Fail::refused(format!("hook files: {e}")))?;
+    } else if let Some(sig) = signals {
+        runners::truncate_signals_with(driver, sig)
+            .map_err(|e| Fail::refused(format!("hook files: {e}")))?;
+    }
+    match backlot {
+        Some(bin) => crate::guard::prepare_role_bin(driver, role_dir, bin)
+            .map_err(|e| Fail::refused(format!("guard files: {e}")))?,
+        None => crate::guard::prepare_role_with(driver, role_dir, exe_dir)
+            .map_err(|e| Fail::refused(format!("guard files: {e}")))?,
+    }
+    Ok(prep_result)
+}
+
 /// Record `role.resumed` and, when one is owed, its `prompt changed`
 /// notice in one append: a crash can never record the new hash without
 /// the notice it owed, nor queue the notice without the hash that keeps
@@ -392,6 +504,15 @@ impl Stage {
                 base
             }
         };
+        // The clone source is resolved on the hub first (B4 slice 4,
+        // decision 7): a URL is used as given, a hub repo becomes its
+        // `remote.origin.url`, a hub repo with no origin is refused, and a
+        // path on the machine passes through. This runs real `git` on the
+        // hub, cheap and off the machine.
+        let source = match workareas::resolve_clone_source(&start.repo) {
+            Ok(source) => source,
+            Err(fail) => return Ok(Err(fail)),
+        };
         // Git runs on the machine through `machine.exec{on}`. The git seam
         // is synchronous but the stage's runtime is current-thread and the
         // core's pump runs on it, so a blocking remote git call must run on
@@ -399,7 +520,6 @@ impl Stage {
         // reply and the tick would deadlock.
         let machine_name = machine.to_string();
         let exec = self.exec_bridge.clone();
-        let repo_in = start.repo.clone();
         let base_in = base.clone();
         let studio_in = studio.to_string();
         let area_in = area.clone();
@@ -412,9 +532,9 @@ impl Stage {
             );
             let mut git = remote.owned_git();
             // The clean clone: a machine studio binds a clone the stage
-            // makes from the given repo — a path on the machine or a git
-            // URL — never the person's working checkout (decision 7).
-            let repo = workareas::ensure_clone(&mut *git, &repo_in, &base_in)?;
+            // makes from the resolved source — a path on the machine or a
+            // git URL — never the person's working checkout (decision 7).
+            let repo = workareas::ensure_clone(&mut *git, &source, &base_in)?;
             // The worktrees go under the machine base. A workspace on a
             // machine is a single clone, so `members` is empty here.
             workareas::ensure(
@@ -458,12 +578,94 @@ impl Stage {
             cwd,
             prompt_notice,
         } = call;
-        // A runner's per-launch filesystem prep — cursor's
-        // isolated tree — before anything starts. A failure is an
-        // attention, not a half-configured role; the start retries
-        // each tick. A healed open root gets one informational
-        // attention: the detail names the path suffix only.
-        match launch.prep.as_ref().map(runners::prepare) {
+        // A machine studio's role files (hooks, shims, prep) land on the
+        // machine through the remote driver; a hub role's on the hub
+        // through the stage's own. The cwd is the work area `ensure`
+        // produced: a hub path for a hub studio, the machine work area for
+        // a machine studio (B4 slice 3).
+        let machine = state.studio.as_ref().and_then(|s| s.machine.clone());
+        let base = state.studio.as_ref().and_then(|s| s.worker_dir.clone());
+        let remote;
+        let driver: &dyn crate::driver::MachineDriver = match &machine {
+            Some(name) => {
+                remote = crate::driver::HcRemoteDriver::with_bridges(
+                    name.clone(),
+                    self.git.clone(),
+                    self.exec_bridge.clone(),
+                    self.files_bridge.clone(),
+                );
+                &remote
+            }
+            None => &*self.driver,
+        };
+        // The `backlot` a machine role's shims and hooks name: the
+        // machine's `<base>/bin/backlot` until slice 8 installs one; a hub
+        // role's is this exe's directory (unchanged).
+        // B4 slice 8: install the hub's own `backlot` at `<base>/bin/backlot`.
+        let machine_backlot = base
+            .as_deref()
+            .map(|b| format!("{}/bin/backlot", b.trim_end_matches('/')));
+        // The role's files — runner prep, hook settings/signals, guard
+        // shims — are written before `terminal.run`. A hub role writes
+        // them on the hub through `self.driver`; a machine role writes
+        // them on the machine through the remote driver, whose file calls
+        // block on the worker bridge and so run off the current-thread
+        // runtime (the `machine.exec` rule). The result is the prep note.
+        let role_dir = match (&machine, &base) {
+            (Some(_), Some(base)) => Path::new(base).join("roles").join(&start.role),
+            _ => dir.join("roles").join(&start.role),
+        };
+        let role_dir_in = role_dir.clone();
+        let exe_dir = self.exe_dir.clone();
+        let backlot_in = machine_backlot.clone();
+        let prep_in = launch.prep.clone();
+        let hooks_in = launch.hooks.clone();
+        let signals_in = launch
+            .prep
+            .as_ref()
+            .and_then(runners::prep_signals_file)
+            .map(Path::to_path_buf);
+        let exec_b = self.exec_bridge.clone();
+        let files_b = self.files_bridge.clone();
+        let machine_in = machine.clone();
+        let prep_result = match machine_in {
+            Some(name) => {
+                // `self.git` is an `Rc` and cannot cross a thread; the
+                // machine's git runs through the exec bridge anyway, so the
+                // blocking thread builds its own runner.
+                tokio::task::spawn_blocking(move || {
+                    let remote = crate::driver::HcRemoteDriver::with_bridges(
+                        name,
+                        crate::driver::shared_git(),
+                        exec_b,
+                        files_b,
+                    );
+                    write_launch_files(
+                        &remote,
+                        &prep_in,
+                        &hooks_in,
+                        signals_in.as_deref(),
+                        &role_dir_in,
+                        &exe_dir,
+                        backlot_in.as_deref(),
+                    )
+                })
+                .await
+                .map_err(|e| Fail::refused(format!("machine files task: {e}")))??
+            }
+            None => write_launch_files(
+                &*self.driver,
+                &prep_in,
+                &hooks_in,
+                signals_in.as_deref(),
+                &role_dir,
+                &self.exe_dir,
+                None,
+            )?,
+        };
+        // A runner's prep failure is an attention, not a half-configured
+        // role; the start retries each tick.
+        match prep_result {
             Some(Err(detail)) => {
                 let reason = launch
                     .prep
@@ -514,37 +716,6 @@ impl Stage {
             }
             _ => {}
         }
-        // S9f: the per-session hook files — settings rewritten,
-        // signals truncated — at every start and resume, so a moved
-        // binary or studio directory heals on the next launch.
-        if let Some(hooks) = &launch.hooks {
-            prepare_hooks_with(&*self.driver, hooks)
-                .map_err(|e| Fail::refused(format!("hook files: {e}")))?;
-        } else if let Some(sig) = launch.prep.as_ref().and_then(runners::prep_signals_file) {
-            runners::truncate_signals_with(&*self.driver, sig)
-                .map_err(|e| Fail::refused(format!("hook files: {e}")))?;
-        }
-        let role_dir = dir.join("roles").join(&start.role);
-        crate::guard::prepare_role_with(&*self.driver, &role_dir, &self.exe_dir)
-            .map_err(|e| Fail::refused(format!("guard files: {e}")))?;
-        // The cwd is the work area `ensure` produced: a hub path for a
-        // hub studio, the machine base's own role dir for a machine
-        // studio (B4 slice 3). A studio with a machine launches on it:
-        // `terminal.run{on}` and the answer's `host-b/t7`, which the
-        // ledger records and every later call addresses.
-        let machine = state.studio.as_ref().and_then(|s| s.machine.clone());
-        let remote;
-        let driver: &dyn crate::driver::MachineDriver = match &machine {
-            Some(name) => {
-                remote = crate::driver::HcRemoteDriver::with_exec(
-                    name.clone(),
-                    self.git.clone(),
-                    self.exec_bridge.clone(),
-                );
-                &remote
-            }
-            None => &*self.driver,
-        };
         let run = driver
             .run(
                 &self.client,
@@ -835,6 +1006,13 @@ impl Stage {
                         return Ok(());
                     }
                 };
+                // A machine studio's role dir lives on the machine, under
+                // its base (B4 slice 4): `<base>/roles/<role>/`. Its
+                // prompt, hooks, shims and signals all land there, and the
+                // prompt's studio files are mirrored so the role can read
+                // them. A hub role's paths are exactly as before.
+                let machine = state.studio.as_ref().and_then(|s| s.machine.clone());
+                let base = state.studio.as_ref().and_then(|s| s.worker_dir.clone());
                 // A fresh start renders the role's prompt file and
                 // gets the one line pointing at it (a file path for
                 // `devin`); a resume renders the same file but passes
@@ -842,31 +1020,70 @@ impl Stage {
                 // resume's render failure is not fatal: the terminal
                 // was never asked to carry a prompt on a resume before,
                 // so it resumes without a hash and is told next time.
-                let (prompt, prompt_hash, prompt_file) = match &start.resume {
-                    Some(_) => match prompts::prepare(dir, studio, start, state) {
-                        Ok(file) => (None, prompts::file_sha256(&file), Some(file)),
-                        Err(e) => {
-                            crate::stagelog::stage_log!(
-                                "{}: prompt render failed on resume: {e}",
-                                start.role
-                            );
-                            (None, None, None)
+                //
+                // A machine role's prompt is rendered on the hub but
+                // written to the machine role dir through the driver, with
+                // its fields naming machine paths (B4 slice 4). The file
+                // calls block on the worker bridge, and the stage's
+                // runtime is current-thread, so this runs off-thread — the
+                // same rule `machine.exec` follows in `ensure`.
+                let (prompt, prompt_hash, prompt_file) = match (&machine, &base) {
+                    (Some(name), Some(base)) => {
+                        let machine_name = name.clone();
+                        let base_in = base.clone();
+                        let exec = self.exec_bridge.clone();
+                        let files = self.files_bridge.clone();
+                        let hub_dir = dir.to_path_buf();
+                        let studio_in = studio.to_string();
+                        let cwd_in = cwd.clone();
+                        let start_in = start.clone();
+                        let state_in = state.clone();
+                        let resume = start.resume.is_some();
+                        let devin = start.actor.runner == "devin";
+                        tokio::task::spawn_blocking(move || {
+                            machine_prompt(
+                                &machine_name,
+                                &base_in,
+                                exec,
+                                files,
+                                &hub_dir,
+                                &studio_in,
+                                &cwd_in,
+                                &start_in,
+                                &state_in,
+                                resume,
+                                devin,
+                            )
+                        })
+                        .await
+                        .map_err(|e| Fail::refused(format!("machine prompt task: {e}")))??
+                    }
+                    _ => match &start.resume {
+                        Some(_) => match prompts::prepare(dir, studio, start, state) {
+                            Ok(file) => (None, prompts::file_sha256(&file), Some(file)),
+                            Err(e) => {
+                                crate::stagelog::stage_log!(
+                                    "{}: prompt render failed on resume: {e}",
+                                    start.role
+                                );
+                                (None, None, None)
+                            }
+                        },
+                        None => {
+                            let file = prompts::prepare(dir, studio, start, state)
+                                .map_err(|e| Fail::refused(format!("prompt: {e}")))?;
+                            let hash = prompts::file_sha256(&file);
+                            let line = prompts::first_line(&file);
+                            let cmd_prompt = if start.actor.runner == "devin" {
+                                let f = prompts::first_file(dir, &start.role, &line)
+                                    .map_err(|e| Fail::refused(format!("prompt: {e}")))?;
+                                Some(f.to_string_lossy().into_owned())
+                            } else {
+                                Some(line)
+                            };
+                            (cmd_prompt, hash, None)
                         }
                     },
-                    None => {
-                        let file = prompts::prepare(dir, studio, start, state)
-                            .map_err(|e| Fail::refused(format!("prompt: {e}")))?;
-                        let hash = prompts::file_sha256(&file);
-                        let line = prompts::first_line(&file);
-                        let cmd_prompt = if start.actor.runner == "devin" {
-                            let f = prompts::first_file(dir, &start.role, &line)
-                                .map_err(|e| Fail::refused(format!("prompt: {e}")))?;
-                            Some(f.to_string_lossy().into_owned())
-                        } else {
-                            Some(line)
-                        };
-                        (cmd_prompt, hash, None)
-                    }
                 };
                 // A resume whose rendered prompt differs from the last
                 // recorded hash leaves the role working from old
@@ -882,12 +1099,29 @@ impl Stage {
                                 .and_then(|r| r.prompt_hash.as_deref())
                                 != Some(hash.as_str()) =>
                     {
-                        Some(prompt_notice_body(dir, start, &file)?)
+                        match &machine {
+                            // A machine role's prompt file is on the
+                            // machine; the notice names that path (the
+                            // role reads it there) without touching it.
+                            Some(_) => Some(machine_prompt_notice_body(start, &file)),
+                            None => Some(prompt_notice_body(dir, start, &file)?),
+                        }
                     }
                     _ => None,
                 };
                 let studio_dir = dir.to_string_lossy();
+                // A machine role's runner plans from the machine paths
+                // (its role dir, the machine's `backlot`); a hub role's
+                // stay the hub's own.
+                let (launch_studio_dir, launch_machine) = match &base {
+                    Some(base) if machine.is_some() => {
+                        (base.trim_end_matches('/').to_string(), true)
+                    }
+                    _ => (studio_dir.into_owned(), false),
+                };
+                let studio_dir = launch_studio_dir;
                 let ctx = LaunchCtx {
+                    machine: launch_machine,
                     terminal: &start.terminal,
                     cwd: &cwd,
                     prompt: prompt.as_deref(),

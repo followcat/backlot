@@ -30,7 +30,7 @@ use std::path::{Path, PathBuf};
 
 use backlot_model::ActorIdentity;
 
-use super::splice::{splice_member, splice_permissions, write600};
+use super::splice::{splice_member, splice_permissions};
 use super::{Launch, LaunchCtx, PlanError, Prep, Session, predates_start};
 
 /// The attention reason a failed `prepare` raises.
@@ -292,14 +292,30 @@ fn settings_content_for(
 /// lands mode 600 like every stage-written file; always `Ok(None)` —
 /// the workdir itself is the boundary and there is no open-dir drift
 /// to report.
+#[cfg_attr(not(test), allow(dead_code))]
 pub fn prepare(p: &AgyPrep) -> Result<Option<super::PrepNote>, String> {
+    prepare_with(&crate::driver::LocalDriver::new(), p, None)
+}
+
+/// [`prepare`] through a driver, so a machine role's settings, hooks and
+/// exclude edit land on the machine (B4 slice 4). `backlot` overrides the
+/// hook command's program — the machine's `<studio_dir>/bin/backlot`.
+pub fn prepare_with(
+    driver: &dyn crate::driver::MachineDriver,
+    p: &AgyPrep,
+    backlot: Option<&str>,
+) -> Result<Option<super::PrepNote>, String> {
     let dir = p
         .settings
         .parent()
         .filter(|d| !d.as_os_str().is_empty())
         .unwrap_or_else(|| Path::new("."));
-    std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-    let existing = std::fs::read(&p.settings).ok();
+    driver
+        .create_dir_all(dir)
+        .map_err(|e| format!("{}: {e}", dir.display()))?;
+    let existing = driver.read_file(&p.settings).ok().map(String::into_bytes);
+    // A machine work area is not on this host, so `canonicalize` cannot
+    // resolve it; the machine's own spelling is what agy trusts there.
     let trusted = p.trusted_workspace.as_deref().map(|ws| {
         let target = if ws.as_os_str().is_empty() {
             Path::new(".")
@@ -317,20 +333,33 @@ pub fn prepare(p: &AgyPrep) -> Result<Option<super::PrepNote>, String> {
         p.readonly,
         &p.allow,
     )?;
-    write600(&p.settings, &bytes).map_err(|e| format!("{}: {e}", p.settings.display()))?;
+    driver
+        .write_file_mode(&p.settings, &bytes, 0o600)
+        .map_err(|e| format!("{}: {e}", p.settings.display()))?;
 
     const REL: &str = ".agents/hooks.json";
     let cwd = super::hook_files::work_dir_of(&p.hooks);
-    if super::hook_files::is_tracked(cwd, REL) {
+    if super::hook_files::is_tracked_with(driver, cwd, REL) {
         return Ok(Some(super::PrepNote::HooksUnavailable(REL)));
     }
-    let was_new = !p.hooks.exists();
+    let was_new = driver.read_file(&p.hooks).is_err();
     let hdir = p.hooks.parent().unwrap_or_else(|| Path::new("."));
-    std::fs::create_dir_all(hdir).map_err(|e| format!("{}: {e}", hdir.display()))?;
-    let existing_hooks = std::fs::read(&p.hooks).ok();
-    let hook_bytes = super::hook_files::agy_hooks_content(existing_hooks.as_deref(), &p.signals);
-    write600(&p.hooks, &hook_bytes).map_err(|e| format!("{}: {e}", p.hooks.display()))?;
-    super::hook_files::maybe_exclude_new(cwd, was_new, REL)?;
+    driver
+        .create_dir_all(hdir)
+        .map_err(|e| format!("{}: {e}", hdir.display()))?;
+    let existing_hooks = driver.read_file(&p.hooks).ok().map(String::into_bytes);
+    let hook_bytes = match backlot {
+        Some(b) => super::hook_files::agy_hooks_content_bin(
+            existing_hooks.as_deref(),
+            &p.signals,
+            &super::hook_files::hook_command_bin(b, "agy", &p.signals),
+        ),
+        None => super::hook_files::agy_hooks_content(existing_hooks.as_deref(), &p.signals),
+    };
+    driver
+        .write_file_mode(&p.hooks, &hook_bytes, 0o600)
+        .map_err(|e| format!("{}: {e}", p.hooks.display()))?;
+    super::hook_files::maybe_exclude_new_with(driver, cwd, was_new, REL)?;
     Ok(None)
 }
 

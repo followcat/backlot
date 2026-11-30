@@ -140,6 +140,11 @@ impl MachineDriver for RecordingDriver {
         self.inner.write_file(path, body)
     }
 
+    fn write_file_mode(&self, path: &Path, body: &[u8], mode: u32) -> std::io::Result<()> {
+        self.note(format!("write_file_mode {} {mode:04o}", path.display()));
+        self.inner.write_file_mode(path, body, mode)
+    }
+
     fn write_executable(&self, path: &Path, body: &str) -> std::io::Result<()> {
         self.note(format!("write_executable {}", path.display()));
         self.inner.write_executable(path, body)

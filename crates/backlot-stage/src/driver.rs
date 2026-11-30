@@ -113,11 +113,22 @@ pub trait MachineDriver {
     fn create_dir_all(&self, path: &Path) -> io::Result<()>;
     /// Write a role's file, replacing what is there.
     fn write_file(&self, path: &Path, body: &[u8]) -> io::Result<()>;
+    /// Write a role's file with an exact mode (0o600 for a setting, 0o755
+    /// for a script). The hub sets the mode after writing; the machine
+    /// `chmod`s over `machine.exec`, because `file.write` carries no mode.
+    fn write_file_mode(&self, path: &Path, body: &[u8], mode: u32) -> io::Result<()>;
     /// Write an executable role file — a guard shim or git hook —
     /// atomically and with the executable bit.
     fn write_executable(&self, path: &Path, body: &str) -> io::Result<()>;
     /// Read a file the stage wrote for a role back.
     fn read_file(&self, path: &Path) -> io::Result<String>;
+    /// Whether this driver reaches another machine. A hub studio's driver
+    /// is local; a machine held only over `file.*`/`machine.exec` cannot
+    /// set a directory's mode or stat a path, so a caller needing those
+    /// (cursor's 0700 tree) branches on this.
+    fn is_remote(&self) -> bool {
+        false
+    }
 }
 
 /// The git runner shared by a [`LocalDriver`] and the
@@ -139,35 +150,57 @@ pub fn shared_git() -> SharedGit {
 /// prefix (audit §2.1), which is exactly what [`LocalDriver`] passes
 /// through, so they delegate unchanged.
 ///
-/// The machine's own files, work areas and git are not reached yet:
-/// slice 3 (git) and slice 4 (files) pick those up. Until then the
-/// file writes a launch makes land on the hub, as they did before B4.
+/// The machine's own files are reached the same way through
+/// [`MachineDriver::write_file`] and friends (B4 slice 4): `file.write{on}`
+/// and `file.read{on}` to the machine path, a `mkdir -p` through
+/// `machine.exec` for [`create_dir_all`](MachineDriver::create_dir_all),
+/// and a `chmod 0755` after a write because `file.write` carries no mode.
+/// A missing file reads as `None`, not an error.
 pub struct HcRemoteDriver {
     machine: String,
     inner: LocalDriver,
-    /// The stage's `machine.exec` bridge; git, base discovery and the
-    /// clone run through it on the machine.
+    /// The stage's `machine.exec` bridge; git, base discovery, the clone
+    /// and the `mkdir`/`chmod` steps run through it on the machine.
     exec: crate::remote_git::ExecBridge,
+    /// The stage's `file.read`/`file.write` bridge, for a role's files.
+    files: crate::remote_git::FileBridge,
     /// The machine git runner, built on first use from the bridge and
     /// cached, so one driver reuses it.
     remote_git: RefCell<Option<Box<GitRun<'static>>>>,
 }
 
 impl HcRemoteDriver {
-    /// A remote driver whose git, base discovery and clone run on the
-    /// machine through `machine.exec{on}`, given the stage's shared git
-    /// runner and its `machine.exec` bridge.
-    pub fn with_exec(
+    /// A remote driver whose git, base discovery, clone and role files run
+    /// on the machine, given the stage's shared git runner and its
+    /// `machine.exec` and `file.*` bridges.
+    pub fn with_bridges(
         machine: impl Into<String>,
         git: SharedGit,
         exec: crate::remote_git::ExecBridge,
+        files: crate::remote_git::FileBridge,
     ) -> HcRemoteDriver {
         HcRemoteDriver {
             machine: machine.into(),
             inner: LocalDriver::with_git(git),
             exec,
+            files,
             remote_git: RefCell::new(None),
         }
+    }
+
+    /// A remote driver for a caller that only drives git, base discovery
+    /// and the clone (the liveness and prune paths, whose git runs on the
+    /// machine). Its file methods refuse: a role's files are reached only
+    /// by [`with_bridges`](Self::with_bridges), never quietly written to
+    /// the hub through this one.
+    pub fn with_exec(
+        machine: impl Into<String>,
+        git: SharedGit,
+        exec: crate::remote_git::ExecBridge,
+    ) -> HcRemoteDriver {
+        let files: crate::remote_git::FileBridge =
+            Arc::new(|_| Err(crate::remote_git::ExecError::Rpc("git-only driver".into())));
+        HcRemoteDriver::with_bridges(machine, git, exec, files)
     }
 
     /// An owned machine git runner, for a caller that needs the runner to
@@ -285,23 +318,82 @@ impl MachineDriver for HcRemoteDriver {
     }
 
     fn create_dir_all(&self, path: &Path) -> io::Result<()> {
-        // B4 slice 4: the role's files land on the machine, via `file.write{on}`.
-        self.inner.create_dir_all(path)
+        // `file.write` makes a missing folder for the file it writes, but a
+        // bare directory (a role's `bin/` before its shims) needs `mkdir -p`
+        // on the machine.
+        self.exec_argv(&["mkdir", "-p", &path.to_string_lossy()])
     }
 
     fn write_file(&self, path: &Path, body: &[u8]) -> io::Result<()> {
-        // B4 slice 4: `file.write{on}`.
-        self.inner.write_file(path, body)
+        let params = hc_proto::file::FileWriteParams::new(
+            Some(self.machine.clone()),
+            path.to_string_lossy().into_owned(),
+            body,
+        );
+        match (self.files)(crate::remote_git::FileRequest::Write(params)) {
+            Ok(crate::remote_git::FileAnswer::Write(_)) => Ok(()),
+            Ok(_) => Err(io::Error::other("file.write answered a read")),
+            Err(e) => Err(crate::remote_git::file_io(&e)),
+        }
+    }
+
+    fn write_file_mode(&self, path: &Path, body: &[u8], mode: u32) -> io::Result<()> {
+        // `file.write` has no mode: write it, then `chmod` on the machine.
+        self.write_file(path, body)?;
+        self.exec_argv(&["chmod", &format!("{mode:04o}"), &path.to_string_lossy()])
     }
 
     fn write_executable(&self, path: &Path, body: &str) -> io::Result<()> {
-        // B4 slice 4: `file.write{on}` and a host-b `chmod`.
-        self.inner.write_executable(path, body)
+        // `file.write` has no mode: write it, then `chmod 0755` on the
+        // machine, exactly as the local driver sets the bit after writing.
+        self.write_file(path, body.as_bytes())?;
+        self.exec_argv(&["chmod", "0755", &path.to_string_lossy()])
     }
 
     fn read_file(&self, path: &Path) -> io::Result<String> {
-        // B4 slice 4: `file.read{on}`.
-        self.inner.read_file(path)
+        let params = hc_proto::file::FileReadParams {
+            on: Some(self.machine.clone()),
+            path: path.to_string_lossy().into_owned(),
+            cwd: None,
+            offset: None,
+            limit: None,
+        };
+        match (self.files)(crate::remote_git::FileRequest::Read(params)) {
+            Ok(crate::remote_git::FileAnswer::Read(r)) => Ok(r.text),
+            Ok(_) => Err(io::Error::other("file.read answered a write")),
+            Err(e) => Err(crate::remote_git::file_io(&e)),
+        }
+    }
+
+    fn is_remote(&self) -> bool {
+        true
+    }
+}
+
+impl HcRemoteDriver {
+    /// One `machine.exec{on}` of `argv`, its exit code checked — the
+    /// `mkdir`/`chmod` steps behind the file methods. A nonzero exit or a
+    /// timeout is an `io::Error`.
+    fn exec_argv(&self, argv: &[&str]) -> io::Result<()> {
+        let params = hc_proto::exec::ExecParams {
+            on: Some(self.machine.clone()),
+            argv: argv.iter().map(|a| a.to_string()).collect(),
+            timeout: Some(crate::remote_git::git_timeout_secs()),
+            ..Default::default()
+        };
+        match (self.exec)(params) {
+            Ok(out) if out.timed_out => Err(io::Error::other(format!(
+                "{} timed out on the machine",
+                argv[0]
+            ))),
+            Ok(out) if out.code.unwrap_or(-1) == 0 => Ok(()),
+            Ok(out) => Err(io::Error::other(format!(
+                "{} failed on the machine: {}",
+                argv[0],
+                out.stderr_text().unwrap_or_default().trim()
+            ))),
+            Err(e) => Err(crate::remote_git::file_io(&e)),
+        }
     }
 }
 
@@ -432,6 +524,20 @@ impl MachineDriver for LocalDriver {
 
     fn write_file(&self, path: &Path, body: &[u8]) -> io::Result<()> {
         std::fs::write(path, body)
+    }
+
+    fn write_file_mode(&self, path: &Path, body: &[u8], mode: u32) -> io::Result<()> {
+        std::fs::write(path, body)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode))?;
+        }
+        #[cfg(not(unix))]
+        {
+            let _ = mode;
+        }
+        Ok(())
     }
 
     fn write_executable(&self, path: &Path, body: &str) -> io::Result<()> {

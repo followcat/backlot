@@ -31,7 +31,7 @@ use backlot_model::ActorIdentity;
 use backlot_model::event::{CheckDecl, EventKind};
 use backlot_model::state::actor_task;
 
-use super::splice::{splice_permissions, write600};
+use super::splice::splice_permissions;
 use super::{Launch, LaunchCtx, PlanError, Prep, Session};
 
 /// The stage env carries `XDG_CONFIG_HOME`: `auth.json` moves with
@@ -399,9 +399,39 @@ fn mcp_server_names(global_mcp: &Path) -> Result<Vec<String>, String> {
 /// the process, logged or returned in an error. `Ok(true)` says
 /// `prep.root` was found open to group or other and is now 700 —
 /// the caller raises `CURSOR_DIR_OPEN` for it.
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn prepare(prep: &CursorPrep) -> Result<bool, String> {
+    prepare_with(&crate::driver::LocalDriver::new(), prep)
+}
+
+/// [`prepare`] through a driver, so a machine role's cli-config, MCP-off
+/// list and hooks land on the machine (B4 slice 4).
+///
+/// The file **contents** route through the driver, so a machine role's
+/// settings reach its work area. The directory-mode enforcement
+/// (`ensure_private`/`dir700`, 0700 on the role's cursor tree) does not:
+/// `file.write` carries no mode and the sockets' privacy is a per-file
+/// concern, so the mode-nudging and its `CURSOR_DIR_OPEN` attention stay
+/// hub-only. On a machine this returns `Ok(false)` — no open-dir drift is
+/// detected. A `// B4 slice 8` note marks where the machine's own install
+/// makes the role tree private.
+pub(crate) fn prepare_with(
+    driver: &dyn crate::driver::MachineDriver,
+    prep: &CursorPrep,
+) -> Result<bool, String> {
     let io = |what: &'static str| move |e: std::io::Error| format!("{what}: {e}");
-    let open = ensure_private(&prep.root).map_err(io("cursor dirs"))?;
+    let local = !driver.is_remote();
+    let open = if local {
+        ensure_private(&prep.root).map_err(io("cursor dirs"))?
+    } else {
+        // B4 slice 4: a machine role tree's 0700 modes are not settable
+        // over `file.*`; the stage creates the dirs and leaves the modes
+        // to the machine's own install (slice 8).
+        driver
+            .create_dir_all(&prep.root)
+            .map_err(io("cursor dirs"))?;
+        false
+    };
     let config_dir = prep.root.join("config");
     let data_dir = prep.root.join("data");
     let project_dir = data_dir.join("projects").join(&prep.project);
@@ -412,35 +442,50 @@ pub(crate) fn prepare(prep: &CursorPrep) -> Result<bool, String> {
         &project_dir,
         &prep.root.join("sandbox"),
     ] {
-        dir700(dir).map_err(io("cursor dirs"))?;
+        if local {
+            dir700(dir).map_err(io("cursor dirs"))?;
+        } else {
+            driver.create_dir_all(dir).map_err(io("cursor dirs"))?;
+        }
     }
     let cli_config = config_dir.join("cli-config.json");
-    let existing = std::fs::read(&cli_config).ok();
-    write600(
-        &cli_config,
-        &config_content_for(existing.as_deref(), &prep.allow, prep.readonly),
-    )
-    .map_err(io("cli-config.json"))?;
+    let existing = driver.read_file(&cli_config).ok().map(String::into_bytes);
+    driver
+        .write_file_mode(
+            &cli_config,
+            &config_content_for(existing.as_deref(), &prep.allow, prep.readonly),
+            0o600,
+        )
+        .map_err(io("cli-config.json"))?;
     if prep.global_mcp.as_os_str().is_empty() {
         return Err("no HOME in the stage's environment — the global mcp.json is unknown".into());
     }
     let names = mcp_server_names(&prep.global_mcp)?;
     let disabled = serde_json::to_string(&names).unwrap_or_default() + "\n";
-    write600(&project_dir.join("mcp-disabled.json"), disabled.as_bytes())
+    driver
+        .write_file_mode(
+            &project_dir.join("mcp-disabled.json"),
+            disabled.as_bytes(),
+            0o600,
+        )
         .map_err(io("mcp-disabled.json"))?;
     const REL: &str = ".cursor/hooks.json";
     let cwd = super::hook_files::work_dir_of(&prep.hooks);
-    if super::hook_files::is_tracked(cwd, REL) {
+    if super::hook_files::is_tracked_with(driver, cwd, REL) {
         return Ok(open);
     }
-    let was_new = !prep.hooks.exists();
+    let was_new = driver.read_file(&prep.hooks).is_err();
     let hdir = prep.hooks.parent().unwrap_or_else(|| Path::new("."));
-    std::fs::create_dir_all(hdir).map_err(io("cursor hook dirs"))?;
-    let existing_hooks = std::fs::read(&prep.hooks).ok();
+    driver
+        .create_dir_all(hdir)
+        .map_err(io("cursor hook dirs"))?;
+    let existing_hooks = driver.read_file(&prep.hooks).ok().map(String::into_bytes);
     let hook_bytes =
         super::hook_files::cursor_hooks_content(existing_hooks.as_deref(), &prep.signals);
-    write600(&prep.hooks, &hook_bytes).map_err(io("hooks.json"))?;
-    super::hook_files::maybe_exclude_new(cwd, was_new, REL)?;
+    driver
+        .write_file_mode(&prep.hooks, &hook_bytes, 0o600)
+        .map_err(io("hooks.json"))?;
+    super::hook_files::maybe_exclude_new_with(driver, cwd, was_new, REL)?;
     Ok(open)
 }
 

@@ -74,6 +74,25 @@ impl From<CallError> for ExecError {
     }
 }
 
+impl ExecError {
+    /// Whether the core answered `not_found` — the one `file.*` failure a
+    /// missing role file reads as `None`, not an error.
+    pub(crate) fn is_not_found(&self) -> bool {
+        matches!(self, ExecError::Rpc(r) if r.starts_with("not_found") || r.contains("not found"))
+    }
+}
+
+/// The `io::Error` a failed `file.*` call becomes for the synchronous
+/// driver seam: `NotFound` for a missing file, so a reader can tell it
+/// apart from a wire failure, and the line otherwise.
+pub(crate) fn file_io(e: &ExecError) -> std::io::Error {
+    if e.is_not_found() {
+        std::io::Error::new(std::io::ErrorKind::NotFound, e.line())
+    } else {
+        std::io::Error::other(e.line())
+    }
+}
+
 /// The answer git callers read: either a clean [`GitOut`] or the
 /// failure line to report. A `timed_out` or `truncated` answer reads as a
 /// nonzero `GitOut` whose stderr is the failure, never a partial success.
@@ -121,10 +140,37 @@ pub(crate) fn git_out(result: Result<ExecResult, ExecError>, argv: &[&str]) -> G
 /// the core.
 pub(crate) type ExecBridge = Arc<dyn Fn(ExecParams) -> Result<ExecResult, ExecError> + Send + Sync>;
 
+/// One `file.*` call a [`FileBridge`] runs.
+pub(crate) enum FileRequest {
+    /// `file.read`.
+    Read(hc_proto::file::FileReadParams),
+    /// `file.write`.
+    Write(hc_proto::file::FileWriteParams),
+}
+
+/// What one [`FileRequest`] produced.
+pub(crate) enum FileAnswer {
+    Read(hc_proto::file::FileReadResult),
+    Write(#[allow(dead_code)] hc_proto::file::FileResult),
+}
+
+/// The `file.read`/`file.write` bridge, the synchronous side of the
+/// stage's role-file seam (B4 slice 4). Like [`ExecBridge`] it is a plain
+/// closure a caller installs; production builds it on the stage's worker
+/// thread, so a role's file writes never block the tick's runtime.
+pub(crate) type FileBridge =
+    Arc<dyn Fn(FileRequest) -> Result<FileAnswer, ExecError> + Send + Sync>;
+
 /// `machine.exec` through a [`Client`] — the production bridge, built by
 /// the stage on its own worker thread.
 pub(crate) fn client_bridge(client: Client) -> ExecBridge {
     crate::exec_bridge::bridge_for(client)
+}
+
+/// `file.read`/`file.write` through a [`Client`] — the production file
+/// bridge, built by the stage on its own worker thread.
+pub(crate) fn client_file_bridge(client: Client) -> FileBridge {
+    crate::exec_bridge::file_bridge_for(client)
 }
 
 /// A `GitRun` that runs git on `machine` through `exec`: `git -C <cwd>
@@ -196,10 +242,11 @@ pub(crate) fn driver_for(
     client: Option<&Client>,
 ) -> Box<dyn crate::driver::MachineDriver> {
     match (cfg.and_then(|c| c.machine.clone()), client) {
-        (Some(machine), Some(client)) => Box::new(crate::driver::HcRemoteDriver::with_exec(
+        (Some(machine), Some(client)) => Box::new(crate::driver::HcRemoteDriver::with_bridges(
             machine,
             git,
             client_bridge(client.clone()),
+            client_file_bridge(client.clone()),
         )),
         _ => Box::new(crate::driver::LocalDriver::with_git(git)),
     }

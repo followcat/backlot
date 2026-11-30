@@ -37,7 +37,7 @@ use backlot_model::ActorIdentity;
 use backlot_model::event::CheckDecl;
 use backlot_model::state::actor_task;
 
-use super::splice::{splice_permissions, write600};
+use super::splice::splice_permissions;
 use super::{Launch, LaunchCtx, PlanError, Prep, Session, predates_start};
 
 /// The attention reason a failed `prepare` raises.
@@ -276,15 +276,29 @@ pub(crate) fn settings_content_with_mode(
 /// never a half-allowed role. The file lands mode 600 like every
 /// stage-written file; always `Ok(false)` — cmd has no open-dir
 /// drift to report (the workdir itself is the boundary).
+#[cfg_attr(not(test), allow(dead_code))]
 pub fn prepare(p: &CmdPrep) -> Result<Option<super::PrepNote>, String> {
+    prepare_with(&crate::driver::LocalDriver::new(), p, None)
+}
+
+/// [`prepare`] through a driver, so a machine role's settings, hooks and
+/// exclude edit land on the machine (B4 slice 4). `backlot` overrides the
+/// hook command's program — the machine's `<studio_dir>/bin/backlot`.
+pub fn prepare_with(
+    driver: &dyn crate::driver::MachineDriver,
+    p: &CmdPrep,
+    backlot: Option<&str>,
+) -> Result<Option<super::PrepNote>, String> {
     const REL: &str = ".commandcode/settings.json";
     let cwd = super::hook_files::work_dir_of(&p.settings);
-    if super::hook_files::is_tracked(cwd, REL) {
+    if super::hook_files::is_tracked_with(driver, cwd, REL) {
         return Ok(Some(super::PrepNote::HooksUnavailable(REL)));
     }
-    let was_new = !p.settings.exists();
+    let was_new = driver.read_file(&p.settings).is_err();
     let dir = p.settings.parent().unwrap_or_else(|| Path::new("."));
-    std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    driver
+        .create_dir_all(dir)
+        .map_err(|e| format!("{}: {e}", dir.display()))?;
     if p.global_mcp.as_os_str().is_empty() {
         return Err("no HOME in the stage's environment — the global mcp.json is unknown".into());
     }
@@ -294,7 +308,7 @@ pub fn prepare(p: &CmdPrep) -> Result<Option<super::PrepNote>, String> {
             deny.push(tool.into());
         }
     }
-    let existing = std::fs::read(&p.settings).ok();
+    let existing = driver.read_file(&p.settings).ok().map(String::into_bytes);
     let perm_bytes = settings_content_with_mode(
         existing.as_deref(),
         &p.allow,
@@ -304,21 +318,32 @@ pub fn prepare(p: &CmdPrep) -> Result<Option<super::PrepNote>, String> {
     )?;
     let perm_text =
         std::str::from_utf8(&perm_bytes).map_err(|e| format!("{}: {e}", p.settings.display()))?;
-    let hooks_json = super::hook_files::hooks_member_json(
-        existing
-            .as_deref()
-            .and_then(|b| std::str::from_utf8(b).ok()),
-        &["SessionStart", "PreToolUse", "PostToolUse", "Stop"],
-        false,
-        "cmd",
-        &p.signals,
-    );
+    let existing_text = existing
+        .as_deref()
+        .and_then(|b| std::str::from_utf8(b).ok());
+    let hooks_json = match backlot {
+        Some(b) => super::hook_files::hooks_member_json_bin(
+            existing_text,
+            &["SessionStart", "PreToolUse", "PostToolUse", "Stop"],
+            false,
+            &super::hook_files::hook_command_bin(b, "cmd", &p.signals),
+        ),
+        None => super::hook_files::hooks_member_json(
+            existing_text,
+            &["SessionStart", "PreToolUse", "PostToolUse", "Stop"],
+            false,
+            "cmd",
+            &p.signals,
+        ),
+    };
     let bytes = match super::splice::splice_member(perm_text.trim(), "hooks", &hooks_json) {
         Some(spliced) => format!("{spliced}\n").into_bytes(),
         None => perm_bytes,
     };
-    write600(&p.settings, &bytes).map_err(|e| format!("{}: {e}", p.settings.display()))?;
-    super::hook_files::maybe_exclude_new(cwd, was_new, REL)?;
+    driver
+        .write_file_mode(&p.settings, &bytes, 0o600)
+        .map_err(|e| format!("{}: {e}", p.settings.display()))?;
+    super::hook_files::maybe_exclude_new_with(driver, cwd, was_new, REL)?;
     Ok(None)
 }
 

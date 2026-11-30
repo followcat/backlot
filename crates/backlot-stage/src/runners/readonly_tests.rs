@@ -42,6 +42,7 @@ fn per_runner_plan_configures_readonly_native_settings() {
         role: "actor-t1-c1",
         checks: &[],
         answer_trust: true,
+        machine: false,
     };
 
     // No runner emits plan flags (`plan`, `--plan`) or `read-only` / `auto` modes on `readonly`:

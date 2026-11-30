@@ -517,6 +517,7 @@ fn plan_carries_its_prep() {
         role: "director",
         checks: &[],
         answer_trust: true,
+        machine: false,
     };
     let ident = ActorIdentity {
         runner: "cursor".into(),

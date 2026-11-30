@@ -183,9 +183,7 @@ pub(crate) fn hook_setup_with_deny(ctx: &LaunchCtx, readonly: bool) -> HookSetup
         .join(ctx.role);
     let settings = role_dir.join("claude-settings.json");
     let signals = role_dir.join("signals.jsonl");
-    let exe = std::env::current_exe()
-        .map(|p| live_exe(p, |q| q.exists()).to_string_lossy().into_owned())
-        .unwrap_or_else(|_| "backlot".into());
+    let exe = ctx.backlot_exe();
     let command = format!(
         "{} hook --file {}",
         sh_quote(&exe),

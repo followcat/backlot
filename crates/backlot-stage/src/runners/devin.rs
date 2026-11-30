@@ -8,9 +8,10 @@ use std::path::{Path, PathBuf};
 
 use backlot_model::ActorIdentity;
 
-use super::hook_files::{hooks_member_json, is_tracked, maybe_exclude_new, work_dir_of};
-use super::splice::{splice_member, write600};
+use super::hook_files::{hooks_member_json, hooks_member_json_bin, work_dir_of};
+use super::splice::splice_member;
 use super::{Launch, LaunchCtx, PlanError, Prep, PrepNote, Session};
+use crate::driver::MachineDriver;
 
 pub const DEVIN_PREP_FAILED: &str = "devin prep failed";
 
@@ -120,20 +121,62 @@ fn with_permissions(bytes: Vec<u8>, allow: &[String], readonly: bool) -> Vec<u8>
 
 /// Write `.devin/config.local.json` and exclude it if new; skip without
 /// dirtying when the repo already tracks it.
+#[cfg_attr(not(test), allow(dead_code))]
 pub fn prepare(p: &DevinPrep) -> Result<Option<PrepNote>, String> {
+    prepare_with(&crate::driver::LocalDriver::new(), p, None)
+}
+
+/// [`prepare`] through a driver, so the settings file, its exclude edit
+/// and the `git ls-files` probe land on the machine (B4 slice 4).
+/// `backlot` overrides the hook command's program (a machine role's, so
+/// its hooks reach the machine's binary); `None` uses this exe.
+pub fn prepare_with(
+    driver: &dyn MachineDriver,
+    p: &DevinPrep,
+    backlot: Option<&str>,
+) -> Result<Option<PrepNote>, String> {
     const REL: &str = ".devin/config.local.json";
     let cwd = work_dir_of(&p.config);
-    if is_tracked(cwd, REL) {
+    if super::hook_files::is_tracked_with(driver, cwd, REL) {
         return Ok(Some(PrepNote::HooksUnavailable(REL)));
     }
-    let was_new = !p.config.exists();
+    let was_new = driver.read_file(&p.config).is_err();
     let dir = p.config.parent().unwrap_or_else(|| Path::new("."));
-    std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-    let existing = std::fs::read(&p.config).ok();
-    let bytes = config_content_for(existing.as_deref(), &p.signals, &p.allow, p.readonly);
-    write600(&p.config, &bytes).map_err(|e| format!("{}: {e}", p.config.display()))?;
-    maybe_exclude_new(cwd, was_new, REL)?;
+    driver
+        .create_dir_all(dir)
+        .map_err(|e| format!("{}: {e}", dir.display()))?;
+    let existing = driver.read_file(&p.config).ok().map(String::into_bytes);
+    let bytes = if let Some(backlot) = backlot {
+        let cmd = super::hook_files::hook_command_bin(backlot, "devin", &p.signals);
+        config_content_with_cmd(existing.as_deref(), &cmd, &p.allow, p.readonly)
+    } else {
+        config_content_for(existing.as_deref(), &p.signals, &p.allow, p.readonly)
+    };
+    driver
+        .write_file_mode(&p.config, &bytes, 0o600)
+        .map_err(|e| format!("{}: {e}", p.config.display()))?;
+    super::hook_files::maybe_exclude_new_with(driver, cwd, was_new, REL)?;
     Ok(None)
+}
+
+/// [`config_content_for`] from a ready hook command — the machine's
+/// `backlot` for a machine role (B4 slice 4).
+fn config_content_with_cmd(
+    existing: Option<&[u8]>,
+    cmd: &str,
+    allow: &[String],
+    readonly: bool,
+) -> Vec<u8> {
+    let text = existing.and_then(|b| std::str::from_utf8(b).ok());
+    let hooks_json = hooks_member_json_bin(text, HOOK_EVENTS, true, cmd);
+    let fresh = || format!("{{\"hooks\":{hooks_json}}}\n").into_bytes();
+    let Some(raw) = text else {
+        return with_permissions(fresh(), allow, readonly);
+    };
+    match splice_member(raw.trim(), "hooks", &hooks_json) {
+        Some(spliced) => with_permissions(format!("{spliced}\n").into_bytes(), allow, readonly),
+        None => with_permissions(fresh(), allow, readonly),
+    }
 }
 
 /// The models `devin --model` is offered: `adaptive`, the SWE-2.1

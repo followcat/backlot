@@ -78,8 +78,7 @@ The hub-local CLI keeps writing the ledger directly, with no token. Remote studi
 ## Machine studios (B4, in progress)
 
 The end goal of B4 (0.6.0) is a studio whose repository and roles live on another machine while
-its ledger stays on the hub. Slices 2 and 3 are the first visible steps; the rest is still to
-come.
+its ledger stays on the hub. Slices 2–4 are the first visible steps; the rest is still to come.
 
 What works after this slice:
 
@@ -103,13 +102,36 @@ What works after this slice:
 - **Liveness on the machine (slice 3).** A machine role's `WorkArea` source is the machine's own
   `git status --porcelain` hash (and `HEAD`); with no `.git/index` mtime over the wire, the status
   hash alone can move the source and clear a stall.
+- **Role files live on the machine (slice 4).** A machine role's dir is `<base>/roles/<role>/`, and
+  every file the stage writes for it lands there through `file.write{on}`: the runner prep
+  (`agy`, `cmd`, `cline`, `devin`, `cursor`), the hook settings/signals file, and the guard shims
+  and git hooks. `create_dir_all` is a `machine.exec mkdir -p`, and an executable is `file.write`
+  then `machine.exec chmod 0755` (a `file.write` carries no mode). The shims and hook commands name
+  the machine's `<base>/bin/backlot` — until slice 8 installs one, that path does not exist, so a
+  guarded command fails there; the slice-8 install makes it real. The prompt file is rendered on the
+  hub and written to the machine role dir, its first line naming the machine path.
+- **The studio mirror (slice 4).** A small read-only mirror at `<base>/studio/` holds only the
+  studio files a machine role is pointed at: whenever the stage gives the role a path under the hub
+  studio dir — the prompt's requirement/design/acceptance/repo-notes fields, a delivered message or
+  report, the digest, the 0.5.1 prompt-changed notice — it first copies that file to the same
+  relative path under the mirror, then names the mirror path. Never the whole studio dir, never
+  `events.jsonl`, never state or credentials. The hub stays the single source of truth; the mirror
+  is overwritten, never read back.
+- **Signals from the machine (slice 4).** A machine role's `signals.jsonl` is read through
+  `machine.exec ["tail", "-c", "16384", <file>]`, which keeps the hub's exact 16 KB byte window
+  (`file.read` is line-windowed). A missing file is empty, and a timed-out or truncated read keeps
+  the last known tail — never a false `working`.
+- **The clone source (slice 4).** A machine studio binds a hub path, so the stage resolves the
+  clone source on the hub first: a URL is used as given, a hub git repository becomes its
+  `remote.origin.url`, and a hub repository with no origin is refused with a clear line. An
+  existing clone is reused only when the target is a repository's **own** top level
+  (`rev-parse --show-toplevel` equals the target) — `--is-inside-work-tree` alone is true for an
+  empty `<base>/repo` under a parent repository and is no longer enough.
 - `studio new --machine` is the person's own local command. It is refused over `--server`/`--remote`
   (those place studios on the hub), and a machine studio's `--repo` is resolved on the hub for now.
 
-What does **not** work yet (B4 slices 4–9):
+What does **not** work yet (B4 slices 5–9):
 
-- **Files, prompts, hooks and `signals.jsonl` over the wire (slice 4).** The files the stage writes
-  for a role — guard shims, hook settings, the prompt file — still land on the hub.
 - **The role CLI on the machine (slice 5/6), guards and their policy there (slice 7), and
   installing the matching `backlot` on the machine (slice 8).** Until these land, a machine role's
   `backlot` verbs and guards do not reach the hub ledger, and no version handshake checks host-b's

@@ -15,6 +15,7 @@ pub mod doc;
 pub mod endpoint;
 pub mod events;
 pub mod exec;
+pub mod file;
 pub mod frame;
 pub mod hello;
 pub mod inventory;
@@ -70,6 +71,10 @@ pub mod method {
     pub const MACHINE_LIST: &str = "machine.list";
     /// Run a program here or on a machine (`on`), argv or a shell line.
     pub const MACHINE_EXEC: &str = "machine.exec";
+    /// Read a text file here or on a machine (`on`), by line window.
+    pub const FILE_READ: &str = "file.read";
+    /// Write a text file here or on a machine (`on`), base64, ≤ 8 MB.
+    pub const FILE_WRITE: &str = "file.write";
     /// Read an opaque JSON document and its version.
     pub const DOC_GET: &str = "doc.get";
     /// Compare-and-set an opaque document at its current version.
