@@ -712,6 +712,10 @@ pub struct StudioState {
     /// Signed design records retained from prior requirement versions.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub design_history: BTreeMap<u32, crate::design::DesignState>,
+    /// The studio's kind from `studio.created` or the newest
+    /// `studio.kind`; `None` when the person has not chosen one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<StudioKind>,
     /// Active line stop from `studio.halted`, cleared by `studio.resumed`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub halted: Option<HaltRecord>,

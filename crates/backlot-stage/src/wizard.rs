@@ -25,6 +25,7 @@ pub(crate) struct WizardArgs {
     pub cast_file: Option<PathBuf>,
     pub dry_run: bool,
     pub mode: Option<backlot_model::event::StudioMode>,
+    pub kind: Option<backlot_model::event::StudioKind>,
 }
 
 /// The `$VISUAL`/`$EDITOR` seam — the edited file stays where it is.
@@ -301,6 +302,7 @@ pub(crate) fn run_io(
                 dry_run: false,
                 interactive: false,
                 mode: Some(mode),
+                kind: args.kind,
                 init,
                 no_git: false,
                 ask: None,

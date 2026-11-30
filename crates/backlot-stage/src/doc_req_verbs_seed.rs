@@ -68,6 +68,7 @@ pub(crate) fn seed_full_world(base: &Path, env: &Env) -> (u64, u64, u64, u64) {
             event: NewEvent::new(
                 EventBy::role("user"),
                 EventKind::StudioCreated {
+                    studio_kind: None,
                     title: "Acme Shop".into(),
                     repo: dir.join("repo").to_string_lossy().into_owned(),
                     members: Vec::new(),

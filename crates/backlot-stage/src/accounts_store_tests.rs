@@ -36,6 +36,7 @@ fn studio_dir_with_started_role(base: &Path, name: &str, role: &str, runner: &st
             event: NewEvent::new(
                 EventBy::role("user"),
                 EventKind::StudioCreated {
+                    studio_kind: None,
                     title: name.into(),
                     repo: "/repo".into(),
                     members: Vec::new(),

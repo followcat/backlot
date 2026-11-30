@@ -46,6 +46,7 @@ pub fn apply(state: &mut StudioState, event: &Event) {
             members,
             no_git,
             mode,
+            studio_kind,
             roles,
             candidates,
             rework_cap,
@@ -60,6 +61,7 @@ pub fn apply(state: &mut StudioState, event: &Event) {
             push,
             design_gate,
         } => {
+            state.kind = *studio_kind;
             state.studio = Some(StudioConfig {
                 title: title.clone(),
                 repo: repo.clone(),
@@ -136,6 +138,9 @@ pub fn apply(state: &mut StudioState, event: &Event) {
             state.cast_seq = Some(seq);
             state.cast_card = card.clone();
             state.targets.insert(seq, SeqTarget::Studio);
+        }
+        EventKind::StudioKindSet { studio_kind, .. } => {
+            state.kind = Some(*studio_kind);
         }
         EventKind::RoleStarted {
             role,

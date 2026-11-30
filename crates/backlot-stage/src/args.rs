@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use backlot_model::event::{
-    ApprovalDecision, Check, PlanKind, Priority, StudioMode, TaskStateChange, Verdict,
+    ApprovalDecision, Check, PlanKind, Priority, StudioKind, StudioMode, TaskStateChange, Verdict,
 };
 
 use crate::cli::Fail;
@@ -96,6 +96,10 @@ pub enum Cmd {
         /// `--mode standard|experimental` — overrides the cast
         /// file's `mode`; `None` leaves the TOML or the default.
         mode: Option<StudioMode>,
+        /// `--kind fix|feature|investigate|review` — the development
+        /// kind recorded on `studio.created`. `None` leaves it for the
+        /// producer to propose.
+        kind: Option<StudioKind>,
         /// `--init`: a plain directory becomes a repository with an
         /// empty initial commit (D4).
         init: bool,
@@ -260,6 +264,13 @@ pub enum Cmd {
     /// studio back. The name comes from `--studio`/`BACKLOT_STUDIO`
     /// like every studio command.
     StudioReopen {
+        reason: String,
+    },
+    /// `studio kind --kind <k> --reason <r>`: record the studio's kind
+    /// after creation — the person's, or the producer writing down what
+    /// the person agreed.
+    StudioKind {
+        kind: StudioKind,
         reason: String,
     },
     /// `halt --reason <text>`: freeze new `task.cast` dispatches without killing or pausing running tasks.
@@ -610,6 +621,7 @@ pub fn parse(args: &[String]) -> Result<(Common, Cmd), Fail> {
             };
             match sub.as_str() {
                 "new" => args_studio::studio_new(&mut common, &mut it),
+                "kind" => args_studio::studio_kind(&mut common, &mut it),
                 "cast" => args_studio::studio_cast(&mut common, &mut it),
                 "check" => crate::args_studio_check::studio_check(&mut common, &mut it),
                 "finish" => args_studio::studio_finish(&mut common, &mut it),

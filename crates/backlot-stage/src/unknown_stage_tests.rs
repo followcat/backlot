@@ -32,6 +32,7 @@ fn actor() -> ActorIdentity {
 
 fn seed_studio(dir: &std::path::Path, title: &str) {
     let kind = EventKind::StudioCreated {
+        studio_kind: None,
         title: title.into(),
         repo: format!("/home/user/{title}"),
         members: Vec::new(),

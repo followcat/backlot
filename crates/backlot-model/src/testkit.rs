@@ -48,6 +48,7 @@ pub fn candidate(name: &str, tag: &str) -> Candidate {
 
 pub fn studio_kind() -> EventKind {
     EventKind::StudioCreated {
+        studio_kind: None,
         title: "acme-shop".into(),
         repo: "/home/user/acme-shop".into(),
         members: Vec::new(),

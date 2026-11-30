@@ -544,6 +544,7 @@ fn studio_with_limit(dir: &Path, stall_limit_s: u32) {
             event: NewEvent::new(
                 EventBy::role("user"),
                 EventKind::StudioCreated {
+                    studio_kind: None,
                     title: "acme-shop".into(),
                     repo: "/home/user/acme-shop".into(),
                     members: Vec::new(),
@@ -1375,6 +1376,7 @@ fn setup_claude_studio(base: &Path) -> std::path::PathBuf {
             event: NewEvent::new(
                 EventBy::role("user"),
                 EventKind::StudioCreated {
+                    studio_kind: None,
                     title: "acme-shop".into(),
                     repo: "/home/user/acme-shop".into(),
                     members: Vec::new(),

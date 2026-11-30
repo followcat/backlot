@@ -35,6 +35,9 @@ You are the producer of studio `{studio}`.
 - At each step boundary, run `backlot progress "<what you are doing now>"`
   in one short line.
 
+{#kind_playbook}
+{kind_playbook}
+{/kind_playbook}
 ## What you do
 
 You talk with the user in this terminal and keep the record

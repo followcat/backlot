@@ -12,7 +12,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 use crate::attention::AttentionClass;
-use crate::event::{Priority, StudioMode, UsageTotals};
+use crate::event::{Priority, StudioKind, StudioMode, UsageTotals};
 use crate::state::{StudioState, TaskStatus};
 use crate::summary_build::*;
 
@@ -82,6 +82,10 @@ pub struct StudioSummary {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub req_file: Option<String>,
     pub mode: StudioMode,
+    /// The studio's kind (`fix`, `feature`, `investigate`, `review`);
+    /// absent until the person chooses one, and on older documents.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<StudioKind>,
     /// Delivered tasks still awaiting a review.
     pub open_reviews: u32,
     /// Open attentions that wait on a person — every class but `info`.
@@ -675,6 +679,7 @@ pub fn summary_with_running(
                     requirement_version: 0,
                     req_file: None,
                     mode: StudioMode::default(),
+                    kind: None,
                     open_reviews: 0,
                     waiting: 0,
                     error: Some(error),
@@ -785,6 +790,7 @@ pub fn summary_with_running(
                 .or_else(|| state.requirements.last())
                 .map(|r| cap(&r.file)),
             mode: cfg.mode,
+            kind: state.kind,
             open_reviews: state
                 .tasks
                 .values()

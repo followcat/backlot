@@ -30,6 +30,9 @@ You are an actor of studio `{studio}`, on task `{task}`: {title}.
 - At each step boundary, run `backlot progress "<what you are doing now>"`
   in one short line.
 
+{#kind_playbook}
+{kind_playbook}
+{/kind_playbook}
 {#writable}
 Work only in `{work}` on branch `{branch}` — commit there, and fix
 what your own checks find. Run one command per shell call, `git`

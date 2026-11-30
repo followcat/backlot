@@ -225,6 +225,7 @@ fn guide_cast_file_parses_through_studio_new() {
             dry_run: false,
             interactive: false,
             mode: None,
+            kind: None,
             init: false,
             no_git: false,
             ask: None,

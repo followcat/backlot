@@ -376,6 +376,109 @@ fn every_command_in_the_prompts_parses() {
         }
         assert!(found > 0, "{name}.md names no backlot command");
     }
+    // The kind playbooks teach commands too; every one must parse.
+    for (kind, text) in crate::playbook::ALL {
+        let mut found = 0;
+        for span in text.split('`').skip(1).step_by(2) {
+            let Some(cmd) = span.strip_prefix("backlot ") else {
+                continue;
+            };
+            found += 1;
+            let words: Vec<String> = shell_words(cmd)
+                .into_iter()
+                .map(|w| substitute_prompt_placeholder(&w))
+                .collect();
+            assert!(
+                args::parse(&words).is_ok(),
+                "kinds/{kind}.md: `backlot {cmd}` does not parse"
+            );
+        }
+        if *kind != "none" {
+            assert!(found > 0, "kinds/{kind}.md names no backlot command");
+        }
+    }
+}
+
+/// The producer of a kindless studio gets the propose-a-kind section;
+/// every other role gets no playbook at all. With `fix`, each role
+/// gets only its own section — never a sibling's.
+#[test]
+fn kind_playbooks_give_each_role_only_its_own_section() {
+    let dir = tmp();
+    let mut state = state_with_task();
+    state.studio = Some(studio_config(Vec::new()));
+
+    let render = |state: &StudioState, kind: RoleKind, role: &str, task: Option<&str>| {
+        let file = prepare(&dir, "acme-shop", &start(kind, role, task), state).unwrap();
+        fs::read_to_string(&file).unwrap()
+    };
+
+    // No kind: only the producer is told how to choose one.
+    state.kind = None;
+    let producer = render(&state, RoleKind::Producer, "producer", None);
+    assert!(
+        producer.contains("### Choosing the studio kind"),
+        "{producer}"
+    );
+    for (kind, role, task) in [
+        (RoleKind::Director, "director", None),
+        (RoleKind::Writer, "writer", None),
+        (RoleKind::Actor, "actor-t1-c1", Some("t1")),
+    ] {
+        let text = render(&state, kind, role, task);
+        assert!(
+            !text.contains("Choosing the studio kind") && !text.contains("playbook"),
+            "{role} got a kindless playbook:\n{text}"
+        );
+    }
+
+    // A fix: one section per role, never a sibling's.
+    state.kind = Some(backlot_model::event::StudioKind::Fix);
+    let sections = [
+        (RoleKind::Producer, "producer", None, "### Fixing a bug"),
+        (RoleKind::Director, "director", None, "### Directing a fix"),
+        (RoleKind::Writer, "writer", None, "### Planning a fix"),
+        (
+            RoleKind::Actor,
+            "actor-t1-c1",
+            Some("t1"),
+            "### Working a fix",
+        ),
+    ];
+    for (kind, role, task, own) in sections {
+        let text = render(&state, kind, role, task);
+        assert!(text.contains(own), "{role} misses {own}:\n{text}");
+        assert!(
+            !text.contains("Choosing the studio kind"),
+            "{role} still carries the propose-a-kind section"
+        );
+        for (_, _, _, other) in sections {
+            if other != own {
+                assert!(
+                    !text.contains(other),
+                    "{role} carries a sibling section {other}:\n{text}"
+                );
+            }
+        }
+    }
+}
+
+/// Every playbook role section stays within its ~12-line budget.
+#[test]
+fn kind_playbook_sections_fit_the_line_budget() {
+    for (kind, text) in crate::playbook::ALL {
+        for role in ["producer", "director", "writer", "actor"] {
+            let section = crate::playbook::section(text, role);
+            if section.is_empty() {
+                continue;
+            }
+            let lines = section.lines().filter(|l| !l.trim().is_empty()).count();
+            assert!(
+                lines <= 12,
+                "kinds/{kind}.md '{role}' section has {lines} lines (max 12):\n{section}"
+            );
+        }
+    }
 }
 
 /// R1-1: Hollywood's prompt — every `backlot` span parses through
@@ -1295,7 +1398,7 @@ fn state_with_gate(design_gate: backlot_model::event::DesignGate) -> StudioState
 #[test]
 fn actor_template_and_render_stay_byte_identical_across_design_gates() {
     let raw = template(RoleKind::Actor);
-    assert_eq!(raw.len(), 4470, "actor.md size drifted");
+    assert_eq!(raw.len(), 4520, "actor.md size drifted");
     assert!(raw.contains("asking to open a PR.\n{/writable}"));
     assert!(!raw.contains("design_gate"));
     assert!(!raw.contains("backlot design"));
@@ -1397,19 +1500,19 @@ fn design_gate_off_omits_design_section_byte_identically() {
         (
             RoleKind::Producer,
             "producer",
-            8869usize,
+            8919usize,
             "`--false-positive` when the stop was a false alarm).\n",
         ),
         (
             RoleKind::Writer,
             "writer",
-            3906usize,
+            3956usize,
             "(`backlot tell user --text <note> --note`).\n",
         ),
         (
             RoleKind::Director,
             "director",
-            9538usize,
+            9588usize,
             "`--false-positive` if the alarm was false).\n",
         ),
     ] {

@@ -126,6 +126,7 @@ mod permit_cmd;
 mod permit_log_tests;
 pub mod permit_rules;
 mod person_only;
+mod playbook;
 mod proc_guard;
 #[cfg(test)]
 #[cfg(target_os = "linux")]
@@ -480,6 +481,8 @@ mod stdin_cast_tests;
 mod store_tests;
 #[cfg(test)]
 mod studio_cast_tests;
+#[cfg(test)]
+mod studio_kind_tests;
 #[cfg(test)]
 mod supervisor_reconcile_tests;
 #[cfg(test)]

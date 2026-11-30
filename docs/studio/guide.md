@@ -6,8 +6,10 @@ who do the tasks. Every role is an ordinary `hc` terminal running an agent CLI. 
 what actually happened — talking never moves a task, a `backlot` command does — and a panel
 inside `backlot` shows who is doing what.
 
-This guide walks one studio end to end. [limits.md](limits.md) says plainly what has and has not
-been verified; read it before trusting a studio with real work.
+This guide walks one studio end to end. [usage.md](usage.md) covers how a person develops with
+each studio kind — `fix`, `feature`, `investigate` or `review` — and what you decide in each.
+[limits.md](limits.md) says plainly what has and has not been verified; read it before trusting a
+studio with real work.
 
 ## Reading backlot's own docs
 
@@ -23,10 +25,11 @@ backlot guide runners --grep permission
 ```
 
 The topics are `agents`, `design`, `guide`, `hollywood`, `ledger`, `limits`, `metrics`, `panel`,
-`plan`, `progress`, `requests`, `requirements`, `runners`, `server` and `testing`. A role is told
-to read them from here, never to search the disk: `docs/studio/` is not in its work area, and a
-search only stops at a permission prompt. Nothing is read from disk at run time — the text is
-compiled in — and the command needs no studio, ledger or core.
+`plan`, `progress`, `requests`, `requirements`, `runners`, `server`, `testing` and `usage` — how a
+person develops with each studio kind. A role is told to read them from here, never to search the
+disk: `docs/studio/` is not in its work area, and a search only stops at a permission prompt.
+Nothing is read from disk at run time — the text is compiled in — and the command needs no studio,
+ledger or core.
 
 ## Letting a coding agent drive backlot
 

@@ -30,6 +30,7 @@ fn msg(i: impl std::fmt::Display) -> NewEvent {
 fn seed_studio(dir: &Path) {
     use backlot_model::event::*;
     let kind = EventKind::StudioCreated {
+        studio_kind: None,
         title: "acme-shop".into(),
         repo: "/home/user/acme-shop".into(),
         members: Vec::new(),

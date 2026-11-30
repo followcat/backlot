@@ -77,6 +77,12 @@ pub fn render(template: &str, fields: &BTreeMap<String, String>) -> String {
     out = apply_block(&out, "writable", !readonly);
     let has_supervisor = fields.get("supervisor").map(String::as_str) == Some("yes");
     out = apply_block(&out, "supervisor", has_supervisor);
+    // A role with no playbook section gets no heading and no stray
+    // blank line: the whole block drops out.
+    let has_kind_playbook = fields
+        .get("kind_playbook")
+        .is_some_and(|v| !v.trim().is_empty());
+    out = apply_block(&out, "kind_playbook", has_kind_playbook);
     for (k, v) in fields {
         out = out.replace(&format!("{{{k}}}"), v);
     }
@@ -201,8 +207,13 @@ fn fields(
         ),
         None => String::new(),
     };
+    let kind_playbook = match crate::playbook::body(state.kind, start.kind) {
+        "" => String::new(),
+        body => format!("{body}\n"),
+    };
     BTreeMap::from([
         ("studio".into(), studio.into()),
+        ("kind_playbook".into(), kind_playbook),
         ("studio_dir".into(), dir.to_string_lossy().into_owned()),
         ("role".into(), start.kind.name().into()),
         ("task".into(), task),

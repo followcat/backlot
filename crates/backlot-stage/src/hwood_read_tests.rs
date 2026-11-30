@@ -112,6 +112,7 @@ fn status_all_renders_accounts_block_json_fallback_and_hides_secrets() {
             event: NewEvent::new(
                 EventBy::role("user"),
                 EventKind::StudioCreated {
+                    studio_kind: None,
                     title: "acme-web".into(),
                     repo: "/repo-web".into(),
                     members: Vec::new(),

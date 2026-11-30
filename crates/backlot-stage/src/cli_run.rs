@@ -70,6 +70,7 @@ pub(crate) fn run_stdin_with_host(
         cast_file,
         dry_run,
         mode,
+        kind,
         ..
     } = &cmd
     {
@@ -84,6 +85,7 @@ pub(crate) fn run_stdin_with_host(
                 cast_file: cast_file.clone(),
                 dry_run: *dry_run,
                 mode: *mode,
+                kind: *kind,
             },
             env,
         );

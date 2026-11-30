@@ -202,9 +202,15 @@ pub fn status(
         backlot_model::event::StudioMode::Experimental => " [experimental]",
         backlot_model::event::StudioMode::Standard => "",
     };
+    // The kind, when chosen, sits beside the mode; a kindless
+    // studio's header stays exactly what it was.
+    let kind = state
+        .kind
+        .map(|k| format!(", kind {k}"))
+        .unwrap_or_default();
     let _ = writeln!(
         out,
-        "studio {name}: \"{}\" ({:?}){badge}",
+        "studio {name}: \"{}\" ({:?}{kind}){badge}",
         studio.title, studio.mode
     );
     if !state.unknown_kinds.is_empty() {
@@ -743,6 +749,7 @@ pub fn cast_suggest(
 pub fn confirm(event: &backlot_model::Event) -> String {
     let subject = match &event.kind {
         EventKind::StudioCreated { title, .. } => format!(" '{title}'"),
+        EventKind::StudioKindSet { studio_kind, .. } => format!(" {studio_kind}"),
         EventKind::ReqVersion { version, .. } => format!(" v{version}"),
         EventKind::PlanPublished { plan_kind, .. } => format!(" {plan_kind:?}"),
         EventKind::TaskCreated { task, title, .. } => format!(" {task} '{title}'"),

@@ -26,6 +26,7 @@ fn actor() -> ActorIdentity {
 fn seed_studio(dir: &Path, title: &str) {
     use backlot_model::event::*;
     let kind = EventKind::StudioCreated {
+        studio_kind: None,
         title: title.into(),
         repo: format!("/home/user/{title}"),
         members: Vec::new(),

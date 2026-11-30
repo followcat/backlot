@@ -40,6 +40,7 @@ fn identity() -> ActorIdentity {
 /// A `studio.created` event's kind with this title and bound path.
 fn created(title: &str, repo: &str) -> EventKind {
     EventKind::StudioCreated {
+        studio_kind: None,
         title: title.into(),
         repo: repo.into(),
         members: Vec::new(),

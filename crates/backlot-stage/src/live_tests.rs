@@ -60,6 +60,7 @@ fn summary(studio: &str, roles: Vec<RoleSummary>) -> Summary {
             requirement_version: 0,
             req_file: None,
             mode: Default::default(),
+            kind: None,
             open_reviews: 0,
             waiting: 0,
             error: None,

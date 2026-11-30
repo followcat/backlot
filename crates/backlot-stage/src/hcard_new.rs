@@ -198,6 +198,7 @@ fn studio_created_kind(
         .map_err(|e| e.message().to_string())?;
     let push = commands::build_push_policy(&cast.push, repo, &binding.members, binding.no_git);
     Ok(EventKind::StudioCreated {
+        studio_kind: None,
         title: title.to_string(),
         repo: repo.to_string(),
         members: binding.members.clone(),

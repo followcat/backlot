@@ -867,6 +867,18 @@ pub fn validate(state: &StudioState, new: &NewEvent) -> Result<(), Refusal> {
             }
             Ok(())
         }
+        EventKind::StudioKindSet { reason, .. } => {
+            require_studio(state)?;
+            if reason.trim().is_empty() {
+                return Err(Refusal::EmptyKindReason);
+            }
+            // The producer records a kind only to write down what the
+            // person agreed, and cites it.
+            if new.by.role == "producer" && !reason.contains("Binding: #") {
+                return Err(Refusal::KindNeedsBinding);
+            }
+            Ok(())
+        }
         EventKind::StudioHalted { reason } => {
             require_studio(state)?;
             if state.finished.is_some() {

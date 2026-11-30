@@ -429,6 +429,7 @@ pub(crate) fn exec_event(
         | Cmd::Recast { .. }
         | Cmd::StudioCast(crate::args::CastCmd::Set { .. })
         | Cmd::StudioCheck(_)
+        | Cmd::StudioKind { .. }
         | Cmd::Halt { .. }
         | Cmd::Resume { .. }
         | Cmd::Design(crate::args::DesignCmd::Sign { .. })

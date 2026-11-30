@@ -246,6 +246,15 @@ pub fn check(state: &StudioState, new: &NewEvent) -> Result<(), Refusal> {
             Err(cannot(role, "the user"))
         };
     }
+    // Recording or changing the studio's kind is the person's, or the
+    // producer's when it writes down what the person agreed.
+    if let EventKind::StudioKindSet { .. } = &new.kind {
+        return if matches!(role, "user" | "producer") {
+            Ok(())
+        } else {
+            Err(cannot(role, who_can(&new.kind)))
+        };
+    }
     if let EventKind::StudioHalted { .. } = &new.kind {
         return if matches!(role, "user" | "producer" | "director") {
             Ok(())
@@ -363,6 +372,7 @@ fn who_can(kind: &EventKind) -> &'static str {
             crate::design::DesignSlot::UserInput => "the user, the producer or the stage",
         },
         EventKind::DesignSigned { .. } => "the user",
+        EventKind::StudioKindSet { .. } => "the user or the producer",
         EventKind::StudioHalted { .. } => "any studio role or the user",
         EventKind::StudioResumed { .. } => "the user, the producer or the director",
     }
