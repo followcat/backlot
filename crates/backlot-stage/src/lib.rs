@@ -317,6 +317,8 @@ mod finish_sweep_tests;
 #[cfg(test)]
 mod gitcmd_tests;
 #[cfg(test)]
+mod guard_dev_tests;
+#[cfg(test)]
 mod guard_git_review1_tests;
 #[cfg(test)]
 mod guard_git_tests;

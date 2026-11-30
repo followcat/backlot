@@ -188,6 +188,93 @@ pub(crate) fn common_dir_of(dir: &Path, env: &Env, role_dir: Option<&Path>) -> O
     }
 }
 
+fn system_temp_root(ctx: &GitContext<'_>) -> PathBuf {
+    let raw = ctx
+        .env
+        .get("TMPDIR")
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("/tmp");
+    normalize_resolve(ctx.cwd, Path::new(raw))
+}
+
+fn selected_common_dir(
+    ctx: &GitContext<'_>,
+    parsed: &GitParsed,
+    eff_cwd: &Path,
+) -> Option<PathBuf> {
+    let mut args = Vec::new();
+    for gd in &parsed.git_dir_flags {
+        args.extend(["--git-dir".to_string(), gd.clone()]);
+    }
+    for wt in &parsed.work_tree_flags {
+        args.extend(["--work-tree".to_string(), wt.clone()]);
+    }
+    args.extend([
+        "rev-parse".to_string(),
+        "--path-format=absolute".to_string(),
+        "--git-common-dir".to_string(),
+    ]);
+    let refs: Vec<&str> = args.iter().map(String::as_str).collect();
+    let (0, out, _) = run_real_git(&refs, eff_cwd, ctx.env, ctx.role_dir)? else {
+        return None;
+    };
+    let p = Path::new(out.trim());
+    (!p.as_os_str().is_empty()).then(|| normalize_resolve(eff_cwd, p))
+}
+
+fn init_common_dir_fallback(parsed: &GitParsed, eff_cwd: &Path, env: &Env) -> PathBuf {
+    let resolve = |raw: &str| normalize_resolve(eff_cwd, Path::new(raw));
+    if let Some(raw) = env.get("GIT_COMMON_DIR").filter(|s| !s.is_empty()) {
+        return resolve(raw);
+    }
+    if let Some(raw) = parsed
+        .git_dir_flags
+        .last()
+        .map(String::as_str)
+        .or_else(|| env.get("GIT_DIR"))
+    {
+        return resolve(raw);
+    }
+    let mut i = 0;
+    while i < parsed.sub_args.len() {
+        let a = &parsed.sub_args[i];
+        if a == "--separate-git-dir" {
+            if let Some(raw) = parsed.sub_args.get(i + 1) {
+                return resolve(raw);
+            }
+        } else if let Some(raw) = a.strip_prefix("--separate-git-dir=") {
+            return resolve(raw);
+        }
+        i += 1;
+    }
+    if parsed.sub_args.iter().any(|a| a == "--bare") {
+        normalize_resolve(eff_cwd, eff_cwd)
+    } else {
+        normalize_resolve(eff_cwd, &eff_cwd.join(".git"))
+    }
+}
+
+/// Whether this invocation is a throwaway repository operation under the
+/// system temp dir. The repo's selected common dir must resolve there too;
+/// a linked worktree whose object store lives elsewhere is not throwaway.
+fn temp_repo_exception(
+    ctx: &GitContext<'_>,
+    parsed: &GitParsed,
+    eff_cwd: &Path,
+) -> Option<PathBuf> {
+    let temp = system_temp_root(ctx);
+    let neff = normalize_resolve(ctx.cwd, eff_cwd);
+    if !path_inside(&neff, std::slice::from_ref(&temp)) {
+        return None;
+    }
+    let common = selected_common_dir(ctx, parsed, eff_cwd).or_else(|| {
+        (parsed.subcmd.as_deref() == Some("init"))
+            .then(|| init_common_dir_fallback(parsed, eff_cwd, ctx.env))
+    })?;
+    path_inside(&common, std::slice::from_ref(&temp)).then_some(temp)
+}
+
 fn check_containment(
     ctx: &GitContext<'_>,
     parsed: &GitParsed,
@@ -199,10 +286,17 @@ fn check_containment(
     if work_roots.is_empty() {
         return Ok(());
     }
+    let mut temp_cache = None;
+    let mut temp_root = || {
+        temp_cache
+            .get_or_insert_with(|| temp_repo_exception(ctx, parsed, eff_cwd))
+            .clone()
+    };
     let neff = normalize_resolve(ctx.cwd, eff_cwd);
     if (enforce_cwd || !parsed.c_dirs.is_empty())
         && !path_inside(&neff, &work_roots)
         && !path_inside(&neff, &git_roots)
+        && temp_root().is_none()
     {
         return Err("git path outside work area".into());
     }
@@ -214,7 +308,10 @@ fn check_containment(
     {
         let np = normalize_resolve(eff_cwd, Path::new(wt));
         if !path_inside(&np, &work_roots) {
-            return Err("git path outside work area".into());
+            let in_temp = temp_root().is_some_and(|root| path_inside(&np, &[root]));
+            if !in_temp {
+                return Err("git path outside work area".into());
+            }
         }
     }
     for gd in parsed
@@ -226,7 +323,10 @@ fn check_containment(
     {
         let np = normalize_resolve(eff_cwd, Path::new(gd));
         if !path_inside(&np, &git_roots) {
-            return Err("git path outside work area".into());
+            let in_temp = temp_root().is_some_and(|root| path_inside(&np, &[root]));
+            if !in_temp {
+                return Err("git path outside work area".into());
+            }
         }
     }
     Ok(())

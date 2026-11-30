@@ -1,0 +1,148 @@
+//! Guard regression tests for ordinary development repositories (0.5.0 B1).
+
+use std::fs;
+use std::process::ExitCode;
+
+use crate::cli_testkit::{CAST_TOML, git};
+use crate::guard::run_in;
+use crate::guard_git::{GitContext, classify_git};
+use crate::guard_git_tests::{argv, setup_git_studio, studio_policy};
+use crate::guard_rules::{GuardVerdict, classify_command};
+use crate::test_support::TestDir;
+
+fn dev_env(env: &crate::cli::Env, tmp: &TestDir) -> crate::cli::Env {
+    let mut out = crate::cli::Env {
+        vars: env.vars.clone(),
+    };
+    out.vars
+        .insert("TMPDIR".into(), tmp.path().to_string_lossy().into_owned());
+    out
+}
+
+#[test]
+fn throwaway_temp_repos_allow_local_git_work() {
+    let gs = setup_git_studio(CAST_TOML);
+    let tmp = TestDir::new("bl-tmprepo");
+    let env = dev_env(&gs.env, &tmp);
+    let repo = tmp.join("x");
+    fs::create_dir_all(&repo).unwrap();
+
+    let (code, msg) = run_in(
+        &argv(&["git", "--", "init", "-b", "main"]),
+        &env,
+        &repo,
+        false,
+    );
+    assert_eq!(code, ExitCode::SUCCESS, "git init: {msg:?}");
+    fs::write(repo.join("f"), "one\n").unwrap();
+    let (code, msg) = run_in(&argv(&["git", "--", "add", "."]), &env, &repo, false);
+    assert_eq!(code, ExitCode::SUCCESS, "git add: {msg:?}");
+    let (code, msg) = run_in(
+        &argv(&[
+            "git",
+            "--",
+            "-c",
+            "user.name=alice",
+            "-c",
+            "user.email=alice@host-a",
+            "commit",
+            "-m",
+            "one",
+        ]),
+        &env,
+        &repo,
+        false,
+    );
+    assert_eq!(code, ExitCode::SUCCESS, "git commit: {msg:?}");
+    let (code, msg) = run_in(&argv(&["git", "--", "--version"]), &env, &repo, false);
+    assert_eq!(code, ExitCode::SUCCESS, "git --version: {msg:?}");
+}
+
+#[test]
+fn temp_worktree_with_common_dir_outside_temp_stays_refused() {
+    let gs = setup_git_studio(CAST_TOML);
+    let tmp = TestDir::new("bl-tmpcommon");
+    let env = dev_env(&gs.env, &tmp);
+    let outside = gs.scratch.files.join("outside-common");
+    fs::create_dir_all(&outside).unwrap();
+    git(&outside, &["init", "-b", "main"]);
+    fs::write(outside.join("f"), "base\n").unwrap();
+    git(&outside, &["add", "."]);
+    git(&outside, &["commit", "-m", "base"]);
+    let linked = tmp.join("linked");
+    git(
+        &outside,
+        &["worktree", "add", "-b", "linked", linked.to_str().unwrap()],
+    );
+
+    let (code, msg) = run_in(&argv(&["git", "--", "status"]), &env, &linked, false);
+    assert_eq!(code, ExitCode::from(126));
+    assert!(
+        msg.as_deref().unwrap_or("").contains("outside work area"),
+        "{msg:?}"
+    );
+}
+
+#[test]
+fn reflog_reads_are_reads_for_a_readonly_role() {
+    let gs = setup_git_studio(CAST_TOML);
+    let policy = studio_policy(&gs.sdir);
+    let ctx = GitContext {
+        policy: &policy,
+        cwd: &gs.work,
+        role_dir: Some(&gs.role_dir),
+        work_area: Some(&gs.work),
+        repo_root: Some(&gs.repo),
+        members: &[],
+        env: &gs.env,
+        readonly: true,
+        studio: None,
+        audit_tasks: None,
+    };
+    for args in [
+        argv(&["reflog"]),
+        argv(&["reflog", "show", "--format=%H", "HEAD"]),
+    ] {
+        let (verdict, _, _) = classify_git(&args, &ctx);
+        assert_eq!(verdict, GuardVerdict::Allow, "args={args:?}");
+    }
+    let (verdict, _, _) = classify_git(&argv(&["reflog", "expire", "--all"]), &ctx);
+    assert!(
+        matches!(verdict, GuardVerdict::Refuse { .. }),
+        "reflog expire must stay a write"
+    );
+}
+
+#[test]
+fn gh_read_pins_and_write_refusals() {
+    let gs = setup_git_studio(CAST_TOML);
+    let policy = studio_policy(&gs.sdir);
+    for args in [
+        argv(&["pr", "view"]),
+        argv(&["pr", "checks"]),
+        argv(&["pr", "list"]),
+        argv(&["run", "list"]),
+        argv(&["run", "view"]),
+        argv(&["repo", "view"]),
+        argv(&["workflow", "run", "--help"]),
+    ] {
+        assert_eq!(
+            classify_command("gh", &args, &policy, &gs.work, &gs.env),
+            GuardVerdict::Allow,
+            "args={args:?}"
+        );
+    }
+    for args in [
+        argv(&["pr", "comment"]),
+        argv(&["pr", "merge"]),
+        argv(&["workflow", "run"]),
+    ] {
+        assert!(
+            matches!(
+                classify_command("gh", &args, &policy, &gs.work, &gs.env),
+                GuardVerdict::Refuse { .. }
+            ),
+            "args={args:?}"
+        );
+    }
+}
