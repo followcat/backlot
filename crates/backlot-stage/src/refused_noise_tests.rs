@@ -619,14 +619,6 @@ fn real_writes_pushes_merges_and_outside_reaches_still_refuse_and_record() {
 
     let (actor_env, _) = env_for(&gs, "actor-t1-c1", Some("t1"));
     let (director_env, _) = env_for(&gs, "director", None);
-    let mut tmp_env = Env {
-        vars: actor_env.vars.clone(),
-    };
-    let not_tmp = gs.scratch.files.join("not-effective-tmp");
-    fs::create_dir_all(&not_tmp).unwrap();
-    tmp_env
-        .vars
-        .insert("TMPDIR".into(), not_tmp.to_string_lossy().into_owned());
 
     // 1. Force push.
     assert_eq!(
