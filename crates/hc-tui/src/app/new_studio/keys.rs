@@ -718,10 +718,12 @@ impl App {
                         // The repo rows' own rule: the second click
                         // acts — an already-active MODEL cell opens
                         // its list.
-                        let open = d.cast.sel == seat && d.cast.col == *col && *col == 1;
+                        let open = d.cast.sel == seat && d.cast.col == *col && *col <= 1;
                         d.cast.sel = seat;
                         d.cast.col = *col;
-                        if open {
+                        if *col == 0 {
+                            d.open_runner_pick();
+                        } else if open {
                             d.open_model_pick();
                         }
                     }

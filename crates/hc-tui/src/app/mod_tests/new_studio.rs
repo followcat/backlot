@@ -920,13 +920,41 @@ async fn space_on_the_model_cell_opens_its_runners_list() {
     app.new_studio_open(None);
     drain_ns(&mut app).await;
     to_cast(&mut app).await;
-    // `space` on RUNNER takes the next seat — past the `missing`
-    // claude row, `cmd` — and opens no list.
+    // `space` on RUNNER opens the detected-runner list; seating one
+    // chains directly into that runner's model list.
     key(&mut app, hc_vt::Key::Char(' '));
     {
         let d = app.new_studio.as_ref().unwrap();
-        assert!(d.model_pick.is_none(), "no sub-picker on RUNNER");
-        assert_eq!(d.cast.rows[0].runner, 2, "space cycled to cmd");
+        let pick = d.runner_pick.as_ref().expect("the runner list is open");
+        assert!(pick.runner, "the list names runners");
+        let options: Vec<&str> = pick.options.iter().map(String::as_str).collect();
+        assert_eq!(
+            options,
+            ["auto", "fake", "cmd"],
+            "missing runners are absent"
+        );
+    }
+    key(&mut app, hc_vt::Key::ArrowDown);
+    key(&mut app, hc_vt::Key::ArrowDown); // auto → fake → cmd
+    key(&mut app, hc_vt::Key::Enter);
+    {
+        let d = app.new_studio.as_ref().unwrap();
+        assert!(d.runner_pick.is_none(), "the runner list closed");
+        assert_eq!(d.cast.rows[0].runner, 2, "cmd seats");
+        let pick = d
+            .model_pick
+            .as_ref()
+            .expect("the chained model list is open");
+        let options: Vec<&str> = pick.options.iter().map(String::as_str).collect();
+        assert_eq!(options, ["auto", "cmd-x"], "cmd's catalog");
+    }
+    // Esc keeps the seated runner and its default model.
+    key(&mut app, hc_vt::Key::Escape);
+    {
+        let d = app.new_studio.as_ref().unwrap();
+        assert!(d.model_pick.is_none());
+        assert_eq!(d.cast.rows[0].runner, 2);
+        assert_eq!(d.cast.rows[0].model, 0);
     }
     key(&mut app, hc_vt::Key::ArrowLeft); // back to fake
     key(&mut app, hc_vt::Key::Tab); // col → MODEL
