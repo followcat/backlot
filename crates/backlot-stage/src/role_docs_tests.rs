@@ -233,8 +233,9 @@ async fn a_role_token_deliver_posts_one_request_and_the_hub_appends_via_doc() {
     let stage = stage_on(&core, &root, &dir).await;
 
     let mut docs = RoleDocs::load(&dir);
-    let (rid, token) = docs.issue("acme", "actor-t1-c1", "bl-acme-actor-t1-c1", 1);
-    let env = role_env(&token, &core.socket);
+    let (rid, _token) = docs
+        .issue("acme", "actor-t1-c1", "bl-acme-actor-t1-c1", 1)
+        .unwrap();
 
     let report = root.join("report.md");
     std::fs::write(&report, "# delivery\n\nall green\n").unwrap();
@@ -245,7 +246,7 @@ async fn a_role_token_deliver_posts_one_request_and_the_hub_appends_via_doc() {
         checks: Vec::new(),
         usage: None,
     };
-    let action = to_action(&env, &cmd).unwrap();
+    let action = to_action(&cmd, None).unwrap();
 
     let answer = post_drain_answer(&core, &stage, &dir, &mut docs, &rid, action)
         .await
@@ -284,7 +285,9 @@ async fn progress_tell_ask_and_status_json_round_trip() {
     let core = FakeHcCore::spawn(root.join("hc.sock"), "core-a");
     let stage = stage_on(&core, &root, &dir).await;
     let mut docs = RoleDocs::load(&dir);
-    let (rid, _token) = docs.issue("acme", "actor-t1-c1", "bl-acme-actor-t1-c1", 1);
+    let (rid, _token) = docs
+        .issue("acme", "actor-t1-c1", "bl-acme-actor-t1-c1", 1)
+        .unwrap();
 
     let p = post_drain_answer(
         &core,
@@ -369,7 +372,9 @@ async fn a_duplicate_request_id_is_appended_once_and_answered_twice() {
     let core = FakeHcCore::spawn(root.join("hc.sock"), "core-a");
     let stage = stage_on(&core, &root, &dir).await;
     let mut docs = RoleDocs::load(&dir);
-    let (rid, _token) = docs.issue("acme", "actor-t1-c1", "bl-acme-actor-t1-c1", 1);
+    let (rid, _token) = docs
+        .issue("acme", "actor-t1-c1", "bl-acme-actor-t1-c1", 1)
+        .unwrap();
 
     let now = crate::live::now_ms();
     let envelope = RoleEnvelope::new(
@@ -422,7 +427,9 @@ async fn an_expired_request_is_refused() {
     let core = FakeHcCore::spawn(root.join("hc.sock"), "core-a");
     let stage = stage_on(&core, &root, &dir).await;
     let mut docs = RoleDocs::load(&dir);
-    let (rid, _) = docs.issue("acme", "actor-t1-c1", "bl-acme-actor-t1-c1", 1);
+    let (rid, _) = docs
+        .issue("acme", "actor-t1-c1", "bl-acme-actor-t1-c1", 1)
+        .unwrap();
 
     let now = crate::live::now_ms();
     let old = now - 10 * 60 * 1000;
@@ -468,8 +475,9 @@ fn a_body_over_256k_is_refused_on_the_role_side_and_no_document_is_written() {
     seed(&dir);
     let core = FakeHcCore::spawn(root.join("hc.sock"), "core-a");
     let mut docs = RoleDocs::load(&dir);
-    let (rid, token) = docs.issue("acme", "actor-t1-c1", "bl-acme-actor-t1-c1", 1);
-    let env = role_env(&token, &core.socket);
+    let (rid, _token) = docs
+        .issue("acme", "actor-t1-c1", "bl-acme-actor-t1-c1", 1)
+        .unwrap();
 
     let report = root.join("big.md");
     std::fs::write(&report, "x".repeat(MAX_ROLE_BODY_BYTES + 1)).unwrap();
@@ -479,7 +487,7 @@ fn a_body_over_256k_is_refused_on_the_role_side_and_no_document_is_written() {
         checks: Vec::new(),
         usage: None,
     };
-    let err = to_action(&env, &cmd).unwrap_err();
+    let err = to_action(&cmd, None).unwrap_err();
     assert!(
         err.message().contains(&MAX_ROLE_BODY_BYTES.to_string()),
         "{}",
@@ -502,7 +510,9 @@ async fn the_answer_never_comes_and_the_role_times_out_with_the_line_down_messag
     seed(&dir);
     let core = FakeHcCore::spawn(root.join("hc.sock"), "core-a");
     let mut docs = RoleDocs::load(&dir);
-    let (rid, _token) = docs.issue("acme", "actor-t1-c1", "bl-acme-actor-t1-c1", 1);
+    let (rid, _token) = docs
+        .issue("acme", "actor-t1-c1", "bl-acme-actor-t1-c1", 1)
+        .unwrap();
     let link = link(&core, &rid).await;
 
     let action = RoleAction::Progress {
@@ -567,7 +577,9 @@ fn a_person_only_verb_from_a_token_role_is_refused_and_posts_nothing() {
     seed(&dir);
     let core = FakeHcCore::spawn(root.join("hc.sock"), "core-a");
     let mut docs = RoleDocs::load(&dir);
-    let (rid, token) = docs.issue("acme", "actor-t1-c1", "bl-acme-actor-t1-c1", 1);
+    let (rid, token) = docs
+        .issue("acme", "actor-t1-c1", "bl-acme-actor-t1-c1", 1)
+        .unwrap();
     let env = role_env(&token, &core.socket);
 
     let args: Vec<String> = ["card", "apply", "c1"]
@@ -599,19 +611,20 @@ async fn the_token_never_appears_in_the_ledger_or_any_document() {
     let core = FakeHcCore::spawn(root.join("hc.sock"), "core-a");
     let stage = stage_on(&core, &root, &dir).await;
     let mut docs = RoleDocs::load(&dir);
-    let (rid, token) = docs.issue("acme", "actor-t1-c1", "bl-acme-actor-t1-c1", 1);
-    let env = role_env(&token, &core.socket);
+    let (rid, token) = docs
+        .issue("acme", "actor-t1-c1", "bl-acme-actor-t1-c1", 1)
+        .unwrap();
 
     let report = root.join("report.md");
     std::fs::write(&report, "# done\n").unwrap();
     let action = to_action(
-        &env,
         &Cmd::Deliver {
             commits: Some("a..b".into()),
             report,
             checks: Vec::new(),
             usage: None,
         },
+        None,
     )
     .unwrap();
     post_drain_answer(&core, &stage, &dir, &mut docs, &rid, action)
@@ -653,6 +666,7 @@ async fn a_restarted_stage_still_drains_a_running_roles_document() {
     let (rid, _token) = {
         let mut docs = RoleDocs::load(&dir);
         docs.issue("acme", "actor-t1-c1", "bl-acme-actor-t1-c1", 1)
+            .unwrap()
     };
 
     // The role appends while no stage is running.
@@ -807,4 +821,277 @@ fn a_hub_roles_permission_notice_names_the_hub_path_unchanged() {
         .display()
         .to_string();
     assert!(permission.body.contains(&hub_file), "{}", permission.body);
+}
+
+// ---------------------------------------------------------------------
+// Fix round 1.
+// ---------------------------------------------------------------------
+
+/// Append a delivery so `t1` is `Delivered`, the state a review needs.
+fn deliver_t1(dir: &Path) {
+    crate::store::append(dir, |_, _| {
+        Ok::<_, std::convert::Infallible>(crate::store::Pending {
+            event: backlot_model::NewEvent::new(
+                backlot_model::EventBy::role("actor-t1-c1"),
+                EventKind::TaskDelivered {
+                    task: "t1".into(),
+                    delivery: 1,
+                    actor: actor(),
+                    commits: "a..b".into(),
+                    report: "reports/t1-d1.md".into(),
+                    requirement_version: 1,
+                    checks: Vec::new(),
+                    usage: None,
+                },
+            ),
+            files: Vec::new(),
+        })
+    })
+    .unwrap();
+}
+
+/// A stage whose cached state is reloaded from `dir`, drained under `role`'s
+/// token env (the task fallback for a fixed role reads it).
+async fn stage_for(core: &FakeHcCore, base: &Path, dir: &Path, role: &str) -> Stage {
+    let mut stage = stage_on(core, base, dir).await;
+    stage.env_vars = BTreeMap::from([
+        ("BACKLOT_STUDIO".into(), "acme".into()),
+        ("BACKLOT_ROLE".into(), role.into()),
+    ]);
+    stage
+        .cached
+        .insert("acme".to_string(), crate::store::load_state(dir).unwrap());
+    stage
+}
+
+// 1a. A director's `review --task t1` round-trips: the task is taken from
+// `--task`, not `BACKLOT_TASK` (a director has none), and the review appends
+// under the director with `via: "doc"`.
+#[tokio::test]
+async fn a_director_token_review_names_its_task_and_appends_via_doc() {
+    let root = tmp("review");
+    let dir = crate::store::studio_dir(&root, "acme");
+    seed(&dir);
+    deliver_t1(&dir);
+    let core = FakeHcCore::spawn(root.join("hc.sock"), "core-a");
+    let stage = stage_for(&core, &root, &dir, "director").await;
+    let mut docs = RoleDocs::load(&dir);
+    let (rid, _token) = docs
+        .issue("acme", "director", "bl-acme-director", 1)
+        .unwrap();
+
+    // `--task t1` resolves the task; `BACKLOT_TASK` is unset for a director.
+    let action = RoleAction::Review {
+        task: Some("t1".into()),
+        delivery: 1,
+        verdict: backlot_model::event::Verdict::Accepted,
+        conclusion: "looks good".into(),
+        findings: None,
+        upstream_changes: None,
+    };
+    let answer = post_drain_answer(&core, &stage, &dir, &mut docs, &rid, action)
+        .await
+        .expect("the director review answered ok");
+    assert!(!answer.is_empty(), "{answer}");
+
+    let (events, _) = crate::store::load_events(&dir).unwrap();
+    let review = events
+        .iter()
+        .find(|e| matches!(e.kind, EventKind::TaskReviewed { .. }))
+        .expect("a task.reviewed");
+    match &review.kind {
+        EventKind::TaskReviewed { task, .. } => assert_eq!(task, "t1"),
+        _ => unreachable!(),
+    }
+    assert_eq!(review.by.role, "director");
+    assert_eq!(review.by.via.as_deref(), Some("doc"));
+}
+
+// 1b. `cast --task t1` round-trips with the task from `--task`.
+#[tokio::test]
+async fn a_director_token_cast_names_its_task() {
+    let root = tmp("cast");
+    let dir = crate::store::studio_dir(&root, "acme");
+    seed(&dir);
+    // A second task so a cast is meaningful; t1 is already cast.
+    crate::store::append(&dir, |_, _| {
+        Ok::<_, std::convert::Infallible>(crate::store::Pending {
+            event: backlot_model::NewEvent::new(
+                backlot_model::EventBy::role("director"),
+                backlot_model::testkit::task_created("t2", "feature", 1),
+            ),
+            files: Vec::new(),
+        })
+    })
+    .unwrap();
+    let core = FakeHcCore::spawn(root.join("hc.sock"), "core-a");
+    let stage = stage_for(&core, &root, &dir, "director").await;
+    let mut docs = RoleDocs::load(&dir);
+    let (rid, _token) = docs
+        .issue("acme", "director", "bl-acme-director", 1)
+        .unwrap();
+
+    let action = RoleAction::Cast {
+        task: Some("t2".into()),
+        actor: "actor-a".into(),
+        reason: "second".into(),
+        priority: None,
+        readonly: false,
+    };
+    let answer = post_drain_answer(&core, &stage, &dir, &mut docs, &rid, action)
+        .await
+        .expect("the director cast answered ok");
+    assert!(!answer.is_empty(), "{answer}");
+    let (events, _) = crate::store::load_events(&dir).unwrap();
+    let cast = events
+        .iter()
+        .rev()
+        .find(|e| matches!(&e.kind, EventKind::TaskCast { task, .. } if task == "t2"))
+        .expect("a task.cast on t2");
+    assert_eq!(cast.by.role, "director");
+    assert_eq!(cast.by.via.as_deref(), Some("doc"));
+}
+
+// 1c. An actor sending a different task still records against its own task:
+// the hub forces the actor key's task, so `deliver --task t2` from
+// `actor-t1-c1` appends on `t1`.
+#[tokio::test]
+async fn an_actor_cannot_move_its_task() {
+    let root = tmp("actor-task");
+    let dir = crate::store::studio_dir(&root, "acme");
+    seed(&dir);
+    // A second task, cast to the same candidate, so t2 exists to name.
+    crate::store::append(&dir, |_, _| {
+        Ok::<_, std::convert::Infallible>(crate::store::Pending {
+            event: backlot_model::NewEvent::new(
+                backlot_model::EventBy::role("director"),
+                backlot_model::testkit::task_created("t2", "feature", 1),
+            ),
+            files: Vec::new(),
+        })
+    })
+    .unwrap();
+    crate::store::append(&dir, |_, _| {
+        Ok::<_, std::convert::Infallible>(crate::store::Pending {
+            event: backlot_model::NewEvent::new(
+                backlot_model::EventBy::role("director"),
+                EventKind::TaskCast {
+                    task: "t2".into(),
+                    candidate: "actor-a".into(),
+                    actor: actor(),
+                    reason: "picked".into(),
+                    priority: None,
+                },
+            ),
+            files: Vec::new(),
+        })
+    })
+    .unwrap();
+    let core = FakeHcCore::spawn(root.join("hc.sock"), "core-a");
+    let stage = stage_for(&core, &root, &dir, "actor-t1-c1").await;
+    let mut docs = RoleDocs::load(&dir);
+    let (rid, _token) = docs
+        .issue("acme", "actor-t1-c1", "bl-acme-actor-t1-c1", 1)
+        .unwrap();
+
+    let report = root.join("report.md");
+    std::fs::write(&report, "# done\n").unwrap();
+    // The request names `t2`, but the actor key's task is `t1`.
+    let action = RoleAction::Deliver {
+        task: Some("t2".into()),
+        commits: Some("a..b".into()),
+        report: "# done\n".into(),
+        checks: Vec::new(),
+        usage: None,
+    };
+    let _ = post_drain_answer(&core, &stage, &dir, &mut docs, &rid, action).await;
+
+    let (events, _) = crate::store::load_events(&dir).unwrap();
+    let delivered = events
+        .iter()
+        .find(|e| matches!(e.kind, EventKind::TaskDelivered { .. }))
+        .expect("a task.delivered");
+    match &delivered.kind {
+        EventKind::TaskDelivered { task, .. } => {
+            assert_eq!(task, "t1", "an actor records against its own task")
+        }
+        _ => unreachable!(),
+    }
+}
+
+// 2. A verb the pair does not carry is refused, posts nothing and creates no
+// local ledger under the env's `BACKLOT_STATE_DIR`.
+#[tokio::test]
+async fn an_uncarried_verb_is_refused_and_touches_no_ledger() {
+    let root = tmp("uncarried");
+    let dir = crate::store::studio_dir(&root, "acme");
+    seed(&dir);
+    let core = FakeHcCore::spawn(root.join("hc.sock"), "core-a");
+    let mut docs = RoleDocs::load(&dir);
+    let (rid, token) = docs
+        .issue("acme", "actor-t1-c1", "bl-acme-actor-t1-c1", 1)
+        .unwrap();
+    let machine_state = root.join("machine-state");
+    let env = role_env(&token, &core.socket);
+    let env = {
+        let mut e = env;
+        e.vars.insert(
+            "BACKLOT_STATE_DIR".into(),
+            machine_state.to_string_lossy().into_owned(),
+        );
+        e
+    };
+
+    for args in [
+        vec!["plan", "publish", "--plan-kind", "plan", "--file", "x.md"],
+        vec!["dispatch", "--file", "x.md"],
+    ] {
+        let argv: Vec<String> = args.iter().map(|s| s.to_string()).collect();
+        let code = crate::role_dispatch::maybe_role(&argv, &env).expect("handled");
+        assert_ne!(
+            format!("{code:?}"),
+            "ExitCode(unix_exit_status(0))",
+            "{args:?} is refused"
+        );
+    }
+    // No request document was written and no local ledger was created.
+    assert!(
+        core.doc_named(&role_req_doc(&rid)).is_none(),
+        "no request document for an uncarried verb"
+    );
+    assert!(
+        !machine_state.exists(),
+        "no local ledger under BACKLOT_STATE_DIR"
+    );
+}
+
+// 3. A drain whose `doc.get{on}` errors twice in a row logs once.
+#[tokio::test]
+async fn a_drain_that_fails_twice_logs_one_line() {
+    let root = tmp("drain-log");
+    let dir = crate::store::studio_dir(&root, "acme");
+    seed(&dir);
+    let core = FakeHcCore::spawn(root.join("hc.sock"), "core-a");
+    let stage = stage_for(&core, &root, &dir, "actor-t1-c1").await;
+    let mut docs = RoleDocs::load(&dir);
+    docs.issue("acme", "actor-t1-c1", "bl-acme-actor-t1-c1", 1)
+        .unwrap();
+
+    // The machine's `doc.get{on}` answers `unavailable`, twice.
+    core.script_doc_get_error("the machine is down");
+    let first = crate::role_consume::drain_studio(&stage, &mut docs, &dir, "acme", 1)
+        .await
+        .unwrap_err();
+    let second = crate::role_consume::drain_studio(&stage, &mut docs, &dir, "acme", 1)
+        .await
+        .unwrap_err();
+    assert_eq!(first.message(), second.message(), "the same line");
+
+    // The once-set logs the first and suppresses the second.
+    assert!(stage.log_role_doc_error("acme", &first), "first prints");
+    assert!(
+        !stage.log_role_doc_error("acme", &second),
+        "the same line is not printed twice"
+    );
+    assert_eq!(stage.role_doc_logged.borrow().len(), 1);
 }

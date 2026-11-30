@@ -55,6 +55,9 @@ struct State {
     /// Every recorded `file.write`, in order — with the decoded bytes, so a
     /// test asserts what was written and on which machine.
     writes: Vec<FileWriteRecord>,
+    /// A scripted `doc.get` error message: while set, every `doc.get` answers
+    /// this `unavailable` error (a down machine).
+    doc_get_error: Option<String>,
 }
 
 /// One scripted `file.read` answer: matched by machine and exact path.
@@ -256,6 +259,11 @@ impl FakeHcCore {
             .into_iter()
             .filter(|w| w.path.ends_with(suffix))
             .collect()
+    }
+
+    /// Make every `doc.get` answer an `unavailable` error — a down machine.
+    pub(crate) fn script_doc_get_error(&self, message: &str) {
+        self.state.lock().unwrap().doc_get_error = Some(message.to_string());
     }
 
     /// A document stored under `name` (one fake core serves the hub and the
@@ -597,6 +605,14 @@ fn dispatch_request(req: &Request, state: &Arc<Mutex<State>>) -> Result<Value, R
                 method: req.method.clone(),
                 params: params.clone(),
             });
+            if let Some(msg) = &st.doc_get_error {
+                return Err(RpcError::new(
+                    -32000,
+                    error_kind::UNAVAILABLE,
+                    msg.clone(),
+                    "",
+                ));
+            }
             let key = doc_key(&p.on, &p.name);
             let (version, value) = st.docs.get(&key).cloned().unwrap_or((0, Value::Null));
             serde_json::to_value(DocGetResult { value, version })
