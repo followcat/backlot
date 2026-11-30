@@ -2,13 +2,16 @@
 //! queued message with a generated body under `messages/`. Each
 //! notice carries its source event's `seq` in `source_seq`, and is
 //! owed only while no message has that seq — so a stage restart
-//! repeats nothing.
+//! repeats nothing. A review can owe both `rework` and `verdict`,
+//! so review notices dedup on `(source_seq, label)` instead.
 //!
 //! Owed today: a delivery to the task's reviewer — `producer` when
 //! the producer cast it, the director otherwise — a
 //! `changes_requested` review to the task's actor — except the
 //! one that takes the task to `at_cap`, which is the producer's
-//! call to make with the user — a blocked task
+//! call to make with the user — every other review by someone
+//! other than the producer to the producer as a factual `verdict`,
+//! a blocked task
 //! to its reviewer, a resume that returns the task to `running`
 //! to its actor, a requirement revision above v1 to the
 //! director naming the tasks now behind, an actor's
@@ -31,7 +34,7 @@ use backlot_model::state::{Message, StudioState, TaskStatus};
 /// message that names it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Notice {
-    /// The source event's seq — the dedup key (`source_seq`).
+    /// The source event's seq — the seq half of the dedup key (`source_seq`).
     pub source_seq: u64,
     /// The role the notice goes to.
     pub to: String,
@@ -125,7 +128,9 @@ fn outcome(r: &backlot_model::state::CheckedRecord) -> String {
 }
 
 /// Every notice the state owes — one per source event, deduped on
-/// `source_seq` so the list is stable until the events land. A
+/// `source_seq` so the list is stable until the events land. Review
+/// notices dedup on `(source_seq, label)`, since one review can owe
+/// both `rework` and `verdict`. A
 /// purpose-bearing message — a `nudge`, a `plan`/`dispatch` call —
 /// never counts: a nudge shares its `source_seq` with the step it
 /// names, and neither suppresses nor is suppressed by the ordinary
@@ -137,6 +142,17 @@ pub fn owed(state: &StudioState, dir: &Path) -> Vec<Notice> {
         .filter(|m| m.purpose.is_none())
         .filter_map(|m| m.source_seq)
         .collect();
+    // Review notices share one source seq (`rework`/`verdict`, or
+    // `at-cap` at the cap), so each label dedups independently. The
+    // file leaf is the label — the same shape `deliver` writes.
+    let review_sent: BTreeSet<(u64, &str)> = state
+        .messages
+        .iter()
+        .filter(|m| m.purpose.is_none())
+        .filter_map(|m| m.source_seq.and_then(|seq| label(m).map(|l| (seq, l))))
+        .filter(|(_, l)| matches!(*l, "rework" | "at-cap" | "verdict"))
+        .collect();
+    let horizon = crate::verdict_horizon::horizon(state, dir);
     let cap = state.rework_cap();
     let declared = state
         .studio
@@ -245,10 +261,34 @@ pub fn owed(state: &StudioState, dir: &Path) -> Vec<Notice> {
             });
         }
         for r in &t.reviews {
-            if sent.contains(&r.seq) || r.verdict != Verdict::ChangesRequested {
+            let cap_crossed = r.verdict == Verdict::ChangesRequested && cap_round(t, r) > cap;
+            let verdict_notice = |out: &mut Vec<Notice>| {
+                // The producer already knows the verdict it recorded
+                // itself. The cap-crossing review's one producer notice
+                // stays `at-cap`; historic reviews at or before the
+                // upgrade horizon stay quiet. Every other director
+                // review gets the factual `verdict` sheet.
+                if r.reviewer != "producer"
+                    && !cap_crossed
+                    && r.seq > horizon
+                    && !review_sent.contains(&(r.seq, "verdict"))
+                {
+                    out.push(Notice {
+                        source_seq: r.seq,
+                        to: "producer".into(),
+                        label: "verdict",
+                        body: crate::verdict_notice::body(state, t, r, dir),
+                    });
+                }
+            };
+            if r.verdict != Verdict::ChangesRequested {
+                verdict_notice(&mut out);
                 continue;
             }
-            if cap_round(t, r) > cap {
+            if cap_crossed {
+                if review_sent.contains(&(r.seq, "at-cap")) {
+                    continue;
+                }
                 // The review that took the task past the cap owes
                 // the actor nothing — `deliver` needs `running` —
                 // and the producer the call that is theirs to make
@@ -281,6 +321,10 @@ pub fn owed(state: &StudioState, dir: &Path) -> Vec<Notice> {
                     .collect::<Vec<_>>()
                     .join("\n")
             };
+            if review_sent.contains(&(r.seq, "rework")) {
+                verdict_notice(&mut out);
+                continue;
+            }
             out.push(Notice {
                 source_seq: r.seq,
                 to: actor_key(t),
@@ -290,6 +334,7 @@ pub fn owed(state: &StudioState, dir: &Path) -> Vec<Notice> {
                     t.id, r.delivery, r.delivery, r.conclusion, findings,
                 ),
             });
+            verdict_notice(&mut out);
         }
         for ch in &t.state_changes {
             if sent.contains(&ch.seq) {

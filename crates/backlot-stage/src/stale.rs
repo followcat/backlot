@@ -181,7 +181,7 @@ pub(crate) fn stale_reason(state: &StudioState, m: &Message) -> Option<&'static 
                     });
             (!still_owed).then_some("design moved on")
         }
-        // `recovered`, `denied`, `req` and unlabelled sources keep.
+        // `recovered`, `denied`, `req`, `verdict` and unlabelled sources keep.
         _ => None,
     }
 }
