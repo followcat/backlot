@@ -61,6 +61,7 @@ fn seed_studio(dir: &Path) {
         max_actors: backlot_model::event::default_max_actors(),
         push: Default::default(),
         design_gate: DesignGate::Off,
+        machine: None,
     };
     append::<(), _>(dir, |_, _| {
         Ok(Pending {

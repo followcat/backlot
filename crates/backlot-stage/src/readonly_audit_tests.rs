@@ -428,6 +428,7 @@ fn audit_start_prompt_clean_context_and_role_instructions() {
             max_actors: 4,
             push: Default::default(),
             design_gate: DesignGate::Off,
+            machine: None,
         }),
         ..StudioState::default()
     };

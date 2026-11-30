@@ -57,6 +57,7 @@ fn seed_studio(dir: &Path, title: &str) {
         max_actors: default_max_actors(),
         push: Default::default(),
         design_gate: DesignGate::Off,
+        machine: None,
     };
     store::append::<(), _>(dir, |_, _| {
         Ok(Pending {

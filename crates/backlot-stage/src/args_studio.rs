@@ -18,6 +18,7 @@ pub(crate) fn studio_new(common: &mut Common, it: &mut It) -> Result<(Common, Cm
     let mut interactive = false;
     let mut init = false;
     let mut no_git = false;
+    let mut machine = None;
     // `--ask <text>` / `--ask-file <f>` — the wizard's first message
     // to the producer; one source only.
     let mut ask_text = None;
@@ -54,6 +55,10 @@ pub(crate) fn studio_new(common: &mut Common, it: &mut It) -> Result<(Common, Cm
             "--interactive" => interactive = true,
             "--init" => init = true,
             "--no-git" => no_git = true,
+            "--machine" => machine = Some(it.value("--machine", U_STUDIO)?),
+            _ if eq(&arg, "--machine").is_some() => {
+                machine = eq(&arg, "--machine").map(String::from)
+            }
             _ => return Err(usage(format!("unexpected argument '{arg}'"), U_STUDIO)),
         }
     }
@@ -97,6 +102,7 @@ pub(crate) fn studio_new(common: &mut Common, it: &mut It) -> Result<(Common, Cm
             init,
             no_git,
             ask,
+            machine,
         },
         false => {
             let repo = repo.ok_or_else(|| usage("missing --repo", U_STUDIO))?;
@@ -112,6 +118,7 @@ pub(crate) fn studio_new(common: &mut Common, it: &mut It) -> Result<(Common, Cm
                 init,
                 no_git,
                 ask,
+                machine,
             }
         }
     };

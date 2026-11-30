@@ -562,6 +562,7 @@ pub fn build(caller: &Caller, cmd: Cmd, env: &Env, base: &Path) -> Result<Pendin
             // The first message is `exec_event`'s own second append —
             // `build` records only `studio.created`.
             ask: _,
+            machine,
         } => {
             debug_assert!(!dry_run, "dry-run is answered in cli::run");
             debug_assert!(!interactive, "--interactive is answered by the wizard");
@@ -642,6 +643,7 @@ pub fn build(caller: &Caller, cmd: Cmd, env: &Env, base: &Path) -> Result<Pendin
                         design_gate: cast
                             .design_gate
                             .unwrap_or_else(DesignGate::default_for_new_studio),
+                        machine,
                     },
                     by,
                     Vec::new(),

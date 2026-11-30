@@ -130,6 +130,147 @@ pub fn shared_git() -> SharedGit {
     Rc::new(RefCell::new(Box::new(real_git)))
 }
 
+/// A driver for a studio whose roles run on another machine (`host-b`):
+/// `terminal.run` carries `on: "<machine>"`, and the answer's address —
+/// its record's own `t7`, or already the core's `host-b/t7` — is
+/// qualified so every later call (`get`, `read`, `send`, `keys`,
+/// `label`, `kill`, `rm`, `keep`) addresses it there. Those later
+/// calls need no `on`: the hub core routes a `machine/t7` address by its
+/// prefix (audit §2.1), which is exactly what [`LocalDriver`] passes
+/// through, so they delegate unchanged.
+///
+/// The machine's own files, work areas and git are not reached yet:
+/// slice 3 (git) and slice 4 (files) pick those up. Until then the
+/// file writes a launch makes land on the hub, as they did before B4.
+pub struct HcRemoteDriver {
+    machine: String,
+    inner: LocalDriver,
+}
+
+impl HcRemoteDriver {
+    /// A remote driver whose file and git calls use the stage's shared
+    /// git runner, so the launch's git side matches the rest of the
+    /// stage (slice 3 wires that runner to the machine).
+    pub fn with_git(machine: impl Into<String>, git: SharedGit) -> HcRemoteDriver {
+        HcRemoteDriver {
+            machine: machine.into(),
+            inner: LocalDriver::with_git(git),
+        }
+    }
+}
+
+/// `machine/t7` from a core's raw `t7`, or the record as the core
+/// already qualified it.
+fn qualified(machine: &str, address: &str) -> String {
+    if address.contains('/') {
+        address.to_string()
+    } else {
+        format!("{machine}/{address}")
+    }
+}
+
+impl MachineDriver for HcRemoteDriver {
+    fn run<'a>(
+        &self,
+        core: &'a Client,
+        params: RunParams,
+    ) -> Fut<'a, Result<RunResult, CallError>> {
+        let mut params = params;
+        params.on = Some(self.machine.clone());
+        let machine = self.machine.clone();
+        Box::pin(async move {
+            let mut result = core.terminal_run(params).await?;
+            result.terminal.address = qualified(&machine, &result.terminal.address);
+            Ok(result)
+        })
+    }
+
+    fn get<'a>(&self, core: &'a Client, terminal: &str) -> Fut<'a, Result<Terminal, CallError>> {
+        self.inner.get(core, terminal)
+    }
+
+    fn kill<'a>(&self, core: &'a Client, terminal: &str) -> Fut<'a, Result<Terminal, CallError>> {
+        self.inner.kill(core, terminal)
+    }
+
+    fn rm<'a>(&self, core: &'a Client, terminal: &str) -> Fut<'a, Result<Value, CallError>> {
+        self.inner.rm(core, terminal)
+    }
+
+    fn read<'a>(&self, core: &'a Client, terminal: &str) -> Fut<'a, Result<ReadResult, CallError>> {
+        self.inner.read(core, terminal)
+    }
+
+    fn send<'a>(
+        &self,
+        core: &'a Client,
+        terminal: &str,
+        text: &str,
+    ) -> Fut<'a, Result<Value, CallError>> {
+        self.inner.send(core, terminal, text)
+    }
+
+    fn send_handle(&self, core: &Client) -> SendHandle {
+        self.inner.send_handle(core)
+    }
+
+    fn keys<'a>(
+        &self,
+        core: &'a Client,
+        terminal: &str,
+        keys: &[&str],
+    ) -> Fut<'a, Result<Value, CallError>> {
+        self.inner.keys(core, terminal, keys)
+    }
+
+    fn label<'a>(
+        &self,
+        core: &'a Client,
+        terminal: &str,
+        labels: &BTreeMap<String, String>,
+    ) -> Fut<'a, Result<Value, CallError>> {
+        self.inner.label(core, terminal, labels)
+    }
+
+    fn keep<'a>(
+        &self,
+        core: &'a Client,
+        terminal: &str,
+        keep: bool,
+    ) -> Fut<'a, Result<Value, CallError>> {
+        self.inner.keep(core, terminal, keep)
+    }
+
+    fn supports(&self, core: &Client, method: &str) -> bool {
+        self.inner.supports(core, method)
+    }
+
+    fn git(&self) -> RefMut<'_, Box<GitRun<'static>>> {
+        // B4 slice 3: git runs on the machine, through `machine.exec{on}`.
+        self.inner.git()
+    }
+
+    fn create_dir_all(&self, path: &Path) -> io::Result<()> {
+        // B4 slice 4: the role's files land on the machine, via `file.write{on}`.
+        self.inner.create_dir_all(path)
+    }
+
+    fn write_file(&self, path: &Path, body: &[u8]) -> io::Result<()> {
+        // B4 slice 4: `file.write{on}`.
+        self.inner.write_file(path, body)
+    }
+
+    fn write_executable(&self, path: &Path, body: &str) -> io::Result<()> {
+        // B4 slice 4: `file.write{on}` and a host-b `chmod`.
+        self.inner.write_executable(path, body)
+    }
+
+    fn read_file(&self, path: &Path) -> io::Result<String> {
+        // B4 slice 4: `file.read{on}`.
+        self.inner.read_file(path)
+    }
+}
+
 /// Today's driver: every call on this host, exactly as before the seam.
 pub struct LocalDriver {
     git: SharedGit,

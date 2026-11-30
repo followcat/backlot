@@ -236,6 +236,11 @@ pub fn status(
         }
     }
     let _ = writeln!(out, "  repo {}", studio.repo);
+    // B4: a studio whose roles run on another machine says so; a
+    // hub studio keeps exactly the line it always had.
+    if let Some(machine) = &studio.machine {
+        let _ = writeln!(out, "  machine {machine}");
+    }
     if state.requirement_version > 0 {
         let cur = &state.requirements[state.requirements.len() - 1];
         let _ = writeln!(out, "  requirement v{} — \"{}\"", cur.version, cur.summary);

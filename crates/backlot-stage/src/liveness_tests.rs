@@ -135,6 +135,7 @@ fn setup_studio(dir: &std::path::Path, limit_s: u32) {
             max_actors: backlot_model::event::default_max_actors(),
             push: Default::default(),
             design_gate: backlot_model::event::DesignGate::Off,
+            machine: None,
         },
         EventKind::ReqVersion {
             version: 1,

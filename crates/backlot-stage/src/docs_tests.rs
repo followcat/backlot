@@ -229,6 +229,7 @@ fn guide_cast_file_parses_through_studio_new() {
             init: false,
             no_git: false,
             ask: None,
+            machine: None,
         },
         &env,
         dir.as_ref(),

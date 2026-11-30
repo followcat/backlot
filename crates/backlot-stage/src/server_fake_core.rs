@@ -14,10 +14,17 @@ use hc_proto::jsonrpc::{
     ErrResponse, Id, OkResponse, Request, Response, RpcError, Version, error_kind,
 };
 use hc_proto::method;
-use hc_proto::terminal::{ListResult, RunParams, Terminal, TerminalParams};
+use hc_proto::terminal::{ListResult, ReadParams, ReadResult, RunParams, Terminal, TerminalParams};
 use serde_json::Value;
 use tokio::net::{UnixListener, UnixStream};
 use tokio::sync::broadcast;
+
+/// One core call the fake recorded, method and params as the stage sent them.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Call {
+    pub method: String,
+    pub params: Value,
+}
 
 #[derive(Default)]
 struct State {
@@ -28,6 +35,9 @@ struct State {
     kills: Vec<String>,
     rms: Vec<String>,
     runs: Vec<RunParams>,
+    /// Every `terminal.read` / `send` / `keys` / `label` / `run`, in
+    /// order, so a test asserts the method and its params.
+    calls: Vec<Call>,
 }
 
 /// Fake `hc` core running on a dedicated OS thread with a Unix socket.
@@ -118,6 +128,24 @@ impl FakeHcCore {
     pub(crate) fn ran(&self) -> Vec<RunParams> {
         self.state.lock().unwrap().runs.clone()
     }
+
+    /// Every recorded core call, in order — the method and its params.
+    #[allow(dead_code)]
+    pub(crate) fn calls(&self) -> Vec<Call> {
+        self.state.lock().unwrap().calls.clone()
+    }
+
+    /// The recorded calls for one method, in order.
+    pub(crate) fn calls_to(&self, method: &str) -> Vec<Call> {
+        self.state
+            .lock()
+            .unwrap()
+            .calls
+            .iter()
+            .filter(|c| c.method == method)
+            .cloned()
+            .collect()
+    }
 }
 
 impl Drop for FakeHcCore {
@@ -197,6 +225,10 @@ async fn serve_conn(
             method::TERMINAL_RUN,
             method::TERMINAL_KILL,
             method::TERMINAL_RM,
+            method::TERMINAL_READ,
+            "terminal.send",
+            "terminal.keys",
+            "terminal.label",
             method::DOC_GET,
             method::DOC_SET,
             method::EVENTS_SUBSCRIBE,
@@ -272,6 +304,7 @@ fn handle_request(req: &Request, state: &Arc<Mutex<State>>) -> Response {
 
 fn dispatch_request(req: &Request, state: &Arc<Mutex<State>>) -> Result<Value, RpcError> {
     let mut st = state.lock().unwrap();
+    let params = req.params.clone().unwrap_or(Value::Null);
     let val = match req.method.as_str() {
         method::TERMINAL_LIST => serde_json::to_value(ListResult {
             terminals: st.terminals.clone(),
@@ -285,6 +318,10 @@ fn dispatch_request(req: &Request, state: &Arc<Mutex<State>>) -> Result<Value, R
         }
         method::TERMINAL_RUN => {
             let p: RunParams = parse_params(req)?;
+            st.calls.push(Call {
+                method: req.method.clone(),
+                params: params.clone(),
+            });
             if let Some(name) = &p.name
                 && st
                     .terminals
@@ -298,7 +335,10 @@ fn dispatch_request(req: &Request, state: &Arc<Mutex<State>>) -> Result<Value, R
                     "",
                 ));
             }
-            let addr = format!("t{}", st.next_id);
+            let addr = match &p.on {
+                Some(machine) => format!("{machine}/t{}", st.next_id),
+                None => format!("t{}", st.next_id),
+            };
             st.next_id += 1;
             let term = mk_terminal(
                 &addr,
@@ -324,6 +364,26 @@ fn dispatch_request(req: &Request, state: &Arc<Mutex<State>>) -> Result<Value, R
             st.rms.push(p.terminal.clone());
             st.terminals
                 .retain(|t| t.address != p.terminal && t.name.as_deref() != Some(&p.terminal));
+            Ok(Value::Object(Default::default()))
+        }
+        method::TERMINAL_READ => {
+            let p: ReadParams = parse_params(req)?;
+            st.calls.push(Call {
+                method: req.method.clone(),
+                params: params.clone(),
+            });
+            serde_json::to_value(ReadResult {
+                text: read_text(&st.terminals, &p.terminal),
+                complete: true,
+                how: "screen".into(),
+                why: None,
+            })
+        }
+        "terminal.send" | "terminal.keys" | "terminal.label" => {
+            st.calls.push(Call {
+                method: req.method.clone(),
+                params: params.clone(),
+            });
             Ok(Value::Object(Default::default()))
         }
         method::DOC_GET => {
@@ -363,6 +423,18 @@ fn find_term<'a>(terms: &'a mut [Terminal], id: &str) -> Result<&'a mut Terminal
         .iter_mut()
         .find(|t| t.address == id || t.name.as_deref() == Some(id))
         .ok_or_else(|| RpcError::new(-32000, error_kind::NOT_FOUND, "missing", ""))
+}
+
+/// The screen text a fake `terminal.read` answers: a fixed line naming
+/// the address, so a test can tell local and machine reads apart.
+fn read_text(terms: &[Terminal], address: &str) -> String {
+    match terms
+        .iter()
+        .find(|t| t.address == address || t.name.as_deref() == Some(address))
+    {
+        Some(t) => format!("screen of {}", t.address),
+        None => String::new(),
+    }
 }
 
 fn parse_params<T: serde::de::DeserializeOwned>(req: &Request) -> Result<T, RpcError> {

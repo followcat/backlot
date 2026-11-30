@@ -60,6 +60,7 @@ pub fn apply(state: &mut StudioState, event: &Event) {
             max_actors,
             push,
             design_gate,
+            machine,
         } => {
             state.kind = *studio_kind;
             state.studio = Some(StudioConfig {
@@ -81,6 +82,7 @@ pub fn apply(state: &mut StudioState, event: &Event) {
                 max_actors: *max_actors,
                 push: push.clone(),
                 design_gate: *design_gate,
+                machine: machine.clone(),
             });
             state.targets.insert(seq, SeqTarget::Studio);
         }

@@ -173,6 +173,7 @@ fn studio(dir: &Path) {
                     max_actors: backlot_model::event::default_max_actors(),
                     push: Default::default(),
                     design_gate: backlot_model::event::DesignGate::Off,
+                    machine: None,
                 },
             ),
             files: Vec::new(),

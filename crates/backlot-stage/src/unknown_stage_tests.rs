@@ -63,6 +63,7 @@ fn seed_studio(dir: &std::path::Path, title: &str) {
         max_actors: default_max_actors(),
         push: Default::default(),
         design_gate: backlot_model::event::DesignGate::Off,
+        machine: None,
     };
     store::append::<(), _>(dir, |_, _| {
         Ok(Pending {

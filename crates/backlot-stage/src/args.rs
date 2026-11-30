@@ -111,6 +111,9 @@ pub enum Cmd {
         /// `studio.created`. `None` starts the studio with no
         /// requirement, as before.
         ask: Option<TextSource>,
+        /// `--machine <name>` (B4): the machine the studio's role
+        /// terminals run on. `None` is the hub.
+        machine: Option<String>,
     },
     ReqRevise {
         source: TextSource,

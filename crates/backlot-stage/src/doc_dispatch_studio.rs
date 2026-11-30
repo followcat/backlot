@@ -191,6 +191,10 @@ fn studio_new(
         ask: ask_file
             .as_ref()
             .map(|f| TextSource::File(f.path().to_path_buf())),
+        // A remote `studio new` never names a machine: its `--repo`
+        // resolves on the hub, and machine placement travels with the
+        // person's own local `--machine` (B4 slice 2).
+        machine: None,
     };
     let built = commands::build(&caller, cmd, env, base)?;
     let dir = store::studio_dir(base, &id);
