@@ -10,8 +10,12 @@
   The notice queues in the same pass as the review's existing routing — the actor's `rework`
   and the reviewer's blocked-task notice are unchanged — while the producer's own light-path
   review queues nothing. A cap-crossing changes-requested review keeps the existing `at-cap`
-  notice as its one producer notice. `verdict` is a fact, so it never goes stale; in a digest
-  it rides with reports and role-written messages in seq order.
+  notice as its one producer notice. The first verdict-aware pass over a studio ledger writes the
+  crash-safe `verdict-horizon` file once — the current head for an existing ledger with reviews,
+  0 before the first review — reviews at or before it owe no verdict, and same-review notices
+  dedup by `(source_seq, label)` so a crash cannot let one suppress the other. `verdict` is a
+  fact, so it never goes stale; in a digest it rides with reports and role-written messages in
+  seq order.
 - Measured: six new `notices_tests` rows failed before the implementation and now pass — an
   accepted verdict's exact recipient/source/body/count plus restart dedup, changes-requested
   keeping `rework` while adding `verdict` with report/findings paths, blocked keeping the
