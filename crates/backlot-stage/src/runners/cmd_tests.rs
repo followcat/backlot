@@ -282,6 +282,7 @@ fn prepare_writes_the_settings_file() {
         global_mcp: home.join(".commandcode/mcp.json"),
         signals: dir.join("signals.jsonl"),
         readonly: false,
+        default_mode: None,
     };
     assert_eq!(prepare(&prep).unwrap(), None);
     let mode = fs::metadata(&prep.settings).unwrap().permissions().mode() & 0o777;
@@ -336,6 +337,7 @@ fn prepare_errors_never_carry_content() {
         global_mcp: mcp,
         signals: dir.join("signals.jsonl"),
         readonly: false,
+        default_mode: None,
     };
     let err = prepare(&prep).unwrap_err();
     assert!(err.contains("mcp.json"), "{err}");
@@ -617,6 +619,7 @@ fn cmd_hooks_splice_preserves_auth_info_and_user_hooks() {
         global_mcp: home.join(".commandcode/mcp.json"),
         signals: dir.join("signals.jsonl"),
         readonly: false,
+        default_mode: None,
     };
     assert_eq!(prepare(&prep).unwrap(), None);
     let out = fs::read_to_string(&settings).unwrap();
@@ -672,6 +675,7 @@ fn cmd_excludes_new_settings_and_skips_tracked() {
         global_mcp: home.join(".commandcode/mcp.json"),
         signals: dir.join("signals.jsonl"),
         readonly: false,
+        default_mode: None,
     };
     assert_eq!(prepare(&prep).unwrap(), None);
     let exclude = fs::read_to_string(repo.join(".git/info/exclude")).unwrap();

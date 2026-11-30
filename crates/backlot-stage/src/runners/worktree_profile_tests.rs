@@ -165,6 +165,14 @@ fn cmd_worktree_writes_diagnostics_scratch_dir_and_worktree_path_rules() {
             "missing READ_ONLY `{ro}` in {allow:?}"
         );
     }
+    // The build and test runners an actor runs inside its own
+    // worktree are auto-approved; `standard` keeps them gated.
+    for runner in cmd::BUILD_RUNNERS {
+        assert!(
+            allow.contains(&format!("Shell({runner}:*)")),
+            "missing build runner `{runner}` in {allow:?}"
+        );
+    }
     assert!(
         allow.contains(&format!("Shell(cd {wt_str}:*)")),
         "{allow:?}"
@@ -179,15 +187,15 @@ fn cmd_worktree_writes_diagnostics_scratch_dir_and_worktree_path_rules() {
     for forbidden in [
         "Shell(git:*)",
         "Shell(git branch:*)",
-        "Shell(cargo:*)",
         "Shell(backlot:*)",
         "Shell(curl:*)",
         "Shell(wget:*)",
         "Shell(pip:*)",
-        "Shell(uv:*)",
         "Shell(colab:*)",
-        "Shell(python:*)",
-        "Shell(python3:*)",
+        "Shell(bash:*)",
+        "Shell(sh:*)",
+        "Shell(zsh:*)",
+        "Shell(env:*)",
         "Shell(bash -c:*)",
         "Shell(sh -c:*)",
     ] {

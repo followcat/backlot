@@ -482,6 +482,8 @@ mod supervisor_tests;
 mod tell_guard_tests;
 #[cfg(test)]
 mod trust_tests;
+#[cfg(test)]
+mod writer_reconcile_tests;
 
 #[cfg(test)]
 mod halt_cli_tests;

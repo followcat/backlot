@@ -48,6 +48,17 @@ pub const CMD_PREP_FAILED: &str = "cmd prep failed";
 /// name; another provider's id still goes in as free text.
 pub const MODELS: &[&str] = &["deepseek/deepseek-v4.1-flash", "deepseek/deepseek-v4-pro"];
 
+/// Build and test runners pre-allowed under `"worktree"`. The live
+/// prompts came from build and check scripts; each of these still
+/// spawns through `PATH`, so the guard shims see everything they
+/// run, and `npm`/`cargo` publish are refused by their own shims.
+/// Deliberately absent: the general shells (`sh`, `bash`, `zsh`), the
+/// network fetchers (`curl`, `wget`), `env`, and any bare family.
+pub(crate) const BUILD_RUNNERS: &[&str] = &[
+    "node", "npm", "npx", "pnpm", "yarn", "cargo", "make", "pytest", "uv", "go", "python",
+    "python3",
+];
+
 /// The per-launch filesystem work: the workdir's settings file and
 /// where the user's MCP servers are listed.
 #[derive(Debug, Clone, PartialEq)]
@@ -69,6 +80,12 @@ pub struct CmdPrep {
     pub signals: PathBuf,
     /// When true, deny file-editing tools (`Edit`, `Write`) natively.
     pub readonly: bool,
+    /// `permissions.defaultMode` — `"acceptEdits"` under `"worktree"`,
+    /// so the actor's own edits in the worktree, the studio directory
+    /// and the per-worktree scratch directory run without a prompt.
+    /// `None` on `standard`/`readonly`, whose settings keep their
+    /// existing bytes.
+    pub default_mode: Option<String>,
 }
 
 /// Command Code's project slug for a workdir: lowercase, camel
@@ -141,6 +158,12 @@ fn allow_rules_for(
         for cmd in super::WORKTREE_DIAGNOSTICS {
             rules.push(format!("Shell({cmd}:*)"));
         }
+        // The build and check runners an actor inside its own worktree
+        // runs without a prompt; the guard shims still see anything
+        // they spawn through `PATH`.
+        for cmd in BUILD_RUNNERS {
+            rules.push(format!("Shell({cmd}:*)"));
+        }
         for cmd in super::worktree_scoped_commands(role, cwd, expressible) {
             rules.push(format!("Shell({cmd}:*)"));
         }
@@ -206,18 +229,36 @@ pub(crate) fn mcp_denies(global_mcp: &Path) -> Result<Vec<String>, String> {
 /// carrying a quote or backslash never reaches the file
 /// (`allow_rules` drops those), and deny names come from the JSON
 /// server map.
+#[cfg(test)]
 pub(crate) fn settings_content(
     existing: Option<&[u8]>,
     allow: &[String],
     deny: &[String],
     additional_dirs: &[String],
 ) -> Result<Vec<u8>, String> {
-    let permissions = serde_json::to_string(&serde_json::json!({
+    settings_content_with_mode(existing, allow, deny, additional_dirs, None)
+}
+
+/// [`settings_content`] with `permissions.defaultMode` — the key that
+/// auto-approves a role's own edit tools in its worktree, the studio
+/// directory and its per-worktree scratch directory. `None` keeps the
+/// three-key object byte-identical to the pre-`"worktree"` form.
+pub(crate) fn settings_content_with_mode(
+    existing: Option<&[u8]>,
+    allow: &[String],
+    deny: &[String],
+    additional_dirs: &[String],
+    default_mode: Option<&str>,
+) -> Result<Vec<u8>, String> {
+    let mut permissions = serde_json::json!({
         "allow": allow,
         "deny": deny,
         "additionalDirectories": additional_dirs,
-    }))
-    .unwrap_or_default();
+    });
+    if let Some(mode) = default_mode {
+        permissions["defaultMode"] = serde_json::Value::String(mode.into());
+    }
+    let permissions = serde_json::to_string(&permissions).unwrap_or_default();
     let fresh = || Ok(format!("{{\"permissions\":{permissions}}}\n").into_bytes());
     let Some(text) = existing.and_then(|b| std::str::from_utf8(b).ok()) else {
         return fresh();
@@ -254,7 +295,13 @@ pub fn prepare(p: &CmdPrep) -> Result<Option<super::PrepNote>, String> {
         }
     }
     let existing = std::fs::read(&p.settings).ok();
-    let perm_bytes = settings_content(existing.as_deref(), &p.allow, &deny, &p.additional_dirs)?;
+    let perm_bytes = settings_content_with_mode(
+        existing.as_deref(),
+        &p.allow,
+        &deny,
+        &p.additional_dirs,
+        p.default_mode.as_deref(),
+    )?;
     let perm_text =
         std::str::from_utf8(&perm_bytes).map_err(|e| format!("{}: {e}", p.settings.display()))?;
     let hooks_json = super::hook_files::hooks_member_json(
@@ -415,6 +462,10 @@ pub fn plan(identity: &ActorIdentity, ctx: &LaunchCtx) -> Result<Launch, PlanErr
                 .join(ctx.role)
                 .join("signals.jsonl"),
             readonly,
+            // The actor's own edits inside its worktree, the studio
+            // directory and its scratch directory run without a
+            // prompt; anything else still asks.
+            default_mode: worktree.then(|| "acceptEdits".to_string()),
         })),
     })
 }

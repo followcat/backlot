@@ -59,12 +59,13 @@ pub fn desired(studio: &str, state: &StudioState) -> Vec<Start> {
             let terminal = terminal_name(studio, &w.role)?;
             let r = state.roles.get(&w.role);
             let mut resume = r.and_then(resume_of);
-            // A released supervisor comes back to its own recorded
-            // session when the wanted identity is still the one that
-            // recorded it. A recast changes that identity, so the new
+            // A released supervisor or writer comes back to its own
+            // recorded session when the wanted identity is still the
+            // one that recorded it (a consult, or a replan's `plan
+            // request`). A recast changes that identity, so the new
             // person starts fresh instead of inheriting context.
             if resume.is_none()
-                && w.role == "supervisor"
+                && matches!(w.role.as_str(), "supervisor" | "writer")
                 && let Some(recorded) = r
                 && recorded.lifecycle() == backlot_model::state::RoleLifecycle::Closed
                 && recorded
@@ -72,10 +73,15 @@ pub fn desired(studio: &str, state: &StudioState) -> Vec<Start> {
                     .as_ref()
                     .is_some_and(|a| backlot_model::recast::same_identity(a, &w.actor))
             {
-                resume = recorded.session_id.clone().map(|session| Resume {
-                    session,
-                    reason: "consult",
-                });
+                let reason = if w.role == "writer" {
+                    "replan"
+                } else {
+                    "consult"
+                };
+                resume = recorded
+                    .session_id
+                    .clone()
+                    .map(|session| Resume { session, reason });
             }
             // A wanted key with no actor in the cast path launches
             // only when it recorded one.

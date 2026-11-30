@@ -28,6 +28,12 @@ pub const MODELS: &[&str] = &[
 ];
 
 pub fn plan(identity: &ActorIdentity, ctx: &LaunchCtx) -> Result<Launch, PlanError> {
+    // `worktree` keeps `-a on-request`: under `workspace-write` an
+    // actor's `backlot deliver`/`progress` writes to the studio state
+    // directory and the stage socket outside the sandbox, and
+    // `-a never` would have nothing escalate them. A `-a never` auto
+    // mode needs an explicit writable studio root and is not verified,
+    // so `worktree` stays identical to `standard`.
     let sandbox = match identity.permission_profile.as_str() {
         "standard" | "worktree" | "readonly" => "workspace-write",
         other => return Err(PlanError::profile(other)),
