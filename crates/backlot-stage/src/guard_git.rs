@@ -287,35 +287,19 @@ fn temp_repo_exception(
     if !path_inside(&neff, std::slice::from_ref(&temp)) {
         return None;
     }
+    // Backlot's own scratch/state tree is never throwaway merely because a
+    // test or small system keeps that tree under TMPDIR.
+    if let Some(state_dir) = ctx.env.get("BACKLOT_STATE_DIR").filter(|v| !v.is_empty()) {
+        let state_dir = normalize_resolve(ctx.cwd, Path::new(state_dir));
+        if path_inside(&neff, &[state_dir]) {
+            return None;
+        }
+    }
     let common = selected_common_dir(ctx, parsed, eff_cwd).or_else(|| {
         (parsed.subcmd.as_deref() == Some("init"))
             .then(|| init_common_dir_fallback(parsed, eff_cwd, ctx.env))
     })?;
     if !path_inside(&common, std::slice::from_ref(&temp)) {
-        return None;
-    }
-    // The throwaway shape is a repo created directly as `$TMPDIR/x`:
-    // either a bare `x` or the ordinary `x/.git` common dir. Repositories
-    // merely nested somewhere deeper under TMPDIR are not development
-    // scratch owned by this command.
-    let depth_ok = common.strip_prefix(&temp).ok().is_some_and(|rel| {
-        let mut parts = rel.components();
-        match (parts.next(), parts.next(), parts.next()) {
-            (Some(first), None, None) => !matches!(
-                first,
-                std::path::Component::CurDir | std::path::Component::ParentDir
-            ),
-            (Some(first), Some(std::path::Component::Normal(dotgit)), None) => {
-                dotgit == ".git"
-                    && !matches!(
-                        first,
-                        std::path::Component::CurDir | std::path::Component::ParentDir
-                    )
-            }
-            _ => false,
-        }
-    });
-    if !depth_ok {
         return None;
     }
     // A studio repository under TMPDIR is still the studio's repository,

@@ -56,6 +56,16 @@ fn throwaway_temp_repos_allow_local_git_work() {
     assert_eq!(code, ExitCode::SUCCESS, "git commit: {msg:?}");
     let (code, msg) = run_in(&argv(&["git", "--", "--version"]), &env, &repo, false);
     assert_eq!(code, ExitCode::SUCCESS, "git --version: {msg:?}");
+
+    let nested = tmp.join("pytest-of-user/workflow-git");
+    fs::create_dir_all(&nested).unwrap();
+    let (code, msg) = run_in(
+        &argv(&["git", "--", "init", "-b", "main"]),
+        &env,
+        &nested,
+        false,
+    );
+    assert_eq!(code, ExitCode::SUCCESS, "nested pytest temp repo: {msg:?}");
 }
 
 #[test]
