@@ -970,6 +970,28 @@ fn the_directors_own_open_ask_holds_its_owed_step() {
     assert!(push_moves(&moves).is_empty(), "{moves:?}");
 }
 
+/// An ask that was already open before a step came due does not hold
+/// that later step: the director asked the person something, then a
+/// delivery arrived, and the review it owes is still nudged.
+#[test]
+fn an_older_open_ask_does_not_hold_a_step_owed_later() {
+    let mut events = base_events();
+    events.extend([
+        ev(4, "director", cast("t1", "actor-a", "a")),
+        ask_user(5, "director"),
+        ev(6, "actor-t1-c1", delivered("t1", 1, "a", 1)),
+    ]);
+    let state = replay(&events);
+    let wanted = BTreeSet::from(["director".to_string()]);
+    let moves = nudge::plan(&state, &wanted, |_| Some(6_000), |_| None, 1_000_000);
+    assert!(
+        moves.iter().any(
+            |m| matches!(m, Move::Nudge { step } if step.owner == "director" && step.key == 6)
+        ),
+        "{moves:?}"
+    );
+}
+
 /// An `owed` attention that already stands when the producer's ask
 /// opens clears as `waiting on the user`, not as role activity.
 #[test]

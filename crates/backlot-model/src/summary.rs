@@ -799,7 +799,7 @@ pub fn summary_with_running(
                 .count() as u32,
             error,
             next: crate::steps::next_steps(state).first().map(|s| {
-                let text = if let Some(ask) = crate::steps::ask_hold(state, &s.owner) {
+                let text = if let Some(ask) = crate::steps::ask_hold(state, s) {
                     format!(
                         "{} — {}, waiting on your answer to ask #{}",
                         s.label, s.owner, ask.seq

@@ -242,3 +242,26 @@ fn a_held_owed_attention_never_outranks_the_producers_open_ask() {
         crate::studio::glyphs::Person::NeedsYou
     );
 }
+
+/// Only the held step's own raise is normalized away: an `owed` raise
+/// for another step the same role owes still reads `needs you`.
+#[test]
+fn an_owed_raise_for_another_step_still_needs_you() {
+    let mut value = summary_json();
+    value["studios"][0]["next"] = "unblock t1 — director, waiting on your answer to ask #7".into();
+    value["studios"][0]["waiting"] = 1.into();
+    value["studios"][0]["roles"][1]["attention"] = "owed".into();
+    value["studios"][0]["roles"][1]["attention_class"] = "needs_you".into();
+    value["studios"][0]["roles"][1]["attention_seq"] = 9.into();
+    value["studios"][0]["roles"][1]["attention_detail"] =
+        "review t2 still owed: backlot review --task t2 --delivery 1".into();
+    let view = view_with_document(value);
+    let summary = local_summary(&view).expect("summary parses");
+    let studio = &summary.studios[0];
+    let director = studio.roles.iter().find(|r| r.role == "director").unwrap();
+    assert_eq!(
+        crate::studio::glyphs::Person::of(director),
+        crate::studio::glyphs::Person::NeedsYou
+    );
+    assert_eq!(studio.waiting, 1);
+}

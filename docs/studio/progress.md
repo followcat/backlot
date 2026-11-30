@@ -959,7 +959,8 @@
   delays are cast-file keys, serde-defaulted on `studio.created`, with `0` refused like
   `stall_limit_s = 0`. Nudges share `source_seq` with ordinary notices without suppressing
   either, and the writer's wanted clock follows `plan`/`dispatch` purposes alone. An owed step
-  whose owner has an open `tell user --ask` is held instead: no first or second nudge and no new
+  whose owner sent a `tell user --ask` after the step came due, still open, is held instead (an
+  older open question does not silence work owed later): no first or second nudge and no new
   `owed` attention go out while the person owes the answer, and a director's step is likewise held
   by the producer's open ask because the producer relays it. An `owed` attention that was already
   open clears as `waiting on the user`. `backlot status` and the summary's `next` say

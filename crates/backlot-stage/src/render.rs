@@ -496,7 +496,7 @@ pub fn status(
         }
     }
     for s in backlot_model::steps::next_steps(state) {
-        if let Some(ask) = backlot_model::steps::ask_hold(state, &s.owner) {
+        if let Some(ask) = backlot_model::steps::ask_hold(state, &s) {
             let _ = writeln!(
                 out,
                 "  next: {} — {}, waiting on your answer to ask #{}",

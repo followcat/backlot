@@ -198,7 +198,7 @@ pub fn plan(
         }
         // A person-facing ask holds the whole step: no first nudge, no
         // second nudge and no escalation while the person owes the answer.
-        if ask_hold(state, &s.owner).is_some() {
+        if ask_hold(state, s).is_some() {
             continue;
         }
         // An actor's delivery step ignores a bare `role.progress` and
@@ -291,7 +291,7 @@ pub fn plan(
         // ledger is silent.
         let moved_after = ignore_progress && moved(&a.role).is_some_and(|t| t > a.ts_ms);
         let held = steps.iter().any(|s| {
-            s.owner == a.role && ask_hold(state, &s.owner).is_some() && owed_detail(s) == a.detail
+            s.owner == a.role && ask_hold(state, s).is_some() && owed_detail(s) == a.detail
         });
         if held {
             out.push(Move::Clear {

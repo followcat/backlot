@@ -257,14 +257,14 @@ pub(crate) fn studio_label(
     }
 }
 
-/// The owner named by a `next` step held for the person's answer.
+/// The label and owner of a `next` step held for the person's answer.
 /// The summary spells it `<label> — <owner>, waiting on your answer
 /// to ask #<seq>`; the owner key is the part before that first comma.
-fn held_next_owner(next: &str) -> Option<&str> {
-    let (_, owner) = next.rsplit_once(" — ")?;
+fn held_next_step(next: &str) -> Option<(&str, &str)> {
+    let (label, owner) = next.rsplit_once(" — ")?;
     owner
         .contains(", waiting on your answer to ask #")
-        .then(|| owner.split(',').next().unwrap_or(owner))
+        .then(|| (label, owner.split(',').next().unwrap_or(owner)))
 }
 
 /// A document can be written in the beat between the ask opening and
@@ -274,11 +274,19 @@ fn held_next_owner(next: &str) -> Option<&str> {
 /// agrees, including documents from a stage one fix behind.
 fn clear_held_owed_attention(summary: &mut Summary) {
     for studio in &mut summary.studios {
-        let Some(owner) = studio.next.as_deref().and_then(held_next_owner) else {
+        let Some((label, owner)) = studio.next.as_deref().and_then(held_next_step) else {
             continue;
         };
+        // Only the raise for the held step itself: an `owed` raise for
+        // another step the same role owes is still the person's.
+        let held_detail = format!("{label} still owed: ");
         for role in studio.roles.iter_mut().filter(|r| r.role == owner) {
-            if role.attention.as_deref() != Some("owed") {
+            if role.attention.as_deref() != Some("owed")
+                || !role
+                    .attention_detail
+                    .as_deref()
+                    .is_some_and(|d| d.starts_with(&held_detail))
+            {
                 continue;
             }
             role.attention = None;

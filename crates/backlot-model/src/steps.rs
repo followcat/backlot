@@ -34,15 +34,15 @@ fn ask_roles(owner: &str) -> impl Iterator<Item = &str> {
     [Some(owner), producer].into_iter().flatten()
 }
 
-/// The open `tell user --ask` that holds a step owned by `owner`. The
-/// owner's own question wins; a director also waits on the producer's
-/// open question, since the producer is the person-facing relay.
-pub fn ask_hold<'a>(state: &'a StudioState, owner: &str) -> Option<&'a Message> {
-    open_ask(state, owner).or_else(|| {
-        (owner == "director")
-            .then(|| open_ask(state, "producer"))
-            .flatten()
-    })
+/// The open `tell user --ask` that holds `step`. The owner's own
+/// question wins; a director's step also waits on the producer's open
+/// question, since the producer is the person-facing relay. Only an
+/// ask recorded after the step came due holds it: an older open
+/// question does not silence work owed later, such as a new review.
+pub fn ask_hold<'a>(state: &'a StudioState, step: &Step) -> Option<&'a Message> {
+    ask_roles(&step.owner)
+        .filter_map(|role| open_ask(state, role))
+        .find(|ask| ask.seq > step.key)
 }
 
 /// If an ask that held `step` was answered after the step came due,
@@ -71,7 +71,7 @@ pub fn held_owed_attention(state: &StudioState, attention: &Attention) -> bool {
     attention.reason == "owed"
         && next_steps(state).iter().any(|s| {
             s.owner == attention.role
-                && ask_hold(state, &s.owner).is_some()
+                && ask_hold(state, s).is_some()
                 && owed_detail(s) == attention.detail
         })
 }
