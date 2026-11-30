@@ -116,6 +116,7 @@ pub(crate) fn render(
             let frame = &frames[index];
             let selected = !view.suppress_highlights && view.selected == Some(&frame.target());
             match frame {
+                Frame::Hollywood => draw_hollywood_frame(buf, rect, selected, palette),
                 Frame::Studio(studio) => {
                     let label =
                         studio_label(&studio.studio.id, studio.machine, view.local, view.multi);
@@ -224,5 +225,76 @@ pub(crate) fn reveal_frame_scroll(
         row * per_row
     } else {
         hollywood.frame_scroll
+    }
+}
+
+/// The leading general-Hollywood frame: small, gilt, and deliberately
+/// sparser than a studio card — it names the default compose target.
+fn draw_hollywood_frame(buf: &mut Buffer, rect: Rect, selected: bool, palette: &Palette) {
+    if rect.width < 4 || rect.height < 3 {
+        return;
+    }
+    let elev = palette.elevation();
+    let edge_color = if selected { palette.accent } else { elev.gilt };
+    let bg = if selected {
+        elev.raised_row
+    } else {
+        elev.stage_well
+    };
+    let edge = ratatui::style::Style::default()
+        .fg(edge_color)
+        .bg(elev.surface);
+    put_text(buf, rect.x, rect.y, 1, "╭", edge);
+    put_text(
+        buf,
+        rect.x + 1,
+        rect.y,
+        rect.width - 2,
+        &"─".repeat((rect.width - 2) as usize),
+        edge,
+    );
+    put_text(buf, rect.x + rect.width - 1, rect.y, 1, "╮", edge);
+    for y in rect.y + 1..rect.y + rect.height - 1 {
+        put_text(buf, rect.x, y, 1, "│", edge);
+        put_text(buf, rect.x + rect.width - 1, y, 1, "│", edge);
+        for x in rect.x + 1..rect.x + rect.width - 1 {
+            buf[(x, y)].set_symbol(" ");
+            buf[(x, y)].set_style(ratatui::style::Style::default().bg(bg));
+        }
+    }
+    let bottom = rect.y + rect.height - 1;
+    put_text(buf, rect.x, bottom, 1, "╰", edge);
+    put_text(
+        buf,
+        rect.x + 1,
+        bottom,
+        rect.width - 2,
+        &"─".repeat((rect.width - 2) as usize),
+        edge,
+    );
+    put_text(buf, rect.x + rect.width - 1, bottom, 1, "╯", edge);
+    let inner = rect.width.saturating_sub(4) as usize;
+    let title = crate::chrome::text::truncate_end(" ✦ hollywood ", inner);
+    put_text(
+        buf,
+        rect.x + 2,
+        rect.y,
+        inner as u16,
+        &title,
+        ratatui::style::Style::default()
+            .fg(edge_color)
+            .bg(elev.surface)
+            .add_modifier(ratatui::style::Modifier::BOLD),
+    );
+    if rect.height >= 3 {
+        let body = crate::chrome::text::truncate_end("general", inner);
+        put_text(
+            buf,
+            rect.x + 2,
+            rect.y + 1,
+            inner as u16,
+            &body,
+            ratatui::style::Style::default().fg(palette.subtext0).bg(bg),
+        );
     }
 }

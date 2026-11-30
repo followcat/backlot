@@ -52,6 +52,14 @@ impl App {
             }
         }
         self.hollywood_sync_history_from(&machines);
+        if let crate::hollywood::ComposeTarget::Studio(key) = &self.hollywood.compose_target {
+            let exists = crate::panel::data::studios(&machines)
+                .into_iter()
+                .any(|s| s.machine == key.machine.as_deref() && s.studio.id == key.id);
+            if !exists {
+                self.hollywood.compose_target = crate::hollywood::ComposeTarget::Hollywood;
+            }
+        }
         self.panel.sync_histories(&machines);
         if let Some(cat) = crate::panel::data::catalog(&self.view, None) {
             self.has_hollywood_cfg = cat.hollywood_cfg.configured;

@@ -135,7 +135,9 @@ impl Section {
             | Target::Input
             | Target::Setup
             | Target::Calm => Section::Hollywood,
-            Target::Title | Target::Studio(_) | Target::NewStudio => Section::Studios,
+            Target::Title | Target::HollywoodFrame | Target::Studio(_) | Target::NewStudio => {
+                Section::Studios
+            }
         }
     }
 
@@ -196,6 +198,10 @@ pub(crate) struct Hollywood {
     pub frame_scroll: usize,
     /// First card row drawn.
     pub scroll: usize,
+    /// Who a non-reply compose send is about — general Hollywood or
+    /// the selected studio. Kept across zone switches/collapse for
+    /// this client run only.
+    pub compose_target: ComposeTarget,
     /// The input line's editor — `editing` is the latch that sends it
     /// keys (`i` or a click opens it, `Esc` leaves it).
     pub input: TextEditor,
@@ -233,6 +239,15 @@ pub(crate) struct Hollywood {
     pub now_ms: Option<u64>,
 }
 
+/// Compose's target. General Hollywood is the default; a studio
+/// target is exactly the `StudioKey` its chip/frame carries.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub(crate) enum ComposeTarget {
+    #[default]
+    Hollywood,
+    Studio(crate::studio::StudioKey),
+}
+
 /// The inline `y/n` confirm S1 arms on a ready row: which studio
 /// `f` would finish.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -252,6 +267,7 @@ impl Hollywood {
             chip_index: None,
             frame_scroll: 0,
             scroll: 0,
+            compose_target: ComposeTarget::Hollywood,
             input: TextEditor::new("", false),
             editing: false,
             reply_to: None,

@@ -634,14 +634,23 @@ pub(crate) fn hollywood_approve_scoped(scope: backlot_stage::args::ApprovalScope
     }
 }
 
-/// `tell hollywood "<text>"` — the headline's own line (D20).
-pub(crate) fn tell_hollywood(text: &str) -> Action {
+/// `tell hollywood [--about <studio>] "<text>"` — the headline's own line (D20).
+pub(crate) fn tell_hollywood(text: &str, about: Option<&StudioKey>) -> Action {
+    let mut command = vec!["tell".into(), "hollywood".into()];
+    if let Some(key) = about {
+        let name = match key.machine.as_deref() {
+            Some(machine) => format!("{machine}/{}", key.id),
+            None => key.id.clone(),
+        };
+        command.extend(["--about".into(), name]);
+    }
+    command.push(text.into());
     Action {
         label: "telling hollywood".into(),
         done: "told hollywood".into(),
         name: "tell hollywood".into(),
         mark: mark::hollywood(),
-        argv: plain_argv(&["tell".into(), "hollywood".into(), text.into()]),
+        argv: plain_argv(&command),
         machine: None,
         stdin: None,
         view: false,

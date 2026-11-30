@@ -114,6 +114,7 @@ impl App {
             // studio frame, the new-studio entry, the title, the calm
             // row, the input line and the setup hint stay inert here.
             Target::NewStudio
+            | Target::HollywoodFrame
             | Target::Studio(_)
             | Target::Title
             | Target::Calm

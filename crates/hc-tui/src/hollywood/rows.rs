@@ -21,6 +21,8 @@ use crate::studio::StudioKey;
 pub(crate) enum Target {
     /// The `✦  H O L L Y W O O D` row — Enter focuses `bl-hollywood`.
     Title,
+    /// The leading general-Hollywood frame/chip — also the compose target.
+    HollywoodFrame,
     /// A studio's frame or chip — Enter focuses its producer.
     Studio(StudioKey),
     /// The trailing `+ new studio` frame — Enter opens the wizard.
@@ -91,6 +93,8 @@ impl Target {
 /// One frame in the strip.
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum Frame<'a> {
+    /// General Hollywood — the leading fixed frame/chip.
+    Hollywood,
     /// A studio: `╭─ <id> ─…╮` with its state, the role on set, what
     /// it is doing and its cast — `machine` names it in the title
     /// once studios span machines.
@@ -103,6 +107,7 @@ impl Frame<'_> {
     /// The frame's stable identity for selection, clicks and Enter.
     pub fn target(&self) -> Target {
         match self {
+            Frame::Hollywood => Target::HollywoodFrame,
             Frame::Studio(studio) => Target::Studio(studio.key()),
             Frame::New => Target::NewStudio,
         }
@@ -113,10 +118,12 @@ impl Frame<'_> {
 /// then each added machine's — then the new-studio entry. A missing
 /// document still offers the entry.
 pub(crate) fn frames(machines: &[MachineSummary]) -> Vec<Frame<'_>> {
-    let mut out: Vec<Frame<'_>> = crate::panel::data::studios(machines)
-        .into_iter()
-        .map(Frame::Studio)
-        .collect();
+    let mut out: Vec<Frame<'_>> = vec![Frame::Hollywood];
+    out.extend(
+        crate::panel::data::studios(machines)
+            .into_iter()
+            .map(Frame::Studio),
+    );
     out.push(Frame::New);
     out
 }

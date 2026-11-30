@@ -175,7 +175,7 @@ impl App {
                 };
                 match target {
                     crate::focus::TellTarget::Hollywood => {
-                        self.run_action(studio_cmds::tell_hollywood(&line));
+                        self.run_action(studio_cmds::tell_hollywood(&line, None));
                     }
                     crate::focus::TellTarget::Role(role) => {
                         self.run_action(studio_cmds::tell(&key, &role, &line));

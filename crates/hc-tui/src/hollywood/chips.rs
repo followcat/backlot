@@ -117,6 +117,7 @@ fn strip_widths(
     let widths = frames
         .iter()
         .filter_map(|f| match f {
+            Frame::Hollywood => Some(15),
             Frame::Studio(studio) => {
                 let segs = studio_segs(*studio, waits, status, view, palette);
                 Some(segs_width(&segs))
@@ -226,14 +227,15 @@ pub(crate) fn render(
     let gilt = elev.gilt_style(elev.surface);
     let wide = rect.width >= 20;
     let label_offset = if wide { MARGIN + 1 } else { 1 };
-    let studios: Vec<(StudioRef<'_>, Target)> = frames
+    let chips: Vec<(Option<StudioRef<'_>>, Target)> = frames
         .iter()
         .filter_map(|f| match f {
-            Frame::Studio(s) => Some((*s, f.target())),
+            Frame::Hollywood => Some((None, f.target())),
+            Frame::Studio(s) => Some((Some(*s), f.target())),
             Frame::New => None,
         })
         .collect();
-    let studios_n = studios.len();
+    let studios_n = chips.iter().filter(|(s, _)| s.is_some()).count();
 
     if focused && !suppress_highlights {
         put_text(buf, rect.x, rect.y, 1, "▌", base.fg(palette.accent));
@@ -297,15 +299,22 @@ pub(crate) fn render(
             .push((Rect::new(new_x, rect.y, NEW_CHIP_W, 1), Target::NewStudio));
     }
 
-    let start = if studios_n == 0 {
+    let start = if chips.is_empty() {
         0
     } else {
-        scroll.min(studios_n - 1)
+        scroll.min(chips.len() - 1)
     };
     let (count, more_right) = fit_from(&widths, start, chips_rel_start, new_rel_x);
     let mut x = chips_start;
-    for (studio, target) in studios.into_iter().skip(start).take(count) {
-        let segs = studio_segs(studio, waits, status, view, palette);
+    for (studio, target) in chips.into_iter().skip(start).take(count) {
+        let segs = match studio {
+            Some(studio) => studio_segs(studio, waits, status, view, palette),
+            None => vec![
+                ("[".into(), elev.muted_surface, false),
+                ("✦ hollywood".into(), palette.accent, true),
+                ("]".into(), elev.muted_surface, false),
+            ],
+        };
         let w = segs_width(&segs);
         let sel = !suppress_highlights && selected == Some(&target);
         let bg = chip_bg(sel, palette);
