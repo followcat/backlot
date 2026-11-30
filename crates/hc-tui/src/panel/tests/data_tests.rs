@@ -212,3 +212,33 @@ fn the_next_step_reads_the_studios_state() {
     studio.state = "finished".into();
     assert_eq!(next_step(&studio), None);
 }
+
+/// A held director step plus the producer's open ask renders the ask
+/// on the producer and no stale `needs you` on the director — even if
+/// the document was written in the beat before the stage cleared the
+/// now-held `owed` attention.
+#[test]
+fn a_held_owed_attention_never_outranks_the_producers_open_ask() {
+    let mut value = summary_json();
+    value["studios"][0]["next"] = "unblock t1 — director, waiting on your answer to ask #7".into();
+    value["studios"][0]["waiting"] = 1.into();
+    value["studios"][0]["roles"][0]["asks"] = "may I use the existing shop?".into();
+    value["studios"][0]["roles"][1]["attention"] = "owed".into();
+    value["studios"][0]["roles"][1]["attention_class"] = "needs_you".into();
+    value["studios"][0]["roles"][1]["attention_seq"] = 9.into();
+    value["studios"][0]["roles"][1]["attention_detail"] =
+        "unblock t1 still owed: backlot task resume --task t1 --reason <r>".into();
+    let view = view_with_document(value);
+    let summary = local_summary(&view).expect("summary parses");
+    let studio = &summary.studios[0];
+    let producer = studio.roles.iter().find(|r| r.role == "producer").unwrap();
+    let director = studio.roles.iter().find(|r| r.role == "director").unwrap();
+    assert_eq!(
+        crate::studio::glyphs::Person::of(producer),
+        crate::studio::glyphs::Person::Asks
+    );
+    assert_ne!(
+        crate::studio::glyphs::Person::of(director),
+        crate::studio::glyphs::Person::NeedsYou
+    );
+}

@@ -496,13 +496,21 @@ pub fn status(
         }
     }
     for s in backlot_model::steps::next_steps(state) {
-        let _ = writeln!(
-            out,
-            "  next: {} — {}, owed {}",
-            s.label,
-            s.owner,
-            fmt_ms(now_ms.saturating_sub(s.since_ms))
-        );
+        if let Some(ask) = backlot_model::steps::ask_hold(state, &s.owner) {
+            let _ = writeln!(
+                out,
+                "  next: {} — {}, waiting on your answer to ask #{}",
+                s.label, s.owner, ask.seq
+            );
+        } else {
+            let _ = writeln!(
+                out,
+                "  next: {} — {}, owed {}",
+                s.label,
+                s.owner,
+                fmt_ms(now_ms.saturating_sub(s.since_ms))
+            );
+        }
     }
     let open: Vec<_> = state.open_attention().collect();
     if open.is_empty() {

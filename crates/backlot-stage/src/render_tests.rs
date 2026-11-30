@@ -334,3 +334,42 @@ fn status_shows_account_badges_and_accounts_footer() {
         "{out}"
     );
 }
+
+/// A held owed step reads as waiting on the person's answer in
+/// `backlot status`, with the ask's ledger seq, not as an ordinary
+/// aging obligation.
+#[test]
+fn a_held_next_step_names_the_open_ask() {
+    let mut events = base_events();
+    events.extend([
+        ev(4, "director", cast("t1", "actor-a", "a")),
+        ev(5, "actor-t1-c1", delivered("t1", 1, "a", 1)),
+        ev(6, "director", reviewed("t1", 1, Verdict::Blocked, vec![])),
+        ev(
+            7,
+            "producer",
+            EventKind::MessageQueued {
+                to: "user".into(),
+                file: Some("messages/7-ask.md".into()),
+                purpose: Some("ask".into()),
+                source_seq: None,
+            },
+        ),
+    ]);
+    let out = status(
+        "acme-shop",
+        &replay(&events),
+        &Default::default(),
+        500_000,
+        &Default::default(),
+    );
+    assert!(
+        out.contains("next: unblock t1 — director, waiting on your answer to ask #7"),
+        "{out}"
+    );
+    assert!(
+        !out.lines()
+            .any(|l| l.contains("unblock t1") && l.contains("owed")),
+        "{out}"
+    );
+}

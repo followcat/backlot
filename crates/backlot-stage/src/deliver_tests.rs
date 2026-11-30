@@ -466,6 +466,7 @@ fn notices_are_owed_once_per_source_event() {
         file: "req/v2.md".into(),
         summary: "dark mode".into(),
         seq: 15,
+        ts_ms: 15_000,
     });
     state.requirement_version = 2;
 

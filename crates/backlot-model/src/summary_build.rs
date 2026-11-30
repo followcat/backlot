@@ -258,74 +258,105 @@ pub(crate) fn role_attention_user(state: &StudioState, role: &str) -> bool {
     })
 }
 
-/// Whether `role` recorded a ledger action of its own after `seq` —
-/// the person often answers in the role's terminal, and every
-/// role-written event that follows (a revised requirement, a report,
-/// a delivery, a new tell, a cast, a review, …) answers the earlier
-/// question just as a user `tell` would. Stage-written events never
-/// count: they describe the stage, not the role.
-fn role_acted_later(state: &StudioState, role: &str, seq: u64) -> bool {
-    if state.messages.iter().any(|m| m.from == role && m.seq > seq) {
-        return true;
+/// The first ledger action `role` recorded after `seq`, as
+/// `(seq, ts_ms)`. The person often answers in the role's terminal,
+/// and every real role-written event that follows (a revised
+/// requirement, a report, a delivery, a new tell, a cast, a review,
+/// …) answers the earlier question just as a user `tell` would.
+/// Stage-written events never count: they describe the stage, not the
+/// role. A bare `role.progress` is not an action here — including the
+/// progress-only write a nudge can force while the role is still
+/// waiting on the person.
+fn role_action_after(state: &StudioState, role: &str, seq: u64) -> Option<(u64, u64)> {
+    let mut best: Option<(u64, u64)> = None;
+    let mut hit = |seq: u64, ts_ms: u64| {
+        if best.is_none_or(|(s, _)| seq < s) {
+            best = Some((seq, ts_ms));
+        }
+    };
+    for m in state
+        .messages
+        .iter()
+        .filter(|m| m.from == role && m.seq > seq)
+    {
+        hit(m.seq, m.ts_ms);
     }
-    if state.reports.iter().any(|r| r.from == role && r.seq > seq) {
-        return true;
+    for r in state
+        .reports
+        .iter()
+        .filter(|r| r.from == role && r.seq > seq)
+    {
+        hit(r.seq, r.ts_ms);
     }
-    if state.approvals.iter().any(|a| a.by == role && a.seq > seq) {
-        return true;
+    for a in state
+        .approvals
+        .iter()
+        .filter(|a| a.by == role && a.seq > seq)
+    {
+        hit(a.seq, a.ts_ms);
     }
     match role {
-        "producer" if state.requirements.iter().any(|r| r.seq > seq) => return true,
-        "writer" if state.plans.iter().any(|p| p.seq > seq) => return true,
+        "producer" => {
+            for r in state.requirements.iter().filter(|r| r.seq > seq) {
+                hit(r.seq, r.ts_ms);
+            }
+        }
+        "writer" => {
+            for p in state.plans.iter().filter(|p| p.seq > seq) {
+                hit(p.seq, p.ts_ms);
+            }
+        }
         _ => {}
     }
-    if state
+    for e in state
         .design
         .iter()
         .chain(state.design_history.values())
         .flat_map(|d| d.rounds.iter())
         .flat_map(|r| r.entries.iter())
-        .any(|e| e.by == role && e.seq > seq)
+        .filter(|e| e.by == role && e.seq > seq)
     {
-        return true;
+        hit(e.seq, e.ts_ms);
     }
     let task_id = crate::state::actor_task(role);
     for task in state.tasks.values() {
         if task.created_by == role && task.created_seq > seq {
-            return true;
+            hit(task.created_seq, task.created_ts_ms);
         }
-        if task.casts.iter().any(|c| c.by == role && c.seq > seq) {
-            return true;
+        for c in task.casts.iter().filter(|c| c.by == role && c.seq > seq) {
+            hit(c.seq, c.ts_ms);
         }
-        if task
+        for r in task
             .reviews
             .iter()
-            .any(|r| r.reviewer == role && r.seq > seq)
+            .filter(|r| r.reviewer == role && r.seq > seq)
         {
-            return true;
+            hit(r.seq, r.ts_ms);
         }
-        if task
+        for f in task
             .finding_reports
             .iter()
-            .any(|f| f.by == role && f.seq > seq)
+            .filter(|f| f.by == role && f.seq > seq)
         {
-            return true;
+            hit(f.seq, f.ts_ms);
         }
-        if task
+        for c in task
             .state_changes
             .iter()
-            .any(|c| c.by == role && c.seq > seq)
+            .filter(|c| c.by == role && c.seq > seq)
         {
-            return true;
+            hit(c.seq, c.ts_ms);
         }
-        if task_id == Some(task.id.as_str()) && task.deliveries.iter().any(|d| d.seq > seq) {
-            return true;
+        if task_id == Some(task.id.as_str()) {
+            for d in task.deliveries.iter().filter(|d| d.seq > seq) {
+                hit(d.seq, d.ts_ms);
+            }
         }
     }
-    false
+    best
 }
 
-/// The role's newest `tell user`, answered or not.
+/// The role's newest `tell user --ask` message.
 pub(crate) fn latest_ask<'a>(
     state: &'a StudioState,
     role: &str,
@@ -343,22 +374,48 @@ pub(crate) fn latest_ask<'a>(
         .max_by_key(|m| m.seq)
 }
 
-/// Whether `role`'s `tell user` at `ask_seq` has been answered — by a
-/// user `tell` back, a durable `ask.answered`, a later ledger action by
-/// `role`, or `studio.finished`. A reopen does not un-answer it: the
-/// finish answered it, and the reopen is later history.
-pub fn is_ask_answered(state: &StudioState, role: &str, ask_seq: u64) -> bool {
-    state
+/// The first event that answered `role`'s `tell user` at `ask_seq`,
+/// as `(seq, ts_ms)`: a user `tell` back, a durable `ask.answered` or
+/// `ask.acknowledged`, a real later ledger action by `role`, or
+/// `studio.finished`/`studio.reopened`. A bare `role.progress` never
+/// answers it. A reopen does not un-answer an earlier finish: both are
+/// answer events in their own right.
+pub(crate) fn ask_answered_at(state: &StudioState, role: &str, ask_seq: u64) -> Option<(u64, u64)> {
+    let mut best: Option<(u64, u64)> = None;
+    let mut hit = |seq: u64, ts_ms: u64| {
+        if best.is_none_or(|(s, _)| seq < s) {
+            best = Some((seq, ts_ms));
+        }
+    };
+    for m in state
         .messages
         .iter()
-        .any(|m| m.from == "user" && m.to == role && m.seq > ask_seq)
-        || state.finished.as_ref().is_some_and(|f| f.seq > ask_seq)
-        || state.reopened.as_ref().is_some_and(|r| r.seq > ask_seq)
-        || state
-            .ask_answers
-            .iter()
-            .any(|a| a.target == ask_seq || (a.role == role && a.seq > ask_seq))
-        || role_acted_later(state, role, ask_seq)
+        .filter(|m| m.from == "user" && m.to == role && m.seq > ask_seq)
+    {
+        hit(m.seq, m.ts_ms);
+    }
+    if let Some(f) = state.finished.as_ref().filter(|f| f.seq > ask_seq) {
+        hit(f.seq, f.ts_ms);
+    }
+    if let Some(r) = state.reopened.as_ref().filter(|r| r.seq > ask_seq) {
+        hit(r.seq, r.ts_ms);
+    }
+    for a in state
+        .ask_answers
+        .iter()
+        .filter(|a| a.target == ask_seq || (a.role == role && a.seq > ask_seq))
+    {
+        hit(a.seq, a.ts_ms);
+    }
+    if let Some((seq, ts_ms)) = role_action_after(state, role, ask_seq) {
+        hit(seq, ts_ms);
+    }
+    best
+}
+
+/// Whether `role`'s `tell user` at `ask_seq` has been answered.
+pub fn is_ask_answered(state: &StudioState, role: &str, ask_seq: u64) -> bool {
+    ask_answered_at(state, role, ask_seq).is_some()
 }
 
 /// The role's currently open `tell user`, if any.

@@ -257,6 +257,41 @@ pub(crate) fn studio_label(
     }
 }
 
+/// The owner named by a `next` step held for the person's answer.
+/// The summary spells it `<label> — <owner>, waiting on your answer
+/// to ask #<seq>`; the owner key is the part before that first comma.
+fn held_next_owner(next: &str) -> Option<&str> {
+    let (_, owner) = next.rsplit_once(" — ")?;
+    owner
+        .contains(", waiting on your answer to ask #")
+        .then(|| owner.split(',').next().unwrap_or(owner))
+}
+
+/// A document can be written in the beat between the ask opening and
+/// the stage clearing the now-held `owed` attention. That attention is
+/// no longer a person-facing `needs you`: the producer's open ask is.
+/// Normalize it away at the document boundary so every panel surface
+/// agrees, including documents from a stage one fix behind.
+fn clear_held_owed_attention(summary: &mut Summary) {
+    for studio in &mut summary.studios {
+        let Some(owner) = studio.next.as_deref().and_then(held_next_owner) else {
+            continue;
+        };
+        for role in studio.roles.iter_mut().filter(|r| r.role == owner) {
+            if role.attention.as_deref() != Some("owed") {
+                continue;
+            }
+            role.attention = None;
+            role.attention_class = None;
+            role.attention_user = false;
+            role.attention_seq = None;
+            role.attention_detail = None;
+            role.attention_target = None;
+            studio.waiting = studio.waiting.saturating_sub(1);
+        }
+    }
+}
+
 /// Parse one machine's document: only `schema == "backlot/1"` parses
 /// — an unknown schema is a document for a different client
 /// generation, not for us. An unrecognised `work` value on a live
@@ -284,6 +319,7 @@ fn parse(value: &serde_json::Value, machine: Option<&str>) -> Option<Summary> {
     if summary.schema != SUMMARY_SCHEMA {
         return None;
     }
+    clear_held_owed_attention(&mut summary);
     if let Some(machine) = machine {
         for role in summary
             .studios

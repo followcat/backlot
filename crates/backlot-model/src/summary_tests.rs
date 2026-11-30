@@ -1570,3 +1570,96 @@ fn director_handled_actor_prompt_has_waiting_zero_and_escalated_has_waiting_one(
     );
     assert_eq!(escalated.studios[0].waiting, 1);
 }
+
+fn blocked_unblock_events() -> Vec<Event> {
+    let mut events = base_events();
+    events.extend([
+        ev(4, "director", cast("t1", "actor-a", "a")),
+        ev(5, "actor-t1-c1", delivered("t1", 1, "a", 1)),
+        ev(6, "director", reviewed("t1", 1, Verdict::Blocked, vec![])),
+    ]);
+    events
+}
+
+fn ask_user(seq: u64, role: &str) -> Event {
+    ev(
+        seq,
+        role,
+        EventKind::MessageQueued {
+            to: "user".into(),
+            file: Some(format!("messages/{seq}-ask.md")),
+            purpose: Some("ask".into()),
+            source_seq: None,
+        },
+    )
+}
+
+/// The summary's `next` names the open ask that holds a step: the
+/// producer is the person-facing relay for the director's question.
+#[test]
+fn the_next_step_says_it_waits_on_the_producers_ask() {
+    let mut events = blocked_unblock_events();
+    events.push(ask_user(7, "producer"));
+    let summary = summary(
+        &[("acme-shop".into(), replay(&events))],
+        &BTreeMap::new(),
+        &BTreeMap::new(),
+        &BTreeMap::new(),
+        &BTreeMap::new(),
+        1,
+    );
+    assert_eq!(
+        summary.studios[0].next.as_deref(),
+        Some("unblock t1 — director, waiting on your answer to ask #7")
+    );
+}
+
+/// A bare `role.progress` is not the answer to the role's own ask —
+/// including the progress a nudge-forced turn writes while it is
+/// still waiting on the person.
+#[test]
+fn a_directors_progress_after_its_ask_leaves_the_ask_open() {
+    let mut events = blocked_unblock_events();
+    events.push(ask_user(7, "director"));
+    events.push(ev(
+        8,
+        "director",
+        EventKind::RoleProgress {
+            role: "director".into(),
+            task: Some("t1".into()),
+            text: "still blocked, waiting for the user".into(),
+        },
+    ));
+    let state = replay(&events);
+    assert_eq!(open_ask(&state, "director").map(|m| m.seq), Some(7));
+    assert!(
+        crate::summary_build::role_asks("acme-shop", &state, "director", &BTreeMap::new())
+            .is_some()
+    );
+    assert!(!is_ask_answered(&state, "director", 7));
+}
+
+/// Real role actions still answer the role's ask: a resume command,
+/// a review, a dispatch or a new tell are not progress noise.
+#[test]
+fn real_role_actions_still_answer_the_roles_ask() {
+    for kind in [
+        EventKind::TaskState {
+            task: "t1".into(),
+            state: crate::event::TaskStateChange::Resumed,
+            reason: "access granted".into(),
+        },
+        EventKind::MessageQueued {
+            to: "user".into(),
+            file: Some("messages/8-note.md".into()),
+            purpose: Some("ask".into()),
+            source_seq: None,
+        },
+    ] {
+        let mut events = blocked_unblock_events();
+        events.push(ask_user(7, "director"));
+        events.push(ev(8, "director", kind));
+        let state = replay(&events);
+        assert!(is_ask_answered(&state, "director", 7), "{state:?}");
+    }
+}

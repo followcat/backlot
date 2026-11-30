@@ -17,7 +17,7 @@ use std::path::Path;
 
 use backlot_model::event::EventKind;
 use backlot_model::state::{StudioState, actor_task};
-use backlot_model::steps::{Step, next_steps};
+use backlot_model::steps::{Step, ask_answer_restart_ms, ask_hold, next_steps, owed_detail};
 use backlot_model::summary::Work;
 
 use crate::act::record;
@@ -70,6 +70,9 @@ pub(crate) const ROLE_ACTIVE: &str = "role active again";
 /// `attention.cleared` reason: the refused role has since been handed
 /// new work.
 pub(crate) const ROLE_MOVED_ON: &str = "role moved on";
+/// `attention.cleared` reason: the step is held while the person owes
+/// an answer to its owner (or, for a director, to the producer relay).
+pub(crate) const WAITING_ON_USER: &str = "waiting on the user";
 
 /// Was a message or report delivered to `role` after `ts_ms`?
 fn delivered_since(state: &StudioState, role: &str, ts_ms: u64) -> bool {
@@ -193,6 +196,11 @@ pub fn plan(
         if s.owner == "user" {
             continue;
         }
+        // A person-facing ask holds the whole step: no first nudge, no
+        // second nudge and no escalation while the person owes the answer.
+        if ask_hold(state, &s.owner).is_some() {
+            continue;
+        }
         // An actor's delivery step ignores a bare `role.progress` and
         // reads the work-area probe instead: a progress-only reply or
         // a `git status` with nothing touched is not activity there, so
@@ -207,6 +215,7 @@ pub fn plan(
                 act_ts(state, role, false)
             }
         };
+        let answer_restart = ask_answer_restart_ms(state, s).unwrap_or(0);
         match nudge_for(state, s.key) {
             Some(m) if m.delivered => {
                 let delivered = m.delivered_ms.unwrap_or(m.ts_ms);
@@ -220,7 +229,8 @@ pub fn plan(
                     && !worked_since
                     && !second_sent(state, s.key)
                     && idle(&s.owner).is_some_and(|stretch| {
-                        now_ms.saturating_sub(delivered.max(stretch)) >= nudge_ms
+                        now_ms.saturating_sub(delivered.max(stretch).max(answer_restart))
+                            >= nudge_ms
                     })
                 {
                     out.push(Move::NudgeAgain { step: s.clone() });
@@ -231,7 +241,7 @@ pub fn plan(
                 // still owed, still idle: the user's step now. For a
                 // delivery step the clock reads the ledger and the
                 // work-area probe, never a bare progress write.
-                let quiet_since = delivered.max(worked_ms(&s.owner));
+                let quiet_since = delivered.max(worked_ms(&s.owner)).max(answer_restart);
                 if now_ms.saturating_sub(quiet_since) >= escalate_ms
                     && idle(&s.owner).is_some()
                     && !state
@@ -240,7 +250,7 @@ pub fn plan(
                 {
                     out.push(Move::Raise {
                         role: s.owner.clone(),
-                        detail: format!("{} still owed: {}", s.label, s.command),
+                        detail: owed_detail(s),
                     });
                 }
             }
@@ -253,7 +263,7 @@ pub fn plan(
                 let Some(stretch) = idle(&s.owner) else {
                     continue;
                 };
-                if now_ms.saturating_sub(s.since_ms.max(stretch)) >= nudge_ms {
+                if now_ms.saturating_sub(s.since_ms.max(answer_restart).max(stretch)) >= nudge_ms {
                     out.push(Move::Nudge { step: s.clone() });
                     nudged_now.insert(s.owner.clone());
                 }
@@ -280,7 +290,15 @@ pub fn plan(
         // A work-area move after the raise is work too, wherever the
         // ledger is silent.
         let moved_after = ignore_progress && moved(&a.role).is_some_and(|t| t > a.ts_ms);
-        if !wanted.contains(&a.role) || !nudged {
+        let held = steps.iter().any(|s| {
+            s.owner == a.role && ask_hold(state, &s.owner).is_some() && owed_detail(s) == a.detail
+        });
+        if held {
+            out.push(Move::Clear {
+                seq: a.seq,
+                reason: WAITING_ON_USER,
+            });
+        } else if !wanted.contains(&a.role) || !nudged {
             out.push(Move::Clear {
                 seq: a.seq,
                 reason: "done",

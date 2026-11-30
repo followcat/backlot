@@ -98,6 +98,8 @@ pub struct ReqRecord {
     pub file: String,
     pub summary: String,
     pub seq: u64,
+    #[serde(default)]
+    pub ts_ms: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
