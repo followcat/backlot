@@ -414,6 +414,7 @@ fn audit_start_prompt_clean_context_and_role_instructions() {
                 producer: runner_id("fake", "standard"),
                 director: runner_id("fake", "standard"),
                 writer: runner_id("fake", "standard"),
+                supervisor: None,
             },
             candidates: Vec::new(),
             rework_cap: 2,

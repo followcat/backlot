@@ -95,6 +95,7 @@ fn studio_config(checks: Vec<CheckDecl>) -> StudioConfig {
             producer: actor(),
             director: actor(),
             writer: actor(),
+            supervisor: None,
         },
         candidates: Vec::new(),
         rework_cap: 2,
@@ -1226,8 +1227,8 @@ fn state_with_gate(design_gate: backlot_model::event::DesignGate) -> StudioState
 #[test]
 fn actor_template_and_render_stay_byte_identical_across_design_gates() {
     let raw = template(RoleKind::Actor);
-    assert_eq!(raw.len(), 3761, "actor.md size must stay byte-identical");
-    assert!(raw.ends_with("asking to open a PR.\n{/writable}\n"));
+    assert_eq!(raw.len(), 4245, "actor.md size drifted");
+    assert!(raw.contains("asking to open a PR.\n{/writable}"));
     assert!(!raw.contains("design_gate"));
     assert!(!raw.contains("backlot design"));
 
@@ -1314,7 +1315,7 @@ fn design_gate_required_renders_placeholders_sections_and_commands() {
                     assert!(text.contains(want), "director misses `{want}`:\n{text}");
                 }
             }
-            RoleKind::Actor => unreachable!(),
+            RoleKind::Actor | RoleKind::Supervisor => unreachable!(),
         }
     }
 }

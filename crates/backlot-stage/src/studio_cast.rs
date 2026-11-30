@@ -72,6 +72,7 @@ pub(crate) fn read_preserving(
             producer: file.producer.clone(),
             director: file.director.clone(),
             writer: file.writer.clone(),
+            supervisor: file.supervisor.clone(),
         },
         candidates: file.candidates.clone(),
         rework_cap: file
@@ -197,6 +198,7 @@ pub(crate) fn record(
     let next = next.clone();
     let checked = base.to_path_buf();
     let env_vars = env.vars.clone();
+    let removing_supervisor = old.roles.supervisor.is_some() && next.roles.supervisor.is_none();
     let event = store::append(dir, |state, _| {
         let env = Env {
             vars: env_vars.clone(),
@@ -208,6 +210,42 @@ pub(crate) fn record(
         })
     })
     .map_err(crate::cli::Fail::from)?;
+    if removing_supervisor {
+        // Removal closes every consult still owed. The closure is
+        // itself a source-linked `consult-answer`, so the wanted set
+        // and the step list stop waiting on a seat that no longer
+        // exists; the body names the consult seq and says why.
+        store::append_many(dir, |state, first_seq| {
+            let owed = backlot_model::wanted::owed_consults(state);
+            let mut out = Vec::new();
+            for (offset, consult) in owed.iter().enumerate() {
+                let seq = first_seq + offset as u64;
+                let dest = format!("messages/{seq}-consult-closed.md");
+                let body = format!(
+                    "# consult {} closed\n\nThe supervisor was removed from the cast, so consult #{} is closed without an answer. Ask the director how to proceed.\n",
+                    consult.seq, consult.seq,
+                );
+                out.push(store::Pending {
+                    event: backlot_model::NewEvent::new(
+                        backlot_model::EventBy::role("stage"),
+                        EventKind::MessageQueued {
+                            to: consult.from.clone(),
+                            file: Some(dest.clone()),
+                            purpose: Some("consult-answer".into()),
+                            source_seq: Some(consult.seq),
+                        },
+                    ),
+                    files: vec![store::PendingFile {
+                        src: Path::new("/dev/null").to_path_buf(),
+                        dest,
+                        append: Some(body),
+                    }],
+                });
+            }
+            Ok::<_, crate::cli::Fail>(out)
+        })
+        .map_err(crate::cli::Fail::from)?;
+    }
     Ok(CastSet {
         seq: event.seq,
         diff,

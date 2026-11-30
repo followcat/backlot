@@ -149,6 +149,7 @@ fn seeded(dir: &Path) {
                         producer: actor("claude"),
                         director: actor("claude"),
                         writer: actor("claude"),
+                        supervisor: None,
                     }),
                     candidates: Vec::new(),
                     rework_cap: 2,

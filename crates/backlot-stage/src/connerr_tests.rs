@@ -156,6 +156,7 @@ fn studio(dir: &Path) {
                         producer: actor(),
                         director: actor(),
                         writer: actor(),
+                        supervisor: None,
                     }),
                     candidates: Vec::new(),
                     rework_cap: 2,

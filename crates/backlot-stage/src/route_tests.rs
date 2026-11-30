@@ -151,6 +151,7 @@ fn studio(dir: &Path) {
                         producer: actor(),
                         director: actor(),
                         writer: actor(),
+                        supervisor: None,
                     }),
                     candidates: vec![backlot_model::event::Candidate {
                         name: "actor-a".into(),

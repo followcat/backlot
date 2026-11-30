@@ -88,7 +88,7 @@ fn tell_file_inner(
     let is_user_to_producer = caller.role == "user" && role == "producer";
     let caller_by = caller.by();
     // Keep identity/lock rules aligned with `commands::build` while letting `tell_text` skip the guard.
-    let built = commands::tell_cmd(caller, &role, file, ask, note, guard)?;
+    let built = commands::tell_cmd(caller, &role, file, ask, note, None, guard)?;
     let events = store::append_many(&dir, move |state, seq| {
         let first = built(state, seq)?;
         let mut out = vec![first];

@@ -23,6 +23,7 @@ fn drop_candidates() -> Event {
                 producer: actor("prod"),
                 director: actor("dir"),
                 writer: actor("wri"),
+                supervisor: None,
             }),
             candidates: Vec::new(),
             rework_cap: 2,

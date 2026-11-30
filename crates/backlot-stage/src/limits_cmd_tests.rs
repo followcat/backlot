@@ -42,7 +42,10 @@ fn a_cap_that_seats_nobody_else_is_a_usage_error() {
         .replace("runner-b", "fake");
     for (cap, needle) in [
         (1, "leaves a fixed role unseated"),
-        (2, "leaves no slot for the writer or an actor"),
+        (
+            2,
+            "leaves no slot for the writer, the supervisor or an actor",
+        ),
     ] {
         let cast = fixture(
             &scratch,

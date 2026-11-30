@@ -146,6 +146,8 @@ pub enum Cmd {
         ask: bool,
         /// `--note`: explicitly send a `tell user` with `?` as plain information.
         note: bool,
+        /// `--answer <seq>`: the supervisor's answer to a consult.
+        answer: Option<u64>,
     },
     /// `decide --id AD-<n> --file <path> [--supersedes AD-<m>] [--notify <roles>|active-actors]`
     Decide {

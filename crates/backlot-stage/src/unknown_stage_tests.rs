@@ -41,6 +41,7 @@ fn seed_studio(dir: &std::path::Path, title: &str) {
             producer: actor(),
             director: actor(),
             writer: actor(),
+            supervisor: None,
         }),
         candidates: vec![backlot_model::event::Candidate {
             name: "actor-a".into(),

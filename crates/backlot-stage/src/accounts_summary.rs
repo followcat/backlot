@@ -165,7 +165,7 @@ pub(crate) fn derive_accounts_for_lot(
         let wanted = backlot_model::wanted::wanted_roles(state);
         let mut seen_roles = BTreeSet::new();
 
-        for role in ["producer", "director", "writer"] {
+        for role in backlot_model::roles::FIXED_ROLES.iter().copied() {
             seen_roles.insert(role.to_string());
             let Some((runner, model)) = studio_role_runner_model(state, role) else {
                 continue;
@@ -313,7 +313,7 @@ impl Stage {
                 if !is_open_studio {
                     continue;
                 }
-                let is_fixed = matches!(role.role.as_str(), "producer" | "director" | "writer");
+                let is_fixed = backlot_model::roles::is_fixed(role.role.as_str());
                 if role.state == "closed" && !is_fixed {
                     continue;
                 }

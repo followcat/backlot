@@ -861,6 +861,7 @@ pub(crate) fn tell(common: &mut Common, it: &mut It) -> Result<(Common, Cmd), Fa
     let mut text = None;
     let mut ask = false;
     let mut note = false;
+    let mut answer = None;
     while let Some(arg) = it.next() {
         if arg == "-h" || arg == "--help" {
             return Ok((std::mem::take(common), Cmd::Help(U_TELL)));
@@ -874,6 +875,17 @@ pub(crate) fn tell(common: &mut Common, it: &mut It) -> Result<(Common, Cmd), Fa
         match arg.as_str() {
             "--ask" => ask = true,
             "--note" => note = true,
+            "--answer" => {
+                let v = it
+                    .next()
+                    .ok_or_else(|| usage("missing <seq> after --answer", U_TELL))?;
+                let parsed = v
+                    .strip_prefix('#')
+                    .unwrap_or(v.as_str())
+                    .parse::<u64>()
+                    .map_err(|_| usage(format!("bad answer seq '{v}'"), U_TELL))?;
+                answer = Some(parsed);
+            }
             _ if arg.starts_with('-') => {
                 return Err(usage(format!("unexpected argument '{arg}'"), U_TELL));
             }
@@ -923,6 +935,7 @@ pub(crate) fn tell(common: &mut Common, it: &mut It) -> Result<(Common, Cmd), Fa
             source: src.one(U_TELL)?,
             ask,
             note,
+            answer,
         },
     ))
 }

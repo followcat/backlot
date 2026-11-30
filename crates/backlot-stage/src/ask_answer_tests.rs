@@ -152,6 +152,7 @@ async fn setup_ask(runner: &str) -> (TestDir, Stage, Arc<Mutex<FakeCore>>, LiveT
                 producer: actor(runner),
                 director: actor(runner),
                 writer: actor(runner),
+                supervisor: None,
             }),
             candidates: vec![backlot_model::event::Candidate {
                 name: "alice".into(),

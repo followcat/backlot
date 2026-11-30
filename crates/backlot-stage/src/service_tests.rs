@@ -22,11 +22,11 @@ fn env_with(pairs: &[(&str, &str)]) -> Env {
 #[test]
 fn the_default_unit_keeps_the_stage_alive() {
     let text = render(Path::new("/home/user/bin/backlot"), None, None, UNIT);
-    assert!(text.starts_with("# Backlot stage supervisor"));
+    assert!(text.starts_with("# Backlot stage watchdog"));
     assert!(text.contains(
         "systemctl --user daemon-reload && systemctl --user enable --now backlot-stage.service"
     ));
-    assert!(text.contains("[Unit]\nDescription=Backlot stage supervisor"));
+    assert!(text.contains("[Unit]\nDescription=Backlot stage watchdog"));
     assert!(text.contains("After=default.target"));
     assert!(text.contains("[Service]\nType=simple"));
     assert!(text.contains("ExecStart=/home/user/bin/backlot stage watch --restart\n"));

@@ -264,6 +264,7 @@ fn auto_answer_coverage_accepts_readonly_and_refuses_secret() {
             producer: actor(),
             director: actor(),
             writer: actor(),
+            supervisor: None,
         },
         candidates: Vec::new(),
         rework_cap: 2,

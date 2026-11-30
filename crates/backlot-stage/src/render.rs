@@ -284,17 +284,23 @@ pub fn status(
             None => actor_short(cfg),
         }
     };
-    for (role, cfg, role_state) in [
+    let mut fixed_rows = vec![
         ("producer", producer, state.roles.get("producer")),
         ("director", director, state.roles.get("director")),
         ("writer", writer, state.roles.get("writer")),
-    ] {
+    ];
+    if let Some(sup) = &studio.roles.supervisor {
+        let identity = state.fixed_identity("supervisor").unwrap_or(sup.actor());
+        fixed_rows.push(("supervisor", identity, state.roles.get("supervisor")));
+    }
+    for (role, cfg, role_state) in fixed_rows {
         shown.insert(role);
         let life = match role_state {
             _ if held.contains_key(role) => held[role].waiting_text(),
             Some(r) if r.live => "live".into(),
             Some(r) if r.closed => "closed".into(),
             Some(_) => "lost".into(),
+            None if role == "supervisor" => "standby — starts when it is first asked".into(),
             None => "not started".into(),
         };
         let since_ms = role_state.map_or(0, |r| r.since_ms);
@@ -326,7 +332,7 @@ pub fn status(
         let Some(why) = held.get(&w.role) else {
             continue;
         };
-        if matches!(w.role.as_str(), "producer" | "director" | "writer") {
+        if backlot_model::roles::is_fixed(w.role.as_str()) {
             continue;
         }
         shown.insert(w.role.as_str());

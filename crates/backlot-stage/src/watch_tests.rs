@@ -36,6 +36,7 @@ fn studio(repo: &str) -> StudioState {
                 producer: actor("codex"),
                 director: actor("codex"),
                 writer: actor("codex"),
+                supervisor: None,
             },
             candidates: Vec::new(),
             rework_cap: 2,

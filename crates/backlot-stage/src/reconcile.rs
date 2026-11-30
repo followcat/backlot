@@ -10,7 +10,7 @@ use backlot_model::event::{ActorIdentity, RESTARTED};
 use backlot_model::state::{RoleLifecycle, StudioState};
 
 mod budget;
-mod desired;
+pub(crate) mod desired;
 mod finish;
 mod recover;
 
@@ -22,6 +22,7 @@ pub enum RoleKind {
     Producer,
     Director,
     Writer,
+    Supervisor,
     Actor,
 }
 
@@ -33,6 +34,7 @@ impl RoleKind {
             RoleKind::Producer => "producer",
             RoleKind::Director => "director",
             RoleKind::Writer => "writer",
+            RoleKind::Supervisor => "supervisor",
             RoleKind::Actor => "actor",
         }
     }
@@ -189,7 +191,7 @@ pub fn studio_view(studio: &str, live: &[LiveTerminal]) -> BTreeMap<String, Stri
 /// `actor-<task>-c<n>` keys; `None` for anything else.
 pub fn terminal_name(studio: &str, role_key: &str) -> Option<String> {
     match role_key {
-        "producer" | "director" | "writer" => Some(format!("bl-{studio}-{role_key}")),
+        role if backlot_model::roles::is_fixed(role) => Some(format!("bl-{studio}-{role_key}")),
         _ => {
             let task = role_key.strip_prefix("actor-")?.rsplit_once("-c")?.0;
             if task.is_empty() {

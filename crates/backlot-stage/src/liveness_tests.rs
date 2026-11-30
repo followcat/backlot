@@ -120,6 +120,7 @@ fn setup_studio(dir: &std::path::Path, limit_s: u32) {
                 producer: actor_cfg(),
                 director: actor_cfg(),
                 writer: actor_cfg(),
+                supervisor: None,
             }),
             candidates: vec![cand],
             rework_cap: 3,

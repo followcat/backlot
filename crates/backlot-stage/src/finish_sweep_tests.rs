@@ -167,6 +167,7 @@ fn finished_studio(base: &std::path::Path, name: &str) -> PathBuf {
                     producer: actor(),
                     director: actor(),
                     writer: actor(),
+                    supervisor: None,
                 }),
                 candidates: Vec::new(),
                 rework_cap: 2,
