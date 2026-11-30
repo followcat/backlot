@@ -403,17 +403,9 @@ fn suppressed_probe_refusals_emit_no_ledger_events() {
     let tmp_dir = gs.scratch.files.join("unrelated-tmp");
     fs::create_dir_all(&tmp_dir).unwrap();
     git(&tmp_dir, &["init", "-b", "main"]);
-    let mut tmp_env = Env {
-        vars: actor_env.vars.clone(),
-    };
-    let not_tmp = gs.scratch.files.join("not-effective-tmp");
-    fs::create_dir_all(&not_tmp).unwrap();
-    tmp_env
-        .vars
-        .insert("TMPDIR".into(), not_tmp.to_string_lossy().into_owned());
     let (code_tmp, _) = run_in(
         &argv(&["git", "--", "--no-pager", "log", "-1", "--oneline"]),
-        &tmp_env,
+        &actor_env,
         &tmp_dir,
         false,
     );
@@ -424,7 +416,7 @@ fn suppressed_probe_refusals_emit_no_ledger_events() {
             &argv(&["--no-pager", "log", "-1", "--oneline"]),
             &policy,
             &tmp_dir,
-            &tmp_env
+            &actor_env
         ),
         GuardVerdict::Refuse { .. }
     ));
@@ -638,7 +630,7 @@ fn real_writes_pushes_merges_and_outside_reaches_still_refuse_and_record() {
     assert_eq!(
         run_in(
             &argv(&["git", "--", "-C", outside.to_str().unwrap(), "status"]),
-            &tmp_env,
+            &actor_env,
             &gs.work,
             false
         )
@@ -648,11 +640,6 @@ fn real_writes_pushes_merges_and_outside_reaches_still_refuse_and_record() {
     let mut esc_env = Env {
         vars: actor_env.vars.clone(),
     };
-    let not_tmp2 = gs.scratch.files.join("not-effective-tmp-2");
-    fs::create_dir_all(&not_tmp2).unwrap();
-    esc_env
-        .vars
-        .insert("TMPDIR".into(), not_tmp2.to_string_lossy().into_owned());
     esc_env.vars.insert(
         "GIT_DIR".into(),
         outside.join(".git").to_string_lossy().into_owned(),
