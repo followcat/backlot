@@ -186,9 +186,10 @@ event kinds:
 
 `message.queued` may carry `source_seq`, the seq of the ledger event it was generated from. The
 stage's automatic notices — a delivery to whoever cast the task, a `changes_requested` review to
-the actor, a blocked task or a requirement revision above v1 to the director, an actor's permission
-prompt to the director, a `deny` approval to the denied role — are ordinary queued messages whose
-body file lands under `messages/` first.
+the actor, a review by anyone other than the producer to the producer as `verdict` (the cap-crossing
+review keeps only its `at-cap` notice), a blocked task or a requirement revision above v1 to the
+director, an actor's permission prompt to the director, a `deny` approval to the denied role — are
+ordinary queued messages whose body file lands under `messages/` first.
 A notice is owed only while no message has its source event's `seq`, so a stage restart repeats
 nothing. A `report.sent` to a role is deliverable the same way; `to: user` is never sent to a
 terminal. `message.delivered` marks the target — a message or a report — only after `terminal.send`

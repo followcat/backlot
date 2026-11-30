@@ -8,7 +8,9 @@
 //! the producer cast it, the director otherwise — a
 //! `changes_requested` review to the task's actor — except the
 //! one that takes the task to `at_cap`, which is the producer's
-//! call to make with the user — a blocked task
+//! call to make with the user — every other review by someone
+//! other than the producer to the producer as a factual `verdict`,
+//! a blocked task
 //! to its reviewer, a resume that returns the task to `running`
 //! to its actor, a requirement revision above v1 to the
 //! director naming the tasks now behind, an actor's
@@ -245,10 +247,29 @@ pub fn owed(state: &StudioState, dir: &Path) -> Vec<Notice> {
             });
         }
         for r in &t.reviews {
-            if sent.contains(&r.seq) || r.verdict != Verdict::ChangesRequested {
+            if sent.contains(&r.seq) {
                 continue;
             }
-            if cap_round(t, r) > cap {
+            let cap_crossed = r.verdict == Verdict::ChangesRequested && cap_round(t, r) > cap;
+            let verdict_notice = |out: &mut Vec<Notice>| {
+                // The producer already knows the verdict it recorded
+                // itself. The cap-crossing review's one producer notice
+                // stays `at-cap`; every other director review gets the
+                // factual `verdict` sheet.
+                if r.reviewer != "producer" && !cap_crossed {
+                    out.push(Notice {
+                        source_seq: r.seq,
+                        to: "producer".into(),
+                        label: "verdict",
+                        body: crate::verdict_notice::body(state, t, r, dir),
+                    });
+                }
+            };
+            if r.verdict != Verdict::ChangesRequested {
+                verdict_notice(&mut out);
+                continue;
+            }
+            if cap_crossed {
                 // The review that took the task past the cap owes
                 // the actor nothing — `deliver` needs `running` —
                 // and the producer the call that is theirs to make
@@ -290,6 +311,7 @@ pub fn owed(state: &StudioState, dir: &Path) -> Vec<Notice> {
                     t.id, r.delivery, r.delivery, r.conclusion, findings,
                 ),
             });
+            verdict_notice(&mut out);
         }
         for ch in &t.state_changes {
             if sent.contains(&ch.seq) {

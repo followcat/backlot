@@ -190,6 +190,7 @@ mod verbs_decide;
 mod verbs_design;
 mod verbs_fmt;
 mod verbs_hwood;
+mod verdict_notice;
 mod watch;
 mod watchdog;
 mod wizard;

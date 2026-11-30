@@ -12,6 +12,7 @@ v0.1.20), see [hc-tui's changelog](https://github.com/followcat/hc-tui/blob/main
 
 ### Added
 
+- **The producer now hears every review verdict.** A director-recorded review queues a factual `verdict` notice for the producer with the task, delivery, conclusion, commit range, report/findings paths and accepted count; a producer's own light-path review stays quiet, and the rework-cap crossing keeps only its existing `at-cap` notice.
 - **Supervisor phase 1: the seat and consult.** Studios can cast an optional Supervising Producer (`[supervisor]`, badge Ⓢ) that fixed roles, actors and the person consult on hard problems; the stage seats it only while an answer is owed, caps actor consults per task, copies actor consults to the director, resumes the supervisor's session across consults, and shows the role in status, the panel, the New Studio dialog and the guides.
 - **Tell Hollywood which studio you mean.** The Call Sheet's compose line now has a target: `✦ hollywood` for a general line, or a studio picked from the STUDIOS strip (`←`/`→` on an empty line, a digit, or a click). A scoped line is sent as `backlot tell hollywood --about <studio>` and reaches Hollywood prefixed `[<studio>]`.
 - **New Studio step 3 picks the runner, then the model.** `space` or a click on RUNNER opens the installed runners, and choosing one goes straight to that runner's model list.

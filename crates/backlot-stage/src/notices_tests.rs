@@ -6,11 +6,12 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use backlot_model::event::{CANNOT_RESUME, EventKind, TaskStateChange, Verdict};
+use backlot_model::event::{CANNOT_RESUME, Cause, EventKind, TaskStateChange, Verdict};
 use backlot_model::state::{Attention, Message, StudioState, apply, replay};
 use backlot_model::testkit::*;
 
 use crate::notices;
+use crate::test_support::TestDir;
 
 const DIR: &str = "/state/studios/acme-shop";
 
@@ -688,6 +689,318 @@ fn a_dropped_notice_still_counts_as_handled() {
     assert!(state.messages[0].dropped, "the drop landed");
     let owed = notices::owed(&state, dir());
     assert!(owed.iter().all(|n| n.source_seq != 5), "{owed:?}");
+}
+
+/// A `task.reviewed` whose reviewer field is the producer — the
+/// light path, where the producer already knows the verdict it
+/// recorded.
+fn producer_reviewed(task: &str, n: u32, verdict: Verdict) -> EventKind {
+    let mut kind = reviewed(task, n, verdict, vec![]);
+    let EventKind::TaskReviewed { reviewer, .. } = &mut kind else {
+        unreachable!()
+    };
+    *reviewer = "producer".into();
+    kind
+}
+
+/// A queued stage notice, for dedup checks.
+fn queued_notice(seq: u64, source_seq: u64, label: &str, to: &str) -> Message {
+    Message {
+        seq,
+        from: "stage".into(),
+        to: to.into(),
+        file: Some(format!("messages/{source_seq}-{label}.md")),
+        purpose: None,
+        source_seq: Some(source_seq),
+        delivered: false,
+        dropped: false,
+        dropped_reason: None,
+        ts_ms: 0,
+        via: None,
+        delivered_ms: None,
+    }
+}
+
+/// A director's accepted review owes the producer exactly one
+/// `verdict` notice on the review's seq. The body carries the task,
+/// verdict, first conclusion line, delivery facts and the accepted
+/// count; once that message exists a replay owes nothing again.
+#[test]
+fn an_accepted_verdict_notice_is_factual_and_replays_nothing() {
+    let mut base = base_events();
+    base.push(ev(4, "director", task_created("t2", "fix", 1)));
+    let mut state = state_with(
+        &base,
+        vec![
+            ("director", cast("t1", "actor-a", "a")),    // seq 5
+            ("actor-t1-c1", delivered("t1", 1, "a", 1)), // seq 6
+            (
+                "director",
+                reviewed("t1", 1, Verdict::Accepted, vec![]), // seq 7
+            ),
+        ],
+    );
+    let owed = notices::owed(&state, dir());
+    let verdicts: Vec<_> = owed.iter().filter(|n| n.label == "verdict").collect();
+    assert_eq!(verdicts.len(), 1, "{owed:?}");
+    let n = verdicts[0];
+    assert_eq!(n.to, "producer");
+    assert_eq!(n.source_seq, 7);
+    for want in [
+        "Task `t1`: title t1",
+        "Delivery: 1",
+        "Verdict: accepted",
+        "Conclusion: conclusion on t1 d1",
+        "Commits: `a..b`",
+        &format!("Report: `{}/reports/t1-d1.md`", DIR),
+        "tasks accepted 1/2",
+    ] {
+        assert!(
+            n.body.contains(want),
+            "verdict body misses {want}: {}",
+            n.body
+        );
+    }
+    assert!(
+        n.body.trim_end().ends_with(
+            "Brief the person if this changes what they know; routine accepts may wait for the next milestone."
+        ),
+        "missing the producer guidance: {}",
+        n.body
+    );
+
+    // Queued once — even dropped or undelivered — a replay or stage
+    // restart owes nothing more for the review's seq.
+    state
+        .messages
+        .push(queued_notice(40, 7, "verdict", "producer"));
+    assert!(
+        notices::owed(&state, dir())
+            .iter()
+            .all(|n| n.label != "verdict")
+    );
+}
+
+/// Below the cap, a changes-requested review keeps the actor's
+/// `rework` notice exactly where it was and adds the producer's
+/// `verdict` notice on the same source seq. The body names the
+/// delivery's commit range, report and copied findings file.
+#[test]
+fn a_changes_requested_review_keeps_rework_and_adds_verdict() {
+    let dir = TestDir::new("backlot-verdict-notice");
+    std::fs::create_dir_all(dir.join("reports")).unwrap();
+    std::fs::write(dir.join("reports/6-findings-review.json"), "[]\n").unwrap();
+    let state = state_with(
+        &base_events(),
+        vec![
+            ("director", cast("t1", "actor-a", "a")),
+            ("actor-t1-c1", delivered("t1", 1, "a", 1)),
+            (
+                "director",
+                reviewed(
+                    "t1",
+                    1,
+                    Verdict::ChangesRequested,
+                    vec![finding("f1", Cause::DeliveryDefect)],
+                ), // seq 6
+            ),
+        ],
+    );
+    let owed = notices::owed(&state, dir.path());
+    let rework = owed.iter().find(|n| n.label == "rework").expect("rework");
+    assert_eq!(rework.to, "actor-t1-c1");
+    assert_eq!(rework.source_seq, 6);
+    assert!(
+        rework
+            .body
+            .contains("Fix what it names and deliver again with `backlot deliver`."),
+        "the rework notice changed: {}",
+        rework.body
+    );
+
+    let verdict = owed.iter().find(|n| n.label == "verdict").expect("verdict");
+    assert_eq!(verdict.to, "producer");
+    assert_eq!(verdict.source_seq, 6);
+    assert!(
+        verdict.body.contains("Verdict: changes-requested"),
+        "{}",
+        verdict.body
+    );
+    for want in [
+        "Commits: `a..b`".to_string(),
+        format!("Report: `{}/reports/t1-d1.md`", dir.path().display()),
+        format!(
+            "Findings: `{}/reports/6-findings-review.json`",
+            dir.path().display()
+        ),
+    ] {
+        assert!(
+            verdict.body.contains(&want),
+            "verdict body misses {want}: {}",
+            verdict.body
+        );
+    }
+}
+
+/// A blocked verdict tells the producer the block reason — the
+/// review conclusion's first line — while the existing blocked-task
+/// notice still goes to the task's reviewer unchanged.
+#[test]
+fn a_blocked_verdict_names_the_reason_and_blocked_routing_is_unchanged() {
+    let mut base = base_events();
+    base.push(ev(4, "director", task_created("t2", "fix", 1)));
+    let mut review = reviewed("t1", 1, Verdict::Blocked, vec![]);
+    let EventKind::TaskReviewed { conclusion, .. } = &mut review else {
+        unreachable!()
+    };
+    *conclusion = "waiting on the upstream api\nmore detail".into();
+    let state = state_with(
+        &base,
+        vec![
+            ("director", cast("t1", "actor-a", "a")),    // seq 5
+            ("actor-t1-c1", delivered("t1", 1, "a", 1)), // seq 6
+            ("director", review),                        // seq 7
+            ("director", cast("t2", "actor-b", "b")),    // seq 8
+            (
+                "actor-t2-c1",
+                task_state("t2", TaskStateChange::Blocked, "needs an answer"), // seq 9
+            ),
+        ],
+    );
+    let owed = notices::owed(&state, dir());
+    let verdict = owed
+        .iter()
+        .find(|n| n.label == "verdict" && n.source_seq == 7)
+        .expect("verdict");
+    assert_eq!(verdict.to, "producer");
+    assert!(
+        verdict.body.contains("Verdict: blocked"),
+        "{}",
+        verdict.body
+    );
+    assert!(
+        verdict
+            .body
+            .contains("Block reason: waiting on the upstream api"),
+        "{}",
+        verdict.body
+    );
+    assert!(!verdict.body.contains("more detail"), "{}", verdict.body);
+
+    let blocked = owed
+        .iter()
+        .find(|n| n.label == "blocked" && n.source_seq == 9)
+        .expect("blocked");
+    assert_eq!(blocked.to, "director");
+    assert!(
+        blocked
+            .body
+            .contains("Task `t2` is blocked: needs an answer"),
+        "the blocked notice changed: {}",
+        blocked.body
+    );
+}
+
+/// The light path stays quiet: a review the producer itself recorded
+/// owes no verdict notice. A director's review on a sibling task in
+/// the same state is the control that still owes one.
+#[test]
+fn a_producers_own_review_queues_no_verdict() {
+    let mut base = base_events();
+    base.push(ev(4, "director", task_created("t2", "fix", 1)));
+    let state = state_with(
+        &base,
+        vec![
+            ("producer", cast("t1", "actor-a", "a")),    // seq 5
+            ("actor-t1-c1", delivered("t1", 1, "a", 1)), // seq 6
+            ("producer", producer_reviewed("t1", 1, Verdict::Accepted)), // seq 7
+            ("director", cast("t2", "actor-b", "b")),    // seq 8
+            ("actor-t2-c1", delivered("t2", 1, "b", 1)), // seq 9
+            (
+                "director",
+                reviewed("t2", 1, Verdict::Accepted, vec![]), // seq 10
+            ),
+        ],
+    );
+    let verdicts: Vec<_> = notices::owed(&state, dir())
+        .into_iter()
+        .filter(|n| n.label == "verdict")
+        .collect();
+    assert!(
+        verdicts.iter().all(|n| n.source_seq != 7),
+        "the producer's own review was noticed: {verdicts:?}"
+    );
+    assert!(
+        verdicts.iter().any(|n| n.source_seq == 10),
+        "the director control owes a verdict: {verdicts:?}"
+    );
+}
+
+/// The cap-crossing changes-requested review keeps the existing
+/// `at-cap` notice as its one producer notice; the below-cap reviews
+/// still owe their own verdict notices.
+#[test]
+fn the_cap_review_keeps_at_cap_without_a_verdict_duplicate() {
+    let state = at_cap_state();
+    let owed = notices::owed(&state, dir());
+    let cap_notices: Vec<_> = owed
+        .iter()
+        .filter(|n| n.source_seq == 10 && n.to == "producer")
+        .collect();
+    assert_eq!(cap_notices.len(), 1, "{owed:?}");
+    assert_eq!(cap_notices[0].label, "at-cap");
+    assert!(
+        owed.iter()
+            .all(|n| !(n.label == "verdict" && n.source_seq == 10)),
+        "the cap review gained a duplicate verdict: {owed:?}"
+    );
+    for seq in [6, 8] {
+        assert!(
+            owed.iter()
+                .any(|n| n.label == "verdict" && n.source_seq == seq),
+            "below-cap review seq {seq} owes a verdict: {owed:?}"
+        );
+    }
+}
+
+/// Only the conclusion's first line goes into the notice, capped at
+/// 200 chars on a char boundary.
+#[test]
+fn a_long_conclusion_is_capped_in_the_verdict_notice() {
+    let long = format!("{}\nsecond line", "x".repeat(240));
+    let mut review = reviewed("t1", 1, Verdict::Accepted, vec![]);
+    let EventKind::TaskReviewed { conclusion, .. } = &mut review else {
+        unreachable!()
+    };
+    *conclusion = long;
+    let state = state_with(
+        &base_events(),
+        vec![
+            ("director", cast("t1", "actor-a", "a")),
+            ("actor-t1-c1", delivered("t1", 1, "a", 1)),
+            ("director", review),
+        ],
+    );
+    let verdict = notices::owed(&state, dir())
+        .into_iter()
+        .find(|n| n.label == "verdict")
+        .expect("verdict");
+    let capped = "x".repeat(200);
+    assert!(
+        verdict.body.contains(&format!("Conclusion: {capped}")),
+        "{}",
+        verdict.body
+    );
+    assert!(
+        !verdict.body.contains(&"x".repeat(201)),
+        "the conclusion ran past 200 chars: {}",
+        verdict.body
+    );
+    assert!(
+        !verdict.body.contains("second line"),
+        "the conclusion's second line leaked: {}",
+        verdict.body
+    );
 }
 
 /// An `over budget` raise owes the director AND the producer one

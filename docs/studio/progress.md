@@ -1,5 +1,27 @@
 # Studio progress
 
+## Sx: the producer hears every review verdict (2026-11-30)
+
+- Done: every `task.reviewed` whose reviewer is not the producer now owes the producer a
+  `verdict` stage notice with `source_seq` set to the review. The body is a short fact sheet:
+  task id and title, delivery, verdict, the conclusion's first line capped at 200 chars, the
+  delivery's commit range, the actor report and copied findings file when present, a blocked
+  verdict's reason, and `tasks accepted <n>/<total>`, closing with the producer's briefing rule.
+  The notice queues in the same pass as the review's existing routing — the actor's `rework`
+  and the reviewer's blocked-task notice are unchanged — while the producer's own light-path
+  review queues nothing. A cap-crossing changes-requested review keeps the existing `at-cap`
+  notice as its one producer notice. `verdict` is a fact, so it never goes stale; in a digest
+  it rides with reports and role-written messages in seq order.
+- Measured: six new `notices_tests` rows failed before the implementation and now pass — an
+  accepted verdict's exact recipient/source/body/count plus restart dedup, changes-requested
+  keeping `rework` while adding `verdict` with report/findings paths, blocked keeping the
+  reviewer's `blocked` notice while naming the reason, the producer light path, no duplicate
+  at the cap, and the 200-character first-line cap. Gates: `cargo fmt --all -- --check`,
+  `cargo clippy --locked --workspace --all-targets -- -D warnings`, and
+  `sh scripts/check-test-tmp.sh --no-fail-fast -- --skip missing_tool_is_unavailable_not_no_image`
+  through the build farm.
+- Not verified: no live-studio run — the notice is covered by ledger-state unit tests only.
+
 ## R1: recasting a fixed role, and a runner PATH the stage reads (2026-11-23)
 
 - Done: `role.recast` is a studio event carrying a fixed role's full new

@@ -471,10 +471,12 @@ fn notices_are_owed_once_per_source_event() {
     state.requirement_version = 2;
 
     let owed = notices::owed(&state, dir());
-    assert_eq!(owed.len(), 4, "{owed:?}");
+    assert_eq!(owed.len(), 5, "{owed:?}");
     let by_label = |l: &str| owed.iter().find(|n| n.label == l).unwrap();
     assert_eq!(by_label("delivered").to, "director");
     assert_eq!(by_label("rework").to, "actor-t1-c1");
+    assert_eq!(by_label("verdict").to, "producer");
+    assert_eq!(by_label("verdict").source_seq, 11);
     assert_eq!(by_label("blocked").to, "director");
     assert_eq!(by_label("req").to, "director");
     assert!(
