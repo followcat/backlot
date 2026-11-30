@@ -155,7 +155,7 @@ mod badge_table_tests {
 
     #[test]
     fn supervisor_label_carries_the_cjk_credit() {
-        let role: backlot_model::event::RoleSummary = serde_json::from_value(serde_json::json!({
+        let role: backlot_model::summary::RoleSummary = serde_json::from_value(serde_json::json!({
             "role": "supervisor",
             "name": "supervisor",
             "runner": "fake",
