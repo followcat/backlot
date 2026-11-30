@@ -152,6 +152,7 @@ fn held_roles_show_the_waiting_line() {
                 file: None,
                 purpose: Some("plan".into()),
                 source_seq: None,
+                about: None,
             },
         ),
         ev(4, "director", task_created("t1", "feature", 1)),

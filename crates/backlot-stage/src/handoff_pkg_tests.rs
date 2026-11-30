@@ -56,6 +56,7 @@ fn builds_and_writes_0600_handoff_brief_with_cards_queued_unanswered_and_memory(
                 text: Some("Check oauth bug before merging".into()),
                 file: None,
                 source_seq: None,
+                about: None,
             },
         ),
     );
@@ -75,6 +76,7 @@ fn builds_and_writes_0600_handoff_brief_with_cards_queued_unanswered_and_memory(
                 text: Some("Please summarize acme-shop".into()),
                 file: None,
                 source_seq: None,
+                about: None,
             },
         ),
     );

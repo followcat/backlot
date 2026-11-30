@@ -177,6 +177,7 @@ async fn dropped_accepted_and_finished_studio_omit_passive_tail() {
                 text: None,
                 file: Some("messages/2-accepted.md".into()),
                 source_seq: Some(6),
+                about: None,
             },
         ),
         tk::hev(
@@ -206,6 +207,7 @@ async fn dropped_accepted_and_finished_studio_omit_passive_tail() {
                 text: None,
                 file: Some("messages/7-card.md".into()),
                 source_seq: Some(6),
+                about: None,
             },
         ),
         tk::hev(
@@ -225,6 +227,7 @@ async fn dropped_accepted_and_finished_studio_omit_passive_tail() {
                 text: None,
                 file: Some("messages/9-finished.md".into()),
                 source_seq: Some(7),
+                about: None,
             },
         ),
         tk::hev(10, "stage", HollywoodKind::MessageDelivered { target: 9 }),
@@ -237,6 +240,7 @@ async fn dropped_accepted_and_finished_studio_omit_passive_tail() {
                 text: Some("hello after upgrade".into()),
                 file: None,
                 source_seq: None,
+                about: None,
             },
         ),
     ];
@@ -325,6 +329,7 @@ async fn passive_context_caps_at_five_newest_first_and_marks_overflow_accounted(
             text: Some("first tell".into()),
             file: None,
             source_seq: None,
+            about: None,
         },
     );
     seq += 1;
@@ -356,6 +361,7 @@ async fn passive_context_caps_at_five_newest_first_and_marks_overflow_accounted(
             text: Some("second tell".into()),
             file: None,
             source_seq: None,
+            about: None,
         },
     );
     open_stage_gate(&stage, 1_000, 17_000);

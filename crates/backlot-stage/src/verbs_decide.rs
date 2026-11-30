@@ -120,6 +120,7 @@ pub(crate) fn decide(
                         file: Some(dest.clone()),
                         purpose: Some("decision".into()),
                         source_seq: None,
+                        about: None,
                     },
                 ),
                 files,

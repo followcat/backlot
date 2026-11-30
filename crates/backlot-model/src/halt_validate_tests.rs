@@ -51,6 +51,7 @@ fn halted_studio_refuses_new_task_cast_but_running_work_continues() {
                     file: Some("messages/d.md".into()),
                     purpose: Some("dispatch".into()),
                     source_seq: None,
+                    about: None,
                 },
             ),
         )
@@ -87,6 +88,7 @@ fn halted_studio_refuses_new_task_cast_but_running_work_continues() {
                     file: Some("messages/note.md".into()),
                     purpose: None,
                     source_seq: None,
+                    about: None,
                 },
             ),
         ),
@@ -102,6 +104,7 @@ fn halted_studio_refuses_new_task_cast_but_running_work_continues() {
                     file: Some("messages/ask.md".into()),
                     purpose: Some("ask".into()),
                     source_seq: None,
+                    about: None,
                 },
             ),
         ),

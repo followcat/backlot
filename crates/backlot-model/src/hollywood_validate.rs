@@ -345,18 +345,29 @@ pub fn validate(state: &HollywoodState, new: &NewHollywoodEvent) -> Result<(), H
             Ok(())
         }
         HollywoodKind::MessageSent {
-            to, studio, file, ..
-        } => match (role, to.as_str()) {
-            ("user", HOLLYWOOD) if studio.is_none() => Ok(()),
-            (HOLLYWOOD, "user") if studio.is_none() => Ok(()),
-            (HOLLYWOOD, "producer") if studio.is_some() => Ok(()),
-            // The stage's notices to Hollywood always carry a body
-            // file under `messages/` (H3's notice path).
-            ("stage", HOLLYWOOD) if file.is_some() => Ok(()),
-            _ => Err(HRefusal::BadMessage(format!(
-                "'{role}' may not send to '{to}'"
-            ))),
-        },
+            to,
+            studio,
+            file,
+            about,
+            ..
+        } => {
+            if role != "user" && about.is_some() {
+                return Err(HRefusal::BadMessage(format!(
+                    "'{role}' may not scope a message with about"
+                )));
+            }
+            match (role, to.as_str()) {
+                ("user", HOLLYWOOD) if studio.is_none() => Ok(()),
+                (HOLLYWOOD, "user") if studio.is_none() => Ok(()),
+                (HOLLYWOOD, "producer") if studio.is_some() => Ok(()),
+                // The stage's notices to Hollywood always carry a body
+                // file under `messages/` (H3's notice path).
+                ("stage", HOLLYWOOD) if file.is_some() => Ok(()),
+                _ => Err(HRefusal::BadMessage(format!(
+                    "'{role}' may not send to '{to}'"
+                ))),
+            }
+        }
         // Hollywood's own lifecycle — the stage's word, the way a
         // studio's `role.*` events are.
         HollywoodKind::RoleState { .. } => {

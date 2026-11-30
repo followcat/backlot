@@ -190,6 +190,7 @@ pub fn validate(state: &StudioState, new: &NewEvent) -> Result<(), Refusal> {
             file,
             purpose: Some(purpose),
             source_seq,
+            ..
         } if purpose == "repo_note" => {
             require_studio(state)?;
             if to != "producer"

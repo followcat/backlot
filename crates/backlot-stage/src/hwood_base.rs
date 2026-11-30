@@ -255,3 +255,43 @@ pub(crate) fn card_base(base: &Path, action: &CardAction, env: &Env) -> Result<C
         }
     }
 }
+use crate::store;
+
+/// Validate and normalize the studio scope `--about` names.
+///
+/// A bare id is a studio on this core and must exist in Hollywood's
+/// view (finished studios included). A machine-qualified remote keeps
+/// the same shell-safe form hc uses for remote terminals —
+/// `<machine>/<studio>`; the client spells it from its `StudioKey`.
+/// For the UI's display spelling `<studio> · <machine>` the same
+/// remote form is accepted and normalized to `<machine>/<studio>`.
+pub(crate) fn check_about_studio(base: &Path, raw: &str) -> Result<String, Fail> {
+    let raw = raw.trim();
+    if raw.is_empty() {
+        return Err(Fail::usage("--about needs a studio name"));
+    }
+    if let Some((machine, studio)) = raw.split_once('/') {
+        if machine.trim().is_empty() || studio.trim().is_empty() || studio.contains('/') {
+            return Err(Fail::refused(format!("unknown studio '{raw}'")));
+        }
+        crate::cli::check_studio_name(studio)
+            .map_err(|_| Fail::refused(format!("unknown studio '{raw}'")))?;
+        return Ok(format!("{machine}/{studio}"));
+    }
+    if let Some((studio, machine)) = raw.split_once(" · ") {
+        if machine.trim().is_empty() || studio.trim().is_empty() {
+            return Err(Fail::refused(format!("unknown studio '{raw}'")));
+        }
+        crate::cli::check_studio_name(studio)
+            .map_err(|_| Fail::refused(format!("unknown studio '{raw}'")))?;
+        return Ok(format!("{machine}/{studio}"));
+    }
+    crate::cli::check_studio_name(raw)
+        .map_err(|_| Fail::refused(format!("unknown studio '{raw}'")))?;
+    let known = store::studios(base).map_err(|e| Fail::refused(e.to_string()))?;
+    if known.iter().any(|s| s == raw) {
+        Ok(raw.to_string())
+    } else {
+        Err(Fail::refused(format!("unknown studio '{raw}'")))
+    }
+}

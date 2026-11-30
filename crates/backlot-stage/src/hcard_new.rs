@@ -256,6 +256,7 @@ fn queue_brief(sdir: &Path, brief: &Path, card_seq: u64) -> Result<(), String> {
                     file: Some(dest.clone()),
                     purpose: Some("brief".into()),
                     source_seq: None,
+                    about: None,
                 },
             ),
             files: vec![PendingFile {

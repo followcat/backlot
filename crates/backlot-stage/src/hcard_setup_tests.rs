@@ -376,6 +376,7 @@ fn applied_setup_card_updates_config_records_done_and_restarts_once() {
             from: "user".into(),
             to: "hollywood".into(),
             studio: None,
+            about: None,
             text: Some("hello".into()),
             file: None,
             source_seq: None,

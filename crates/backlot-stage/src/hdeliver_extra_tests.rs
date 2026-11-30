@@ -199,6 +199,7 @@ async fn passive_context_never_wakes_and_rides_once_and_long_person_overflows_to
             text: Some(long1),
             file: None,
             source_seq: None,
+            about: None,
         },
     );
     write_hev(
@@ -212,6 +213,7 @@ async fn passive_context_never_wakes_and_rides_once_and_long_person_overflows_to
             text: Some(long2),
             file: None,
             source_seq: None,
+            about: None,
         },
     );
     open_stage_gate(&stage, 1_000, 15_000);
@@ -239,6 +241,7 @@ async fn passive_context_never_wakes_and_rides_once_and_long_person_overflows_to
             text: Some("short next".into()),
             file: None,
             source_seq: None,
+            about: None,
         },
     );
     open_stage_gate(&stage, 1_000, 22_000);

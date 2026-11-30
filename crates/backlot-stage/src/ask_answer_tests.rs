@@ -124,6 +124,7 @@ fn queue_ask(dir: &Path, from: &str, text: &str) -> u64 {
                     file: Some(format!("messages/{seq}-ask.md")),
                     purpose: Some("ask".into()),
                     source_seq: None,
+                    about: None,
                 },
             ),
             files: vec![store::PendingFile {
@@ -489,6 +490,7 @@ async fn existing_tell_role_action_and_finish_clear_paths_still_work() {
             file: Some("messages/reply.md".into()),
             purpose: None,
             source_seq: None,
+            about: None,
         },
     );
     assert!(summary_role(&dir, "producer").0.is_none());

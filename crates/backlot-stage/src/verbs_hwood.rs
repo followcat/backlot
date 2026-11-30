@@ -34,6 +34,7 @@ pub(crate) fn tell_hollywood(
     base: &Path,
     by: EventBy,
     text: &str,
+    about: Option<&str>,
     answers: &[u64],
 ) -> Result<TellHollywoodResult, Fail> {
     if text.trim().is_empty() {
@@ -42,6 +43,10 @@ pub(crate) fn tell_hollywood(
     if text.contains('\n') {
         return Err(Fail::usage("tell hollywood sends one line"));
     }
+    let about = match about {
+        Some(raw) => Some(crate::hwood_base::check_about_studio(base, raw)?),
+        None => None,
+    };
     let hdir = store::hollywood_dir(base);
     let body = text.to_string();
     let answers_vec = answers.to_vec();
@@ -80,6 +85,7 @@ pub(crate) fn tell_hollywood(
                     text: Some(body),
                     file: None,
                     source_seq: None,
+                    about,
                 },
             ),
             files: Vec::new(),

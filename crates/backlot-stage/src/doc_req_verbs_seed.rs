@@ -297,6 +297,7 @@ pub(crate) fn seed_full_world(base: &Path, env: &Env) -> (u64, u64, u64, u64) {
                     text: Some("initial queued tell".into()),
                     file: None,
                     source_seq: None,
+                    about: None,
                 },
             ),
             files: Vec::new(),

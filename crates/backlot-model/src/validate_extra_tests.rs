@@ -165,6 +165,7 @@ fn delivered_and_cleared_links_validate() {
             file: None,
             purpose: Some("ask".into()),
             source_seq: None,
+            about: None,
         },
     ));
     base.push(ev(
@@ -393,6 +394,7 @@ fn ask_answered_is_the_stages_and_requires_an_open_ask() {
             file: Some("messages/5-q.md".into()),
             purpose: Some("ask".into()),
             source_seq: None,
+            about: None,
         },
     ));
     base.push(ev(
@@ -403,6 +405,7 @@ fn ask_answered_is_the_stages_and_requires_an_open_ask() {
             file: Some("messages/6-hi.md".into()),
             purpose: None,
             source_seq: None,
+            about: None,
         },
     ));
     let state = replay(&base);
@@ -458,6 +461,7 @@ fn a_tell_to_an_actor_of_a_closed_task_is_refused() {
         file: Some("messages/x.md".into()),
         purpose: None,
         source_seq: None,
+        about: None,
     };
 
     // Running task: a tell to its actor is fine.
@@ -498,6 +502,7 @@ fn a_tell_to_an_actor_of_a_closed_task_is_refused() {
                     file: Some("messages/x-nudge.md".into()),
                     purpose: Some("nudge".into()),
                     source_seq: Some(9),
+                    about: None,
                 }
             )
         ),

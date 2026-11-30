@@ -127,6 +127,7 @@ fn unknown_kind_parses_counts_next_seq_refuses_writes_and_keeps_corrupt_errors()
                     file: None,
                     purpose: None,
                     source_seq: None,
+                    about: None,
                 },
             ),
             files: Vec::new(),

@@ -390,6 +390,7 @@ impl Stage {
                             file: Some(dest),
                             purpose: Some("nudge".into()),
                             source_seq: Some(step.key),
+                            about: None,
                         },
                     )?;
                     eprintln!(
@@ -413,6 +414,7 @@ impl Stage {
                             file: Some(dest),
                             purpose: Some("nudge".into()),
                             source_seq: Some(step.key),
+                            about: None,
                         },
                     )?;
                     eprintln!(

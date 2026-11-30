@@ -34,6 +34,17 @@ fn read_text(m: &HMessage, hdir: &Path) -> String {
     }
 }
 
+/// One person line with its studio scope attached. Every line keeps
+/// its own prefix, including lines merged into one send or overflow
+/// file.
+fn scoped_text(m: &HMessage, hdir: &Path) -> String {
+    let body = read_text(m, hdir);
+    match m.about.as_deref().filter(|a| !a.trim().is_empty()) {
+        Some(about) => format!("[{about}] {body}"),
+        None => body,
+    }
+}
+
 /// The digest file name — `messages/digest-<top seq>.md` like the
 /// studios'.
 pub(crate) fn digest_name(items: &[&HMessage]) -> String {
@@ -109,13 +120,13 @@ pub(crate) fn person_payload(
     let tail = passive_tail(passive);
     let footer = waiting_footer(deferred_notices);
     let inline = if msgs.len() == 1 {
-        let body = single_line(&read_text(msgs[0], hdir));
+        let body = single_line(&scoped_text(msgs[0], hdir));
         format!("[backlot] user → hollywood: {body}")
     } else {
         let numbered: Vec<String> = msgs
             .iter()
             .enumerate()
-            .map(|(i, m)| format!("{}. {}", i + 1, single_line(&read_text(m, hdir))))
+            .map(|(i, m)| format!("{}. {}", i + 1, single_line(&scoped_text(m, hdir))))
             .collect();
         format!(
             "[backlot] user → hollywood ({} messages, oldest to newest): {}",
@@ -135,12 +146,16 @@ pub(crate) fn person_payload(
         .map_err(|e| Fail::refused(format!("user inbox dir: {e}")))?;
     let mut md = format!("# user messages ({}, oldest to newest)\n\n", msgs.len());
     for (i, m) in msgs.iter().enumerate() {
-        md.push_str(&format!("{}. {}\n\n", i + 1, read_text(m, hdir).trim_end()));
+        md.push_str(&format!(
+            "{}. {}\n\n",
+            i + 1,
+            scoped_text(m, hdir).trim_end()
+        ));
     }
     std::fs::write(&path, md).map_err(|e| Fail::refused(format!("user inbox file: {e}")))?;
     let latest_line = msgs
         .last()
-        .map(|m| single_line(&read_text(m, hdir)))
+        .map(|m| single_line(&scoped_text(m, hdir)))
         .unwrap_or_default();
     let preview: String = latest_line.chars().take(USER_PREVIEW_CHARS).collect();
     let noun = if msgs.len() == 1 {

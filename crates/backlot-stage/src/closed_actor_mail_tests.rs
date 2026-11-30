@@ -111,6 +111,7 @@ fn seed_base_with_actor(dir: &Path) -> u64 {
             file: Some("messages/6-note.md".into()),
             purpose: None,
             source_seq: None,
+            about: None,
         },
     )
 }
@@ -141,6 +142,7 @@ async fn drops_mail_when_actor_is_closed_exited_finished_or_recast() {
             file: Some(format!("messages/{deliv_seq}-delivered.md")),
             purpose: None,
             source_seq: Some(deliv_seq),
+            about: None,
         },
     );
     append_ev(
@@ -237,6 +239,7 @@ async fn drops_mail_when_actor_is_closed_exited_finished_or_recast() {
             file: Some("messages/10-c2.md".into()),
             purpose: None,
             source_seq: None,
+            about: None,
         },
     );
     let live_c2 = [LiveTerminal {
@@ -429,6 +432,7 @@ async fn never_drops_fixed_role_mail() {
                 file: Some(format!("messages/tell-{role}.md")),
                 purpose: None,
                 source_seq: None,
+                about: None,
             },
         );
         append_ev(
@@ -495,6 +499,7 @@ async fn old_ledger_with_stale_actor_mail_is_cleaned_without_rewrite() {
                 file: Some("messages/6-old.md".into()),
                 purpose: None,
                 source_seq: None,
+                about: None,
             },
         ),
         ev(7, "actor-t1-c1", delivered("t1", 1, "a", 1)),
@@ -567,6 +572,7 @@ async fn dropped_actor_mail_no_longer_counts_as_pending_and_stays_visible() {
             file: Some("messages/6-user-tell.md".into()),
             purpose: None,
             source_seq: None,
+            about: None,
         },
     );
     let deliv_seq = append_ev(&dir, "actor-t1-c1", delivered("t1", 1, "a", 1));
@@ -578,6 +584,7 @@ async fn dropped_actor_mail_no_longer_counts_as_pending_and_stays_visible() {
             file: Some(format!("messages/{deliv_seq}-delivered.md")),
             purpose: None,
             source_seq: Some(deliv_seq),
+            about: None,
         },
     );
     append_ev(

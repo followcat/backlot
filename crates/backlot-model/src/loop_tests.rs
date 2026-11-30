@@ -201,6 +201,7 @@ fn message_source_seq_round_trips() {
                 file: Some("messages/auto2.md".into()),
                 purpose: None,
                 source_seq: Some(2),
+                about: None,
             },
         ),
     );
@@ -214,6 +215,7 @@ fn message_source_seq_round_trips() {
         file: None,
         purpose: None,
         source_seq: None,
+        about: None,
     };
     let event = new_ev("producer", plain);
     let line = serde_json::to_string(&event).unwrap();

@@ -63,6 +63,7 @@ fn the_envelope_matches_the_studio_ledger() {
                 text: Some("hello".into()),
                 file: None,
                 source_seq: None,
+                about: None,
             },
             "message.sent",
         ),
@@ -201,6 +202,7 @@ fn replay_equals_incremental_apply() {
                 text: Some("thanks".into()),
                 file: None,
                 source_seq: None,
+                about: None,
             },
         ),
     ];
@@ -360,6 +362,7 @@ fn message_seen_round_trips_and_marks_target_seen() {
                 text: Some("check t1".into()),
                 file: None,
                 source_seq: None,
+                about: None,
             },
         ),
         hev(

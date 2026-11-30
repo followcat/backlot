@@ -862,6 +862,7 @@ pub(crate) fn tell(common: &mut Common, it: &mut It) -> Result<(Common, Cmd), Fa
     let mut ask = false;
     let mut note = false;
     let mut answer = None;
+    let mut about: Option<String> = None;
     while let Some(arg) = it.next() {
         if arg == "-h" || arg == "--help" {
             return Ok((std::mem::take(common), Cmd::Help(U_TELL)));
@@ -886,6 +887,14 @@ pub(crate) fn tell(common: &mut Common, it: &mut It) -> Result<(Common, Cmd), Fa
                     .map_err(|_| usage(format!("bad answer seq '{v}'"), U_TELL))?;
                 answer = Some(parsed);
             }
+            "--about" => {
+                let value = it
+                    .next()
+                    .ok_or_else(|| usage("missing <studio> after --about", U_TELL))?;
+                if about.replace(value).is_some() {
+                    return Err(usage("--about given twice", U_TELL));
+                }
+            }
             _ if arg.starts_with('-') => {
                 return Err(usage(format!("unexpected argument '{arg}'"), U_TELL));
             }
@@ -898,9 +907,9 @@ pub(crate) fn tell(common: &mut Common, it: &mut It) -> Result<(Common, Cmd), Fa
     // its own ledger, no file, no studio. `--text` answers the same
     // line without a positional word (G2).
     if role.as_deref() == Some("hollywood") {
-        if ask || note {
+        if ask || note || answer.is_some() {
             return Err(usage(
-                "--ask and --note do not apply to tell hollywood",
+                "--ask, --note and --answer do not apply to tell hollywood",
                 U_TELL,
             ));
         }
@@ -920,7 +929,13 @@ pub(crate) fn tell(common: &mut Common, it: &mut It) -> Result<(Common, Cmd), Fa
         if line.trim().is_empty() {
             return Err(usage("the text must not be empty", U_TELL));
         }
-        return Ok((std::mem::take(common), Cmd::TellHollywood { text: line }));
+        return Ok((
+            std::mem::take(common),
+            Cmd::TellHollywood { text: line, about },
+        ));
+    }
+    if about.is_some() {
+        return Err(usage("--about applies only to tell hollywood", U_TELL));
     }
     if let Some(extra) = text {
         return Err(usage(format!("unexpected argument '{extra}'"), U_TELL));

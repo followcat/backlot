@@ -29,6 +29,7 @@ fn msg(
         file: Some(format!("messages/{seq}.md")),
         purpose: purpose.map(str::to_string),
         source_seq: src,
+        about: None,
     };
     evt(seq, ts_ms, from, kind)
 }

@@ -192,3 +192,67 @@ fn hollywood_show_refuses_missing_non_entry_and_hostile_paths() {
         );
     }
 }
+
+#[test]
+fn tell_hollywood_about_scopes_validates_and_shows() {
+    let (scratch, env) = scratch();
+    running(&scratch, &env);
+    argv_ok(
+        &env,
+        &[
+            "tell",
+            "hollywood",
+            "--about",
+            "acme-shop",
+            "change the producer runner",
+            "--as",
+            "user",
+        ],
+    );
+    let shown = argv_ok(&env, &["hollywood", "show", "1", "--as", "user"]);
+    assert_eq!(shown, "[acme-shop] change the producer runner");
+    let ledger = std::fs::read_to_string(scratch.dir.join("hollywood/events.jsonl")).unwrap();
+    assert!(ledger.contains("\"about\":\"acme-shop\""), "{ledger}");
+
+    let err = argv(
+        &env,
+        &[
+            "tell",
+            "hollywood",
+            "--about",
+            "missing-shop",
+            "hello",
+            "--as",
+            "user",
+        ],
+    );
+    let err = format!("{:?}", err.unwrap_err());
+    assert!(err.contains("unknown studio 'missing-shop'"), "{err}");
+    let err = argv(
+        &env,
+        &[
+            "tell",
+            "producer",
+            "--about",
+            "acme-shop",
+            "hello",
+            "--as",
+            "user",
+        ],
+    );
+    let err = format!("{:?}", err.unwrap_err());
+    assert!(
+        err.contains("--about applies only to tell hollywood"),
+        "{err}"
+    );
+}
+
+#[test]
+fn hollywood_message_sent_replays_without_about() {
+    let text = r#"{"seq":1,"ts_ms":1,"by":{"role":"user","session":null,"via":null},"kind":["message.sent",{"to":"hollywood","studio":null,"text":"hello","file":null,"source_seq":null}]}"#;
+    let ev: backlot_model::hollywood::HollywoodEvent = serde_json::from_str(text).unwrap();
+    match ev.kind {
+        HollywoodKind::MessageSent { about, .. } => assert_eq!(about, None),
+        other => panic!("unexpected kind: {other:?}"),
+    }
+}

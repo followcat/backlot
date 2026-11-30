@@ -673,6 +673,7 @@ fn a_dropped_notice_still_counts_as_handled() {
                     file: Some("messages/5-delivered.md".into()),
                     purpose: None,
                     source_seq: Some(5),
+                    about: None,
                 },
             ),
             (

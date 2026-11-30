@@ -172,6 +172,7 @@ fn setup_two_studios(scratch: &Scratch, now: u64) {
                 file: Some("messages/4.md".into()),
                 purpose: Some("dispatch".into()),
                 source_seq: None,
+                about: None,
             },
         ),
         evt(
@@ -195,6 +196,7 @@ fn setup_two_studios(scratch: &Scratch, now: u64) {
                 file: Some("messages/6.md".into()),
                 purpose: None,
                 source_seq: None,
+                about: None,
             },
         ),
         deliv(7, recent + 10_000, "t1", 1, "abc123..def456"),
@@ -303,6 +305,7 @@ fn setup_two_studios(scratch: &Scratch, now: u64) {
                 text: None,
                 file: Some("h1.md".into()),
                 source_seq: Some(12),
+                about: None,
             },
         }
         .stamp(1, recent + 30_000),

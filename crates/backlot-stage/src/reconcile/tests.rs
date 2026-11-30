@@ -58,6 +58,7 @@ fn plan_request(seq: u64) -> Event {
             file: None,
             purpose: Some("plan".into()),
             source_seq: None,
+            about: None,
         },
     )
 }
@@ -71,6 +72,7 @@ fn dispatch(seq: u64) -> Event {
             file: Some("messages/d.md".into()),
             purpose: Some("dispatch".into()),
             source_seq: None,
+            about: None,
         },
     )
 }
@@ -264,6 +266,7 @@ fn a_tell_to_a_closed_writer_starts_it() {
             file: Some("messages/7-tell.md".into()),
             purpose: None,
             source_seq: None,
+            about: None,
         },
     ));
     let actions = reconcile(STUDIO, &log(events), &live(&[]), NOW);
@@ -289,6 +292,7 @@ fn an_answered_tell_releases_the_writer() {
             file: Some("messages/7-tell.md".into()),
             purpose: None,
             source_seq: None,
+            about: None,
         },
     ));
     events.push(ev(8, "stage", EventKind::MessageDelivered { target: 7 }));
@@ -309,6 +313,7 @@ fn an_answered_tell_releases_the_writer() {
             file: Some("messages/9-note.md".into()),
             purpose: None,
             source_seq: None,
+            about: None,
         },
     ));
     let state = log(events);
@@ -333,6 +338,7 @@ fn a_finished_studio_wakes_no_one_for_a_tell() {
             file: Some("messages/4-tell.md".into()),
             purpose: None,
             source_seq: None,
+            about: None,
         },
     ));
     events.push(ev(

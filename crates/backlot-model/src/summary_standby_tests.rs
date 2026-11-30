@@ -113,6 +113,7 @@ fn unstarted_recast_writer_is_standby_until_plan_and_start() {
             file: Some("messages/m7.md".into()),
             purpose: Some("plan".into()),
             source_seq: None,
+            about: None,
         },
     ));
     events.push(live_role(

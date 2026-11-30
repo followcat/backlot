@@ -185,6 +185,7 @@ async fn person_lane_delivers_inline_merged_before_notices_with_footer() {
             text: Some("first user ask".into()),
             file: None,
             source_seq: None,
+            about: None,
         },
     );
     write_hev(
@@ -198,6 +199,7 @@ async fn person_lane_delivers_inline_merged_before_notices_with_footer() {
             text: Some("second user ask".into()),
             file: None,
             source_seq: None,
+            about: None,
         },
     );
 
@@ -297,6 +299,7 @@ async fn answers_flag_marks_message_seen_and_skips_delivery() {
             text: Some("answered out of band".into()),
             file: None,
             source_seq: None,
+            about: None,
         },
     );
     write_hev(
@@ -343,6 +346,7 @@ async fn answers_flag_marks_message_seen_and_skips_delivery() {
                     text: Some("follow up".into()),
                     file: None,
                     source_seq: None,
+                    about: None,
                 },
             ),
             files: Vec::new(),

@@ -36,8 +36,9 @@ pub(super) fn map(
                 text,
             })
         }
-        Cmd::TellHollywood { text } => MappedCmd::Action(ReqAction::TellHollywood {
+        Cmd::TellHollywood { text, about } => MappedCmd::Action(ReqAction::TellHollywood {
             text: text.clone(),
+            about: about.clone(),
             answers: Vec::new(),
         }),
         Cmd::Card(CardCmd::Show { id }) => MappedCmd::Action(ReqAction::CardShow { id: *id }),

@@ -350,6 +350,7 @@ fn the_first_owed_step_names_label_and_owner() {
                 file: None,
                 purpose: Some("plan".into()),
                 source_seq: None,
+                about: None,
             },
         ),
         ev(
@@ -1477,6 +1478,7 @@ fn a_report_is_not_a_question_and_an_explicit_ask_is() {
         file: Some(format!("messages/{seq}.md")),
         purpose: purpose.map(str::to_string),
         source_seq: None,
+        about: None,
     };
     let state = state_with(
         &base_events(),
@@ -1508,6 +1510,7 @@ fn acknowledge_clears_the_question_and_keeps_the_exchange() {
         file: Some("messages/10-q.md".into()),
         purpose: Some("ask".into()),
         source_seq: None,
+        about: None,
     };
     let mut events = base_events();
     events.push(ev(8, "stage", started("producer", "t1", "prod")));
