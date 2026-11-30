@@ -168,22 +168,42 @@ impl Stage {
                     .await?;
             }
             (Some(hit), Some(attn)) => {
-                match rl::classify_hit_window(
-                    hit.reset_at_ms,
-                    attn.reset_at_ms,
-                    anchored,
-                    hit.auto_continue,
-                    now_ms,
-                ) {
-                    rl::WindowMatch::Same => {
+                let account_changed = attn
+                    .account
+                    .as_deref()
+                    .is_some_and(|held| held != self.derive_role_account(w.runner, model).id);
+                let window = if account_changed {
+                    rl::WindowMatch::Next
+                } else {
+                    rl::classify_hit_window(
+                        hit.reset_at_ms,
+                        attn.reset_at_ms,
+                        anchored,
+                        hit.auto_continue,
+                        now_ms,
+                    )
+                };
+                match window {
+                    // An anchored same-window hit needs no work here; a
+                    // relative one still falls through so its retry pace
+                    // can fire on the held clock rather than sliding.
+                    rl::WindowMatch::Same if anchored => {
                         return Ok(());
                     }
+                    rl::WindowMatch::Same | rl::WindowMatch::Fallback => {}
                     rl::WindowMatch::Next => {
                         record(
                             dir,
                             EventKind::AttentionCleared {
                                 target: attn.seq,
-                                reason: Some("superseded by next reset window".into()),
+                                reason: Some(
+                                    if account_changed {
+                                        "superseded by changed account"
+                                    } else {
+                                        "superseded by next reset window"
+                                    }
+                                    .into(),
+                                ),
                             },
                         )?;
                         self.rate_pace.borrow_mut().remove(&pair);
@@ -191,7 +211,6 @@ impl Stage {
                             .await?;
                         return Ok(());
                     }
-                    rl::WindowMatch::Fallback => {}
                 }
                 self.record_account_stall(
                     studio,
@@ -250,7 +269,7 @@ impl Stage {
                                     rl::RatePace {
                                         retries: pace.retries + 1,
                                         due_ms: now_ms + hit.retry_wait_ms + rl::RETRY_MARGIN_MS,
-                                        reset_at_ms: hit.reset_at_ms.or(pace.reset_at_ms),
+                                        reset_at_ms: pace.reset_at_ms.or(hit.reset_at_ms),
                                     },
                                 );
                             }

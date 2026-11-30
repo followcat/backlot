@@ -13,6 +13,8 @@ use backlot_model::summary::{QuotaWindow, Work};
 
 use crate::reconcile::LiveTerminal;
 
+#[path = "ratelimit_meter.rs"]
+mod meter;
 #[path = "ratelimit_parse.rs"]
 mod parse;
 
@@ -39,7 +41,8 @@ pub const DEFAULT_WAIT_MS: u64 = 60_000;
 pub const CONTINUE: &str = "continue";
 
 /// Vocabulary measured on cursor 2.x and common to the runners:
-/// a limit line names the limit, a reset, or the way out.
+/// a limit line names the limit, a reset, or the way out. Reset-only
+/// words sit apart so an under-100% usage meter cannot claim them.
 const LIMIT_WORDS: &[&str] = &[
     "rate limit",
     "rate-limit",
@@ -53,11 +56,8 @@ const LIMIT_WORDS: &[&str] = &[
     "try again at",
     "try again in",
     "retry after",
-    "resets at",
-    "resets in",
-    "reset at",
-    "reset in",
 ];
+const RESET_WORDS: &[&str] = &["resets at", "resets in", "reset at", "reset in"];
 
 /// Words naming a multi-day quota: the reset is hours or days away,
 /// so the short-window retry loop would only burn its budget. The
@@ -227,12 +227,20 @@ pub(crate) fn fresh_tail(screen: &str) -> &str {
 /// already reads this list beside the shared vocabulary.
 pub(crate) const CLINE_LIMIT_WORDS: &[&str] = &[];
 
-/// Whether the screen carries a limit line — checked whole, so a
-/// `usage limit` inside prose still counts.
+/// Whether one line carries limit evidence. Explicit limit wording
+/// always counts; a bare reset clause counts only when it is not an
+/// under-100% usage meter's informational countdown.
+fn limit_line(line: &str) -> bool {
+    LIMIT_WORDS.iter().any(|w| line.contains(w))
+        || CLINE_LIMIT_WORDS.iter().any(|w| line.contains(w))
+        || (RESET_WORDS.iter().any(|w| line.contains(w)) && meter::reset_counts_on(line))
+}
+
+/// Whether the screen carries a limit line — checked per line, so a
+/// usage meter beside real limit text never hides that text.
 fn limit_text(screen: &str) -> bool {
     let lower = screen.to_lowercase();
-    LIMIT_WORDS.iter().any(|w| lower.contains(w))
-        || CLINE_LIMIT_WORDS.iter().any(|w| lower.contains(w))
+    lower.lines().any(limit_line)
 }
 
 /// Unclamped parsed wait delta from the freshest limit line on `text`.
@@ -280,7 +288,7 @@ fn last_limit_line(text: &str) -> Option<&str> {
     let mut found = None;
     let mut offset = 0;
     for line in text.split_inclusive('\n') {
-        if LIMIT_WORDS.iter().any(|w| line.contains(w)) {
+        if limit_line(line) {
             found = Some(offset);
         }
         offset += line.len();
@@ -313,6 +321,13 @@ pub(crate) enum Step {
 /// the same clock/calendar window (`localtime_r` truncates sub-second ms).
 const SAME_RESET_SLOP_MS: u64 = 1_000;
 const DAY_MS: u64 = 86_400_000;
+/// Minimum tolerance for a floating relative reset. Longer windows
+/// scale it to 10% of the time still remaining on the held window.
+const RELATIVE_RESET_MIN_TOLERANCE_MS: u64 = 15 * 60_000;
+
+fn relative_reset_tolerance(open_reset: u64, now_ms: u64) -> u64 {
+    RELATIVE_RESET_MIN_TOLERANCE_MS.max(open_reset.saturating_sub(now_ms) / 10)
+}
 
 /// How an observed hit compares to an existing reset timestamp.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -334,13 +349,15 @@ pub(crate) fn classify_hit_window(
         return WindowMatch::Fallback;
     };
     if !anchored {
-        // Relative resets (e.g. `in 30s`) drift with `now_ms`; a much
-        // later reset while the current window has not elapsed starts a
-        // new window, while polling the same banner uses existing pace.
-        if now_ms < old && new > old.saturating_add(60_000) {
-            return WindowMatch::Next;
+        // Relative resets float with `now_ms`: the same countdown read
+        // a minute later is a minute later on the clock even though the
+        // window itself did not move. Inside the tolerance it is the
+        // held window; only a genuinely later reset starts the next one.
+        let tolerance = relative_reset_tolerance(old, now_ms);
+        if new <= old || new.saturating_sub(old) <= tolerance {
+            return WindowMatch::Same;
         }
-        return WindowMatch::Fallback;
+        return WindowMatch::Next;
     }
     if new <= old.saturating_add(SAME_RESET_SLOP_MS) {
         return WindowMatch::Same;
@@ -369,5 +386,11 @@ pub(crate) fn step(pace: RatePace, retries_left: bool, now_ms: u64) -> Step {
 }
 
 #[cfg(test)]
+#[path = "ratelimit_meter_tests.rs"]
+mod meter_tests;
+#[cfg(test)]
 #[path = "ratelimit_tests.rs"]
 mod tests;
+#[cfg(test)]
+#[path = "ratelimit_window_tests.rs"]
+mod window_tests;

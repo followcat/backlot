@@ -187,9 +187,11 @@ re-raise one `stall_limit_s` later.
   Monday at 9:00 AM.`), month+day+time banners (`resets Nov 21, 4pm`, `resets Nov 30 at 12:00 UTC`),
   Devin's `at HH:MM UTC`, and relative waits; uncertain reset lines keep `reset_at_ms: None`.
   While a role already has an open `rate limited` attention for the same `reset_at_ms` window,
-  repeat hits update nothing and raise nothing; a hit with a new, later reset supersedes the
-  open attention and raises once as the next window, while working again clears it `resumed`
-  and unknown resets fall back to the bounded retry path.
+  repeat hits update nothing and raise nothing. A relative countdown is the same window while its
+  re-read reset is within `max(15 minutes, 10% of the time remaining)`, a usage meter below
+  100% is not a hit even when it carries reset words, and a 100% meter is the limit; a genuinely
+  later reset or changed account supersedes the open attention and raises once as the next window,
+  while working again clears it `resumed` and unknown resets fall back to the bounded retry path.
   A short limit waits the parsed retry cadence and sends `continue` three times before escalating;
   a weekly or monthly quota escalates `needs the user` at once instead of burning those retries.
   Escalation uses `attention.escalated` on the same attention, so one stall raises one attention

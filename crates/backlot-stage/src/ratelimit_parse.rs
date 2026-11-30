@@ -309,20 +309,38 @@ fn parse_in(text: &str) -> Option<u64> {
 }
 
 fn rel_wait(tail: &str) -> Option<u64> {
+    let (first, mut rest) = duration_part(tail)?;
+    let mut total = first;
+    while rest.chars().next().is_some_and(char::is_whitespace) {
+        let trimmed = rest.trim_start();
+        if !trimmed.chars().next().is_some_and(|c| c.is_ascii_digit()) {
+            break;
+        }
+        let Some((part, after)) = duration_part(trimmed) else {
+            break;
+        };
+        total = total.saturating_add(part);
+        rest = after;
+    }
+    Some(total)
+}
+
+fn duration_part(tail: &str) -> Option<(u64, &str)> {
     let (n, rest) = front_digits(tail, 1, 20)?;
-    let word: String = rest
-        .trim_start()
+    let trimmed = rest.trim_start();
+    let word_len: usize = trimmed
         .chars()
         .take_while(|c| c.is_ascii_alphabetic())
-        .collect();
-    let mult = match word.as_str() {
+        .map(char::len_utf8)
+        .sum();
+    let mult = match &trimmed[..word_len] {
         "s" | "sec" | "secs" | "second" | "seconds" => 1_000,
         "m" | "min" | "mins" | "minute" | "minutes" => 60_000,
         "h" | "hr" | "hrs" | "hour" | "hours" => 3_600_000,
         "d" | "day" | "days" => DAY_MS,
         _ => return None,
     };
-    Some(n.saturating_mul(mult))
+    Some((n.saturating_mul(mult), &trimmed[word_len..]))
 }
 
 fn front_digits(s: &str, min: usize, max: usize) -> Option<(u64, &str)> {

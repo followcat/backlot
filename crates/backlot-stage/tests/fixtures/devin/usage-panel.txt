@@ -1,0 +1,13 @@
+ Usage
+ Daily           ■■■■■■■■■■■■■■■■■■■■  2% used · resets in 4h 14m
+ Weekly          ■■■■■■■■■■■■■■■■■■■■  1% used · resets in 6d 4h
+ This session
+ Agent messages  123 messages
+ Activity        7 turns · 139 tool calls · 0 files · 89 commands
+ Tokens          16M in · 69k out
+ Model           SWE-2.1 Max
+ ● /home/user/acme-shop
+───────────────────────────────────────────────────────────────────────────────── Review and follow the producer prompt ─
+❭ Ask Devin to build features, fix bugs, or work on your code
+─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+SWE-2.1 Max · smart                                                                     Context: 179k / 262k tokens (68%)
