@@ -56,7 +56,11 @@ impl RemoteCore {
         let (shutdown, _) = broadcast::channel(4);
         let (ready_tx, ready_rx) = mpsc::sync_channel(1);
         let thread_state = Arc::clone(&state);
-        let thread_shutdown = shutdown.clone();
+        // Subscribe before the thread starts: a test that never connects
+        // can drop the core right after `spawn` returns, and a shutdown
+        // sent before the thread subscribed would be lost, leaving
+        // `Drop`'s join waiting on `accept` forever.
+        let mut shutdown_rx = shutdown.subscribe();
         let sock = socket.clone();
         let thread = std::thread::spawn(move || {
             let rt = tokio::runtime::Builder::new_current_thread()
@@ -66,7 +70,6 @@ impl RemoteCore {
             rt.block_on(async move {
                 let listener = UnixListener::bind(&sock).expect("bind remote test core");
                 let _ = ready_tx.send(());
-                let mut shutdown_rx = thread_shutdown.subscribe();
                 loop {
                     tokio::select! {
                         _ = shutdown_rx.recv() => break,
