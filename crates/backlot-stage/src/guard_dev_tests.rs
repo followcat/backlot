@@ -98,6 +98,7 @@ fn reflog_reads_are_reads_for_a_readonly_role() {
         readonly: true,
         studio: None,
         audit_tasks: None,
+        permit_roots: &[],
     };
     for args in [
         argv(&["reflog"]),

@@ -884,6 +884,14 @@ backlot permit list --role actor-t1-c1 --studio acme-shop --json --as user
 backlot permit revoke --id p42 --studio acme-shop --as user
 ```
 
+When a role legitimately owns a checkout outside its ordinary work area, hand it that one tree directly:
+
+```sh
+backlot permit grant --person actor-t1-c1 --path /home/user/checkout --reason "handed checkout" --studio acme-shop --as user
+```
+
+The path must already exist and must be absolute, canonicalized before it is remembered. `/`, your home directory, backlot's state directory, `..` components and secret-bearing paths are refused. A path permit is role-scoped only — never studio-scoped or outward — and stays active until `backlot permit revoke`. It lets the role's guarded git commands work in that tree and is written to the native path/edit permissions of Claude, Command Code, cursor and cline on the next start or resume. It does not weaken push or other outward-action rules.
+
 Hollywood’s own prompts use the same dialog and `--scope role`; because Hollywood is not inside a studio, studio scope is refused. Its grants live in Hollywood's own ledger and are applied when Hollywood starts or resumes.
 
 The stage writes active grants into the runner's own permission file or argv on every start and resume. Revoked grants are simply absent the next time. When a later prompt is already covered by active grants plus the built-in read-only rules, the stage sends the runner's ordinary allow key and records `permit.used` instead of raising an attention. It never auto-answers a once-only command, a changed prompt, or anything a backlot guard would stop.

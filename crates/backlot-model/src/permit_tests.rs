@@ -94,3 +94,56 @@ fn actor_role_key_is_the_candidate() {
     assert_eq!(crate::permit::role_key(&state, "actor-t1-c1"), "actor-a");
     assert_eq!(crate::permit::role_key(&state, "director"), "director");
 }
+
+#[test]
+fn path_grants_are_absolute_and_role_scoped() {
+    let state = base_state();
+    let path_grant =
+        |scope: PermitScope, role: Option<&str>, rule: &str| EventKind::PermitGranted {
+            id: "pp".into(),
+            scope,
+            role: role.map(str::to_string),
+            permit_kind: PermitKind::Path,
+            rule: rule.into(),
+            outward: false,
+            from: 0,
+            runner: "manual".into(),
+        };
+    assert!(
+        validate(
+            &state,
+            &new_ev(
+                "user",
+                path_grant(PermitScope::Role, Some("director"), "/home/user/checkout")
+            )
+        )
+        .is_ok()
+    );
+    assert!(
+        validate(
+            &state,
+            &new_ev(
+                "user",
+                path_grant(PermitScope::Studio, None, "/home/user/checkout")
+            )
+        )
+        .is_err()
+    );
+    assert!(
+        validate(
+            &state,
+            &new_ev("user", path_grant(PermitScope::Role, Some("director"), "/"))
+        )
+        .is_err()
+    );
+    assert!(
+        validate(
+            &state,
+            &new_ev(
+                "user",
+                path_grant(PermitScope::Role, Some("director"), "relative/checkout")
+            )
+        )
+        .is_err()
+    );
+}

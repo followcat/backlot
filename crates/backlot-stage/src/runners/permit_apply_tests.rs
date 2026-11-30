@@ -188,3 +188,69 @@ fn exec_capable_rule_families_stay_ledger_only_and_devin_rules_are_cleaned() {
         p.allow
     );
 }
+
+#[test]
+fn apply_permits_writes_native_path_forms() {
+    let permits = vec![permit(PermitKind::Path, "/home/user/checkout")];
+
+    let mut cursor = launch(Prep::Cursor(super::cursor::CursorPrep {
+        root: PathBuf::from("/tmp/cursor"),
+        project: "p".into(),
+        allow: Vec::new(),
+        global_mcp: PathBuf::from("/tmp/mcp.json"),
+        readonly: false,
+        hooks: PathBuf::from("/tmp/work/.cursor/hooks.json"),
+        signals: PathBuf::from("/tmp/signals.jsonl"),
+    }));
+    apply_permits(&mut cursor, "cursor", &permits);
+    let Prep::Cursor(p) = cursor.prep.unwrap() else {
+        panic!()
+    };
+    assert!(p.allow.contains(&"Write(/home/user/checkout)".to_string()));
+
+    let mut cmd = launch(Prep::Cmd(super::cmd::CmdPrep {
+        settings: PathBuf::from("/tmp/settings.json"),
+        allow: Vec::new(),
+        additional_dirs: Vec::new(),
+        global_mcp: PathBuf::from("/tmp/mcp.json"),
+        signals: PathBuf::from("/tmp/signals.jsonl"),
+        readonly: false,
+    }));
+    apply_permits(&mut cmd, "cmd", &permits);
+    let Prep::Cmd(p) = cmd.prep.unwrap() else {
+        panic!()
+    };
+    assert_eq!(p.additional_dirs, vec!["/home/user/checkout"]);
+    assert!(
+        cmd.argv
+            .windows(2)
+            .any(|w| w == ["--add-dir", "/home/user/checkout"])
+    );
+
+    let mut claude = Launch {
+        argv: vec!["claude".into(), "--allowedTools".into(), "Bash(ls)".into()],
+        env: BTreeMap::new(),
+        session: Session::PostLaunch,
+        hooks: None,
+        prep: None,
+    };
+    apply_permits(&mut claude, "claude", &permits);
+    assert!(claude.argv[2].contains("Edit(/home/user/checkout)"));
+
+    let mut cline = launch(Prep::Cline(super::cline::ClinePrep {
+        hook: PathBuf::from("/tmp/work/.cline/hooks/PreToolUse.sh"),
+        hook_content: "case \"$path\" in \"$worktree\"/*) ;; *) deny ;; esac".into(),
+        mcp: PathBuf::from("/tmp/mcp.json"),
+        signals: PathBuf::from("/tmp/signals.jsonl"),
+        cwd: PathBuf::from("/tmp/work"),
+    }));
+    apply_permits(&mut cline, "cline", &permits);
+    let Prep::Cline(p) = cline.prep.unwrap() else {
+        panic!()
+    };
+    assert!(
+        p.hook_content.contains("\"/home/user/checkout\"/*"),
+        "{}",
+        p.hook_content
+    );
+}

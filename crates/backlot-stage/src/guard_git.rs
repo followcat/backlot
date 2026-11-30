@@ -31,6 +31,7 @@ pub(crate) struct GitContext<'a> {
     pub readonly: bool,
     pub studio: Option<&'a str>,
     pub audit_tasks: Option<&'a std::collections::BTreeSet<String>>,
+    pub permit_roots: &'a [PathBuf],
 }
 
 impl<'a> GitContext<'a> {
@@ -46,6 +47,7 @@ impl<'a> GitContext<'a> {
             readonly: false,
             studio: None,
             audit_tasks: None,
+            permit_roots: &[],
         }
     }
 
@@ -66,6 +68,7 @@ impl<'a> GitContext<'a> {
             readonly: info.readonly,
             studio: info.studio.as_deref(),
             audit_tasks: Some(&info.audit_tasks),
+            permit_roots: &info.permit_roots,
         }
     }
 }
@@ -120,6 +123,11 @@ fn allowed_roots(
 ) -> (Vec<PathBuf>, Vec<PathBuf>, bool) {
     let mut work_roots = Vec::new();
     let mut git_roots = Vec::new();
+    for granted in ctx.permit_roots {
+        let root = normalize_resolve(ctx.cwd, granted);
+        work_roots.push(root.clone());
+        git_roots.push(root);
+    }
     let enforce_work = match ctx.work_area {
         Some(wa) if wa.exists() || ctx.repo_root.is_some_and(|r| r.exists()) => {
             let nwa = normalize_resolve(ctx.cwd, wa);

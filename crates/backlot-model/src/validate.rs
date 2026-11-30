@@ -410,6 +410,7 @@ pub fn validate(state: &StudioState, new: &NewEvent) -> Result<(), Refusal> {
             id,
             scope,
             role,
+            permit_kind,
             rule,
             outward,
             ..
@@ -424,6 +425,25 @@ pub fn validate(state: &StudioState, new: &NewEvent) -> Result<(), Refusal> {
                 return Err(Refusal::InvalidPermit(format!(
                     "permit '{id}' already exists"
                 )));
+            }
+            if *permit_kind == crate::event::PermitKind::Path {
+                let path = std::path::Path::new(rule);
+                if *scope == crate::event::PermitScope::Studio {
+                    return Err(Refusal::InvalidPermit(
+                        "a path permit can be remembered only for its role".into(),
+                    ));
+                }
+                if *outward
+                    || !path.is_absolute()
+                    || path == std::path::Path::new("/")
+                    || path
+                        .components()
+                        .any(|c| matches!(c, std::path::Component::ParentDir))
+                {
+                    return Err(Refusal::InvalidPermit(
+                        "a path permit needs one absolute path below the root".into(),
+                    ));
+                }
             }
             match (scope, role) {
                 (crate::event::PermitScope::Role, Some(r)) if !r.is_empty() => {}

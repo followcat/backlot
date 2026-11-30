@@ -392,6 +392,8 @@ mod outward_exec_tests;
 #[cfg(test)]
 mod permit_cmd_tests;
 #[cfg(test)]
+mod permit_path_tests;
+#[cfg(test)]
 mod permit_rules_tests;
 #[cfg(test)]
 mod permit_tests;
