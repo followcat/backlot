@@ -428,3 +428,46 @@ fn an_old_ledger_replays_with_no_machine() {
         "an old ledger has no machine"
     );
 }
+
+/// A machine name becomes `on` and the address prefix, so an empty name
+/// or one with `/` is refused before anything is recorded.
+#[test]
+fn studio_new_refuses_a_bad_machine_name() {
+    for good in ["host-b", "host-b.lan", "B4_box", "7"] {
+        assert!(crate::cli::valid_machine_name(good), "{good}");
+    }
+    for bad in [
+        "",
+        "host-b/t7",
+        "/t7",
+        "-x",
+        ".x",
+        "a b",
+        "a\nb",
+        &"m".repeat(65),
+    ] {
+        assert!(!crate::cli::valid_machine_name(bad), "{bad:?}");
+    }
+    let (scratch, env) = scratch();
+    let cast = fixture(&scratch, "cast.toml", CAST_TOML);
+    for arg in ["--machine=", "--machine=host-b/t7"] {
+        let err = crate::cli::run(
+            &[
+                "studio".into(),
+                "new".into(),
+                "--title".into(),
+                "Shop".into(),
+                "--repo".into(),
+                "/home/user/acme-shop".into(),
+                "--cast".into(),
+                cast.clone(),
+                arg.into(),
+            ],
+            &env,
+        );
+        assert!(
+            matches!(err, Err(crate::cli::Fail::Usage(_))),
+            "{arg}: {err:?}"
+        );
+    }
+}
