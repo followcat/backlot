@@ -1667,7 +1667,7 @@ async fn the_last_created_cast_prefills_that_machines_next_dialog() {
     key(&mut app, hc_vt::Key::Enter);
     drain_ns(&mut app).await; // → Cast
     let cast = &app.new_studio.as_ref().unwrap().cast;
-    assert_eq!(cast.rows.len(), 5, "the draft's own rows");
+    assert_eq!(cast.rows.len(), 6, "the draft's own rows");
     assert_eq!(cast.rows[0].effort, 0);
     assert!(cast.custom.is_none());
 }
