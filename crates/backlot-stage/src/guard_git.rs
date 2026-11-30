@@ -231,6 +231,41 @@ fn selected_common_dir(
     (!p.as_os_str().is_empty()).then(|| normalize_resolve(eff_cwd, p))
 }
 
+fn init_target_dir(parsed: &GitParsed, eff_cwd: &Path) -> Option<PathBuf> {
+    let takes_value = |a: &str| {
+        matches!(
+            a,
+            "--template"
+                | "--separate-git-dir"
+                | "--object-format"
+                | "--ref-format"
+                | "--initial-branch"
+                | "-b"
+        )
+    };
+    let mut skip = false;
+    let mut positional = false;
+    for a in &parsed.sub_args {
+        if skip {
+            skip = false;
+            continue;
+        }
+        if !positional && a == "--" {
+            positional = true;
+            continue;
+        }
+        if !positional && takes_value(a) {
+            skip = true;
+            continue;
+        }
+        if !positional && a.starts_with('-') {
+            continue;
+        }
+        return Some(normalize_resolve(eff_cwd, Path::new(a)));
+    }
+    None
+}
+
 fn init_common_dir_fallback(parsed: &GitParsed, eff_cwd: &Path, env: &Env) -> PathBuf {
     let resolve = |raw: &str| normalize_resolve(eff_cwd, Path::new(raw));
     if let Some(raw) = env.get("GIT_COMMON_DIR").filter(|s| !s.is_empty()) {
@@ -256,10 +291,11 @@ fn init_common_dir_fallback(parsed: &GitParsed, eff_cwd: &Path, env: &Env) -> Pa
         }
         i += 1;
     }
+    let dir = init_target_dir(parsed, eff_cwd).unwrap_or_else(|| eff_cwd.to_path_buf());
     if parsed.sub_args.iter().any(|a| a == "--bare") {
-        normalize_resolve(eff_cwd, eff_cwd)
+        normalize_resolve(eff_cwd, &dir)
     } else {
-        normalize_resolve(eff_cwd, &eff_cwd.join(".git"))
+        normalize_resolve(eff_cwd, &dir.join(".git"))
     }
 }
 

@@ -66,6 +66,16 @@ fn throwaway_temp_repos_allow_local_git_work() {
         false,
     );
     assert_eq!(code, ExitCode::SUCCESS, "nested pytest temp repo: {msg:?}");
+
+    let parent = tmp.join("init-parent");
+    fs::create_dir_all(&parent).unwrap();
+    let (code, msg) = run_in(
+        &argv(&["git", "--", "init", "-b", "main", "positional"]),
+        &env,
+        &parent,
+        false,
+    );
+    assert_eq!(code, ExitCode::SUCCESS, "positional temp init: {msg:?}");
 }
 
 #[test]
