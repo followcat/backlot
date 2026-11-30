@@ -271,6 +271,17 @@ fn temp_repo_exception(
     parsed: &GitParsed,
     eff_cwd: &Path,
 ) -> Option<PathBuf> {
+    // Explicit redirects are outside-reach evidence, not ordinary work in
+    // the process's own throwaway checkout.
+    if !parsed.c_dirs.is_empty()
+        || !parsed.git_dir_flags.is_empty()
+        || !parsed.work_tree_flags.is_empty()
+        || ctx.env.get("GIT_DIR").is_some_and(|v| !v.is_empty())
+        || ctx.env.get("GIT_WORK_TREE").is_some_and(|v| !v.is_empty())
+        || ctx.env.get("GIT_COMMON_DIR").is_some_and(|v| !v.is_empty())
+    {
+        return None;
+    }
     let temp = system_temp_root(ctx);
     let neff = normalize_resolve(ctx.cwd, eff_cwd);
     if !path_inside(&neff, std::slice::from_ref(&temp)) {
@@ -280,7 +291,51 @@ fn temp_repo_exception(
         (parsed.subcmd.as_deref() == Some("init"))
             .then(|| init_common_dir_fallback(parsed, eff_cwd, ctx.env))
     })?;
-    path_inside(&common, std::slice::from_ref(&temp)).then_some(temp)
+    if !path_inside(&common, std::slice::from_ref(&temp)) {
+        return None;
+    }
+    // The throwaway shape is a repo created directly as `$TMPDIR/x`:
+    // either a bare `x` or the ordinary `x/.git` common dir. Repositories
+    // merely nested somewhere deeper under TMPDIR are not development
+    // scratch owned by this command.
+    let depth_ok = common.strip_prefix(&temp).ok().is_some_and(|rel| {
+        let mut parts = rel.components();
+        match (parts.next(), parts.next(), parts.next()) {
+            (Some(first), None, None) => !matches!(
+                first,
+                std::path::Component::CurDir | std::path::Component::ParentDir
+            ),
+            (Some(first), Some(std::path::Component::Normal(dotgit)), None) => {
+                dotgit == ".git"
+                    && !matches!(
+                        first,
+                        std::path::Component::CurDir | std::path::Component::ParentDir
+                    )
+            }
+            _ => false,
+        }
+    });
+    if !depth_ok {
+        return None;
+    }
+    // A studio repository under TMPDIR is still the studio's repository,
+    // never a throwaway one. Compare resolved common dirs so linked
+    // worktrees and sibling task worktrees cannot launder each other
+    // through the temp exemption.
+    let mut studio_common = Vec::new();
+    if let Some(work) = ctx.work_area {
+        studio_common.push(common_dir_of(work, ctx.env, ctx.role_dir));
+    }
+    if let Some(root) = ctx.repo_root {
+        studio_common.push(Some(normalize_resolve(ctx.cwd, &root.join(".git"))));
+    }
+    for member in ctx.members {
+        studio_common.push(common_dir_of(Path::new(member), ctx.env, ctx.role_dir));
+    }
+    if studio_common.into_iter().flatten().any(|dir| dir == common) {
+        return None;
+    }
+    Some(temp)
 }
 
 fn check_containment(

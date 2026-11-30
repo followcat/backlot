@@ -84,6 +84,41 @@ fn temp_worktree_with_common_dir_outside_temp_stays_refused() {
 }
 
 #[test]
+fn studio_repo_under_temp_is_never_a_throwaway_repo() {
+    let gs = setup_git_studio(CAST_TOML);
+    let t2 = gs.sdir.join("work/t2");
+    fs::create_dir_all(t2.parent().unwrap()).unwrap();
+    git(
+        &gs.repo,
+        &["worktree", "add", "-b", "t2-work", t2.to_str().unwrap()],
+    );
+    let mut env = crate::cli::Env {
+        vars: gs.env.vars.clone(),
+    };
+    env.vars.insert("BACKLOT_ROLE".into(), "actor-t2-c1".into());
+    env.vars.insert("BACKLOT_TASK".into(), "t2".into());
+    let (code, msg) = run_in(
+        &argv(&["git", "--", "-C", "../t1", "commit", "-m", "hijack"]),
+        &env,
+        &t2,
+        false,
+    );
+    assert_eq!(code, ExitCode::from(126), "{msg:?}");
+
+    let tmp = TestDir::new("bl-fresh-throwaway");
+    let env = dev_env(&gs.env, &tmp);
+    let fresh = tmp.join("x");
+    fs::create_dir_all(&fresh).unwrap();
+    let (code, msg) = run_in(
+        &argv(&["git", "--", "init", "-b", "main"]),
+        &env,
+        &fresh,
+        false,
+    );
+    assert_eq!(code, ExitCode::SUCCESS, "{msg:?}");
+}
+
+#[test]
 fn reflog_reads_are_reads_for_a_readonly_role() {
     let gs = setup_git_studio(CAST_TOML);
     let policy = studio_policy(&gs.sdir);
