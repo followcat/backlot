@@ -21,9 +21,9 @@ kind.
 - **Flow.** The first task reproduces the bug as a failing test or repro script, unless the ask
   already carries one. The briefing names the root cause in three lines. The fail-before test is
   mandatory and turns green with the fix.
-- **Example.** hc-tui #87: a double render on resize. The producer asks for a failing test for the
-  resize path, the director sequences the repro before the fix, and the delivery shows the test
-  failing then passing.
+- **Example.** acme-shop's cart total is off by one cent after a coupon. The first task lands a
+  failing test for the coupon path, the director sequences the fix after it, and the delivery shows
+  the test failing then passing.
 - **Deliverable.** A branch and a PR draft (`pr.md`: title, body, CHANGELOG line), then the push
   and PR card.
 - **You decide.** Only when no reproduction is possible — then you choose the shape of the fix.
@@ -32,8 +32,8 @@ kind.
 
 - **Flow.** Plan, then a direction check before dispatch — always for a plan of three tasks or
   more. Independent tasks run in parallel. Every UX choice reaches you with a recommendation.
-- **Example.** The Hollywood target chip: a plan with the chip, the routing and the tests; a
-  direction check; parallel tasks; a review; and a screen capture of the chip in place.
+- **Example.** Saved carts for acme-shop: a plan with the storage, the API and the cart page; a
+  direction check; parallel tasks; a review; and a screen capture of the page in place.
 - **Deliverable.** A branch, a PR draft, and the screenshots.
 - **You decide.** The direction, and each UX choice with its recommendation.
 
@@ -43,8 +43,8 @@ kind.
   source and access need comes to you in one ask, up front, with a recommendation. Findings carry a
   confidence level; measurements carry numbers; options carry their costs. Product code does not
   change unless you approve an option.
-- **Example.** core-memory: does the stock gap come from the cache or the allocator? Measurements
-  to numbers, two options with costs, no code change.
+- **Example.** Why did acme-shop's search get slower last week: the index or the new ranking?
+  Measurements with numbers, two options with costs, no code change.
 - **Deliverable.** A findings report under `reports/`.
 - **You decide.** Data access, and which option to pursue.
 
@@ -53,8 +53,8 @@ kind.
 - **Flow.** Every task is `--kind audit`, cast `--readonly`, preferably on a different runner or
   model than the work under review. The report gives findings with severity, `file:line`, evidence
   and a verdict. Nothing merges.
-- **Example.** A review of a memory-fix branch on another model: two high-severity findings with
-  `file:line` and a verdict, and the author decides what to send back.
+- **Example.** A review of acme-shop's checkout branch on another model: two high-severity findings
+  with `file:line` and a verdict, and you decide what to send back.
 - **Deliverable.** The findings report alone; no branch reaches integration.
 - **You decide.** Accept the verdict or send the work back.
 

@@ -2,7 +2,7 @@
 
 ### Running a review
 
-- Every task is an audit: create it with `--kind audit` and cast it `--readonly`.
+- Every task is an audit: the director creates it with `--kind audit` and casts it `--readonly`.
 - Prefer a different runner or model than the one that did the work under review.
 - The report gives findings with severity, `file:line`, evidence and a verdict.
 - Nothing merges: an audit delivery takes no commits and no branch reaches integration.
