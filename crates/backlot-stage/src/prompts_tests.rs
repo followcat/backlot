@@ -826,6 +826,46 @@ fn the_director_prompt_teaches_parallel_actors() {
 
 /// The producer reports the studio ready and never finishes it: the
 /// person finishes from the lot.
+/// The person steers from what the producer tells them: milestone
+/// briefings carry findings and judgment, not bookkeeping, and every
+/// person-facing ask — producer, director or writer — leads with a
+/// recommendation instead of bare options.
+#[test]
+fn person_facing_messages_carry_findings_and_a_recommendation() {
+    let producer = template(RoleKind::Producer);
+    for want in [
+        "## Keeping the person informed",
+        "Brief the person at each milestone",
+        "what we now know (findings with their",
+        "what it means (your judgment and",
+        "is one closing\n  line at most",
+        "the question and your recommendation",
+        "Never offer bare options",
+    ] {
+        assert!(producer.contains(want), "producer.md lacks {want:?}");
+    }
+    for (kind, role) in [
+        (RoleKind::Director, "director"),
+        (RoleKind::Writer, "writer"),
+    ] {
+        let text = template(kind).replace('\n', " ");
+        let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+        assert!(
+            text.contains("put the question and your recommendation first"),
+            "{role}.md asks without a recommendation"
+        );
+        assert!(
+            text.contains("what each option costs and gives"),
+            "{role}.md asks without the options' costs"
+        );
+    }
+    let director = template(RoleKind::Director);
+    assert!(
+        director.contains("opens with what was found"),
+        "director.md reports without findings first"
+    );
+}
+
 #[test]
 fn the_producer_never_finishes_the_studio() {
     let text = template(RoleKind::Producer);
@@ -1329,19 +1369,19 @@ fn design_gate_off_omits_design_section_byte_identically() {
         (
             RoleKind::Producer,
             "producer",
-            7086usize,
+            8252usize,
             "`--false-positive` when the stop was a false alarm).\n",
         ),
         (
             RoleKind::Writer,
             "writer",
-            3767usize,
+            3854usize,
             "(`backlot tell user --text <note> --note`).\n",
         ),
         (
             RoleKind::Director,
             "director",
-            9027usize,
+            9296usize,
             "`--false-positive` if the alarm was false).\n",
         ),
     ] {
