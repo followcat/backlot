@@ -15,7 +15,7 @@ use super::frames_draw::draw_studio;
 use super::new_frame::draw_new;
 use super::rows::{self, Frame};
 use super::sheet::Status;
-use super::{Hollywood, LayerOpts, MARGIN, Target, chips, plan};
+use super::{ComposeTarget, Hollywood, LayerOpts, MARGIN, Target, chips, plan};
 use crate::chrome::palette::Palette;
 use crate::chrome::render::put_text;
 use crate::panel::data::{MachineSummary, spans_machines, studio_label};
@@ -51,6 +51,9 @@ pub(crate) struct FramesView<'a> {
     pub status: &'a Status<'a>,
     /// Suppress selection border/background while a modal covers it.
     pub suppress_highlights: bool,
+    /// Compose's current target, marked while compose has focus.
+    pub compose_target: &'a ComposeTarget,
+    pub compose_focused: bool,
 }
 
 /// What the frames drew.
@@ -103,7 +106,21 @@ pub(crate) fn render(
     if rows_fit == 0 || fw == 0 {
         return out;
     }
-    let start = view.scroll.min(frames.len().saturating_sub(1));
+    let capacity = rows_fit as usize * per_row;
+    let selected_index = view.selected.and_then(|sel| {
+        frames
+            .iter()
+            .enumerate()
+            .find_map(|(i, frame)| (frame.target() == *sel).then_some(i))
+    });
+    let mut start = view.scroll.min(frames.len().saturating_sub(1));
+    if let Some(selected) = selected_index {
+        if selected < start {
+            start = selected;
+        } else if capacity > 0 && selected >= start + capacity {
+            start = selected + 1 - capacity;
+        }
+    }
     let mut index = start;
     'rows: for row in 0..rows_fit {
         let y = area.y + row * frame_h;
@@ -116,7 +133,13 @@ pub(crate) fn render(
             let frame = &frames[index];
             let selected = !view.suppress_highlights && view.selected == Some(&frame.target());
             match frame {
-                Frame::Hollywood => draw_hollywood_frame(buf, rect, selected, palette),
+                Frame::Hollywood => draw_hollywood_frame(
+                    buf,
+                    rect,
+                    selected,
+                    view.compose_focused && matches!(view.compose_target, ComposeTarget::Hollywood),
+                    palette,
+                ),
                 Frame::Studio(studio) => {
                     let label =
                         studio_label(&studio.studio.id, studio.machine, view.local, view.multi);
@@ -129,6 +152,8 @@ pub(crate) fn render(
                         selected,
                         is_active,
                         view.status,
+                        view.compose_focused
+                            && matches!(view.compose_target, ComposeTarget::Studio(key) if key == &studio.key()),
                         palette,
                     )
                 }
@@ -230,12 +255,22 @@ pub(crate) fn reveal_frame_scroll(
 
 /// The leading general-Hollywood frame: small, gilt, and deliberately
 /// sparser than a studio card — it names the default compose target.
-fn draw_hollywood_frame(buf: &mut Buffer, rect: Rect, selected: bool, palette: &Palette) {
+fn draw_hollywood_frame(
+    buf: &mut Buffer,
+    rect: Rect,
+    selected: bool,
+    compose: bool,
+    palette: &Palette,
+) {
     if rect.width < 4 || rect.height < 3 {
         return;
     }
     let elev = palette.elevation();
-    let edge_color = if selected { palette.accent } else { elev.gilt };
+    let edge_color = if selected || compose {
+        palette.accent
+    } else {
+        elev.gilt
+    };
     let bg = if selected {
         elev.raised_row
     } else {

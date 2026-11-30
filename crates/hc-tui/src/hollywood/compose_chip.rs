@@ -22,7 +22,7 @@ fn fits(label: &str, span: u16) -> bool {
 
 /// The chip for the compose target. A reply never disappears: at the
 /// narrowest it is still its `↩` glyph.
-pub(super) fn compose_chip(
+pub(crate) fn compose_chip(
     reply_to: Option<&(crate::studio::StudioKey, String)>,
     target: Option<(&crate::studio::StudioKey, Option<&str>, bool)>,
     span: u16,

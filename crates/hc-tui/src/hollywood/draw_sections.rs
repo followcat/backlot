@@ -160,6 +160,8 @@ pub(super) fn draw_studios(
                 multi: ctx.multi,
                 status: ctx.status,
                 suppress_highlights: ctx.opts.suppress_highlights,
+                compose_target: &ctx.hollywood.compose_target,
+                compose_focused: ctx.hollywood.selected == Some(Target::Input),
             },
             ctx.palette,
         );
@@ -184,6 +186,8 @@ pub(super) fn draw_studios(
             ctx.status,
             ctx.hollywood.active_studio.as_ref(),
             ctx.hollywood.selected.as_ref(),
+            &ctx.hollywood.compose_target,
+            ctx.hollywood.selected == Some(Target::Input),
             ctx.hollywood.frame_scroll,
             ctx.studios_focused,
             ctx.local,

@@ -434,10 +434,7 @@ impl App {
             }
             self.run_action(studio_cmds::tell(&studio, &role, &line));
         } else {
-            let about = match &self.hollywood.compose_target {
-                crate::hollywood::ComposeTarget::Hollywood => None,
-                crate::hollywood::ComposeTarget::Studio(key) => Some(key.clone()),
-            };
+            let about = self.hollywood_about_target();
             self.run_action(studio_cmds::tell_hollywood(&line, about.as_ref()));
         }
     }

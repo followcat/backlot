@@ -28,6 +28,7 @@ pub(super) fn draw_studio(
     selected: bool,
     active: bool,
     status: &super::sheet::Status<'_>,
+    compose: bool,
     palette: &Palette,
 ) {
     if rect.width < 4 || rect.height < 3 {
@@ -46,7 +47,7 @@ pub(super) fn draw_studio(
             buf[(x, y)].set_style(on(border, bg));
         }
     }
-    draw_chrome(buf, rect, label, selected, active, palette);
+    draw_chrome(buf, rect, label, selected, active, compose, palette);
 
     let inner = rect.width.saturating_sub(4);
     draw_state_row(buf, rect, inner, studio, status, bg, palette);
@@ -79,6 +80,7 @@ fn draw_chrome(
     label: &StudioLabel,
     selected: bool,
     active: bool,
+    compose: bool,
     palette: &Palette,
 ) {
     let elev = palette.elevation();
@@ -102,7 +104,7 @@ fn draw_chrome(
     let id = label.fit(budget);
     let title = format!(" {prefix}{id} ");
     let title_style = on(
-        if selected {
+        if selected || compose {
             palette.accent
         } else {
             palette.text

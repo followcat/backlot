@@ -120,12 +120,34 @@ fn join_pairs(pairs: &[(&str, &str)]) -> String {
 pub(crate) fn pairs_for_row(
     selected: Option<&Target>,
     editing: bool,
+    input_empty: bool,
     waits: &[Wait<'_>],
     agent: bool,
     hollywood_asking: bool,
     width: usize,
 ) -> Vec<(&'static str, &'static str)> {
     if editing && matches!(selected, Some(Target::Input)) {
+        if input_empty {
+            let wide_empty: &[(&str, &str)] = &[
+                ("⏎", "send"),
+                ("←→", "target"),
+                ("↑↓", "history"),
+                ("tab", "next zone"),
+                ("esc", "rows"),
+            ];
+            let mid_empty: &[(&str, &str)] = &[
+                ("⏎", "send"),
+                ("←→", "target"),
+                ("↑↓", "hist"),
+                ("esc", "rows"),
+            ];
+            let bare_empty: &[(&str, &str)] = &[("⏎ ←→ ↑↓ esc", "")];
+            return [wide_empty, mid_empty, bare_empty]
+                .into_iter()
+                .find(|tier| pairs_width(tier) <= width)
+                .unwrap_or(&[])
+                .to_vec();
+        }
         let wide: &[(&str, &str)] = &[
             ("⏎", "send"),
             ("↑↓", "history"),
@@ -147,7 +169,10 @@ pub(crate) fn pairs_for_row(
             .to_vec();
     }
     let mask = slots(selected, waits, agent, hollywood_asking);
-    let mut full: Vec<(&'static str, &'static str)> = if let Some(Target::Decision(..)) = selected {
+    let target_hint = matches!(selected, Some(Target::Input)) && input_empty;
+    let mut full: Vec<(&'static str, &'static str)> = if target_hint {
+        vec![("←→", "target")]
+    } else if let Some(Target::Decision(..)) = selected {
         let skip = waits
             .iter()
             .find(|w| selected == Some(&w.target()))
@@ -230,6 +255,7 @@ pub(crate) fn pairs_for_confirm(width: usize) -> Vec<(&'static str, &'static str
 pub(crate) fn pairs_for_row_with_handoff(
     selected: Option<&Target>,
     editing: bool,
+    input_empty: bool,
     waits: &[Wait<'_>],
     agent: bool,
     hollywood_asking: bool,
@@ -322,7 +348,15 @@ pub(crate) fn pairs_for_row_with_handoff(
         }
         if matches!(selected, Some(Target::Title)) && agent {
             let mut with_w = vec![("w", "switch agent")];
-            let base = pairs_for_row(selected, editing, waits, agent, hollywood_asking, width);
+            let base = pairs_for_row(
+                selected,
+                editing,
+                input_empty,
+                waits,
+                agent,
+                hollywood_asking,
+                width,
+            );
             with_w.extend(base.iter().copied());
             if pairs_width(&with_w) <= width {
                 return with_w;
@@ -330,7 +364,15 @@ pub(crate) fn pairs_for_row_with_handoff(
             return base;
         }
     }
-    pairs_for_row(selected, editing, waits, agent, hollywood_asking, width)
+    pairs_for_row(
+        selected,
+        editing,
+        input_empty,
+        waits,
+        agent,
+        hollywood_asking,
+        width,
+    )
 }
 
 /// Text form of the selected row's footer (retained for existing tests).
@@ -346,6 +388,7 @@ pub(crate) fn for_row(
     join_pairs(&pairs_for_row(
         selected,
         editing,
+        true,
         waits,
         agent,
         hollywood_asking,

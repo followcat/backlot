@@ -226,6 +226,7 @@ pub(super) fn draw_footer(
             hints::pairs_for_row_with_handoff(
                 ctx.hollywood.selected.as_ref(),
                 ctx.hollywood.editing,
+                ctx.hollywood.input.as_str().is_empty(),
                 ctx.waits,
                 ctx.opts.agent,
                 live_prompt,
