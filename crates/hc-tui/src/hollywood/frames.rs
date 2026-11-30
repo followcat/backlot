@@ -90,8 +90,40 @@ pub(crate) fn layout(width: u16, mobile: bool) -> (usize, u16) {
     (1, avail.min(FRAME_W_MAX))
 }
 
-/// Draw the frames that fit in `area`, starting at the window's first
-/// frame.
+/// Width of the pinned general-Hollywood frame. It is deliberately
+/// narrower than a studio frame while still naming `✦ hollywood`.
+fn hollywood_frame_width(fw: u16) -> u16 {
+    fw.min(18)
+}
+
+/// Frame width and count for the scrollable studio/new frames beside
+/// the pinned general frame. On narrow screens the studio frame narrows
+/// to its minimum instead of disappearing outright.
+fn scroll_geometry(width: u16, mobile: bool) -> (u16, usize) {
+    let (_, base_fw) = layout(width, mobile);
+    if base_fw == 0 || width <= MARGIN * 2 {
+        return (0, 0);
+    }
+    let x0 = MARGIN;
+    let hw = hollywood_frame_width(base_fw);
+    let scroll_x = x0 + hw + GAP;
+    let end = width.saturating_sub(MARGIN);
+    let avail = end.saturating_sub(scroll_x);
+    if avail < FRAME_W_MIN {
+        return (base_fw, 0);
+    }
+    let fw = base_fw.min(avail);
+    (fw, ((avail + GAP) / (fw + GAP)) as usize)
+}
+
+/// Studio/new frames visible beside the pinned general frame.
+fn scroll_capacity(width: u16, mobile: bool) -> usize {
+    scroll_geometry(width, mobile).1
+}
+
+/// Draw the pinned general frame first, then the studio/new frames that
+/// fit beside it. The general frame never scrolls away: it is the compose
+/// target the person needs to see even while studio frames move sideways.
 pub(crate) fn render(
     buf: &mut Buffer,
     area: Rect,
@@ -100,76 +132,114 @@ pub(crate) fn render(
     palette: &Palette,
 ) -> FramesRender {
     let frame_h = view.frame_h.max(FRAME_H_MIN);
-    let (per_row, fw) = layout(area.width, view.mobile);
+    let (fw, capacity) = scroll_geometry(area.width, view.mobile);
     let mut out = FramesRender::default();
-    let rows_fit = u16::from(area.height >= frame_h);
-    if rows_fit == 0 || fw == 0 {
+    if area.height < frame_h || fw == 0 {
         return out;
     }
-    let capacity = rows_fit as usize * per_row;
-    let selected_index = view.selected.and_then(|sel| {
-        frames
-            .iter()
-            .enumerate()
-            .find_map(|(i, frame)| (frame.target() == *sel).then_some(i))
-    });
-    let mut start = view.scroll.min(frames.len().saturating_sub(1));
-    if let Some(selected) = selected_index {
-        if selected < start {
-            start = selected;
-        } else if capacity > 0 && selected >= start + capacity {
-            start = selected + 1 - capacity;
-        }
+    out.height = frame_h;
+
+    let end_x = area.x + area.width.saturating_sub(MARGIN);
+    let x0 = area.x + MARGIN;
+    let hw_pos = frames.iter().position(|f| matches!(f, Frame::Hollywood));
+    let hw_w = hw_pos
+        .map(|_| hollywood_frame_width(fw))
+        .filter(|w| x0 + *w <= end_x)
+        .unwrap_or(0);
+    if let Some(pos) = hw_pos.filter(|_| hw_w > 0) {
+        let rect = Rect::new(x0, area.y, hw_w, frame_h);
+        let frame = &frames[pos];
+        let selected = !view.suppress_highlights && view.selected == Some(&frame.target());
+        draw_hollywood_frame(
+            buf,
+            rect,
+            selected,
+            view.compose_focused && matches!(view.compose_target, ComposeTarget::Hollywood),
+            palette,
+        );
+        out.hits.push((rect, frame.target()));
+        out.drawn += 1;
     }
-    let mut index = start;
-    'rows: for row in 0..rows_fit {
-        let y = area.y + row * frame_h;
-        for col in 0..per_row {
-            let x = area.x + MARGIN + (col as u16) * (fw + GAP);
-            if index >= frames.len() || x + fw > area.x + area.width {
-                break 'rows;
-            }
-            let rect = Rect::new(x, y, fw, frame_h);
-            let frame = &frames[index];
-            let selected = !view.suppress_highlights && view.selected == Some(&frame.target());
-            match frame {
-                Frame::Hollywood => draw_hollywood_frame(
+
+    let scroll_x = if hw_w > 0 { x0 + hw_w + GAP } else { x0 };
+    let scrollables: Vec<&Frame<'_>> = frames
+        .iter()
+        .filter(|f| !matches!(f, Frame::Hollywood))
+        .collect();
+    if capacity == 0 || scrollables.is_empty() {
+        paint_frame_rails(buf, area, out.height, view.suppress_highlights, palette);
+        return out;
+    }
+
+    let max_start = scrollables.len().saturating_sub(capacity);
+    let mut start = view
+        .scroll
+        .saturating_sub(usize::from(hw_w > 0))
+        .min(max_start);
+    start = start.min(max_start);
+
+    let mut drawn_scrollables = 0usize;
+    for col in 0..capacity {
+        let Some(frame) = scrollables.get(start + col) else {
+            break;
+        };
+        let x = scroll_x + (col as u16) * (fw + GAP);
+        if x + fw > end_x {
+            break;
+        }
+        let rect = Rect::new(x, area.y, fw, frame_h);
+        let selected = !view.suppress_highlights && view.selected == Some(&frame.target());
+        match frame {
+            Frame::Hollywood => unreachable!("the general frame is pinned"),
+            Frame::Studio(studio) => {
+                let label = studio_label(&studio.studio.id, studio.machine, view.local, view.multi);
+                let is_active = view.active_studio == Some(&studio.key());
+                draw_studio(
                     buf,
                     rect,
+                    *studio,
+                    &label,
                     selected,
-                    view.compose_focused && matches!(view.compose_target, ComposeTarget::Hollywood),
+                    is_active,
+                    view.status,
+                    view.compose_focused
+                        && matches!(view.compose_target, ComposeTarget::Studio(key) if key == &studio.key()),
                     palette,
-                ),
-                Frame::Studio(studio) => {
-                    let label =
-                        studio_label(&studio.studio.id, studio.machine, view.local, view.multi);
-                    let is_active = view.active_studio == Some(&studio.key());
-                    draw_studio(
-                        buf,
-                        rect,
-                        *studio,
-                        &label,
-                        selected,
-                        is_active,
-                        view.status,
-                        view.compose_focused
-                            && matches!(view.compose_target, ComposeTarget::Studio(key) if key == &studio.key()),
-                        palette,
-                    )
-                }
-                Frame::New => draw_new(buf, rect, selected, palette),
+                )
             }
-            out.hits.push((rect, frame.target()));
-            out.drawn += 1;
-            index += 1;
+            Frame::New => draw_new(buf, rect, selected, palette),
         }
+        out.hits.push((rect, frame.target()));
+        out.drawn += 1;
+        drawn_scrollables += 1;
     }
-    out.height = rows_fit * frame_h;
+
+    paint_frame_rails(buf, area, out.height, view.suppress_highlights, palette);
+    out.more_left = start > 0;
+    out.more_right = start + drawn_scrollables < scrollables.len();
+    let elev = palette.elevation();
+    let caret = Style::default().fg(palette.accent).bg(elev.surface);
+    if out.more_left && area.width >= 4 {
+        put_text(buf, area.x + 1, area.y, 1, "‹", caret);
+    }
+    if out.more_right && area.width >= 4 {
+        put_text(buf, area.x + area.width - 2, area.y, 1, "›", caret);
+    }
+    out
+}
+
+fn paint_frame_rails(
+    buf: &mut Buffer,
+    area: Rect,
+    height: u16,
+    suppress_highlights: bool,
+    palette: &Palette,
+) {
     let elev = palette.elevation();
     let rail = elev.gilt_style(elev.surface);
-    for dy in 0..out.height {
+    for dy in 0..height {
         let ry = area.y + dy;
-        if !view.suppress_highlights {
+        if !suppress_highlights {
             put_text(
                 buf,
                 area.x,
@@ -185,16 +255,6 @@ pub(crate) fn render(
             put_text(buf, area.x + area.width - 1, ry, 1, "║", rail);
         }
     }
-    out.more_left = start > 0;
-    out.more_right = start + out.drawn < frames.len();
-    let caret = Style::default().fg(palette.accent).bg(elev.surface);
-    if out.more_left && area.width >= 4 {
-        put_text(buf, area.x + 1, area.y, 1, "‹", caret);
-    }
-    if out.more_right && area.width >= 4 {
-        put_text(buf, area.x + area.width - 2, area.y, 1, "›", caret);
-    }
-    out
 }
 
 /// Compute the updated `frame_scroll` keeping `hollywood.selected`
@@ -242,15 +302,22 @@ pub(crate) fn reveal_frame_scroll(
             palette,
         );
     }
-    let (per_row, _) = layout(frame.width, opts.mobile);
-    let per_row = per_row.max(1);
-    let row = frame_idx / per_row;
-    let start_row = hollywood.frame_scroll / per_row;
-    if row != start_row {
-        row * per_row
-    } else {
-        hollywood.frame_scroll
+    if frame_idx == 0 {
+        return hollywood.frame_scroll;
     }
+    let capacity = scroll_capacity(frame.width, opts.mobile).max(1);
+    let total = all_frames.len().saturating_sub(1);
+    let max_start = total.saturating_sub(capacity);
+    let pos = frame_idx - 1;
+    let start = hollywood.frame_scroll.saturating_sub(1).min(max_start);
+    let next = if pos < start {
+        pos
+    } else if pos >= start + capacity {
+        pos + 1 - capacity
+    } else {
+        start
+    };
+    next + 1
 }
 
 /// The leading general-Hollywood frame: small, gilt, and deliberately

@@ -37,3 +37,7 @@ only for a command it does not list. Read-only anywhere: `backlot help`,
 
 - `backlot guide [<topic>] [--grep <word>] — backlot's own docs, compiled into the binary (no studio, no disk search)`
   flags: --grep
+
+### Scoped person lines
+
+         A person line that starts with `[<studio>]` is the person's request about that studio: act on that studio and propose cards with that `--studio`. A line without the prefix is general — new studios, cross-studio questions, or Hollywood itself. When a scoped line clearly names a different studio, ask the person rather than guess.

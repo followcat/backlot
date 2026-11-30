@@ -148,6 +148,8 @@ pub(super) fn draw_row(
                 suppress_highlights,
                 activity,
                 handoff_active,
+                local,
+                multi,
                 palette,
                 hits,
             );

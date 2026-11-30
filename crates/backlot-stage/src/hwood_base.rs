@@ -12,6 +12,7 @@ use backlot_model::state::{RoleLifecycle, RoleState, StudioState, Task, TaskStat
 use crate::cli::{Env, Fail};
 use crate::commands;
 use crate::hwood::require_studio;
+use crate::store;
 
 fn lifecycle_str(r: &RoleState) -> &'static str {
     match r.lifecycle() {
@@ -255,8 +256,6 @@ pub(crate) fn card_base(base: &Path, action: &CardAction, env: &Env) -> Result<C
         }
     }
 }
-use crate::store;
-
 /// Validate and normalize the studio scope `--about` names.
 ///
 /// A bare id is a studio on this core and must exist in Hollywood's

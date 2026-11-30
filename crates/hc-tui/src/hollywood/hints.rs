@@ -171,7 +171,11 @@ pub(crate) fn pairs_for_row(
     let mask = slots(selected, waits, agent, hollywood_asking);
     let target_hint = matches!(selected, Some(Target::Input)) && input_empty;
     let mut full: Vec<(&'static str, &'static str)> = if target_hint {
-        vec![("←→", "target")]
+        let mut pairs = vec![("←→", "target")];
+        if agent {
+            pairs.push(("i", "tell"));
+        }
+        pairs
     } else if let Some(Target::Decision(..)) = selected {
         let skip = waits
             .iter()
@@ -435,13 +439,16 @@ mod tests {
         let list = machines(Some(&summary()));
         let waits = waits_of(&list);
         let with_tell = "i tell  tab ←→ ↑↓ ⏎  m menu  ? help  esc";
-        for selected in [Target::Calm, Target::Input] {
-            assert_eq!(
-                for_row(Some(&selected), false, &waits, true, false, 200),
-                with_tell,
-                "{selected:?}"
-            );
-        }
+        assert_eq!(
+            for_row(Some(&Target::Calm), false, &waits, true, false, 200),
+            with_tell,
+            "Calm"
+        );
+        assert_eq!(
+            for_row(Some(&Target::Input), false, &waits, true, false, 200),
+            "←→ target  i tell  tab ←→ ↑↓ ⏎  m menu  ? help  esc",
+            "empty Input"
+        );
         assert_eq!(
             for_row(None, false, &waits, true, false, 200),
             with_tell,
@@ -456,13 +463,18 @@ mod tests {
             );
         }
         let bare = "tab ←→ ↑↓ ⏎  m menu  ? help  esc";
-        for selected in [Target::Calm, Target::Input, Target::Setup] {
+        for selected in [Target::Calm, Target::Setup] {
             assert_eq!(
                 for_row(Some(&selected), false, &waits, false, false, 200),
                 bare,
                 "{selected:?}"
             );
         }
+        assert_eq!(
+            for_row(Some(&Target::Input), false, &waits, false, false, 200),
+            "←→ target  tab ←→ ↑↓ ⏎  m menu  ? help  esc",
+            "empty Input without an agent"
+        );
         assert_eq!(
             for_row(Some(&Target::Headline), false, &waits, false, false, 200),
             "tab ↑↓ ⏎ read  m menu  ? help  esc"

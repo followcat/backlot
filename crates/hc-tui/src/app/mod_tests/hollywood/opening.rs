@@ -125,7 +125,7 @@ async fn up_rests_a_row_up_and_esc_rest_then_collapse() {
     assert_eq!(app.hollywood.input.as_str(), "h");
     key(&mut app, hc_vt::Key::ArrowDown);
     assert!(!app.hollywood.editing);
-    assert_eq!(app.hollywood.selected, Some(Target::NewStudio));
+    assert_eq!(app.hollywood.selected, Some(Target::HollywoodFrame));
     assert_eq!(app.hollywood.input.as_str(), "h");
     // `↑` steps back onto `Input` — `Resting`, draft still parked.
     key(&mut app, hc_vt::Key::ArrowUp);

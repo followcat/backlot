@@ -1415,14 +1415,9 @@ fn the_new_studio_frame_is_always_last_and_dashed() {
     let summary = summary();
     let palette = palettes()[0].clone();
     let area = Rect::new(0, 0, 160, 45);
-    let (buf, hits) = draw(
-        area,
-        Some(&summary),
-        true,
-        &selecting(LayerMode::Expanded, Target::NewStudio),
-        false,
-        &palette,
-    );
+    let mut hw = selecting(LayerMode::Expanded, Target::NewStudio);
+    hw.frame_scroll = 2;
+    let (buf, hits) = draw(area, Some(&summary), true, &hw, false, &palette);
     let new = frame_hit(&hits, &Target::NewStudio).expect("the new-studio frame");
     let studios: Vec<Rect> = hits
         .rows
@@ -1430,7 +1425,11 @@ fn the_new_studio_frame_is_always_last_and_dashed() {
         .filter(|(_, t)| matches!(t, Target::Studio(_)))
         .map(|(rect, _)| *rect)
         .collect();
-    assert_eq!(studios.len(), 3);
+    assert_eq!(
+        studios.len(),
+        2,
+        "the pinned general frame leaves room for two studios in this window"
+    );
     let order: Vec<&Target> = hits
         .rows
         .iter()
@@ -1476,21 +1475,29 @@ fn the_new_studio_frame_is_always_last_and_dashed() {
 
 #[test]
 fn a_remote_studios_frame_titles_its_machine() {
-    // Both machines serve `acme-shop`: the frame titles read
-    // `acme-shop · Local` and `acme-shop · host-b`, local first.
+    // Both machines serve `acme-shop`: selecting the remote copy reveals
+    // its own frame titled `acme-shop · host-b`.
     let summary = summary();
     let mut list = machines(Some(&summary));
     list.push(remote(&summary));
     let area = Rect::new(0, 0, 160, 45);
     let mut buf = Buffer::empty(area);
     let status: &crate::hollywood::sheet::Status = &stage_up;
+    let mut hw = selecting(
+        LayerMode::Expanded,
+        Target::Studio(crate::studio::StudioKey {
+            machine: Some("host-b".into()),
+            id: "acme-shop".into(),
+        }),
+    );
+    hw.frame_scroll = 3;
     let hits = render(
         &mut buf,
         area,
         &list,
         Some(crate::project::LOCAL_LABEL),
         &status,
-        &selecting(LayerMode::Expanded, Target::Studio("acme-shop".into())),
+        &hw,
         LayerOpts {
             agent: true,
             mobile: false,

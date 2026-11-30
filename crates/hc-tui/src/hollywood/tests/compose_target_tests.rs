@@ -121,6 +121,10 @@ fn a_studio_target_uses_the_width_ladder_and_the_general_target_stays_hollywood(
     );
     assert_eq!(
         crate::hollywood::compose_chip::compose_chip(None, target, 30).text,
+        "✦ · memory-next"
+    );
+    assert_eq!(
+        crate::hollywood::compose_chip::compose_chip(None, target, 28).text,
         "memory-next"
     );
     assert_eq!(

@@ -101,11 +101,18 @@ impl App {
         let frames = self.hollywood_frames();
         let active_studio = self.hollywood.active_studio.clone().map(Target::Studio);
         let current_studio = self.studio.current.clone().map(Target::Studio);
-        let target = self
-            .hollywood
-            .last_upper
-            .clone()
+        let compose = match &self.hollywood.compose_target {
+            hollywood::ComposeTarget::Hollywood => Some(Target::HollywoodFrame),
+            hollywood::ComposeTarget::Studio(key) => Some(Target::Studio(key.clone())),
+        };
+        let target = compose
             .filter(|t| frames.contains(t))
+            .or_else(|| {
+                self.hollywood
+                    .last_upper
+                    .clone()
+                    .filter(|t| frames.contains(t))
+            })
             .or_else(|| active_studio.filter(|t| frames.contains(t)))
             .or_else(|| current_studio.filter(|t| frames.contains(t)))
             .or_else(|| frames.first().cloned());
@@ -143,6 +150,7 @@ impl App {
             Some(Target::Studio(key)) => hollywood::ComposeTarget::Studio(key.clone()),
             _ => hollywood::ComposeTarget::Hollywood,
         };
+        self.hollywood.last_upper = frames.get(next).cloned();
     }
 
     /// ← / → (`h` / `l`) in `Studios`: move the studio/new-studio cursor

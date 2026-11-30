@@ -194,10 +194,11 @@ pub(crate) fn strip_reveal_scroll(
         .iter()
         .filter(|f| matches!(f, Frame::Studio(_)))
         .count();
-    if studios_n == 0 {
+    let chips_n = frames.iter().filter(|f| !matches!(f, Frame::New)).count();
+    if chips_n == 0 {
         return 0;
     }
-    let target = target_idx.min(studios_n - 1);
+    let target = target_idx.min(chips_n - 1);
     let view = StripView {
         active_studio,
         narrow: width < 60,
@@ -209,6 +210,16 @@ pub(crate) fn strip_reveal_scroll(
     };
     let (widths, chips_start, new_x) =
         strip_widths(width, studios_n, frames, waits, status, view, palette);
+    // Prefer the leftmost window that shows the target. The pinned
+    // general chip means index 0 is a real target too; keeping a stale
+    // positive scroll would hide it even when it and the selected studio
+    // fit together.
+    for start in 0..=current_scroll.min(target) {
+        let (drawn, _) = fit_from(&widths, start, chips_start, new_x);
+        if target < start + drawn.max(1) {
+            return start;
+        }
+    }
     let mut start = current_scroll.min(target);
     loop {
         let (drawn, _) = fit_from(&widths, start, chips_start, new_x);

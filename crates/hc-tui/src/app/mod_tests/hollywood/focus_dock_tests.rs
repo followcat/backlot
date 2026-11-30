@@ -46,15 +46,12 @@ async fn digits_and_arrows_keep_uneven_strip_chip_visible_and_new_pinned() {
     alt_y(&mut app);
     // `Tab` from Compose jumps to STUDIOS; digits 1..9 select studios when not editing.
     key(&mut app, hc_vt::Key::Tab);
-    assert_eq!(
-        app.hollywood.selected,
-        Some(Target::Studio("acme-shop".into()))
-    );
+    assert_eq!(app.hollywood.selected, Some(Target::HollywoodFrame));
     draw_to(&mut app, 90, 24);
     assert!(app.hollywood_hits.strip, "cap=12 draws 1-row strip");
 
-    // Digit `6` selects 6th studio (`zeta-background`) and scrolls uneven strip cleanly.
-    key(&mut app, hc_vt::Key::Char('6'));
+    // Digit `7` selects the 7th frame (`zeta-background`; frame 1 is the general target).
+    key(&mut app, hc_vt::Key::Char('7'));
     assert_eq!(
         app.hollywood.selected,
         Some(Target::Studio("zeta-background".into()))
@@ -114,11 +111,11 @@ async fn calm_tab_skips_waiting_and_mouse_covers_talk_chips_and_strip_clicks() {
     alt_y(&mut app);
     // Empty WAITING is skipped cleanly by `Tab` / `Shift+Tab`.
     key(&mut app, hc_vt::Key::Tab);
-    assert!(matches!(app.hollywood.selected, Some(Target::Studio(_))));
+    assert_eq!(app.hollywood.selected, Some(Target::HollywoodFrame));
     key(&mut app, hc_vt::Key::Tab);
     assert!(app.hollywood.editing);
     key_mods(&mut app, hc_vt::Key::BackTab, hc_vt::Mods::SHIFT);
-    assert!(matches!(app.hollywood.selected, Some(Target::Studio(_))));
+    assert_eq!(app.hollywood.selected, Some(Target::HollywoodFrame));
 
     // Clicking a talk line selects & focuses HOLLYWOOD (does not open Reader until `↵ read` click).
     let (recorded, runner) = recorder();
@@ -158,17 +155,21 @@ async fn calm_tab_skips_waiting_and_mouse_covers_talk_chips_and_strip_clicks() {
         chip_rect.y,
     ));
     assert_eq!(app.studio.current, Some("beta-tools".into()));
+    assert_eq!(
+        app.hollywood.compose_target,
+        crate::hollywood::ComposeTarget::Studio(StudioKey::local("beta-tools"))
+    );
     assert_eq!(app.hollywood.mode, LayerMode::Collapsed);
 }
 
 #[tokio::test]
 async fn focus_dock_mouse_clicks_labels_and_bottom_edge_boundary() {
     let mut app = app_with_hollywood();
-    app.area = (120, 24);
+    app.area = (200, 24);
     alt_y(&mut app);
     // Rest on `Target::Input`.
     key(&mut app, hc_vt::Key::Escape);
-    draw_to(&mut app, 120, 24);
+    draw_to(&mut app, 200, 24);
 
     // Clicking `STUDIOS N` header label focuses STUDIOS without opening/collapsing.
     let lbl = app.hollywood_hits.studios_label;
@@ -178,11 +179,11 @@ async fn focus_dock_mouse_clicks_labels_and_bottom_edge_boundary() {
         lbl.x + 2,
         lbl.y,
     ));
-    assert!(matches!(app.hollywood.selected, Some(Target::Studio(_))));
+    assert_eq!(app.hollywood.selected, Some(Target::HollywoodFrame));
     assert_eq!(app.hollywood.mode, LayerMode::Expanded);
 
     // Clicking `[+ new]` opens wizard.
-    draw_to(&mut app, 120, 24);
+    draw_to(&mut app, 200, 24);
     let new_rect = app
         .hollywood_hits
         .rows
@@ -199,7 +200,7 @@ async fn focus_dock_mouse_clicks_labels_and_bottom_edge_boundary() {
     app.new_studio = None;
 
     // Click right below the bottom `▀▀` edge (`area.bottom()`) dismisses Call Sheet.
-    draw_to(&mut app, 120, 24);
+    draw_to(&mut app, 200, 24);
     let below_y = app.hollywood_hits.area.bottom();
     app.on_mouse(mouse(MouseEventKind::Down(MouseButton::Left), 60, below_y));
     assert_eq!(app.hollywood.mode, LayerMode::Collapsed);

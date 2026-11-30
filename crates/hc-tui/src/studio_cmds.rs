@@ -865,12 +865,23 @@ mod tests {
     #[test]
     fn tell_hollywood_argv_carries_about_only_for_a_studio_target() {
         let plain = tell_hollywood("hello", None);
-        assert_eq!(plain.argv, vec!["tell", "hollywood", "hello"]);
+        assert_eq!(
+            plain.argv,
+            vec!["tell", "hollywood", "hello", "--as", "user"]
+        );
         let key = StudioKey::local("memory-next");
         let scoped = tell_hollywood("hello", Some(&key));
         assert_eq!(
             scoped.argv,
-            vec!["tell", "hollywood", "--about", "memory-next", "hello"]
+            vec![
+                "tell",
+                "hollywood",
+                "--about",
+                "memory-next",
+                "hello",
+                "--as",
+                "user"
+            ]
         );
         let remote = StudioKey {
             machine: Some("host-b".into()),
@@ -884,7 +895,9 @@ mod tests {
                 "hollywood",
                 "--about",
                 "host-b/memory-next",
-                "hello"
+                "hello",
+                "--as",
+                "user"
             ]
         );
     }

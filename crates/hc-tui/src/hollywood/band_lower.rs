@@ -103,6 +103,8 @@ pub(super) fn draw_input(
     suppress_highlights: bool,
     activity: HollywoodActivity,
     handoff_active: bool,
+    local: &str,
+    multi: bool,
     palette: &Palette,
     hits: &mut HollywoodRender,
 ) {
@@ -192,7 +194,7 @@ pub(super) fn draw_input(
         hollywood.reply_to.as_ref(),
         match &hollywood.compose_target {
             crate::hollywood::ComposeTarget::Hollywood => None,
-            crate::hollywood::ComposeTarget::Studio(key) => Some((key, None, false)),
+            crate::hollywood::ComposeTarget::Studio(key) => Some((key, Some(local), multi)),
         },
         palette,
     );

@@ -245,9 +245,9 @@ fn babylon_dock_renders_across_all_sizes_and_focuses_preserving_sill_rails_cross
                         "║ ✦ hollywood  acme-shop 全部 12 项任务已验收通过；已提三张换角卡 c1372、c1373、c1374 等你确认，如有…   3m · 3 earlier ║",
                         "╟─┤ › hollywood │ tell hollywood…                                                                                    ├─╢",
                         "╠═▄▄══▄▄══▄▄══▄▄══▄▄══▄▄══▄▄══▄▄══▄▄══▄▄══▄▄═╡ ‹✦› S T U D I O S · 6 ‹✦› ╞═▄▄══▄▄══▄▄══▄▄══▄▄══▄▄══▄▄══▄▄══▄▄══▄▄══▄▄══╣",
-                        "▌ ╔═ ▸ acme-shop ═══════════╗  ╭─ beta-api ──────────────╮  ╭─ gamma-web ─────────────╮  ╭─ delta-ops ─────────────╮  ›║",
-                        "▌ ║ ✓ ready      r2 · 12/13 ║  │ ✓ ready      r1 · 13/13 │  │ ● live         r1 · 1/4 │  │ ● live         r1 · 2/5 │   ║",
-                        "▌ ╚═════════════════════════╝  ╰─────────────────────────╯  ╰─────────────────────────╯  ╰─────────────────────────╯   ║",
+                        "▌ ╭─ ✦ hollywood ──╮  ╔═ ▸ acme-shop ═══════════╗  ╭─ beta-api ──────────────╮  ╭─ gamma-web ─────────────╮           ›║",
+                        "▌ │ general        │  ║ ✓ ready      r2 · 12/13 ║  │ ✓ ready      r1 · 13/13 │  │ ● live         r1 · 1/4 │            ║",
+                        "▌ ╰────────────────╯  ╚═════════════════════════╝  ╰─────────────────────────╯  ╰─────────────────────────╯            ║",
                         "║ f finish  p peek  i tell  tab ←→ ↑↓ ⏎  m menu  ? help  esc                                                           ║",
                         "╚══▪══▪══▪══▪══▪══▪══▪══▪══▪══▪══▪══▪══▪══▪══▪══▪══▪══▪══╡ ✦ ╞══▪══▪══▪══▪══▪══▪══▪══▪══▪══▪══▪══▪══▪══▪══▪══▪══▪══▪══▪╝",
                     ],
@@ -356,10 +356,15 @@ fn babylon_dock_renders_across_all_sizes_and_focuses_preserving_sill_rails_cross
                 "STUDIOS" => {
                     if !hits.strip {
                         assert!(text.contains("▄▄"), "{w}x{h} sprocket:\n{text}");
-                        assert!(
-                            text.contains("╔═ ▸ acme-shop") && text.contains("╭─ beta-api"),
-                            "{w}x{h} frames:\n{text}"
-                        );
+                        assert!(text.contains("╔═ ▸ acme-shop"), "{w}x{h} frames:\n{text}");
+                        if w >= 100 {
+                            assert!(text.contains("╭─ beta-api"), "{w}x{h} frames:\n{text}");
+                        } else {
+                            assert!(
+                                text.contains("╭─ ✦ hollywood") && text.contains('›'),
+                                "{w}x{h} pinned general frame plus scroll caret:\n{text}"
+                            );
+                        }
                     } else {
                         let strip_row = &drawn[hits.body.y as usize];
                         assert!(strip_row.starts_with("▌─ STUDIOS 6 ─ "), "{strip_row}");
