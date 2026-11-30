@@ -6,7 +6,8 @@
 //! Nothing is owed once the studio is finished.
 
 use crate::event::{CheckDecl, PlanKind, TaskStateChange, Verdict};
-use crate::state::{Message, RoleLifecycle, StudioState, Task, TaskStatus};
+use crate::state::{Attention, Message, RoleLifecycle, StudioState, Task, TaskStatus};
+use crate::summary_build::{ask_answered_at, latest_ask, open_ask};
 
 /// One thing the ledger still owes: who, what, and since when.
 #[derive(Debug, Clone, PartialEq)]
@@ -23,6 +24,56 @@ pub struct Step {
     pub command: String,
     /// When it became owed (ms).
     pub since_ms: u64,
+}
+
+/// The role keys whose open person-ask holds a step owned by `owner`:
+/// the owner itself, plus the producer for a director's step because
+/// the producer relays the director's person-facing questions.
+fn ask_roles(owner: &str) -> impl Iterator<Item = &str> {
+    let producer = (owner == "director").then_some("producer");
+    [Some(owner), producer].into_iter().flatten()
+}
+
+/// The open `tell user --ask` that holds `step`. The owner's own
+/// question wins; a director's step also waits on the producer's open
+/// question, since the producer is the person-facing relay. Only an
+/// ask recorded after the step came due holds it: an older open
+/// question does not silence work owed later, such as a new review.
+pub fn ask_hold<'a>(state: &'a StudioState, step: &Step) -> Option<&'a Message> {
+    ask_roles(&step.owner)
+        .filter_map(|role| open_ask(state, role))
+        .find(|ask| ask.seq > step.key)
+}
+
+/// If an ask that held `step` was answered after the step came due,
+/// the timestamp the nudge clock restarts from. The answer uses the
+/// same events as `is_ask_answered`: `ask.answered` or
+/// `ask.acknowledged`, a user `tell`, finish/reopen, or a real role
+/// action — never a bare `role.progress`.
+pub fn ask_answer_restart_ms(state: &StudioState, step: &Step) -> Option<u64> {
+    ask_roles(&step.owner)
+        .filter_map(|role| {
+            let ask = latest_ask(state, role)?;
+            ask_answered_at(state, role, ask.seq).map(|(_, ts_ms)| ts_ms)
+        })
+        .filter(|ts_ms| *ts_ms >= step.since_ms)
+        .max()
+}
+
+/// The exact detail an `owed` raise carries for `step`.
+pub fn owed_detail(step: &Step) -> String {
+    format!("{} still owed: {}", step.label, step.command)
+}
+
+/// Whether `attention` is the open `owed` raise for a step currently
+/// held by a person-facing ask.
+pub fn held_owed_attention(state: &StudioState, attention: &Attention) -> bool {
+    attention.reason == "owed"
+        && next_steps(state).iter().any(|s| {
+            s.owner == attention.role
+                && ask_hold(state, s).is_some()
+                && owed_detail(s) == attention.detail
+        })
 }
 
 /// The role key `desired` gives the task's current cast.

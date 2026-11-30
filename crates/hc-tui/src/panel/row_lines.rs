@@ -189,16 +189,30 @@ pub(crate) fn owed_text(studio: &StudioSummary, next: &str) -> String {
         .rsplit_once(" — ")
         .map(|(l, o)| (l, Some(o)))
         .unwrap_or((next, None));
-    let name = owner.and_then(|key| {
+    // A held step carries `, waiting on your answer to ask #<seq>`
+    // after the owner key; keep that tail in the display while the
+    // lookup reads only the key.
+    let parsed = owner.map(|owner| {
+        owner
+            .split_once(',')
+            .map_or((owner, ""), |(key, tail)| (key, tail))
+    });
+    let name = parsed.as_ref().and_then(|(key, _)| {
         studio
             .roles
             .iter()
-            .find(|r| r.role == key)
+            .find(|r| r.role == *key)
             .map(|r| r.name.as_str())
-            .or(if key == "user" { Some("user") } else { None })
+            .or(if *key == "user" { Some("user") } else { None })
     });
-    match name {
-        Some(name) => format!("{label} · {name}"),
-        None => label.to_string(),
+    match (name, parsed) {
+        (Some(name), Some((_, tail))) => {
+            if tail.is_empty() {
+                format!("{label} · {name}")
+            } else {
+                format!("{label} · {name},{tail}")
+            }
+        }
+        _ => label.to_string(),
     }
 }

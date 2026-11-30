@@ -908,3 +908,178 @@ fn a_non_actor_step_still_gets_one_nudge() {
 
 #[path = "nudge_stale_tests.rs"]
 mod stale;
+
+/// A blocked `t1` whose reviewer is the director: `unblock t1` is
+/// owed from the blocked review at seq 6.
+fn blocked_unblock_events() -> Vec<backlot_model::Event> {
+    let mut events = base_events();
+    events.extend([
+        ev(4, "director", cast("t1", "actor-a", "a")),
+        ev(5, "actor-t1-c1", delivered("t1", 1, "a", 1)),
+        ev(6, "director", reviewed("t1", 1, Verdict::Blocked, vec![])),
+    ]);
+    events
+}
+
+fn ask_user(seq: u64, role: &str) -> backlot_model::Event {
+    ev(
+        seq,
+        role,
+        EventKind::MessageQueued {
+            to: "user".into(),
+            file: Some(format!("messages/{seq}-ask.md")),
+            purpose: Some("ask".into()),
+            source_seq: None,
+        },
+    )
+}
+
+fn push_moves(moves: &[Move]) -> Vec<&Move> {
+    moves
+        .iter()
+        .filter(|m| {
+            matches!(
+                m,
+                Move::Nudge { .. } | Move::NudgeAgain { .. } | Move::Raise { .. }
+            )
+        })
+        .collect()
+}
+
+/// A producer's open ask holds the director's `unblock t1`: the
+/// person owes the answer, so the stage sends no nudge and raises no
+/// `owed` attention even past the escalation window.
+#[test]
+fn a_producers_open_ask_holds_the_directors_owed_step() {
+    let mut events = blocked_unblock_events();
+    events.push(ask_user(7, "producer"));
+    let state = replay(&events);
+    let wanted = BTreeSet::from(["director".to_string()]);
+    let moves = nudge::plan(&state, &wanted, |_| Some(6_000), |_| None, 1_000_000);
+    assert!(push_moves(&moves).is_empty(), "{moves:?}");
+}
+
+/// The director's own open ask holds its owed step the same way.
+#[test]
+fn the_directors_own_open_ask_holds_its_owed_step() {
+    let mut events = blocked_unblock_events();
+    events.push(ask_user(7, "director"));
+    let state = replay(&events);
+    let wanted = BTreeSet::from(["director".to_string()]);
+    let moves = nudge::plan(&state, &wanted, |_| Some(6_000), |_| None, 1_000_000);
+    assert!(push_moves(&moves).is_empty(), "{moves:?}");
+}
+
+/// An ask that was already open before a step came due does not hold
+/// that later step: the director asked the person something, then a
+/// delivery arrived, and the review it owes is still nudged.
+#[test]
+fn an_older_open_ask_does_not_hold_a_step_owed_later() {
+    let mut events = base_events();
+    events.extend([
+        ev(4, "director", cast("t1", "actor-a", "a")),
+        ask_user(5, "director"),
+        ev(6, "actor-t1-c1", delivered("t1", 1, "a", 1)),
+    ]);
+    let state = replay(&events);
+    let wanted = BTreeSet::from(["director".to_string()]);
+    let moves = nudge::plan(&state, &wanted, |_| Some(6_000), |_| None, 1_000_000);
+    assert!(
+        moves.iter().any(
+            |m| matches!(m, Move::Nudge { step } if step.owner == "director" && step.key == 6)
+        ),
+        "{moves:?}"
+    );
+}
+
+/// An `owed` attention that already stands when the producer's ask
+/// opens clears as `waiting on the user`, not as role activity.
+#[test]
+fn an_open_owed_attention_clears_when_the_producers_ask_opens() {
+    let mut state = replay(&blocked_unblock_events());
+    let nudge = queue_nudge(&mut state, "director", 6, "messages/6-nudge.md");
+    apply(
+        &mut state,
+        &ev(8, "stage", EventKind::MessageDelivered { target: nudge }),
+    );
+    apply(
+        &mut state,
+        &ev(
+            9,
+            "stage",
+            EventKind::AttentionRaised {
+                role: "director".into(),
+                reason: reasons::OWED.into(),
+                detail: "unblock t1 still owed: backlot task resume --task t1 --reason <r>".into(),
+                needs_user: false,
+                account: None,
+                reset_at_ms: None,
+            },
+        ),
+    );
+    apply(&mut state, &ask_user(10, "producer"));
+    let wanted = BTreeSet::from(["director".to_string()]);
+    let moves = nudge::plan(&state, &wanted, |_| Some(6_000), |_| None, 1_000_000);
+    assert!(
+        moves.iter().any(
+            |m| matches!(m, Move::Clear { seq: 9, reason } if *reason == "waiting on the user")
+        ),
+        "{moves:?}"
+    );
+}
+
+/// Once the person answers the producer's ask, the first nudge's
+/// clock starts at that answer — not at the blocked review that made
+/// the step owed.
+#[test]
+fn the_first_nudge_after_an_answer_waits_nudge_after_from_the_answer() {
+    let mut events = blocked_unblock_events();
+    events.push(ask_user(7, "producer"));
+    events.push(ev(
+        8,
+        "user",
+        EventKind::MessageQueued {
+            to: "producer".into(),
+            file: Some("messages/8-answer.md".into()),
+            purpose: None,
+            source_seq: None,
+        },
+    ));
+    let state = replay(&events);
+    let wanted = BTreeSet::from(["director".to_string()]);
+    let before = nudge::plan(&state, &wanted, |_| Some(0), |_| None, 187_999);
+    assert!(push_moves(&before).is_empty(), "before: {before:?}");
+    let at = nudge::plan(&state, &wanted, |_| Some(0), |_| None, 188_000);
+    assert!(
+        at.iter()
+            .any(|m| matches!(m, Move::Nudge { step } if step.label == "unblock t1")),
+        "at: {at:?}"
+    );
+}
+
+/// Guard: with no ask at all the same step keeps the existing first
+/// nudge and escalation behavior.
+#[test]
+fn without_an_ask_the_owed_step_still_nudges_and_escalates() {
+    let mut state = replay(&blocked_unblock_events());
+    let wanted = BTreeSet::from(["director".to_string()]);
+    let first = nudge::plan(&state, &wanted, |_| Some(6_000), |_| None, 186_000);
+    assert!(
+        first
+            .iter()
+            .any(|m| matches!(m, Move::Nudge { step } if step.label == "unblock t1")),
+        "{first:?}"
+    );
+    let nudge = queue_nudge(&mut state, "director", 6, "messages/6-nudge.md");
+    apply(
+        &mut state,
+        &ev(8, "stage", EventKind::MessageDelivered { target: nudge }),
+    );
+    let later = nudge::plan(&state, &wanted, |_| Some(6_000), |_| None, 608_000);
+    assert!(
+        later
+            .iter()
+            .any(|m| matches!(m, Move::Raise { role, .. } if role == "director")),
+        "{later:?}"
+    );
+}

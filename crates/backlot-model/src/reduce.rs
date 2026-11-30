@@ -324,6 +324,7 @@ pub fn apply(state: &mut StudioState, event: &Event) {
                 file: file.clone(),
                 summary: summary.clone(),
                 seq,
+                ts_ms: ts,
             });
             state
                 .targets

@@ -958,9 +958,19 @@
   producer, and the attention clears when the role owes nothing or is no longer wanted. Both
   delays are cast-file keys, serde-defaulted on `studio.created`, with `0` refused like
   `stall_limit_s = 0`. Nudges share `source_seq` with ordinary notices without suppressing
-  either, and the writer's wanted clock follows `plan`/`dispatch` purposes alone. `backlot
-  status` prints one `next:` line per owed step, the summary document carries the first as a
-  capped optional `next`, and the panel draws it under the studio like the `error` line.
+  either, and the writer's wanted clock follows `plan`/`dispatch` purposes alone. An owed step
+  whose owner sent a `tell user --ask` after the step came due, still open, is held instead (an
+  older open question does not silence work owed later): no first or second nudge and no new
+  `owed` attention go out while the person owes the answer, and a director's step is likewise held
+  by the producer's open ask because the producer relays it. An `owed` attention that was already
+  open clears as `waiting on the user`. `backlot status` and the summary's `next` say
+  `waiting on your answer to ask #<seq>` rather than aging the obligation, and the panel keeps the
+  producer's `? asks` row without turning the held director step into a second `needs you`. Once
+  the answer lands — `ask.answered`, `ask.acknowledged`, your `tell` back, finish/reopen, or a real
+  role action — the first nudge's clock starts at the answer, not at the original `since`. A bare
+  `role.progress`, including progress written only because a nudge forced a turn, never answers the
+  ask. `backlot status` prints one `next:` line per owed step, the summary document carries the
+  first as a capped optional `next`, and the panel draws it under the studio like the `error` line.
 - Measured: 15 model tests cover every obligation row and none after `studio.finished`; 6 stage
   tests cover the producer and director nudge paths, working/busy owners, restart replay, the
   shared `source_seq` and the user's step never being pushed; cli tests cover both `0` refusals

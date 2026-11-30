@@ -798,9 +798,17 @@ pub fn summary_with_running(
                 .filter(|a| AttentionClass::of(&a.reason, a.needs_user) == AttentionClass::NeedsYou)
                 .count() as u32,
             error,
-            next: crate::steps::next_steps(state)
-                .first()
-                .map(|s| cap(&format!("{} — {}", s.label, s.owner))),
+            next: crate::steps::next_steps(state).first().map(|s| {
+                let text = if let Some(ask) = crate::steps::ask_hold(state, s) {
+                    format!(
+                        "{} — {}, waiting on your answer to ask #{}",
+                        s.label, s.owner, ask.seq
+                    )
+                } else {
+                    format!("{} — {}", s.label, s.owner)
+                };
+                cap(&text)
+            }),
             repo: Some(cap(&cfg.repo)),
             ready_to_finish: !state.tasks.is_empty()
                 && state.tasks.values().all(|t| t.status.is_terminal())

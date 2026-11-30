@@ -272,6 +272,9 @@ to its terminal and no restart, resume, recast, start or close happened since `t
 `RoleSummary.asks` (and the panel's waiting count) while leaving the question in `exchange`.
 `ask.acknowledged` is the user's own receipt for the same target: it also clears the open question
 without removing the exchange turn. Only the user may record it, and only while that explicit ask is open.
+A user `tell` back to the asking role, `studio.finished` or `studio.reopened`, and real later ledger
+actions by that role also answer it. A bare `role.progress` does not — progress written because a
+nudge forced a turn is not an answer.
 
 `role.refused` records a role's attempted outward command (`role`, optional `task`, `command` capped at
 200 chars, `cwd`, and optional `decision` / `argv` when cardable or guarded) refused by `backlot guard`,
