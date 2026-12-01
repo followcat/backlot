@@ -1717,3 +1717,36 @@ async fn sample_pass_stale_working_signal_yields_to_idle_core_and_waiting_screen
         .unwrap();
     assert_eq!(work_of(&stage, "producer"), Some(Work::Waiting));
 }
+
+/// A native-status runner (`agy`, `devin`) still reporting `working` after
+/// its `Stop` hook — agy with a background task running — stays `Working`;
+/// a screen-inference runner keeps the `Stop`, and `Blocked` still wins.
+#[test]
+fn combine_keeps_native_working_after_stop() {
+    let now = 20_000;
+    let after_stop = |runner, structured, screen| signals::WorkInputs {
+        runner,
+        signal: Some(Work::Waiting),
+        signal_ts_ms: Some(now - 10_000),
+        interrupted: false,
+        structured: Some(structured),
+        screen,
+        now_ms: now,
+    };
+    for runner in ["agy", "devin"] {
+        assert!(signals::structured_working_native(runner), "{runner}");
+        let out = signals::combine(&after_stop(runner, Work::Working, Work::Waiting));
+        assert_eq!(out, Work::Working, "{runner}");
+        let out = signals::combine(&after_stop(runner, Work::Waiting, Work::Waiting));
+        assert_eq!(out, Work::Waiting, "{runner} done");
+        let out = signals::combine(&after_stop(runner, Work::Working, Work::Blocked));
+        assert_eq!(out, Work::Blocked, "{runner} blocked");
+    }
+    for runner in [
+        "claude", "codex", "opencode", "cursor", "cmd", "cline", "fake",
+    ] {
+        assert!(!signals::structured_working_native(runner), "{runner}");
+        let out = signals::combine(&after_stop(runner, Work::Working, Work::Waiting));
+        assert_eq!(out, Work::Waiting, "{runner}");
+    }
+}

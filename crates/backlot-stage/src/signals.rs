@@ -387,6 +387,14 @@ pub fn structured_idle_trustworthy(runner: &str) -> bool {
     })
 }
 
+/// Whether `runner` reports its own status (native OSC 7501: `devin`,
+/// `agy`), so a `working` core status after a `Stop` hook is the runner's
+/// own word, not a screen inference.
+pub fn structured_working_native(runner: &str) -> bool {
+    backlot_model::caps::get(runner)
+        .is_some_and(|c| c.status_source == backlot_model::caps::StatusSource::Native)
+}
+
 /// Whether a working hook signal stamped at `signal_ts_ms` is older than
 /// [`SIGNAL_STALE_MS`] as of `now_ms`.
 pub fn is_stale(signal_ts_ms: Option<u64>, now_ms: u64) -> bool {
@@ -408,7 +416,8 @@ pub struct WorkInputs<'a> {
 /// The work-map answer from the three sources, in order: hook signal
 /// (S9f), terminal structured state (S12d), and the stage's screen
 /// read. `Blocked` from any source wins. An interrupt marker on screen
-/// ends the turn (`Waiting`), and once a `Working` signal outlives
+/// ends the turn (`Waiting`); a native-status runner still reporting
+/// `working` after its `Stop` stays `Working`; and once a `Working` signal outlives
 /// [`SIGNAL_STALE_MS`] on a runner with trustworthy structured status, a
 /// `Waiting` core + `Waiting` screen overrides the stale signal.
 pub fn combine(inputs: &WorkInputs<'_>) -> Work {
@@ -417,6 +426,16 @@ pub fn combine(inputs: &WorkInputs<'_>) -> Work {
     }
     if inputs.interrupted && matches!(inputs.signal, None | Some(Work::Working)) {
         return Work::Waiting;
+    }
+    // A runner that reports its own status still says `working` after the
+    // turn's `Stop`: agy keeps it while a background task it started runs
+    // past the end of the invocation (its footer shows `1 task(s)`), which
+    // is what hc-tui shows. The `Stop` hook only ends one invocation.
+    if inputs.signal == Some(Work::Waiting)
+        && inputs.structured == Some(Work::Working)
+        && structured_working_native(inputs.runner)
+    {
+        return Work::Working;
     }
     if inputs.signal == Some(Work::Working)
         && is_stale(inputs.signal_ts_ms, inputs.now_ms)
