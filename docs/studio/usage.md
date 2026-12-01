@@ -38,19 +38,22 @@ kindless studio shows none, and at a narrow width the tag drops before the title
 
 ## feature — a new behaviour
 
-- **Flow.** Plan, then a direction check before dispatch — always for a plan of three tasks or
-  more. Independent tasks run in parallel. Every UX choice reaches you with a recommendation.
+- **Flow.** Plan, then dispatch with a direction briefing; you are asked first only when the plan
+  chooses between scopes the requirement left open. Independent tasks run in parallel. Every UX
+  choice reaches you with a recommendation.
 - **Example.** Saved carts for acme-shop: a plan with the storage, the API and the cart page; a
-  direction check; parallel tasks; a review; and a screen capture of the page in place.
+  direction briefing; parallel tasks; a review; and a screen capture of the page in place.
 - **Deliverable.** A branch, a PR draft, and the screenshots.
-- **You decide.** The direction, and each UX choice with its recommendation.
+- **You decide.** A scope the requirement left open, and each UX choice with its recommendation.
+  You can redirect the plan at any time with a tell.
 
 ## investigate — a question, answered with evidence
 
 - **Flow.** The plan states the question, a hypotheses table and an evidence plan. Every data
   source and access need comes to you in one ask, up front, with a recommendation. Findings carry a
   confidence level; measurements carry numbers; options carry their costs. Product code does not
-  change unless you approve an option.
+  change unless you approve an option. The producer briefs the evidence plan as it dispatches,
+  without asking whether to start; redirect it any time with a tell.
 - **Example.** Why did acme-shop's search get slower last week: the index or the new ranking?
   Measurements with numbers, two options with costs, no code change.
 - **Deliverable.** A findings report under `reports/`.

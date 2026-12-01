@@ -20,7 +20,7 @@ v0.1.20), see [hc-tui's changelog](https://github.com/followcat/hc-tui/blob/main
 
 ### Changed
 
-- **The producer chooses the studio kind without asking.** The producer records the kind itself (`studio kind --kind <k> --reason <why>`) and names it in one line of its next briefing; it no longer stops to ask the person to confirm, also when a revised requirement fits another kind. The ledger no longer requires a producer's `studio.kind` reason to cite `Binding: #<seq>`. The person can still change the kind any time, and the New Studio dialog's default now reads `let the producer choose` ([docs/studio/usage.md](docs/studio/usage.md)).
+- **The producer chooses the studio kind without asking.** The producer records the kind itself (`studio kind --kind <k> --reason <why>`) and names it in one line of its next briefing; it no longer stops to ask the person to confirm, also when a revised requirement fits another kind. Likewise it no longer asks "start in this direction?" before dispatching an investigation or a plan of three tasks or more: it briefs the plan as it dispatches, and asks first only for what is the person's to give (data or account access, money, an outward action, a scope the requirement left open). The ledger no longer requires a producer's `studio.kind` reason to cite `Binding: #<seq>`. The person can still change the kind any time, and the New Studio dialog's default now reads `let the producer choose` ([docs/studio/usage.md](docs/studio/usage.md)).
 
 ## 0.5.1 — 2026-11-30
 
