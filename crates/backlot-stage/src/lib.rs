@@ -575,6 +575,8 @@ mod hswitch_cli_tests;
 #[cfg(test)]
 mod hwood_setup_tests;
 #[cfg(test)]
+mod studio_hold_tests;
+#[cfg(test)]
 mod test_support;
 #[cfg(test)]
 mod text_src_tests;

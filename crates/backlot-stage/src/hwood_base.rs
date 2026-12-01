@@ -283,6 +283,17 @@ pub(crate) fn card_base(base: &Path, action: &CardAction, env: &Env) -> Result<C
             }
             Ok(CardBase::StudioFinished)
         }
+        CardAction::FinishStudio { studio } => {
+            let s = require_studio(base, studio)?;
+            if s.finished.is_some() {
+                return Err(Fail::refused(format!(
+                    "studio '{studio}' is already finished"
+                )));
+            }
+            Ok(CardBase::StudioNotFinished {
+                tasks: s.tasks.len(),
+            })
+        }
         CardAction::Outward { .. } => Err(Fail::refused("outward cards are proposed by the stage")),
         CardAction::RemoteAccess { .. } => Err(Fail::refused(
             "remote-access cards are proposed by the stage",

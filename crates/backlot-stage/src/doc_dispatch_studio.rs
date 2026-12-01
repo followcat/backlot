@@ -8,7 +8,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use backlot_model::event::StudioMode;
 use backlot_model::req_results::{
-    StudioFinishResult, StudioKindResult, StudioNewResult, StudioPlan, StudioReopenResult,
+    StudioFinishResult, StudioHoldResult, StudioKindResult, StudioNewResult, StudioPlan,
+    StudioReopenResult, StudioUnholdResult,
 };
 use backlot_model::req_wire::ReqAction;
 use serde_json::Value;
@@ -27,6 +28,8 @@ pub(crate) fn handles(action: &ReqAction) -> bool {
             | ReqAction::StudioKindSet { .. }
             | ReqAction::StudioFinish { .. }
             | ReqAction::StudioReopen { .. }
+            | ReqAction::StudioHold { .. }
+            | ReqAction::StudioUnhold { .. }
             | ReqAction::StudioPrune { .. }
             | ReqAction::StudioDelete { .. }
             | ReqAction::StudioRestore { .. }
@@ -88,6 +91,14 @@ pub(crate) async fn dispatch(
         } => studio_finish(&stage.base, env, studio, reason, force),
         ReqAction::StudioReopen { studio, reason } => {
             studio_reopen(&stage.base, env, studio, reason)
+        }
+        ReqAction::StudioHold {
+            studio,
+            reason,
+            as_role,
+        } => studio_hold(&stage.base, env, studio, reason, as_role),
+        ReqAction::StudioUnhold { studio, as_role } => {
+            studio_unhold(&stage.base, env, studio, as_role)
         }
         ReqAction::StudioPrune {
             studio,
@@ -299,26 +310,16 @@ fn studio_kind(
 
 fn studio_finish(
     base: &Path,
-    env: &Env,
+    _env: &Env,
     studio: String,
     reason: String,
     force: bool,
 ) -> Result<Value, Fail> {
     let id = check_studio_name(&studio)?;
     let caller = Caller::doc_user(&id);
-    let built = commands::build(
-        &caller,
-        Cmd::StudioFinish {
-            reason: reason.clone(),
-            force,
-        },
-        env,
-        base,
-    )?;
-    let event = store::append(&store::studio_dir(base, &id), built)?;
     // The finish writes its scorecard beside the ledger; a compute
     // error is logged and never fails the finish.
-    let _ = crate::scorecard_cli::write_at_finish(base, &id);
+    let (event, _) = commands::finish_studio(base, &id, caller.by(), reason.clone(), force)?;
     to_json(StudioFinishResult {
         studio: id,
         seq: event.seq,
@@ -342,6 +343,51 @@ fn studio_reopen(base: &Path, env: &Env, studio: String, reason: String) -> Resu
         studio: id,
         seq: event.seq,
         reason,
+    })
+}
+
+fn studio_hold(
+    base: &Path,
+    env: &Env,
+    studio: String,
+    reason: Option<String>,
+    as_role: Option<String>,
+) -> Result<Value, Fail> {
+    let id = check_studio_name(&studio)?;
+    let role = as_role.unwrap_or_else(|| "user".into());
+    let mut caller = Caller::doc_user(&id);
+    caller.role = role;
+    let built = commands::build(
+        &caller,
+        Cmd::StudioHold {
+            reason: reason.clone(),
+        },
+        env,
+        base,
+    )?;
+    let event = store::append(&store::studio_dir(base, &id), built)?;
+    to_json(StudioHoldResult {
+        studio: id,
+        seq: event.seq,
+        reason,
+    })
+}
+
+fn studio_unhold(
+    base: &Path,
+    env: &Env,
+    studio: String,
+    as_role: Option<String>,
+) -> Result<Value, Fail> {
+    let id = check_studio_name(&studio)?;
+    let role = as_role.unwrap_or_else(|| "user".into());
+    let mut caller = Caller::doc_user(&id);
+    caller.role = role;
+    let built = commands::build(&caller, Cmd::StudioUnhold, env, base)?;
+    let event = store::append(&store::studio_dir(base, &id), built)?;
+    to_json(StudioUnholdResult {
+        studio: id,
+        seq: event.seq,
     })
 }
 

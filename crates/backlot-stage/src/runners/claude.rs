@@ -77,6 +77,8 @@ pub fn hollywood_commands() -> &'static [&'static str] {
         "backlot hollywood coach",
         "backlot studio new --dry-run",
         "backlot studio cast set --dry-run",
+        "backlot studio hold",
+        "backlot studio unhold",
         "backlot --help",
         "backlot help",
         // Read-only, compiled into the binary: the overseer's own docs

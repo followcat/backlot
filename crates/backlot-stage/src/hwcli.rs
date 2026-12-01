@@ -87,6 +87,16 @@ const COMMANDS: &[Cmd] = &[
         subst: &[],
     },
     Cmd {
+        pick: "backlot studio hold",
+        usage: U_STUDIO,
+        subst: &[],
+    },
+    Cmd {
+        pick: "backlot studio unhold",
+        usage: U_STUDIO,
+        subst: &[],
+    },
+    Cmd {
         pick: "backlot hollywood propose",
         usage: U_HOLLYWOOD,
         subst: &[],

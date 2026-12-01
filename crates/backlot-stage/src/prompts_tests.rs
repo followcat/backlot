@@ -607,6 +607,8 @@ fn hollywood_prompt_commands_parse_and_stay_preallowed() {
                 "backlot studio new --title T --repo /home/user/r --cast c.toml --dry-run"
             }
             "backlot studio cast set" => "backlot studio cast set --file c.toml --dry-run",
+            "backlot studio hold" => "backlot studio hold --studio s --reason keep",
+            "backlot studio unhold" => "backlot studio unhold --studio s",
             "backlot hollywood propose" => {
                 "backlot hollywood propose pause --studio s --task t1 --why x"
             }
@@ -633,7 +635,9 @@ fn hollywood_prompt_commands_parse_and_stay_preallowed() {
             | args::Cmd::Design(args::DesignCmd::Show { .. })
             | args::Cmd::Hollywood(_)
             | args::Cmd::Guide { .. }
-            | args::Cmd::Progress { .. } => {}
+            | args::Cmd::Progress { .. }
+            | args::Cmd::StudioHold { .. }
+            | args::Cmd::StudioUnhold => {}
             args::Cmd::Tell { role, .. } => assert_eq!(role, "producer"),
             args::Cmd::StudioNew { dry_run, .. } => {
                 assert!(dry_run, "`{concrete}` is not the dry run")
@@ -1812,6 +1816,8 @@ fn hollywood_allow_list_contains_withdraw_and_cast_dry_run_for_every_runner() {
         "backlot hollywood withdraw",
         "backlot hollywood coach",
         "backlot studio cast set --dry-run",
+        "backlot studio hold",
+        "backlot studio unhold",
     ] {
         assert!(
             crate::runners::claude::hollywood_commands().contains(&needed),
@@ -1866,5 +1872,19 @@ fn hollywood_allow_list_contains_withdraw_and_cast_dry_run_for_every_runner() {
             && HOLLYWOOD.contains("--member")
             && HOLLYWOOD.contains("--new-repo"),
         "hollywood.md misses --member/--new-repo drafting guidance"
+    );
+    assert!(
+        HOLLYWOOD.contains("finish-studio")
+            && HOLLYWOOD.contains("backlot studio hold")
+            && HOLLYWOOD.contains("backlot studio unhold")
+            && HOLLYWOOD.contains("Never hold a studio on your own initiative"),
+        "hollywood.md misses finish-studio / studio hold guidance"
+    );
+    let generated = crate::hwcli::generate();
+    assert!(
+        generated.contains("backlot studio hold")
+            && generated.contains("backlot studio unhold")
+            && generated.contains("finish-studio"),
+        "hwcli reference misses studio hold/unhold or finish-studio"
     );
 }
