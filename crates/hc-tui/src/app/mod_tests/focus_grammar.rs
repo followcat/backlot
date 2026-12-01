@@ -186,7 +186,13 @@ async fn lot_studios_tab_cycles_urgent_studios_and_arrows_enter_and_fold() {
             .contains(&StudioKey::local("acme-shop"))
     );
 
-    // Esc steps back to Studios (>= 2 studios), then `n` opens NewStudio wizard.
+    // Esc returns to the `›` line, then steps back to Studios (>= 2
+    // studios), where `n` opens the NewStudio wizard.
+    key(&mut app, hc_vt::Key::Escape);
+    assert_eq!(
+        app.focus.workspace,
+        WorkspaceRegion::Lot(LotLevel::InsideStudio("acme-shop".into()))
+    );
     key(&mut app, hc_vt::Key::Escape);
     assert_eq!(app.focus.workspace, WorkspaceRegion::Lot(LotLevel::Studios));
     key(&mut app, hc_vt::Key::Char('n'));
@@ -282,6 +288,11 @@ async fn lot_inside_studio_bounded_cursor_sections_chips_and_esc() {
     // Single-studio Esc: skips Studios straight to Terminal.
     let mut one = grammar_app(false, true);
     alt_l(&mut one);
+    assert!(matches!(
+        one.focus.workspace,
+        WorkspaceRegion::Lot(LotLevel::InsideStudio(_))
+    ));
+    key(&mut one, hc_vt::Key::Escape);
     assert!(matches!(
         one.focus.workspace,
         WorkspaceRegion::Lot(LotLevel::InsideStudio(_))
