@@ -61,10 +61,11 @@ fn allow_json(runner: &str) -> Option<String> {
 }
 
 pub(crate) fn auto_line(command: &str, cwd: &Path, runner: &str, ts_ms: u64) -> String {
+    let clean = backlot_model::redact::redact_command(command);
     serde_json::to_string(&serde_json::json!({
         "ts_ms": ts_ms,
         "event": "PermitAutoAllow",
-        "command": crate::hook::cut(command, 1800),
+        "command": crate::hook::cut(&clean, 1800),
         "cwd": crate::hook::cut(&cwd.to_string_lossy(), 1800),
         "decision": "allow",
         "reason": "provably read-only command",

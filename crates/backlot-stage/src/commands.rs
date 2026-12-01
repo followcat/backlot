@@ -795,7 +795,8 @@ pub fn build(caller: &Caller, cmd: Cmd, env: &Env, base: &Path) -> Result<Pendin
                 .unwrap_or_else(|| PathBuf::from("."))
                 .to_string_lossy()
                 .into_owned();
-            let cmd_s = command.unwrap_or_else(|| argv.join(" "));
+            let cmd_s =
+                crate::guard_rules::cap_command(&command.unwrap_or_else(|| argv.join(" ")));
             Ok(Box::new(move |_, _| {
                 Ok(pending(
                     EventKind::OutwardRequested {

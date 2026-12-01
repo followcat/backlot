@@ -319,7 +319,7 @@ pub(crate) fn record_verdict_machine_with_hosts(
         task,
         command: cap_command(command),
         cwd: cwd.to_string_lossy().into_owned(),
-        argv: argv.to_vec(),
+        argv: backlot_model::redact::redact_argv(argv),
         rule: rule.map(String::from),
         disposition,
         session,

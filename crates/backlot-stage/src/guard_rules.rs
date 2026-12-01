@@ -89,9 +89,10 @@ pub(crate) fn classify_with_context(
     }
 }
 
-/// Format `raw` on one line capped at [`COMMAND_CAP`] characters.
+/// Redact credentials and format `raw` on one line capped at [`COMMAND_CAP`] characters.
 pub(crate) fn cap_command(raw: &str) -> String {
-    let single: String = raw
+    let redacted = backlot_model::redact::redact_command(raw);
+    let single: String = redacted
         .chars()
         .map(|c| {
             if matches!(c, '\r' | '\n' | '\0') {

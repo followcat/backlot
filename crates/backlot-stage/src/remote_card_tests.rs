@@ -7,7 +7,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use backlot_model::event::{EventKind, PermitKind, PermitScope};
+use backlot_model::event::{EventKind, PermitKind, PermitScope, RefusalDisposition};
 use backlot_model::hollywood::{CardAction, CardBase, CardState};
 use backlot_model::req_results::{CardApplyResult, CardCancelResult, CardShowResult};
 use backlot_model::req_wire::{
@@ -486,4 +486,221 @@ fn plugin_req_shows_applies_and_cancels_remote_access_cards() {
     )
     .unwrap();
     assert!(matches!(action, RoleAction::AskRemote { hosts, .. } if hosts == vec!["host-c"]));
+}
+
+#[test]
+fn sshpass_password_never_leaks_to_ledgers_card_show_or_plugin() {
+    let (scratch, actor_env, _exe_dir, work, sdir) = setup_remote_studio();
+    let hdir = store::hollywood_dir(&scratch.dir);
+    let user_env = user_env_for(&scratch.dir);
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let core = rt.block_on(FakeCore::spawn(scratch.dir.join("hc.sock")));
+    let mut stage = Stage::for_test(rt.block_on(core.client()));
+    stage.base = scratch.dir.to_path_buf();
+    stage.env_vars = user_env.vars.clone();
+
+    let argv: Vec<String> = ["sshpass", "-p", "S3cret", "ssh", "host-a", "uptime"]
+        .into_iter()
+        .map(String::from)
+        .collect();
+    crate::guard::record_verdict_with_hosts(
+        &actor_env,
+        &work,
+        "sshpass -p S3cret ssh host-a uptime",
+        &argv,
+        Some("remote connection"),
+        RefusalDisposition::Card,
+        &["host-a".into()],
+    )
+    .unwrap();
+    rt.block_on(stage.propose_outward_async(&hdir)).unwrap();
+
+    let mut consumer = Consumer::load(&stage.base, crate::live::now_ms());
+    let now_ms = crate::live::now_ms();
+    let show_req = ReqEnvelope::new(
+        "req-show-secret",
+        now_ms,
+        &ReqAction::CardShow { id: 1 },
+        None,
+    )
+    .unwrap();
+    core.set_raw_doc(
+        REQ_DOC_NAME,
+        json!({ "schema": REQ_SCHEMA, "queue": [show_req] }),
+    );
+    assert!(rt.block_on(consumer.process(&stage, now_ms)).unwrap());
+    let (_, res_val) = core.doc(RES_DOC_NAME).unwrap();
+
+    let studio_log = fs::read_to_string(sdir.join("events.jsonl")).unwrap();
+    let hollywood_log = fs::read_to_string(hdir.join("events.jsonl")).unwrap();
+    let card_shown = ok(&user_env, "card show c1");
+    let hstate = store::load_hstate(&hdir).unwrap();
+    let label = hstate.cards[&1].action.label();
+    let res_text = res_val.to_string();
+
+    for surface in [
+        studio_log.as_str(),
+        hollywood_log.as_str(),
+        card_shown.as_str(),
+        label.as_str(),
+        res_text.as_str(),
+    ] {
+        assert!(!surface.contains("S3cret"), "secret leaked: {surface}");
+    }
+    assert!(
+        card_shown.contains("sshpass -p *** ssh host-a uptime"),
+        "{card_shown}"
+    );
+    assert!(
+        label.contains("allow actor-a in acme-shop to connect to host-a"),
+        "{label}"
+    );
+}
+
+#[test]
+fn pre_tool_hook_masks_env_and_url_credentials_everywhere() {
+    let (scratch, actor_env, _exe_dir, work, sdir) = setup_remote_studio();
+    let hdir = store::hollywood_dir(&scratch.dir);
+    let user_env = user_env_for(&scratch.dir);
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let core = rt.block_on(FakeCore::spawn(scratch.dir.join("hc.sock")));
+    let mut stage = Stage::for_test(rt.block_on(core.client()));
+    stage.base = scratch.dir.to_path_buf();
+    stage.env_vars = user_env.vars.clone();
+
+    let sig_file = scratch.files.join("signals.jsonl");
+    let hook_args = vec![
+        "--file".into(),
+        sig_file.to_string_lossy().into_owned(),
+        "--runner".into(),
+        "claude".into(),
+    ];
+    for (ev, cmd) in [
+        ("PreToolUse", "SSHPASS=S3cret sshpass -e ssh host-a uptime"),
+        (
+            "PreToolUse",
+            "SSHPASS=S3cret sshpass -e ssh ssh://alice:S3cret@host-b --token Tok3n uptime",
+        ),
+        (
+            "PermissionRequest",
+            "SSHPASS=S3cret sshpass -e ssh host-a uptime",
+        ),
+    ] {
+        let payload = json!({
+            "hook_event_name": ev,
+            "tool_name": "Bash",
+            "tool_input": { "command": cmd },
+            "cwd": work,
+        })
+        .to_string();
+        let mut inp = payload.as_bytes();
+        let mut out = Vec::new();
+        assert_eq!(
+            crate::hook::run_io_env(
+                &hook_args,
+                &actor_env,
+                &work,
+                std::time::Duration::from_secs(2),
+                &mut inp,
+                &mut out,
+            ),
+            ExitCode::SUCCESS
+        );
+        let out_str = String::from_utf8_lossy(&out);
+        assert!(
+            !out_str.contains("S3cret") && !out_str.contains("Tok3n"),
+            "{out_str}"
+        );
+    }
+
+    // Exercise `agy` PreToolUse payload with `SSHPASS=S3cret sshpass -e ssh host-c uptime` as well.
+    let agy_payload = json!({
+        "hookEventName": "PreToolUse",
+        "toolCall": {
+            "name": "run_command",
+            "args": {
+                "CommandLine": "SSHPASS=S3cret sshpass -e ssh host-c uptime",
+                "Cwd": work,
+            }
+        },
+        "cwd": work,
+    })
+    .to_string();
+    let agy_args = vec![
+        "--file".into(),
+        sig_file.to_string_lossy().into_owned(),
+        "--runner".into(),
+        "agy".into(),
+    ];
+    let mut agy_in = agy_payload.as_bytes();
+    let mut agy_out = Vec::new();
+    assert_eq!(
+        crate::hook::run_io_env(
+            &agy_args,
+            &actor_env,
+            &work,
+            std::time::Duration::from_secs(2),
+            &mut agy_in,
+            &mut agy_out,
+        ),
+        ExitCode::SUCCESS
+    );
+    let agy_str = String::from_utf8_lossy(&agy_out);
+    assert!(
+        agy_str.contains("host-c") && !agy_str.contains("S3cret"),
+        "{agy_str}"
+    );
+
+    rt.block_on(stage.propose_outward_async(&hdir)).unwrap();
+    let mut consumer = Consumer::load(&stage.base, crate::live::now_ms());
+    let now_ms = crate::live::now_ms();
+    let hstate = store::load_hstate(&hdir).unwrap();
+    let reqs: Vec<_> = hstate
+        .cards
+        .keys()
+        .enumerate()
+        .map(|(i, id)| {
+            ReqEnvelope::new(
+                &format!("req-show-{i}"),
+                now_ms,
+                &ReqAction::CardShow { id: *id },
+                None,
+            )
+            .unwrap()
+        })
+        .collect();
+    assert!(!reqs.is_empty());
+    core.set_raw_doc(REQ_DOC_NAME, json!({ "schema": REQ_SCHEMA, "queue": reqs }));
+    assert!(rt.block_on(consumer.process(&stage, now_ms)).unwrap());
+    let (_, res_val) = core.doc(RES_DOC_NAME).unwrap();
+
+    let studio_log = fs::read_to_string(sdir.join("events.jsonl")).unwrap();
+    let hollywood_log = fs::read_to_string(hdir.join("events.jsonl")).unwrap();
+    let signals_log = fs::read_to_string(&sig_file).unwrap();
+    let res_text = res_val.to_string();
+    let shown_all: String = hstate
+        .cards
+        .keys()
+        .map(|id| ok(&user_env, &format!("card show c{id}")))
+        .collect::<Vec<_>>()
+        .join("\n");
+
+    for surface in [
+        studio_log.as_str(),
+        hollywood_log.as_str(),
+        signals_log.as_str(),
+        res_text.as_str(),
+        shown_all.as_str(),
+    ] {
+        assert!(
+            !surface.contains("S3cret") && !surface.contains("Tok3n"),
+            "secret leaked: {surface}"
+        );
+    }
 }

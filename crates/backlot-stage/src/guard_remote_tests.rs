@@ -9,7 +9,7 @@ use backlot_model::event::PushPolicy;
 use crate::cli::Env;
 use crate::guard_git::GitContext;
 use crate::guard_remote::{normalize_host, remote_refusal_message};
-use crate::guard_rules::GuardVerdict;
+use crate::guard_rules::{GuardVerdict, cap_command};
 use crate::guard_shell::classify_command_line_with_ctx;
 
 fn ctx_with<'a>(
@@ -227,4 +227,87 @@ fn refusal_message_follows_contract_without_suggesting_workarounds() {
     assert!(declined_msg.contains("the person declined connections to host-a"));
     assert!(declined_msg.contains("don't retry"));
     assert!(declined_msg.contains("tell the producer why it is needed"));
+}
+
+#[test]
+fn cap_command_redacts_secrets_and_preserves_ssh_port() {
+    let cases = [
+        (
+            "sshpass -p S3cret ssh root@192.0.2.10 uptime",
+            "sshpass -p *** ssh root@192.0.2.10 uptime",
+        ),
+        (
+            "sshpass -p 'S3cret pass' ssh root@192.0.2.10 uptime",
+            "sshpass -p *** ssh root@192.0.2.10 uptime",
+        ),
+        (
+            "sshpass -pS3cret ssh -p 2222 host-a uptime",
+            "sshpass -p*** ssh -p 2222 host-a uptime",
+        ),
+        (
+            "ssh -p 2222 root@192.0.2.10 uptime",
+            "ssh -p 2222 root@192.0.2.10 uptime",
+        ),
+        (
+            "SSHPASS=S3cret sshpass -e ssh host-a uptime",
+            "SSHPASS=*** sshpass -e ssh host-a uptime",
+        ),
+        (
+            "env db_password='p w' API_KEY=\"k 2\" tok_token=t9 AUTH_PASSWD=a SECRET_X=b cmd",
+            "env db_password=*** API_KEY=*** tok_token=*** AUTH_PASSWD=*** SECRET_X=*** cmd",
+        ),
+        (
+            "scp ssh://alice:S3cret@host-a:2222/a rsync://bob:pw2@host-b/m",
+            "scp ssh://***@host-a:2222/a rsync://***@host-b/m",
+        ),
+        (
+            "ssh ssh://alice@host-a uptime",
+            "ssh ssh://alice@host-a uptime",
+        ),
+        (
+            "curl --password S3cret --passwd=S2 --token 't 3' --secret=S4 --api-key \"k 5\" https://example.com",
+            "curl --password *** --passwd=*** --token *** --secret=*** --api-key *** https://example.com",
+        ),
+        (
+            "bash -c \"SSHPASS=S3cret sshpass -p S2 ssh -p 2222 host-a uptime\"",
+            "bash -c \"SSHPASS=*** sshpass -p *** ssh -p 2222 host-a uptime\"",
+        ),
+        (
+            "timeout 5 env --unset=HOME SSHPASS=S3cret sshpass -ep'pw s' ssh -p 2222 host-a",
+            "timeout 5 env --unset=HOME SSHPASS=*** sshpass -ep*** ssh -p 2222 host-a",
+        ),
+    ];
+    for (input, expected) in cases {
+        assert_eq!(cap_command(input), expected, "input={input}");
+    }
+    let argv = [
+        "SSHPASS=S3cret",
+        "sshpass",
+        "-p",
+        "S2",
+        "ssh",
+        "-p",
+        "2222",
+        "ssh://alice:S3@host-a",
+        "--token",
+        "T9",
+    ]
+    .into_iter()
+    .map(String::from)
+    .collect::<Vec<_>>();
+    assert_eq!(
+        backlot_model::redact::redact_argv(&argv),
+        vec![
+            "SSHPASS=***",
+            "sshpass",
+            "-p",
+            "***",
+            "ssh",
+            "-p",
+            "2222",
+            "ssh://***@host-a",
+            "--token",
+            "***",
+        ]
+    );
 }

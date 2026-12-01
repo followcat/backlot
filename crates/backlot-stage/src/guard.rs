@@ -249,6 +249,7 @@ pub(crate) fn record_verdict_to_dir(
         return Ok(());
     }
     let cmd_s = cap_command(command);
+    let redacted_argv = backlot_model::redact::redact_argv(argv);
     let cwd_s = cwd.to_string_lossy().into_owned();
 
     let by = EventBy {
@@ -261,7 +262,7 @@ pub(crate) fn record_verdict_to_dir(
         task,
         command: cmd_s.clone(),
         cwd: cwd_s,
-        argv: argv.to_vec(),
+        argv: redacted_argv,
         rule: rule.map(String::from),
         disposition,
         hosts: hosts.to_vec(),

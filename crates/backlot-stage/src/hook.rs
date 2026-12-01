@@ -72,7 +72,8 @@ fn tool_input(payload: &serde_json::Value, cap: usize) -> Option<serde_json::Val
     let input = payload.get("tool_input")?;
     let mut out = serde_json::Map::new();
     if let Some(command) = field(input, "command") {
-        out.insert("command".into(), cut(command, cap).into());
+        let clean = backlot_model::redact::redact_command(command);
+        out.insert("command".into(), cut(&clean, cap).into());
         if let Some(description) = field(input, "description") {
             out.insert("description".into(), cut(description, cap).into());
         }

@@ -85,7 +85,7 @@ fn validate_ask_run_with_ctx(
         ))),
         GuardVerdict::Allow => Err(Fail::refused(format!(
             "'{}' is already allowed without a card",
-            argv.join(" ")
+            backlot_model::redact::redact_command(&argv.join(" "))
         ))),
         GuardVerdict::Refuse { command, rule } => Err(Fail::refused(format!(
             "refused by backlot: {command} cannot run via a card ({rule})"
@@ -547,8 +547,9 @@ pub(crate) fn append_outward_preview(out: &mut String, action: &CardAction) {
         return;
     };
     out.push_str(&format!(
-        "\nstudio: {studio}\nrole: {role}\ncommand: {}\nrepo: {repo}\nremote: {remote_url}\nrule: {rule}",
-        argv.join(" ")
+        "\nstudio: {studio}\nrole: {role}\ncommand: {}\nrepo: {repo}\nremote: {}\nrule: {rule}",
+        backlot_model::redact::redact_command(&argv.join(" ")),
+        backlot_model::redact::redact_command(remote_url),
     ));
     if commits.is_empty() && *commits_total == 0 {
         out.push_str("\ncommits: (none)");

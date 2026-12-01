@@ -85,7 +85,7 @@ impl Stage {
             studio: studio.to_string(),
             role: role_key,
             hosts: missing.clone(),
-            command: req.command.clone(),
+            command: crate::guard_rules::cap_command(&req.command),
             source_seq: req.seq,
         };
         let why = req
@@ -239,7 +239,8 @@ pub(crate) fn append_remote_preview(out: &mut String, action: &CardAction) {
     };
     let _ = write!(
         out,
-        "\nstudio: {studio}\nrole: {role}\nhosts: {}\ncommand: {command}",
-        hosts.join(", ")
+        "\nstudio: {studio}\nrole: {role}\nhosts: {}\ncommand: {}",
+        hosts.join(", "),
+        backlot_model::redact::redact_command(command),
     );
 }
