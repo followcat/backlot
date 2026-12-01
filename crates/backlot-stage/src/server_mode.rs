@@ -147,6 +147,10 @@ pub(crate) fn run(common: &Common, env: &Env) -> Result<String, Fail> {
             "server run runs directly on the server host, not over --remote",
         ));
     }
+    // A new server version refreshes the agent skill copies the manifest
+    // lists, as `stage run` does — never a new place, and never a start
+    // delayed by a skill.
+    let _ = crate::skill::refresh(env);
     let session = effective_session(common);
     let base = server_lock::server_dir(&env.vars);
     let mut guard = ServerLockGuard::acquire(&base, session)?;

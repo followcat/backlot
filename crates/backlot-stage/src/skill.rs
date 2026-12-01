@@ -52,7 +52,7 @@ pub(crate) fn marker_version(content: &str) -> Option<&str> {
 
 /// `<state root>/skills.json` — machine-global, because the installed
 /// files are.
-fn manifest_path(env: &Env) -> PathBuf {
+pub(crate) fn manifest_path(env: &Env) -> PathBuf {
     store::root_dir(&env.vars).join("skills.json")
 }
 

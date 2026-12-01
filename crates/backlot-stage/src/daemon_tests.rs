@@ -964,3 +964,55 @@ async fn deleted_studio_evicts_all_state_and_mid_tick_vanish_never_errors() {
     assert!(res.is_ok(), "{res:?}");
     assert!(!mid.exists());
 }
+
+/// A client installs the agent skill in its own process (the panel's
+/// notice runs `skill::install` in-process): the files and `skills.json`
+/// change and the stage is not told. The next scan sees the new copy
+/// instead of the ten-minute cache, so the notice does not come back.
+#[tokio::test]
+async fn the_skill_state_rescans_when_skills_json_changes() {
+    use backlot_model::skill_summary::{AgentSkillSummary, SkillState};
+
+    let dir = TestDir::new("bl-skill-cache");
+    let home = dir.join("home");
+    fs::create_dir_all(home.join(".claude")).unwrap();
+    let mut vars = BTreeMap::new();
+    vars.insert("HOME".to_string(), home.to_string_lossy().into_owned());
+    vars.insert(
+        "XDG_STATE_HOME".to_string(),
+        dir.join("state").to_string_lossy().into_owned(),
+    );
+    vars.insert(
+        "PATH".to_string(),
+        dir.join("bin").to_string_lossy().into_owned(),
+    );
+    let env = crate::cli::Env { vars: vars.clone() };
+    let file = home.join(".claude/skills/backlot/SKILL.md");
+    fs::create_dir_all(file.parent().unwrap()).unwrap();
+    fs::write(&file, crate::skill::generated("0.0.1")).unwrap();
+    let manifest = crate::skill::manifest_path(&env);
+    fs::create_dir_all(manifest.parent().unwrap()).unwrap();
+    fs::write(
+        &manifest,
+        json!({"version": "0.0.1", "paths": [&file]}).to_string(),
+    )
+    .unwrap();
+
+    let mut stage = stage_on(serve_mute).await;
+    stage.env_vars = vars;
+    let claude = |r: &AgentSkillSummary| {
+        r.rows
+            .iter()
+            .find(|row| row.agent == "claude-code")
+            .map(|row| row.state)
+    };
+    let t0 = 1_000_000;
+    assert_eq!(claude(&stage.skill_state_at(t0)), Some(SkillState::Stale));
+
+    crate::skill::install(&["claude-code".to_string()], false, false, &env).unwrap();
+    assert_eq!(
+        claude(&stage.skill_state_at(t0 + 1_000)),
+        Some(SkillState::Current),
+        "an install outside the stage must not wait for the ten-minute rescan"
+    );
+}
