@@ -161,6 +161,19 @@ fn old_ledger_and_old_summary_default_held_to_false() {
     let sum = summary_for(state);
     assert!(!sum.studios[0].held);
 
+    // Wire deserialization recognizes both new event tags instead of falling back to Unknown.
+    for kind in [
+        EventKind::StudioHeld {
+            reason: Some("keep it".into()),
+        },
+        EventKind::StudioUnheld {},
+    ] {
+        let ev_rec = ev(9, "hollywood", kind.clone());
+        let json_ev = serde_json::to_string(&ev_rec).unwrap();
+        let parsed_ev: crate::event::Event = serde_json::from_str(&json_ev).unwrap();
+        assert_eq!(parsed_ev.kind, kind);
+    }
+
     let json = serde_json::to_string(&sum).unwrap();
     assert!(
         !json.contains("\"held\""),
