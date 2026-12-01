@@ -10,6 +10,8 @@ v0.1.20), see [hc-tui's changelog](https://github.com/followcat/hc-tui/blob/main
 
 ## Unreleased
 
+## 0.6.1 — 2026-12-01
+
 ### Fixed
 
 - **`server adopt` keeps your TUI preferences and a machine's studios.** It used to treat every folder beside the core folders as an old core, so a real adopt would have archived `client-shell` (the TUI's per-connection preferences) and, on a machine, `remote/` (machine studios and their `backlot`). Both are now left alone. A `--dry-run` also shows the plan while a stage is running, noting that the real adopt needs `--stop-stages`, instead of refusing.
