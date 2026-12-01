@@ -387,13 +387,16 @@ fn machine_prompt(
                 Some(prompts::text_sha256(&text)),
                 Some(PathBuf::from(file)),
             )),
+            Err(e) if crate::remote_git::is_unavailable_io(&e) => {
+                Err(Fail::unavailable(format!("prompt: {e}")))
+            }
             Err(e) => {
                 crate::stagelog::stage_log!("{}: prompt render failed on resume: {e}", start.role);
                 Ok((None, None, None))
             }
         };
     }
-    let (file, text) = prepared.map_err(|e| Fail::refused(format!("prompt: {e}")))?;
+    let (file, text) = prepared.map_err(|e| map_launch_io("prompt", e))?;
     let hash = Some(prompts::text_sha256(&text));
     let line = prompts::first_line(Path::new(&file));
     let cmd_prompt = if devin {
@@ -411,6 +414,14 @@ fn machine_prompt(
 /// outer `Option` is the prep's note when a prep ran; the inner result is
 /// that prep's own verdict. `backlot` overrides the shims' and hooks'
 /// program (a machine role's), `None` uses `exe_dir/backlot`.
+fn map_launch_io(label: &str, e: std::io::Error) -> Fail {
+    if crate::remote_git::is_unavailable_io(&e) {
+        Fail::unavailable(format!("{label}: {e}"))
+    } else {
+        Fail::refused(format!("{label}: {e}"))
+    }
+}
+
 fn write_launch_files(
     driver: &dyn crate::driver::MachineDriver,
     prep: &Option<runners::Prep>,
@@ -424,16 +435,15 @@ fn write_launch_files(
         .as_ref()
         .map(|p| runners::prepare_with(driver, p, backlot));
     if let Some(hooks) = hooks {
-        prepare_hooks_with(driver, hooks).map_err(|e| Fail::refused(format!("hook files: {e}")))?;
+        prepare_hooks_with(driver, hooks).map_err(|e| map_launch_io("hook files", e))?;
     } else if let Some(sig) = signals {
-        runners::truncate_signals_with(driver, sig)
-            .map_err(|e| Fail::refused(format!("hook files: {e}")))?;
+        runners::truncate_signals_with(driver, sig).map_err(|e| map_launch_io("hook files", e))?;
     }
     match backlot {
         Some(bin) => crate::guard::prepare_role_bin(driver, role_dir, bin)
-            .map_err(|e| Fail::refused(format!("guard files: {e}")))?,
+            .map_err(|e| map_launch_io("guard files", e))?,
         None => crate::guard::prepare_role_with(driver, role_dir, exe_dir)
-            .map_err(|e| Fail::refused(format!("guard files: {e}")))?,
+            .map_err(|e| map_launch_io("guard files", e))?,
     }
     Ok(prep_result)
 }
@@ -538,13 +548,15 @@ pub(crate) fn role_tab(state: &StudioState, role: &str, task: Option<&str>) -> S
 impl Stage {
     /// Enforce the hub↔machine `backlot --version` handshake before any
     /// role launches on `machine` (B4 slice 8). Returns `true` when launches
-    /// may proceed (`Match` or `Unreachable`) and `false` when the machine's
-    /// binary is missing or mismatches the hub (`Missing`/`Mismatch`).
-    async fn ensure_machine_handshake(
+    /// may proceed (`Match`), `false` when the machine's binary is missing,
+    /// mismatches (`Missing`/`Mismatch`), or is unreachable (`Unreachable`,
+    /// which marks the machine down and pauses cleanly).
+    pub(crate) async fn ensure_machine_handshake_at(
         &self,
         dir: &Path,
         state: &StudioState,
         machine: &str,
+        now_ms: u64,
     ) -> Result<bool, Fail> {
         use crate::machine_backlot::{
             CachedHandshake, Handshake, format_mismatch_line, handshake, read_install_stamp,
@@ -597,6 +609,7 @@ impl Stage {
 
         match &outcome {
             Handshake::Match { .. } => {
+                self.mark_machine_up(Some(machine), now_ms);
                 for a in cur
                     .open_attention()
                     .filter(|a| a.reason == reasons::MACHINE_BACKLOT_VERSION)
@@ -612,6 +625,7 @@ impl Stage {
                 Ok(true)
             }
             Handshake::Missing { .. } | Handshake::Mismatch { .. } => {
+                self.mark_machine_up(Some(machine), now_ms);
                 if !cur
                     .open_attention()
                     .any(|a| a.reason == reasons::MACHINE_BACKLOT_VERSION)
@@ -632,7 +646,10 @@ impl Stage {
                 }
                 Ok(false)
             }
-            Handshake::Unreachable { .. } => Ok(true),
+            Handshake::Unreachable { .. } => {
+                self.mark_machine_down(Some(machine), now_ms);
+                Ok(false)
+            }
         }
     }
 
@@ -646,16 +663,13 @@ impl Stage {
         dir: &Path,
         state: &StudioState,
         studio: &str,
-        machine: &str,
         start: &Start,
         area: &workareas::Area,
+        now_ms: u64,
     ) -> Result<Result<String, AreaFail>, Fail> {
-        // Resolve `<machine base>` (`worker_dir`) on the first start even for
-        // `no_git` studios so role files, shims and `guard.json` land on the
-        // machine rather than the hub (B4 slice 7).
-        // The base: the recorded `worker_dir`, or one `machine.exec` that
-        // finds the machine's state dir. A replay reads the recorded path
-        // and never calls the machine again.
+        let Some(machine) = state.studio.as_ref().and_then(|s| s.machine.as_deref()) else {
+            return Ok(Err(AreaFail::Git("missing machine".into())));
+        };
         let base = match state.studio.as_ref().and_then(|s| s.worker_dir.clone()) {
             Some(base) => base,
             None => {
@@ -663,10 +677,8 @@ impl Stage {
                 let state_dir = if let Some(state_dir) = cached_state_dir {
                     state_dir
                 } else {
-                    // One blocking `machine.exec` finds the state dir; run it
-                    // off the current-thread runtime so the core's pump can
-                    // deliver the reply.
-                    let exec = self.exec_bridge.clone();
+                    let unavail = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+                    let exec = self.tracked_exec_bridge(unavail.clone());
                     let machine_name = machine.to_string();
                     let found = tokio::task::spawn_blocking(move || {
                         crate::remote_git::exec_line(
@@ -678,9 +690,19 @@ impl Stage {
                     })
                     .await
                     .map_err(|e| Fail::refused(format!("machine exec task: {e}")))?;
+                    if unavail.load(std::sync::atomic::Ordering::Relaxed) {
+                        self.mark_machine_down(Some(machine), now_ms);
+                        return Err(Fail::unavailable(
+                            "machine unreachable during state dir probe",
+                        ));
+                    }
                     match found {
                         Ok(out) if out.code == 0 => out.stdout,
                         Ok(out) => return Ok(Err(AreaFail::Git(workareas::err_line(&out)))),
+                        Err(e) if e.is_unavailable() => {
+                            self.mark_machine_down(Some(machine), now_ms);
+                            return Err(Fail::unavailable(e.line()));
+                        }
                         Err(e) => return Ok(Err(AreaFail::Git(e.line()))),
                     }
                 };
@@ -695,22 +717,13 @@ impl Stage {
         if start.no_git {
             return Ok(Ok(start.repo.clone()));
         }
-        // The clone source is resolved on the hub first (B4 slice 4,
-        // decision 7): a URL is used as given, a hub repo becomes its
-        // `remote.origin.url`, a hub repo with no origin is refused, and a
-        // path on the machine passes through. This runs real `git` on the
-        // hub, cheap and off the machine.
         let source = match workareas::resolve_clone_source(&start.repo) {
             Ok(source) => source,
             Err(fail) => return Ok(Err(fail)),
         };
-        // Git runs on the machine through `machine.exec{on}`. The git seam
-        // is synchronous but the stage's runtime is current-thread and the
-        // core's pump runs on it, so a blocking remote git call must run on
-        // a blocking thread — otherwise the pump could never deliver the
-        // reply and the tick would deadlock.
         let machine_name = machine.to_string();
-        let exec = self.exec_bridge.clone();
+        let unavail = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let exec = self.tracked_exec_bridge(unavail.clone());
         let base_in = base.clone();
         let studio_in = studio.to_string();
         let area_in = area.clone();
@@ -722,12 +735,7 @@ impl Stage {
                 exec,
             );
             let mut git = remote.owned_git();
-            // The clean clone: a machine studio binds a clone the stage
-            // makes from the resolved source — a path on the machine or a
-            // git URL — never the person's working checkout (decision 7).
             let repo = workareas::ensure_clone(&mut *git, &source, &base_in)?;
-            // The worktrees go under the machine base. A workspace on a
-            // machine is a single clone, so `members` is empty here.
             workareas::ensure(
                 &mut *git,
                 &studio_in,
@@ -740,6 +748,12 @@ impl Stage {
         })
         .await
         .map_err(|e| Fail::refused(format!("machine git task: {e}")))?;
+        if unavail.load(std::sync::atomic::Ordering::Relaxed) {
+            self.mark_machine_down(Some(machine), now_ms);
+            return Err(Fail::unavailable(
+                "machine unreachable during work area setup",
+            ));
+        }
         Ok(ensured.map(|p| p.to_string_lossy().into_owned()))
     }
 
@@ -757,7 +771,7 @@ impl Stage {
     /// once per role and reason — reports `false` so the tick's
     /// real-launch slot is handed back, and the start is retried
     /// next tick. `true` is accepted; a dead wire is fatal.
-    async fn launch(&self, call: LaunchCall<'_>) -> Result<bool, Fail> {
+    async fn launch(&self, call: LaunchCall<'_>, now_ms: u64) -> Result<bool, Fail> {
         let LaunchCall {
             studio,
             dir,
@@ -769,11 +783,6 @@ impl Stage {
             cwd,
             prompt_notice,
         } = call;
-        // A machine studio's role files (hooks, shims, prep) land on the
-        // machine through the remote driver; a hub role's on the hub
-        // through the stage's own. The cwd is the work area `ensure`
-        // produced: a hub path for a hub studio, the machine work area for
-        // a machine studio (B4 slice 3).
         let machine = state.studio.as_ref().and_then(|s| s.machine.clone());
         let base = state.studio.as_ref().and_then(|s| s.worker_dir.clone());
         let remote;
@@ -789,16 +798,7 @@ impl Stage {
             }
             None => &*self.driver,
         };
-        // The `backlot` a machine role's shims and hooks name: one shared
-        // executable per machine at `<machine state>/backlot/remote/bin/backlot`,
-        // beside `…/remote/<studio>/` (B4 slice 8).
         let machine_backlot = base.as_deref().map(workareas::machine_bin_for_base);
-        // The role's files — runner prep, hook settings/signals, guard
-        // shims — are written before `terminal.run`. A hub role writes
-        // them on the hub through `self.driver`; a machine role writes
-        // them on the machine through the remote driver, whose file calls
-        // block on the worker bridge and so run off the current-thread
-        // runtime (the `machine.exec` rule). The result is the prep note.
         let role_dir = match (&machine, &base) {
             (Some(_), Some(base)) => Path::new(base).join("roles").join(&start.role),
             _ => dir.join("roles").join(&start.role),
@@ -813,15 +813,13 @@ impl Stage {
             .as_ref()
             .and_then(runners::prep_signals_file)
             .map(Path::to_path_buf);
-        let exec_b = self.exec_bridge.clone();
-        let files_b = self.files_bridge.clone();
         let machine_in = machine.clone();
         let prep_result = match machine_in {
             Some(name) => {
-                // `self.git` is an `Rc` and cannot cross a thread; the
-                // machine's git runs through the exec bridge anyway, so the
-                // blocking thread builds its own runner.
-                tokio::task::spawn_blocking(move || {
+                let unavail = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+                let exec_b = self.tracked_exec_bridge(unavail.clone());
+                let files_b = self.tracked_file_bridge(unavail.clone());
+                let written = tokio::task::spawn_blocking(move || {
                     let remote = crate::driver::HcRemoteDriver::with_bridges(
                         name,
                         crate::driver::shared_git(),
@@ -839,7 +837,14 @@ impl Stage {
                     )
                 })
                 .await
-                .map_err(|e| Fail::refused(format!("machine files task: {e}")))??
+                .map_err(|e| Fail::refused(format!("machine files task: {e}")))?;
+                if unavail.load(std::sync::atomic::Ordering::Relaxed)
+                    || matches!(written, Err(Fail::Unavailable(_)))
+                {
+                    self.mark_machine_down(machine.as_deref(), now_ms);
+                    return Ok(false);
+                }
+                written?
             }
             None => write_launch_files(
                 &*self.driver,
@@ -939,10 +944,16 @@ impl Stage {
         // the role, and resolve the machine's own PATH (never the hub's).
         let term_env = match &machine {
             Some(machine_name) => {
-                self.sync_guard_snapshot(studio, dir, true).await;
+                self.sync_guard_snapshot_at(studio, dir, true, now_ms).await;
+                if self.is_machine_down(Some(machine_name)) {
+                    return Ok(false);
+                }
                 let machine_env = self
-                    .machine_launch_env(machine_name, &start.actor.runner)
+                    .machine_launch_env(machine_name, &start.actor.runner, now_ms)
                     .await;
+                if self.is_machine_down(Some(machine_name)) {
+                    return Ok(false);
+                }
                 role_env_machine(
                     studio,
                     start,
@@ -978,8 +989,12 @@ impl Stage {
                 },
             )
             .await;
+        self.observe_machine_call(machine.as_deref(), &run, now_ms);
         let address = match run {
             Ok(r) => r.terminal.address,
+            Err(ref err) if machine.is_some() && crate::driver::is_line_down_call_error(err) => {
+                return Ok(false);
+            }
             Err(CallError::Rpc(e)) => {
                 crate::stagelog::stage_log!("terminal.run {} refused: {e}", start.terminal);
                 if !attention_open(state, &start.role, reasons::LAUNCH_REFUSED) {
@@ -1065,6 +1080,7 @@ impl Stage {
     /// is the tick's one-real-launch allowance: a deferred start
     /// waits for the next tick. `blocked` is every `(runner, folder)`
     /// with a live post-launch role still missing its session id.
+    #[cfg(test)]
     pub(crate) async fn act(
         &self,
         studio: &str,
@@ -1074,6 +1090,33 @@ impl Stage {
         real_slot_free: &mut bool,
         blocked: &std::collections::BTreeSet<(String, String)>,
     ) -> Result<(), Fail> {
+        self.act_at(
+            studio,
+            dir,
+            state,
+            action,
+            real_slot_free,
+            blocked,
+            crate::live::now_ms(),
+        )
+        .await
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) async fn act_at(
+        &self,
+        studio: &str,
+        dir: &Path,
+        state: &StudioState,
+        action: &Action,
+        real_slot_free: &mut bool,
+        blocked: &std::collections::BTreeSet<(String, String)>,
+        now_ms: u64,
+    ) -> Result<(), Fail> {
+        let studio_machine = state.studio.as_ref().and_then(|s| s.machine.as_deref());
+        if self.is_machine_down(studio_machine) {
+            return Ok(());
+        }
         match action {
             Action::Lost { role, reason } => {
                 record(
@@ -1204,14 +1247,22 @@ impl Stage {
                 let area = workareas::area_of(start);
                 let machine = state.studio.as_ref().and_then(|s| s.machine.clone());
                 if let Some(name) = machine.as_deref()
-                    && !self.ensure_machine_handshake(dir, state, name).await?
+                    && !self
+                        .ensure_machine_handshake_at(dir, state, name, now_ms)
+                        .await?
                 {
                     return Ok(());
                 }
                 let ensured = match &machine {
-                    Some(name) => {
-                        self.ensure_machine_area(dir, state, studio, name, start, &area)
-                            .await?
+                    Some(_) => {
+                        match self
+                            .ensure_machine_area(dir, state, studio, start, &area, now_ms)
+                            .await
+                        {
+                            Ok(res) => res,
+                            Err(Fail::Unavailable(_)) => return Ok(()),
+                            Err(e) => return Err(e),
+                        }
                     }
                     None => workareas::ensure(
                         &mut *self.driver.git(),
@@ -1290,8 +1341,10 @@ impl Stage {
                     (Some(name), Some(base)) => {
                         let machine_name = name.clone();
                         let base_in = base.clone();
-                        let exec = self.exec_bridge.clone();
-                        let files = self.files_bridge.clone();
+                        let unavail =
+                            std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+                        let exec = self.tracked_exec_bridge(unavail.clone());
+                        let files = self.tracked_file_bridge(unavail.clone());
                         let hub_dir = dir.to_path_buf();
                         let studio_in = studio.to_string();
                         let cwd_in = cwd.clone();
@@ -1299,7 +1352,7 @@ impl Stage {
                         let state_in = state.clone();
                         let resume = start.resume.is_some();
                         let devin = start.actor.runner == "devin";
-                        tokio::task::spawn_blocking(move || {
+                        let res = tokio::task::spawn_blocking(move || {
                             machine_prompt(
                                 &machine_name,
                                 &base_in,
@@ -1315,7 +1368,14 @@ impl Stage {
                             )
                         })
                         .await
-                        .map_err(|e| Fail::refused(format!("machine prompt task: {e}")))??
+                        .map_err(|e| Fail::refused(format!("machine prompt task: {e}")))?;
+                        if unavail.load(std::sync::atomic::Ordering::Relaxed)
+                            || matches!(res, Err(Fail::Unavailable(_)))
+                        {
+                            self.mark_machine_down(machine.as_deref(), now_ms);
+                            return Ok(());
+                        }
+                        res?
                     }
                     _ => match &start.resume {
                         Some(_) => match prompts::prepare(dir, studio, start, state) {
@@ -1455,17 +1515,20 @@ impl Stage {
                             .first()
                             .and_then(|program| self.runner_version(program));
                         if !self
-                            .launch(LaunchCall {
-                                studio,
-                                dir,
-                                state,
-                                start: &start,
-                                launch: launch.as_ref(),
-                                runner_env,
-                                prompt_hash,
-                                cwd: &cwd,
-                                prompt_notice,
-                            })
+                            .launch(
+                                LaunchCall {
+                                    studio,
+                                    dir,
+                                    state,
+                                    start: &start,
+                                    launch: launch.as_ref(),
+                                    runner_env,
+                                    prompt_hash,
+                                    cwd: &cwd,
+                                    prompt_notice,
+                                },
+                                now_ms,
+                            )
                             .await?
                         {
                             *real_slot_free = true;

@@ -69,8 +69,17 @@ pub fn maybe_role(args: &[String], env: &Env) -> Option<ExitCode> {
         Ok(action) => action,
         Err(e) => return Some(report(Err(e))),
     };
-    let out = crate::role_map::run(env, action, endpoint, crate::role_client::DEFAULT_WAIT);
+    let wait = role_wait(env);
+    let out = crate::role_map::run(env, action, endpoint, wait);
     Some(report(out))
+}
+
+fn role_wait(env: &Env) -> std::time::Duration {
+    env.get("BACKLOT_ROLE_WAIT_MS")
+        .and_then(|raw| raw.parse::<u64>().ok())
+        .filter(|&ms| ms > 0)
+        .map(|ms| std::time::Duration::from_millis(ms).min(crate::role_client::DEFAULT_WAIT))
+        .unwrap_or(crate::role_client::DEFAULT_WAIT)
 }
 
 /// The commands a machine role may run on its own without a ledger: `help`,
@@ -158,6 +167,10 @@ fn role_endpoint(env: &Env) -> Option<hc_proto::endpoint::Endpoint> {
     .ok()
 }
 
+/// Exit code when the role CLI's hub reply wait times out (EX_TEMPFAIL —
+/// distinct from a `1` refusal or `2` usage error).
+pub(crate) const EXIT_UNAVAILABLE: u8 = 75;
+
 fn report(out: Result<String, Fail>) -> ExitCode {
     match out {
         Ok(text) => {
@@ -169,6 +182,10 @@ fn report(out: Result<String, Fail>) -> ExitCode {
         Err(Fail::Usage(msg)) => {
             eprintln!("{msg}");
             ExitCode::from(2)
+        }
+        Err(Fail::Unavailable(msg)) => {
+            eprintln!("{msg}");
+            ExitCode::from(EXIT_UNAVAILABLE)
         }
         Err(Fail::Refused(msg) | Fail::Core(msg)) => {
             eprintln!("{msg}");

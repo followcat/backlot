@@ -202,6 +202,7 @@ fn acted_since(
 /// stretch and probe bookkeeping and this stays pure. At most one
 /// nudge per owner per plan: a second owed step waits for the first's
 /// delivery, which makes the owner not idle anyway.
+#[cfg(test)]
 pub fn plan(
     state: &StudioState,
     wanted: &BTreeSet<String>,
@@ -209,6 +210,18 @@ pub fn plan(
     moved: impl Fn(&str) -> Option<u64>,
     working_progress: impl Fn(&str) -> Option<RoleLastEvent>,
     now_ms: u64,
+) -> Vec<Move> {
+    plan_with_floor(state, wanted, idle, moved, working_progress, now_ms, 0)
+}
+
+pub(crate) fn plan_with_floor(
+    state: &StudioState,
+    wanted: &BTreeSet<String>,
+    idle: impl Fn(&str) -> Option<u64>,
+    moved: impl Fn(&str) -> Option<u64>,
+    working_progress: impl Fn(&str) -> Option<RoleLastEvent>,
+    now_ms: u64,
+    floor_ms: u64,
 ) -> Vec<Move> {
     let steps = next_steps(state);
     let mut out = Vec::new();
@@ -238,7 +251,7 @@ pub fn plan(
         let answer_restart = ask_answer_restart_ms(state, s).unwrap_or(0);
         match nudge_for(state, s.key) {
             Some(m) if m.delivered => {
-                let delivered = m.delivered_ms.unwrap_or(m.ts_ms);
+                let delivered = m.delivered_ms.unwrap_or(m.ts_ms).max(floor_ms);
                 // An actor's delivery step earns one firmer nudge: the
                 // first was delivered, nothing that counts landed since,
                 // and it sat idle past `nudge_after_s` again. Real work
@@ -248,8 +261,9 @@ pub fn plan(
                     && !worked_since
                     && !second_sent(state, s.key)
                     && idle(&s.owner).is_some_and(|stretch| {
-                        now_ms.saturating_sub(delivered.max(stretch).max(answer_restart))
-                            >= nudge_ms
+                        now_ms.saturating_sub(
+                            delivered.max(stretch).max(answer_restart).max(floor_ms),
+                        ) >= nudge_ms
                     })
                 {
                     out.push(Move::NudgeAgain { step: s.clone() });
@@ -258,7 +272,10 @@ pub fn plan(
                 // The nudge landed `escalate_after_s` ago, and the
                 // owner has done nothing that counts for as long —
                 // still owed, still idle: the user's step now.
-                let quiet_since = delivered.max(worked_ms(&s.owner)).max(answer_restart);
+                let quiet_since = delivered
+                    .max(worked_ms(&s.owner))
+                    .max(answer_restart)
+                    .max(floor_ms);
                 if now_ms.saturating_sub(quiet_since) >= escalate_ms
                     && idle(&s.owner).is_some()
                     && !state
@@ -285,8 +302,9 @@ pub fn plan(
                         .max(answer_restart)
                         .max(stretch)
                         .max(worked_ms(&s.owner))
+                        .max(floor_ms)
                 } else {
-                    s.since_ms.max(answer_restart).max(stretch)
+                    s.since_ms.max(answer_restart).max(stretch).max(floor_ms)
                 };
                 if now_ms.saturating_sub(after) >= nudge_ms {
                     out.push(Move::Nudge { step: s.clone() });
@@ -383,6 +401,11 @@ impl Stage {
         live: &[LiveTerminal],
         now_ms: u64,
     ) -> Result<(), Fail> {
+        let machine = state.studio.as_ref().and_then(|s| s.machine.as_deref());
+        if self.is_machine_down(machine) {
+            return Ok(());
+        }
+        let floor_ms = self.line_up_since(machine);
         let mut idle: BTreeMap<String, u64> = BTreeMap::new();
         for (key, role) in &state.roles {
             let pair = (studio.to_string(), key.clone());
@@ -397,7 +420,9 @@ impl Stage {
                 && !queued_for(state, key);
             let mut map = self.idle_since.borrow_mut();
             if is_idle {
-                idle.insert(key.clone(), *map.entry(pair).or_insert(now_ms));
+                let since = map.entry(pair).or_insert(now_ms);
+                *since = (*since).max(floor_ms);
+                idle.insert(key.clone(), *since);
             } else {
                 map.remove(&pair);
             }
@@ -408,6 +433,7 @@ impl Stage {
                 .borrow()
                 .get(&(studio.to_string(), role.to_string()))
                 .and_then(|ev| ev.work_area_moved_ms())
+                .map(|t| t.max(floor_ms))
         };
         let working_progress = |role: &str| {
             self.working_progress
@@ -415,13 +441,14 @@ impl Stage {
                 .get(&(studio.to_string(), role.to_string()))
                 .cloned()
         };
-        for mv in plan(
+        for mv in plan_with_floor(
             state,
             &wanted,
             |r| idle.get(r).copied(),
             moved,
             working_progress,
             now_ms,
+            floor_ms,
         ) {
             match mv {
                 Move::Nudge { step } => {

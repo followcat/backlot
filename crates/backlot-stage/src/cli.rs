@@ -77,6 +77,8 @@ pub enum Fail {
     Usage(String),
     Refused(String),
     Core(String),
+    /// Hub or machine core is temporarily unreachable (distinct from a refusal).
+    Unavailable(String),
 }
 
 impl Fail {
@@ -89,21 +91,26 @@ impl Fail {
     pub fn core(msg: impl Into<String>) -> Self {
         Fail::Core(msg.into())
     }
+    pub fn unavailable(msg: impl Into<String>) -> Self {
+        Fail::Unavailable(msg.into())
+    }
     /// The message for logging or reporting.
     pub fn message(&self) -> &str {
         match self {
-            Fail::Usage(m) | Fail::Refused(m) | Fail::Core(m) => m,
+            Fail::Usage(m) | Fail::Refused(m) | Fail::Core(m) | Fail::Unavailable(m) => m,
         }
     }
     /// A failed core call into the right failure: a dead wire —
     /// `Closed` or `Protocol` — is `Core`, the one error a stage tick
-    /// must not walk past; anything else is one studio's `Refused`,
-    /// logged once and retried on a later pass. `Rpc` verdicts are
-    /// usually filtered before this and mean `Refused` here too.
+    /// must not walk past; a machine/proxy `unavailable` RPC is
+    /// `Unavailable`; anything else is one studio's `Refused`.
     pub fn call(e: CallError) -> Self {
         match e {
             CallError::Closed | CallError::Protocol(_) => {
                 Fail::core(format!("core call failed: {e}"))
+            }
+            CallError::Rpc(ref rpc) if rpc.is_kind(hc_proto::jsonrpc::error_kind::UNAVAILABLE) => {
+                Fail::unavailable(format!("core call failed: {e}"))
             }
             _ => Fail::refused(format!("core call failed: {e}")),
         }
@@ -922,6 +929,10 @@ pub fn maybe_run(args: &[String]) -> Option<ExitCode> {
         Err(Fail::Usage(msg)) => {
             eprintln!("{msg}");
             ExitCode::from(2)
+        }
+        Err(Fail::Unavailable(msg)) => {
+            eprintln!("{msg}");
+            ExitCode::from(crate::role_dispatch::EXIT_UNAVAILABLE)
         }
         Err(Fail::Refused(msg) | Fail::Core(msg)) => {
             eprintln!("{msg}");

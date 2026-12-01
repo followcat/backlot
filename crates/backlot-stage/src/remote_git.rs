@@ -26,8 +26,10 @@ use crate::gitcmd::{GitOut, GitRun};
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum ExecError {
     /// The core answered a structured error (usually: unsupported, or
-    /// the machine is unreachable).
+    /// permission/shape error).
     Rpc(String),
+    /// The machine or core is unreachable (`unavailable`).
+    Unavailable(String),
     /// No reply inside the call's own deadline.
     Timeout,
     /// The wire is gone; the stage is fatal on this as it is on any
@@ -46,10 +48,15 @@ pub(crate) enum ExecError {
 }
 
 impl ExecError {
+    /// Whether this failure came from an unreachable machine (`unavailable`).
+    pub(crate) fn is_unavailable(&self) -> bool {
+        matches!(self, ExecError::Unavailable(_))
+    }
+
     /// The one-line reason a git shim puts in `GitOut::stderr`.
     pub(crate) fn line(&self) -> String {
         match self {
-            ExecError::Rpc(e) => e.clone(),
+            ExecError::Rpc(e) | ExecError::Unavailable(e) => e.clone(),
             ExecError::Timeout => "machine.exec timed out".into(),
             ExecError::Closed => "the core connection closed".into(),
             ExecError::Unsupported(e) => format!("machine.exec unsupported: {e}"),
@@ -63,6 +70,9 @@ impl ExecError {
 impl From<CallError> for ExecError {
     fn from(e: CallError) -> ExecError {
         match e {
+            CallError::Rpc(r) if r.is_kind(hc_proto::jsonrpc::error_kind::UNAVAILABLE) => {
+                ExecError::Unavailable(r.to_string())
+            }
             CallError::Rpc(r) => ExecError::Rpc(r.to_string()),
             CallError::Timeout => ExecError::Timeout,
             CallError::Closed => ExecError::Closed,
@@ -82,12 +92,19 @@ impl ExecError {
     }
 }
 
+/// Whether an `io::Error` came from an `unavailable` remote machine call.
+pub(crate) fn is_unavailable_io(e: &std::io::Error) -> bool {
+    e.kind() == std::io::ErrorKind::NotConnected
+}
+
 /// The `io::Error` a failed `file.*` call becomes for the synchronous
-/// driver seam: `NotFound` for a missing file, so a reader can tell it
-/// apart from a wire failure, and the line otherwise.
+/// driver seam: `NotFound` for a missing file, `NotConnected` for an
+/// unreachable machine (`unavailable`), and `Other` otherwise.
 pub(crate) fn file_io(e: &ExecError) -> std::io::Error {
     if e.is_not_found() {
         std::io::Error::new(std::io::ErrorKind::NotFound, e.line())
+    } else if e.is_unavailable() {
+        std::io::Error::new(std::io::ErrorKind::NotConnected, e.line())
     } else {
         std::io::Error::other(e.line())
     }

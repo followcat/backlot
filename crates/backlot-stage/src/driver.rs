@@ -131,6 +131,14 @@ pub trait MachineDriver {
     }
 }
 
+/// Whether a failed RPC means the remote machine line is down (`unavailable`).
+pub(crate) fn is_line_down_call_error(err: &CallError) -> bool {
+    matches!(
+        err,
+        CallError::Rpc(rpc) if rpc.is_kind(hc_proto::jsonrpc::error_kind::UNAVAILABLE)
+    )
+}
+
 /// The git runner shared by a [`LocalDriver`] and the
 /// [`crate::daemon::Stage`] whose field the check and liveness tests
 /// replace.

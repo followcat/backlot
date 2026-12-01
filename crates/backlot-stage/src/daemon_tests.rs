@@ -264,6 +264,7 @@ async fn a_corrupt_ledger_is_skipped_until_it_loads() {
         terms: Vec::new(),
         finished: Vec::new(),
         doing: BTreeMap::new(),
+        machines: Vec::new(),
     };
 
     stage.tick(&live).await.unwrap();
@@ -313,6 +314,7 @@ async fn a_repaired_ledger_recovers_at_the_same_length() {
         terms: Vec::new(),
         finished: Vec::new(),
         doing: BTreeMap::new(),
+        machines: Vec::new(),
     };
 
     stage.tick(&live).await.unwrap();
@@ -358,6 +360,7 @@ async fn a_failing_pass_does_not_end_the_tick() {
         terms: Vec::new(),
         finished: Vec::new(),
         doing: BTreeMap::new(),
+        machines: Vec::new(),
     };
 
     stage.tick(&live).await.unwrap();
@@ -415,6 +418,7 @@ fn a_failed_refresh_keeps_the_last_inventory() {
             .collect(),
         finished: Vec::new(),
         doing: BTreeMap::new(),
+        machines: Vec::new(),
     };
     assert!(matches!(
         keep_or_fail(Err(Fail::core("gone")), inv(0)),
@@ -441,6 +445,7 @@ async fn a_timed_out_call_does_not_end_the_tick() {
         terms: Vec::new(),
         finished: Vec::new(),
         doing: BTreeMap::new(),
+        machines: Vec::new(),
     };
     // `Stage` is !Sync, so the tick stays on this task while a
     // helper walks the paused clock past each call deadline.
@@ -469,6 +474,7 @@ async fn a_dead_wire_ends_the_tick() {
         terms: Vec::new(),
         finished: Vec::new(),
         doing: BTreeMap::new(),
+        machines: Vec::new(),
     };
     let err = stage.tick(&live).await.unwrap_err();
     assert!(matches!(err, Fail::Core(_)), "{err:?}");
@@ -484,6 +490,7 @@ async fn a_failing_pass_shows_then_clears() {
         terms: Vec::new(),
         finished: Vec::new(),
         doing: BTreeMap::new(),
+        machines: Vec::new(),
     };
     let mut stage = stage_on(serve_no_run).await;
     stage.base = base.to_path_buf();
@@ -875,6 +882,7 @@ async fn deleted_studio_evicts_all_state_and_mid_tick_vanish_never_errors() {
         terms: Vec::new(),
         finished: Vec::new(),
         doing: BTreeMap::new(),
+        machines: Vec::new(),
     };
 
     stage.tick(&inv).await.unwrap();

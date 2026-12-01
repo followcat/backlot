@@ -30,7 +30,9 @@ fn argv_ok(env: &Env, argv: &[&str]) -> String {
     match run(&owned, env) {
         Ok(out) => out,
         Err(Fail::Usage(m)) => panic!("usage error on '{argv:?}': {m}"),
-        Err(Fail::Refused(m) | Fail::Core(m)) => panic!("refused on '{argv:?}': {m}"),
+        Err(Fail::Refused(m) | Fail::Core(m) | Fail::Unavailable(m)) => {
+            panic!("refused on '{argv:?}': {m}")
+        }
     }
 }
 

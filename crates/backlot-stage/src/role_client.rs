@@ -6,7 +6,8 @@
 //! (the machine's own, pinned by `HC_SESSION`/`HC_SOCKET`), waits for the
 //! matching answer in `bl.a.<rid>`, and prints whatever the hub answered.
 //! It never appends to a ledger it does not have and never pretends success:
-//! a timeout says the hub has not answered (the line may be down).
+//! a timeout returns exit `75` (`Fail::Unavailable`) stating that the hub is
+//! unreachable and the action will be recorded when the line returns.
 //!
 //! Only ledger verbs reach here; person-only verbs are refused before this
 //! branch exactly as on the hub. Bodies travel as text inside the request.
@@ -106,8 +107,8 @@ impl RoleLink {
                 return Ok(ack);
             }
             let Some(rem) = deadline.checked_duration_since(Instant::now()) else {
-                return Err(Fail::refused(
-                    "the hub has not answered (the line may be down)",
+                return Err(Fail::unavailable(
+                    "hub unreachable; the action will be recorded when the line returns",
                 ));
             };
             tokio::time::sleep(rem.min(POLL)).await;

@@ -82,16 +82,22 @@ impl Stage {
         w: &Watched<'_>,
         now_ms: u64,
     ) -> Result<(), Fail> {
+        let machine_name = w.state.studio.as_ref().and_then(|s| s.machine.as_deref());
+        if self.is_machine_down(machine_name) {
+            return Ok(());
+        }
         let pair = (studio.to_string(), w.role.to_string());
         if !work_due(self.work_looked.borrow().get(&pair).copied(), now_ms) {
             return Ok(());
         }
-        self.work_looked.borrow_mut().insert(pair.clone(), now_ms);
-        let text = match self.driver.read(&self.client, &w.term.address).await {
+        let read_res = self.driver.read(&self.client, &w.term.address).await;
+        self.observe_machine_call(machine_name, &read_res, now_ms);
+        let text = match read_res {
             Ok(r) => r.text,
             Err(CallError::Rpc(_)) => return Ok(()),
             Err(e) => return Err(Fail::call(e)),
         };
+        self.work_looked.borrow_mut().insert(pair.clone(), now_ms);
         // Signals first (S9f): the last state-mapping line the
         // role's own session sent is its state; the screen answers
         // when the session sent nothing — every other runner, and
@@ -117,13 +123,18 @@ impl Stage {
             (Some(name), Some(base), Some(_)) => {
                 let sig_rel = format!("roles/{}/signals.jsonl", w.role);
                 let sig_path = format!("{}/{}", base.trim_end_matches('/'), sig_rel);
-                let exec = self.exec_bridge.clone();
+                let unavail = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+                let exec = self.tracked_exec_bridge(unavail.clone());
                 let machine_name = name.clone();
                 let read = tokio::task::spawn_blocking(move || {
                     signals::tail_remote(&exec, &machine_name, &sig_path)
                 })
                 .await
                 .ok();
+                if unavail.load(std::sync::atomic::Ordering::Relaxed) {
+                    self.mark_machine_down(Some(name), now_ms);
+                    return Ok(());
+                }
                 match read {
                     Some(signals::RemoteTail::Text(t)) => {
                         self.machine_tail
