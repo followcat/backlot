@@ -513,7 +513,7 @@ pub(crate) fn exec_event(
                 session: env.get("HC_TERMINAL_ID").map(String::from),
             }
         }
-        Cmd::Progress { source } => {
+        Cmd::Progress { source, .. } => {
             check_identity(&common, env)?;
             let env_role = env.get("BACKLOT_ROLE").filter(|s| !s.is_empty());
             let env_studio = env.get("BACKLOT_STUDIO").filter(|s| !s.is_empty());

@@ -16,8 +16,7 @@ pub(crate) const U_TELL: &str = "usage: backlot tell <role> (--file <f> | --text
 pub(crate) const U_DECIDE: &str = "usage: backlot decide --id AD-<n> --file <path> [--supersedes AD-<m>] [--notify <roles>|active-actors]";
 pub(crate) const U_REPO_NOTE: &str = "usage: backlot repo-note propose --id <slug> --text <text> --why <reason>\n       backlot repo-note show [--repo <path>]\n       backlot repo-note remove --id <slug> [--repo <path>]";
 pub(crate) const U_MSG: &str = "usage: backlot msg show <seq> [--json]\n       backlot --remote <host> msg show <seq> [--json]";
-pub(crate) const U_PROGRESS: &str =
-    "usage: backlot progress (<line> | --file <f> | --text <msg> | --stdin)";
+pub(crate) const U_PROGRESS: &str = "usage: backlot progress [--kind finding|decision|milestone] (<line> | --file <f> | --text <msg> | --stdin)";
 pub(crate) const U_TASK: &str = "usage: backlot task new --title <t> --kind <k> --acceptance-file <f> [--depends-on <id>...]\n       backlot task pause|resume|abandon|takeover --task <id> --reason <r>";
 pub(crate) const U_CAST: &str = "usage: backlot cast --task <id> --actor <name> [--reason <r>] [--priority low|normal|high] [--readonly]\n       backlot cast --task <id> --suggest [--json]";
 pub(crate) const U_PRIORITY: &str = "usage: backlot priority --task <id> --level low|normal|high";

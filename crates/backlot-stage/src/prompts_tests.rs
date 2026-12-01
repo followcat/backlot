@@ -626,6 +626,21 @@ fn hollywood_prompt_commands_parse_and_stay_preallowed() {
     assert!(seen > 0, "the reference names no runnable command");
 }
 
+/// Every tell or report to the person opens with the outcome and the
+/// approach, never with bookkeeping.
+#[test]
+fn producer_tells_open_with_the_outcome_and_approach() {
+    let text = template(RoleKind::Producer);
+    assert!(
+        text.contains("opens with the outcome and the approach"),
+        "producer.md misses the opening rule"
+    );
+    assert!(
+        text.contains("never opens with bookkeeping"),
+        "producer.md misses the bookkeeping ban"
+    );
+}
+
 /// Once the plan and the acceptance list are both published, the
 /// writer's last step is telling the producer — the dispatch is
 /// the producer's to send, not the director's to take.
@@ -1180,6 +1195,29 @@ fn prompts_and_runners_cover_backlot_progress() {
     assert!(HOLLYWOOD.contains("`backlot progress \"<what you are doing now>\"`"));
     assert!(HOLLYWOOD.contains("step boundary"));
 
+    // The writer, the director and the supervisor record findings and
+    // decisions at key moments; an actor records milestones.
+    for (kind, name) in [
+        (RoleKind::Writer, "writer"),
+        (RoleKind::Director, "director"),
+        (RoleKind::Supervisor, "supervisor"),
+    ] {
+        let text = template(kind);
+        for want in [
+            "`backlot progress --kind finding \"<a fact you confirmed, with where>\"`",
+            "`backlot progress --kind decision \"<the approach you settled on — one line why>\"`",
+        ] {
+            assert!(text.contains(want), "{name}.md misses `{want}`");
+        }
+    }
+    let actor = template(RoleKind::Actor);
+    assert!(
+        actor.contains(
+            "`backlot progress --kind milestone \"<what now works — tests, x/y parts>\"`"
+        ),
+        "actor.md misses the milestone note"
+    );
+
     for role in ["producer", "director", "writer", "actor-t1-c1"] {
         let claude = crate::runners::claude::allowed_tools("/state/studios/acme-shop", role, &[]);
         assert!(claude.contains("Bash(backlot *)"), "{role}: {claude}");
@@ -1449,7 +1487,7 @@ fn state_with_gate(design_gate: backlot_model::event::DesignGate) -> StudioState
 #[test]
 fn actor_template_and_render_stay_byte_identical_across_design_gates() {
     let raw = template(RoleKind::Actor);
-    assert_eq!(raw.len(), 4520, "actor.md size drifted");
+    assert_eq!(raw.len(), 4773, "actor.md size drifted");
     assert!(raw.contains("asking to open a PR.\n{/writable}"));
     assert!(!raw.contains("design_gate"));
     assert!(!raw.contains("backlot design"));
@@ -1551,19 +1589,19 @@ fn design_gate_off_omits_design_section_byte_identically() {
         (
             RoleKind::Producer,
             "producer",
-            9750usize,
+            10032usize,
             "`--false-positive` when the stop was a false alarm).\n",
         ),
         (
             RoleKind::Writer,
             "writer",
-            3956usize,
+            4360usize,
             "(`backlot tell user --text <note> --note`).\n",
         ),
         (
             RoleKind::Director,
             "director",
-            9588usize,
+            9992usize,
             "`--false-positive` if the alarm was false).\n",
         ),
     ] {

@@ -5,7 +5,9 @@
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
-use backlot_model::event::{Event, EventBy, EventKind, LEDGER_VERSION, MAX_RUNNING_CHARS};
+use backlot_model::event::{
+    Event, EventBy, EventKind, LEDGER_VERSION, MAX_RUNNING_CHARS, ProgressKind,
+};
 use backlot_model::hollywood::HollywoodKind;
 use backlot_model::state::replay;
 use backlot_model::summary::{RoleProgress, RoleRunning, Work};
@@ -166,6 +168,7 @@ fn progress_cli_requires_role_env_and_appends_normalized_event() {
             role: "producer".into(),
             task: None,
             text: "checking the plan".into(),
+            progress_kind: Default::default(),
         }
     );
     if let EventKind::RoleProgress { text, .. } = &prog_events[1].kind {
@@ -180,6 +183,7 @@ fn progress_cli_requires_role_env_and_appends_normalized_event() {
             role: "actor-t1-c1".into(),
             task: Some("t1".into()),
             text: "running the parity suite".into(),
+            progress_kind: Default::default(),
         }
     );
 
@@ -313,6 +317,7 @@ fn live_and_status_text_and_json_include_progress_and_doing() {
                     role: "actor-t1-c1".into(),
                     task: Some("t1".into()),
                     text: "running the parity suite".into(),
+                    progress_kind: Default::default(),
                 },
             ),
             files: Vec::new(),
@@ -336,6 +341,7 @@ fn live_and_status_text_and_json_include_progress_and_doing() {
         RoleProgress {
             text: "running the parity suite".into(),
             ts_ms: p_ts,
+            kind: Default::default(),
         },
     );
 
@@ -480,4 +486,119 @@ fn frozen_v030_live_role_reads_new_live_json_with_doing_string() {
     let legacy: FrozenV030Live =
         serde_json::from_str(&json).expect("v0.3.0 LiveRole must parse new live.json");
     assert_eq!(legacy.roles[0].doing.as_deref(), Some("writes code"));
+}
+
+/// `progress --kind decision` records the kind; an unknown kind is a
+/// usage error and appends nothing.
+#[test]
+fn progress_kind_flag_records_the_kind_and_refuses_an_unknown_one() {
+    let (scratch, base_env) = scratch();
+    let cast = fixture(
+        &scratch,
+        "cast.toml",
+        &format!("design_gate = \"off\"\n{CAST_TOML}"),
+    );
+    ok(
+        &base_env,
+        &format!("studio new --title Shop --repo /home/user/acme-shop --cast {cast}"),
+    );
+    let mut role_env = clone_env(&base_env);
+    role_env
+        .vars
+        .insert("BACKLOT_ROLE".into(), "producer".into());
+
+    let out = argv_ok(
+        &role_env,
+        &[
+            "progress",
+            "--kind",
+            "decision",
+            "cache first, then history",
+        ],
+    );
+    assert!(out.contains("role.progress"), "{out}");
+
+    let err = match run(&args("progress --kind hunch hi"), &role_env) {
+        Err(Fail::Usage(m)) => m,
+        other => panic!("expected a usage error for an unknown kind, got {other:?}"),
+    };
+    assert!(err.contains("unknown progress kind"), "{err}");
+
+    let (events, _) = store::load_events(&store::studio_dir(&scratch.dir, "acme-shop")).unwrap();
+    let progress: Vec<&Event> = events
+        .iter()
+        .filter(|e| matches!(e.kind, EventKind::RoleProgress { .. }))
+        .collect();
+    assert_eq!(progress.len(), 1, "the refused kind appended nothing");
+    assert!(matches!(
+        &progress[0].kind,
+        EventKind::RoleProgress {
+            progress_kind: ProgressKind::Decision,
+            ..
+        }
+    ));
+}
+
+/// `status --json` carries the role's newest notes under
+/// `recent_progress`, newest first.
+#[test]
+fn status_json_carries_recent_progress() {
+    let (scratch, base_env) = scratch();
+    let cast = fixture(
+        &scratch,
+        "cast.toml",
+        &format!("design_gate = \"off\"\n{CAST_TOML}"),
+    );
+    ok(
+        &base_env,
+        &format!("studio new --title Shop --repo /home/user/acme-shop --cast {cast}"),
+    );
+    let dir = store::studio_dir(&scratch.dir, "acme-shop");
+    store::append(&dir, |_, _| {
+        Ok::<_, std::convert::Infallible>(store::Pending {
+            event: backlot_model::NewEvent::new(
+                EventBy::role("stage"),
+                EventKind::RoleStarted {
+                    role: "producer".into(),
+                    terminal: Some("t1".into()),
+                    actor: Some(actor("prod")),
+                    session_id: None,
+                    reason: None,
+                    prompt_hash: None,
+                },
+            ),
+            files: Vec::new(),
+        })
+    })
+    .unwrap();
+
+    let mut role_env = clone_env(&base_env);
+    role_env
+        .vars
+        .insert("BACKLOT_ROLE".into(), "producer".into());
+    argv_ok(&role_env, &["progress", "first note"]);
+    argv_ok(
+        &role_env,
+        &["progress", "--kind", "finding", "the cache key is stale"],
+    );
+    argv_ok(
+        &role_env,
+        &["progress", "--kind", "milestone", "tests pass"],
+    );
+
+    let json = ok(&base_env, "status --json");
+    let v: serde_json::Value = serde_json::from_str(&json).unwrap();
+    let trail = v["roles"]["producer"]["recent_progress"]
+        .as_array()
+        .unwrap_or_else(|| panic!("no recent_progress: {json}"));
+    assert_eq!(trail.len(), 3);
+    assert_eq!(trail[0]["text"], "tests pass");
+    assert_eq!(trail[0]["kind"], "milestone");
+    assert_eq!(trail[1]["text"], "the cache key is stale");
+    assert_eq!(trail[1]["kind"], "finding");
+    assert_eq!(trail[2]["text"], "first note");
+    assert!(
+        trail[2].get("kind").is_none(),
+        "a plain note writes no kind: {json}"
+    );
 }

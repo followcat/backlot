@@ -80,7 +80,7 @@ fn stdin_uses(cmd: &Cmd) -> Vec<&'static str> {
         },
         Cmd::Tell { source, .. }
         | Cmd::ReqRevise { source, .. }
-        | Cmd::Progress { source }
+        | Cmd::Progress { source, .. }
         | Cmd::Design(crate::args::DesignCmd::Note { source, .. })
             if matches!(source, TextSource::Stdin) =>
         {
@@ -152,7 +152,7 @@ pub(crate) fn materialize(cmd: &mut Cmd, stdin: Option<&str>) -> Result<StagedIn
         },
         Cmd::Tell { source, .. }
         | Cmd::ReqRevise { source, .. }
-        | Cmd::Progress { source }
+        | Cmd::Progress { source, .. }
         | Cmd::Design(crate::args::DesignCmd::Note { source, .. }) => {
             materialize_text_source(
                 source,

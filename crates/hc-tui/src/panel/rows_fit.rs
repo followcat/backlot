@@ -230,10 +230,10 @@ pub(super) fn closed_height(studio: StudioRef<'_>, panel: &Panel, closed_open: b
     height
 }
 
-/// An expanded block's height without talk rows: top + bottom
-/// borders, compose divider + `›` (or reopen line), owed/report/confirm/
-/// next/usage lines, live people, role dividers, task section,
-/// and closed section.
+/// An expanded block's height without talk rows or the selected
+/// entry's expansion: top + bottom borders, compose divider + `›` (or
+/// reopen line), owed/report/confirm/next/usage lines, live people,
+/// role dividers, task section, and closed section.
 pub(super) fn block_height(
     studio: StudioRef<'_>,
     panel: &Panel,
@@ -265,9 +265,21 @@ pub(super) fn block_height(
     height
 }
 
+/// The selected block's talk plan: how many newest turns it may draw,
+/// and how many rows the selected entry's expansion may take from what
+/// the talk lines leave.
+#[derive(Debug, Default)]
+pub(super) struct TalkPlan {
+    pub budgets: std::collections::BTreeMap<StudioKey, usize>,
+    pub selected: Option<StudioKey>,
+    pub expansion_cap: usize,
+}
+
 /// How many newest `exchange` lines the selected full block may render
 /// under `body_height` without starving roles, tasks, folded blocks,
-/// or the `›` input line.
+/// or the `›` input line. A selected talk line always stays among them;
+/// the expansion takes only the rows left over.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn talk_budgets(
     studios: &[StudioRef<'_>],
     states: &std::collections::BTreeMap<StudioKey, BlockState>,
@@ -276,29 +288,25 @@ pub(super) fn talk_budgets(
     body_height: u16,
     header_rows: usize,
     ctx: &dyn Fn(StudioRef<'_>) -> bool,
-) -> std::collections::BTreeMap<StudioKey, usize> {
-    let mut budgets = std::collections::BTreeMap::new();
+) -> TalkPlan {
+    let mut plan = TalkPlan::default();
     let Some(sel_key) = selected_studio(studios, panel, current) else {
-        return budgets;
+        return plan;
     };
     let Some(target) = studios.iter().copied().find(|s| {
         s.key() == sel_key
             && states.get(&sel_key) == Some(&BlockState::Full)
             && !s.studio.exchange.is_empty()
     }) else {
-        return budgets;
+        return plan;
     };
-    let desired = target.studio.exchange.len()
-        + usize::from(
-            target
-                .studio
-                .exchange
-                .last()
-                .is_some_and(|l| l.who == "user"),
-        );
+    plan.selected = Some(sel_key.clone());
+    let ex = &target.studio.exchange;
+    let show_status = ex.last().is_some_and(|l| l.who == "user");
+    let desired = ex.len() + usize::from(show_status);
     if body_height == 0 {
-        budgets.insert(sel_key, desired);
-        return budgets;
+        plan.budgets.insert(sel_key, desired);
+        return plan;
     }
     let used = header_rows
         + usize::from(panel.hollywood_hint)
@@ -324,19 +332,43 @@ pub(super) fn talk_budgets(
             })
             .sum::<usize>();
     let avail = body_height as usize;
-    if used > avail {
+    // A selected talk line is never allowed to fall out of the drawn
+    // budget: cover newest down to it. The status line takes its own
+    // slot, so a >= 2-turn selection pays one more.
+    let required = match panel.selected.as_ref() {
+        Some(Target::Talk(selected, seq)) if *selected == sel_key => {
+            ex.iter().position(|line| line.seq == *seq).map(|idx| {
+                let needed = ex.len() - idx;
+                needed + usize::from(show_status && needed >= 2)
+            })
+        }
+        _ => None,
+    };
+    let mut budget = if used > avail {
         // When non-chat rows exceed a normal-height dock, keep at most
         // the newest 2 turns on the selected studio (`0` at `<= 10`).
-        if avail > 10 {
-            budgets.insert(sel_key, target.studio.exchange.len().min(2));
+        if avail > 10 { ex.len().min(2) } else { 0 }
+    } else {
+        let slack = avail - used;
+        // With a talk line selected, keep one row for its expansion so
+        // its cut marker (and `… +N older`) can show.
+        match required {
+            Some(required) if slack > required => desired.min(slack - 1).max(required),
+            _ => slack.min(desired),
         }
-        return budgets;
+    };
+    if let Some(required) = required {
+        budget = budget.max(required);
     }
-    let slack = avail - used;
-    if slack > 0 {
-        budgets.insert(sel_key, slack.min(desired));
-    }
-    budgets
+    plan.budgets.insert(sel_key, budget);
+    plan.expansion_cap = if used > avail {
+        0
+    } else {
+        (avail - used)
+            .saturating_sub(budget)
+            .min(super::talk_expand::TALK_CAP)
+    };
+    plan
 }
 
 /// The collapsed strip's role lines: live roles that are working or

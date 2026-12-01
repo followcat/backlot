@@ -228,6 +228,25 @@ pub(crate) enum Row<'a> {
         studio: StudioRef<'a>,
         line: &'a StudioExchange,
     },
+    /// One wrapped line of the selected talk entry's full snippet and
+    /// body, under its one-line row. `hint` draws the dim `⏎ open`.
+    TalkExpansion {
+        studio: StudioRef<'a>,
+        text: String,
+        hint: bool,
+        /// The marker lines (`…`, `… +N older`) draw dim.
+        dim: bool,
+    },
+    /// One note of the selected role row's progress trail.
+    TrailNote {
+        studio: StudioRef<'a>,
+        note: &'a backlot_model::summary::RoleProgress,
+    },
+    /// `… +N` closing the trail when more notes exist than fit.
+    TrailMore {
+        studio: StudioRef<'a>,
+        count: usize,
+    },
     /// The `├──┤` rule separating open roles/tasks/talk from the studio's
     /// `›` compose field.
     InputDivider {
@@ -320,7 +339,10 @@ impl Row<'_> {
             Row::AcceptedFold { studio, .. } => Target::Fold(studio.key()),
             Row::ClosedFold { studio, .. } => Target::ClosedFold(studio.key()),
             Row::Talk { studio, line } => Target::Talk(studio.key(), line.seq),
-            Row::TalkStatus { .. } => Target::None,
+            Row::TalkStatus { .. }
+            | Row::TalkExpansion { .. }
+            | Row::TrailNote { .. }
+            | Row::TrailMore { .. } => Target::None,
             Row::Input { studio } => Target::Input(studio.key()),
             Row::ReopenProducer { studio } => Target::ReopenProducer(studio.key()),
             Row::Stacked(studio) => Target::Block(studio.key()),
@@ -357,6 +379,9 @@ impl Row<'_> {
             | Row::Drawer { studio, .. }
             | Row::Talk { studio, .. }
             | Row::TalkStatus { studio, .. }
+            | Row::TalkExpansion { studio, .. }
+            | Row::TrailNote { studio, .. }
+            | Row::TrailMore { studio, .. }
             | Row::InputDivider { studio }
             | Row::Input { studio }
             | Row::ReopenProducer { studio }
@@ -418,6 +443,9 @@ impl Row<'_> {
             | Row::Owed { .. }
             | Row::Usage { .. }
             | Row::TalkStatus { .. }
+            | Row::TalkExpansion { .. }
+            | Row::TrailNote { .. }
+            | Row::TrailMore { .. }
             | Row::InputDivider { .. }
             | Row::BlockBottom(_)
             | Row::Spacer
@@ -441,6 +469,7 @@ pub(crate) enum Section {
 
 /// One studio's expanded block: header, owed-step subheader, live
 /// roles, task rows, folds, bounded exchange rows, input row, bottom border.
+#[allow(clippy::too_many_arguments)]
 fn block_rows<'a>(
     out: &mut Vec<Row<'a>>,
     studio: StudioRef<'a>,
@@ -448,6 +477,8 @@ fn block_rows<'a>(
     stage: bool,
     reachable: bool,
     talk_limit: usize,
+    body_width: usize,
+    expansion_cap: usize,
 ) {
     let health = health_of(studio.studio, stage, reachable);
     out.push(Row::BlockTop { studio, health });
@@ -528,6 +559,26 @@ fn block_rows<'a>(
         let key = studio.key();
         out.push(Row::Person { studio, role });
         let target = Target::Person(key, role.role.clone());
+        // The selected role row shows its recent progress trail until
+        // the Lot loses focus.
+        if panel.focused
+            && !panel.plain_chrome
+            && panel.selected.as_ref() == Some(&target)
+            && expansion_cap > 0
+        {
+            let notes = super::talk_expand::trail_expansion(role);
+            let shown = notes.len().min(expansion_cap);
+            for note in &notes[..shown] {
+                out.push(Row::TrailNote { studio, note });
+            }
+            let more = role.recent_progress.len().saturating_sub(shown);
+            if more > 0 && shown < expansion_cap {
+                out.push(Row::TrailMore {
+                    studio,
+                    count: more,
+                });
+            }
+        }
         if panel.drawer.as_ref() == Some(&target) {
             for text in person_drawer(studio, role) {
                 out.push(Row::Drawer { studio, text });
@@ -578,8 +629,32 @@ fn block_rows<'a>(
             talk_limit
         };
         let skip = ex.len().saturating_sub(turns);
-        for line in &ex[skip..] {
+        for (offset, line) in ex[skip..].iter().enumerate() {
             out.push(Row::Talk { studio, line });
+            // The selected talk line expands in place: its full snippet
+            // and the body excerpt behind it, cut to the rows the talk
+            // lines leave. When it is the oldest drawn line, its last
+            // row names the older lines still hidden.
+            if panel.focused
+                && !panel.plain_chrome
+                && panel.selected.as_ref() == Some(&Target::Talk(studio.key(), line.seq))
+                && expansion_cap > 0
+            {
+                let older = if offset == 0 { skip } else { 0 };
+                for wrapped in super::talk_expand::talk_expansion_capped(
+                    line,
+                    body_width.saturating_sub(5),
+                    expansion_cap,
+                    older,
+                ) {
+                    out.push(Row::TalkExpansion {
+                        studio,
+                        text: wrapped.text,
+                        hint: wrapped.hint,
+                        dim: wrapped.dim,
+                    });
+                }
+            }
         }
         if show_status && let Some(line) = last_user {
             out.push(Row::TalkStatus { studio, line });
@@ -693,6 +768,35 @@ pub(crate) fn rows<'a>(
     current: Option<&StudioKey>,
     body_height: u16,
 ) -> Vec<Row<'a>> {
+    rows_with_width(
+        machines,
+        stage_running,
+        reachable,
+        panel,
+        mode,
+        current,
+        body_height,
+        DEFAULT_BODY_WIDTH,
+    )
+}
+
+/// The wrap width the row model assumes when a caller has no drawn
+/// body (the narrowest expanded dock's inner width).
+const DEFAULT_BODY_WIDTH: u16 = 26;
+
+/// [`rows`] with the drawn body width, so a selected entry's expansion
+/// wraps and sizes exactly as it paints.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn rows_with_width<'a>(
+    machines: &'a [MachineSummary],
+    stage_running: impl Fn(Option<&str>) -> bool,
+    reachable: impl Fn(Option<&str>) -> bool,
+    panel: &Panel,
+    mode: PanelMode,
+    current: Option<&StudioKey>,
+    body_height: u16,
+    body_width: u16,
+) -> Vec<Row<'a>> {
     let mut out = vec![Row::Title];
     if machines.is_empty() {
         if !stage_running(None) {
@@ -793,7 +897,7 @@ pub(crate) fn rows<'a>(
                     || studio.studio.ready_to_finish
             };
             let states = block_states(&studios, panel, current, body_height, &compact_of, &owed);
-            let budgets = talk_budgets(
+            let plan = talk_budgets(
                 &studios,
                 &states,
                 panel,
@@ -827,8 +931,22 @@ pub(crate) fn rows<'a>(
                 let reach = reachable(studio.machine);
                 match state_of(studio) {
                     BlockState::Full => {
-                        let talk_limit = budgets.get(&key).copied().unwrap_or(0);
-                        block_rows(&mut body_blocks, studio, panel, stage, reach, talk_limit);
+                        let talk_limit = plan.budgets.get(&key).copied().unwrap_or(0);
+                        let expansion_cap = if plan.selected.as_ref() == Some(&key) {
+                            plan.expansion_cap
+                        } else {
+                            0
+                        };
+                        block_rows(
+                            &mut body_blocks,
+                            studio,
+                            panel,
+                            stage,
+                            reach,
+                            talk_limit,
+                            body_width as usize,
+                            expansion_cap,
+                        );
                     }
                     BlockState::Folded => {
                         folded_block_rows(&mut body_blocks, studio, stage, reach);

@@ -350,6 +350,7 @@ async fn live_hook_runner_clears_after_prompt_submit_but_not_on_progress_or_wait
             role: "producer".into(),
             task: None,
             text: "waiting on answer".into(),
+            progress_kind: Default::default(),
         },
     );
     fake.lock().unwrap().screen = "> typing...\n".into();

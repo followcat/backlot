@@ -342,9 +342,11 @@ async fn layout_200x44_and_100x40_satisfy_sidebar_lot_header_and_role_contracts(
     );
     assert!(focused_rows[focused_rows.len() - 2].contains("───"));
     press(&mut app, hc_vt::Key::Escape);
+    assert!(app.panel.focused, "1st Esc returns to the `›` line");
+    press(&mut app, hc_vt::Key::Escape);
     assert!(
         app.panel.focused,
-        "1st Esc in multi-studio Lot steps InsideStudio -> Studios"
+        "2nd Esc in multi-studio Lot steps InsideStudio -> Studios"
     );
     let studios_rows = slice_cols(draw_to(&mut app, 200, 44).buffer(), app.panel_hits.area);
     assert!(

@@ -638,6 +638,7 @@ fn restart_recast_resume_and_progress_after_ask_do_not_clear_it() {
             role: "producer".into(),
             task: None,
             text: "waiting on answer".into(),
+            progress_kind: Default::default(),
         },
     ));
     events.push(ev(
@@ -871,4 +872,40 @@ fn studio_exchange_keeps_dropped_user_tell_with_reason() {
     assert_eq!(ex[0].seq, 20);
     assert_eq!(ex[0].text, "check edge cases");
     assert_eq!(ex[0].dropped_reason.as_deref(), Some("actor_closed"));
+}
+
+/// An older document's exchange turns carry no `body`; they parse and
+/// read as `None`.
+#[test]
+fn an_older_summary_without_body_deserializes() {
+    let doc: crate::summary::Summary = serde_json::from_value(serde_json::json!({
+        "schema": "backlot/1",
+        "updated_ms": 1,
+        "studios": [{
+            "id": "acme-shop",
+            "title": "Acme shop",
+            "state": "live",
+            "requirement_version": 1,
+            "mode": "standard",
+            "open_reviews": 0,
+            "waiting": 0,
+            "roles": [],
+            "exchange": [{
+                "seq": 4,
+                "who": "producer",
+                "to": "user",
+                "kind": "report",
+                "text": "Checkout verified",
+                "file": "reports/4.md"
+            }]
+        }]
+    }))
+    .unwrap();
+    let line = &doc.studios[0].exchange[0];
+    assert_eq!(line.body, None);
+    let wire = serde_json::to_value(&doc).unwrap();
+    assert!(
+        wire["studios"][0]["exchange"][0].get("body").is_none(),
+        "an absent body stays absent: {wire}"
+    );
 }

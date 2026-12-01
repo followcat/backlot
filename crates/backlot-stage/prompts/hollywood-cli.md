@@ -13,8 +13,8 @@ only for a command it does not list. Read-only anywhere: `backlot help`,
 - `backlot tell producer (--file <f> | --text <msg> | --stdin) [--ask | --note]`
   flags: --file --text --stdin --ask --note
 
-- `backlot progress (<line> | --file <f> | --text <msg> | --stdin)`
-  flags: --file --text --stdin
+- `backlot progress [--kind finding|decision|milestone] (<line> | --file <f> | --text <msg> | --stdin)`
+  flags: --kind --file --text --stdin
 
 - `backlot studio new --title <t> --repo <path> --cast <file.toml> [--ask <text> | --ask-file <f>] [--mode standard|experimental] [--kind fix|feature|investigate|review] [--machine <name>] [--dry-run]`
   flags: --title --repo --cast --ask --ask-file --mode --kind --machine --dry-run

@@ -440,6 +440,10 @@ pub struct RoleState {
     /// The role's last one-line progress note from the ledger (`role.progress`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub progress: Option<crate::progress::RoleProgress>,
+    /// The role's newest progress notes, newest first — filled in for
+    /// `status --json` only; the persisted reduced state leaves it empty.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub recent_progress: Vec<crate::progress::RoleProgress>,
     /// Live deepest descendant process (`status --json` overlay only).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub running: Option<crate::progress::RoleRunning>,
@@ -717,6 +721,12 @@ pub struct StudioState {
     /// skipped on serialization because `status --json` publishes `progress` once per role.
     #[serde(default, skip_serializing)]
     pub progress: BTreeMap<String, crate::progress::RoleProgress>,
+    /// Role key → newest [`crate::progress::MAX_RECENT_PROGRESS`]
+    /// `role.progress` notes, newest first. Cleared on a recast or a
+    /// fresh restart, so it always describes the role's current turn.
+    /// Skipped on serialization: replay rebuilds it.
+    #[serde(default, skip_serializing)]
+    pub progress_recent: BTreeMap<String, Vec<crate::progress::RoleProgress>>,
     /// Carded outward requests (`role.refused` with `disposition: Card`, or
     /// `outward.requested`) recorded in seq order.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
