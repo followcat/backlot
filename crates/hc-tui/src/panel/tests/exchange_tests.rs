@@ -334,3 +334,90 @@ fn studio_input_row_renders_queued_and_thinking_cues_and_clears_on_delivery() {
     let text_deliv = lines(&buf4, area).join("\n");
     assert!(text_deliv.contains("✓ delivered · 4m ago"), "{text_deliv}");
 }
+
+#[test]
+fn coach_turn_renders_with_recipient_and_never_settles_reply_cue() {
+    let area = Rect::new(0, 0, 56, 30);
+    let palette = Palette::from_name("catppuccin").unwrap();
+    let current = crate::studio::StudioKey::local("acme-shop");
+    let panel = Panel {
+        mode: PanelMode::Expanded,
+        ..Panel::new()
+    };
+
+    // 1. User asked producer, then Hollywood coached director (producer still working).
+    let mut v = summary_json();
+    v["studios"][0]["roles"][0]["work"] = serde_json::json!("working");
+    v["studios"][0]["exchange"] = serde_json::json!([
+        { "seq": 1, "who": "user", "to": "producer", "kind": "tell", "text": "check status" },
+        { "seq": 2, "who": "hollywood", "to": "director", "kind": "coach", "text": "verify d1 first" }
+    ]);
+    let s1: Summary = serde_json::from_value(v.clone()).unwrap();
+    let mut buf1 = Buffer::empty(area);
+    let _hits1 = render(
+        &mut buf1,
+        area,
+        &machines(Some(&s1)),
+        |_| true,
+        |_| true,
+        &panel,
+        PanelMode::Expanded,
+        Some(&current),
+        Some(&current),
+        0,
+        None,
+        &StudioKeys::default(),
+        None,
+        false,
+        false,
+        true,
+        &Default::default(),
+        &palette,
+        250_000,
+    );
+    let out1 = lines(&buf1, area).join("\n");
+    assert!(
+        out1.contains("✦ coach → director: verify d1 first"),
+        "{out1}"
+    );
+    assert!(
+        out1.contains("thinking"),
+        "coach turn after user tell must NOT settle thinking/reply cue:\n{out1}"
+    );
+
+    // 2. Once producer actually replies (`kind: "tell"`), the reply cue clears
+    // even while producer stays `working`, and the working state stops animating once `waiting`.
+    v["studios"][0]["exchange"] = serde_json::json!([
+        { "seq": 1, "who": "user", "to": "producer", "kind": "tell", "text": "check status" },
+        { "seq": 2, "who": "hollywood", "to": "director", "kind": "coach", "text": "verify d1 first" },
+        { "seq": 3, "who": "producer", "to": "user", "kind": "tell", "text": "on it" }
+    ]);
+    let s2: Summary = serde_json::from_value(v.clone()).unwrap();
+    let mut buf2 = Buffer::empty(area);
+    render(
+        &mut buf2,
+        area,
+        &machines(Some(&s2)),
+        |_| true,
+        |_| true,
+        &panel,
+        PanelMode::Expanded,
+        Some(&current),
+        Some(&current),
+        0,
+        None,
+        &StudioKeys::default(),
+        None,
+        false,
+        false,
+        true,
+        &Default::default(),
+        &palette,
+        250_000,
+    );
+    let out2 = lines(&buf2, area).join("\n");
+    assert!(
+        !out2.contains("thinking"),
+        "real producer reply after coach turn must settle thinking cue:\n{out2}"
+    );
+}

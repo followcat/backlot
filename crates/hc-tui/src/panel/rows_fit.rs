@@ -290,11 +290,7 @@ pub(super) fn talk_budgets(
     };
     let desired = target.studio.exchange.len()
         + usize::from(
-            target
-                .studio
-                .exchange
-                .last()
-                .is_some_and(|l| l.who == "user"),
+            super::rows::last_reply_line(&target.studio.exchange).is_some_and(|l| l.who == "user"),
         );
     if body_height == 0 {
         budgets.insert(sel_key, desired);

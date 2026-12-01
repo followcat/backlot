@@ -570,7 +570,7 @@ fn block_rows<'a>(
     }
     if talk_limit > 0 {
         let ex = &studio.studio.exchange;
-        let last_user = ex.last().filter(|l| l.who == "user");
+        let last_user = last_reply_line(ex).filter(|l| l.who == "user");
         let show_status = last_user.is_some() && talk_limit >= 2;
         let turns = if show_status {
             talk_limit.saturating_sub(1)
@@ -876,6 +876,14 @@ pub(crate) fn rows<'a>(
     }
     push_update(&mut out, panel);
     out
+}
+
+/// Last exchange turn relevant for producer reply-settled checks (`coach`
+/// side-notes never settle a pending user message).
+pub(super) fn last_reply_line(
+    ex: &[backlot_model::summary::StudioExchange],
+) -> Option<&backlot_model::summary::StudioExchange> {
+    ex.iter().rfind(|l| l.kind.as_deref() != Some("coach"))
 }
 
 /// S2: the newer-install line closes the lot — one dim row after the

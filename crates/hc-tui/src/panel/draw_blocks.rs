@@ -528,9 +528,15 @@ pub(super) fn draw_talk(
         if selected {
             style = style.add_modifier(Modifier::BOLD);
         }
+        let base_text = if line.kind.as_deref() == Some("coach") {
+            let target = line.to.as_deref().unwrap_or("studio");
+            format!("coach → {target}: {}", line.text)
+        } else {
+            line.text.clone()
+        };
         let display = match line.dropped_reason.as_deref() {
-            Some(reason) => format!("{} (dropped: {reason})", line.text),
-            None => line.text.clone(),
+            Some(reason) => format!("{base_text} (dropped: {reason})"),
+            None => base_text,
         };
         put_text(
             buf,
