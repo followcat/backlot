@@ -25,10 +25,11 @@ const RIGHT_READ_MID: [(&str, &str); 3] = [("tab ↑↓ ⏎", "read"), ("m", "me
 const RIGHT_BARE: [(&str, &str); 1] = [("↑↓ ⏎ esc", "")];
 
 /// The row-scoped slots in their fixed order — `(key, word)` and compact bare key.
-const SLOTS: [(&str, &str); 6] = [
+const SLOTS: [(&str, &str); 7] = [
     ("y/d", "answer"),
     ("a/x", "card"),
     ("f", "finish"),
+    ("q", "hold"),
     ("s", "start"),
     ("p", "peek"),
     ("i", "tell"),
@@ -36,24 +37,30 @@ const SLOTS: [(&str, &str); 6] = [
 
 /// Which slots the selected row answers, in `SLOTS`' order: `y/d` on
 /// a prompt (Hollywood's own only while `hollywood_asking`), `a/x` on
-/// a card, `f` on a ready studio (its frame included), `s` on a stage
-/// row whose machine can start — or on a studio frame while its
-/// machine's stage is down — `p` on prompts, studio frames and
-/// Hollywood's live row, and `i` while an agent is configured — the
-/// tell line is the sheet's own, and the key dies without one.
-/// Every lit slot is one the row's dispatch would actually run.
+/// a card, `f` on a ready studio (its frame included, even when held),
+/// `q` on a READY row to hold it, `s` on a stage row whose machine can
+/// start — or on a studio frame while its machine's stage is down — `p`
+/// on prompts, studio frames and Hollywood's live row, and `i` while an
+/// agent is configured — the tell line is the sheet's own, and the key
+/// dies without one. Every lit slot is one the row's dispatch would
+/// actually run.
 fn slots(
     selected: Option<&Target>,
     waits: &[Wait<'_>],
+    machines: &[crate::panel::data::MachineSummary],
     agent: bool,
     hollywood_asking: bool,
-) -> [bool; 6] {
-    // A frame's `f` follows its studio: the READY row's wait is the
-    // marker both read.
-    let ready = |key: &StudioKey| {
+) -> [bool; 7] {
+    let ready_wait = |key: &StudioKey| {
         waits
             .iter()
             .any(|w| w.target() == Target::Ready(key.clone()))
+    };
+    // A frame's `f` keeps arming finish while `ready_to_finish` holds,
+    // even when `studio.held` omitted its READY row from `waits`.
+    let ready_studio = |key: &StudioKey| {
+        ready_wait(key)
+            || crate::panel::data::studio(machines, key).is_some_and(|s| s.studio.ready_to_finish)
     };
     // A frame's `s` follows its machine: the STAGE STOPPED row's wait
     // names the machine whose stage the frame's `s` starts.
@@ -75,23 +82,40 @@ fn slots(
             .is_some_and(|w| w.can_answer())
     };
     match selected {
-        Some(target @ Target::Prompt(..)) => {
-            [prompt_answers(target), false, false, false, true, agent]
-        }
+        Some(target @ Target::Prompt(..)) => [
+            prompt_answers(target),
+            false,
+            false,
+            false,
+            false,
+            true,
+            agent,
+        ],
         Some(Target::Card(_) | Target::OutwardCard(..)) => {
-            [false, true, false, false, false, agent]
+            [false, true, false, false, false, false, agent]
         }
-        Some(Target::Stage(_, offline)) => [false, false, false, !offline, false, agent],
+        Some(Target::Stage(_, offline)) => [false, false, false, false, !offline, false, agent],
         // R3-N5: a READY row has no peek of its own — `p` stays on
         // prompt rows and studio frames only.
-        Some(Target::Ready(key)) => [false, false, ready(key), false, false, agent],
-        Some(Target::Studio(key)) => [false, false, ready(key), stage_down(key), true, agent],
+        Some(Target::Ready(key)) => {
+            let r = ready_wait(key);
+            [false, false, r, r, false, false, agent]
+        }
+        Some(Target::Studio(key)) => [
+            false,
+            false,
+            ready_studio(key),
+            false,
+            stage_down(key),
+            true,
+            agent,
+        ],
         // Hollywood's prompt / live row answers only while its prompt stands;
         // `p` and the tell line are always live.
         Some(Target::Hollywood | Target::HollywoodLive) => {
-            [hollywood_asking, false, false, false, true, agent]
+            [hollywood_asking, false, false, false, false, true, agent]
         }
-        _ => [false, false, false, false, false, agent],
+        _ => [false, false, false, false, false, false, agent],
     }
 }
 
@@ -117,11 +141,13 @@ fn join_pairs(pairs: &[(&str, &str)]) -> String {
 }
 
 /// Structured footer pairs for the selected row.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn pairs_for_row(
     selected: Option<&Target>,
     editing: bool,
     input_empty: bool,
     waits: &[Wait<'_>],
+    machines: &[crate::panel::data::MachineSummary],
     agent: bool,
     hollywood_asking: bool,
     width: usize,
@@ -184,7 +210,7 @@ pub(crate) fn pairs_for_row(
             .unwrap_or(&[])
             .to_vec();
     }
-    let mask = slots(selected, waits, agent, hollywood_asking);
+    let mask = slots(selected, waits, machines, agent, hollywood_asking);
     let target_hint = matches!(selected, Some(Target::Input)) && input_empty;
     let mut full: Vec<(&'static str, &'static str)> = if target_hint {
         let mut pairs = vec![("←→", "target")];
@@ -272,11 +298,13 @@ pub(crate) fn pairs_for_confirm(width: usize) -> Vec<(&'static str, &'static str
 }
 
 /// Structured footer pairs accounting for active Hollywood handoff.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn pairs_for_row_with_handoff(
     selected: Option<&Target>,
     editing: bool,
     input_empty: bool,
     waits: &[Wait<'_>],
+    machines: &[crate::panel::data::MachineSummary],
     agent: bool,
     hollywood_asking: bool,
     width: usize,
@@ -373,6 +401,7 @@ pub(crate) fn pairs_for_row_with_handoff(
                 editing,
                 input_empty,
                 waits,
+                machines,
                 agent,
                 hollywood_asking,
                 width,
@@ -389,6 +418,7 @@ pub(crate) fn pairs_for_row_with_handoff(
         editing,
         input_empty,
         waits,
+        machines,
         agent,
         hollywood_asking,
         width,
@@ -401,6 +431,7 @@ pub(crate) fn for_row(
     selected: Option<&Target>,
     editing: bool,
     waits: &[Wait<'_>],
+    machines: &[crate::panel::data::MachineSummary],
     agent: bool,
     hollywood_asking: bool,
     width: usize,
@@ -410,6 +441,7 @@ pub(crate) fn for_row(
         editing,
         true,
         waits,
+        machines,
         agent,
         hollywood_asking,
         width,
@@ -445,7 +477,7 @@ mod tests {
         let waits = waits_of(&list);
         let selected = Target::Prompt(StudioKey::local("acme-shop"), "actor-alice".into());
         assert_eq!(
-            for_row(Some(&selected), false, &waits, true, false, 200),
+            for_row(Some(&selected), false, &waits, &list, true, false, 200),
             "y/d answer  p peek  i tell  tab ←→ ↑↓ ⏎  m menu  ? help  esc"
         );
     }
@@ -456,24 +488,24 @@ mod tests {
         let waits = waits_of(&list);
         let with_tell = "i tell  tab ←→ ↑↓ ⏎  m menu  ? help  esc";
         assert_eq!(
-            for_row(Some(&Target::Calm), false, &waits, true, false, 200),
+            for_row(Some(&Target::Calm), false, &waits, &list, true, false, 200),
             with_tell,
             "Calm"
         );
         assert_eq!(
-            for_row(Some(&Target::Input), false, &waits, true, false, 200),
+            for_row(Some(&Target::Input), false, &waits, &list, true, false, 200),
             "←→ target  i tell  tab ←→ ↑↓ ⏎  m menu  ? help  esc",
             "empty Input"
         );
         assert_eq!(
-            for_row(None, false, &waits, true, false, 200),
+            for_row(None, false, &waits, &list, true, false, 200),
             with_tell,
             "no selection"
         );
         let with_read = "i tell  tab ↑↓ ⏎ read  m menu  ? help  esc";
         for selected in [Target::Headline, Target::Talk(7)] {
             assert_eq!(
-                for_row(Some(&selected), false, &waits, true, false, 200),
+                for_row(Some(&selected), false, &waits, &list, true, false, 200),
                 with_read,
                 "{selected:?}"
             );
@@ -481,22 +513,38 @@ mod tests {
         let bare = "tab ←→ ↑↓ ⏎  m menu  ? help  esc";
         for selected in [Target::Calm, Target::Setup] {
             assert_eq!(
-                for_row(Some(&selected), false, &waits, false, false, 200),
+                for_row(Some(&selected), false, &waits, &list, false, false, 200),
                 bare,
                 "{selected:?}"
             );
         }
         assert_eq!(
-            for_row(Some(&Target::Input), false, &waits, false, false, 200),
+            for_row(
+                Some(&Target::Input),
+                false,
+                &waits,
+                &list,
+                false,
+                false,
+                200
+            ),
             "←→ target  tab ←→ ↑↓ ⏎  m menu  ? help  esc",
             "empty Input without an agent"
         );
         assert_eq!(
-            for_row(Some(&Target::Headline), false, &waits, false, false, 200),
+            for_row(
+                Some(&Target::Headline),
+                false,
+                &waits,
+                &list,
+                false,
+                false,
+                200
+            ),
             "tab ↑↓ ⏎ read  m menu  ? help  esc"
         );
         assert_eq!(
-            for_row(None, false, &waits, false, false, 200),
+            for_row(None, false, &waits, &list, false, false, 200),
             bare,
             "no selection"
         );
@@ -508,7 +556,7 @@ mod tests {
         let waits = waits_of(&list);
         let selected = Target::Card("c3".into());
         assert_eq!(
-            for_row(Some(&selected), false, &waits, true, false, 200),
+            for_row(Some(&selected), false, &waits, &list, true, false, 200),
             "a/x card  i tell  tab ←→ ↑↓ ⏎  m menu  ? help  esc"
         );
     }
@@ -519,12 +567,12 @@ mod tests {
         let waits = waits_stage_down(&list);
         let down = Target::Stage(None, false);
         assert_eq!(
-            for_row(Some(&down), false, &waits, true, false, 200),
+            for_row(Some(&down), false, &waits, &list, true, false, 200),
             "s start  i tell  tab ←→ ↑↓ ⏎  m menu  ? help  esc"
         );
         let offline = Target::Stage(Some("host-b".into()), true);
         assert_eq!(
-            for_row(Some(&offline), false, &waits, true, false, 200),
+            for_row(Some(&offline), false, &waits, &list, true, false, 200),
             "i tell  tab ←→ ↑↓ ⏎  m menu  ? help  esc"
         );
     }
@@ -541,14 +589,41 @@ mod tests {
                 Some(&Target::Ready(key.clone())),
                 false,
                 &waits,
+                &list,
                 true,
                 false,
                 200
             ),
-            "f finish  i tell  tab ←→ ↑↓ ⏎  m menu  ? help  esc"
+            "f finish  q hold  i tell  tab ←→ ↑↓ ⏎  m menu  ? help  esc"
         );
         assert_eq!(
-            for_row(Some(&Target::Studio(key)), false, &waits, true, false, 200),
+            for_row(
+                Some(&Target::Studio(key.clone())),
+                false,
+                &waits,
+                &list,
+                true,
+                false,
+                200
+            ),
+            "f finish  p peek  i tell  tab ←→ ↑↓ ⏎  m menu  ? help  esc"
+        );
+
+        // Even when held (READY row omitted from waits), its frame still shows `f finish`.
+        ready.studios[0].held = true;
+        let held_list = machines(Some(&ready));
+        let held_waits = waits_of(&held_list);
+        assert!(held_waits.iter().all(|w| !matches!(w, Wait::Ready(_))));
+        assert_eq!(
+            for_row(
+                Some(&Target::Studio(key)),
+                false,
+                &held_waits,
+                &held_list,
+                true,
+                false,
+                200
+            ),
             "f finish  p peek  i tell  tab ←→ ↑↓ ⏎  m menu  ? help  esc"
         );
     }
@@ -559,7 +634,7 @@ mod tests {
         let waits = waits_of(&list);
         let selected = Target::Studio(StudioKey::local("acme-shop"));
         assert_eq!(
-            for_row(Some(&selected), false, &waits, true, false, 200),
+            for_row(Some(&selected), false, &waits, &list, true, false, 200),
             "p peek  i tell  tab ←→ ↑↓ ⏎  m menu  ? help  esc"
         );
     }
@@ -573,13 +648,16 @@ mod tests {
         let waits = waits_of(&list);
         let selected = Target::Prompt(StudioKey::local("acme-shop"), "actor-alice".into());
         assert_eq!(
-            for_row(Some(&selected), false, &waits, true, false, 36),
+            for_row(Some(&selected), false, &waits, &list, true, false, 36),
             "y/d p i  tab ←→ ↑↓ ⏎  m menu  esc"
         );
         assert_eq!(
-            for_row(Some(&selected), false, &waits, true, false, 8),
+            for_row(Some(&selected), false, &waits, &list, true, false, 8),
             "↑↓ ⏎ esc"
         );
-        assert_eq!(for_row(Some(&selected), false, &waits, true, false, 7), "");
+        assert_eq!(
+            for_row(Some(&selected), false, &waits, &list, true, false, 7),
+            ""
+        );
     }
 }

@@ -989,7 +989,7 @@ fn a_ready_studio_footer_names_f_finish_from_row_and_frame() {
     let cases = [
         (
             Target::Ready(key.clone()),
-            "f finish  i tell  tab ←→ ↑↓ ⏎  m menu  ? help  esc",
+            "f finish  q hold  i tell  tab ←→ ↑↓ ⏎  m menu  ? help  esc",
         ),
         (
             Target::Studio(key),

@@ -232,6 +232,7 @@ pub(super) fn draw_footer(
                 ctx.hollywood.editing,
                 ctx.hollywood.input.as_str().is_empty(),
                 ctx.waits,
+                ctx.machines,
                 ctx.opts.agent,
                 live_prompt,
                 usable,

@@ -296,6 +296,19 @@ pub(crate) fn finish(key: &StudioKey, reason: Option<&str>) -> Action {
     a.argv = studio_argv(&command, key);
     a
 }
+
+/// `studio hold --studio <id> --as user` — mute a READY row until new work arrives.
+pub(crate) fn hold(key: &StudioKey) -> Action {
+    let mut a = action(
+        format!("holding {}", key.id),
+        format!("held {}", key.id),
+        format!("hold {}", key.id),
+        key,
+        mark::studio(key),
+    );
+    a.argv = studio_argv(&["studio".into(), "hold".into()], key);
+    a
+}
 fn stage(verb: &str, label: String, done: String, name: String, machine: Option<String>) -> Action {
     Action {
         label,

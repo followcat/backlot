@@ -417,6 +417,9 @@ pub(crate) fn studio_line<'a>(
         return ("◌", word, palette.peach);
     }
     if studio.ready_to_finish {
+        if studio.held {
+            return ("✓", "held", palette.overlay0);
+        }
         return ("✓", "ready", palette.teal);
     }
     match studio.state.as_str() {
