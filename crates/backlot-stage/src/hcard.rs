@@ -217,6 +217,10 @@ impl Stage {
             self.finish_card_step(hdir, None, card, step)?;
             return Ok(None);
         }
+        if matches!(&card.action, CardAction::Setup { .. }) {
+            self.setup_step(hdir, card)?;
+            return Ok(None);
+        }
         // A card's identifiers came in over the ledger — refuse a
         // hostile studio name before it builds a path (D17a).
         if !crate::cli::valid_studio_name(card.action.studio()) {
@@ -241,11 +245,6 @@ impl Stage {
         card: &Card,
         sstate: Option<backlot_model::state::StudioState>,
     ) -> Result<Step, Fail> {
-        if matches!(&card.action, CardAction::Setup { .. }) {
-            self.setup_step(hdir, card)?;
-            // `setup_step` already recorded its outcome; finish_card_step is bypassed.
-            unreachable!("setup cards finish in setup_step");
-        }
         Ok(match &card.action {
             CardAction::StudioNew { .. } => self.studio_new_step(hdir, sdir, card, sstate),
             CardAction::RepoNote { .. } | CardAction::Setup { .. } => unreachable!(),
