@@ -121,6 +121,7 @@ pub(crate) fn decide(
                         purpose: Some("decision".into()),
                         source_seq: None,
                         about: None,
+                        for_role: None,
                     },
                 ),
                 files,

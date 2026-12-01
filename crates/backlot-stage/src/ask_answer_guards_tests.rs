@@ -201,6 +201,7 @@ async fn setup_ask(runner: &str) -> (TestDir, Stage, Arc<Mutex<FakeCore>>, LiveT
                     purpose: Some("ask".into()),
                     source_seq: None,
                     about: None,
+                    for_role: None,
                 },
             ),
             files: vec![store::PendingFile {
@@ -290,6 +291,7 @@ async fn stage_terminal_sends_after_ask_prevent_clearing() {
             purpose: Some("nudge".into()),
             source_seq: Some(1),
             about: None,
+            for_role: None,
         },
     );
     fake.lock().unwrap().screen = "> \n".into();

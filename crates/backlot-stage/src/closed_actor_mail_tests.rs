@@ -112,6 +112,7 @@ fn seed_base_with_actor(dir: &Path) -> u64 {
             purpose: None,
             source_seq: None,
             about: None,
+            for_role: None,
         },
     )
 }
@@ -128,6 +129,7 @@ fn verdict_sent(dir: &Path, review_seq: u64) {
             purpose: None,
             source_seq: Some(review_seq),
             about: None,
+            for_role: None,
         },
     );
     append_ev(dir, "stage", EventKind::MessageDelivered { target: q });
@@ -160,6 +162,7 @@ async fn drops_mail_when_actor_is_closed_exited_finished_or_recast() {
             purpose: None,
             source_seq: Some(deliv_seq),
             about: None,
+            for_role: None,
         },
     );
     append_ev(
@@ -258,6 +261,7 @@ async fn drops_mail_when_actor_is_closed_exited_finished_or_recast() {
             purpose: None,
             source_seq: None,
             about: None,
+            for_role: None,
         },
     );
     let live_c2 = [LiveTerminal {
@@ -451,6 +455,7 @@ async fn never_drops_fixed_role_mail() {
                 purpose: None,
                 source_seq: None,
                 about: None,
+                for_role: None,
             },
         );
         append_ev(
@@ -518,6 +523,7 @@ async fn old_ledger_with_stale_actor_mail_is_cleaned_without_rewrite() {
                 purpose: None,
                 source_seq: None,
                 about: None,
+                for_role: None,
             },
         ),
         ev(7, "actor-t1-c1", delivered("t1", 1, "a", 1)),
@@ -591,6 +597,7 @@ async fn dropped_actor_mail_no_longer_counts_as_pending_and_stays_visible() {
             purpose: None,
             source_seq: None,
             about: None,
+            for_role: None,
         },
     );
     let deliv_seq = append_ev(&dir, "actor-t1-c1", delivered("t1", 1, "a", 1));
@@ -603,6 +610,7 @@ async fn dropped_actor_mail_no_longer_counts_as_pending_and_stays_visible() {
             purpose: None,
             source_seq: Some(deliv_seq),
             about: None,
+            for_role: None,
         },
     );
     append_ev(

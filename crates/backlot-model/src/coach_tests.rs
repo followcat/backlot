@@ -15,6 +15,7 @@ fn coach_queued(to: &str, about: Option<u64>) -> EventKind {
         purpose: Some("coach".into()),
         source_seq: about,
         about: None,
+        for_role: None,
     }
 }
 

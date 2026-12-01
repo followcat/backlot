@@ -153,6 +153,7 @@ fn held_roles_show_the_waiting_line() {
                 purpose: Some("plan".into()),
                 source_seq: None,
                 about: None,
+                for_role: None,
             },
         ),
         ev(4, "director", task_created("t1", "feature", 1)),
@@ -355,6 +356,7 @@ fn a_held_next_step_names_the_open_ask() {
                 purpose: Some("ask".into()),
                 source_seq: None,
                 about: None,
+                for_role: None,
             },
         ),
     ]);

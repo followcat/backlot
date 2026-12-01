@@ -230,28 +230,17 @@ pub(crate) fn record(
             let mut out = Vec::new();
             for (offset, consult) in owed.iter().enumerate() {
                 let seq = first_seq + offset as u64;
-                let dest = format!("messages/{seq}-consult-closed.md");
+                let target = backlot_model::wanted::consult_target(consult).to_string();
                 let body = format!(
                     "# consult {} closed\n\nThe supervisor was removed from the cast, so consult #{} is closed without an answer. Ask the director how to proceed.\n",
                     consult.seq, consult.seq,
                 );
-                out.push(store::Pending {
-                    event: backlot_model::NewEvent::new(
-                        backlot_model::EventBy::role("stage"),
-                        EventKind::MessageQueued {
-                            to: consult.from.clone(),
-                            file: Some(dest.clone()),
-                            purpose: Some("consult-answer".into()),
-                            source_seq: Some(consult.seq),
-                            about: None,
-                        },
-                    ),
-                    files: vec![store::PendingFile {
-                        src: Path::new("/dev/null").to_path_buf(),
-                        dest,
-                        append: Some(body),
-                    }],
-                });
+                out.push(crate::trouble::closed_consult_pending(
+                    seq,
+                    consult.seq,
+                    target,
+                    body,
+                ));
             }
             Ok::<_, crate::cli::Fail>(out)
         })

@@ -32,6 +32,7 @@ fn plan_request() -> EventKind {
         purpose: Some("plan".into()),
         source_seq: None,
         about: None,
+        for_role: None,
     }
 }
 
@@ -42,6 +43,7 @@ fn dispatch() -> EventKind {
         purpose: Some("dispatch".into()),
         source_seq: None,
         about: None,
+        for_role: None,
     }
 }
 
@@ -421,6 +423,7 @@ fn a_nudge_is_no_call() {
                 purpose: Some("nudge".into()),
                 source_seq: Some(3),
                 about: None,
+                for_role: None,
             },
         ),
     ]);

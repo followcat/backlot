@@ -10,6 +10,10 @@ v0.1.20), see [hc-tui's changelog](https://github.com/followcat/hc-tui/blob/main
 
 ## Unreleased
 
+### Added
+
+- **The supervisor now steps in when a task is in trouble.** In a studio with a supervisor, when the director sends a delivery back for rework, or an actor or the director gets stuck (stalled, looping or making no progress), backlot asks the supervisor automatically. It writes down the task, the commits, the review or the stuck screen, and the supervisor's advice goes to the role doing the work; for an actor, the director gets a copy. backlot asks at most once per round or stall, never twice while an answer is still owed, and at most three times per task (or for the director). The question closes by itself if the task finishes first.
+
 ### Fixed
 
 - **The "Agent skill out of date" notice no longer comes back after you install.** On a machine that runs `backlot server`, a new version did not refresh the agent skill copies when it started, as a stage does, so every agent read out of date after an upgrade. The notice's install did work, but the server re-checked only every ten minutes, so the notice kept returning. The server now refreshes the copies when it starts and re-checks as soon as an install changes them.

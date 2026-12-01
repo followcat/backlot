@@ -432,7 +432,8 @@ pub fn next_steps(state: &StudioState) -> Vec<Step> {
             owner: "supervisor".into(),
             command: format!(
                 "backlot tell {} --answer {} --file <file>",
-                consult.from, consult.seq
+                crate::wanted::consult_target(consult),
+                consult.seq
             ),
             since_ms: consult.delivered_ms.unwrap_or(consult.ts_ms),
         });

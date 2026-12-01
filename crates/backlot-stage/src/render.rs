@@ -793,7 +793,10 @@ pub fn confirm(event: &backlot_model::Event) -> String {
         } => format!(" {task} d{delivery} {verdict:?}"),
         EventKind::TaskFinding { task, delivery, .. } => format!(" {task} d{delivery}"),
         EventKind::TaskState { task, state, .. } => format!(" {task} {state:?}"),
-        EventKind::MessageQueued { to, .. } => format!(" → {to}"),
+        EventKind::MessageQueued { to, for_role, .. } => match for_role.as_deref() {
+            Some(role) => format!(" from {} for {role} → {to}", event.by.role),
+            None => format!(" → {to}"),
+        },
         EventKind::ReportSent { node, to, .. } => format!(" {node} → {to}"),
         EventKind::StudioDeleted { archive } => format!(" → {archive}"),
         EventKind::Correction { target, .. } => format!(" on event {target}"),

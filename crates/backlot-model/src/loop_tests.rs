@@ -202,6 +202,7 @@ fn message_source_seq_round_trips() {
                 purpose: None,
                 source_seq: Some(2),
                 about: None,
+                for_role: None,
             },
         ),
     );
@@ -216,6 +217,7 @@ fn message_source_seq_round_trips() {
         purpose: None,
         source_seq: None,
         about: None,
+        for_role: None,
     };
     let event = new_ev("producer", plain);
     let line = serde_json::to_string(&event).unwrap();
