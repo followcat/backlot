@@ -403,13 +403,18 @@ pub(crate) fn resolve_base(
     }
 }
 
-/// The driver a studio's range/cast/deliver gate runs git through: a
-/// [`crate::driver::LocalDriver`] for a hub studio; for a machine studio,
-/// an [`crate::driver::HcRemoteDriver`] whose git runs `machine.exec{on}`.
-/// A machine studio needs the core, so this connects once; a caller
-/// already inside an async runtime (the request queue) cannot block a new
-/// one here, so it keeps the hub driver — slice 5 moves the role CLI fully
-/// onto the machine.
+/// The driver a studio's range/cast/deliver gate runs git through for the
+/// **local** `backlot` verb: a [`crate::driver::LocalDriver`] for a hub
+/// studio; for a machine studio, an [`crate::driver::HcRemoteDriver`] whose
+/// git runs `machine.exec{on}`.
+///
+/// B4 slice 5: a machine role no longer runs these verbs locally — its
+/// `backlot` posts the request through its own document pair and the hub
+/// runs the gate with `remote_git::driver_for`, on the machine. This stays
+/// for the person's own `backlot deliver`/`cast` on the hub, which still
+/// reaches a machine studio's work area. A caller already inside an async
+/// runtime (the request queue) cannot block a new one here, so it keeps the
+/// hub driver.
 fn gate_driver(state: &backlot_model::state::StudioState) -> Box<dyn crate::driver::MachineDriver> {
     let git = crate::driver::shared_git();
     let machine = state.studio.as_ref().and_then(|s| s.machine.clone());
@@ -417,7 +422,8 @@ fn gate_driver(state: &backlot_model::state::StudioState) -> Box<dyn crate::driv
         return Box::new(crate::driver::LocalDriver::with_git(git));
     };
     if tokio::runtime::Handle::try_current().is_ok() {
-        // B4 slice 5: the role CLI on the machine resolves its own range.
+        // A machine role goes through the queue (B4 slice 5); its gate runs
+        // on the hub with `remote_git::driver_for`, never here.
         return Box::new(crate::driver::LocalDriver::with_git(git));
     }
     // The terminal carries the core pin (`HC_SESSION`/`HC_CORE_SOCKET`);
@@ -869,6 +875,14 @@ pub fn maybe_run(args: &[String]) -> Option<ExitCode> {
         return Some(crate::guard::run(&args[1..]));
     }
     let env = Env::process();
+    // B4 slice 5: on a machine, a role with a token posts its ledger verbs
+    // through its own document pair; the hub writes the ledger. A hub role
+    // has no token and takes the ordinary path below, unchanged.
+    if env.get("BACKLOT_ROLE_TOKEN").is_some()
+        && let Some(code) = crate::role_dispatch::maybe_role(args, &env)
+    {
+        return Some(code);
+    }
     Some(match run(args, &env) {
         Ok(out) => {
             if !out.is_empty() {

@@ -75,7 +75,21 @@ impl<'a> StudioMirror<'a> {
 /// The studio folders whose files a role is pointed at, plus the
 /// repo-notes snapshot. Everything else in the studio dir — the ledger,
 /// state, permits, prompts of other roles — never leaves the hub.
-const MIRRORED_DIRS: &[&str] = &["req", "design", "plan", "tasks", "messages", "reports"];
+///
+/// `attention` and `checks` are here because a notice body names a saved
+/// screen (`attention/<seq>.txt`) or a check log (`checks/<n>.log`) that a
+/// machine role cannot read from the hub (B4 slice 5); the file is mirrored
+/// before the notice is delivered and the body names the mirror path.
+const MIRRORED_DIRS: &[&str] = &[
+    "req",
+    "design",
+    "plan",
+    "tasks",
+    "messages",
+    "reports",
+    "attention",
+    "checks",
+];
 
 /// Whether `rel` may be copied to the mirror: a plain relative path (no
 /// root, no `..`, no `.`) under one of [`MIRRORED_DIRS`], or exactly
