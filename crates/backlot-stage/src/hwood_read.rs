@@ -67,6 +67,8 @@ pub fn read(common: &Common, cmd: &Cmd, env: &Env, base: &Path) -> Option<Result
             cast_file,
             init,
             no_git,
+            members,
+            new_repos,
             ask,
             ..
         } => Some(dry_run(
@@ -77,6 +79,8 @@ pub fn read(common: &Common, cmd: &Cmd, env: &Env, base: &Path) -> Option<Result
             &repo.clone().unwrap_or_default(),
             &cast_file.clone().unwrap_or_default(),
             (*init, *no_git),
+            members,
+            new_repos,
             ask.as_ref(),
         )),
         _ => None,
@@ -436,7 +440,10 @@ fn is_v_digits(s: &str) -> bool {
 /// `studio new --dry-run`: every `studio new` check plus the draft's
 /// own (D19) — nothing recorded, nothing created. A `--ask`/`--ask-file`
 /// is checked non-empty and restated in the plan, but not queued.
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "flags plus member/new-repo specs"
+)]
 fn dry_run(
     common: &Common,
     env: &Env,
@@ -445,11 +452,23 @@ fn dry_run(
     repo: &str,
     cast_file: &Path,
     flags: (bool, bool),
+    members: &[backlot_model::members::MemberSpec],
+    new_repos: &[backlot_model::members::NewRepoSpec],
     ask: Option<&crate::args::TextSource>,
 ) -> Result<String, Fail> {
     let name = crate::cli::studio_name(common, env)?;
-    let repo = crate::args_studio::canonical_repo(repo);
-    crate::draft::check(base, &name, &repo, cast_file, env, flags.0, flags.1)?;
+    let (repo, members_plan) = if !members.is_empty() || !new_repos.is_empty() {
+        let members = crate::members::canonicalize_members(members)?;
+        let plan = crate::draft::check_plan(base, &name, &members, new_repos, cast_file, env)?;
+        let ws = crate::members::workspace_dir(base, &name)
+            .to_string_lossy()
+            .into_owned();
+        (ws, plan)
+    } else {
+        let repo = crate::args_studio::canonical_repo(repo);
+        crate::draft::check(base, &name, &repo, cast_file, env, flags.0, flags.1)?;
+        (repo, Vec::new())
+    };
     let mut first_message = None;
     if let Some(ask) = ask {
         // The dry run precedes `materialize`, so `--ask`'s text is
@@ -471,6 +490,7 @@ fn dry_run(
             title: title.to_string(),
             repo,
             dry_run: true,
+            members_plan,
             seq: None,
             ask_seq: None,
             first_message,

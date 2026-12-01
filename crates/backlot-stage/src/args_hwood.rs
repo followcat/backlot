@@ -71,7 +71,8 @@ pub enum HollywoodCmd {
 pub(crate) const U_HOLLYWOOD: &str = "usage:
   backlot hollywood propose <action> [--studio <s>] [--task <t>] [--person <role>] \
 [--level low|normal|high] [--runner <r>] [--model <m>] [--effort <e>] \
-[--title <t>] [--repo <path>] [--id <slug>] [--text <text>] [--cast <f>] [--brief <f>] [--fresh] [--file <f>]
+[--title <t>] [--repo <path>] [--member [<name>=]<path>[#<ref>]] [--new-repo <name>[#<branch>]] \
+[--id <slug>] [--text <text>] [--cast <f>] [--brief <f>] [--fresh] [--file <f>]
 [--answers <seqs>] --why <line>
        actions: studio-new | close | reopen | reopen-studio | priority | pause | resume | abandon | recast | restart | cast | setup | repo-note
   backlot hollywood report \"<headline>\" [--body <f>] [--answers <seqs>]
@@ -131,6 +132,8 @@ pub(crate) fn propose(common: &mut Common, it: &mut It) -> Result<(Common, Cmd),
     let mut no_git = false;
     let mut fresh = false;
     let mut cast_file = None;
+    let mut members = Vec::new();
+    let mut new_repos = Vec::new();
     while let Some(arg) = it.next() {
         if arg == "-h" || arg == "--help" {
             return Ok((std::mem::take(common), Cmd::Help(U_HOLLYWOOD)));
@@ -172,6 +175,22 @@ pub(crate) fn propose(common: &mut Common, it: &mut It) -> Result<(Common, Cmd),
             "--effort" => effort = Some(it.value("--effort", U_HOLLYWOOD)?),
             _ if eq(&arg, "--effort").is_some() => effort = eq(&arg, "--effort").map(String::from),
             "--no-git" => no_git = true,
+            "--member" => {
+                let raw = it.value("--member", U_HOLLYWOOD)?;
+                members.push(crate::members::parse_member_spec(&raw)?);
+            }
+            _ if eq(&arg, "--member").is_some() => {
+                let raw = eq(&arg, "--member").unwrap_or_default();
+                members.push(crate::members::parse_member_spec(raw)?);
+            }
+            "--new-repo" => {
+                let raw = it.value("--new-repo", U_HOLLYWOOD)?;
+                new_repos.push(crate::members::parse_new_repo_spec(&raw)?);
+            }
+            _ if eq(&arg, "--new-repo").is_some() => {
+                let raw = eq(&arg, "--new-repo").unwrap_or_default();
+                new_repos.push(crate::members::parse_new_repo_spec(raw)?);
+            }
             "--fresh" => fresh = true,
             "--file" => cast_file = Some(it.value("--file", U_HOLLYWOOD)?),
             _ if eq(&arg, "--file").is_some() => cast_file = eq(&arg, "--file").map(String::from),
@@ -195,21 +214,46 @@ pub(crate) fn propose(common: &mut Common, it: &mut It) -> Result<(Common, Cmd),
             .ok_or_else(|| usage(format!("missing {flag}"), U_HOLLYWOOD))
     };
     let action = match word.as_str() {
-        "studio-new" => CardAction::StudioNew {
-            studio: studio("--studio")?,
-            title: title.ok_or_else(|| usage("missing --title", U_HOLLYWOOD))?,
-            repo: repo_path(&repo.ok_or_else(|| usage("missing --repo", U_HOLLYWOOD))?)?,
-            cast: cast
-                .ok_or_else(|| usage("missing --cast", U_HOLLYWOOD))?
-                .to_string_lossy()
-                .into_owned(),
-            brief: brief
-                .ok_or_else(|| usage("missing --brief", U_HOLLYWOOD))?
-                .to_string_lossy()
-                .into_owned(),
-            no_git,
-            snapshot: None,
-        },
+        "studio-new" => {
+            let has_members = !members.is_empty() || !new_repos.is_empty();
+            if has_members && repo.is_some() {
+                return Err(usage(
+                    "--member/--new-repo cannot be combined with --repo",
+                    U_HOLLYWOOD,
+                ));
+            }
+            if has_members && no_git {
+                return Err(usage(
+                    "--member/--new-repo cannot be combined with --no-git",
+                    U_HOLLYWOOD,
+                ));
+            }
+            let resolved_repo = if has_members {
+                crate::members::check_unique_names(&members, &new_repos)?;
+                String::new()
+            } else {
+                repo_path(&repo.ok_or_else(|| {
+                    usage("missing --repo (or --member / --new-repo)", U_HOLLYWOOD)
+                })?)?
+            };
+            CardAction::StudioNew {
+                studio: studio("--studio")?,
+                title: title.ok_or_else(|| usage("missing --title", U_HOLLYWOOD))?,
+                repo: resolved_repo,
+                cast: cast
+                    .ok_or_else(|| usage("missing --cast", U_HOLLYWOOD))?
+                    .to_string_lossy()
+                    .into_owned(),
+                brief: brief
+                    .ok_or_else(|| usage("missing --brief", U_HOLLYWOOD))?
+                    .to_string_lossy()
+                    .into_owned(),
+                no_git,
+                members,
+                new_repos,
+                snapshot: None,
+            }
+        }
         "close" | "reopen" => {
             let person = person.ok_or_else(|| usage("missing --person", U_HOLLYWOOD))?;
             let studio = studio("--studio")?;

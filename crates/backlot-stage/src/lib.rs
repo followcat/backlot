@@ -110,6 +110,8 @@ mod liveness_progress;
 #[cfg(test)]
 mod liveness_progress_tests;
 mod liveness_work;
+mod members;
+mod members_ops;
 mod metrics_cli;
 mod metrics_digest_render;
 mod metrics_render;

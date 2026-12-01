@@ -218,7 +218,15 @@ pub(crate) async fn execute(
         crate::remote_git::driver_for(Some(cfg), crate::driver::shared_git(), client);
     let mut git = prune_driver.git();
     let git = &mut **git;
+    let manifest = crate::members_ops::read_manifest(&dir)?;
     let (plan, mut steps) = prune::plan(git, cfg);
+    steps.retain(|step| match step {
+        Step::KeptRepo(leaf, _) => !cfg.members.iter().any(|mp| {
+            prune::member_leaf(mp) == *leaf
+                && crate::members_ops::was_cleanly_removed(manifest.as_ref(), &dir, mp)
+        }),
+        _ => true,
+    });
     let repos = match plan {
         Plan::NotWorkTree => {
             return Err(Fail::refused(format!(
@@ -248,6 +256,11 @@ pub(crate) async fn execute(
                 e.message().to_string(),
             )),
         }
+    }
+    if manifest.is_some() {
+        steps.extend(crate::members_ops::delete_workspace_members(
+            git, &dir, dry_run, force,
+        )?);
     }
 
     let mut report = DeleteReport {

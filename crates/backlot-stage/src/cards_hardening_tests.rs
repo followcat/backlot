@@ -75,6 +75,8 @@ fn a_relative_cast_path_resolves_at_propose() {
             cast: "cast.toml".into(),
             brief: "brief.md".into(),
             no_git: false,
+            members: Vec::new(),
+            new_repos: Vec::new(),
             snapshot: None,
         },
     )

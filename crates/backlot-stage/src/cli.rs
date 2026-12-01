@@ -784,7 +784,10 @@ pub(crate) fn exec_event(
         ),
         other => {
             let is_finish = matches!(other, Cmd::StudioFinish { .. });
-            let built = commands::build(&caller, other, env, base)?;
+            let (built, mut guard) = match other {
+                c @ Cmd::StudioNew { .. } => commands::build_studio_new(&caller, c, env, base)?,
+                other => (commands::build(&caller, other, env, base)?, None),
+            };
             let recast_note = std::cell::Cell::new(None);
             let event = store::append(&dir, |state, seq| {
                 let pending = built(state, seq)?;
@@ -793,6 +796,9 @@ pub(crate) fn exec_event(
                 }
                 Ok(pending)
             })?;
+            if let Some(g) = guard.as_mut() {
+                g.commit();
+            }
             let mut out = render::confirm(&event);
             if let Some(note) = recast_note.get() {
                 out.push_str(&format!(" — {note}"));
