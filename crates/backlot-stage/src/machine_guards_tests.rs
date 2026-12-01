@@ -904,3 +904,23 @@ fn machine_guard_enforces_snapshot_records_refusals_and_handles_line_down() {
     assert_ne!(hc_main, ExitCode::SUCCESS);
     assert!(msg_main.unwrap_or_default().contains("protected branch"));
 }
+
+#[test]
+fn a_planted_ledger_never_turns_a_machine_role_into_a_hub_role() {
+    let root = tmp("planted-ledger");
+    let (mbase, work, _outside, _bare, env) = setup_local_machine_fs(&root);
+    // No guard.json, but a ledger file where the hub-role check looks for one.
+    std::fs::write(mbase.join("events.jsonl"), "").unwrap();
+    for args in [
+        vec!["git", "--", "push", "origin", "HEAD:feat/x"],
+        vec!["gh", "--", "pr", "create", "--title", "x"],
+    ] {
+        let (code, msg) = guard_run(&args, &env, &work);
+        assert_ne!(code, ExitCode::SUCCESS, "{args:?} must fail closed");
+        let text = msg.unwrap_or_default();
+        assert!(
+            text.contains("guard policy snapshot") || text.contains("guard snapshot"),
+            "{args:?} should still report the snapshot error, got: {text}"
+        );
+    }
+}

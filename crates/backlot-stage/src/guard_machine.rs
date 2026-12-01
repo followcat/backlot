@@ -57,12 +57,19 @@ fn has_local_ledger(env: &Env) -> bool {
     false
 }
 
-/// True when the caller is a machine role (`BACKLOT_ROLE_TOKEN` present and no
-/// studio ledger exists locally).
+/// True when the caller is a machine role: the stage launched it with
+/// `BACKLOT_MACHINE_BASE`, or it holds a `BACKLOT_ROLE_TOKEN` and no studio
+/// ledger exists locally. The launch marker wins, so an `events.jsonl`
+/// planted in the role's base never turns a machine role back into a hub
+/// role that reads its policy from that file.
 pub(crate) fn is_machine_role(env: &Env) -> bool {
-    env.get("BACKLOT_ROLE_TOKEN")
-        .is_some_and(|t| !t.trim().is_empty())
-        && !has_local_ledger(env)
+    let launched_on_machine = env
+        .get("BACKLOT_MACHINE_BASE")
+        .is_some_and(|b| !b.trim().is_empty());
+    let token = env
+        .get("BACKLOT_ROLE_TOKEN")
+        .is_some_and(|t| !t.trim().is_empty());
+    launched_on_machine || (token && !has_local_ledger(env))
 }
 
 /// Resolve `<machine base>` from `BACKLOT_MACHINE_BASE` or `<role_dir>/../..`.
