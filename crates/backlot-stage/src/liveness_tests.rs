@@ -773,3 +773,168 @@ async fn job_progress_keeps_quiet_actor_from_stalling_and_clears_stall() {
     tick(&stage, &dir, &t, "agy", 65_000).await;
     assert_eq!(events(&dir, "attention.raised").len(), 1);
 }
+
+#[tokio::test]
+async fn long_job_candidate_stalls_at_10x_stall_limit_while_default_stalls_at_1x() {
+    let dir = tmp();
+    let cand_long = backlot_model::event::Candidate {
+        name: "actor-long".into(),
+        runner: "claude".into(),
+        runner_version: None,
+        model: "sonnet".into(),
+        effort: Some("high".into()),
+        permission_profile: "auto".into(),
+        long_job: true,
+    };
+    let cand_short = backlot_model::event::Candidate {
+        name: "actor-short".into(),
+        runner: "claude".into(),
+        runner_version: None,
+        model: "sonnet".into(),
+        effort: Some("high".into()),
+        permission_profile: "auto".into(),
+        long_job: false,
+    };
+    for kind in [
+        EventKind::StudioCreated {
+            studio_kind: None,
+            title: "acme".into(),
+            repo: dir.join("repo").to_string_lossy().into_owned(),
+            members: Vec::new(),
+            no_git: true,
+            mode: backlot_model::event::StudioMode::Standard,
+            roles: Box::new(backlot_model::event::RoleConfigs {
+                producer: actor_cfg(),
+                director: actor_cfg(),
+                writer: actor_cfg(),
+                supervisor: None,
+            }),
+            candidates: vec![cand_long, cand_short],
+            rework_cap: 3,
+            stall_limit_s: 30,
+            nudge_after_s: 300,
+            escalate_after_s: 600,
+            check_env: Vec::new(),
+            checks: Vec::new(),
+            task_budget_s: None,
+            limits: Default::default(),
+            max_actors: backlot_model::event::default_max_actors(),
+            push: Default::default(),
+            design_gate: backlot_model::event::DesignGate::Off,
+            machine: None,
+        },
+        EventKind::ReqVersion {
+            version: 1,
+            file: "req/v1.md".into(),
+            summary: "v1".into(),
+        },
+        EventKind::TaskCreated {
+            task: "t1".into(),
+            title: "long-task".into(),
+            task_kind: "feature".into(),
+            acceptance: "plan/a.md".into(),
+            requirement_version: 1,
+            dependencies: Vec::new(),
+        },
+        EventKind::TaskCast {
+            task: "t1".into(),
+            candidate: "actor-long".into(),
+            reason: "go".into(),
+            actor: actor_cfg(),
+            priority: None,
+        },
+        EventKind::RoleStarted {
+            role: "actor-t1-c1".into(),
+            terminal: Some("t1".into()),
+            session_id: Some("s1".into()),
+            actor: None,
+            reason: None,
+            prompt_hash: None,
+        },
+        EventKind::TaskCreated {
+            task: "t2".into(),
+            title: "short-task".into(),
+            task_kind: "feature".into(),
+            acceptance: "plan/b.md".into(),
+            requirement_version: 1,
+            dependencies: Vec::new(),
+        },
+        EventKind::TaskCast {
+            task: "t2".into(),
+            candidate: "actor-short".into(),
+            reason: "go".into(),
+            actor: actor_cfg(),
+            priority: None,
+        },
+        EventKind::RoleStarted {
+            role: "actor-t2-c1".into(),
+            terminal: Some("t2".into()),
+            session_id: Some("s2".into()),
+            actor: None,
+            reason: None,
+            prompt_hash: None,
+        },
+    ] {
+        store::append(&dir, |_, _| {
+            Ok::<_, std::convert::Infallible>(Pending {
+                event: NewEvent::new(EventBy::role("director"), kind),
+                files: Vec::new(),
+            })
+        })
+        .unwrap();
+    }
+
+    let (stage, fake) = make_stage().await;
+    fake.lock().unwrap().screen = "frozen screen\n".into();
+    let t1 = term(None);
+    let mut t2 = term(None);
+    t2.name = "t2".into();
+    t2.address = "t2".into();
+
+    async fn tick_role(
+        stage: &Stage,
+        dir: &std::path::Path,
+        role: &str,
+        tm: &LiveTerminal,
+        now_ms: u64,
+    ) {
+        let state = store::load_state(dir).unwrap();
+        let w = Watched {
+            dir,
+            state: &state,
+            role,
+            runner: "agy",
+            term: tm,
+        };
+        stage.sample_work("acme", &w, now_ms).await.unwrap();
+    }
+
+    // Baseline sample at 1s.
+    tick_role(&stage, &dir, "actor-t1-c1", &t1, 1_000).await;
+    tick_role(&stage, &dir, "actor-t2-c1", &t2, 1_000).await;
+
+    // At 31s (30s quiet): `actor-t2-c1` stalls; `actor-t1-c1` (`long_job`) does not.
+    tick_role(&stage, &dir, "actor-t2-c1", &t2, 31_000).await;
+    tick_role(&stage, &dir, "actor-t1-c1", &t1, 31_000).await;
+    let raised = events(&dir, "attention.raised");
+    assert_eq!(raised.len(), 1);
+    assert!(matches!(
+        &raised[0].kind,
+        EventKind::AttentionRaised { role, reason, .. }
+            if role == "actor-t2-c1" && reason == STALLED
+    ));
+
+    // At 299s: `actor-t1-c1` is still under 10 * 30s = 300s.
+    tick_role(&stage, &dir, "actor-t1-c1", &t1, 299_000).await;
+    assert_eq!(events(&dir, "attention.raised").len(), 1);
+
+    // At 301s: `actor-t1-c1` crosses 10 * 30s and raises `STALLED`.
+    tick_role(&stage, &dir, "actor-t1-c1", &t1, 301_000).await;
+    let raised = events(&dir, "attention.raised");
+    assert_eq!(raised.len(), 2);
+    assert!(matches!(
+        &raised[1].kind,
+        EventKind::AttentionRaised { role, reason, .. }
+            if role == "actor-t1-c1" && reason == STALLED
+    ));
+}
