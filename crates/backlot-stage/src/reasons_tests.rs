@@ -25,7 +25,8 @@ fn every_stage_reason_is_classified() {
         | reasons::HOOKS_UNAVAILABLE
         | reasons::XDG_CONFIG_HOME_SET
         | reasons::OUTWARD_ACTION
-        | reasons::NO_PROGRESS => Info,
+        | reasons::NO_PROGRESS
+        | reasons::MACHINE_LINE_DOWN => Info,
         _ => NeedsYou,
     };
     for reason in reasons::ALL {
