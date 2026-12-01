@@ -146,6 +146,7 @@ pub(crate) fn allow_rules_for(
             "backlot hollywood propose",
             "backlot hollywood report",
             "backlot hollywood withdraw",
+            "backlot hollywood coach",
             "backlot studio new --dry-run",
             "backlot studio cast set --dry-run",
             // Read-only, compiled into the binary: the docs, no disk

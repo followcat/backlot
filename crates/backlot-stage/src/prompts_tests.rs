@@ -575,6 +575,9 @@ fn hollywood_prompt_commands_parse_and_stay_preallowed() {
             }
             "backlot hollywood report" => "backlot hollywood report \"h\"",
             "backlot hollywood withdraw" => "backlot hollywood withdraw c1 --reason stale",
+            "backlot hollywood coach" => {
+                "backlot hollywood coach --studio s --to director --about 1 --signal other --text x"
+            }
             // The guide's own reading forms: the listing, a topic and
             // a grep.
             "backlot guide" => "backlot guide guide --grep permission",
@@ -1718,6 +1721,7 @@ fn actor_prompt_includes_optional_siblings_discoveries_section() {
 fn hollywood_allow_list_contains_withdraw_and_cast_dry_run_for_every_runner() {
     for needed in [
         "backlot hollywood withdraw",
+        "backlot hollywood coach",
         "backlot studio cast set --dry-run",
     ] {
         assert!(

@@ -70,6 +70,7 @@ pub fn hollywood_commands() -> &'static [&'static str] {
         "backlot hollywood propose",
         "backlot hollywood report",
         "backlot hollywood withdraw",
+        "backlot hollywood coach",
         "backlot studio new --dry-run",
         "backlot studio cast set --dry-run",
         "backlot --help",

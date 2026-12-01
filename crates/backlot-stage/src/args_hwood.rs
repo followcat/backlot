@@ -76,12 +76,12 @@ pub(crate) const U_HOLLYWOOD: &str = "usage:
        actions: studio-new | close | reopen | reopen-studio | priority | pause | resume | abandon | recast | restart | cast | setup | repo-note
   backlot hollywood report \"<headline>\" [--body <f>] [--answers <seqs>]
   backlot hollywood withdraw <card> --reason <text>
+  backlot hollywood coach --studio <s> --to producer|director|writer --about <seq> --signal <name> (--text <t> | --file <f> | --stdin)
   backlot hollywood show <seq>
   backlot hollywood setup --runner <r> --model <m> [--effort <e>] [--key <k>] [--default-cast <f>] [--force-offline]
   backlot hollywood switch --runner <r> --model <m> [--effort <e>] [--timeout <secs>] [--force] [--no-wait] [--json]
   backlot hollywood switch --cancel [--json]
   backlot hollywood switch --status [--json]
-  backlot hollywood coach --studio <s> --to producer|director|writer --about <seq> --signal <name> (--text <t> | --file <f> | --stdin)
   a studio-new draft's --studio needs a name matching [a-z0-9_-]{1,16}";
 
 /// `backlot hollywood propose|report|show|withdraw|setup|switch|coach`.

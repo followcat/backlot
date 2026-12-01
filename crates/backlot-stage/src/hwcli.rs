@@ -81,6 +81,11 @@ const COMMANDS: &[Cmd] = &[
         subst: None,
     },
     Cmd {
+        pick: "backlot hollywood coach",
+        usage: U_HOLLYWOOD,
+        subst: None,
+    },
+    Cmd {
         pick: "backlot guide",
         usage: U_GUIDE,
         subst: None,
