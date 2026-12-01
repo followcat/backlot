@@ -218,7 +218,8 @@ pub fn diff(old: &CastSettings, new: &CastSettings) -> CastDiff {
     d.candidates = candidates(old, new);
     d.limits = limits(old, new);
     d.checks = checks(old, new);
-    d.fields = fields(old, new);
+    // The supervisor rows above are fields too: extend, never replace.
+    d.fields.extend(fields(old, new));
     d
 }
 
