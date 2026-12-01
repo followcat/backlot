@@ -93,6 +93,7 @@ pub(crate) fn run_at(
                 purpose: Some("coach".into()),
                 source_seq: Some(about),
                 about: None,
+                for_role: None,
             },
         );
         validate(state, &new).map_err(|r| Fail::refused(r.to_string()))?;

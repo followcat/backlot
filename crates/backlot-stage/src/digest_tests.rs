@@ -29,6 +29,7 @@ fn message(
         file: file.map(str::to_string),
         purpose: purpose.map(str::to_string),
         source_seq,
+        for_role: None,
         delivered: false,
         dropped: false,
         dropped_reason: None,

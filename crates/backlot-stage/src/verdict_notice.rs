@@ -35,7 +35,7 @@ fn conclusion_line(conclusion: &str) -> String {
 /// one. `backlot review` copies it as
 /// `reports/<seq>-findings-<original name>` before the review lands;
 /// the event keeps the parsed findings, not the source file's name.
-fn findings_file(dir: &Path, seq: u64) -> Option<PathBuf> {
+pub(crate) fn findings_file(dir: &Path, seq: u64) -> Option<PathBuf> {
     let prefix = format!("{seq}-findings-");
     let mut matches: Vec<PathBuf> = std::fs::read_dir(dir.join("reports"))
         .ok()?

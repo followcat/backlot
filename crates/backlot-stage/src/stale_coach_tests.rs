@@ -14,6 +14,7 @@ fn coach_msg(seq: u64, to: &str, about: u64) -> Message {
         file: Some(format!("messages/{seq}-coach.md")),
         purpose: Some("coach".into()),
         source_seq: Some(about),
+        for_role: None,
         delivered: false,
         dropped: false,
         dropped_reason: None,
@@ -56,6 +57,7 @@ fn coach_msg_drops_on_review_or_newer_delivery_or_terminal_task() {
             purpose: Some("plan".into()),
             source_seq: None,
             about: None,
+            for_role: None,
         },
     ));
     let writer_coach = coach_msg(92, "writer", d1_seq);
@@ -69,6 +71,7 @@ fn coach_msg_drops_on_review_or_newer_delivery_or_terminal_task() {
             purpose: Some("dispatch".into()),
             source_seq: None,
             about: None,
+            for_role: None,
         },
     ));
     assert_eq!(
@@ -144,6 +147,7 @@ fn coach_msg_drops_on_answered_ask_and_finished_studio_but_never_on_mute() {
             purpose: Some("ask".into()),
             source_seq: None,
             about: None,
+            for_role: None,
         },
     ));
     let mut state = replay(&log);
@@ -177,6 +181,7 @@ fn coach_msg_drops_on_answered_ask_and_finished_studio_but_never_on_mute() {
                 purpose: None,
                 source_seq: None,
                 about: None,
+                for_role: None,
             },
         ),
     );

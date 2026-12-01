@@ -241,6 +241,7 @@ pub(crate) fn propose_in_studio(
                     purpose: Some("repo_note".into()),
                     source_seq: None,
                     about: None,
+                    for_role: None,
                 },
             ),
             files: vec![PendingFile {

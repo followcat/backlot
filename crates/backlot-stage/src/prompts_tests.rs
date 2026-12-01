@@ -344,6 +344,7 @@ fn substitute_prompt_placeholder(token: &str) -> String {
         ("<n>", "1"),
         ("<r>", "1"),
         ("<v>", "1"),
+        ("<role>", "actor-t1-c1"),
         ("<json>", "{}"),
         ("<file>", "/tmp/f"),
     ] {
@@ -359,6 +360,7 @@ fn every_command_in_the_prompts_parses() {
         (RoleKind::Writer, "writer"),
         (RoleKind::Director, "director"),
         (RoleKind::Actor, "actor"),
+        (RoleKind::Supervisor, "supervisor"),
     ] {
         let text = template(kind);
         let mut found = 0;
@@ -1542,7 +1544,7 @@ fn state_with_gate(design_gate: backlot_model::event::DesignGate) -> StudioState
 #[test]
 fn actor_template_and_render_stay_byte_identical_across_design_gates() {
     let raw = template(RoleKind::Actor);
-    assert_eq!(raw.len(), 5090, "actor.md size drifted");
+    assert_eq!(raw.len(), 5345, "actor.md size drifted");
     assert!(raw.contains("job: <what is running, how far>"));
     assert!(raw.contains(
         "never ask the person to run commands for you or print credentials.\n{/writable}"
@@ -1886,5 +1888,50 @@ fn hollywood_allow_list_contains_withdraw_and_cast_dry_run_for_every_runner() {
             && generated.contains("backlot studio unhold")
             && generated.contains("finish-studio"),
         "hwcli reference misses studio hold/unhold or finish-studio"
+    );
+}
+
+#[test]
+fn supervisor_trouble_prompts_render_with_supervisor_and_vanish_without() {
+    let dir = tmp();
+    let without_sup = state_with_gate(backlot_model::event::DesignGate::Off);
+    let mut with_sup = without_sup.clone();
+    with_sup.studio.as_mut().unwrap().roles.supervisor =
+        Some(backlot_model::event::SupervisorConfig {
+            actor: actor(),
+            consult_cap: 2,
+        });
+
+    for (kind, role, task) in [
+        (RoleKind::Producer, "producer", None),
+        (RoleKind::Director, "director", None),
+        (RoleKind::Writer, "writer", None),
+        (RoleKind::Actor, "actor-t1-c1", Some("t1")),
+    ] {
+        let st = start(kind, role, task);
+        let no_file = prepare(&dir, "acme-shop", &st, &without_sup).unwrap();
+        let no_text = fs::read_to_string(&no_file).unwrap();
+        assert!(
+            !no_text.contains("Consulting the supervisor"),
+            "{role}: {no_text}"
+        );
+
+        let sup_file = prepare(&dir, "acme-shop", &st, &with_sup).unwrap();
+        let sup_text = fs::read_to_string(&sup_file).unwrap();
+        assert!(sup_text.contains("not ask for"), "{role}: {sup_text}");
+        assert!(
+            sup_text.contains("obeying it blindly"),
+            "{role}: {sup_text}"
+        );
+    }
+
+    let sup_st = start(RoleKind::Supervisor, "supervisor", None);
+    let sup_file = prepare(&dir, "acme-shop", &sup_st, &with_sup).unwrap();
+    let sup_text = fs::read_to_string(&sup_file).unwrap();
+    assert!(sup_text.contains("from `stage`"), "{sup_text}");
+    assert!(sup_text.contains("concrete next step"), "{sup_text}");
+    assert!(
+        sup_text.contains("backlot tell <role> --answer <seq> --file <file>"),
+        "{sup_text}"
     );
 }

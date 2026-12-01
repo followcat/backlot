@@ -480,6 +480,10 @@ pub struct Message {
     /// relays — the dedup key that keeps a restart from repeating it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source_seq: Option<u64>,
+    /// For a stage-initiated `consult`, the studio role it is for
+    /// (`"for"` in JSON).
+    #[serde(default, rename = "for", skip_serializing_if = "Option::is_none")]
+    pub for_role: Option<String>,
     pub delivered: bool,
     /// `message.dropped` landed: a queued message skipped at send time
     /// — never pending again.

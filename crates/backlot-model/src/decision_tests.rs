@@ -17,6 +17,7 @@ fn decision_msg(to: &str, file: Option<&str>) -> EventKind {
         purpose: Some("decision".into()),
         source_seq: None,
         about: None,
+        for_role: None,
     }
 }
 
@@ -137,6 +138,7 @@ fn decision_never_wakes_closed_role_or_writer() {
             purpose: None,
             source_seq: None,
             about: None,
+            for_role: None,
         },
     ));
     assert!(
@@ -188,6 +190,7 @@ fn studio_exchange_surfaces_user_decision_not_internal_role_decision() {
         file: Some("messages/10-ad-1.md".into()),
         purpose: Some("decision".into()),
         source_seq: None,
+        for_role: None,
         delivered: true,
         dropped: false,
         dropped_reason: None,
@@ -202,6 +205,7 @@ fn studio_exchange_surfaces_user_decision_not_internal_role_decision() {
         file: Some("messages/11-ad-2.md".into()),
         purpose: Some("decision".into()),
         source_seq: None,
+        for_role: None,
         delivered: true,
         dropped: false,
         dropped_reason: None,

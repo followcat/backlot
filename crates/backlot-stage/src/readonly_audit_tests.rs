@@ -440,6 +440,7 @@ fn audit_start_prompt_clean_context_and_role_instructions() {
         file: Some("messages/BUILD-DISCUSSION-THREAD.md".into()),
         purpose: None,
         source_seq: None,
+        for_role: None,
         delivered: true,
         dropped: false,
         dropped_reason: None,

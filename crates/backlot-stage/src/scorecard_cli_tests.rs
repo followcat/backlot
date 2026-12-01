@@ -57,6 +57,7 @@ fn ledger() -> Vec<backlot_model::Event> {
                 purpose: Some("dispatch".into()),
                 source_seq: None,
                 about: None,
+                for_role: None,
             },
         ),
         evt(
@@ -137,6 +138,7 @@ fn ledger() -> Vec<backlot_model::Event> {
                 purpose: Some("ask".into()),
                 source_seq: None,
                 about: None,
+                for_role: None,
             },
         ),
         evt(
