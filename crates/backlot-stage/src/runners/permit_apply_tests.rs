@@ -77,7 +77,7 @@ fn apply_permits_writes_native_shell_and_edit_forms() {
         settings: PathBuf::from("/tmp/a.json"),
         hooks: PathBuf::from("/tmp/hooks.json"),
         signals: PathBuf::from("/tmp/signals.jsonl"),
-        trusted_workspace: None,
+        trusted_workspaces: Vec::new(),
         allow: Vec::new(),
         readonly: false,
     }));
@@ -154,7 +154,7 @@ fn exec_capable_rule_families_stay_ledger_only_and_devin_rules_are_cleaned() {
                     settings: PathBuf::from("/tmp/a.json"),
                     hooks: PathBuf::from("/tmp/hooks.json"),
                     signals: PathBuf::from("/tmp/signals.jsonl"),
-                    trusted_workspace: None,
+                    trusted_workspaces: Vec::new(),
                     allow: Vec::new(),
                     readonly: false,
                 }),

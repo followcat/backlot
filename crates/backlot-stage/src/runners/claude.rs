@@ -65,6 +65,10 @@ pub fn hollywood_commands() -> &'static [&'static str] {
     &[
         "backlot status",
         "backlot records",
+        "backlot msg show",
+        "backlot report show",
+        "backlot scorecard",
+        "backlot design show",
         "backlot tell producer",
         "backlot progress",
         "backlot hollywood propose",
@@ -117,7 +121,13 @@ fn allowed_tools_for(
         rules.push(format!("Bash({cmd} *)"));
     };
     if role == "hollywood" {
-        let mut rules = vec![format!("Read(//{dir}/**)")];
+        let studios = super::hollywood_studios_dir(studio_dir);
+        let studios = studios.to_string_lossy();
+        let studios_dir = studios.strip_prefix('/').unwrap_or(&studios);
+        let mut rules = vec![
+            format!("Read(//{dir}/**)"),
+            format!("Read(//{studios_dir}/**)"),
+        ];
         for cmd in hollywood_commands() {
             command(&mut rules, cmd);
         }

@@ -233,20 +233,7 @@ pub(crate) fn allow_commands_for(role: &str, checks: &[CheckDecl], readonly: boo
     };
     if role == "hollywood" {
         // D17a: exactly the overseer's set.
-        for cmd in [
-            "backlot status",
-            "backlot records",
-            "backlot tell producer",
-            "backlot progress",
-            "backlot hollywood propose",
-            "backlot hollywood report",
-            "backlot hollywood withdraw",
-            "backlot studio new --dry-run",
-            "backlot studio cast set --dry-run",
-            // Read-only, compiled into the binary: the docs, no disk
-            // search.
-            "backlot guide",
-        ] {
+        for cmd in super::claude::hollywood_commands() {
             add(&mut out, cmd);
         }
         return out;

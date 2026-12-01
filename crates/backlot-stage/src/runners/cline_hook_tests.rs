@@ -485,3 +485,66 @@ fn backlot_quoted_heredoc_is_allowed_and_body_prose_does_not_bypass() {
         assert!(cancel, "must cancel `{bad}`");
     }
 }
+
+#[test]
+fn hollywood_cline_hook_allows_read_commands_and_studios_reads() {
+    let dir = tmp("hollywood-reads");
+    let signals = dir.join("cline-signals.jsonl");
+    let hook = dir.join("PreToolUse.sh");
+    let allowed = super::cline::allow_commands("hollywood", &[]);
+    fs::write(
+        &hook,
+        script(&Spec {
+            worktree: "/home/user/state/hollywood",
+            signals: &signals,
+            allowed: &allowed,
+            role: "hollywood",
+        }),
+    )
+    .unwrap();
+
+    let run_payload = |input: &str| -> (bool, String) {
+        let mut child = Command::new("sh")
+            .arg(&hook)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(input.as_bytes())
+            .unwrap();
+        let out = child.wait_with_output().unwrap();
+        let stdout = String::from_utf8_lossy(&out.stdout).into_owned();
+        let v: serde_json::Value = serde_json::from_str(stdout.trim()).unwrap();
+        (
+            v["cancel"].as_bool().unwrap(),
+            v["errorMessage"].as_str().unwrap_or("").to_string(),
+        )
+    };
+
+    for cmd in [
+        "backlot msg show 12 --studio acme-shop",
+        "backlot report show --studio acme-shop --file reports/t1.md",
+        "backlot scorecard --studio acme-shop --json",
+        "backlot design show --studio acme-shop",
+    ] {
+        let (cancel, msg) = run_payload(&commands_of(&[cmd]));
+        assert!(!cancel, "hollywood cline hook cancelled `{cmd}`: {msg}");
+    }
+
+    let read_studios = call(
+        "read_files",
+        serde_json::json!({
+            "files": [{"path": "/home/user/state/studios/acme-shop/reports/t1.md"}]
+        }),
+    );
+    let (cancel, msg) = run_payload(&read_studios);
+    assert!(
+        !cancel,
+        "hollywood cline hook cancelled studios read: {msg}"
+    );
+}

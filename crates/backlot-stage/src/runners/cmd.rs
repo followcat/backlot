@@ -436,8 +436,7 @@ pub fn plan(identity: &ActorIdentity, ctx: &LaunchCtx) -> Result<Launch, PlanErr
     // `prepare` writes — so both carry the same list. Under `"worktree"`,
     // the role's own worktree scratch directory is also included.
     let add_dir = if ctx.role == "hollywood" {
-        let hdir = Path::new(ctx.studio_dir);
-        hdir.parent().unwrap_or(hdir).join("studios")
+        super::hollywood_studios_dir(ctx.studio_dir)
     } else {
         PathBuf::from(ctx.studio_dir)
     };

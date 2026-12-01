@@ -133,7 +133,7 @@ pub(crate) fn secret_path(path: &Path) -> bool {
         || lower.ends_with("/.local/share/devin")
 }
 
-fn deepest_canonical(path: &Path) -> PathBuf {
+pub(crate) fn deepest_canonical(path: &Path) -> PathBuf {
     let mut missing = Vec::new();
     let mut cur = path.to_path_buf();
     loop {

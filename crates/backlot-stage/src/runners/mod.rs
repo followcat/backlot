@@ -613,6 +613,13 @@ pub fn session_in_argv(runner: &str, argv: &[String]) -> Option<String> {
     argv.get(at + 1).cloned()
 }
 
+/// The studios directory (`<base>/studios`) beside Hollywood's own
+/// state directory (`<base>/hollywood`), matching [`crate::store`].
+pub(crate) fn hollywood_studios_dir(hdir: &str) -> PathBuf {
+    let path = std::path::Path::new(hdir);
+    path.parent().unwrap_or(path).join("studios")
+}
+
 /// The workspace's `tools/` directory, resolved at build time from
 /// this crate's manifest. The fake runner ships with the source.
 fn tools_dir() -> PathBuf {

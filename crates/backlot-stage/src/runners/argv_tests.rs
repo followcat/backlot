@@ -917,3 +917,157 @@ fn exec_capable_fixed_reads_stay_out_of_native_allow_lists() {
         }
     }
 }
+
+/// Every pre-allowing runner's Hollywood launch pre-allows the four read
+/// commands (`msg show`, `report show`, `scorecard`, `design show`) from the
+/// shared overseer list, and allows reads under `<base>/studios` via its own
+/// mechanism without broadening studio-role boundaries.
+#[test]
+fn hollywood_launch_pre_allows_read_commands_and_studios_reads() {
+    let env = BTreeMap::from([("HOME".into(), "/home/user".into())]);
+    let hdir = "/home/user/state/hollywood";
+    let studios = "/home/user/state/studios";
+    let reads = [
+        "backlot msg show",
+        "backlot report show",
+        "backlot scorecard",
+        "backlot design show",
+    ];
+    for cmd in reads {
+        assert!(
+            claude::hollywood_commands().contains(&cmd),
+            "hollywood_commands misses `{cmd}`"
+        );
+    }
+
+    for resume in [None, Some("ses-hw-1")] {
+        let hctx = LaunchCtx {
+            terminal: "bl-hollywood",
+            cwd: hdir,
+            prompt: resume.is_none().then_some("begin"),
+            resume,
+            studio_dir: hdir,
+            stage_env: &env,
+            role: "hollywood",
+            checks: &[],
+            answer_trust: true,
+            machine: false,
+        };
+
+        // claude: Read(//<base>/hollywood/**), Read(//<base>/studios/**), and Bash rules for every overseer command.
+        let cl = plan(&actor("claude", "standard"), &hctx).unwrap();
+        let at = cl.argv.iter().position(|a| a == "--allowedTools").unwrap();
+        let cl_rules: Vec<&str> = cl.argv[at + 1].split(',').collect();
+        assert!(
+            cl_rules.contains(&"Read(//home/user/state/hollywood/**)"),
+            "{cl_rules:?}"
+        );
+        assert!(
+            cl_rules.contains(&"Read(//home/user/state/studios/**)"),
+            "{cl_rules:?}"
+        );
+        for cmd in claude::hollywood_commands() {
+            assert!(
+                cl_rules.contains(&format!("Bash({cmd})").as_str())
+                    && cl_rules.contains(&format!("Bash({cmd} *)").as_str()),
+                "claude missing `{cmd}`: {cl_rules:?}"
+            );
+        }
+
+        // cmd: Shell(<cmd>:*) + --add-dir <base>/studios + additionalDirectories.
+        let cm = plan(&actor("cmd", "standard"), &hctx).unwrap();
+        assert!(
+            cm.argv.windows(2).any(|w| w == ["--add-dir", studios]),
+            "cmd missing --add-dir: {:?}",
+            cm.argv
+        );
+        let Some(Prep::Cmd(cm_prep)) = cm.prep else {
+            panic!("cmd prep");
+        };
+        assert_eq!(cm_prep.additional_dirs, [studios]);
+        for cmd in claude::hollywood_commands() {
+            assert!(
+                cm_prep.allow.contains(&format!("Shell({cmd}:*)")),
+                "cmd missing `{cmd}`: {:?}",
+                cm_prep.allow
+            );
+        }
+
+        // cursor: Shell(<cmd>) + --add-dir <base>/studios.
+        let cu = plan(&actor("cursor", "standard"), &hctx).unwrap();
+        assert!(
+            cu.argv.windows(2).any(|w| w == ["--add-dir", studios]),
+            "cursor missing --add-dir: {:?}",
+            cu.argv
+        );
+        let Some(Prep::Cursor(cu_prep)) = cu.prep else {
+            panic!("cursor prep");
+        };
+        for cmd in claude::hollywood_commands() {
+            assert!(
+                cu_prep.allow.contains(&format!("Shell({cmd})")),
+                "cursor missing `{cmd}`: {:?}",
+                cu_prep.allow
+            );
+        }
+
+        // cline: PreToolUse.sh carries every overseer command.
+        let cline_id = ActorIdentity {
+            model: "cline-pass/deepseek-v4.1-flash-1017".into(),
+            ..actor("cline", "standard")
+        };
+        let cn = plan(&cline_id, &hctx).unwrap();
+        let Some(Prep::Cline(cn_prep)) = cn.prep else {
+            panic!("cline prep");
+        };
+        let cn_cmds = cline::allow_commands("hollywood", &[]);
+        for cmd in claude::hollywood_commands() {
+            assert!(
+                cn_cmds.contains(&(*cmd).to_string()),
+                "cline missing `{cmd}`: {cn_cmds:?}"
+            );
+            assert!(
+                cn_prep.hook_content.contains(cmd),
+                "cline hook missing `{cmd}`"
+            );
+        }
+
+        // devin: Exec(<cmd>) in permissions.allow + smart mode.
+        let dv = plan(&actor("devin", "standard"), &hctx).unwrap();
+        assert!(
+            dv.argv
+                .windows(2)
+                .any(|w| w == ["--permission-mode", "smart"])
+        );
+        let Some(Prep::Devin(dv_prep)) = dv.prep else {
+            panic!("devin prep");
+        };
+        for cmd in claude::hollywood_commands() {
+            assert!(
+                dv_prep.allow.contains(&format!("Exec({cmd})")),
+                "devin missing `{cmd}`: {:?}",
+                dv_prep.allow
+            );
+        }
+
+        // agy: bare prefixes in AgyPrep.allow, --add-dir <base>/studios, readonly = true.
+        let ag = plan(&actor("agy", "standard"), &hctx).unwrap();
+        assert!(
+            ag.argv.windows(2).any(|w| w == ["--add-dir", studios]),
+            "agy missing --add-dir: {:?}",
+            ag.argv
+        );
+        let Some(Prep::Agy(ag_prep)) = ag.prep else {
+            panic!("agy prep");
+        };
+        assert!(ag_prep.readonly, "agy hollywood must set readonly = true");
+        for cmd in claude::hollywood_commands() {
+            assert!(
+                ag_prep.allow.contains(&(*cmd).to_string()),
+                "agy missing `{cmd}`: {:?}",
+                ag_prep.allow
+            );
+            assert!(!cmd.contains(" *"), "unexpected wildcard in `{cmd}`");
+        }
+    }
+}
