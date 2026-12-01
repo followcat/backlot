@@ -10,6 +10,8 @@ v0.1.20), see [hc-tui's changelog](https://github.com/followcat/hc-tui/blob/main
 
 ## Unreleased
 
+## 0.6.3 — 2026-12-02
+
 ### Added
 
 - **The supervisor now reviews every delivery the director accepts.** In a studio with a supervisor, an accepted delivery waits for a read-only review by the supervisor, in a fresh session, before it is merged or the task closes. To send the work back, the supervisor must show evidence, such as a failing command, a reproduction or a broken acceptance line; notes without evidence never block. If the director disagrees, it can dispute once, and you decide on a card: apply overrules the supervisor, cancel sends the work back. If the review cannot run, the accept goes through with a quiet `supervision skipped` notice. Only deliveries accepted after you upgrade are reviewed. To review fewer, set `review = "high"`, `"requested"` or `"off"` under `[supervisor]`.
