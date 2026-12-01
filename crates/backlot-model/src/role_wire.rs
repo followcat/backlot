@@ -26,7 +26,7 @@ use serde_json::Value;
 use sha2::Sha256;
 
 use crate::design::DesignSlot;
-use crate::event::{Check, PlanKind, Priority, TaskStateChange, Verdict};
+use crate::event::{Check, PlanKind, Priority, RefusalDisposition, TaskStateChange, Verdict};
 use crate::usage::Usage;
 
 type HmacSha256 = Hmac<Sha256>;
@@ -662,6 +662,30 @@ pub enum RoleAction {
     AttentionClear { target: u64 },
     /// `report show --file <relpath>` — a read the hub answers verbatim.
     ReportShow { file: String },
+    /// Machine guard refusal recorded on the hub (`role.refused` + attention).
+    GuardRefused {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        task: Option<String>,
+        command: String,
+        cwd: String,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        argv: Vec<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        rule: Option<String>,
+        disposition: RefusalDisposition,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        session: Option<String>,
+    },
+    /// `ask --run [--why <why>] [--cwd <dir>] -- <argv…>`.
+    AskRun {
+        argv: Vec<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        why: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        cwd: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        command: Option<String>,
+    },
 }
 
 impl RoleAction {
@@ -804,6 +828,26 @@ mod tests {
             RoleAction::AttentionClear { target: 5 },
             RoleAction::ReportShow {
                 file: "reports/1-report.md".into(),
+            },
+            RoleAction::GuardRefused {
+                task: Some("t1".into()),
+                command: "git push origin main".into(),
+                cwd: "/m/work/t1".into(),
+                argv: vec!["git".into(), "push".into(), "origin".into(), "main".into()],
+                rule: Some("protected branch".into()),
+                disposition: RefusalDisposition::Refused,
+                session: Some("conv-1".into()),
+            },
+            RoleAction::AskRun {
+                argv: vec![
+                    "git".into(),
+                    "push".into(),
+                    "origin".into(),
+                    "HEAD:main".into(),
+                ],
+                why: Some("ship feature".into()),
+                cwd: Some("/m/work/t1".into()),
+                command: Some("git push origin HEAD:main".into()),
             },
         ];
         for action in actions {
