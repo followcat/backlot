@@ -84,6 +84,12 @@ impl App {
                     "bl-hollywood is not running — the stage starts it",
                 ),
             },
+            Target::HollywoodQuestion => {
+                self.hollywood.mode = crate::hollywood::LayerMode::Expanded;
+                self.hollywood_select(Target::HollywoodQuestion);
+                self.hollywood.scroll = 0;
+                self.studio.lot.counts.unread = 0;
+            }
             Target::Card(id) => {
                 // Expand the Call Sheet on that card in Resting.
                 self.hollywood.mode = crate::hollywood::LayerMode::Expanded;

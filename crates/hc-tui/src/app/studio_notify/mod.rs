@@ -164,6 +164,9 @@ pub(super) fn target_is_focused(app: &super::App, target: &Target) -> bool {
         Target::Hollywood | Target::HollywoodLive | Target::Headline | Target::Talk(_) => app
             .visible_hollywood_terminal()
             .is_some_and(|terminal| app.focused.as_deref() == Some(terminal.as_str())),
+        Target::HollywoodQuestion => {
+            app.hollywood.expanded() && app.hollywood.selected == Some(Target::HollywoodQuestion)
+        }
         Target::Card(id) => {
             app.hollywood.expanded() && app.hollywood.selected == Some(Target::Card(id.clone()))
         }

@@ -130,6 +130,7 @@ impl Section {
             | Target::Card(_)
             | Target::OutwardCard(..)
             | Target::Ready(_)
+            | Target::HollywoodQuestion
             | Target::Hollywood => Section::Waiting,
             Target::Headline
             | Target::Talk(_)

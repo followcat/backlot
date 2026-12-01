@@ -214,6 +214,17 @@ pub(crate) fn derive(machines: &[MachineSummary], status: &Status<'_>) -> Vec<St
                 target,
                 ping: None,
             },
+            Wait::HollywoodQuestion(question) => StudioEvent {
+                kind: StudioEventKind::Asks,
+                key: format!("hasks\0{}", question.seq),
+                title: format!("hollywood asks: {}", question.headline),
+                body: None,
+                target,
+                ping: Some(ping_text(format!(
+                    "hollywood asks: {}",
+                    first_line(&question.headline)
+                ))),
+            },
             Wait::Hollywood(hw) if hw.attention_user => StudioEvent {
                 kind: StudioEventKind::HollywoodNeedsYou,
                 key: format!(

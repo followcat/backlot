@@ -103,6 +103,10 @@ pub(crate) fn draw_talk(
     let show_read = selected && rect.width >= 60;
     let right_edge = (rect.x + rect.width).saturating_sub(MARGIN);
     let body_x = label_x + label_w + 2;
+    let ask_style = Style::default()
+        .fg(palette.accent)
+        .bg(bg)
+        .add_modifier(Modifier::BOLD);
     let body_end = if show_read {
         let chip = " ↵ read ";
         let w = display_width(chip) as u16;
@@ -117,12 +121,16 @@ pub(crate) fn draw_talk(
             put_text(buf, cx, rect.y, w, chip, chip_style);
             hits.chips
                 .push((Rect::new(cx, rect.y, w, 1), Target::Talk(line.seq), '\r'));
-            cx.saturating_sub(2)
+            if line.ask && cx.saturating_sub(2) > body_x + 2 {
+                let qx = cx - 2;
+                put_text(buf, qx, rect.y, 1, "?", ask_style);
+                qx.saturating_sub(2)
+            } else {
+                cx.saturating_sub(2)
+            }
         } else {
             right_edge
         }
-    } else if hide_age && earlier == 0 {
-        right_edge
     } else {
         let age = if hide_age {
             None
@@ -135,13 +143,33 @@ pub(crate) fn draw_talk(
             (None, 0) => None,
             (None, n) => Some(format!("{n} earlier")),
         };
-        if let Some(label) = right_label {
-            let w = display_width(&label) as u16;
-            let ax = right_edge.saturating_sub(w);
+        let label_w_px = right_label
+            .as_deref()
+            .map_or(0, |label| display_width(label) as u16);
+        let ask_w = if line.ask {
+            if label_w_px > 0 { 2 } else { 1 }
+        } else {
+            0
+        };
+        let total_w = ask_w + label_w_px;
+        if total_w > 0 {
+            let ax = right_edge.saturating_sub(total_w);
             if ax > body_x + 2 {
-                put_text(buf, ax, rect.y, w, &label, base.fg(elev.muted_surface));
+                if line.ask {
+                    put_text(buf, ax, rect.y, 1, "?", ask_style);
+                }
+                if let Some(label) = right_label {
+                    put_text(
+                        buf,
+                        ax + ask_w,
+                        rect.y,
+                        label_w_px,
+                        &label,
+                        base.fg(elev.muted_surface),
+                    );
+                }
                 right_edge
-                    .saturating_sub(RIGHT_SLOT_W.max(w))
+                    .saturating_sub(RIGHT_SLOT_W.max(total_w))
                     .saturating_sub(2)
             } else {
                 right_edge

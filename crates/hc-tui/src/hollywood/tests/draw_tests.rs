@@ -2915,3 +2915,79 @@ fn repo_note_card_renders_like_other_cards_on_call_sheet() {
     );
     println!("CALL_SHEET_REPO_NOTE_BEGIN\n{rendered}\nCALL_SHEET_REPO_NOTE_END");
 }
+
+#[test]
+fn hollywood_open_question_paints_at_top_and_talk_line_has_accent_chip() {
+    let mut value = summary_json();
+    value["hollywood"]["question"] = serde_json::json!({
+        "seq": 1708,
+        "headline": "Pause t1? Second sentence.",
+        "ts_ms": 1_700_000_000_000u64,
+    });
+    value["hollywood"]["exchange"] = serde_json::json!([
+        {
+            "seq": 1708,
+            "who": "hollywood",
+            "to": "user",
+            "kind": "report",
+            "ask": true,
+            "ts_ms": 1_700_000_000_000u64,
+            "text": "Pause t1? Second sentence."
+        }
+    ]);
+    let summary: Summary = serde_json::from_value(value).unwrap();
+    let palette = palettes()[0].clone();
+    let area = Rect::new(0, 0, 120, 36);
+    let (buf, _) = draw(
+        area,
+        Some(&summary),
+        true,
+        &layer(LayerMode::Expanded),
+        false,
+        &palette,
+    );
+    let all_lines = lines(&buf, area);
+    let wait_idx = all_lines
+        .iter()
+        .position(|l| l.contains("ASKS hollywood"))
+        .unwrap_or_else(|| panic!("missing ASKS hollywood wait row:\n{}", all_lines.join("\n")));
+    let needs_idx = all_lines
+        .iter()
+        .position(|l| l.contains("NEEDS YOU"))
+        .unwrap_or(usize::MAX);
+    assert!(
+        wait_idx < needs_idx,
+        "Hollywood ASKS row must lead waiting list:\n{}",
+        all_lines.join("\n")
+    );
+    assert!(
+        all_lines[wait_idx].contains("? ASKS hollywood")
+            && all_lines[wait_idx].contains("— Pause t1?"),
+        "{}",
+        all_lines[wait_idx]
+    );
+
+    let talk_y = all_lines
+        .iter()
+        .position(|l| l.contains("Pause t1? Second sentence.") && !l.contains("└─"))
+        .unwrap_or_else(|| panic!("missing talk line:\n{}", all_lines.join("\n")))
+        as u16;
+    let q_x = (0..area.width)
+        .rfind(|&x| buf.cell((x, talk_y)).map(|c| c.symbol()) == Some("?"))
+        .unwrap_or_else(|| {
+            panic!(
+                "talk line missing `?` ask chip:\n{}",
+                all_lines[talk_y as usize]
+            )
+        });
+    assert!(
+        all_lines[talk_y as usize].find("Second sentence.").unwrap() < q_x as usize,
+        "expected trailing `?` ask chip on talk row:\n{}",
+        all_lines[talk_y as usize]
+    );
+    assert_eq!(
+        buf.cell((q_x, talk_y)).unwrap().fg,
+        palette.accent,
+        "talk `?` chip must use palette.accent"
+    );
+}

@@ -322,7 +322,8 @@ impl App {
                 .filter(|t| {
                     matches!(
                         t,
-                        Target::Prompt(..)
+                        Target::HollywoodQuestion
+                            | Target::Prompt(..)
                             | Target::Role(..)
                             | Target::Hollywood
                             | Target::Tell(_)
@@ -340,7 +341,8 @@ impl App {
         if !matches!(
             band.get(index),
             Some(
-                Target::Prompt(..)
+                Target::HollywoodQuestion
+                    | Target::Prompt(..)
                     | Target::Role(..)
                     | Target::Hollywood
                     | Target::Tell(_)

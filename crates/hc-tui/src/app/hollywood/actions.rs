@@ -273,6 +273,7 @@ impl App {
                     });
                 self.approval_open_hollywood(detail.as_deref(), true);
             }
+            (Some(Target::HollywoodQuestion), KeyCode::Char('p')) => self.hollywood_peek_live(),
             (Some(Target::Hollywood | Target::HollywoodLive), KeyCode::Char('p')) => {
                 self.hollywood_peek_live()
             }

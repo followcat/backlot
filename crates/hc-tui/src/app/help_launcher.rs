@@ -106,6 +106,12 @@ impl App {
                         });
                     }
                 }
+                Wait::HollywoodQuestion(question) => rows.push(HelpRow {
+                    label: format!("Question · hollywood · {}", question.headline),
+                    hint: self.sheet_hint("↵"),
+                    glyph: "?",
+                    launch: Launch::Surface(Surface::CallSheet),
+                }),
                 Wait::Role(item) => {
                     let place = format!(
                         "{} · {}",

@@ -203,6 +203,20 @@ impl App {
             // frame trailing them.
             KeyCode::Char(d @ '0'..='9') if plain => self.hollywood_jump(d),
             KeyCode::Char('i') if plain && self.has_hollywood_cfg => {
+                if self.hollywood.selected == Some(Target::HollywoodQuestion) {
+                    self.hollywood.clear_reply();
+                    self.hollywood.compose_target = crate::hollywood::ComposeTarget::Hollywood;
+                }
+                self.hollywood_select(Target::Input);
+                self.hollywood.editing = true;
+            }
+            KeyCode::Char('t')
+                if plain
+                    && self.has_hollywood_cfg
+                    && self.hollywood.selected == Some(Target::HollywoodQuestion) =>
+            {
+                self.hollywood.clear_reply();
+                self.hollywood.compose_target = crate::hollywood::ComposeTarget::Hollywood;
                 self.hollywood_select(Target::Input);
                 self.hollywood.editing = true;
             }

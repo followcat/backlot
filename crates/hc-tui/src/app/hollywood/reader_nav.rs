@@ -149,7 +149,15 @@ impl App {
     pub(super) fn reader_meta_for_headline(&self, machines: &[MachineSummary]) -> ReaderMeta {
         let hw = hollywood_summary(machines);
         let mut meta = hollywood_base_meta(hw, self.hollywood_live_terminal());
-        meta.kind = ReaderKind::Report;
+        meta.kind = if hw.is_some_and(|h| {
+            h.question
+                .as_ref()
+                .is_some_and(|q| Some(q.seq) == h.headline_seq)
+        }) {
+            ReaderKind::Question
+        } else {
+            ReaderKind::Report
+        };
         meta.studio = Some("hollywood".into());
         meta.from = Some("hollywood".into());
         meta.to = Some("user".into());

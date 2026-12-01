@@ -104,6 +104,7 @@ pub(crate) struct StudioItem<'a> {
 
 /// One waiting item in sort order.
 pub(crate) enum Wait<'a> {
+    HollywoodQuestion(&'a backlot_model::summary::HollywoodQuestion),
     Prompt(PromptItem<'a>),
     Role(RoleItem<'a>),
     /// Hollywood itself: a user-owned prompt (`attention_user`) or a
@@ -142,6 +143,7 @@ impl Wait<'_> {
     /// The row's stable identity across publishes.
     pub fn target(&self) -> super::Target {
         match self {
+            Wait::HollywoodQuestion(_) => super::Target::HollywoodQuestion,
             Wait::Prompt(item) => super::Target::Prompt(
                 StudioKey {
                     machine: item.machine.map(str::to_string),
@@ -197,7 +199,8 @@ impl Wait<'_> {
     /// and no-requirement rows are one line each.
     pub fn detailable(&self) -> bool {
         match self {
-            Wait::Prompt(_)
+            Wait::HollywoodQuestion(_)
+            | Wait::Prompt(_)
             | Wait::Role(_)
             | Wait::Hollywood(_)
             | Wait::Card(_)
@@ -221,6 +224,12 @@ pub(crate) fn waiting_items<'a>(
     status: &Status<'a>,
 ) -> Vec<Wait<'a>> {
     let mut out: Vec<Wait<'a>> = Vec::new();
+    if let Some(question) = super::rows::local_summary(machines)
+        .and_then(|s| s.hollywood.as_ref())
+        .and_then(|h| h.question.as_ref())
+    {
+        out.push(Wait::HollywoodQuestion(question));
+    }
     for m in machines {
         for studio in &m.summary.studios {
             for role in &studio.roles {
