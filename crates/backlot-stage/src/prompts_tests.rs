@@ -1050,6 +1050,21 @@ fn the_producer_never_finishes_the_studio() {
     );
 }
 
+/// The producer writes a short retro before it reports the studio
+/// ready — a `report --node retro` naming repo-note proposals — and
+/// finishing without one is allowed (the stage only reminds it once).
+#[test]
+fn the_producer_writes_a_retro_before_reporting_ready() {
+    let text = template(RoleKind::Producer);
+    for want in [
+        "backlot report --node retro --file <file>",
+        "backlot repo-note propose --id <slug> --text <text> --why <why>",
+        "Finishing without one is allowed",
+    ] {
+        assert!(text.contains(want), "producer.md lacks {want}");
+    }
+}
+
 /// `backlot tell user` (`--ask` and `--note`) is covered by every
 /// studio role's pre-allowed command rules for every runner with a
 /// pre-allow list.
@@ -1536,7 +1551,7 @@ fn design_gate_off_omits_design_section_byte_identically() {
         (
             RoleKind::Producer,
             "producer",
-            9195usize,
+            9750usize,
             "`--false-positive` when the stop was a false alarm).\n",
         ),
         (

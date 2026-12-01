@@ -282,6 +282,9 @@ fn studio_finish(
         base,
     )?;
     let event = store::append(&store::studio_dir(base, &id), built)?;
+    // The finish writes its scorecard beside the ledger; a compute
+    // error is logged and never fails the finish.
+    let _ = crate::scorecard_cli::write_at_finish(base, &id);
     to_json(StudioFinishResult {
         studio: id,
         seq: event.seq,

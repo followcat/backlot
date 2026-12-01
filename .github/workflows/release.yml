@@ -54,7 +54,10 @@ jobs:
       - uses: ./.github/actions/zig-deps
         with:
           zig-target: ${{ matrix.ztarget }}
+      # A tag's cache is never read by another ref: restore, never save.
       - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: false
       - run: cargo build --locked --release --target ${{ matrix.target }} -p hc-tui
       # Static proof for musl, a run where the runner executes the
       # build's own architecture. Cross targets get `file` only.

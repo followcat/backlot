@@ -165,6 +165,7 @@ mod role_map;
 mod route;
 mod runners;
 mod sample;
+mod scorecard_cli;
 mod sendfail;
 mod server_adopt;
 mod server_adopt_fs;
@@ -461,6 +462,8 @@ mod role_cmd_tests;
 mod route_tests;
 #[cfg(test)]
 mod sample_tests;
+#[cfg(test)]
+mod scorecard_cli_tests;
 #[cfg(test)]
 mod studio_mirror_tests;
 

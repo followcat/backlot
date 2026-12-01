@@ -266,6 +266,24 @@ pub(crate) fn digest(common: &mut Common, it: &mut It) -> Result<(Common, Cmd), 
     Ok((std::mem::take(common), Cmd::Digest { all, since, format }))
 }
 
+/// `scorecard [--studio <id>] [--json]`.
+pub(crate) fn scorecard(common: &mut Common, it: &mut It) -> Result<(Common, Cmd), Fail> {
+    let mut json = false;
+    while let Some(arg) = it.next() {
+        if arg == "-h" || arg == "--help" {
+            return Ok((std::mem::take(common), Cmd::Help(U_SCORECARD)));
+        }
+        if common_flag(it, common, &arg, U_SCORECARD)? {
+            continue;
+        }
+        match arg.as_str() {
+            "--json" => json = true,
+            _ => return Err(usage(format!("unexpected argument '{arg}'"), U_SCORECARD)),
+        }
+    }
+    Ok((std::mem::take(common), Cmd::Scorecard { json }))
+}
+
 /// `reopen`/`close --person <role key>`: common flags plus the key.
 pub(crate) fn person(
     common: &mut Common,

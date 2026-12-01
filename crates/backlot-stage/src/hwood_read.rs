@@ -40,6 +40,7 @@ pub fn read(common: &Common, cmd: &Cmd, env: &Env, base: &Path) -> Option<Result
             since.as_deref(),
             *format,
         )),
+        Cmd::Scorecard { json } => Some(crate::scorecard_cli::scorecard(common, env, base, *json)),
         Cmd::CastSuggest { json } => Some(cast_suggest(common, env, base, *json)),
         // `studio cast show` only reads the ledger — the effective cast
         // as a cast file, or the same settings structured.

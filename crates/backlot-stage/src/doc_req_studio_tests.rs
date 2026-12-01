@@ -67,7 +67,19 @@ fn studio_new_and_finish_record_the_local_cli_lines_and_events() {
         },
         None,
     );
-    assert_eq!(crate::studio_fmt::studio_finish(&finished), local_finish);
+    // The CLI and the server agree on the event line; the local CLI
+    // also names the scorecard it writes, and both sides write it.
+    assert_eq!(
+        crate::studio_fmt::studio_finish(&finished),
+        local_finish.lines().next().unwrap()
+    );
+    assert!(local_finish.contains("scorecard.json"), "{local_finish}");
+    assert!(local_finish.contains("scorecard.md"), "{local_finish}");
+    for env in [&cli_env, &doc_env] {
+        let dir = store::studio_dir(&base_of(env), "acme-shop");
+        assert!(dir.join("scorecard.json").is_file(), "{}", dir.display());
+        assert!(dir.join("scorecard.md").is_file(), "{}", dir.display());
+    }
 
     let cli_events = load(&cli_env, "acme-shop");
     let doc_events = load(&doc_env, "acme-shop");

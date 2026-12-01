@@ -12,10 +12,17 @@ mod detail;
 pub mod digest;
 #[path = "metrics_digest_types.rs"]
 mod digest_types;
+#[path = "metrics_scorecard.rs"]
+pub mod scorecard;
 #[path = "metrics_timing.rs"]
 mod timing;
 #[path = "metrics_types.rs"]
 mod types;
+
+pub use scorecard::{
+    CostMetrics, DefectMetrics, EvidenceTimingMetrics, FirstPassMetrics, InterventionMetrics,
+    RefusalPromptMetrics, SCORECARD_SCHEMA_VERSION, Scorecard, ScorecardInput, compute_scorecard,
+};
 
 pub use detail::is_209_probe;
 pub use digest::{compute_digest, extract_design_refs};

@@ -706,6 +706,17 @@ fn the_users_step_is_never_pushed() {
                 file: "reports/r.md".into(),
             },
         ),
+        // The producer already wrote its retro, so the only step left
+        // is the person's finish.
+        ev(
+            10,
+            "producer",
+            EventKind::ReportSent {
+                to: "user".into(),
+                node: "retro".into(),
+                file: "reports/retro.md".into(),
+            },
+        ),
     ]);
     let state = replay(&events);
     let wanted = BTreeSet::new();
@@ -1092,4 +1103,126 @@ fn without_an_ask_the_owed_step_still_nudges_and_escalates() {
             .any(|m| matches!(m, Move::Raise { role, .. } if role == "director")),
         "{later:?}"
     );
+}
+
+/// A studio ready to finish: every task accepted, the director's node
+/// report and the producer's ready report both recorded. With
+/// `retro`, the producer's node-`retro` report comes first. Answers
+/// the ready report event (so its seq/ts anchor the reminder).
+fn ready_studio(dir: &Path, retro: bool) -> backlot_model::Event {
+    record(dir, "user", studio_kind());
+    record(dir, "producer", req_v1());
+    record(
+        dir,
+        "stage",
+        role_started("producer", "bl-acme-shop-producer"),
+    );
+    record(
+        dir,
+        "stage",
+        role_started("director", "bl-acme-shop-director"),
+    );
+    record(dir, "director", task_created("t1", "feature", 1));
+    record(dir, "director", cast("t1", "actor-a", "a"));
+    record(dir, "actor-t1-c1", delivered("t1", 1, "a", 1));
+    record(
+        dir,
+        "director",
+        reviewed("t1", 1, Verdict::Accepted, vec![]),
+    );
+    let integration = record(
+        dir,
+        "director",
+        EventKind::ReportSent {
+            to: "producer".into(),
+            node: "integration".into(),
+            file: "reports/integration.md".into(),
+        },
+    );
+    record(
+        dir,
+        "stage",
+        EventKind::MessageDelivered {
+            target: integration.seq,
+        },
+    );
+    if retro {
+        record(
+            dir,
+            "producer",
+            EventKind::ReportSent {
+                to: "user".into(),
+                node: "retro".into(),
+                file: "reports/retro.md".into(),
+            },
+        );
+    }
+    record(
+        dir,
+        "producer",
+        EventKind::ReportSent {
+            to: "user".into(),
+            node: "ready".into(),
+            file: "reports/ready.md".into(),
+        },
+    )
+}
+
+/// A ready studio with no retro report earns the producer exactly one
+/// gentle nudge naming `report --node retro`; it never gates the
+/// person's finish.
+#[tokio::test]
+async fn a_ready_studio_without_a_retro_reminds_the_producer_once() {
+    let dir = tmp();
+    let ready = ready_studio(&dir, false);
+    let stage = new_stage().await;
+    let live = vec![term("acme-shop", "producer")];
+    let state = store::load_state(&dir).unwrap();
+    work(&stage, "acme-shop", "producer", Work::Waiting);
+    let t0 = ready.ts_ms;
+
+    // First sighting starts the stretch; past the limit, one nudge.
+    stage.nudge("acme-shop", &dir, &state, &live, t0).unwrap();
+    stage
+        .nudge("acme-shop", &dir, &state, &live, t0 + 190_000)
+        .unwrap();
+    let nudges = queued(&dir, "nudge");
+    assert_eq!(nudges.len(), 1, "{nudges:?}");
+    match &nudges[0].kind {
+        EventKind::MessageQueued { to, source_seq, .. } => {
+            assert_eq!(to, "producer");
+            assert_eq!(*source_seq, Some(ready.seq), "keyed on the ready report");
+        }
+        other => panic!("wrong event: {other:?}"),
+    }
+    let body =
+        fs::read_to_string(dir.join("messages").join(format!("{}-nudge.md", ready.seq))).unwrap();
+    assert!(body.contains("retro"), "{body}");
+    assert!(body.contains("backlot report --node retro"), "{body}");
+
+    // Never a second one.
+    let state = store::load_state(&dir).unwrap();
+    stage
+        .nudge("acme-shop", &dir, &state, &live, t0 + 900_000)
+        .unwrap();
+    assert_eq!(queued(&dir, "nudge").len(), 1);
+}
+
+/// Once a node-`retro` report exists, the ready studio owes the
+/// producer no reminder.
+#[tokio::test]
+async fn a_retro_report_silences_the_reminder() {
+    let dir = tmp();
+    ready_studio(&dir, true);
+    let stage = new_stage().await;
+    let live = vec![term("acme-shop", "producer")];
+    let state = store::load_state(&dir).unwrap();
+    work(&stage, "acme-shop", "producer", Work::Waiting);
+    let t0 = now(&dir);
+
+    stage.nudge("acme-shop", &dir, &state, &live, t0).unwrap();
+    stage
+        .nudge("acme-shop", &dir, &state, &live, t0 + 190_000)
+        .unwrap();
+    assert!(queued(&dir, "nudge").is_empty());
 }
