@@ -234,6 +234,8 @@ pub(crate) enum Row<'a> {
         studio: StudioRef<'a>,
         text: String,
         hint: bool,
+        /// The marker lines (`…`, `… +N older`) draw dim.
+        dim: bool,
     },
     /// One note of the selected role row's progress trail.
     TrailNote {
@@ -476,6 +478,7 @@ fn block_rows<'a>(
     reachable: bool,
     talk_limit: usize,
     body_width: usize,
+    expansion_cap: usize,
 ) {
     let health = health_of(studio.studio, stage, reachable);
     out.push(Row::BlockTop { studio, health });
@@ -558,12 +561,22 @@ fn block_rows<'a>(
         let target = Target::Person(key, role.role.clone());
         // The selected role row shows its recent progress trail until
         // the Lot loses focus.
-        if panel.focused && !panel.plain_chrome && panel.selected.as_ref() == Some(&target) {
-            for note in super::talk_expand::trail_expansion(role) {
+        if panel.focused
+            && !panel.plain_chrome
+            && panel.selected.as_ref() == Some(&target)
+            && expansion_cap > 0
+        {
+            let notes = super::talk_expand::trail_expansion(role);
+            let shown = notes.len().min(expansion_cap);
+            for note in &notes[..shown] {
                 out.push(Row::TrailNote { studio, note });
             }
-            if let Some(count) = super::talk_expand::trail_more(role) {
-                out.push(Row::TrailMore { studio, count });
+            let more = role.recent_progress.len().saturating_sub(shown);
+            if more > 0 && shown < expansion_cap {
+                out.push(Row::TrailMore {
+                    studio,
+                    count: more,
+                });
             }
         }
         if panel.drawer.as_ref() == Some(&target) {
@@ -616,21 +629,29 @@ fn block_rows<'a>(
             talk_limit
         };
         let skip = ex.len().saturating_sub(turns);
-        for line in &ex[skip..] {
+        for (offset, line) in ex[skip..].iter().enumerate() {
             out.push(Row::Talk { studio, line });
             // The selected talk line expands in place: its full snippet
-            // and the body excerpt behind it.
+            // and the body excerpt behind it, cut to the rows the talk
+            // lines leave. When it is the oldest drawn line, its last
+            // row names the older lines still hidden.
             if panel.focused
                 && !panel.plain_chrome
                 && panel.selected.as_ref() == Some(&Target::Talk(studio.key(), line.seq))
+                && expansion_cap > 0
             {
-                for wrapped in
-                    super::talk_expand::talk_expansion(line, body_width.saturating_sub(5))
-                {
+                let older = if offset == 0 { skip } else { 0 };
+                for wrapped in super::talk_expand::talk_expansion_capped(
+                    line,
+                    body_width.saturating_sub(5),
+                    expansion_cap,
+                    older,
+                ) {
                     out.push(Row::TalkExpansion {
                         studio,
                         text: wrapped.text,
                         hint: wrapped.hint,
+                        dim: wrapped.dim,
                     });
                 }
             }
@@ -875,23 +896,13 @@ pub(crate) fn rows_with_width<'a>(
                     || studio.studio.next.is_some()
                     || studio.studio.ready_to_finish
             };
-            let width = body_width as usize;
-            let states = block_states(
-                &studios,
-                panel,
-                current,
-                body_height,
-                width,
-                &compact_of,
-                &owed,
-            );
-            let budgets = talk_budgets(
+            let states = block_states(&studios, panel, current, body_height, &compact_of, &owed);
+            let plan = talk_budgets(
                 &studios,
                 &states,
                 panel,
                 current,
                 body_height,
-                width,
                 header_rows,
                 &owed,
             );
@@ -920,7 +931,12 @@ pub(crate) fn rows_with_width<'a>(
                 let reach = reachable(studio.machine);
                 match state_of(studio) {
                     BlockState::Full => {
-                        let talk_limit = budgets.get(&key).copied().unwrap_or(0);
+                        let talk_limit = plan.budgets.get(&key).copied().unwrap_or(0);
+                        let expansion_cap = if plan.selected.as_ref() == Some(&key) {
+                            plan.expansion_cap
+                        } else {
+                            0
+                        };
                         block_rows(
                             &mut body_blocks,
                             studio,
@@ -929,6 +945,7 @@ pub(crate) fn rows_with_width<'a>(
                             reach,
                             talk_limit,
                             body_width as usize,
+                            expansion_cap,
                         );
                     }
                     BlockState::Folded => {

@@ -492,8 +492,21 @@ pub(crate) fn render(
                     palette,
                 );
             }
-            Row::TalkExpansion { studio, text, hint } => {
-                draw_talk_expansion(buf, rect, text, *hint, frame_of(&studio.key()), palette);
+            Row::TalkExpansion {
+                studio,
+                text,
+                hint,
+                dim,
+            } => {
+                draw_talk_expansion(
+                    buf,
+                    rect,
+                    text,
+                    *hint,
+                    *dim,
+                    frame_of(&studio.key()),
+                    palette,
+                );
             }
             Row::TrailNote { studio, note } => {
                 draw_trail_note(buf, rect, note, now_ms, frame_of(&studio.key()), palette);

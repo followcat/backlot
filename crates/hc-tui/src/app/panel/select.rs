@@ -102,7 +102,6 @@ impl App {
     /// input. Returns false when there is nowhere inside the block to
     /// go, so the caller keeps its ordinary bounded move.
     pub(super) fn panel_browse_entry(&mut self, up: bool) -> bool {
-        let machines = self.panel_summaries();
         let Some(key) = self
             .panel
             .selected
@@ -112,31 +111,30 @@ impl App {
         else {
             return false;
         };
-        let Some(studio) = crate::panel::data::studio(&machines, &key) else {
-            return false;
-        };
         let targets = self.panel_targets();
         let input = Target::Input(key.clone());
         if !targets.contains(&input) {
             return false; // no `›` line: not a full block
         }
-        // Above the input, bottom-up: the newest talk line first, then
-        // the older ones, then the role rows from the bottom of the
-        // block upward.
-        let mut order: Vec<Target> = studio
-            .studio
-            .exchange
+        // Only the rows the block actually draws are cursor stops: a
+        // short dock shows fewer talk lines, and selecting an undrawn
+        // one would make the selection vanish. Above the input,
+        // bottom-up: the newest drawn talk line first, then the older
+        // drawn ones, then the drawn role rows from the bottom upward.
+        let mut talks: Vec<Target> = targets
             .iter()
-            .rev()
-            .map(|line| Target::Talk(key.clone(), line.seq))
+            .filter(|target| matches!(target, Target::Talk(k, _) if *k == key))
+            .cloned()
             .collect();
-        order.extend(
-            crate::studio::cast_order(studio.studio)
-                .into_iter()
-                .rev()
-                .filter(|role| role.state != "closed")
-                .map(|role| Target::Person(key.clone(), role.role.clone())),
-        );
+        talks.reverse();
+        let mut people: Vec<Target> = targets
+            .iter()
+            .filter(|target| matches!(target, Target::Person(k, _) if *k == key))
+            .cloned()
+            .collect();
+        people.reverse();
+        let mut order = talks;
+        order.extend(people);
         let current = self.panel.selected.clone();
         let next = match order
             .iter()

@@ -15,17 +15,28 @@ pub(super) const TRAIL_CAP: usize = 8;
 pub(super) const OPEN_HINT: &str = "⏎ open";
 
 /// One wrapped line of a selected talk entry. `hint` draws the dim
-/// `⏎ open` at the end of the line.
+/// `⏎ open` at the end of the line; `dim` paints the whole line as a
+/// marker.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct TalkLine {
     pub text: String,
     pub hint: bool,
+    pub dim: bool,
 }
 
 /// `text` plus the `body` excerpt, one wrapped line each, capped at
-/// [`TALK_CAP`]. Over the cap the last line reads `…` (+ `⏎ open` when
-/// Enter can open the file).
-pub(super) fn talk_expansion(line: &StudioExchange, width: usize) -> Vec<TalkLine> {
+/// [`TALK_CAP`] and never beyond what the block has room for. Over the
+/// cap the last line reads `…` (+ `⏎ open` when Enter can open the
+/// file). `older` names lines older than the drawn window.
+pub(super) fn talk_expansion_capped(
+    line: &StudioExchange,
+    width: usize,
+    cap: usize,
+    older: usize,
+) -> Vec<TalkLine> {
+    if cap == 0 {
+        return Vec::new();
+    }
     let width = width.max(1);
     let mut lines: Vec<TalkLine> = Vec::new();
     let mut push_paragraph = |text: &str| {
@@ -33,6 +44,7 @@ pub(super) fn talk_expansion(line: &StudioExchange, width: usize) -> Vec<TalkLin
             lines.push(TalkLine {
                 text: wrapped,
                 hint: false,
+                dim: false,
             });
         }
     };
@@ -46,34 +58,52 @@ pub(super) fn talk_expansion(line: &StudioExchange, width: usize) -> Vec<TalkLin
         lines.push(TalkLine {
             text: String::new(),
             hint: false,
+            dim: false,
         });
     }
     let has_file = line.file.is_some();
-    if lines.len() > TALK_CAP {
-        lines.truncate(TALK_CAP - 1);
+    if older > 0 {
+        // The oldest drawn line names the lines the budget hides.
+        lines.truncate(cap.saturating_sub(1));
+        let text = if has_file {
+            format!("… +{older} older · {OPEN_HINT}")
+        } else {
+            format!("… +{older} older")
+        };
+        lines.push(TalkLine {
+            text,
+            hint: false,
+            dim: true,
+        });
+    } else if lines.len() > cap {
+        lines.truncate(cap - 1);
         lines.push(TalkLine {
             text: "…".into(),
             hint: has_file,
+            dim: true,
         });
-    } else if has_file {
+    } else if has_file && lines.len() < cap {
         lines.push(TalkLine {
             text: String::new(),
             hint: true,
+            dim: false,
         });
     }
+    lines.truncate(cap);
     lines
+}
+
+/// [`talk_expansion_capped`] at the full cap with no hidden older
+/// lines.
+#[cfg(test)]
+pub(super) fn talk_expansion(line: &StudioExchange, width: usize) -> Vec<TalkLine> {
+    talk_expansion_capped(line, width, TALK_CAP, 0)
 }
 
 /// The newest notes a role's trail shows, newest first.
 pub(super) fn trail_expansion(role: &RoleSummary) -> &[RoleProgress] {
     let len = role.recent_progress.len().min(TRAIL_CAP);
     &role.recent_progress[..len]
-}
-
-/// Notes beyond the cap, for the closing `… +N` line.
-pub(super) fn trail_more(role: &RoleSummary) -> Option<usize> {
-    let extra = role.recent_progress.len().saturating_sub(TRAIL_CAP);
-    (extra > 0).then_some(extra)
 }
 
 /// Whether `text` is only a title or a bookkeeping line — the case

@@ -514,3 +514,88 @@ async fn clicking_sibling_talk_in_undimmed_beside_dock_switches_reader_in_place(
     app.on_mouse(mouse(MouseEventKind::Down(MouseButton::Left), 1, 1));
     assert!(app.hollywood.view.is_none());
 }
+
+/// A short dock draws only the newest two talk lines. ↑ must stop only
+/// on rows that stay drawn, and after those two it reaches the role
+/// rows.
+#[tokio::test]
+async fn a_short_dock_browses_only_the_talk_lines_it_draws() {
+    let mut app = app_with_panel_doc();
+    let mut doc = summary_json();
+    doc["studios"][0]["exchange"] = serde_json::json!([
+        { "seq": 10, "who": "user", "to": "producer", "kind": "tell", "text": "line ten" },
+        { "seq": 11, "who": "producer", "to": "user", "kind": "tell", "text": "line eleven" },
+        { "seq": 12, "who": "user", "to": "producer", "kind": "tell", "text": "line twelve" },
+        { "seq": 13, "who": "producer", "to": "user", "kind": "tell", "text": "line thirteen" },
+        { "seq": 14, "who": "user", "to": "producer", "kind": "tell", "text": "line fourteen" },
+        { "seq": 15, "who": "producer", "to": "user", "kind": "report", "text": "line fifteen" }
+    ]);
+    for i in 0..4 {
+        doc["studios"].as_array_mut().unwrap().push(serde_json::json!({
+            "id": format!("calm-{i}"),
+            "title": format!("Calm {i}"),
+            "state": "live",
+            "requirement_version": 1,
+            "mode": "standard",
+            "open_reviews": 0,
+            "waiting": 0,
+            "roles": [{ "role": "producer", "name": "producer", "state": "live", "work": "waiting" }]
+        }));
+    }
+    app.view.documents_mut().insert(
+        doc_key(),
+        Document {
+            value: doc,
+            ..Document::default()
+        }
+        .into(),
+    );
+    app.reconcile_published_view();
+    app.hollywood.mode = crate::hollywood::LayerMode::Hidden;
+    app.area = (120, 19);
+    open_panel(&mut app);
+    draw_to(&mut app, 120, 19);
+
+    key(&mut app, hc_vt::Key::Char('i'));
+    key(&mut app, hc_vt::Key::Escape);
+    assert_eq!(app.panel.selected, Some(Target::Input("acme-shop".into())));
+
+    let drawn_talks = app
+        .panel_targets()
+        .iter()
+        .filter(|t| matches!(t, Target::Talk(..)))
+        .count();
+    assert_eq!(
+        drawn_talks,
+        2,
+        "the short dock draws two talk lines: body={:?} targets={:?}",
+        app.panel_hits.body,
+        app.panel_targets()
+    );
+
+    for _ in 0..2 {
+        key(&mut app, hc_vt::Key::ArrowUp);
+        let selected = app.panel.selected.clone().expect("a selection");
+        assert!(
+            matches!(selected, Target::Talk(..)),
+            "the first two stops are talk lines: {selected:?}"
+        );
+        assert!(
+            app.panel_targets().contains(&selected),
+            "the selected talk line stays in the drawn targets: {selected:?}"
+        );
+        draw_to(&mut app, 120, 19);
+        assert!(
+            app.panel_hits.rows.iter().any(|(_, t)| *t == selected),
+            "the selected talk line is drawn: {selected:?}"
+        );
+    }
+
+    key(&mut app, hc_vt::Key::ArrowUp);
+    let selected = app.panel.selected.clone().expect("a selection");
+    assert!(
+        matches!(selected, Target::Person(..)),
+        "after the drawn talk lines ↑ reaches the role rows: {selected:?}"
+    );
+    assert!(app.panel_targets().contains(&selected));
+}

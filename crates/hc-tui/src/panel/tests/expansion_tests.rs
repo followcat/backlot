@@ -291,3 +291,113 @@ fn the_selected_talk_row_is_bold_on_the_raised_row() {
         "selected talk text is bold"
     );
 }
+
+fn layout_rows<'a>(
+    list: &'a [crate::panel::data::MachineSummary],
+    p: &Panel,
+    height: u16,
+) -> Vec<Row<'a>> {
+    rows_with_width(
+        list,
+        |_| true,
+        |_| true,
+        p,
+        PanelMode::Expanded,
+        None,
+        height,
+        56,
+    )
+}
+
+/// Selecting the oldest drawn talk line never drops it from the
+/// budget, and the expansion is cut to whatever room is left.
+#[test]
+fn a_selected_oldest_talk_line_stays_drawn_and_its_expansion_is_cut() {
+    let doc = doc();
+    let list = machines(Some(&doc));
+    let mut p = panel();
+    let oldest = Target::Talk("acme-shop".into(), 10);
+    let found = (8u16..=40).find(|height| {
+        p.selected = Some(oldest.clone());
+        let rows = layout_rows(&list, &p, *height);
+        let talks: Vec<u64> = rows
+            .iter()
+            .filter_map(|row| match row {
+                Row::Talk { line, .. } => Some(line.seq),
+                _ => None,
+            })
+            .collect();
+        let expansions: Vec<&Row> = rows
+            .iter()
+            .filter(|row| matches!(row, Row::TalkExpansion { .. }))
+            .collect();
+        talks == vec![10, 11, 12]
+            && !expansions.is_empty()
+            && matches!(
+                expansions.last(),
+                Some(Row::TalkExpansion { dim: true, .. })
+            )
+    });
+    let height = found.expect("no dock height draws all three talks with a cut expansion");
+    p.selected = Some(oldest);
+    let rows = layout_rows(&list, &p, height);
+    assert!(
+        rows.iter()
+            .any(|row| matches!(row, Row::Talk { line, .. } if line.seq == 10)),
+        "the selected oldest talk line stays drawn"
+    );
+    let expansions: Vec<&Row> = rows
+        .iter()
+        .filter(|row| matches!(row, Row::TalkExpansion { .. }))
+        .collect();
+    assert!(
+        matches!(
+            expansions.last(),
+            Some(Row::TalkExpansion { dim: true, .. })
+        ),
+        "the expansion ends on a dim cut marker: {expansions:?}"
+    );
+    assert!(expansions.len() < super::super::talk_expand::TALK_CAP);
+}
+
+/// The `… +N older` marker shows exactly when older lines exist beyond
+/// the drawn window.
+#[test]
+fn the_older_hint_shows_only_when_older_lines_are_hidden() {
+    let doc = doc();
+    let list = machines(Some(&doc));
+    let mut p = panel();
+    let older_target = Target::Talk("acme-shop".into(), 11);
+    let found = (8u16..=40).find(|height| {
+        p.selected = Some(older_target.clone());
+        let rows = layout_rows(&list, &p, *height);
+        let talks: Vec<u64> = rows
+            .iter()
+            .filter_map(|row| match row {
+                Row::Talk { line, .. } => Some(line.seq),
+                _ => None,
+            })
+            .collect();
+        let older = rows
+            .iter()
+            .any(|row| matches!(row, Row::TalkExpansion { text, .. } if text.contains("+1 older")));
+        talks == vec![11, 12] && older
+    });
+    let height = found.expect("no dock height draws the newest two talks");
+    p.selected = Some(older_target);
+    let rows = layout_rows(&list, &p, height);
+    assert!(
+        rows.iter()
+            .any(|row| matches!(row, Row::TalkExpansion { text, .. } if text.contains("+1 older"))),
+        "the oldest drawn line names the hidden older one"
+    );
+
+    p.selected = Some(Target::Talk("acme-shop".into(), 12));
+    let rows = layout_rows(&list, &p, height);
+    assert!(
+        !rows.iter().any(|row| {
+            matches!(row, Row::TalkExpansion { text, .. } if text.contains("older"))
+        }),
+        "the newest line hides nothing"
+    );
+}

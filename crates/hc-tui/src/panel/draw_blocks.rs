@@ -695,6 +695,7 @@ pub(super) fn draw_talk_expansion(
     rect: Rect,
     text: &str,
     hint: bool,
+    dim: bool,
     frame: Style,
     palette: &Palette,
 ) {
@@ -707,13 +708,14 @@ pub(super) fn draw_talk_expansion(
         );
     }
     let width = rect.width.saturating_sub(5);
+    let text_fg = if dim { palette.overlay0 } else { palette.text };
     put_text(
         buf,
         rect.x + 4,
         rect.y,
         width,
         &truncate_end(text, width as usize),
-        Style::default().fg(palette.text).bg(elev.raised_row),
+        Style::default().fg(text_fg).bg(elev.raised_row),
     );
     if hint {
         let hint_w = display_width(super::talk_expand::OPEN_HINT) as u16;
