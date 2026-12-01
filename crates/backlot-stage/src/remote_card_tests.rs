@@ -667,7 +667,7 @@ fn pre_tool_hook_masks_env_and_url_credentials_everywhere() {
         .enumerate()
         .map(|(i, id)| {
             ReqEnvelope::new(
-                &format!("req-show-{i}"),
+                format!("req-show-{i}"),
                 now_ms,
                 &ReqAction::CardShow { id: *id },
                 None,
