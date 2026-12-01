@@ -120,6 +120,7 @@ fn summary_accounts_stay_quiet_across_same_as_and_old_readers_ignore_them() {
             headline: None,
             restarted_ms: None,
             headline_seq: None,
+            question: None,
             cards: Vec::new(),
             exchange: Vec::new(),
             queue: None,

@@ -56,6 +56,9 @@ pub(crate) enum Target {
     OutwardCard(StudioKey, String),
     /// A ready-to-finish studio — `f` finishes, Enter focuses it.
     Ready(StudioKey),
+    /// Hollywood's single open `--ask` report waiting for a user reply —
+    /// `Enter` opens the report, `i`/`t` opens the tell line to Hollywood.
+    HollywoodQuestion,
     /// The waiting row for Hollywood's own prompt / block — `y`/`d`
     /// answer a prompt, `p` peeks, `open ↵` focuses `bl-hollywood`.
     Hollywood,
@@ -200,7 +203,7 @@ pub(crate) fn wait_studio_key<'a>(wait: &Wait<'a>) -> Option<(Option<&'a str>, &
         Wait::Outward(item) => Some((item.machine, item.studio.id.as_str())),
         Wait::Ready(item) => Some((item.machine, item.studio.id.as_str())),
         Wait::Card(card) => Some((None, card.studio.as_str())),
-        Wait::Hollywood(_) | Wait::Stage(_) => None,
+        Wait::Hollywood(_) | Wait::HollywoodQuestion(_) | Wait::Stage(_) => None,
     }
 }
 

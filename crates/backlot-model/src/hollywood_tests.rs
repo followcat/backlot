@@ -53,6 +53,7 @@ fn the_envelope_matches_the_studio_ledger() {
             HollywoodKind::Reported {
                 headline: "all quiet".into(),
                 body: Some("reports/3.md".into()),
+                ask: false,
             },
             "hollywood.reported",
         ),
@@ -193,6 +194,7 @@ fn replay_equals_incremental_apply() {
             HollywoodKind::Reported {
                 headline: "one done, one dropped".into(),
                 body: None,
+                ask: false,
             },
         ),
         hev(
@@ -377,6 +379,7 @@ fn message_seen_round_trips_and_marks_target_seen() {
             HollywoodKind::Reported {
                 headline: "checked t1".into(),
                 body: None,
+                ask: false,
             },
         ),
         ev,
@@ -385,4 +388,33 @@ fn message_seen_round_trips_and_marks_target_seen() {
     assert!(state.messages[0].seen);
     assert!(!state.messages[0].delivered);
     assert!(!state.messages[0].dropped);
+}
+
+#[test]
+fn hollywood_reported_ask_roundtrips_and_old_ledger_parses() {
+    let legacy = serde_json::json!({
+        "seq": 1,
+        "ts_ms": 1000,
+        "by": { "role": "hollywood" },
+        "kind": "hollywood.reported",
+        "headline": "all clear"
+    });
+    let ev_legacy: HollywoodEvent = serde_json::from_value(legacy).unwrap();
+    let v_legacy = serde_json::to_value(&ev_legacy).unwrap();
+    assert!(
+        v_legacy.get("ask").is_none(),
+        "plain report omits ask: {v_legacy}"
+    );
+
+    let ask_json = serde_json::json!({
+        "seq": 2,
+        "ts_ms": 2000,
+        "by": { "role": "hollywood" },
+        "kind": "hollywood.reported",
+        "headline": "pause t1?",
+        "ask": true
+    });
+    let ev_ask: HollywoodEvent = serde_json::from_value(ask_json).unwrap();
+    let v_ask = serde_json::to_value(&ev_ask).unwrap();
+    assert_eq!(v_ask.get("ask"), Some(&serde_json::json!(true)), "{v_ask}");
 }

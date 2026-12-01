@@ -190,9 +190,9 @@ pub enum Cmd {
         source: TextSource,
         kind: ProgressKind,
     },
-    /// `tell hollywood "<text>"`: the user's line to the overseer.
+    /// `tell hollywood ("<text>" | --text <msg> | --stdin)`: the user's line to the overseer.
     TellHollywood {
-        text: String,
+        source: TextSource,
         /// `--about <studio>`: the line is about this studio (never
         /// the caller's BACKLOT_STUDIO scope).
         about: Option<String>,

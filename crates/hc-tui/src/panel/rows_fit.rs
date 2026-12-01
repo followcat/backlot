@@ -230,10 +230,33 @@ pub(super) fn closed_height(studio: StudioRef<'_>, panel: &Panel, closed_open: b
     height
 }
 
+/// Rendered row count for a studio's `›` input line (1 while empty, wrapped rows up to cap otherwise).
+pub(super) fn input_row_height(
+    studio: StudioRef<'_>,
+    panel: &Panel,
+    body_width: u16,
+    body_height: u16,
+) -> u16 {
+    let Some(draft) = panel.draft(&studio.key()) else {
+        return 1;
+    };
+    if draft.as_str().is_empty() {
+        return 1;
+    }
+    let text_w = super::draw_blocks::input_text_width(body_width, None).max(1);
+    let max_rows = if body_height == 0 {
+        crate::chrome::text_editor_wrap::INPUT_MAX_ROWS
+    } else {
+        crate::chrome::text_editor_wrap::input_max_rows(body_height)
+    };
+    draft.wrapped_row_count(text_w, max_rows)
+}
+
 /// An expanded block's height without talk rows or the selected
 /// entry's expansion: top + bottom borders, compose divider + `›` (or
 /// reopen line), owed/report/confirm/next/usage lines, live people,
 /// role dividers, task section, and closed section.
+#[cfg(test)]
 pub(super) fn block_height(
     studio: StudioRef<'_>,
     panel: &Panel,
@@ -241,13 +264,40 @@ pub(super) fn block_height(
     accepted_open: bool,
     closed_open: bool,
 ) -> usize {
+    block_height_with_width(
+        studio,
+        panel,
+        owed,
+        accepted_open,
+        closed_open,
+        super::rows::DEFAULT_BODY_WIDTH,
+        24,
+    )
+}
+
+/// Width/height-aware variant of [`block_height`] accounting for wrapped `›` input lines.
+pub(super) fn block_height_with_width(
+    studio: StudioRef<'_>,
+    panel: &Panel,
+    owed: bool,
+    accepted_open: bool,
+    closed_open: bool,
+    body_width: u16,
+    body_height: u16,
+) -> usize {
     let has_input_divider = !(studio.studio.state == "finished" && !studio.studio.ready_to_finish);
+    let input_extra = if has_input_divider {
+        usize::from(input_row_height(studio, panel, body_width, body_height).saturating_sub(1))
+    } else {
+        0
+    };
     let report_pending = !studio.studio.needs_upgrade && super::data::report_pending(studio.studio);
     let finish_confirm =
         !studio.studio.needs_upgrade && panel.finish_confirm.as_ref() == Some(&studio.key());
     let next_step = !studio.studio.needs_upgrade && super::data::next_step(studio.studio).is_some();
     let mut height = 3
         + usize::from(has_input_divider)
+        + input_extra
         + usize::from(owed)
         + usize::from(report_pending)
         + usize::from(finish_confirm)
@@ -279,6 +329,7 @@ pub(super) struct TalkPlan {
 /// under `body_height` without starving roles, tasks, folded blocks,
 /// or the `›` input line. A selected talk line always stays among them;
 /// the expansion takes only the rows left over.
+#[cfg(test)]
 #[allow(clippy::too_many_arguments)]
 pub(super) fn talk_budgets(
     studios: &[StudioRef<'_>],
@@ -286,6 +337,29 @@ pub(super) fn talk_budgets(
     panel: &Panel,
     current: Option<&StudioKey>,
     body_height: u16,
+    header_rows: usize,
+    ctx: &dyn Fn(StudioRef<'_>) -> bool,
+) -> TalkPlan {
+    talk_budgets_with_width(
+        studios,
+        states,
+        panel,
+        current,
+        body_height,
+        super::rows::DEFAULT_BODY_WIDTH,
+        header_rows,
+        ctx,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn talk_budgets_with_width(
+    studios: &[StudioRef<'_>],
+    states: &std::collections::BTreeMap<StudioKey, BlockState>,
+    panel: &Panel,
+    current: Option<&StudioKey>,
+    body_height: u16,
+    body_width: u16,
     header_rows: usize,
     ctx: &dyn Fn(StudioRef<'_>) -> bool,
 ) -> TalkPlan {
@@ -317,12 +391,14 @@ pub(super) fn talk_budgets(
             .map(|studio| {
                 let key = studio.key();
                 match states.get(&key).copied().unwrap_or(BlockState::Stacked) {
-                    BlockState::Full => block_height(
+                    BlockState::Full => block_height_with_width(
                         *studio,
                         panel,
                         ctx(*studio),
                         panel.accepted_open(&key),
                         panel.closed_open(&key),
+                        body_width,
+                        body_height,
                     ),
                     BlockState::Folded => folded_block_height(studio.studio),
                     BlockState::Compact(_) => {

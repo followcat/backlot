@@ -69,6 +69,7 @@ impl App {
             Some(Target::Prompt(studio, role)) | Some(Target::Role(studio, role)) => {
                 self.hollywood_prompt_open(&studio, &role);
             }
+            Some(Target::HollywoodQuestion) => self.hollywood_question_open(),
             Some(Target::Hollywood | Target::HollywoodLive) => self.hollywood_focus_terminal(),
             Some(Target::Tell(key) | Target::Upgrade(key)) => {
                 self.focus_studio(&key);
@@ -155,6 +156,38 @@ impl App {
                 .rfind(|e| e.who == "hollywood")
                 .map(|e| e.seq)
         })
+    }
+
+    /// Open `Target::HollywoodQuestion` in the read-only `CardView`: fetches
+    /// `backlot hollywood show <seq>` when a seq is known, or shows the
+    /// open question's headline directly with `ReaderKind::Question`.
+    pub(crate) fn hollywood_question_open(&mut self) {
+        let machines = self.panel_summaries();
+        let Some(hw) = hollywood::local_summary(&machines).and_then(|s| s.hollywood.as_ref())
+        else {
+            return;
+        };
+        let Some(question) = hw.question.as_ref() else {
+            return;
+        };
+        if question.seq > 0 {
+            self.run_action(crate::studio_cmds::hollywood_show(question.seq));
+            return;
+        }
+        let lines: Vec<String> = question.headline.lines().map(str::to_string).collect();
+        let mut meta = self.reader_meta_for_headline(&machines);
+        meta.kind = hollywood::ReaderKind::Question;
+        meta.to = Some("user".into());
+        meta.ts_ms = (question.ts_ms > 0).then_some(question.ts_ms);
+        self.hollywood.view = Some(hollywood::CardView {
+            card: None,
+            title: "hollywood".into(),
+            lines,
+            raw_body: question.headline.clone(),
+            scroll: 0,
+            meta,
+            ..hollywood::CardView::default()
+        });
     }
 
     /// Open `Target::Headline` in the read-only `CardView`: fetches

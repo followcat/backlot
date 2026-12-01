@@ -351,3 +351,123 @@ async fn dock_compose_footer_hints_show_history() {
     let tight = screen_lines(&draw_to(&mut app, 9, 24)).join("\n");
     assert!(tight.contains("esc"), "tight: {tight}");
 }
+
+#[tokio::test]
+async fn dock_compose_multiline_wraps_scrolls_navigates_and_sends_newlines() {
+    let mut app = app_with_panel_doc();
+    type SentCalls = std::sync::Arc<std::sync::Mutex<Vec<(Vec<String>, Option<String>)>>>;
+    let recorded = SentCalls::default();
+    let sink = recorded.clone();
+    app.set_ns_run(std::sync::Arc::new(move |_m, argv, stdin| {
+        sink.lock().unwrap().push((argv, stdin));
+        Box::pin(async { Ok(String::new()) })
+    }));
+    app.area = (120, 30);
+    let mut doc = summary_json();
+    doc["studios"][0]["exchange"] = serde_json::json!([
+        { "seq": 1, "who": "user", "text": "seeded dock" }
+    ]);
+    app.view.documents_mut().insert(
+        doc_key(),
+        Document {
+            value: doc,
+            ..Document::default()
+        }
+        .into(),
+    );
+    app.reconcile_published_view();
+    open_panel(&mut app);
+
+    // Wide dock (e.g. expanded width 60 via drag_width) shows alt+⏎ newline; narrow (36) drops it.
+    app.panel.drag_width = Some(60);
+    key(&mut app, hc_vt::Key::Char('i'));
+    let wide_dock = screen_lines(&draw_to(&mut app, 120, 30)).join("\n");
+    assert!(
+        wide_dock.contains("alt+⏎") && wide_dock.contains("newline"),
+        "wide dock footer must name newline key:\n{wide_dock}"
+    );
+    app.panel.drag_width = None;
+    let std_dock = screen_lines(&draw_to(&mut app, 120, 30)).join("\n");
+    assert!(
+        std_dock.contains("⏎ send  ↑↓ history  esc done") && !std_dock.contains("newline"),
+        "36-col dock must drop newline hint first:\n{std_dock}"
+    );
+
+    // Hard newlines with Alt+Enter, Ctrl+J, Shift+Enter + Up/Down/Home/End visual row movement.
+    let key_mod = |app: &mut App, k: hc_vt::Key, mods: hc_vt::Mods| {
+        app.on_input(
+            UiEvent::Key(term_key(k, mods, hc_vt::Action::Press)),
+            app.area.0,
+        );
+    };
+    for ch in "first".chars() {
+        key(&mut app, hc_vt::Key::Char(ch));
+    }
+    key_mod(&mut app, hc_vt::Key::Enter, hc_vt::Mods::ALT);
+    for ch in "second".chars() {
+        key(&mut app, hc_vt::Key::Char(ch));
+    }
+    key_mod(&mut app, hc_vt::Key::Char('j'), hc_vt::Mods::CTRL);
+    for ch in "third".chars() {
+        key(&mut app, hc_vt::Key::Char(ch));
+    }
+    key_mod(&mut app, hc_vt::Key::Enter, hc_vt::Mods::SHIFT);
+    for ch in "fourth".chars() {
+        key(&mut app, hc_vt::Key::Char(ch));
+    }
+    let _ = draw_to(&mut app, 120, 30);
+
+    key(&mut app, hc_vt::Key::ArrowUp);
+    key(&mut app, hc_vt::Key::Home);
+    key(&mut app, hc_vt::Key::Char('A'));
+    key(&mut app, hc_vt::Key::End);
+    key(&mut app, hc_vt::Key::Char('Z'));
+    assert_eq!(draft(&app, "acme-shop"), "first\nsecond\nAthirdZ\nfourth");
+
+    // Up to row 1, row 0, then once more recalls history; Down restores multiline draft.
+    key(&mut app, hc_vt::Key::ArrowUp);
+    key(&mut app, hc_vt::Key::ArrowUp);
+    key(&mut app, hc_vt::Key::ArrowUp);
+    assert_eq!(draft(&app, "acme-shop"), "seeded dock");
+    key(&mut app, hc_vt::Key::ArrowDown);
+    assert_eq!(draft(&app, "acme-shop"), "first\nsecond\nAthirdZ\nfourth");
+
+    key(&mut app, hc_vt::Key::Enter);
+    assert_eq!(
+        recorded.lock().unwrap().last().cloned().unwrap(),
+        (
+            vec![
+                "tell".into(),
+                "producer".into(),
+                "--stdin".into(),
+                "--studio".into(),
+                "acme-shop".into(),
+                "--as".into(),
+                "user".into(),
+            ],
+            Some("first\nsecond\nAthirdZ\nfourth".into()),
+        )
+    );
+
+    // Long Latin + CJK wraps, caps at <= 5 rows, scrolls vertically keeping cursor inside block.
+    key(&mut app, hc_vt::Key::Char('i'));
+    app.on_input(UiEvent::Text("你好".repeat(45)), 120);
+    let buf = draw_to(&mut app, 120, 30);
+    let lines = screen_lines(&buf);
+    let cjk_rows = lines
+        .iter()
+        .filter(|l| l.contains('你') && l.contains('好'))
+        .count();
+    assert!(
+        (2..=5).contains(&cjk_rows),
+        "dock compose must cap at 5 rows ({cjk_rows}):\n{}",
+        lines.join("\n")
+    );
+    assert!(!lines.join("\n").contains('\u{fffd}'));
+    let cursor = app.want_cursor.pos.expect("dock cursor visible");
+    assert!(
+        cursor.1 >= app.panel_hits.body.y && cursor.1 < app.panel_hits.body.bottom(),
+        "cursor outside dock body: {cursor:?} in {:?}",
+        app.panel_hits.body
+    );
+}

@@ -316,6 +316,7 @@ async fn answers_flag_marks_message_seen_and_skips_delivery() {
         HollywoodKind::Reported {
             headline: "done early".into(),
             body: None,
+            ask: false,
         },
     );
     write_hev(

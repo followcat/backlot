@@ -64,6 +64,8 @@ pub(super) fn hollywood_exchange_meta(
             } else {
                 meta.card_status = entry.card_state.clone();
             }
+        } else if entry.ask || h.question.as_ref().is_some_and(|q| q.seq == seq) {
+            meta.kind = ReaderKind::Question;
         } else {
             meta.kind = ReaderKind::Report;
         }
@@ -74,6 +76,11 @@ pub(super) fn hollywood_exchange_meta(
         meta.nav_total = Some(h.exchange.len());
     } else {
         meta.from = Some("hollywood".into());
+        if let Some(q) = h.question.as_ref().filter(|q| q.seq == seq) {
+            meta.kind = ReaderKind::Question;
+            meta.to = Some("user".into());
+            meta.ts_ms = (q.ts_ms > 0).then_some(q.ts_ms);
+        }
     }
     meta
 }

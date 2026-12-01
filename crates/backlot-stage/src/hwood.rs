@@ -169,7 +169,7 @@ fn propose(
     ))
 }
 
-/// `hollywood report "<headline>" [--body <file>] [--answers <seqs>]` —
+/// `hollywood report "<headline>" [--ask] [--body <file>] [--answers <seqs>]` —
 /// the layer's headline lands in the ledger; the TUI reads it there (H4).
 fn hreport(
     common: &Common,
@@ -177,6 +177,7 @@ fn hreport(
     headline: &str,
     body: Option<PathBuf>,
     answers: &[u64],
+    ask: bool,
 ) -> Result<String, Fail> {
     let r = role(common, env);
     if r != "hollywood" {
@@ -206,6 +207,7 @@ fn hreport(
                 HollywoodKind::Reported {
                     headline,
                     body: body_path,
+                    ask,
                 },
             ),
             files,
@@ -453,9 +455,18 @@ pub fn mirror_tell(base: &Path, by: &EventBy, studio: &str, file: &Path) -> Resu
 pub fn run(common: Common, cmd: Cmd, env: &Env) -> Result<String, Fail> {
     match cmd {
         Cmd::TellHollywood {
-            ref text,
+            ref source,
             ref about,
-        } => tell_hollywood(&common, env, text, about.as_deref()),
+        } => {
+            let text = match source {
+                crate::args::TextSource::Text(t) => t.clone(),
+                crate::args::TextSource::File(path) => std::fs::read_to_string(path)
+                    .map_err(|e| Fail::refused(format!("{}: {e}", path.display())))?,
+                crate::args::TextSource::Stdin => std::io::read_to_string(std::io::stdin())
+                    .map_err(|e| Fail::refused(format!("--stdin: {e}")))?,
+            };
+            tell_hollywood(&common, env, &text, about.as_deref())
+        }
         Cmd::Hollywood(HollywoodCmd::Propose {
             ref action,
             ref why,
@@ -465,7 +476,8 @@ pub fn run(common: Common, cmd: Cmd, env: &Env) -> Result<String, Fail> {
             ref headline,
             ref body,
             ref answers,
-        }) => hreport(&common, env, headline, body.clone(), answers),
+            ask,
+        }) => hreport(&common, env, headline, body.clone(), answers, ask),
         Cmd::Hollywood(HollywoodCmd::Show { seq }) => crate::hwood_show::show(&common, env, seq),
         Cmd::Hollywood(HollywoodCmd::Withdraw { id, ref reason }) => {
             let base = base_of(&common, env)?;

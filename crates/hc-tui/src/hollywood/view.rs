@@ -200,17 +200,25 @@ pub(crate) fn render_view_with_opts(
         .saturating_add(usize::from(h_chrome))
         .clamp(min_w as usize, max_w as usize) as u16;
 
-    // Chrome rows: 4 without secondary context row, 6 with Row 2 + divider, +2 for compose band.
+    // Chrome rows: 4 without secondary context row, 6 with Row 2 + divider, +compose band.
     let show_row2 = header.has_row2 && surface.height >= 8;
     let has_compose = view.tell.has_band() && surface.height >= 8;
     let base_chrome_h: u16 = if show_row2 { 6 } else { 4 };
-    let compose_h: u16 = if has_compose { 2 } else { 0 };
-    let chrome_h: u16 = base_chrome_h + compose_h;
-    let min_h = (chrome_h + 1).min(surface.height);
-    let max_h = surface.height.saturating_sub(2).min(34).max(min_h);
-    let body_py: u16 = if max_h >= chrome_h + 6 { 1 } else { 0 };
-    let v_pad = 2 * body_py;
-    let body_cap = max_h.saturating_sub(chrome_h + v_pad).max(1);
+    let prelim_max_h = surface.height.saturating_sub(2).min(34);
+    let max_compose_rows = prelim_max_h.saturating_sub(base_chrome_h + 2).max(1);
+    let prelim_compose_h: u16 = if has_compose {
+        1 + super::reader_compose::compose_rows(base_w, prelim_max_h, &view.tell, compose)
+            .min(max_compose_rows)
+    } else {
+        0
+    };
+    let prelim_chrome_h: u16 = base_chrome_h + prelim_compose_h;
+    let prelim_min_h = (prelim_chrome_h + 1).min(surface.height);
+    let max_h = prelim_max_h.max(prelim_min_h);
+    let body_py_pre: u16 = if max_h >= prelim_chrome_h + 6 { 1 } else { 0 };
+    let body_cap = max_h
+        .saturating_sub(prelim_chrome_h + 2 * body_py_pre)
+        .max(1);
 
     let initial_inner_w = base_w.saturating_sub(h_chrome).max(1) as usize;
     let (mut wrapped, mut sections) =
@@ -229,6 +237,18 @@ pub(crate) fn render_view_with_opts(
         (wrapped, sections) =
             render_body_with_sections(&view.lines, mode, bar_inner_w, palette, plain);
     }
+
+    let compose_h: u16 = if has_compose {
+        1 + super::reader_compose::compose_rows(width, prelim_max_h, &view.tell, compose)
+            .min(max_compose_rows)
+    } else {
+        0
+    };
+    let chrome_h: u16 = base_chrome_h + compose_h;
+    let min_h = (chrome_h + 1).min(surface.height);
+    let max_h = prelim_max_h.max(min_h);
+    let body_py: u16 = if max_h >= chrome_h + 6 { 1 } else { 0 };
+    let v_pad = 2 * body_py;
 
     let total_lines = wrapped.len();
     let desired_body_h = total_lines.max(1) + usize::from(v_pad);
@@ -256,8 +276,8 @@ pub(crate) fn render_view_with_opts(
     let bottom = area.bottom() - 1;
     let show_row2_actual = show_row2 && area.height >= 6;
     let div_y = bottom.saturating_sub(2);
-    let compose_body_end = if has_compose && div_y >= area.y + 3 {
-        div_y - 2
+    let compose_body_end = if compose_h > 1 && div_y > area.y + compose_h {
+        div_y - compose_h
     } else {
         div_y
     };
@@ -319,7 +339,7 @@ pub(crate) fn render_view_with_opts(
         LowerChrome {
             div_y,
             bottom,
-            has_compose,
+            compose_h,
             nav_total: meta_for_header.nav_total.unwrap_or(0),
             pending,
             compose,

@@ -434,6 +434,7 @@ async fn handoff_commits_on_strong_proof_drains_queued_tells_and_retains_previou
                 HollywoodKind::Reported {
                     headline: "old stale note".into(),
                     body: None,
+                    ask: false,
                 },
             ),
             files: Vec::new(),
@@ -462,6 +463,7 @@ async fn handoff_commits_on_strong_proof_drains_queued_tells_and_retains_previou
                 HollywoodKind::Reported {
                     headline: "Handoff ready — switched to fake/model-new".into(),
                     body: None,
+                    ask: false,
                 },
             ),
             files: Vec::new(),
@@ -869,6 +871,7 @@ async fn card_action_setup_runs_make_before_break_when_live_and_records_done_or_
                 HollywoodKind::Reported {
                     headline: "ready".into(),
                     body: None,
+                    ask: false,
                 },
             ),
             files: Vec::new(),

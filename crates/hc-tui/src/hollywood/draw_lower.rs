@@ -167,7 +167,11 @@ pub(super) fn draw_lower(
                 y += 1;
             }
             Row::Input | Row::Setup if ctx.plan.tail_rows > 0 => {
-                let rect = Rect::new(ctx.area.x, y, ctx.area.width, 1);
+                let h = ctx.area.bottom().saturating_sub(y).min(ctx.plan.tail_rows);
+                if h == 0 {
+                    continue;
+                }
+                let rect = Rect::new(ctx.area.x, y, ctx.area.width, h);
                 band::draw_row(
                     buf,
                     rect,
@@ -187,7 +191,7 @@ pub(super) fn draw_lower(
                     ctx.palette,
                     hits,
                 );
-                y += 1;
+                y += h;
             }
             _ => {}
         }

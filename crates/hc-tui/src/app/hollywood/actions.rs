@@ -273,6 +273,7 @@ impl App {
                     });
                 self.approval_open_hollywood(detail.as_deref(), true);
             }
+            (Some(Target::HollywoodQuestion), KeyCode::Char('p')) => self.hollywood_peek_live(),
             (Some(Target::Hollywood | Target::HollywoodLive), KeyCode::Char('p')) => {
                 self.hollywood_peek_live()
             }
@@ -428,6 +429,7 @@ impl App {
                     ts_ms: Some(crate::update_state::now_ms()),
                     text: line.clone(),
                     has_body: false,
+                    ask: false,
                 });
             if self.hollywood.reply_echoes.len() > crate::hollywood::MAX_TALK_ENTRIES {
                 self.hollywood.reply_echoes.remove(0);

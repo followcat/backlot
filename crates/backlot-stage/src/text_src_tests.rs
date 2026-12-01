@@ -117,8 +117,14 @@ fn tell_hollywood_takes_positional_or_text() {
     let out = ok(&env, "tell hollywood --text again");
     assert!(out.contains("message.sent"), "{out}");
     assert!(usage(&env, "tell hollywood hi --text again").contains("give the text once"));
-    assert!(usage(&env, "tell hollywood --file f").contains("do not apply to tell hollywood"));
-    assert!(usage(&env, "tell hollywood --stdin").contains("do not apply to tell hollywood"));
+    assert!(usage(&env, "tell hollywood --file f").contains("does not apply to tell hollywood"));
+    let out = run_in(&env, "tell hollywood --stdin", Some("line 1\nline 2\n")).unwrap();
+    assert!(out.contains("message.sent"), "{out}");
+    let show = ok(&env, "hollywood show 3");
+    assert!(show.contains("line 1\nline 2"), "{show}");
+    let err = run_in(&env, "tell hollywood --stdin", Some("   \n")).unwrap_err();
+    assert_eq!(err.message(), "the message body is empty");
+    assert!(staged_left().is_empty(), "{:?}", staged_left());
 }
 
 #[test]

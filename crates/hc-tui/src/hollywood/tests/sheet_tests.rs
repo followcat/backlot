@@ -40,6 +40,7 @@ fn prompts_sort_before_stage_cards_and_ready() {
     let kinds: Vec<&str> = waits
         .iter()
         .map(|w| match w {
+            Wait::HollywoodQuestion(_) => "asks",
             Wait::Prompt(_) => "prompt",
             Wait::Role(item) if item.asks => "asks",
             Wait::Role(_) => "role",
@@ -240,4 +241,88 @@ fn ask_answered_drops_asks_and_waiting_count_while_exchange_keeps_question() {
     );
     assert_eq!(after.studios[0].exchange.len(), 1);
     assert_eq!(after.studios[0].exchange[0].text, "what should we build?");
+}
+
+#[test]
+fn hollywood_question_leads_waiting_list_with_asks_rendering_and_clears_after_reply() {
+    use backlot_model::EventBy;
+    use backlot_model::hollywood::{HollywoodEvent, HollywoodKind, HollywoodState, apply};
+    use backlot_model::summary::hollywood_section;
+
+    let hev = |seq: u64, who: &str, kind: HollywoodKind| HollywoodEvent {
+        v: 1,
+        seq,
+        ts_ms: 1_000,
+        by: EventBy::role(who),
+        kind,
+    };
+    let mut state = HollywoodState::default();
+    apply(
+        &mut state,
+        &hev(
+            17,
+            "hollywood",
+            HollywoodKind::Reported {
+                headline: "Pause t1? Second sentence.".into(),
+                body: None,
+                ask: true,
+            },
+        ),
+    );
+    apply(
+        &mut state,
+        &hev(
+            18,
+            "hollywood",
+            HollywoodKind::Reported {
+                headline: "still watching".into(),
+                body: None,
+                ask: false,
+            },
+        ),
+    );
+
+    let mut base = summary();
+    base.hollywood = Some(hollywood_section(&state, "live", None, None, None));
+    let m_open = machines(Some(&base));
+    let waits = waiting_items(&m_open, &status(&[], &[]));
+    assert!(!waits.is_empty());
+    let (head, glyph) = crate::hollywood::items::wait_head(&waits[0], "Local", false);
+    assert_eq!(glyph, "?", "head={head}");
+    assert!(head.starts_with("ASKS hollywood"), "{head}");
+    assert!(head.contains("— Pause t1?"), "{head}");
+    assert!(!head.contains("Second sentence"), "{head}");
+    assert_eq!(
+        crate::hollywood::WaitBucket::of(&waits[0]),
+        crate::hollywood::WaitBucket::Asks
+    );
+
+    // User -> hollywood reply clears the open question.
+    apply(
+        &mut state,
+        &hev(
+            19,
+            "user",
+            HollywoodKind::MessageSent {
+                to: "hollywood".into(),
+                studio: None,
+                text: Some("yes pause".into()),
+                file: None,
+                source_seq: None,
+                about: None,
+                purpose: None,
+                signal: None,
+            },
+        ),
+    );
+    base.hollywood = Some(hollywood_section(&state, "live", None, None, None));
+    let m_cleared = machines(Some(&base));
+    let waits_after = waiting_items(&m_cleared, &status(&[], &[]));
+    assert!(
+        !waits_after.iter().any(|w| {
+            let (h, _) = crate::hollywood::items::wait_head(w, "Local", false);
+            h.starts_with("ASKS hollywood")
+        }),
+        "reply must clear Hollywood ASKS row"
+    );
 }

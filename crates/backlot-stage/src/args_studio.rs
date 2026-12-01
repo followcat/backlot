@@ -1053,9 +1053,9 @@ pub(crate) fn tell(common: &mut Common, it: &mut It) -> Result<(Common, Cmd), Fa
             _ => return Err(usage(format!("unexpected argument '{arg}'"), U_TELL)),
         }
     }
-    // `tell hollywood "<text>"` is the user's line to the overseer —
-    // its own ledger, no file, no studio. `--text` answers the same
-    // line without a positional word (G2).
+    // `tell hollywood` is the user's line to the overseer — its own
+    // ledger, no file, no studio. `--text` and `--stdin` carry lines
+    // cleanly across multi-line/argv boundaries (G2 / D17a).
     if role.as_deref() == Some("hollywood") {
         if ask || note || answer.is_some() {
             return Err(usage(
@@ -1063,26 +1063,28 @@ pub(crate) fn tell(common: &mut Common, it: &mut It) -> Result<(Common, Cmd), Fa
                 U_TELL,
             ));
         }
-        if src.file.is_some() || src.stdin {
-            return Err(usage(
-                "--file and --stdin do not apply to tell hollywood",
-                U_TELL,
-            ));
+        if src.file.is_some() {
+            return Err(usage("--file does not apply to tell hollywood", U_TELL));
         }
-        let line = match (text, src.text) {
-            (Some(_), Some(_)) => {
+        let source = if let Some(t) = text {
+            if src.text.is_some() || src.stdin {
                 return Err(usage("give the text once, not twice", U_TELL));
             }
-            (Some(t), None) | (None, Some(t)) => t,
-            (None, None) => return Err(usage("missing <text>", U_TELL)),
+            if t.trim().is_empty() {
+                return Err(usage("the text must not be empty", U_TELL));
+            }
+            TextSource::Text(t)
+        } else if src.text.is_none() && !src.stdin {
+            return Err(usage("missing <text>", U_TELL));
+        } else {
+            if let Some(ref t) = src.text
+                && t.trim().is_empty()
+            {
+                return Err(usage("the text must not be empty", U_TELL));
+            }
+            src.one(U_TELL)?
         };
-        if line.trim().is_empty() {
-            return Err(usage("the text must not be empty", U_TELL));
-        }
-        return Ok((
-            std::mem::take(common),
-            Cmd::TellHollywood { text: line, about },
-        ));
+        return Ok((std::mem::take(common), Cmd::TellHollywood { source, about }));
     }
     if about.is_some() {
         return Err(usage("--about applies only to tell hollywood", U_TELL));

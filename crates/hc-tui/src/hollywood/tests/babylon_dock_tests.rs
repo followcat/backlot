@@ -232,7 +232,7 @@ fn babylon_dock_renders_across_all_sizes_and_focuses_preserving_sill_rails_cross
                         "▌              o 查看。                                                                                                ║",
                         "╠═╡ › hollywood │ tell hollywood…                                                                                    ╞═╣",
                         "╟─ STUDIOS 6 ─ [✦ hollywood] [▸acme-shop ✓ 3c] [beta-api ✓] [gamma-web ● 1/4] [delta-ops ● 2/5] ─────────── › [+ new] ─╢",
-                        "║ ⏎ send  ←→ target  ↑↓ history  tab next zone  esc rows                                                               ║",
+                        "║ ⏎ send  alt+⏎ newline  ←→ target  ↑↓ history  tab next zone  esc rows                                                ║",
                         "╚══▪══▪══▪══▪══▪══▪══▪══▪══▪══▪══▪══▪══▪══▪══▪══▪══▪══▪══╡ ✦ ╞══▪══▪══▪══▪══▪══▪══▪══▪══▪══▪══▪══▪══▪══▪══▪══▪══▪══▪══▪╝",
                     ],
                     "STUDIOS" => &[

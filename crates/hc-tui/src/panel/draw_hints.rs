@@ -142,6 +142,15 @@ pub(super) fn focused_hint_pairs(
         );
     }
     if editing && matches!(selected, Some(Target::Input(_))) {
+        let wide_nl = [
+            ("⏎", "send"),
+            ("alt+⏎", "newline"),
+            ("↑↓", "history"),
+            ("esc", "done"),
+        ];
+        if crate::chrome::render::hint_bar_width(&wide_nl) as usize <= width {
+            return wide_nl.to_vec();
+        }
         let wide = [("⏎", "send"), ("↑↓", "history"), ("esc", "done")];
         if crate::chrome::render::hint_bar_width(&wide) as usize <= width {
             return wide.to_vec();

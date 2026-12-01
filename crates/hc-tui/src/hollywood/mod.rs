@@ -130,6 +130,7 @@ impl Section {
             | Target::Card(_)
             | Target::OutwardCard(..)
             | Target::Ready(_)
+            | Target::HollywoodQuestion
             | Target::Hollywood => Section::Waiting,
             Target::Headline
             | Target::Talk(_)
@@ -270,7 +271,7 @@ impl Hollywood {
             frame_scroll: 0,
             scroll: 0,
             compose_target: ComposeTarget::Hollywood,
-            input: TextEditor::new("", false),
+            input: TextEditor::new("", false).with_multiline(true),
             editing: false,
             reply_to: None,
             reply_kind: None,

@@ -124,6 +124,30 @@ pub(crate) fn plan(
             _ => 0,
         })
         .collect();
+    let activity = band_rows
+        .iter()
+        .find_map(|r| match r {
+            Row::Live(rows::Live::Working(_)) => Some(rows::HollywoodActivity::Working),
+            Row::Live(rows::Live::HandoffQueued { .. } | rows::Live::BlockedQueue(_)) => {
+                Some(rows::HollywoodActivity::Queued)
+            }
+            _ => None,
+        })
+        .unwrap_or_else(|| {
+            if hollywood.pending.is_some() {
+                rows::HollywoodActivity::Queued
+            } else {
+                rows::HollywoodActivity::Idle
+            }
+        });
+    let input_want_rows = if opts.agent {
+        let text_w =
+            super::band_lower::input_text_width(frame.width, hollywood, activity, None, false);
+        let max_rows = crate::chrome::text_editor_wrap::input_max_rows(frame.height);
+        hollywood.input.wrapped_row_count(text_w, max_rows)
+    } else {
+        1
+    };
 
     let mut plan = Plan {
         title: true,
@@ -155,6 +179,7 @@ pub(crate) fn plan(
         has_headline,
         has_live,
         &talk_want_wraps,
+        input_want_rows,
     );
     plan
 }
@@ -309,6 +334,7 @@ fn expand_focused(
     has_headline: bool,
     has_live: bool,
     talk_want_wraps: &[u16],
+    input_want_rows: u16,
 ) {
     let mut spare = cap.saturating_sub(plan.height());
     // An armed inline `finish studio? y/n` on a Ready item (even if
@@ -335,6 +361,9 @@ fn expand_focused(
         }
         Some(Section::Hollywood) if agent => {
             let mut rem = spare;
+            let extra_input = input_want_rows.saturating_sub(1).min(rem);
+            plan.tail_rows += extra_input;
+            rem -= extra_input;
             let total_talk = talk_want_wraps.len();
             if has_live && rem > 0 {
                 plan.live = true;

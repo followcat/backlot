@@ -106,6 +106,10 @@ impl App {
                 return;
             }
             if code == KeyCode::Up && modifiers.is_empty() {
+                let w = self.hollywood.input.render_width();
+                if self.hollywood.input.move_vertical(-1, w) {
+                    return;
+                }
                 self.sync_hollywood_history();
                 let current = self.hollywood.input.as_str().to_owned();
                 if let Some(entry) = self.hollywood.history.step_up(&current) {
@@ -115,6 +119,10 @@ impl App {
                 return;
             }
             if code == KeyCode::Down && modifiers.is_empty() {
+                let w = self.hollywood.input.render_width();
+                if self.hollywood.input.move_vertical(1, w) {
+                    return;
+                }
                 self.sync_hollywood_history();
                 if let Some(entry) = self.hollywood.history.step_down() {
                     self.hollywood.input.clear();
@@ -203,6 +211,20 @@ impl App {
             // frame trailing them.
             KeyCode::Char(d @ '0'..='9') if plain => self.hollywood_jump(d),
             KeyCode::Char('i') if plain && self.has_hollywood_cfg => {
+                if self.hollywood.selected == Some(Target::HollywoodQuestion) {
+                    self.hollywood.clear_reply();
+                    self.hollywood.compose_target = crate::hollywood::ComposeTarget::Hollywood;
+                }
+                self.hollywood_select(Target::Input);
+                self.hollywood.editing = true;
+            }
+            KeyCode::Char('t')
+                if plain
+                    && self.has_hollywood_cfg
+                    && self.hollywood.selected == Some(Target::HollywoodQuestion) =>
+            {
+                self.hollywood.clear_reply();
+                self.hollywood.compose_target = crate::hollywood::ComposeTarget::Hollywood;
                 self.hollywood_select(Target::Input);
                 self.hollywood.editing = true;
             }

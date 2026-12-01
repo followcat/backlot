@@ -7,7 +7,7 @@ use backlot_model::summary::StudioSummary;
 use super::Panel;
 use super::data::StudioRef;
 use super::draw_compact::is_active_or_alert_role;
-use super::rows_fit::{block_height, closed_roles, live_roles, represented};
+use super::rows_fit::{closed_roles, live_roles, represented};
 use crate::studio::StudioKey;
 
 /// Closed role name tokens in first-seen order (`actor-a×3` when
@@ -140,11 +140,32 @@ pub(super) fn selected_studio(
 /// finished/down/offline studios without active roles compress to 1 borderless
 /// `Compact` row; active non-current studios draw bordered `Folded` cards;
 /// when cards overflow `body_height`, non-focused active cards stack to 1 line.
+#[cfg(test)]
 pub(super) fn block_states(
     studios: &[StudioRef<'_>],
     panel: &Panel,
     current: Option<&StudioKey>,
     body_height: u16,
+    compact_of: &dyn Fn(StudioRef<'_>) -> Option<CompactKind>,
+    ctx: &dyn Fn(StudioRef<'_>) -> bool,
+) -> std::collections::BTreeMap<StudioKey, BlockState> {
+    block_states_with_width(
+        studios,
+        panel,
+        current,
+        body_height,
+        super::rows::DEFAULT_BODY_WIDTH,
+        compact_of,
+        ctx,
+    )
+}
+
+pub(super) fn block_states_with_width(
+    studios: &[StudioRef<'_>],
+    panel: &Panel,
+    current: Option<&StudioKey>,
+    body_height: u16,
+    body_width: u16,
     compact_of: &dyn Fn(StudioRef<'_>) -> Option<CompactKind>,
     ctx: &dyn Fn(StudioRef<'_>) -> bool,
 ) -> std::collections::BTreeMap<StudioKey, BlockState> {
@@ -188,12 +209,14 @@ pub(super) fn block_states(
         .iter()
         .zip(initial.iter())
         .map(|(studio, (key, state))| match state {
-            BlockState::Full => block_height(
+            BlockState::Full => super::rows_fit::block_height_with_width(
                 *studio,
                 panel,
                 ctx(*studio),
                 panel.accepted_open(key),
                 panel.closed_open(key),
+                body_width,
+                body_height,
             ),
             BlockState::Folded => folded_block_height(studio.studio),
             BlockState::Compact(_) => compact_height(key),

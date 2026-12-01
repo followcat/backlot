@@ -21,6 +21,7 @@ pub(crate) enum WaitBucket {
 impl WaitBucket {
     pub(crate) fn of(wait: &Wait<'_>) -> Self {
         match wait {
+            Wait::HollywoodQuestion(_) => Self::Asks,
             Wait::Prompt(_) | Wait::Stage(_) | Wait::Upgrade(_) | Wait::Halted(_) => Self::Blocking,
             Wait::Role(item) => {
                 if item.asks {
@@ -121,6 +122,18 @@ pub(crate) fn chips_of(wait: &Wait<'_>) -> Vec<Chip> {
             Chip {
                 label: "open",
                 key: "↵",
+                primary: false,
+            },
+        ],
+        Wait::HollywoodQuestion(_) => vec![
+            Chip {
+                label: "open",
+                key: "↵",
+                primary: true,
+            },
+            Chip {
+                label: "peek",
+                key: "p",
                 primary: false,
             },
         ],
@@ -394,6 +407,7 @@ pub(crate) fn glyph_colour(
     palette: &crate::chrome::palette::Palette,
 ) -> ratatui::style::Color {
     match wait {
+        Wait::HollywoodQuestion(_) => palette.peach,
         Wait::Prompt(_) => palette.red,
         Wait::Role(item) if item.asks => palette.peach,
         Wait::Role(_) => palette.red,
@@ -425,6 +439,22 @@ pub(crate) fn glyph_colour(
 /// Structured pieces of a waiting item's first line.
 pub(crate) fn wait_parts(wait: &Wait<'_>, local: &str, multi: bool) -> WaitParts {
     match wait {
+        Wait::HollywoodQuestion(question) => {
+            let age = (question.ts_ms > 0)
+                .then_some(question.ts_ms)
+                .and_then(|ts| {
+                    super::reader_meta::age_label(Some(ts), crate::update_state::now_ms())
+                })
+                .map(|a| format!(" · {a}"))
+                .unwrap_or_default();
+            WaitParts {
+                glyph: "?",
+                verb: "ASKS".into(),
+                gap: " ",
+                studio: "hollywood".into(),
+                rest: format!("{age} — {}", first_sentence(&question.headline)),
+            }
+        }
         Wait::Prompt(PromptItem {
             machine,
             studio,
@@ -686,6 +716,7 @@ pub(crate) fn detail_text(wait: &Wait<'_>) -> Option<String> {
                 .clone()
                 .unwrap_or_else(|| "a question".into()),
         ),
+        Wait::HollywoodQuestion(question) => Some(question.headline.clone()),
         Wait::Role(item) => Some(
             item.role
                 .attention_detail
@@ -722,7 +753,7 @@ pub(crate) fn target_label<'a>(wait: &'a Wait<'a>) -> &'a str {
     match wait {
         Wait::Prompt(item) => &item.role.role,
         Wait::Role(item) => &item.role.role,
-        Wait::Hollywood(_) => "hollywood",
+        Wait::Hollywood(_) | Wait::HollywoodQuestion(_) => "hollywood",
         Wait::NoRequirement(item) | Wait::Upgrade(item) | Wait::Halted(item) => &item.studio.id,
         Wait::Decision(item) => &item.studio.id,
         Wait::Stage(item) => item.machine.unwrap_or("Local"),
@@ -743,7 +774,7 @@ pub(crate) fn ultra_head(wait: &Wait<'_>, _local: &str, _multi: bool) -> String 
         ),
         Wait::Role(item) if item.asks => item.role.name.clone(),
         Wait::Role(item) => format!("needs {}", item.role.name),
-        Wait::Hollywood(_) => "hollywood".into(),
+        Wait::Hollywood(_) | Wait::HollywoodQuestion(_) => "hollywood".into(),
         Wait::NoRequirement(item) | Wait::Upgrade(item) | Wait::Halted(item) => {
             item.studio.id.clone()
         }
