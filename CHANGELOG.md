@@ -10,6 +10,10 @@ v0.1.20), see [hc-tui's changelog](https://github.com/followcat/hc-tui/blob/main
 
 ## Unreleased
 
+### Added
+
+- **Machine studios, in progress (B4 slice 5b).** Every other ledger verb a machine role's prompt tells it to run now travels through its own documents too — except `ask --run`, which slice 7 owns. `design open|write|supplement|note|next|show`, `decide`, `req revise`, `plan request`, `plan publish`, `dispatch`, `halt`, `resume`, `repo-note propose`, `priority`, `correct`, `close`, `reopen`, `attention clear` and `report show` are `RoleAction` variants, built on the machine (each `--file` body read there and capped at 256 KiB; several files travel as a `{name: text}` map) and executed on the hub through the same code path the local verb uses — the extra steps the local CLI runs around the append (a `design write`'s question/checks preflight, `decide`'s recipient expansion and body formatting, a `plan publish`'s or `dispatch`'s file copy) run on the hub, with the identity from the rid record and `by.via: "doc"`. `design show` and `report show` print the hub's answer verbatim. `ask --run` still answers *"… is not available to a machine role yet (B4)"*. A hub studio is unchanged ([docs/studio/server.md](docs/studio/server.md)).
+
 ## 0.5.2 — 2026-12-01
 
 ### Added

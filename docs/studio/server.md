@@ -143,6 +143,19 @@ What works after this slice:
     print the hub's answer verbatim, JSON included. A timeout says *"the hub has not answered (the
     line may be down)"* and never pretends success. Person-only verbs are refused before any request
     is built, exactly as the hub refuses them.
+  - **Every other ledger verb a role's prompt tells it to run travels the same way (slice 5b).**
+    Except `ask --run` (slice 7), a machine role's `design open|write|supplement|note|next|show`,
+    `decide`, `req revise`, `plan request`, `plan publish`, `dispatch`, `halt`, `resume`,
+    `repo-note propose`, `priority`, `correct`, `close`, `reopen`, `attention clear` and
+    `report show` are `RoleAction` variants too, built on the machine and run on the hub through the
+    same code path the local verb uses — the extra steps the local CLI does around the append (a
+    `design write`'s question/checks preflight, `decide`'s recipient expansion and body formatting,
+    a `plan publish`'s or `dispatch`'s file copy) run on the hub. Every `--file` body (and any file a
+    verb reads, like `plan publish`'s plan) is read on the machine and travels as text under the same
+    256 KiB per-body cap; a verb that needs several files (`design write --questions-file`/
+    `--checks-file`) carries a small `{name: text}` map. A verb whose file argument reads a
+    directory, or a path that only makes sense on the hub, is refused on the machine with a clear
+    line. `design show` and `report show` print the hub's answer verbatim.
   - The stage reads each issued role's `bl.r.<rid>` with one `doc.get{on: <machine>}` per role per
     tick (the mirrored `events.subscribe` doc event wakes nothing sooner and carries no value or
     writer, and the value must be re-fetched with `doc.get{on}` anyway). It runs the request through
@@ -162,6 +175,9 @@ What works after this slice:
 
 What does **not** work yet (B4 slices 6–9):
 
+- **`ask --run` from a machine role (slice 7).** Every other ledger verb a role's prompt names
+  travels through its documents (slice 5b); `ask --run`, whose guard policy is slice 7's, is still
+  refused with *"… is not available to a machine role yet (B4)"*.
 - **The full trust rules (slice 6), the guards and their policy on the machine (slice 7), and
   installing the matching `backlot` on the machine (slice 8).** Slice 5 reads only the rids it
   issued; slice 6 carries out the hard trust check — proving a request came from the terminal this
