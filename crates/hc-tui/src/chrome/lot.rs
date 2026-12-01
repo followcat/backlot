@@ -104,6 +104,12 @@ fn role_badge_and_tail(
     name: &str,
     task: Option<&str>,
 ) -> (Option<RoleBadge>, Option<String>) {
+    if role_key.starts_with("actor-") && name == "supervisor" {
+        return (
+            Some(RoleBadge::Supervisor),
+            Some(task.unwrap_or(name).to_string()),
+        );
+    }
     if let Some(badge) = RoleBadge::of_role(role_key) {
         let tail = if badge == RoleBadge::Actor {
             Some(task.unwrap_or(name).to_string())
