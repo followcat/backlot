@@ -219,7 +219,7 @@ fn stage_consult_for_field_serde_steps_and_bounds_helpers() {
     events.push(tk::ev(3, "director", tk::cast("t1", "actor-a", "a")));
     events.push(c);
     let state = replay(&events);
-    assert_eq!(consult_target(&owed_consults(&state)[0]), "actor-t1-c1");
+    assert_eq!(consult_target(owed_consults(&state)[0]), "actor-t1-c1");
     assert!(stage_consult_open_for(&state, Some("t1"), "actor-t1-c1"));
     assert!(stage_consult_open_for(&state, Some("t1"), "actor-t1-c2"));
     assert!(!stage_consult_open_for(&state, Some("t2"), "actor-t2-c1"));
