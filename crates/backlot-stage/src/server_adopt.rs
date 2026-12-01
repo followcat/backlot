@@ -50,7 +50,8 @@ pub(crate) fn run(
         })
         .collect();
 
-    if !running_stages.is_empty() && !stop_stages {
+    // A dry run always shows the plan; only the real run refuses.
+    if !running_stages.is_empty() && !stop_stages && !dry_run {
         let list: Vec<String> = running_stages
             .iter()
             .map(|s| format!("{} ({})", s.address, s.session_label))
@@ -91,7 +92,13 @@ pub(crate) fn run(
     };
 
     if dry_run {
-        return Ok(server_adopt_fs::render_dry_run(&plan));
+        let out = server_adopt_fs::render_dry_run(&plan);
+        if !stop_stages && !plan.stages_to_stop.is_empty() {
+            return Ok(format!(
+                "[dry-run] a backlot-stage is running: the real adopt needs --stop-stages\n{out}"
+            ));
+        }
+        return Ok(out);
     }
     server_adopt_fs::execute(env, &plan)
 }
@@ -198,6 +205,12 @@ fn env_to_endpoint_env(env: &Env) -> endpoint::Env {
         .collect()
 }
 
+/// Directories under `<state>/backlot/` that backlot owns but that are not
+/// per-core state: the server itself, the TUI's per-endpoint preferences
+/// (`client-shell`) and a machine's studio bases and shared binary
+/// (`remote/`, B4). Adopt never archives or tombstones them.
+const NOT_CORES: &[&str] = &["server", "client-shell", "remote"];
+
 fn discover_cores(root: &Path) -> Result<Vec<String>, Fail> {
     let Ok(entries) = fs::read_dir(root) else {
         return Ok(Vec::new());
@@ -209,7 +222,10 @@ fn discover_cores(root: &Path) -> Result<Vec<String>, Fail> {
             continue;
         }
         let name = entry.file_name().to_string_lossy().into_owned();
-        if name == "server" || name.starts_with('.') || server_lock::is_pointer_dir(&path) {
+        if NOT_CORES.contains(&name.as_str())
+            || name.starts_with('.')
+            || server_lock::is_pointer_dir(&path)
+        {
             continue;
         }
         cores.push(name);

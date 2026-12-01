@@ -305,3 +305,61 @@ fn adopt_dry_run_prints_plan_and_changes_nothing_on_disk() {
     );
     assert!(empty_core.is_dir());
 }
+
+/// `client-shell` (the TUI's preferences) and `remote/` (a machine's studio
+/// bases and shared binary) sit beside the core directories but are not
+/// cores: adopt neither archives nor tombstones them.
+#[test]
+fn adopt_leaves_client_preferences_and_machine_bases_alone() {
+    let dir = TestDir::new("bla-skip");
+    let root = dir.join("xdg-state/backlot");
+    let primary = root.join("core-a");
+    seed_studio(&primary, "acme", None);
+    let prefs = root.join("client-shell");
+    fs::create_dir_all(&prefs).unwrap();
+    fs::write(prefs.join("local-0123.json"), "{}\n").unwrap();
+    let remote_bin = root.join("remote/bin");
+    fs::create_dir_all(&remote_bin).unwrap();
+    fs::write(remote_bin.join("backlot"), "#!/bin/sh\n").unwrap();
+
+    let env = Env {
+        vars: base_env(&dir),
+    };
+    let plan = cli::run(&args(&["server", "adopt", "--dry-run"]), &env).expect("dry run");
+    assert!(!plan.contains("client-shell"), "{plan}");
+    assert!(!plan.contains("/remote"), "{plan}");
+
+    cli::run(&args(&["server", "adopt", "--core", "core-a"]), &env).expect("server adopt");
+    assert!(prefs.join("local-0123.json").is_file());
+    assert!(!prefs.join("server-pointer.json").exists());
+    assert!(remote_bin.join("backlot").is_file());
+    assert!(!root.join("remote/server-pointer.json").exists());
+}
+
+/// A dry run shows the plan while a stage runs, even without
+/// `--stop-stages`, says the real run needs it, and stops nothing.
+#[test]
+fn adopt_dry_run_without_stop_stages_still_shows_the_plan() {
+    let dir = TestDir::new("bla-dry2");
+    let root = dir.join("xdg-state/backlot");
+    let primary = root.join("core-a");
+    seed_studio(&primary, "acme", None);
+
+    let core = FakeHcCore::spawn(dir.join("hc.sock"), "core-a");
+    core.add_terminal(
+        Some("backlot-stage"),
+        &[("backlot.role", "stage"), ("herdr.tab", "stage")],
+        &["backlot", "stage", "run"],
+        "live",
+    );
+    let mut vars = base_env(&dir);
+    vars.insert("HC_SOCKET".into(), core.socket.to_string_lossy().into());
+    let env = Env { vars };
+
+    let out = cli::run(&args(&["server", "adopt", "--dry-run"]), &env).expect("dry run");
+    assert!(out.contains("needs --stop-stages"), "{out}");
+    assert!(out.contains("would stop"), "{out}");
+    assert!(out.contains("core-a"), "{out}");
+    assert!(core.killed().is_empty());
+    assert!(!root.join("server").exists());
+}
