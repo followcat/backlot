@@ -16,6 +16,10 @@ v0.1.20), see [hc-tui's changelog](https://github.com/followcat/hc-tui/blob/main
 - **Roles now record what they found and how they will proceed.** `backlot progress --kind finding|decision|milestone` marks a confirmed fact, a settled approach or a reached milestone, and the Lot shows a role's newest five notes under its row with a mark per kind.
 - **A talk entry carries the opening of its message.** The summary now includes the first part of each message or report body, so the Lot can show what was done and how, not only the first line. Older clients ignore it, and the first line is left out when it simply repeats the title.
 
+### Fixed
+
+- **The Call Sheet's STUDIOS strip shows every studio it has room for.** A stale scroll could hide the first studios off the left edge behind `‹` while the strip had room to spare on the right; the strip now pulls back left whenever the chips fit. Cycling the Hollywood compose target with ←/→ reveals the targeted studio's chip, opening the dock reveals it too, and clicking `‹` or `›` scrolls one chip.
+
 ## 0.5.2 — 2026-12-01
 
 ### Added

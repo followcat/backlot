@@ -173,6 +173,8 @@ pub(super) fn draw_studios(
         hits.rows.extend(drawn.hits);
         hits.more_left = drawn.more_left;
         hits.more_right = drawn.more_right;
+        hits.scroll_left = drawn.scroll_left;
+        hits.scroll_right = drawn.scroll_right;
         hits.body = rect;
         hits.strip = false;
         y += drawn.height;
@@ -202,6 +204,9 @@ pub(super) fn draw_studios(
         hits.drawn_studios = drawn.drawn_studios;
         hits.more_left = drawn.more_left;
         hits.more_right = drawn.more_right;
+        hits.scroll_left = drawn.scroll_left;
+        hits.scroll_right = drawn.scroll_right;
+        hits.strip_scroll = drawn.scroll;
         hits.body = rect;
         hits.strip = true;
         y += 1;

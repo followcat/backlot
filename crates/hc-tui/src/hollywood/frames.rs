@@ -11,11 +11,12 @@ use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::style::Style;
 
+use super::chips_scroll::{strip_normalize_scroll, strip_reveal_scroll};
 use super::frames_draw::draw_studio;
 use super::new_frame::draw_new;
 use super::rows::{self, Frame};
 use super::sheet::Status;
-use super::{ComposeTarget, Hollywood, LayerOpts, MARGIN, Target, chips, plan};
+use super::{ComposeTarget, Hollywood, LayerOpts, MARGIN, Target, plan};
 use crate::chrome::palette::Palette;
 use crate::chrome::render::put_text;
 use crate::panel::data::{MachineSummary, spans_machines, studio_label};
@@ -61,6 +62,9 @@ pub(crate) struct FramesView<'a> {
 pub(crate) struct FramesRender {
     /// Each drawn frame's rect and identity.
     pub hits: Vec<(Rect, Target)>,
+    /// Left/right scroll caret (`‹`/`›`) hit rects.
+    pub scroll_left: Rect,
+    pub scroll_right: Rect,
     /// Frames sit before the window.
     pub more_left: bool,
     /// Frames sit after it.
@@ -221,9 +225,11 @@ pub(crate) fn render(
     let caret = Style::default().fg(palette.accent).bg(elev.surface);
     if out.more_left && area.width >= 4 {
         put_text(buf, area.x + 1, area.y, 1, "‹", caret);
+        out.scroll_left = Rect::new(area.x + 1, area.y, 1, 1);
     }
     if out.more_right && area.width >= 4 {
         put_text(buf, area.x + area.width - 2, area.y, 1, "›", caret);
+        out.scroll_right = Rect::new(area.x + area.width - 2, area.y, 1, 1);
     }
     out
 }
@@ -257,46 +263,50 @@ fn paint_frame_rails(
     }
 }
 
-/// Compute the updated `frame_scroll` keeping `hollywood.selected`
-/// visible in either the 1-row uneven-width chip strip (`frames_h == 1`)
-/// or the multi-row/frame grid (`frames_h >= 3`).
+/// Compute the updated `frame_scroll` keeping `target` (the selected frame
+/// or active compose target) visible in the 1-row strip or frame grid.
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn reveal_frame_scroll(
+pub(crate) fn reveal_target_scroll(
     frame: Rect,
     machines: &[MachineSummary],
     status: &Status<'_>,
     hollywood: &Hollywood,
+    target: &Target,
     active_studio: Option<&crate::studio::StudioKey>,
     local: Option<&str>,
     opts: LayerOpts,
     palette: &Palette,
 ) -> usize {
     let all_frames = rows::frames(machines);
-    let Some(sel) = hollywood.selected.as_ref() else {
-        return hollywood.frame_scroll;
-    };
-    let Some(frame_idx) = all_frames.iter().position(|f| &f.target() == sel) else {
+    let Some(frame_idx) = all_frames.iter().position(|f| &f.target() == target) else {
         return hollywood.frame_scroll;
     };
     let (waits, band_rows) =
         rows::band_rows_with_echoes(machines, status, opts.agent, &hollywood.reply_echoes);
     let p = plan::plan(frame, &waits, &band_rows, hollywood, opts);
-    let studios_n = all_frames
-        .iter()
-        .filter(|f| matches!(f, Frame::Studio(_)))
-        .count();
     if p.frames_h <= 1 {
-        if matches!(sel, Target::NewStudio) {
-            return hollywood.frame_scroll.min(studios_n.saturating_sub(1));
+        let multi = spans_machines(machines);
+        if matches!(target, Target::NewStudio) {
+            return strip_normalize_scroll(
+                frame.width,
+                &all_frames,
+                &waits,
+                status,
+                active_studio,
+                local,
+                multi,
+                hollywood.frame_scroll,
+                palette,
+            );
         }
-        return chips::strip_reveal_scroll(
+        return strip_reveal_scroll(
             frame.width,
             &all_frames,
             &waits,
             status,
             active_studio,
             local,
-            spans_machines(machines),
+            multi,
             hollywood.frame_scroll,
             frame_idx,
             palette,

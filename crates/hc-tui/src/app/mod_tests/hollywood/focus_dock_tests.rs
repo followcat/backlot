@@ -205,3 +205,296 @@ async fn focus_dock_mouse_clicks_labels_and_bottom_edge_boundary() {
     app.on_mouse(mouse(MouseEventKind::Down(MouseButton::Left), 60, below_y));
     assert_eq!(app.hollywood.mode, LayerMode::Collapsed);
 }
+
+fn strip_row_text(
+    buf: &ratatui::buffer::Buffer,
+    hits: &crate::hollywood::HollywoodRender,
+) -> String {
+    let strip_y = hits.body.y;
+    (hits.area.x..hits.area.right())
+        .map(|x| buf[(x, strip_y)].symbol())
+        .collect()
+}
+
+fn app_with_five_fitting_studios() -> App {
+    let mut app = app_with_hollywood();
+    let mut doc = summary_json();
+    doc["studios"] = serde_json::json!([
+        { "id": "acme-shop", "title": "Acme", "state": "finished", "requirement_version": 1, "mode": "standard", "open_reviews": 0, "waiting": 0, "roles": [] },
+        { "id": "beta-api", "title": "Beta", "state": "finished", "requirement_version": 1, "mode": "standard", "open_reviews": 0, "waiting": 0, "roles": [] },
+        { "id": "gamma-web", "title": "Gamma", "state": "finished", "requirement_version": 1, "mode": "standard", "open_reviews": 0, "waiting": 0, "roles": [] },
+        { "id": "delta-ops", "title": "Delta", "state": "finished", "requirement_version": 1, "mode": "standard", "open_reviews": 0, "waiting": 0, "roles": [] },
+        { "id": "eps-ui", "title": "Eps", "state": "finished", "requirement_version": 1, "mode": "standard", "open_reviews": 0, "waiting": 0, "roles": [] },
+    ]);
+    doc["hollywood"]["cards"] = serde_json::json!([]);
+    doc["hollywood"]["exchange"] = serde_json::json!([
+        { "seq": 1, "who": "hollywood", "text": "all 5 studios ready" },
+    ]);
+    app.view.documents_mut().insert(
+        doc_key(),
+        Document {
+            value: doc,
+            ..Document::default()
+        }
+        .into(),
+    );
+    app.reconcile_published_view();
+    app
+}
+
+#[tokio::test]
+async fn stale_positive_scroll_recovers_hidden_left_studio_and_syncs_frame_scroll() {
+    let mut app = app_with_five_fitting_studios();
+    app.area = (160, 24);
+    alt_y(&mut app);
+    app.hollywood.frame_scroll = 1;
+    let buf = draw_to(&mut app, 160, 24);
+    assert!(app.hollywood_hits.strip);
+    let row = strip_row_text(buf.buffer(), &app.hollywood_hits);
+    assert!(
+        !app.hollywood_hits.more_left && !row.contains('‹'),
+        "all five studios fit so ‹ must not show:\n{row}"
+    );
+    assert!(row.contains("[✦ hollywood]"), "chip 0 drawn:\n{row}");
+    for id in ["acme-shop", "beta-api", "gamma-web", "delta-ops", "eps-ui"] {
+        assert!(row.contains(id), "missing {id} in:\n{row}");
+    }
+    let first_chip = app
+        .hollywood_hits
+        .rows
+        .iter()
+        .find(|(r, t)| {
+            r.y == app.hollywood_hits.body.y
+                && matches!(t, Target::HollywoodFrame | Target::Studio(_))
+        })
+        .map(|(_, t)| t.clone());
+    assert_eq!(first_chip, Some(Target::HollywoodFrame));
+    assert_eq!(
+        app.hollywood.frame_scroll, 0,
+        "stored scroll must sync to drawn start=0"
+    );
+}
+
+#[tokio::test]
+async fn studios_focused_arrows_step_across_every_chip_and_back_to_chip_zero() {
+    let mut app = strip_app_six_studios();
+    app.area = (90, 24);
+    alt_y(&mut app);
+    key(&mut app, hc_vt::Key::Tab);
+    assert_eq!(app.hollywood.selected, Some(Target::HollywoodFrame));
+
+    let expected_order = [
+        (Target::HollywoodFrame, "[✦ hollywood]"),
+        (Target::Studio("acme-shop".into()), "acme-shop"),
+        (
+            Target::Studio("beta-api-longname".into()),
+            "beta-api-longname",
+        ),
+        (
+            Target::Studio("gamma-web-service".into()),
+            "gamma-web-service",
+        ),
+        (
+            Target::Studio("delta-ops-workers".into()),
+            "delta-ops-workers",
+        ),
+        (
+            Target::Studio("eps-ui-components".into()),
+            "eps-ui-components",
+        ),
+        (Target::Studio("zeta-background".into()), "zeta-background"),
+        (Target::NewStudio, "[+ new]"),
+    ];
+
+    for (idx, (target, needle)) in expected_order.iter().enumerate() {
+        if idx > 0 {
+            key(&mut app, hc_vt::Key::ArrowRight);
+        }
+        assert_eq!(app.hollywood.selected.as_ref(), Some(target));
+        let buf = draw_to(&mut app, 90, 24);
+        assert!(app.hollywood_hits.strip);
+        let row = strip_row_text(buf.buffer(), &app.hollywood_hits);
+        assert!(
+            row.contains(needle),
+            "step forward idx={idx} missing {needle}:\n{row}"
+        );
+    }
+    // Stops at the end (`[+ new]`), does not wrap.
+    key(&mut app, hc_vt::Key::ArrowRight);
+    assert_eq!(app.hollywood.selected, Some(Target::NewStudio));
+
+    // Step backward all the way to chip 0 (`✦ hollywood`).
+    for (idx, (target, needle)) in expected_order.iter().enumerate().rev() {
+        if idx < expected_order.len() - 1 {
+            key(&mut app, hc_vt::Key::ArrowLeft);
+        }
+        assert_eq!(app.hollywood.selected.as_ref(), Some(target));
+        let buf = draw_to(&mut app, 90, 24);
+        let row = strip_row_text(buf.buffer(), &app.hollywood_hits);
+        assert!(
+            row.contains(needle),
+            "step back idx={idx} missing {needle}:\n{row}"
+        );
+    }
+    assert_eq!(app.hollywood.frame_scroll, 0);
+    // Stops at chip 0, does not wrap.
+    key(&mut app, hc_vt::Key::ArrowLeft);
+    assert_eq!(app.hollywood.selected, Some(Target::HollywoodFrame));
+}
+
+#[tokio::test]
+async fn compose_target_cycled_with_arrows_reveals_hidden_studio_chip() {
+    let mut app = strip_app_six_studios();
+    app.area = (90, 24);
+    alt_y(&mut app);
+    assert_eq!(app.hollywood.selected, Some(Target::Input));
+    assert!(app.hollywood.editing);
+
+    let studio_ids = [
+        "acme-shop",
+        "beta-api-longname",
+        "gamma-web-service",
+        "delta-ops-workers",
+        "eps-ui-components",
+        "zeta-background",
+    ];
+    for id in studio_ids {
+        key(&mut app, hc_vt::Key::ArrowRight);
+        assert_eq!(
+            app.hollywood.compose_target,
+            crate::hollywood::ComposeTarget::Studio(StudioKey::local(id))
+        );
+        let buf = draw_to(&mut app, 90, 24);
+        let row = strip_row_text(buf.buffer(), &app.hollywood_hits);
+        assert!(
+            row.contains(id),
+            "compose target {id} must be revealed in strip:\n{row}"
+        );
+    }
+    // Stops at the last studio (`+ new` is never a compose target).
+    key(&mut app, hc_vt::Key::ArrowRight);
+    assert_eq!(
+        app.hollywood.compose_target,
+        crate::hollywood::ComposeTarget::Studio(StudioKey::local("zeta-background"))
+    );
+
+    // Cycle back to the hidden left studio (`acme-shop`) and chip 0 (`✦ hollywood`).
+    for _ in 0..6 {
+        key(&mut app, hc_vt::Key::ArrowLeft);
+    }
+    assert_eq!(
+        app.hollywood.compose_target,
+        crate::hollywood::ComposeTarget::Hollywood
+    );
+    let buf = draw_to(&mut app, 90, 24);
+    let row = strip_row_text(buf.buffer(), &app.hollywood_hits);
+    assert!(
+        row.contains("[✦ hollywood]") && !row.contains('‹'),
+        "cycling back to general reveals chip 0:\n{row}"
+    );
+
+    // Resting compose crossbar (`Esc` out of editing) also reveals the targeted chip.
+    key(&mut app, hc_vt::Key::Escape);
+    assert!(!app.hollywood.editing);
+    assert_eq!(app.hollywood.selected, Some(Target::Input));
+    for _ in 0..6 {
+        key(&mut app, hc_vt::Key::ArrowRight);
+    }
+    let buf = draw_to(&mut app, 90, 24);
+    let row = strip_row_text(buf.buffer(), &app.hollywood_hits);
+    assert!(
+        row.contains("zeta-background"),
+        "resting compose → reveals hidden last studio:\n{row}"
+    );
+}
+
+#[tokio::test]
+async fn clicking_scroll_carets_on_strip_scrolls_one_chip() {
+    let mut app = strip_app_six_studios();
+    app.area = (90, 24);
+    alt_y(&mut app);
+    let buf = draw_to(&mut app, 90, 24);
+    assert!(app.hollywood_hits.strip);
+    assert!(app.hollywood_hits.more_right);
+
+    let strip_y = app.hollywood_hits.body.y;
+    let right_x = (app.hollywood_hits.area.x..app.hollywood_hits.area.right())
+        .find(|&x| buf.buffer()[(x, strip_y)].symbol() == "›")
+        .expect("› caret drawn on overflowing strip");
+
+    app.on_mouse(mouse(
+        MouseEventKind::Down(MouseButton::Left),
+        right_x,
+        strip_y,
+    ));
+    assert_eq!(app.hollywood.frame_scroll, 1, "clicking › scrolls +1 chip");
+    let buf = draw_to(&mut app, 90, 24);
+    assert!(app.hollywood_hits.more_left);
+    assert!(app.hollywood_hits.more_right);
+    let row = strip_row_text(buf.buffer(), &app.hollywood_hits);
+    assert!(row.contains('‹') && !row.contains("[✦ hollywood]"), "{row}");
+
+    // Clicking › a second time advances to chip 2 (`beta-api-longname`).
+    let right_x2 = (app.hollywood_hits.area.x..app.hollywood_hits.area.right())
+        .find(|&x| buf.buffer()[(x, strip_y)].symbol() == "›")
+        .expect("› caret still present at scroll=1");
+    app.on_mouse(mouse(
+        MouseEventKind::Down(MouseButton::Left),
+        right_x2,
+        strip_y,
+    ));
+    assert_eq!(
+        app.hollywood.frame_scroll, 2,
+        "clicking › again scrolls +1 chip"
+    );
+    let buf = draw_to(&mut app, 90, 24);
+    let row = strip_row_text(buf.buffer(), &app.hollywood_hits);
+    assert!(row.contains("beta-api-longname"), "{row}");
+
+    let left_x = (app.hollywood_hits.area.x..app.hollywood_hits.area.right())
+        .find(|&x| buf.buffer()[(x, strip_y)].symbol() == "‹")
+        .expect("‹ caret drawn after scrolling right");
+    app.on_mouse(mouse(
+        MouseEventKind::Down(MouseButton::Left),
+        left_x,
+        strip_y,
+    ));
+    assert_eq!(app.hollywood.frame_scroll, 1, "clicking ‹ scrolls -1 chip");
+    let buf = draw_to(&mut app, 90, 24);
+    let left_x = (app.hollywood_hits.area.x..app.hollywood_hits.area.right())
+        .find(|&x| buf.buffer()[(x, strip_y)].symbol() == "‹")
+        .expect("‹ caret still drawn at scroll=1");
+    app.on_mouse(mouse(
+        MouseEventKind::Down(MouseButton::Left),
+        left_x,
+        strip_y,
+    ));
+    assert_eq!(app.hollywood.frame_scroll, 0, "clicking ‹ returns to 0");
+    let buf = draw_to(&mut app, 90, 24);
+    let row = strip_row_text(buf.buffer(), &app.hollywood_hits);
+    assert!(!row.contains('‹') && row.contains("[✦ hollywood]"), "{row}");
+}
+
+#[tokio::test]
+async fn plain_and_source_herdr_keep_strip_paths_unchanged() {
+    let mut plain_app = strip_app_six_studios();
+    plain_app.area = (120, 24);
+    plain_app.set_plain(true);
+    assert_eq!(plain_app.hollywood.mode, LayerMode::Hidden);
+    let before = plain_app.pane.input_backlog().0;
+    key(&mut plain_app, hc_vt::Key::ArrowRight);
+    assert!(plain_app.pane.input_backlog().0 > before);
+    let plain_buf = draw_to(&mut plain_app, 120, 24);
+    let plain_text = screen_lines(&plain_buf).join("\n");
+    assert!(!plain_text.contains("STUDIOS"), "{plain_text}");
+
+    let mut herdr_app = strip_app_six_studios();
+    herdr_app.area = (120, 24);
+    herdr_app.shell.own_theme.source_herdr = true;
+    herdr_app.shell.studio_chrome = false;
+    let herdr_buf = draw_to(&mut herdr_app, 120, 24);
+    assert!(!herdr_app.shell.studio_chrome);
+    assert!(herdr_app.hollywood.mode == LayerMode::Collapsed);
+    let herdr_text = screen_lines(&herdr_buf).join("\n");
+    assert!(!herdr_text.contains("STUDIOS 6"), "{herdr_text}");
+}
