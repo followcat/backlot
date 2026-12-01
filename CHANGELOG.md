@@ -10,6 +10,10 @@ v0.1.20), see [hc-tui's changelog](https://github.com/followcat/hc-tui/blob/main
 
 ## Unreleased
 
+### Added
+
+- **Multi-repository and new-repository studio creation (`--member`, `--new-repo`).** Both `backlot studio new` and `backlot hollywood propose studio-new` now accept repeatable `--member [<name>=]<path>[#<ref>]` (joining existing git repositories at `HEAD` or `<ref>`, fetching configured remotes `<remote>/<b>` on demand, via detached linked worktrees so source checkouts stay untouched) and `--new-repo <name>[#<branch>]` (initializing fresh repositories on `main` or `<branch>` with an empty initial commit) into `<base>/studios/<studio>/workspace/` under `PathShape::Workspace`. All-or-nothing rollback removes and prunes any created worktrees and directories on any ref/fetch/append failure; `--dry-run` and `hollywood card show` validate without writing and print per-member plan lines; `--machine` refuses `--member`/`--new-repo` with one clear line; and `studio delete` safely removes clean materialized member worktrees (`git worktree remove` + `prune`) while keeping dirty ones (`kept worktree workspace/<name> — uncommitted changes`) and archiving/restoring `--new-repo` directories with `<studio_dir>` ([docs/studio/guide.md](docs/studio/guide.md#what-you-need)).
+
 ## 0.5.4 — 2026-12-01
 
 ### Added

@@ -128,6 +128,11 @@ least. Check it with `studio new --dry-run`, then propose the
 `studio-new` card as above. Applied, the cast is copied in, the studio
 is recorded and the brief becomes the new producer's first message.
 
+When repositories live in different places or some do not exist yet,
+pass `--member [<name>=]<path>[#<ref>]` and `--new-repo <name>[#<branch>]`
+directly to `studio new --dry-run` and `propose studio-new` instead of
+assembling worktrees or workspaces by hand.
+
 
 ## Scoped person lines
 
