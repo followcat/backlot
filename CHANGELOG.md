@@ -10,6 +10,10 @@ v0.1.20), see [hc-tui's changelog](https://github.com/followcat/hc-tui/blob/main
 
 ## Unreleased
 
+### Added
+
+- **Stage-initiated supervisor consults on task rework and stuck roles.** In studios seating `[supervisor]`, the stage automatically queues one self-contained `consult` (`from = "stage"`, `for = <role>`) when a below-cap `changes-requested` review sends a delivery back for rework or when a `stalled`, `looping`, or `no progress` attention opens on an actor or the director (bounded to one open stage consult per task or role, one per rework round or attention seq, and 3 stage consults per task, never counting against actors' `consult_cap`). Answers route to the named role via `backlot tell <role> --answer <seq>`, actor-targeted stage consults copy the director (`consult-copy`), unanswered consults close if the task closes or the role is released first, and `backlot msg show` and event confirmations label them as `from stage for <role>`.
+
 ### Fixed
 
 - **An agy role waiting on its own background task reads working, not idle.** agy ends a turn while a command it started in the background (its footer shows `1 task(s)`) keeps running. The Lot and the Call Sheet now show the role as working, as hc-tui does, instead of idle, and it is not nudged while it waits. Devin is treated the same way.

@@ -187,7 +187,7 @@ timeout_s = 120
 | `[producer]` | Identity of the producer: the role you talk to. Required. |
 | `[director]` | Identity of the director: splits the plan into tasks, casts actors, reviews. Required. |
 | `[writer]` | Identity of the writer: drafts the plan and acceptance list with the producer. Required. |
-| `[supervisor]` | Optional Supervising Producer (监制). Same identity keys as the other fixed roles plus `consult_cap` (integer at least 1, default 2): the number of actor consults one task may carry. Unknown keys refuse; `review` is not part of this phase. |
+| `[supervisor]` | Optional Supervising Producer (监制). Same identity keys as the other fixed roles plus `consult_cap` (integer at least 1, default 2): the number of actor consults one task may carry (stage trouble consults are capped separately at 3 per task). Unknown keys refuse; `review` is not part of this phase. |
 | `[[candidates]]` | One table per actor the director may cast. `name` is what `backlot cast --actor` takes, plus `runner`, `model`, `effort`, `permission_profile`, and optional `long_job = true` (default `false`; multiplies `stall_limit_s`, `nudge_after_s`, and `escalate_after_s` by 10 for actors cast from this candidate). Optional — but with none, `cast` refuses everyone and no task can run; only the fixed roles start. |
 | `rework_cap` | Rework rounds the director may ask for per task before the call goes to you via the producer. Optional; default 2. |
 | `stall_limit_s` | Seconds a live role's screen may stay unchanged while it counts as working before a `stalled` attention raises (and 2x this limit for `no progress`; scaled 10x for actors cast from a `long_job = true` candidate). Optional; default 600. Must be at least 1. |
@@ -1573,11 +1573,13 @@ backlot tell supervisor --file q.md --task t3 --as actor-t3-c1
 
 Every tell to `supervisor` is a consult (`purpose = "consult"`). Include the task, commit range, what was tried and what is needed; the supervisor cannot see the asker's context. Actor consults are capped at `consult_cap` per task across all actor askers, and the director receives a source-linked copy that does not by itself keep the director wanted. Past the cap the command refuses and says to ask the director.
 
+When `[supervisor]` is seated, the stage also queues one self-contained consult from `stage` (`for` naming the target role) whenever a delivery goes back for below-cap rework (`changes-requested`) or a `stalled`, `looping`, or `no progress` attention opens on an actor or the director. At most one stage consult may be unanswered at a time per task or role, and at most 3 stage consults per task (never counting against actor `consult_cap`). Stage consults for an actor send the director the same `consult-copy` notice, and close without an answer if the task closes or the target role is released first.
+
 The supervisor answers with:
 
 ```sh
-backlot tell <asker> --answer <seq> --file a.md --as supervisor
+backlot tell <role> --answer <seq> --file a.md --as supervisor
 ```
 
-Only the supervisor may use `--answer`; the seq must be an unanswered consult and the recipient its original asker. The answer records `purpose = "consult-answer"` with `source_seq` naming the consult. While it is owed, `backlot status` shows `supervisor owes an answer to consult <seq>` in the next-step list; `backlot msg show <seq>` prints consult and answer together. When no consult is owed the stage releases the seat; when another arrives it resumes the supervisor's recorded session where the runner supports resume, unless a recast changed the identity. Removing the supervisor from the cast closes owed consults with a stage answer naming each consult seq.
+Only the supervisor may use `--answer`; the seq must be an unanswered consult and the recipient its original asker (or the `for` role on a stage consult). The answer records `purpose = "consult-answer"` with `source_seq` naming the consult. While it is owed, `backlot status` shows `supervisor owes an answer to consult <seq>` in the next-step list; `backlot msg show <seq>` prints consult and answer together (labeling stage consults as `from stage for <role>`). When no consult is owed the stage releases the seat; when another arrives it resumes the supervisor's recorded session where the runner supports resume, unless a recast changed the identity. Removing the supervisor from the cast, closing the task, or releasing the target role closes owed consults with a stage answer naming each consult seq.
 
