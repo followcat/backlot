@@ -12,6 +12,8 @@ v0.1.20), see [hc-tui's changelog](https://github.com/followcat/hc-tui/blob/main
 
 ### Fixed
 
+- **An agy role waiting on its own background task reads working, not idle.** agy ends a turn while a command it started in the background (its footer shows `1 task(s)`) keeps running. The Lot and the Call Sheet now show the role as working, as hc-tui does, instead of idle, and it is not nudged while it waits. Devin is treated the same way.
+
 - **`server adopt` brings your approved repository notes along.** It moved the studios, Hollywood, the archive and the config, but left `repo-notes/` behind, so the server would have started without the notes you approved. It also left the account quota stalls (`accounts.json`), the machine version stamps (`machines/`) and the live role states (`live.json`) behind; without the last one, Hollywood and the roles would have stopped seeing who is working. All four now move with the rest.
 
 ## 0.6.1 — 2026-12-01

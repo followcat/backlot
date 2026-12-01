@@ -2042,3 +2042,82 @@ async fn shared_cwd_agy_writer_reads_working_after_producer_rewrites_hooks_while
         "writer with fresh PreInvocation signal must read Working even when core OSC 7501 says idle"
     );
 }
+
+/// agy ends an invocation (`Stop`) while a background task it started keeps
+/// running: its footer shows `1 task(s)` and its own status stays
+/// `working`, which is what hc-tui shows. The role reads `Working`, not
+/// idle. A runner whose core status is only a screen inference (`claude`)
+/// keeps the hook's `Stop`, and once agy's own status goes `done` the role
+/// reads `Waiting`.
+#[tokio::test]
+async fn native_status_working_after_stop_reads_working() {
+    use backlot_model::summary::Work;
+
+    let dir = tmp();
+    studio(&dir);
+    running_task(&dir);
+    store::append(&dir, |_, _| {
+        Ok::<_, std::convert::Infallible>(Pending {
+            event: NewEvent::new(
+                EventBy::role("the stage"),
+                EventKind::RoleStarted {
+                    role: "actor-t1-c1".into(),
+                    terminal: Some("bl-acme-shop-t1".into()),
+                    actor: Some(actor()),
+                    session_id: Some("fake-t1".into()),
+                    reason: None,
+                    prompt_hash: None,
+                },
+            ),
+            files: Vec::new(),
+        })
+    })
+    .unwrap();
+    let t0 = now_ms();
+    let sig_dir = dir.join("roles").join("actor-t1-c1");
+    fs::create_dir_all(&sig_dir).unwrap();
+    fs::write(
+        sig_dir.join("signals.jsonl"),
+        format!(
+            "{{\"ts_ms\":{a},\"session_id\":\"fake-t1\",\"event\":\"UserPromptSubmit\"}}\n\
+             {{\"ts_ms\":{b},\"session_id\":\"fake-t1\",\"event\":\"PreToolUse\"}}\n\
+             {{\"ts_ms\":{c},\"session_id\":\"fake-t1\",\"event\":\"Stop\"}}\n",
+            a = t0 - 30_000,
+            b = t0 - 25_000,
+            c = t0 - 20_000,
+        ),
+    )
+    .unwrap();
+    let (stage, fake) = stage().await;
+    fake.lock().unwrap().screen = "  ● [21:45:53] uv run pytest tests/ running\n\
+         ────────────────────────────────────────\n\
+         ? for shortcuts            accept-edits · xhigh · 1 task(s) · /tasks\n"
+        .into();
+    let mut term = term();
+    term.status = Some(hc_proto::terminal::Status {
+        state: "working".into(),
+        ..Default::default()
+    });
+    let work = |stage: &Stage| {
+        stage
+            .work
+            .borrow()
+            .get(&("acme-shop".into(), "actor-t1-c1".into()))
+            .copied()
+    };
+
+    for runner in ["agy", "devin"] {
+        sample_runner(&stage, &dir, &term, "actor-t1-c1", runner, t0).await;
+        assert_eq!(work(&stage), Some(Work::Working), "{runner}");
+    }
+    sample_runner(&stage, &dir, &term, "actor-t1-c1", "claude", t0 + 1_000).await;
+    assert_eq!(work(&stage), Some(Work::Waiting), "claude keeps the Stop");
+
+    term.status = Some(hc_proto::terminal::Status {
+        state: "done".into(),
+        ..Default::default()
+    });
+    fake.lock().unwrap().screen = "? for shortcuts            accept-edits · xhigh\n".into();
+    sample_runner(&stage, &dir, &term, "actor-t1-c1", "agy", t0 + 2_000).await;
+    assert_eq!(work(&stage), Some(Work::Waiting), "agy done after the task");
+}
