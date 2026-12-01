@@ -1538,9 +1538,11 @@ fn state_with_gate(design_gate: backlot_model::event::DesignGate) -> StudioState
 #[test]
 fn actor_template_and_render_stay_byte_identical_across_design_gates() {
     let raw = template(RoleKind::Actor);
-    assert_eq!(raw.len(), 4872, "actor.md size drifted");
+    assert_eq!(raw.len(), 5090, "actor.md size drifted");
     assert!(raw.contains("job: <what is running, how far>"));
-    assert!(raw.contains("asking to open a PR.\n{/writable}"));
+    assert!(raw.contains(
+        "never ask the person to run commands for you or print credentials.\n{/writable}"
+    ));
     assert!(!raw.contains("design_gate"));
     assert!(!raw.contains("backlot design"));
 
@@ -1641,7 +1643,7 @@ fn design_gate_off_omits_design_section_byte_identically() {
         (
             RoleKind::Producer,
             "producer",
-            10032usize,
+            10250usize,
             "`--false-positive` when the stop was a false alarm).\n",
         ),
         (
@@ -1653,7 +1655,7 @@ fn design_gate_off_omits_design_section_byte_identically() {
         (
             RoleKind::Director,
             "director",
-            9992usize,
+            10210usize,
             "`--false-positive` if the alarm was false).\n",
         ),
     ] {

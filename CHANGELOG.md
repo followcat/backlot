@@ -10,6 +10,10 @@ v0.1.20), see [hc-tui's changelog](https://github.com/followcat/hc-tui/blob/main
 
 ## Unreleased
 
+### Changed
+
+- **A role connecting to a new server asks once with a card.** Instead of refusing `ssh`, `scp`, or remote `rsync` outright, the first connection to an unapproved host (or `backlot ask --remote <host>`) raises a one-time connection card for that role and host. Approving it remembers the host grant for that role and later actors cast to the same candidate; SSH tunnels, port forwarding, `ProxyCommand`, alternate `-F` configs, background control masters, and `rsync -e` stay refused.
+
 ### Added
 
 - **Hollywood's questions stand out, and every compose line wraps.** When Hollywood needs your decision or action, its report is a question (`hollywood report --ask`): the Call Sheet leads its waiting list with `? ASKS hollywood`, the talk line carries a `?` chip and the reader says `QUESTION`, until you reply. The Call Sheet's tell line, the Lot's `tell producer` line and the reader's compose line now wrap over up to five rows instead of scrolling sideways, never splitting a wide character; Alt+Enter, Ctrl+J or Shift+Enter (where the terminal reports it) insert a newline, and Enter sends the message with its line breaks.
