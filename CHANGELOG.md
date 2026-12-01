@@ -10,6 +10,10 @@ v0.1.20), see [hc-tui's changelog](https://github.com/followcat/hc-tui/blob/main
 
 ## Unreleased
 
+### Fixed
+
+- **The Call Sheet's STUDIOS strip shows every studio it has room for.** A stale scroll could hide the first studios off the left edge behind `‹` while the strip had room to spare on the right; the strip now pulls back left whenever the chips fit. Cycling the Hollywood compose target with ←/→ reveals the targeted studio's chip, opening the dock reveals it too, and clicking `‹` or `›` scrolls one chip.
+
 ## 0.5.2 — 2026-12-01
 
 ### Added
