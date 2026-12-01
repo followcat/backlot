@@ -498,6 +498,8 @@ mod skill_tests;
 #[cfg(test)]
 mod stagelog_tests;
 #[cfg(test)]
+mod stale_coach_tests;
+#[cfg(test)]
 mod stale_tests;
 #[cfg(test)]
 mod stall_tests;
