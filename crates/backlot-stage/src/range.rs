@@ -147,12 +147,11 @@ pub fn check_range_with(
                 )));
             }
             [m] => {
-                let mut runner = driver.git();
-                let work = work_area(&mut **runner, dir, &format!("{task}/{}", leaf(m)))?;
-                let sha = {
-                    let mut git = driver.git();
-                    resolve(&mut **git, &work, &branch, &bare)?
-                };
+                // One borrow of the driver's git runner for both calls: a
+                // second `driver.git()` while the first is alive panics.
+                let mut git = driver.git();
+                let work = work_area(&mut **git, dir, &format!("{task}/{}", leaf(m)))?;
+                let sha = resolve(&mut **git, &work, &branch, &bare)?;
                 resolved.push(format!("{}:{sha}", leaf(m)));
             }
             many => {

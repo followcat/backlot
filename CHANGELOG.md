@@ -23,6 +23,10 @@ v0.1.20), see [hc-tui's changelog](https://github.com/followcat/hc-tui/blob/main
 
   See [docs/studio/server.md](docs/studio/server.md).
 
+### Fixed
+
+- **`deliver` works in a workspace studio again.** Delivering commits in a studio over several repositories, with `--commits <member>:A..B` or a bare `A..B`, crashed with `RefCell already borrowed` (since 0.5.2): resolving the range borrowed the git runner twice. It now resolves in the member's work area and records `member:sha..sha` as before.
+
 ## 0.5.5 — 2026-12-01
 
 ### Fixed

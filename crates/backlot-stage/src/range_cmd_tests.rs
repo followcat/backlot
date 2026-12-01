@@ -161,3 +161,86 @@ fn the_event_records_the_resolved_form() {
         other => panic!("{other:?}"),
     }
 }
+
+/// A workspace studio whose two member repositories each have a task
+/// work area at `work/t1/<member>` on `backlot/acme-shop/t1`.
+fn workspace_studio(scratch: &Scratch, env: &Env) -> std::path::PathBuf {
+    let ws = scratch.files.join("ws");
+    let mut members = Vec::new();
+    for name in ["api", "web"] {
+        let repo = ws.join(name);
+        std::fs::create_dir_all(&repo).unwrap();
+        git(&repo, &["init", "-b", "main"]);
+        std::fs::write(repo.join("f"), "base\n").unwrap();
+        git(&repo, &["add", "."]);
+        git(&repo, &["commit", "-m", "base"]);
+        members.push(repo);
+    }
+    let cast = fixture(
+        scratch,
+        "cast.toml",
+        &format!("design_gate = \"off\"\n{CAST_TOML}"),
+    );
+    ok(
+        env,
+        &format!(
+            "studio new --title Shop --repo {} --cast {cast}",
+            ws.display()
+        ),
+    );
+    let req = fixture(scratch, "req.md", "# req\n");
+    ok(
+        env,
+        &format!("req revise --file {req} --summary s --as producer"),
+    );
+    let acc = fixture(scratch, "acc.md", "# acc\n");
+    ok(
+        env,
+        &format!("task new --title t1 --kind feature --acceptance-file {acc} --as director"),
+    );
+    ok(env, "cast --task t1 --actor actor-a --as director");
+    let work = studio_dir(&scratch.dir, "acme-shop")
+        .join("work")
+        .join("t1");
+    std::fs::create_dir_all(&work).unwrap();
+    for repo in &members {
+        let leaf = repo.file_name().unwrap().to_str().unwrap();
+        git(
+            repo,
+            &[
+                "worktree",
+                "add",
+                "-b",
+                "backlot/acme-shop/t1",
+                work.join(leaf).to_str().unwrap(),
+            ],
+        );
+    }
+    work
+}
+
+/// A workspace delivery resolves in its member's work area and records
+/// `member:sha..sha` (D10), whether the range names the member or not.
+/// Both forms used to panic: the member arm borrowed the driver's git
+/// runner a second time while its first borrow was still alive.
+#[test]
+fn a_workspace_delivery_resolves_per_member_without_a_double_borrow() {
+    for pinned in [true, false] {
+        let (scratch, env) = scratch();
+        let work = workspace_studio(&scratch, &env);
+        let api = work.join("api");
+        let a = commit_in(&api, "one");
+        let b = commit_in(&api, "two");
+        let rep = fixture(&scratch, "r.md", "report\n");
+        let range = if pinned {
+            format!("api:{a}..{b}")
+        } else {
+            format!("{a}..{b}")
+        };
+        ok(
+            &env,
+            &format!("deliver --commits {range} --report {rep} --as actor-t1-c1 --task t1"),
+        );
+        assert_eq!(commits(&env), format!("api:{a}..{b}"), "pinned={pinned}");
+    }
+}
