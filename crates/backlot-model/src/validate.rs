@@ -1090,15 +1090,15 @@ pub fn validate(state: &StudioState, new: &NewEvent) -> Result<(), Refusal> {
                     "dispute requires a non-empty --reason".into(),
                 ));
             }
+            if bt.disputed_audits.contains(audit_task) {
+                return Err(Refusal::SupervisionRefused(format!(
+                    "audit '{audit_task}' for task '{task}' has already been disputed (once per audit)"
+                )));
+            }
             if bt.status.is_terminal() || bt.status == TaskStatus::PendingSupervision {
                 return Err(Refusal::SupervisionRefused(format!(
                     "task '{task}' cannot be disputed while {}",
                     crate::hollywood::status_str(bt.status)
-                )));
-            }
-            if bt.disputed_audits.contains(audit_task) {
-                return Err(Refusal::SupervisionRefused(format!(
-                    "audit '{audit_task}' for task '{task}' has already been disputed (once per audit)"
                 )));
             }
             let Some(out) = &bt.latest_supervision else {
