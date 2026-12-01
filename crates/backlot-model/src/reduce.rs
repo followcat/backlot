@@ -289,6 +289,9 @@ pub fn apply(state: &mut StudioState, event: &Event) {
                 cast.actor = actor.clone();
                 t.cast = t.casts.last().cloned();
             }
+            // A recast starts the role's next turn: the progress trail
+            // describes the identity that left, so it goes with it.
+            state.progress_recent.remove(role);
             state.recasts.push(RecastRecord {
                 role: role.clone(),
                 actor: actor.clone(),
@@ -328,6 +331,11 @@ pub fn apply(state: &mut StudioState, event: &Event) {
                 fresh: *fresh,
                 reason: reason.clone(),
             });
+            // A fresh restart begins a new conversation: the trail of
+            // done notes belongs to the turn that is ending.
+            if *fresh {
+                state.progress_recent.remove(role);
+            }
             state.restarts.push(RestartRecord {
                 role: role.clone(),
                 reason: reason.clone(),
@@ -790,12 +798,21 @@ pub fn apply(state: &mut StudioState, event: &Event) {
             output_tail: output_tail.clone(),
             log_file: log_file.clone(),
         }),
-        EventKind::RoleProgress { role, text, .. } => {
+        EventKind::RoleProgress {
+            role,
+            text,
+            progress_kind,
+            ..
+        } => {
             let record = crate::progress::RoleProgress {
                 text: text.clone(),
+                kind: *progress_kind,
                 ts_ms: ts,
             };
             state.progress.insert(role.clone(), record.clone());
+            let trail = state.progress_recent.entry(role.clone()).or_default();
+            trail.insert(0, record.clone());
+            trail.truncate(crate::progress::MAX_RECENT_PROGRESS);
             if let Some(entry) = state.roles.get_mut(role) {
                 entry.progress = Some(record);
             }

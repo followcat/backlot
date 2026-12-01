@@ -29,7 +29,8 @@ pub use crate::hollywood_summary::{
 };
 pub use crate::skill_summary::{AgentSkillSummary, SkillAgentSummary, SkillState};
 pub use crate::studio_exchange::{
-    MAX_STUDIO_EXCHANGE, StudioExchange, sender_label, studio_exchange, studio_exchange_files,
+    MAX_EXCHANGE_BODY_CHARS, MAX_STUDIO_EXCHANGE, StudioExchange, sender_label, studio_exchange,
+    studio_exchange_files, studio_exchange_with_bodies,
 };
 
 /// The `schema` value this generation writes.
@@ -280,6 +281,11 @@ pub struct RoleSummary {
     /// Latest `role.progress` note and timestamp from the ledger.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub progress: Option<RoleProgress>,
+    /// The role's newest progress notes in its current turn, newest
+    /// first (at most [`crate::progress::MAX_RECENT_PROGRESS`]) — the
+    /// trail the Lot shows under a selected role row.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub recent_progress: Vec<RoleProgress>,
     /// Deepest descendant command line and since when (D5), published only while `Work::Working`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub running: Option<RoleRunning>,
@@ -675,6 +681,33 @@ pub fn summary_with_running(
     running: &BTreeMap<(String, String), RoleRunning>,
     updated_ms: u64,
 ) -> Summary {
+    summary_with_bodies(
+        studios,
+        live,
+        work,
+        failed,
+        errors,
+        snippets,
+        &BTreeMap::new(),
+        running,
+        updated_ms,
+    )
+}
+
+/// [`summary_with_running`] plus the body excerpts the stage cut from
+/// the exchange files it already read (`bodies`).
+#[allow(clippy::too_many_arguments)]
+pub fn summary_with_bodies(
+    studios: &[(String, StudioState)],
+    live: &BTreeMap<String, String>,
+    work: &BTreeMap<(String, String), Work>,
+    failed: &BTreeMap<(String, String), String>,
+    errors: &BTreeMap<String, String>,
+    snippets: &BTreeMap<(String, u64), String>,
+    bodies: &BTreeMap<(String, u64), String>,
+    running: &BTreeMap<(String, String), RoleRunning>,
+    updated_ms: u64,
+) -> Summary {
     let mut live_studios = Vec::new();
     let mut finished_studios = Vec::new();
     for (name, state) in studios {
@@ -759,6 +792,11 @@ pub fn summary_with_running(
                 state: "waiting".into(),
                 doing: Some(cap(&why.waiting_text())),
                 progress: state.progress.get(&w.role).cloned(),
+                recent_progress: state
+                    .progress_recent
+                    .get(&w.role)
+                    .cloned()
+                    .unwrap_or_default(),
                 running: None,
                 work: None,
                 failed: None,
@@ -788,6 +826,10 @@ pub fn summary_with_running(
             });
         }
         let studio_snippets: BTreeMap<u64, String> = snippets
+            .iter()
+            .filter_map(|((s, seq), text)| (s == name).then_some((*seq, text.clone())))
+            .collect();
+        let studio_bodies: BTreeMap<u64, String> = bodies
             .iter()
             .filter_map(|((s, seq), text)| (s == name).then_some((*seq, text.clone())))
             .collect();
@@ -854,7 +896,11 @@ pub fn summary_with_running(
                 .map(|t| task_summary(state, t))
                 .collect(),
             roles,
-            exchange: crate::studio_exchange::studio_exchange(state, &studio_snippets),
+            exchange: crate::studio_exchange::studio_exchange_with_bodies(
+                state,
+                &studio_snippets,
+                &studio_bodies,
+            ),
             pending_tell: state.messages.iter().any(|m| {
                 m.from == "user"
                     && m.to != "user"

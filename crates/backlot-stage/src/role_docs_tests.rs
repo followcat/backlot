@@ -297,6 +297,7 @@ async fn progress_tell_ask_and_status_json_round_trip() {
         &rid,
         RoleAction::Progress {
             text: "step one done".into(),
+            progress_kind: Default::default(),
         },
     )
     .await
@@ -382,6 +383,7 @@ async fn a_duplicate_request_id_is_appended_once_and_answered_twice() {
         now,
         &RoleAction::Progress {
             text: "once".into(),
+            progress_kind: Default::default(),
         },
     )
     .unwrap();
@@ -439,6 +441,7 @@ async fn an_expired_request_is_refused() {
         old,
         &RoleAction::Progress {
             text: "too late".into(),
+            progress_kind: Default::default(),
         },
     )
     .unwrap();
@@ -517,6 +520,7 @@ async fn the_answer_never_comes_and_the_role_times_out_with_the_line_down_messag
 
     let action = RoleAction::Progress {
         text: "waiting".into(),
+        progress_kind: Default::default(),
     };
     let err = run_action(&link, action, std::time::Duration::from_millis(200))
         .await
@@ -546,6 +550,7 @@ async fn a_request_under_an_unissued_rid_is_ignored() {
         crate::live::now_ms(),
         &RoleAction::Progress {
             text: "from nowhere".into(),
+            progress_kind: Default::default(),
         },
     )
     .unwrap();
@@ -676,6 +681,7 @@ async fn a_restarted_stage_still_drains_a_running_roles_document() {
         crate::live::now_ms(),
         &RoleAction::Progress {
             text: "buffered".into(),
+            progress_kind: Default::default(),
         },
     )
     .unwrap();

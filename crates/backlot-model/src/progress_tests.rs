@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 
 use crate::event::{
     Event, EventBy, EventKind, LEDGER_VERSION, MAX_PROGRESS_CHARS, MAX_RUNNING_CHARS, NewEvent,
-    age_short, normalize_progress_text,
+    ProgressKind, age_short, normalize_progress_text,
 };
 use crate::hollywood::{HOLLYWOOD, HollywoodEvent, HollywoodKind, NewHollywoodEvent};
 use crate::hollywood_state::replay as hreplay;
@@ -53,6 +53,7 @@ fn role_progress_validates_for_studio_roles_and_refuses_others() {
                 role: caller.into(),
                 task: task.map(String::from),
                 text: "checking tests".into(),
+                progress_kind: Default::default(),
             },
         );
         assert_eq!(validate(&state, &ev), Ok(()), "caller {caller}");
@@ -65,6 +66,7 @@ fn role_progress_validates_for_studio_roles_and_refuses_others() {
             role: "actor".into(),
             task: Some("t1".into()),
             text: "x".into(),
+            progress_kind: Default::default(),
         },
     );
     assert_eq!(validate(&state, &bare), Err(Refusal::BareActor));
@@ -76,6 +78,7 @@ fn role_progress_validates_for_studio_roles_and_refuses_others() {
                 role: bad_caller.into(),
                 task: None,
                 text: "x".into(),
+                progress_kind: Default::default(),
             },
         );
         assert!(validate(&state, &ev).is_err(), "must refuse {bad_caller}");
@@ -88,6 +91,7 @@ fn role_progress_validates_for_studio_roles_and_refuses_others() {
             role: "actor-t1-c1".into(),
             task: Some("t2".into()),
             text: "x".into(),
+            progress_kind: Default::default(),
         },
     );
     assert!(validate(&state, &wrong_task).is_err());
@@ -98,6 +102,7 @@ fn role_progress_validates_for_studio_roles_and_refuses_others() {
             role: "producer".into(),
             task: None,
             text: "x".into(),
+            progress_kind: Default::default(),
         },
     );
     assert!(validate(&state, &spoof).is_err());
@@ -110,6 +115,7 @@ fn role_progress_validates_for_studio_roles_and_refuses_others() {
                 role: "producer".into(),
                 task: None,
                 text: bad_text.into(),
+                progress_kind: Default::default(),
             },
         );
         assert!(validate(&state, &ev).is_err(), "must refuse {bad_text:?}");
@@ -142,12 +148,14 @@ fn role_progress_reduces_without_adding_obligations() {
             role: "actor-t1-c1".into(),
             task: Some("t1".into()),
             text: "running parity suite".into(),
+            progress_kind: Default::default(),
         },
     });
     let state = replay(&events);
     let expected = RoleProgress {
         text: "running parity suite".into(),
         ts_ms: 9_000,
+        kind: Default::default(),
     };
     assert_eq!(state.progress.get("actor-t1-c1"), Some(&expected));
     assert_eq!(
@@ -208,6 +216,7 @@ fn summary_populates_progress_and_working_only_running_capped_at_60() {
             role: "actor-t1-c1".into(),
             task: Some("t1".into()),
             text: "running the parity suite".into(),
+            progress_kind: Default::default(),
         },
     });
     let state = replay(&base);
@@ -261,6 +270,7 @@ fn summary_populates_progress_and_working_only_running_capped_at_60() {
         Some(RoleProgress {
             text: "running the parity suite".into(),
             ts_ms: 12_000,
+            kind: Default::default(),
         })
     );
     let d = actor_row
@@ -367,6 +377,7 @@ fn hollywood_role_progress_validates_and_reduces() {
         Some(RoleProgress {
             text: "checking studio health".into(),
             ts_ms: 4_000,
+            kind: Default::default(),
         })
     );
     assert!(
@@ -473,6 +484,7 @@ fn frozen_v030_summary_reads_new_document_with_legacy_doing_string() {
                 role: "producer".into(),
                 task: None,
                 text: "running the parity suite".into(),
+                progress_kind: Default::default(),
             },
         ),
     ]);
@@ -506,4 +518,196 @@ fn frozen_v030_summary_reads_new_document_with_legacy_doing_string() {
         legacy.studios[0].roles[0].doing.as_deref(),
         Some("writes code")
     );
+}
+
+// ── progress kinds and the recent trail ────────────────────────
+
+/// A note's kind is the default, never written; a finding keeps its
+/// word, and an older note without one reads as a plain note.
+#[test]
+fn progress_kind_defaults_and_is_omitted_for_notes() {
+    let note = RoleProgress {
+        text: "checking".into(),
+        kind: ProgressKind::Note,
+        ts_ms: 1,
+    };
+    let wire = serde_json::to_value(&note).unwrap();
+    assert!(
+        wire.get("kind").is_none(),
+        "the default note must serialize exactly as before: {wire}"
+    );
+    let finding = RoleProgress {
+        text: "confirmed".into(),
+        kind: ProgressKind::Finding,
+        ts_ms: 2,
+    };
+    let wire = serde_json::to_value(&finding).unwrap();
+    assert_eq!(wire["kind"], "finding");
+    // A round trip keeps both fields.
+    let back: RoleProgress = serde_json::from_value(wire).unwrap();
+    assert_eq!(back, finding);
+
+    let older: RoleProgress =
+        serde_json::from_value(serde_json::json!({ "text": "old", "ts_ms": 3 })).unwrap();
+    assert_eq!(older.kind, ProgressKind::Note);
+}
+
+/// A `role.progress` event written before the kind existed replays,
+/// and serializing a plain note writes no `progress_kind`.
+#[test]
+fn an_older_role_progress_without_kind_replays_unchanged() {
+    let value = serde_json::json!({
+        "v": 1,
+        "seq": 5,
+        "ts_ms": 5_000,
+        "by": { "role": "producer" },
+        "kind": "role.progress",
+        "role": "producer",
+        "text": "checking the plan"
+    });
+    let event: Event = serde_json::from_value(value.clone()).unwrap();
+    assert!(matches!(
+        &event.kind,
+        EventKind::RoleProgress {
+            progress_kind: ProgressKind::Note,
+            ..
+        }
+    ));
+    let state = state_with(&base_events(), vec![("producer", event.kind.clone())]);
+    assert_eq!(
+        state.progress["producer"].kind,
+        ProgressKind::Note,
+        "an older note reads as a plain note"
+    );
+    let wire = serde_json::to_value(&event).unwrap();
+    assert!(
+        wire.get("progress_kind").is_none(),
+        "a note never gains the field on the way out: {wire}"
+    );
+}
+
+/// The trail keeps the newest five notes, newest first, and a fresh
+/// restart clears it; a resumed restart keeps it.
+#[test]
+fn recent_progress_keeps_five_and_resets_on_a_fresh_restart() {
+    let mut kinds = Vec::new();
+    for i in 0..6 {
+        kinds.push((
+            "producer",
+            EventKind::RoleProgress {
+                role: "producer".into(),
+                task: None,
+                text: format!("step {i}"),
+                progress_kind: if i == 5 {
+                    ProgressKind::Decision
+                } else {
+                    ProgressKind::Note
+                },
+            },
+        ));
+    }
+    let mut state = state_with(&base_events(), kinds);
+    let trail = &state.progress_recent["producer"];
+    assert_eq!(trail.len(), crate::progress::MAX_RECENT_PROGRESS);
+    assert_eq!(trail[0].text, "step 5", "newest first");
+    assert_eq!(trail[0].kind, ProgressKind::Decision);
+    assert_eq!(trail[4].text, "step 1", "the oldest note fell off");
+
+    // A resumed restart keeps the trail.
+    let resumed = ev(
+        20,
+        "stage",
+        EventKind::RoleRestart {
+            role: "producer".into(),
+            fresh: false,
+            reason: None,
+        },
+    );
+    let mut resumed_state = state.clone();
+    crate::state::apply(&mut resumed_state, &resumed);
+    assert_eq!(resumed_state.progress_recent["producer"].len(), 5);
+
+    // A fresh restart begins a new turn.
+    let fresh = ev(
+        21,
+        "stage",
+        EventKind::RoleRestart {
+            role: "producer".into(),
+            fresh: true,
+            reason: None,
+        },
+    );
+    crate::state::apply(&mut state, &fresh);
+    assert!(
+        !state.progress_recent.contains_key("producer"),
+        "a fresh restart clears the trail"
+    );
+}
+
+/// `RoleSummary.recent_progress` carries the trail newest first and
+/// round-trips through JSON.
+#[test]
+fn summary_carries_recent_progress_and_round_trips() {
+    let base = base_events();
+    let state = state_with(
+        &base,
+        vec![
+            (
+                "stage",
+                EventKind::RoleStarted {
+                    role: "producer".into(),
+                    terminal: Some("t1".into()),
+                    actor: Some(actor("prod")),
+                    session_id: None,
+                    reason: None,
+                    prompt_hash: None,
+                },
+            ),
+            (
+                "producer",
+                EventKind::RoleProgress {
+                    role: "producer".into(),
+                    task: None,
+                    text: "found the cache key".into(),
+                    progress_kind: ProgressKind::Finding,
+                },
+            ),
+            (
+                "producer",
+                EventKind::RoleProgress {
+                    role: "producer".into(),
+                    task: None,
+                    text: "will fix it first".into(),
+                    progress_kind: ProgressKind::Decision,
+                },
+            ),
+        ],
+    );
+    let doc = summary(
+        &[("acme-shop".into(), state)],
+        &BTreeMap::new(),
+        &BTreeMap::new(),
+        &BTreeMap::new(),
+        &BTreeMap::new(),
+        10_000,
+    );
+    let producer = doc.studios[0]
+        .roles
+        .iter()
+        .find(|r| r.role == "producer")
+        .unwrap();
+    let trail = &producer.recent_progress;
+    assert_eq!(trail.len(), 2);
+    assert_eq!(trail[0].text, "will fix it first");
+    assert_eq!(trail[0].kind, ProgressKind::Decision);
+    assert_eq!(trail[1].kind, ProgressKind::Finding);
+    // `progress` itself still reads the newest note, unchanged.
+    assert_eq!(
+        producer.progress.as_ref().map(|p| p.text.as_str()),
+        Some("will fix it first")
+    );
+
+    let wire = serde_json::to_string(&doc).unwrap();
+    let back: Summary = serde_json::from_str(&wire).unwrap();
+    assert_eq!(back.studios[0].roles[0].recent_progress, *trail);
 }

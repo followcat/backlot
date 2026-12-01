@@ -72,6 +72,7 @@ async fn an_owed_attention_clears_once_its_owner_works_again() {
             role: "producer".into(),
             task: None,
             text: "comparing the plans with the person".into(),
+            progress_kind: Default::default(),
         },
     );
     work(&stage, "acme-shop", "producer", Work::Working);
@@ -169,6 +170,7 @@ async fn an_outward_refusal_clears_once_its_role_writes_again() {
             role: "writer".into(),
             task: None,
             text: "checking closed issues another way".into(),
+            progress_kind: Default::default(),
         },
     );
     let state = store::load_state(&dir).unwrap();

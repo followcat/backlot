@@ -7,7 +7,8 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use backlot_model::event::{
-    ApprovalDecision, Check, PlanKind, Priority, StudioKind, StudioMode, TaskStateChange, Verdict,
+    ApprovalDecision, Check, PlanKind, Priority, ProgressKind, StudioKind, StudioMode,
+    TaskStateChange, Verdict,
 };
 
 use crate::cli::Fail;
@@ -181,6 +182,7 @@ pub enum Cmd {
     /// `progress "<line>"` / `progress --file <f>`: role's optional step update.
     Progress {
         source: TextSource,
+        kind: ProgressKind,
     },
     /// `tell hollywood "<text>"`: the user's line to the overseer.
     TellHollywood {

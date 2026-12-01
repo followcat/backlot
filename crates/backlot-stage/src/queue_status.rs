@@ -176,6 +176,7 @@ mod tests {
             idle_since_ms: None,
             queue: None,
             account: None,
+            recent_progress: Vec::new(),
         }
     }
 

@@ -84,10 +84,13 @@ pub fn read(common: &Common, cmd: &Cmd, env: &Env, base: &Path) -> Option<Result
 }
 
 fn status_state(name: &str, mut state: StudioState, live: &crate::live::LiveView) -> StudioState {
+    let progress = state.progress.clone();
+    let progress_recent = state.progress_recent.clone();
     for (role, r) in state.roles.iter_mut() {
         if r.progress.is_none() {
-            r.progress = state.progress.get(role).cloned();
+            r.progress = progress.get(role).cloned();
         }
+        r.recent_progress = progress_recent.get(role).cloned().unwrap_or_default();
         if live.work.get(&(name.to_string(), role.clone()))
             == Some(&backlot_model::summary::Work::Working)
         {

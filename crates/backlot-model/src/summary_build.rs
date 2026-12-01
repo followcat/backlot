@@ -118,6 +118,7 @@ fn standby_role_summary(state: &StudioState, role: &str) -> Option<RoleSummary> 
         state: "standby".into(),
         doing: None,
         progress: None,
+        recent_progress: Vec::new(),
         running: None,
         work: None,
         failed: None,
@@ -505,8 +506,23 @@ pub(crate) fn role_summary(
         });
     let progress = state.progress.get(role).map(|p| RoleProgress {
         text: cap_progress(&p.text),
+        kind: p.kind,
         ts_ms: p.ts_ms,
     });
+    let recent_progress = state
+        .progress_recent
+        .get(role)
+        .map(|trail| {
+            trail
+                .iter()
+                .map(|p| RoleProgress {
+                    text: cap_progress(&p.text),
+                    kind: p.kind,
+                    ts_ms: p.ts_ms,
+                })
+                .collect()
+        })
+        .unwrap_or_default();
     // Like `work`: a live read only, dropped for a lost or closed role.
     let failed = (lifecycle == RoleLifecycle::Live)
         .then(|| failed.get(&(studio.to_string(), role.to_string())))
@@ -534,6 +550,7 @@ pub(crate) fn role_summary(
         .into(),
         doing,
         progress,
+        recent_progress,
         running,
         work,
         failed,

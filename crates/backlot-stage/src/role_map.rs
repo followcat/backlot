@@ -100,8 +100,9 @@ pub fn to_action(cmd: &Cmd, task: Option<String>) -> Result<RoleAction, Fail> {
             checks: checks.clone(),
             usage: usage.clone(),
         },
-        Cmd::Progress { source } => RoleAction::Progress {
+        Cmd::Progress { source, kind } => RoleAction::Progress {
             text: read_text_source(source)?,
+            progress_kind: *kind,
         },
         Cmd::Tell {
             role,
