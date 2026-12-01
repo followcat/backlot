@@ -10,6 +10,12 @@ v0.1.20), see [hc-tui's changelog](https://github.com/followcat/hc-tui/blob/main
 
 ## Unreleased
 
+### Changed
+
+- **Read a studio block with ↑/↓, and see what each entry says.** With the Lot focused and the `›` line resting, ↑/↓ walk the block's talk lines (newest first) and then its role rows; ↓ from the newest line returns to the input and Esc returns there from any entry. The selected entry expands in place — a talk line shows its whole text and the body behind it, a role row shows its recent progress notes — and every talk line now carries the sender's mark, a right-aligned age, an ask chip and a report chip.
+- **Roles now record what they found and how they will proceed.** `backlot progress --kind finding|decision|milestone` marks a confirmed fact, a settled approach or a reached milestone, and the Lot shows a role's newest five notes under its row with a mark per kind.
+- **A talk entry carries the opening of its message.** The summary now includes the first part of each message or report body, so the Lot can show what was done and how, not only the first line. Older clients ignore it, and the first line is left out when it simply repeats the title.
+
 ## 0.5.2 — 2026-12-01
 
 ### Added

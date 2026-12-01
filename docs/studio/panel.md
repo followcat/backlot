@@ -48,12 +48,15 @@ RowActions | Compose)`, or `CallSheet`):
 - **Keyboard in Cast (`Ctrl+B a`) & Tree (`Ctrl+B t`):** Focuses the left sidebar sections (`Tab`/`Shift+Tab`
   between them, `Esc` returns to `Terminal`). In Cast, `←`/`→` steps inline action chips on urgent roles,
   `t`/`r` opens targeted Lot compose, and `x` acknowledges an open ask.
-- **In-studio Lot grammar (`InsideStudio`):** `j`/`k` and `↑`/`↓` stay bounded within the entered studio;
+- **In-studio Lot grammar (`InsideStudio`):** `j`/`k` stay bounded within the entered studio;
+  `↑`/`↓` browse the block's entries above the `›` line — the newest talk line first, then the older
+  ones, then the role rows from the bottom of the block upward — and `↓` from the newest talk line
+  returns to the input. Past the topmost entry `↑` keeps the ordinary bounded move.
   `Tab`/`Shift+Tab` jumps non-empty sections (`Header` → `People` → `Tasks` → `Exchange` → `›` Input),
   wrapping across studios (`InsideStudio` follows the target studio);
   `←`/`→` steps into `RowActions` to cycle inverted `« chip »` action pills (`Enter` executes the chip,
-  `Esc` returns to the row); `Esc` steps back one level (`Compose` / `RowActions` → `InsideStudio` →
-  `Studios` when ≥ 2 studios exist → `Terminal`).
+  `Esc` returns to the row); `Esc` returns to the `›` line from any talk or role row, then steps back
+  one level (`Compose` / `RowActions` → `InsideStudio` → `Studios` when ≥ 2 studios exist → `Terminal`).
 - **Targeted compose & TALK delivery lifecycle:** Pressing `t` or `i` (or `r` on an ask) pre-targets the
   selected role without inserting `/tell <role> ` clutter into the input buffer (`Tab` on an empty buffer
   cycles `producer → cursor role → hollywood`, while `/…` keeps `/verb` completion). Under the newest
@@ -65,7 +68,8 @@ RowActions | Compose)`, or `CallSheet`):
 
 | Key | Action |
 |---|---|
-| `j`/`k`, `↑`/`↓` | Move the selection one row |
+| `j`/`k` | Move the selection one row |
+| `↑`/`↓` | In a full block, browse its entries above the `›` line (newest talk line, older talk lines, then role rows) and back down; past the top the ordinary bounded move stays. While composing they stay in the editor |
 | `Tab` / `Shift+Tab` | Jump to the first selectable row of the next / previous non-empty section (`Header` → `People` → `Tasks` → `Exchange` → `›` Input), wrapping across studios (compact rows count as header-only) |
 | `PageUp`/`PageDown` | Move one viewport |
 | `Enter` | Live person: focus their terminal. Studio row: make that studio current (focus its remembered person or producer). Closed person: reopens a resumable or fixed seat through the action tracker; other roles get a notice. Call Sheet `DECISION` row with proposed checks: opens a read-only `CardView` listing `Signing off also activates N check(s):` and every check verbatim (`name`, `run`, `timeout_s`, `expect`). |
@@ -84,7 +88,7 @@ RowActions | Compose)`, or `CallSheet`):
 | `q` | Close the dock |
 | `?` | Open `Ctrl+B ?` help |
 | `m` | The selected row's context menu — the same list a right-click opens |
-| `Esc` | In Compose on `›`: rest on the line keeping any draft. Otherwise beside the panes: leave focus — the dock stays put and its borders mute. As an overlay: close |
+| `Esc` | In Compose on `›`: rest on the line keeping any draft. On a talk or role row in an entered studio: return to the `›` line. Otherwise beside the panes: leave focus — the dock stays put and its borders mute. As an overlay: close |
 
 All other keys are eaten while the panel owns focus, except the prefix, which still arms the
 toggle chord — and the four studio keys, which still switch studios and roles with the panel
@@ -223,6 +227,17 @@ skips decorative lines and block bottoms, and stays honest about focus (hidden w
   indented sub-line under each open role in the left Cast (dropped only in the Lot dock), and working
   roles keep all details inline without a separate `working <dur>` subline. When narrowed or CJK-heavy,
   the state word keeps its alignment and name/detail truncate at character boundaries with `…`.
+- **Talk rows** sit directly above the `›` line. The sender sits on the left — `›` for the person,
+  `✦` for the producer or Hollywood, or a role's one-cell `Ⓟ`/`Ⓓ`/`Ⓦ`/`Ⓢ`/`Ⓐ` badge in its colour —
+  then the snippet, a small accent `?` chip for an ask, a dim `report` chip for a report, and a dim
+  right-aligned age (`9m`, `2h`) that drops first when the line is narrow. A dropped line stays dim
+  and keeps its `(dropped: …)` reason, and a title or bookkeeping line appends the body's first
+  clause after ` — ` in dim text. While the Lot is focused, the selected talk line lifts onto the
+  raised row and expands in place: its full snippet and the body behind it, wrapped under the glyph
+  and capped at 12 lines, ending with `… ⏎ open`, where Enter opens the whole file as before. A
+  selected role row shows its newest progress notes under it, each with its kind mark (`◆`
+  finding, `■` decision, `▣` milestone) and age. The expansion is studio mode only, takes rows
+  from the block, and an unfocused Lot changes no height.
 - **Task rows** list work no live actor carries — uncast, dependency-gated (`waits t0`),
   paused (`=`), blocked or at rework cap, and accepted (`✓`) — each as `· <task> <title>`.
   Two or more accepted unrepresented tasks fold into `✓ <n> done · <ids>` (ids fitted to the width
