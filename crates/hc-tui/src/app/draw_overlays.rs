@@ -244,6 +244,9 @@ pub(super) fn render_overlays_and_cursor(
     } else {
         crate::hollywood::HollywoodRender::default()
     };
+    if app.hollywood.expanded() && app.hollywood_hits.strip {
+        app.hollywood.frame_scroll = app.hollywood_hits.strip_scroll;
+    }
     let pill_working = app.studio.lot.pill
         && app.hollywood.visible()
         && app.studio.lot.counts.activity.is_active();

@@ -125,11 +125,13 @@ impl App {
     }
 
     /// `←`/`→` in an empty compose draft: step the compose target
-    /// through `✦ hollywood` and the studios, never `[+ new]`.
+    /// through `✦ hollywood` and the studios, never `[+ new]`, and
+    /// keep the targeted chip visible in the strip.
     pub(crate) fn hollywood_compose_target_move(&mut self, delta: isize) {
         let frames = self.hollywood_frames();
         if frames.len() <= 1 {
             self.hollywood.compose_target = hollywood::ComposeTarget::Hollywood;
+            self.hollywood.frame_scroll = 0;
             return;
         }
         // The final frame is `[+ new]`; it is selectable but never a
@@ -151,6 +153,16 @@ impl App {
             _ => hollywood::ComposeTarget::Hollywood,
         };
         self.hollywood.last_upper = frames.get(next).cloned();
+        self.hollywood_reveal_compose_target();
+    }
+
+    /// Reveal the current `compose_target` chip in the STUDIOS strip.
+    pub(super) fn hollywood_reveal_compose_target(&mut self) {
+        let target = match &self.hollywood.compose_target {
+            hollywood::ComposeTarget::Hollywood => Target::HollywoodFrame,
+            hollywood::ComposeTarget::Studio(key) => Target::Studio(key.clone()),
+        };
+        self.hollywood_keep_target_visible(&target);
     }
 
     /// ← / → (`h` / `l`) in `Studios`: move the studio/new-studio cursor
@@ -259,27 +271,42 @@ impl App {
         }
     }
 
-    /// Adjust `frame_scroll` so the selected studio/new-studio frame is
-    /// visible in either the multi-row frame grid or the 1-row strip.
-    pub(super) fn hollywood_keep_frame_visible(&mut self) {
-        let machines = self.panel_summaries();
-        let status = hollywood::status_of(&self.view);
-        let band_rect = if self.area.0 == 0 || self.area.1 == 0 {
+    pub(super) fn hollywood_band_rect(&self) -> ratatui::layout::Rect {
+        if self.area.0 == 0 || self.area.1 == 0 {
             ratatui::layout::Rect::new(0, 0, 120, 40)
         } else {
             self.call_sheet_band(ratatui::layout::Rect::new(0, 0, self.area.0, self.area.1))
-        };
-        let opts = hollywood::LayerOpts {
+        }
+    }
+
+    pub(super) fn hollywood_layer_opts(&self) -> hollywood::LayerOpts {
+        hollywood::LayerOpts {
             agent: self.has_hollywood_cfg,
             mobile: self.area.0 <= self.shell.mobile_width_threshold,
             suppress_highlights: false,
             no_shadow: true,
-        };
-        self.hollywood.frame_scroll = hollywood::reveal_frame_scroll(
+        }
+    }
+
+    /// Adjust `frame_scroll` so the selected studio/new-studio frame is
+    /// visible in either the multi-row frame grid or the 1-row strip.
+    pub(super) fn hollywood_keep_frame_visible(&mut self) {
+        if let Some(target) = self.hollywood.selected.clone() {
+            self.hollywood_keep_target_visible(&target);
+        }
+    }
+
+    pub(super) fn hollywood_keep_target_visible(&mut self, target: &Target) {
+        let machines = self.panel_summaries();
+        let status = hollywood::status_of(&self.view);
+        let band_rect = self.hollywood_band_rect();
+        let opts = self.hollywood_layer_opts();
+        self.hollywood.frame_scroll = hollywood::reveal_target_scroll(
             band_rect,
             &machines,
             &status,
             &self.hollywood,
+            target,
             self.hollywood.active_studio.as_ref(),
             Some(crate::project::LOCAL_LABEL),
             opts,

@@ -187,17 +187,8 @@ impl App {
     pub(super) fn hollywood_nav_band(&self) -> Vec<Target> {
         let machines = self.panel_summaries();
         let status = hollywood::status_of(&self.view);
-        let band_rect = if self.area.0 == 0 || self.area.1 == 0 {
-            ratatui::layout::Rect::new(0, 0, 120, 40)
-        } else {
-            self.call_sheet_band(ratatui::layout::Rect::new(0, 0, self.area.0, self.area.1))
-        };
-        let opts = hollywood::LayerOpts {
-            agent: self.has_hollywood_cfg,
-            mobile: self.area.0 <= self.shell.mobile_width_threshold,
-            suppress_highlights: false,
-            no_shadow: true,
-        };
+        let band_rect = self.hollywood_band_rect();
+        let opts = self.hollywood_layer_opts();
         hollywood::nav_band_targets(band_rect, &machines, &status, &self.hollywood, opts)
     }
 
@@ -311,9 +302,18 @@ impl App {
         } else if self.has_hollywood_cfg {
             self.hollywood.selected = Some(Target::Input);
             self.hollywood.editing = true;
+            self.hollywood_reveal_compose_target();
         } else {
             self.hollywood.selected = self.hollywood_initial_target();
             self.hollywood.editing = false;
+            if self
+                .hollywood
+                .selected
+                .as_ref()
+                .is_some_and(|t| Section::of(t) == Section::Studios)
+            {
+                self.hollywood_keep_frame_visible();
+            }
         }
         self.hollywood_remember_selected();
         let machines = self.panel_summaries();
