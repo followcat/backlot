@@ -12,7 +12,7 @@ v0.1.20), see [hc-tui's changelog](https://github.com/followcat/hc-tui/blob/main
 
 ### Changed
 
-- **A role connecting to a new server asks once with a card.** Instead of refusing `ssh`, `scp`, or remote `rsync` outright, the first connection to an unapproved host (or `backlot ask --remote <host>`) raises a one-time connection card for that role and host. Approving it remembers the host grant for that role and later actors cast to the same candidate; SSH tunnels, port forwarding, `ProxyCommand`, alternate `-F` configs, background control masters, and `rsync -e` stay refused, and recorded or displayed commands mask passwords, tokens, secret env vars, and URL credentials with `***`.
+- **A role connecting to a new server asks once with a card.** Instead of refusing `ssh`, `scp`, or remote `rsync` outright, the first connection to an unapproved host (or `backlot ask --remote <host>`) raises a one-time connection card for that role and host. Approving it remembers the host grant for that role and later actors cast to the same candidate; SSH tunnels, port forwarding, `ProxyCommand`, alternate `-F` configs, background control masters, and an `rsync -e` that is not plain `ssh` stay refused even with the grant, and recorded or displayed commands mask passwords, tokens, secret env vars, and URL credentials with `***`.
 
 ## 0.5.7 — 2026-12-01
 
