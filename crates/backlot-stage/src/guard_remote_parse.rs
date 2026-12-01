@@ -143,10 +143,8 @@ fn check_ssh_option(raw: &str, out: &mut ParsedRemote) {
                 out.refusal = Some("ssh alternate config");
             }
         }
-        "proxyjump" => {
-            if !val.eq_ignore_ascii_case("none") && !val.is_empty() {
-                add_jump_list(val, out);
-            }
+        "proxyjump" if !val.eq_ignore_ascii_case("none") && !val.is_empty() => {
+            add_jump_list(val, out);
         }
         _ => {}
     }

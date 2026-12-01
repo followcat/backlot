@@ -358,9 +358,7 @@ pub(crate) fn check_segment_self_approval(words: &[String], role: Option<&str>) 
         Err(reason) => Some(reason),
         Ok(crate::guard_shell::Unwrapped::NonExecuting) => None,
         Ok(crate::guard_shell::Unwrapped::Program(i)) => {
-            let Some(prog) = words.get(i) else {
-                return None;
-            };
+            let prog = words.get(i)?;
             if prog.rsplit('/').next().unwrap_or(prog.as_str()) == "backlot" {
                 check_backlot_args(&words[i + 1..], role)
             } else {
