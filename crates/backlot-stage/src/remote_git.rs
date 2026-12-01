@@ -218,6 +218,7 @@ impl RemoteGit {
             env: Default::default(),
             timeout: Some(self.timeout),
             line: None,
+            input: None,
         };
         git_out((self.exec)(params), argv)
     }
