@@ -151,9 +151,16 @@ What works after this slice:
     same code path the local verb uses — the extra steps the local CLI does around the append (a
     `design write`'s question/checks preflight, `decide`'s recipient expansion and body formatting,
     a `plan publish`'s or `dispatch`'s file copy) run on the hub. Every `--file` body (and any file a
-    verb reads, like `plan publish`'s plan) is read on the machine and travels as text under the same
-    256 KiB per-body cap; a verb that needs several files (`design write --questions-file`/
-    `--checks-file`) carries a small `{name: text}` map. A verb whose file argument reads a
+    verb reads, like `plan publish`'s plan) is read on the machine and travels inside the request
+    under the same 256 KiB per-body cap. **Each file body carries its source basename**, so a copy
+    the verb records keeps the name and extension the role chose — `plan publish --file
+    /tmp/acme-v2-plan.md` records `plan/<seq>-plan-acme-v2-plan.md` on the hub, as it would locally;
+    the hub stages the body in a fresh mode-0700 temp directory under exactly that leaf. A
+    `--text`/`--stdin` body carries no name and stages under the local `backlot-body-…txt` name. The
+    basename is checked on both sides (`valid_body_name`: a bare leaf, no `/`, no `..`, no control
+    character, at most 200 characters) — a hand-built request naming anything else is refused on the
+    hub before a file is written. A verb that needs several files (`design write --questions-file`/
+    `--checks-file`) carries a small `{name, text}` body map. A verb whose file argument reads a
     directory, or a path that only makes sense on the hub, is refused on the machine with a clear
     line. `design show` and `report show` print the hub's answer verbatim.
   - The stage reads each issued role's `bl.r.<rid>` with one `doc.get{on: <machine>}` per role per
