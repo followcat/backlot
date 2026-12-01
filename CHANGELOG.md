@@ -10,6 +10,10 @@ v0.1.20), see [hc-tui's changelog](https://github.com/followcat/hc-tui/blob/main
 
 ## Unreleased
 
+### Fixed
+
+- **Two agy roles in one folder no longer swap status, permissions or conversations.** A studio's producer and writer share the bound repository folder, so launching one used to overwrite `.agents/hooks.json` with its own `--file` (routing the other role's hook signals into the wrong file until it appeared `idle` mid-turn) and overwrite `.agy-settings.json` (clobbering a readonly writer's deny rules with a standard producer's, or vice versa). Each agy launch now passes `BACKLOT_SIGNALS_FILE` in its environment while writing a role-independent `.agents/hooks.json` with no `--file` (falling back to `--file` when the env is unset), writes per-role `.agy-settings.<role>.json` excluded under `.agy-settings*.json`, and ensures shared-folder session discovery skips any conversation already recorded by another role.
+
 ## 0.5.6 — 2026-12-01
 
 ### Added

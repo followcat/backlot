@@ -500,3 +500,210 @@ fn a_late_found_id_clears_the_open_attention() {
         ]
     );
 }
+
+#[tokio::test]
+async fn watch_shared_cwd_agy_never_steals_producers_recorded_session() {
+    use backlot_model::{EventBy, NewEvent};
+    use hc_proto::client::Client;
+    use hc_proto::codec::Reader;
+    use hc_proto::frame::{Frame, Kind};
+    use serde_json::json;
+    use tokio::io::AsyncWriteExt;
+
+    let (core_side, client_side) = tokio::io::duplex(64 * 1024);
+    tokio::spawn(async move {
+        let (read, mut write) = tokio::io::split(core_side);
+        let mut reader = Reader::new(read);
+        let hello = reader.read_line().await.unwrap().unwrap();
+        let req: serde_json::Value = serde_json::from_slice(&hello).unwrap();
+        assert_eq!(req["method"], "hello");
+        write
+            .write_all(
+                serde_json::to_string(&json!({
+                    "jsonrpc": "2.0", "id": 0,
+                    "result": {
+                        "generation": 1, "version": "fake-core 0.0",
+                        "framed": true,
+                        "core": {"id": "core-fake-1", "name": "fake-core"},
+                        "methods": ["terminal.read", "terminal.keys", "terminal.send"],
+                        "features": [],
+                    }
+                }))
+                .unwrap()
+                .as_bytes(),
+            )
+            .await
+            .unwrap();
+        write.write_all(b"\n").await.unwrap();
+        while let Ok(Some(frame)) = reader.read_frame().await {
+            if frame.channel != 0 || frame.kind != Kind::Data {
+                continue;
+            }
+            let req: serde_json::Value = serde_json::from_slice(&frame.payload).unwrap();
+            let result = match req["method"].as_str().unwrap_or("") {
+                "terminal.read" => json!({"text": "", "complete": true, "how": "screen"}),
+                _ => json!({}),
+            };
+            let reply = serde_json::to_vec(&json!({
+                "jsonrpc": "2.0", "id": req["id"], "result": result,
+            }))
+            .unwrap();
+            write
+                .write_all(&Frame::data(0, reply).encode())
+                .await
+                .unwrap();
+        }
+    });
+    let (r, w) = tokio::io::split(client_side);
+    let client = Client::open(Box::pin(r), Box::pin(w), None).await.unwrap();
+
+    let dir = crate::test_support::TestDir::new("bl-watch-agy-shared");
+    let home = dir.join("home");
+    let repo = dir.join("repo");
+    let sdir = crate::store::studio_dir(dir.path(), "acme-shop");
+    let conv = home.join(".gemini/antigravity-cli/conversations");
+    let cache = home.join(".gemini/antigravity-cli/cache");
+    std::fs::create_dir_all(&repo).unwrap();
+    std::fs::create_dir_all(&conv).unwrap();
+    std::fs::create_dir_all(&cache).unwrap();
+
+    let prod_id = "prod-conv-1111";
+    let writer_id = "writer-conv-2222";
+    let repo_str = repo.to_string_lossy().into_owned();
+    std::fs::write(
+        cache.join("last_conversations.json"),
+        serde_json::json!({ repo_str.clone(): prod_id }).to_string(),
+    )
+    .unwrap();
+    let prod_db = conv.join(format!("{prod_id}.db"));
+    std::fs::write(&prod_db, format!("blob file://{repo_str}/ blob")).unwrap();
+    let now_ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_millis() as u64;
+
+    let agy_actor = actor("agy");
+    for (by, kind) in [
+        (
+            "user",
+            EventKind::StudioCreated {
+                studio_kind: None,
+                title: "acme-shop".into(),
+                repo: repo_str.clone(),
+                members: Vec::new(),
+                no_git: false,
+                mode: StudioMode::Standard,
+                roles: Box::new(RoleConfigs {
+                    producer: agy_actor.clone(),
+                    director: agy_actor.clone(),
+                    writer: agy_actor.clone(),
+                    supervisor: None,
+                }),
+                candidates: Vec::new(),
+                rework_cap: 2,
+                stall_limit_s: 600,
+                nudge_after_s: 180,
+                escalate_after_s: 600,
+                check_env: Vec::new(),
+                checks: Vec::new(),
+                task_budget_s: None,
+                limits: Default::default(),
+                max_actors: backlot_model::event::default_max_actors(),
+                push: Default::default(),
+                design_gate: backlot_model::event::DesignGate::Off,
+                machine: None,
+            },
+        ),
+        (
+            "stage",
+            EventKind::RoleStarted {
+                role: "producer".into(),
+                terminal: Some("t-prod".into()),
+                actor: Some(agy_actor.clone()),
+                session_id: None,
+                reason: None,
+                prompt_hash: None,
+            },
+        ),
+        (
+            "stage",
+            EventKind::RoleSession {
+                role: "producer".into(),
+                session_id: prod_id.into(),
+            },
+        ),
+        (
+            "stage",
+            EventKind::RoleStarted {
+                role: "writer".into(),
+                terminal: Some("t-writer".into()),
+                actor: Some(agy_actor.clone()),
+                session_id: None,
+                reason: None,
+                prompt_hash: None,
+            },
+        ),
+    ] {
+        crate::store::append(&sdir, |_, _| {
+            Ok::<_, std::convert::Infallible>(crate::store::Pending {
+                event: NewEvent::new(EventBy::role(by), kind),
+                files: Vec::new(),
+            })
+        })
+        .unwrap();
+    }
+
+    let mut stage = crate::daemon::Stage::for_test(client);
+    stage.base = dir.path().to_path_buf();
+    stage.state_dir = dir.path().to_string_lossy().into_owned();
+    stage
+        .env_vars
+        .insert("HOME".into(), home.to_string_lossy().into_owned());
+
+    let term = |role: &str, addr: &str| crate::reconcile::LiveTerminal {
+        name: format!("bl-acme-shop-{role}"),
+        address: addr.into(),
+        cwd: repo_str.clone(),
+        labels: std::collections::BTreeMap::from([
+            ("backlot.studio".into(), "acme-shop".into()),
+            ("backlot.role".into(), role.into()),
+        ]),
+        ..Default::default()
+    };
+    let live = vec![term("producer", "t-prod"), term("writer", "t-writer")];
+
+    // Before writer's own conversation exists, watch must return none (never steal prod_id).
+    let state = crate::store::load_state(&sdir).unwrap();
+    stage
+        .watch("acme-shop", &sdir, &state, &live, now_ms + 500)
+        .await
+        .unwrap();
+    let after_first = crate::store::load_state(&sdir).unwrap();
+    assert_eq!(
+        after_first.roles["writer"].session_id, None,
+        "writer must never steal producer's recorded session id"
+    );
+
+    // Once writer's own conversation db lands later, watch discovers writer_id.
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    std::fs::write(
+        conv.join(format!("{writer_id}.db")),
+        format!("blob file://{repo_str}/ writer"),
+    )
+    .unwrap();
+    stage
+        .watch(
+            "acme-shop",
+            &sdir,
+            &after_first,
+            &live,
+            now_ms + 500 + crate::watch::DISCOVERY_EVERY_MS,
+        )
+        .await
+        .unwrap();
+    let after_second = crate::store::load_state(&sdir).unwrap();
+    assert_eq!(
+        after_second.roles["writer"].session_id.as_deref(),
+        Some(writer_id)
+    );
+}

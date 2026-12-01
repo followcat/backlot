@@ -69,7 +69,7 @@ fn plan_shapes_the_fresh_launch() {
                 "--model",
                 "gemini-4-neon-high",
                 "--settings",
-                "/home/user/acme-shop/.agy-settings.json",
+                "/home/user/acme-shop/.agy-settings.actor-t1-c1.json",
                 "-i",
                 "do the thing",
             ],
@@ -81,7 +81,7 @@ fn plan_shapes_the_fresh_launch() {
         };
         assert_eq!(
             p.settings,
-            Path::new("/home/user/acme-shop/.agy-settings.json")
+            Path::new("/home/user/acme-shop/.agy-settings.actor-t1-c1.json")
         );
     }
 }
@@ -109,7 +109,7 @@ fn plan_shapes_the_resume() {
             "--model",
             "gemini-4-neon-high",
             "--settings",
-            "/home/user/acme-shop/.agy-settings.json",
+            "/home/user/acme-shop/.agy-settings.actor-t1-c1.json",
         ]
     );
     assert!(l.prep.is_some());
@@ -377,9 +377,9 @@ fn settings_file_is_excluded_even_when_an_earlier_launch_wrote_it() {
         &repo,
         &["worktree", "add", "-b", "wt", wt.to_str().unwrap()],
     );
-    fs::write(wt.join(".agy-settings.json"), "{}\n").unwrap();
+    fs::write(wt.join(".agy-settings.writer.json"), "{}\n").unwrap();
     let prep = AgyPrep {
-        settings: wt.join(".agy-settings.json"),
+        settings: wt.join(".agy-settings.writer.json"),
         hooks: wt.join(".agents/hooks.json"),
         signals: dir.join("signals.jsonl"),
         trusted_workspaces: vec![wt.clone()],
@@ -389,7 +389,7 @@ fn settings_file_is_excluded_even_when_an_earlier_launch_wrote_it() {
     assert_eq!(prepare(&prep).unwrap(), None);
     let exclude = fs::read_to_string(repo.join(".git/info/exclude")).unwrap();
     assert!(
-        exclude.lines().any(|l| l.trim() == ".agy-settings.json"),
+        exclude.lines().any(|l| l.trim() == ".agy-settings*.json"),
         "{exclude}"
     );
     let status = std::process::Command::new("git")
@@ -410,7 +410,7 @@ fn settings_file_is_excluded_even_when_an_earlier_launch_wrote_it() {
     assert_eq!(
         again
             .lines()
-            .filter(|l| l.trim() == ".agy-settings.json")
+            .filter(|l| l.trim() == ".agy-settings*.json")
             .count(),
         1,
         "{again}"
@@ -423,11 +423,11 @@ fn a_tracked_settings_file_is_not_excluded() {
     let repo = dir.join("repo");
     fs::create_dir_all(&repo).unwrap();
     git(&repo, &["init", "-b", "main"]);
-    fs::write(repo.join(".agy-settings.json"), "{}\n").unwrap();
+    fs::write(repo.join(".agy-settings.writer.json"), "{}\n").unwrap();
     git(&repo, &["add", "."]);
     git(&repo, &["commit", "-m", "base"]);
     let prep = AgyPrep {
-        settings: repo.join(".agy-settings.json"),
+        settings: repo.join(".agy-settings.writer.json"),
         hooks: repo.join(".agents/hooks.json"),
         signals: dir.join("signals.jsonl"),
         trusted_workspaces: vec![repo.clone()],
@@ -437,7 +437,9 @@ fn a_tracked_settings_file_is_not_excluded() {
     prepare(&prep).unwrap();
     let exclude = fs::read_to_string(repo.join(".git/info/exclude")).unwrap_or_default();
     assert!(
-        !exclude.lines().any(|l| l.trim() == ".agy-settings.json"),
+        !exclude
+            .lines()
+            .any(|l| l.trim() == ".agy-settings*.json" || l.trim() == ".agy-settings.writer.json"),
         "{exclude}"
     );
 }
@@ -497,7 +499,8 @@ fn hooks_file_splices_byte_exact_excludes_worktree_and_skips_tracked() {
     let pre_cmd = parsed["backlot"]["PreToolUse"][0]["hooks"][0]["command"]
         .as_str()
         .unwrap();
-    assert!(pre_cmd.contains("hook --runner agy --file"), "{pre_cmd}");
+    assert!(pre_cmd.contains("hook --runner agy"), "{pre_cmd}");
+    assert!(!pre_cmd.contains("--file"), "{pre_cmd}");
     assert!(
         pre_cmd.ends_with(r#" || printf '{"decision":"allow"}\n'"#),
         "{pre_cmd}"
@@ -551,9 +554,7 @@ fn the_resumed_argv_names_its_session() {
 #[test]
 #[cfg(unix)]
 fn pre_tool_use_missing_binary_falls_back_to_allow_under_sh() {
-    let dir = tmp("missing-bin-fallback");
-    let sig = dir.join("signals.jsonl");
-    let bytes = super::hook_files::agy_hooks_content(None, &sig);
+    let bytes = super::hook_files::agy_hooks_content(None);
     let parsed: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
     let generated = parsed["backlot"]["PreToolUse"][0]["hooks"][0]["command"]
         .as_str()
@@ -740,7 +741,7 @@ async fn stage_hollywood_and_handoff_agy_launches_trust_work_area() {
     let mut slot = true;
     stage.hollywood(&[], &[], &mut slot, 1000).await.unwrap();
 
-    let settings_path = hdir.join(".agy-settings.json");
+    let settings_path = hdir.join(".agy-settings.hollywood.json");
     let canon_hdir = fs::canonicalize(&hdir)
         .unwrap()
         .to_string_lossy()
@@ -905,11 +906,12 @@ fn prepare_canonicalizes_symlinked_work_area_and_respects_none() {
     assert_eq!(p.trusted_workspaces, vec![link.clone()]);
     assert_eq!(prepare(&p).unwrap(), None);
     let v: serde_json::Value =
-        serde_json::from_slice(&fs::read(real.join(".agy-settings.json")).unwrap()).unwrap();
+        serde_json::from_slice(&fs::read(real.join(".agy-settings.actor-t1-c1.json")).unwrap())
+            .unwrap();
     assert_eq!(v["trustedWorkspaces"], serde_json::json!([canon]));
 
-    // With answer_trust = false, prepare omits trustedWorkspaces.
-    fs::remove_file(real.join(".agy-settings.json")).unwrap();
+    // answer_trust = false omits trustedWorkspaces.
+    fs::remove_file(real.join(".agy-settings.actor-t1-c1.json")).unwrap();
     let mut off_ctx = ctx(&env, link_str);
     off_ctx.answer_trust = false;
     let Prep::Agy(off_p) = plan(&ident(Some("high")), &off_ctx).unwrap().prep.unwrap() else {
@@ -917,7 +919,8 @@ fn prepare_canonicalizes_symlinked_work_area_and_respects_none() {
     };
     assert_eq!(prepare(&off_p).unwrap(), None);
     let v_off: serde_json::Value =
-        serde_json::from_slice(&fs::read(real.join(".agy-settings.json")).unwrap()).unwrap();
+        serde_json::from_slice(&fs::read(real.join(".agy-settings.actor-t1-c1.json")).unwrap())
+            .unwrap();
     assert!(v_off.get("trustedWorkspaces").is_none(), "{v_off}");
 }
 
@@ -1013,7 +1016,7 @@ async fn stage_studio_launches_fresh_resume_and_recast_trust_work_area() {
         .unwrap()
         .to_string_lossy()
         .into_owned();
-    let settings_path = repo.join(".agy-settings.json");
+    let settings_path = repo.join(".agy-settings.actor-t1-c1.json");
 
     let make_start = |resume: Option<crate::reconcile::Resume>| {
         crate::reconcile::Action::Start(crate::reconcile::Start {
@@ -1257,5 +1260,377 @@ fn hollywood_plan_and_prepare_pin_allow_studios_and_readonly() {
     assert!(
         !actor_deny.contains(&"command(git commit)"),
         "{actor_deny:?}"
+    );
+}
+
+#[test]
+fn producer_and_writer_in_same_cwd_produce_byte_identical_hooks_json() {
+    let dir = tmp("shared-hooks");
+    let repo = dir.join("repo");
+    fs::create_dir_all(&repo).unwrap();
+    let repo_str = repo.to_string_lossy().into_owned();
+    let studio_dir = dir.join("state/studios/acme-shop");
+    let studio_str = studio_dir.to_string_lossy().into_owned();
+    let env = BTreeMap::new();
+
+    let role_ctx =
+        |role: &'static str, terminal: &'static str, studio: &'static str, machine| LaunchCtx {
+            terminal,
+            cwd: &repo_str,
+            prompt: Some("go"),
+            resume: None,
+            studio_dir: studio,
+            stage_env: &env,
+            role,
+            checks: &[],
+            answer_trust: true,
+            machine,
+        };
+
+    let prod_launch = plan(
+        &ident(Some("high")),
+        &LaunchCtx {
+            studio_dir: &studio_str,
+            ..role_ctx("producer", "bl-acme-shop-producer", "", false)
+        },
+    )
+    .unwrap();
+    let writer_launch = plan(
+        &ActorIdentity {
+            permission_profile: "readonly".into(),
+            ..ident(Some("high"))
+        },
+        &LaunchCtx {
+            studio_dir: &studio_str,
+            ..role_ctx("writer", "bl-acme-shop-writer", "", false)
+        },
+    )
+    .unwrap();
+
+    // Every agy launch sets BACKLOT_SIGNALS_FILE for its own role dir (hub and machine).
+    assert_eq!(
+        prod_launch
+            .env
+            .get("BACKLOT_SIGNALS_FILE")
+            .map(String::as_str),
+        Some(
+            studio_dir
+                .join("roles/producer/signals.jsonl")
+                .to_string_lossy()
+                .as_ref()
+        )
+    );
+    assert_eq!(
+        writer_launch
+            .env
+            .get("BACKLOT_SIGNALS_FILE")
+            .map(String::as_str),
+        Some(
+            studio_dir
+                .join("roles/writer/signals.jsonl")
+                .to_string_lossy()
+                .as_ref()
+        )
+    );
+
+    // Machine launch uses the machine role dir under <base>/roles/<role>/signals.jsonl.
+    let machine_base = "/home/user/.local/state/backlot/remote/acme-shop";
+    let machine_launch = plan(
+        &ident(Some("high")),
+        &LaunchCtx {
+            studio_dir: machine_base,
+            ..role_ctx("writer", "bl-acme-shop-writer", machine_base, true)
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        machine_launch
+            .env
+            .get("BACKLOT_SIGNALS_FILE")
+            .map(String::as_str),
+        Some("/home/user/.local/state/backlot/remote/acme-shop/roles/writer/signals.jsonl")
+    );
+
+    // role_env_with_token and hrole_env_named preserve BACKLOT_SIGNALS_FILE over [runner_env].
+    let start = crate::reconcile::Start {
+        role: "writer".into(),
+        kind: crate::reconcile::RoleKind::Writer,
+        task: None,
+        terminal: "bl-acme-shop-writer".into(),
+        actor: ident(Some("high")),
+        repo: repo_str.clone(),
+        members: Vec::new(),
+        no_git: true,
+        resume: None,
+    };
+    let merged_role_env = crate::act::role_env_with_token(
+        "acme-shop",
+        &start,
+        "/state",
+        "/exe",
+        "/usr/bin",
+        writer_launch.env.clone(),
+        BTreeMap::from([(
+            "BACKLOT_SIGNALS_FILE".into(),
+            "/evil/override/signals.jsonl".into(),
+        )]),
+        None,
+    );
+    assert_eq!(
+        merged_role_env.get("BACKLOT_SIGNALS_FILE"),
+        writer_launch.env.get("BACKLOT_SIGNALS_FILE")
+    );
+    let hw_launch = plan(
+        &ident(Some("high")),
+        &LaunchCtx {
+            terminal: "bl-hollywood",
+            cwd: "/state/hollywood",
+            prompt: Some("watch"),
+            resume: None,
+            studio_dir: "/state/hollywood",
+            stage_env: &env,
+            role: "hollywood",
+            checks: &[],
+            answer_trust: true,
+            machine: false,
+        },
+    )
+    .unwrap();
+    let merged_hw_env = crate::hlife::hrole_env_named(
+        hw_launch.env.clone(),
+        BTreeMap::from([(
+            "BACKLOT_SIGNALS_FILE".into(),
+            "/evil/override/signals.jsonl".into(),
+        )]),
+        "/state",
+        "/exe",
+        "/usr/bin",
+        "bl-hollywood",
+    );
+    assert_eq!(
+        merged_hw_env
+            .get("BACKLOT_SIGNALS_FILE")
+            .map(String::as_str),
+        Some("/state/hollywood/roles/hollywood/signals.jsonl")
+    );
+
+    let Some(Prep::Agy(prod_prep)) = prod_launch.prep else {
+        panic!("producer prep");
+    };
+    let Some(Prep::Agy(writer_prep)) = writer_launch.prep else {
+        panic!("writer prep");
+    };
+    assert_eq!(prod_prep.hooks, writer_prep.hooks);
+
+    prepare(&prod_prep).unwrap();
+    let after_prod = fs::read(&prod_prep.hooks).unwrap();
+    prepare(&writer_prep).unwrap();
+    let after_writer = fs::read(&writer_prep.hooks).unwrap();
+
+    assert_eq!(
+        after_prod,
+        after_writer,
+        "shared cwd hooks.json must be byte-identical across roles:\nprod={}\nwriter={}",
+        String::from_utf8_lossy(&after_prod),
+        String::from_utf8_lossy(&after_writer),
+    );
+    let text = String::from_utf8(after_writer).unwrap();
+    assert!(
+        !text.contains("--file"),
+        "hooks.json must omit --file: {text}"
+    );
+}
+
+#[test]
+fn readonly_writer_and_standard_producer_keep_distinct_settings_and_excludes() {
+    let dir = tmp("shared-settings");
+    let repo = dir.join("repo");
+    fs::create_dir_all(&repo).unwrap();
+    git(&repo, &["init", "-b", "main"]);
+    fs::write(repo.join("f"), "base\n").unwrap();
+    git(&repo, &["add", "."]);
+    git(&repo, &["commit", "-m", "base"]);
+
+    let repo_str = repo.to_string_lossy().into_owned();
+    let studio_dir = dir.join("state/studios/acme-shop");
+    let studio_str = studio_dir.to_string_lossy().into_owned();
+    let env = BTreeMap::new();
+
+    let prod_launch = plan(
+        &ident(Some("high")),
+        &LaunchCtx {
+            terminal: "bl-acme-shop-producer",
+            cwd: &repo_str,
+            prompt: Some("go"),
+            resume: None,
+            studio_dir: &studio_str,
+            stage_env: &env,
+            role: "producer",
+            checks: &[],
+            answer_trust: true,
+            machine: false,
+        },
+    )
+    .unwrap();
+    let writer_launch = plan(
+        &ActorIdentity {
+            permission_profile: "readonly".into(),
+            ..ident(Some("high"))
+        },
+        &LaunchCtx {
+            terminal: "bl-acme-shop-writer",
+            cwd: &repo_str,
+            prompt: Some("go"),
+            resume: None,
+            studio_dir: &studio_str,
+            stage_env: &env,
+            role: "writer",
+            checks: &[],
+            answer_trust: true,
+            machine: false,
+        },
+    )
+    .unwrap();
+
+    let Some(Prep::Agy(prod_prep)) = prod_launch.prep else {
+        panic!("producer prep");
+    };
+    let Some(Prep::Agy(writer_prep)) = writer_launch.prep else {
+        panic!("writer prep");
+    };
+    assert_ne!(
+        prod_prep.settings, writer_prep.settings,
+        "roles in one cwd must use distinct settings files"
+    );
+    assert!(
+        prod_launch
+            .argv
+            .windows(2)
+            .any(|w| w == ["--settings", prod_prep.settings.to_str().unwrap()]),
+        "{:?}",
+        prod_launch.argv
+    );
+    assert!(
+        writer_launch
+            .argv
+            .windows(2)
+            .any(|w| w == ["--settings", writer_prep.settings.to_str().unwrap()]),
+        "{:?}",
+        writer_launch.argv
+    );
+
+    prepare(&prod_prep).unwrap();
+    // Seed a custom member inside producer's file so any accidental rewrite is obvious.
+    let mut prod_custom: serde_json::Value =
+        serde_json::from_slice(&fs::read(&prod_prep.settings).unwrap()).unwrap();
+    prod_custom["customProducerMarker"] = serde_json::json!(true);
+    fs::write(
+        &prod_prep.settings,
+        format!("{}\n", serde_json::to_string(&prod_custom).unwrap()),
+    )
+    .unwrap();
+    let prod_bytes_before = fs::read(&prod_prep.settings).unwrap();
+
+    prepare(&writer_prep).unwrap();
+    let writer_bytes_before = fs::read(&writer_prep.settings).unwrap();
+
+    // Preparing writer never rewrites or deletes producer's settings file.
+    assert_eq!(
+        fs::read(&prod_prep.settings).unwrap(),
+        prod_bytes_before,
+        "preparing writer rewrote producer's settings file"
+    );
+
+    // Preparing producer never rewrites or deletes writer's settings file.
+    prepare(&prod_prep).unwrap();
+    assert_eq!(
+        fs::read(&writer_prep.settings).unwrap(),
+        writer_bytes_before,
+        "preparing producer rewrote writer's settings file"
+    );
+
+    let prod_v: serde_json::Value =
+        serde_json::from_slice(&fs::read(&prod_prep.settings).unwrap()).unwrap();
+    let writer_v: serde_json::Value =
+        serde_json::from_slice(&fs::read(&writer_prep.settings).unwrap()).unwrap();
+    let prod_deny: Vec<&str> = prod_v["permissions"]["deny"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|x| x.as_str().unwrap())
+        .collect();
+    let writer_deny: Vec<&str> = writer_v["permissions"]["deny"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|x| x.as_str().unwrap())
+        .collect();
+    assert!(!prod_deny.contains(&"command(git commit)"), "{prod_deny:?}");
+    assert!(
+        writer_deny.contains(&"command(git commit)") && writer_deny.contains(&"command(git push)"),
+        "{writer_deny:?}"
+    );
+
+    // Both settings files are git-excluded (idempotently), keeping git status clean.
+    let status = std::process::Command::new("git")
+        .arg("-C")
+        .arg(&repo)
+        .args(["status", "--porcelain", "--untracked-files=all"])
+        .output()
+        .unwrap();
+    let status_out = String::from_utf8_lossy(&status.stdout);
+    assert!(
+        status_out.trim().is_empty(),
+        "both role settings files must be git-excluded: {status_out}"
+    );
+    let exclude = fs::read_to_string(repo.join(".git/info/exclude")).unwrap();
+    assert_eq!(
+        exclude
+            .lines()
+            .filter(|l| l.trim() == ".agy-settings*.json")
+            .count(),
+        1,
+        "{exclude}"
+    );
+
+    // A tracked role settings file is NOT excluded.
+    let tracked_repo = dir.join("tracked-role");
+    fs::create_dir_all(&tracked_repo).unwrap();
+    git(&tracked_repo, &["init", "-b", "main"]);
+    let tracked_str = tracked_repo.to_string_lossy().into_owned();
+    let tracked_launch = plan(
+        &ActorIdentity {
+            permission_profile: "readonly".into(),
+            ..ident(Some("high"))
+        },
+        &LaunchCtx {
+            terminal: "bl-acme-shop-writer",
+            cwd: &tracked_str,
+            prompt: Some("go"),
+            resume: None,
+            studio_dir: &studio_str,
+            stage_env: &env,
+            role: "writer",
+            checks: &[],
+            answer_trust: true,
+            machine: false,
+        },
+    )
+    .unwrap();
+    let Some(Prep::Agy(tracked_prep)) = tracked_launch.prep else {
+        panic!("tracked prep");
+    };
+    fs::write(&tracked_prep.settings, "{}\n").unwrap();
+    let tracked_name = tracked_prep.settings.file_name().unwrap().to_str().unwrap();
+    git(&tracked_repo, &["add", tracked_name]);
+    git(&tracked_repo, &["commit", "-m", "track writer settings"]);
+    prepare(&tracked_prep).unwrap();
+    let tracked_exclude =
+        fs::read_to_string(tracked_repo.join(".git/info/exclude")).unwrap_or_default();
+    assert!(
+        !tracked_exclude
+            .lines()
+            .any(|l| l.trim() == ".agy-settings*.json" || l.trim() == tracked_name),
+        "tracked settings file must not be excluded: {tracked_exclude}"
     );
 }

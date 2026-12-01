@@ -13,7 +13,7 @@ measured on 2026-11-11, cmd on 2026-11-13 (hooks measured on 1.93.0 on 2026-11-2
 | First prompt, interactive | Positional | Positional | `--prompt-file` | `--prompt` | Positional; submits on open, fresh and resumed | Positional on a fresh launch only; a resume ignores it — send the prompt after the composer opens (the devin rule) | Positional on a fresh launch only; a resume ignores it — send the prompt after the composer opens (the devin rule) | `-i "<prompt>"` on a fresh launch only; a resume ignores it — send the prompt after the composer opens (the devin rule) |
 | Resume by ID | `-r <id>`, prompt positional, context kept. On 2.1.321, after the hc core was stopped and started again, the same ID resumed and its transcript file kept growing | `codex resume <id> [prompt]`, same flags, context kept | `-r <id>`; ignores `--prompt-file`, so send the prompt after it opens | `-s <id>`; history shown and a new prompt accepted. Whether context is kept is not verified, because no model answered | `--resume <id>`, prompt positional, context kept (a code word was recalled) | `-r <id>` or `-r <name>` — a `-n <name>` at launch makes a resumable name; `--session <prefix>` and `-c` also work; context kept (a code word was recalled) | `--id <id>`, context kept (a recall question was answered correctly); the positional prompt is ignored | `--conversation <id>`; `-i` is not passed on a resume, so the prompt goes in after the composer opens; `--settings` `trustedWorkspaces` keeps the folder-trust dialog away when `[stage] answer_trust` is on, and shows it first when `answer_trust = false` on an untrusted cwd |
 | Choose the ID at launch | `--session-id <uuid>` | No. First line of `~/.codex/sessions/**/rollout-*.jsonl` | No. `devin list --format json` in the working directory | `-s ses_<anything>` creates it. The ID must start with `ses` | `create-chat` prints a uuid and `--resume <uuid>` starts in it; the stage instead finds the newest chat under `<config>/chats/<md5(cwd)>/<uuid>/` after launch — its `meta.json` holds the cwd | No — cmd mints the uuid. The stage finds the newest `<uuid>.jsonl` under `~/.commandcode/projects/<slug(cwd)>/` created at or after launch; line 1 `{"type":"session",...,"id","cwd"}` is authoritative | No — cline mints it. The stage finds the manifest `<id>/<id>.json` in the user's session store, created at or after launch, whose `cwd` is the role's and whose `pid` is the engine child of the terminal's `node` wrapper | No — agy mints it. `cache/last_conversations.json` maps the cwd to its id; else the newest `conversations/<uuid>.db` whose bytes carry the workspace URI |
-| Permissions | `--permission-mode` | `-s`, `-a` | `--permission-mode`, `--respect-workspace-trust` | `--auto` approves all that is not denied; not used | `permissions.allow` `Shell(...)` rules, written per session into the role's own `cli-config.json` (see below) | `permissions.allow`/`deny` `Shell(...)` rules, written per launch into the workdir's `.commandcode/settings.json` (see below); `deny` carries `mcp__<server>` per global server | a stage-written work-area hook, `<cwd>/.cline/hooks/PreToolUse.sh`: the role's command rules, default-deny, the network tools and MCP names always cancelled (see below) | `--settings <dir>/.agy-settings.json` with `toolPermission: always-proceed` (session-only; other valid values on 1.5.16: `request-review`, `strict`, `proceed-in-sandbox`); `permissions.allow`/`deny` use `command(<prefix>)` without `*` |
+| Permissions | `--permission-mode` | `-s`, `-a` | `--permission-mode`, `--respect-workspace-trust` | `--auto` approves all that is not denied; not used | `permissions.allow` `Shell(...)` rules, written per session into the role's own `cli-config.json` (see below) | `permissions.allow`/`deny` `Shell(...)` rules, written per launch into the workdir's `.commandcode/settings.json` (see below); `deny` carries `mcp__<server>` per global server | a stage-written work-area hook, `<cwd>/.cline/hooks/PreToolUse.sh`: the role's command rules, default-deny, the network tools and MCP names always cancelled (see below) | `--settings <dir>/.agy-settings.<role>.json` with `toolPermission: always-proceed` (session-only; other valid values on 1.5.16: `request-review`, `strict`, `proceed-in-sandbox`); `permissions.allow`/`deny` use `command(<prefix>)` without `*` |
 | Folder trust | Dialog on first use inside a git repository — not seen in a plain folder — cursor on "No, exit": Down, then Enter, and the answer is saved in the user's Claude config. Keys sent as the dialog first paints are lost or can end the runner, so the stage waits 2 s and paces its keys | Dialog unless `-c 'projects={"<cwd>"={trust_level="trusted"}}'` is passed, which saves nothing | `--respect-workspace-trust false` | None seen | `--trust` skips the `⚠ Workspace Trust Required` dialog; the marker lands in the role's own `CURSOR_DATA_DIR/projects/<slug>/.workspace-trusted` | `--trust` skips `Do you trust the files in this folder?` (it only creates `projects/<slug>/`); an empty cwd auto-trusts. If seen, the stage never answers — it raises instead | None seen — a role's work area sits inside an existing repository | launch handles: `--settings` `trustedWorkspaces` = the work area (exact path; the global settings are untouched; measured on 1.5.18 on 2026-11-27) |
 | hc status (OSC 7501) | `done` seen | `idle` seen | Not measured | `idle` seen | None — no `]7501;` bytes in a full-session typescript, `status: null` throughout | None — no `]7501;` bytes in a typescript capture; hc's screen source still classifies idle/working/blocked(permission) fine | None — `hc get` showed `agent: null`; the stage's screen markers carry the role (S14a) | Native OSC 7501 (`app: "antigravity"`): `idle` on composer, `working` during turns and backgrounded tasks, `done` (with `msg`) after a turn, `blocked` with `kind: "permission"` or `"question"` (`waiting_for_person: false`) |
 
@@ -486,10 +486,10 @@ Measured on agy 1.5.16 (with session-discovery layout from 1.5.14–1.5.16; `tru
   session-only and never saved), `-i`/`--prompt-interactive`, `--conversation <id>` to resume, and
   `-c`/`--continue` as a boolean continue-most-recent. `agy models` prints the model ids —
   Gemini families plus orchestrator, claude and gpt-oss rows, the thinking depth in each id.
-- The reference launch is `agy --mode accept-edits --effort high --settings <dir>/.agy-settings.json
+- The reference launch is `agy --mode accept-edits --effort high --settings <dir>/.agy-settings.<role>.json
   -i "<prompt>"`. The adapter's argv is that shape with `--model` added; `standard`, `worktree`,
   and `readonly` all take `accept-edits`, while `readonly` adds mutating `command(git ...)` prefixes
-  to `.agy-settings.json` `permissions.deny` and blocks file-write tools in `PreToolUse`.
+  to `.agy-settings.<role>.json` `permissions.deny` and blocks file-write tools in `PreToolUse`.
 - The session store is `~/.gemini/antigravity-cli/conversations/<uuid>.db` — one sqlite file per
   conversation whose bytes embed the workspace's `file://` URIs verbatim (percent-encoded when the
   path needs it). On agy 1.5.14+ the db does not always carry the workspace URI: agy keeps
@@ -503,7 +503,7 @@ Measured on agy 1.5.16 (with session-discovery layout from 1.5.14–1.5.16; `tru
   `[stage] answer_trust` is on (the default) or the cwd is already trusted, `--conversation <id>`
   restores the transcript straight to the idle composer with no dialog; with `answer_trust = false`
   in an untrusted folder it shows the folder-trust dialog first.
-- The workdir's `.agy-settings.json` is the per-session boundary like cmd's project file:
+- The workdir's `.agy-settings.<role>.json` is the per-session boundary like cmd's project file:
   before every start and resume, `agy::prepare` writes (or splices byte-preservingly)
   `toolPermission: "always-proceed"` together with policy-aware `permissions.deny` containing the outward-action
   prefixes (`command(git push)` when policy is `none`, `command(gh pr)` unless `recorded` with `allow_gh_pr`,
@@ -518,7 +518,7 @@ Measured on agy 1.5.16 (with session-discovery layout from 1.5.14–1.5.16; `tru
   not added. Feature-branch pushes under `recorded`/`any`
   pass `permissions.deny` and are checked at execution time by the per-role `pre-push` hook and `PreToolUse`
   (`backlot hook --runner agy`), which also rejects segment-level `BACKLOT_*`/`GIT_CONFIG_*`/`PATH` env
-  mutations and `backlot card`/`perms`/`--as user` self-approval attempts. agy reads `.agy-settings.json` once at startup,
+  mutations and `backlot card`/`perms`/`--as user` self-approval attempts. agy reads `.agy-settings.<role>.json` once at startup,
   so routine local tools proceed without prompts while outward prefixes are blocked ahead of the
   shims (`bash -c` still bypasses agy prefix rules and hits `PreToolUse`, role `PATH` shims, and git hook).
   Four `toolPermission` values are accepted on 1.5.16:
@@ -553,18 +553,20 @@ Measured on agy 1.5.16 (with session-discovery layout from 1.5.14–1.5.16; `tru
   so `agy::prepare` writes `<workspace>/.agents/hooks.json` under top-level `"backlot"` (byte-preservingly
   spliced, keeping other named hooks intact). `SessionStart`, `PreInvocation`, `PostInvocation`, and `Stop`
   take flat command arrays, while `PreToolUse` and `PostToolUse` take matcher groups (`"matcher": ""`,
-  `"timeout": 5`), each invoking `<backlot> hook --runner agy --file <signals.jsonl>`. Payloads use camelCase
+  `"timeout": 5`), each invoking `<backlot> hook --runner agy` with no `--file`, while each launch sets
+  `BACKLOT_SIGNALS_FILE=<studio>/roles/<role>/signals.jsonl` in its environment (falling back to `--file`
+  only when the env var is unset). Payloads use camelCase
   (`conversationId`, `hookEventName`, `toolCall.name`, `toolCall.args.CommandLine`); `hook` maps
   `conversationId` -> `session_id`, `PreInvocation` -> `UserPromptSubmit` (`working`),
   `PreToolUse`/`PostToolUse` (`working`), `PostInvocation`/`Stop` -> `Stop` (`waiting`), and
   `SessionStart` (`none`). On `PreToolUse`, empty stdout + exit 0 or `{"decision":"allow"}` allows,
   while `{"decision":"deny","reason":"refused by backlot: <command> is the person's to run; ask with backlot ask"}`
-  blocks `run_command` before `.agy-settings.json` `permissions.deny` runs; nonzero exits, `{}`, or
+  blocks `run_command` before `.agy-settings.<role>.json` `permissions.deny` runs; nonzero exits, `{}`, or
   exceeding the per-hook timeout kill/fail and deny the tool, so `backlot hook --runner agy` enforces
   `guard_rules::refused_command_line` + `guard::record_refusal` inside a 1.5 s fail-open budget and
   answers `{"decision":"allow"}` on allowed calls, parse errors, internal errors, or timeouts.
   New `.agents/hooks.json` files are added to `<git>/info/exclude` (following linked-worktree `commondir`);
-  if tracked in git, `.agents/hooks.json` is left untouched (`hooks unavailable`), keeping `.agy-settings.json`
+  if tracked in git, `.agents/hooks.json` is left untouched (`hooks unavailable`), keeping `.agy-settings.<role>.json`
   `permissions.deny` as fallback. On an untrusted workspace's turn 1, `agy` only loads user global hooks at
   `SessionStart` and reloads `<workspace>/.agents/hooks.json` for turn 2+ once trusted; on an already-trusted
   workspace `SessionStart` fires immediately at launch.
@@ -629,7 +631,7 @@ When a role runs under `permission_profile = "readonly"` (such as an `--kind aud
 | cursor-agent | Keeps `--trust --model <m>` (no `--mode plan`); `cli-config.json` sets `"deny": ["Write(*)", "Write(**)"]` | Keeps `Shell(backlot)` + read-only rules; drops `Shell(git add)` and `Shell(git commit)` | Shell writes not matched by `Write(*)`/`Shell(...)` still hit prompts, `guard`, and `deliver` |
 | cmd | Keeps default mode + `.commandcode/settings.json` `permissions.deny` adds `"Edit"` and `"Write"` (on top of `mcp__*`) | Keeps `Shell(backlot)` + read-only rules; drops `Shell(git add:*)` and `Shell(git commit:*)` | Deliberately avoids `--permission-mode plan`: `cmd`'s `isPlanSafe` rejects `Shell(backlot)` before allow rules and would block `backlot deliver`. `Edit`/`Write` are denied at Rung 1; shell writes are stopped by `guard` and `deliver` |
 | cline | Keeps `-i --yolo` (preserving `forceLocalBackend`); `.cline/hooks/PreToolUse.sh` removes `editor` branch | Keeps `backlot` + read-only rules; drops `git add` and `git commit` from `allowed` | `PreToolUse.sh` cancels `editor` before execution and `guard`/`deliver` stop shell writes; ensure no conflicting shared Cline Hub daemon overrides local env/hooks |
-| agy | Keeps `--mode accept-edits`; `.agy-settings.json` `permissions.deny` adds mutating `command(git ...)` prefixes + `PreToolUse` hook denies file-writing tools | None (`PreToolUse` allows `backlot`) | Native `command(...)` is prefix-matched (`bash -c` hits `PreToolUse` `guard_shell` and `deliver`), and `PreToolUse` (`backlot hook --runner agy`) denies file-write tools whenever hooks are loaded |
+| agy | Keeps `--mode accept-edits`; `.agy-settings.<role>.json` `permissions.deny` adds mutating `command(git ...)` prefixes + `PreToolUse` hook denies file-writing tools | None (`PreToolUse` allows `backlot`) | Native `command(...)` is prefix-matched (`bash -c` hits `PreToolUse` `guard_shell` and `deliver`), and `PreToolUse` (`backlot hook --runner agy`) denies file-write tools whenever hooks are loaded |
 
 ## Screen patterns
 
@@ -669,7 +671,7 @@ When you approve a shell prompt with `--scope role` or `--scope studio`, backlot
 | cmd | `Shell(<stem>:*)` in `<worktree>/.commandcode/settings.json` `permissions.allow`; bare multi-purpose families are never emitted |
 | claude | `Bash(<stem>)` and `Bash(<stem> *)` in the session `--allowedTools` argv |
 | cursor | `Shell(<stem>)` in `config/cli-config.json` `permissions.allow` |
-| agy | `command(<stem>)` in `<worktree>/.agy-settings.json` `permissions.allow` |
+| agy | `command(<stem>)` in `<worktree>/.agy-settings.<role>.json` `permissions.allow` |
 
 Edit grants store one canonical file path inside the role worktree or studio repository. cursor writes the measured exact `Write(<path>)` form and claude writes `Edit(<path>)`; cmd, devin and agy have no exact measured path form in this step, so their edit grants are enforced by backlot's auto-answer rather than a native file rule. Paths containing `..`, secrets such as `.env` or `.ssh`, or paths outside the role/studio roots cannot be remembered.
 
