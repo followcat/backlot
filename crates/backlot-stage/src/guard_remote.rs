@@ -1,0 +1,219 @@
+//! Remote transport normalization and guard classification (`ssh`, `scp`, `rsync`).
+//!
+//! Enforces the 5-step decision order across both shims and `PreToolUse` hooks:
+//! 1. No-connection invocations (`ssh -V|-G|-Q`, local `scp`/`rsync`) -> `Allow`.
+//! 2. Hard-refused escape/detach/tunnel options (`-L`, `-R`, `-D`, `-W`, `-w`,
+//!    `-f`, `-F`, dangerous `-o`, non-ssh `rsync -e`) -> `Refuse` even with a grant.
+//! 3. `-J` / `-o ProxyJump` jump hosts join the required host set.
+//! 4. Any missing host grant -> `GuardVerdict::RemoteCard` (or `Refuse` if role key
+//!    is undetermined, Hollywood, or snapshot errored).
+//! 5. All hosts granted -> `Allow`.
+
+use std::collections::BTreeSet;
+
+use crate::guard_git::GitContext;
+use crate::guard_remote_parse::{ParsedRemote, parse_rsync, parse_scp, parse_ssh};
+use crate::guard_rules::{GuardVerdict, cap_command};
+
+pub(super) fn parse_operand_host(
+    op: &str,
+    allow_rsync: bool,
+) -> Result<Option<String>, &'static str> {
+    for scheme in ["ssh://", "scp://"] {
+        if op.len() >= scheme.len() && op[..scheme.len()].eq_ignore_ascii_case(scheme) {
+            return normalize_host(op)
+                .map(Some)
+                .ok_or("malformed remote operand");
+        }
+    }
+    if allow_rsync && op.len() >= 8 && op[..8].eq_ignore_ascii_case("rsync://") {
+        return normalize_host(op)
+            .map(Some)
+            .ok_or("malformed remote operand");
+    }
+    if let Some(bracket_end) = op.find("]:") {
+        let prefix = &op[..=bracket_end];
+        if !prefix.contains('/') {
+            return normalize_host(prefix)
+                .map(Some)
+                .ok_or("malformed remote operand");
+        }
+        return Ok(None);
+    }
+    if let Some(colon) = op.find(':')
+        && colon > 0
+        && !op[..colon].contains('/')
+    {
+        return normalize_host(&op[..colon])
+            .map(Some)
+            .ok_or("malformed remote operand");
+    }
+    Ok(None)
+}
+
+pub(super) fn record_operand(op: &str, allow_rsync: bool, out: &mut ParsedRemote) {
+    match parse_operand_host(op, allow_rsync) {
+        Ok(Some(h)) => {
+            out.hosts.insert(h);
+        }
+        Ok(None) => {}
+        Err(r) => {
+            if out.refusal.is_none() {
+                out.refusal = Some(r);
+            }
+        }
+    }
+}
+
+/// Whether `name` (basename) is one of the remote transport programs.
+pub(crate) fn is_remote_transport_program(name: &str) -> bool {
+    matches!(name, "ssh" | "scp" | "rsync")
+}
+
+/// Normalize a destination or host operand to its canonical grant key:
+/// drop scheme (`ssh://`, `rsync://`, `scp://`), strip `user@`, drop `:port`,
+/// strip IPv6 `[` `]`, and lowercase.
+pub(crate) fn normalize_host(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.starts_with('-') {
+        return None;
+    }
+    let (had_scheme, after_scheme) = strip_scheme(trimmed);
+    let authority = if had_scheme {
+        after_scheme.split('/').next().unwrap_or(after_scheme)
+    } else {
+        after_scheme
+    };
+    let host_port = strip_user(authority)?;
+    let bare = strip_brackets_and_port(host_port)?;
+    let lower = bare.to_ascii_lowercase();
+    valid_host(&lower).then_some(lower)
+}
+
+/// Format the role-facing message for a `RemoteCard` refusal (or repeated
+/// decline if every missing host was already declined this session).
+pub(crate) fn remote_refusal_message(
+    role_key: Option<&str>,
+    hosts: &[String],
+    declined: &BTreeSet<String>,
+) -> String {
+    let list = hosts.join(", ");
+    if !hosts.is_empty() && hosts.iter().all(|h| declined.contains(h)) {
+        return format!(
+            "refused by backlot (remote connection): the person declined connections to {list}; don't retry; tell the producer why it is needed"
+        );
+    }
+    let who = role_key.unwrap_or("this role");
+    format!(
+        "refused by backlot (remote connection): the person has been asked to approve connections from {who} to {list}; do not retry until the stage says it is approved; meanwhile, continue with other work or tell the producer"
+    )
+}
+
+/// Classify `ssh`, `scp`, or `rsync` invocations under `ctx`.
+pub(crate) fn classify_remote(name: &str, args: &[String], ctx: &GitContext<'_>) -> GuardVerdict {
+    let joined = std::iter::once(name)
+        .chain(args.iter().map(String::as_str))
+        .collect::<Vec<_>>()
+        .join(" ");
+    let command = cap_command(&joined);
+
+    let parsed = match name {
+        "ssh" => parse_ssh(args),
+        "scp" => parse_scp(args),
+        "rsync" => parse_rsync(args),
+        _ => return GuardVerdict::Allow,
+    };
+
+    if parsed.no_connection && parsed.refusal.is_none() {
+        return GuardVerdict::Allow;
+    }
+    if let Some(rule) = parsed.refusal {
+        return GuardVerdict::Refuse {
+            command,
+            rule: rule.into(),
+        };
+    }
+    if parsed.hosts.is_empty() {
+        return GuardVerdict::Allow;
+    }
+    if let Some(err) = ctx.snapshot_error {
+        return GuardVerdict::Refuse {
+            command,
+            rule: format!("{err}; remote connection"),
+        };
+    }
+    let Some(role_key) = ctx.remote_role_key else {
+        return GuardVerdict::Refuse {
+            command,
+            rule: "remote connection (unknown role key)".into(),
+        };
+    };
+    if role_key == "hollywood" {
+        return GuardVerdict::Refuse {
+            command,
+            rule: "remote transport".into(),
+        };
+    }
+    let missing: Vec<String> = parsed
+        .hosts
+        .into_iter()
+        .filter(|h| !ctx.remote_hosts.contains(h))
+        .collect();
+    if missing.is_empty() {
+        GuardVerdict::Allow
+    } else {
+        GuardVerdict::RemoteCard {
+            hosts: missing,
+            command,
+        }
+    }
+}
+
+fn strip_scheme(s: &str) -> (bool, &str) {
+    for prefix in ["ssh://", "rsync://", "scp://"] {
+        if s.len() >= prefix.len() && s[..prefix.len()].eq_ignore_ascii_case(prefix) {
+            return (true, &s[prefix.len()..]);
+        }
+    }
+    (false, s)
+}
+
+fn strip_user(s: &str) -> Option<&str> {
+    let Some((user, rest)) = s.split_once('@') else {
+        return Some(s);
+    };
+    if user.is_empty() || user.contains('/') || user.contains('[') || user.contains(']') {
+        return None;
+    }
+    (!rest.is_empty()).then_some(rest)
+}
+
+fn strip_brackets_and_port(s: &str) -> Option<&str> {
+    if let Some(after_open) = s.strip_prefix('[') {
+        let end = after_open.find(']')?;
+        let inner = &after_open[..end];
+        let rest = &after_open[end + 1..];
+        if !rest.is_empty() && !rest.starts_with(':') {
+            return None;
+        }
+        return (!inner.is_empty()).then_some(inner);
+    }
+    if s.contains(']') {
+        return None;
+    }
+    let colons = s.bytes().filter(|&b| b == b':').count();
+    if colons == 1 {
+        let (host, _port) = s.split_once(':')?;
+        Some(host)
+    } else {
+        Some(s)
+    }
+}
+
+fn valid_host(host: &str) -> bool {
+    !host.is_empty()
+        && !host.starts_with('-')
+        && !host
+            .chars()
+            .any(|c| c.is_whitespace() || matches!(c, '/' | '@' | '[' | ']'))
+}

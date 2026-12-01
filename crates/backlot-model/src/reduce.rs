@@ -179,6 +179,7 @@ pub fn apply(state: &mut StudioState, event: &Event) {
             entry.live = true;
             entry.closed = false;
             entry.since_ms = ts;
+            entry.session_seq = seq;
             // The prompt a start or resume rendered is the role's latest
             // word on its own instructions: a later resume compares
             // against it. `None` — an older ledger, or a render that
@@ -744,6 +745,7 @@ pub fn apply(state: &mut StudioState, event: &Event) {
             argv,
             rule,
             disposition,
+            hosts,
         } => {
             state.role_refusals.push(RoleRefusalRecord {
                 seq,
@@ -753,6 +755,7 @@ pub fn apply(state: &mut StudioState, event: &Event) {
                 rule: rule.clone(),
                 disposition: *disposition,
                 is_probe: crate::metrics::is_209_probe(command, argv),
+                hosts: hosts.clone(),
             });
             if *disposition == RefusalDisposition::Card {
                 state.outward_requests.push(OutwardRequestRecord {
@@ -765,6 +768,8 @@ pub fn apply(state: &mut StudioState, event: &Event) {
                     argv: argv.clone(),
                     why: None,
                     rule: rule.clone(),
+                    hosts: hosts.clone(),
+                    explicit: false,
                 });
             }
         }
@@ -775,6 +780,7 @@ pub fn apply(state: &mut StudioState, event: &Event) {
             cwd,
             argv,
             why,
+            hosts,
         } => state.outward_requests.push(OutwardRequestRecord {
             seq,
             ts_ms: ts,
@@ -785,6 +791,8 @@ pub fn apply(state: &mut StudioState, event: &Event) {
             argv: argv.clone(),
             why: why.clone(),
             rule: None,
+            hosts: hosts.clone(),
+            explicit: true,
         }),
         EventKind::OutwardCompleted {
             card,

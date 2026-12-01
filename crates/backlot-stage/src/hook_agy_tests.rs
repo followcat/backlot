@@ -440,6 +440,72 @@ fn agy_pre_tool_use_refuses_role_escapes_and_keeps_reads() {
 }
 
 #[test]
+fn agy_pre_tool_remote_card_before_and_allow_after_grant() {
+    use backlot_model::event::{PermitKind, PermitScope};
+    use backlot_model::{EventBy, NewEvent};
+
+    let (s, mut env) = scratch();
+    let cast = fixture(&s, "cast.toml", CAST_TOML);
+    ok(
+        &env,
+        &format!("studio new --title Shop --repo /home/user/acme-shop --cast {cast}"),
+    );
+    let sdir = studio_dir(&s.dir, "acme-shop");
+    let sig = sdir.join("roles/director/signals.jsonl");
+    let work = sdir.join("work/integration");
+    std::fs::create_dir_all(&work).unwrap();
+    env.vars.insert("BACKLOT_STUDIO".into(), "acme-shop".into());
+    env.vars.insert("BACKLOT_ROLE".into(), "director".into());
+
+    let args = vec![
+        "--runner".into(),
+        "agy".into(),
+        "--file".into(),
+        sig.to_string_lossy().into_owned(),
+    ];
+    let run_cmd = |cmd: &str| -> serde_json::Value {
+        let payload = serde_json::json!({
+            "conversationId": "conv-rem",
+            "hookEventName": "PreToolUse",
+            "toolCall": {"name": "run_command", "args": {"CommandLine": cmd}},
+        })
+        .to_string();
+        serde_json::from_str(run_agy(&args, &env, &work, &payload).trim()).unwrap()
+    };
+
+    let before = run_cmd("ssh host-a uptime");
+    assert_eq!(before["decision"], "deny");
+    assert!(before["reason"].as_str().unwrap().contains("host-a"));
+
+    crate::store::append(&sdir, |_, _| {
+        Ok::<_, std::convert::Infallible>(crate::store::Pending {
+            event: NewEvent::new(
+                EventBy::role("user"),
+                EventKind::PermitGranted {
+                    id: "p-agy-1".into(),
+                    scope: PermitScope::Role,
+                    role: Some("director".into()),
+                    permit_kind: PermitKind::Remote,
+                    rule: "host-a".into(),
+                    outward: true,
+                    from: 1,
+                    runner: "stage".into(),
+                },
+            ),
+            files: Vec::new(),
+        })
+    })
+    .unwrap();
+
+    let after = run_cmd("ssh host-a uptime");
+    assert_eq!(after["decision"], "allow");
+
+    // Hard-refused option stays denied even after grant.
+    let tunnel = run_cmd("ssh -D 1080 host-a uptime");
+    assert_eq!(tunnel["decision"], "deny");
+}
+
+#[test]
 fn agy_hook_routes_to_env_signals_file_and_falls_back_to_file_arg() {
     let (s, base_env) = scratch();
     let cast = fixture(&s, "cast.toml", CAST_TOML);

@@ -214,8 +214,8 @@ What works after this slice:
     instead of any hub ledger. If the snapshot is missing, unreadable, or malformed, every outward
     or policy-gated action (git writes, push, `git-push`, `-C`/`--work-tree`/`--git-dir`
     redirects outside the role's work area, `gh`/`ssh`/`scp`/`rsync`/`cargo publish`/`npm publish`,
-    `agy` file-write tools and `PreToolUse` shell commands, `readonly_hook` auto-allow, and
-    `ask --run`) **fails closed** with a clear snapshot line, while read-only local work
+    `agy` file-write tools and `PreToolUse` shell commands, `readonly_hook` auto-allow,
+    `ask --run`, and `ask --remote`) **fails closed** with a clear snapshot line, while read-only local work
     (`git status`, `--version`, `hc ls`, tests) continues unaffected. Hub roles remain unchanged.
   - Machine guard refusals (`RoleAction::GuardRefused`) post signed envelopes on `bl.r.<rid>`
     with a short 400 ms bound so local refusal is never stalled by the hub; `agy` `PreToolUse`
@@ -233,7 +233,10 @@ What works after this slice:
   `start_outward_card_async` inspect git state, staleness, and `gh pr create` preconditions on the
   machine (`machine.exec{on}`), spawn the approved `git`/`gh` command remotely with clean
   machine env (120 s timeout), write hub `outward/c<n>.log`, record `outward.completed` +
-  `card.done`/`card.failed`, and queue the role `"outward"` notice.
+  `card.done`/`card.failed`, and queue the role `"outward"` notice. Machine roles also participate
+  in `RemoteAccess` connection cards: `<base>/guard.json` carries `remote_permits` and
+  `task_candidates`, `ask --remote` travels as `RoleAction::AskRemote` over `bl.r.<rid>`, and
+  applying a `RemoteAccess` card immediately syncs the updated `guard.json` onto the machine.
 - **Install and version-lock `backlot` on the machine (slice 8).**
   - **One shared binary per machine:** lives at `<machine state>/backlot/remote/bin/backlot`,
     beside `…/remote/<studio>/`. Studio id `bin` is refused when `--machine` is set so studio

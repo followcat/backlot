@@ -13,13 +13,15 @@ pub enum PermitScope {
 }
 
 /// What a grant covers: a shell command stem, a file-edit path rule,
-/// or a filesystem tree a role may work in.
+/// a filesystem tree a role may work in, or a remote host a role may
+/// connect to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PermitKind {
     Shell,
     Edit,
     Path,
+    Remote,
 }
 
 /// One active grant reduced from `permit.granted`; a `permit.revoked`
@@ -74,5 +76,29 @@ pub fn grants_for<'a>(
         .permits
         .values()
         .filter(|p| p.reaches(role_key))
+        .collect()
+}
+
+/// Resolve `role` to its canonical grant key only when the role is
+/// known: fixed roles keep their names, `"hollywood"` keeps `"hollywood"`,
+/// and an actor requires a cast task with a non-empty candidate.
+pub fn resolve_role_key(state: &crate::state::StudioState, role: &str) -> Option<String> {
+    if crate::roles::is_fixed(role) || role == "hollywood" {
+        return Some(role.to_string());
+    }
+    let task = crate::state::actor_task(role)?;
+    let cast = state.tasks.get(task)?.cast.as_ref()?;
+    (!cast.candidate.is_empty()).then(|| cast.candidate.clone())
+}
+
+/// Active normalized remote hosts granted to `role_key`.
+pub fn remote_hosts_for(
+    state: &crate::state::StudioState,
+    role_key: &str,
+) -> std::collections::BTreeSet<String> {
+    grants_for(state, role_key)
+        .into_iter()
+        .filter(|p| p.kind == PermitKind::Remote && p.scope == PermitScope::Role)
+        .map(|p| p.rule.clone())
         .collect()
 }

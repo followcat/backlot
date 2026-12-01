@@ -226,18 +226,9 @@ fn the_guard_refuses_outward_actions_under_each_worktree_auto_mode() {
         // A git read that reaches outside the role's work area is
         // refused too — under the same auto mode.
         let git_ctx = GitContext {
-            policy: &policy,
-            cwd: &work,
-            role_dir: None,
             work_area: Some(&work),
             repo_root: Some(&repo),
-            members: &[],
-            env: &guard,
-            readonly: false,
-            studio: None,
-            audit_tasks: None,
-            permit_roots: &[],
-            snapshot_error: None,
+            ..GitContext::bare(&policy, &work, &guard)
         };
         let args = vec![
             "-C".to_string(),

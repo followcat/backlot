@@ -80,9 +80,12 @@ fn validate_ask_run_with_ctx(
     let m = classify_with_context(&argv[0], &argv[1..], "", ctx);
     match m.verdict {
         GuardVerdict::Card { command, .. } => Ok((command, eff_cwd)),
+        GuardVerdict::RemoteCard { command, .. } => Err(Fail::refused(format!(
+            "refused by backlot: {command} uses a remote connection card (use backlot ask --remote instead)"
+        ))),
         GuardVerdict::Allow => Err(Fail::refused(format!(
             "'{}' is already allowed without a card",
-            argv.join(" ")
+            backlot_model::redact::redact_command(&argv.join(" "))
         ))),
         GuardVerdict::Refuse { command, rule } => Err(Fail::refused(format!(
             "refused by backlot: {command} cannot run via a card ({rule})"
@@ -235,7 +238,7 @@ impl Stage {
         }
     }
 
-    fn record_proposal_result(
+    pub(crate) fn record_proposal_result(
         &self,
         hdir: &Path,
         sdir: &Path,
@@ -283,6 +286,10 @@ impl Stage {
             let sdir = store::studio_dir(&self.base, &studio_name);
             let machine = state.studio.as_ref().and_then(|c| c.machine.clone());
             for req in &state.outward_requests {
+                if !req.hosts.is_empty() {
+                    self.propose_remote_request(hdir, &sdir, &studio_name, &state, req);
+                    continue;
+                }
                 if self.hstate.borrow().has_outward_card(&studio_name, req.seq)
                     || state.has_outward_source_completed(req.seq)
                 {
@@ -316,6 +323,10 @@ impl Stage {
             let sdir = store::studio_dir(&self.base, &studio_name);
             let machine = state.studio.as_ref().and_then(|c| c.machine.clone());
             for req in &state.outward_requests {
+                if !req.hosts.is_empty() {
+                    self.propose_remote_request(hdir, &sdir, &studio_name, &state, req);
+                    continue;
+                }
                 if self.hstate.borrow().has_outward_card(&studio_name, req.seq)
                     || state.has_outward_source_completed(req.seq)
                 {
@@ -376,6 +387,9 @@ fn build_proposal(
     };
     let rule = match classify_with_context(&req.argv[0], &req.argv[1..], "", &ctx).verdict {
         GuardVerdict::Card { rule, .. } => rule,
+        GuardVerdict::RemoteCard { .. } => {
+            return Err("remote connection uses a remote access card".into());
+        }
         GuardVerdict::Allow => return Err("outward command no longer needs a card".into()),
         GuardVerdict::Refuse { rule, .. } => {
             return Err(format!("outward command cannot run via a card ({rule})"));
@@ -533,8 +547,9 @@ pub(crate) fn append_outward_preview(out: &mut String, action: &CardAction) {
         return;
     };
     out.push_str(&format!(
-        "\nstudio: {studio}\nrole: {role}\ncommand: {}\nrepo: {repo}\nremote: {remote_url}\nrule: {rule}",
-        argv.join(" ")
+        "\nstudio: {studio}\nrole: {role}\ncommand: {}\nrepo: {repo}\nremote: {}\nrule: {rule}",
+        backlot_model::redact::redact_command(&argv.join(" ")),
+        backlot_model::redact::redact_command(remote_url),
     ));
     if commits.is_empty() && *commits_total == 0 {
         out.push_str("\ncommits: (none)");

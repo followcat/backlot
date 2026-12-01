@@ -23,6 +23,13 @@ pub struct GuardPathPermit {
     pub path: String,
 }
 
+/// One active `PermitKind::Remote` entry included in [`GuardSnapshot`].
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct GuardRemotePermit {
+    pub role: String,
+    pub host: String,
+}
+
 /// Minimal policy snapshot a machine guard needs to build `StudioGuardInfo`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GuardSnapshot {
@@ -51,6 +58,9 @@ pub struct GuardSnapshot {
     /// Active `PermitKind::Path` grants.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub path_permits: Vec<GuardPathPermit>,
+    /// Active `PermitKind::Remote` grants.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub remote_permits: Vec<GuardRemotePermit>,
 }
 
 impl GuardSnapshot {
@@ -125,6 +135,23 @@ impl GuardSnapshot {
             })
             .collect();
 
+        let mut remote_permits: Vec<GuardRemotePermit> = state
+            .permits
+            .values()
+            .filter(|p| p.kind == PermitKind::Remote && p.scope == PermitScope::Role)
+            .filter_map(|p| {
+                p.role
+                    .as_ref()
+                    .filter(|r| !r.is_empty() && !p.rule.is_empty())
+                    .map(|role| GuardRemotePermit {
+                        role: role.clone(),
+                        host: p.rule.clone(),
+                    })
+            })
+            .collect();
+        remote_permits.sort();
+        remote_permits.dedup();
+
         Some(Self {
             schema: GUARD_SNAPSHOT_SCHEMA,
             seq: state.last_seq,
@@ -138,6 +165,7 @@ impl GuardSnapshot {
             audit_tasks,
             task_candidates,
             path_permits,
+            remote_permits,
         })
     }
 
@@ -154,6 +182,7 @@ impl GuardSnapshot {
             && self.audit_tasks == other.audit_tasks
             && self.task_candidates == other.task_candidates
             && self.path_permits == other.path_permits
+            && self.remote_permits == other.remote_permits
     }
 
     /// Validate schema, studio identity and ledger `seq`.
@@ -177,6 +206,13 @@ impl GuardSnapshot {
         }
         if self.seq == 0 {
             return Err("guard snapshot has invalid seq 0".into());
+        }
+        if self
+            .remote_permits
+            .iter()
+            .any(|p| p.role.trim().is_empty() || p.host.trim().is_empty())
+        {
+            return Err("guard snapshot has invalid remote permit entry".into());
         }
         Ok(())
     }
@@ -220,6 +256,27 @@ impl GuardSnapshot {
             .iter()
             .filter(|p| p.scope == PermitScope::Studio || p.role.as_deref() == Some(key))
             .map(|p| p.path.clone())
+            .collect()
+    }
+
+    /// Resolve `role` to its canonical grant key (`None` if undetermined or invalid).
+    pub fn remote_role_key(&self, role: &str) -> Option<String> {
+        if crate::roles::is_fixed(role) || role == "hollywood" {
+            return Some(role.to_string());
+        }
+        let task = actor_task(role)?;
+        self.task_candidates
+            .get(task)
+            .filter(|c| !c.is_empty())
+            .cloned()
+    }
+
+    /// Resolve granted normalized remote hosts for `role_key`.
+    pub fn remote_hosts_for(&self, role_key: &str) -> BTreeSet<String> {
+        self.remote_permits
+            .iter()
+            .filter(|p| p.role == role_key)
+            .map(|p| p.host.clone())
             .collect()
     }
 }

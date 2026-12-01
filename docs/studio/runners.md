@@ -510,8 +510,8 @@ Measured on agy 1.5.16 (with session-discovery layout from 1.5.14–1.5.16; `tru
   `command(gh release)`, `command(gh repo)`, `command(gh issue)`, `command(gh api)`, `command(hc update)`,
   `command(hc machine)`, `command(hc server stop)`, `command(hc run)`, `command(hc exec)`,
   `command(hc send)`, `command(hc keys)`, `command(hc connect)`, `command(systemd-run)`,
-  `command(tmux new -d)`, `command(tmux new-session -d)`, `command(scp)`, `command(rsync)`, `command(ssh)`,
-  `command(npm publish)`, `command(cargo publish)`) — **without** trailing ` *` — while preserving
+  `command(tmux new -d)`, `command(tmux new-session -d)`,
+  `command(npm publish)`, `command(cargo publish)`) — **without** trailing ` *` (`ssh`, `scp`, and `rsync` are checked dynamically by `PreToolUse` and PATH shims per `(role key, host)` grant so approved hosts pass while tunnels and flags stay refused) — while preserving
   any other top-level settings and any existing `permissions.allow`. When `[stage] answer_trust` is
   on (the default), `agy::prepare` also splices `"trustedWorkspaces"` keeping any existing entries and
   adding the role's canonical absolute cwd once; when `answer_trust = false`, `trustedWorkspaces` is
@@ -596,7 +596,7 @@ When a non-`hollywood` role runs under `permission_profile = "worktree"`, the st
 Under `"worktree"` the role runs its runner's auto-approve mode inside its own worktree, so build and test scripts and file creation do not wait for the director. The two halves of the boundary are different:
 
 - **Edit tools are path-confined.** A worktree role's edit tools may write only inside its worktree, the studio state directory and the role's own scratch directory. For `cmd` this is `permissions.defaultMode = "acceptEdits"` (`isPathInWorkspaceForWrite` with the workspace plus `additionalDirectories` as roots) and for `claude` it is `acceptEdits`' workspace scope; an edit elsewhere still prompts.
-- **Shell commands are not path-confined.** For commands the boundary is **backlot's guard**: the per-role `PATH` shims (`roles/<role>/bin`) and git hooks still refuse outward pushes, `gh` writes, `ssh`/`scp`/`rsync`, `hc` control, sockets/daemons, and `git` outside the role's work area. The runner's auto mode never turns a guard refusal into an allow.
+- **Shell commands are not path-confined.** For commands the boundary is **backlot's guard**: the per-role `PATH` shims (`roles/<role>/bin`) and git hooks still refuse outward pushes, `gh` writes, unapproved `ssh`/`scp`/`rsync` (plus SSH tunnels, port forwarding, and background masters), `hc` control, sockets/daemons, and `git` outside the role's work area. The runner's auto mode never turns a guard refusal into an allow.
 
 Where a runner has no auto mode that keeps edit writes inside the worktree, `worktree` keeps `standard`'s behaviour.
 

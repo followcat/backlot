@@ -147,3 +147,90 @@ fn path_grants_are_absolute_and_role_scoped() {
         .is_err()
     );
 }
+
+#[test]
+fn remote_grants_are_role_scoped_only_and_follow_candidate_key() {
+    let remote_grant = |scope: PermitScope, role: Option<&str>, rule: &str, outward: bool| {
+        EventKind::PermitGranted {
+            id: "pr-1".into(),
+            scope,
+            role: role.map(str::to_string),
+            permit_kind: PermitKind::Remote,
+            rule: rule.into(),
+            outward,
+            from: 10,
+            runner: "stage".into(),
+        }
+    };
+    let state = state_with(
+        &crate::testkit::base_events(),
+        vec![("director", cast("t1", "actor-a", "a"))],
+    );
+    // Role-scoped outward remote grant validates and applies to candidate.
+    assert!(
+        validate(
+            &state,
+            &new_ev(
+                "user",
+                remote_grant(PermitScope::Role, Some("actor-a"), "host-a", true)
+            )
+        )
+        .is_ok()
+    );
+    // Studio scope must be refused for kind: remote.
+    let err = validate(
+        &state,
+        &new_ev(
+            "user",
+            remote_grant(PermitScope::Studio, None, "host-a", true),
+        ),
+    )
+    .unwrap_err();
+    assert!(
+        err.to_string().contains("remote permit"),
+        "expected remote permit scope refusal, got {err:?}"
+    );
+    // Non-outward or unnormalized host must be refused.
+    assert!(
+        validate(
+            &state,
+            &new_ev(
+                "user",
+                remote_grant(PermitScope::Role, Some("actor-a"), "host-a", false)
+            )
+        )
+        .is_err()
+    );
+    assert!(
+        validate(
+            &state,
+            &new_ev(
+                "user",
+                remote_grant(PermitScope::Role, Some("actor-a"), "HOST-A", true)
+            )
+        )
+        .is_err()
+    );
+    // resolve_role_key fails closed when actor task is unknown/uncast.
+    assert_eq!(
+        crate::permit::resolve_role_key(&state, "actor-t1-c1").as_deref(),
+        Some("actor-a")
+    );
+    assert_eq!(
+        crate::permit::resolve_role_key(&state, "actor-t99-c1"),
+        None
+    );
+    assert_eq!(crate::permit::resolve_role_key(&state, "unknown"), None);
+    let granted = state_with(
+        &crate::testkit::base_events(),
+        vec![
+            ("director", cast("t1", "actor-a", "a")),
+            (
+                "user",
+                remote_grant(PermitScope::Role, Some("actor-a"), "host-a", true),
+            ),
+        ],
+    );
+    assert!(crate::permit::remote_hosts_for(&granted, "actor-a").contains("host-a"));
+    assert!(crate::permit::remote_hosts_for(&granted, "producer").is_empty());
+}

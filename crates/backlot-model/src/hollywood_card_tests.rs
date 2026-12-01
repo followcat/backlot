@@ -346,3 +346,100 @@ fn studio_new_card_wire_compatibility() {
     assert_eq!(old_client.brief, "drafts/acme-shop/brief.md");
     assert!(!old_client.no_git);
 }
+
+#[test]
+fn remote_access_card_label_validation_and_staleness() {
+    use crate::hollywood_state::HollywoodState;
+    use crate::hollywood_validate::validate as hvalidate;
+
+    let action = CardAction::RemoteAccess {
+        studio: "acme-shop".into(),
+        role: "actor-a".into(),
+        hosts: vec!["host-a".into(), "host-b".into()],
+        command: "scp -P 22 host-a:/x host-b:/y".into(),
+        source_seq: 42,
+    };
+    assert_eq!(action.studio(), "acme-shop");
+    assert_eq!(
+        action.label(),
+        "allow actor-a in acme-shop to connect to host-a, host-b \u{2014} scp -P 22 host-a:/x host-b:/y"
+    );
+
+    let mut hs = HollywoodState::default();
+    let prop_kind = HollywoodKind::CardProposed {
+        action: action.clone(),
+        why: "needs remote copy".into(),
+        base: CardBase::MissingRemoteGrants,
+    };
+    let prop =
+        crate::hollywood::NewHollywoodEvent::new(crate::EventBy::role("stage"), prop_kind.clone());
+    assert!(hvalidate(&hs, &prop).is_ok());
+
+    apply(&mut hs, &hev(1, "stage", prop_kind));
+    assert!(hs.has_open_remote_access_card(
+        "acme-shop",
+        "actor-a",
+        &["host-a".into(), "host-b".into()]
+    ));
+    assert!(hs.has_remote_access_source("acme-shop", 42));
+
+    let s = base_state();
+    assert_eq!(
+        stale(&action, &CardBase::MissingRemoteGrants, Some(&s)),
+        None
+    );
+
+    // Granting only host-a keeps the multi-host card un-stale; granting both makes it stale.
+    let partial = state_with(
+        &crate::testkit::base_events(),
+        vec![(
+            "user",
+            crate::event::EventKind::PermitGranted {
+                id: "p1".into(),
+                scope: crate::permit::PermitScope::Role,
+                role: Some("actor-a".into()),
+                permit_kind: crate::permit::PermitKind::Remote,
+                rule: "host-a".into(),
+                outward: true,
+                from: 42,
+                runner: "stage".into(),
+            },
+        )],
+    );
+    assert_eq!(
+        stale(&action, &CardBase::MissingRemoteGrants, Some(&partial)),
+        None
+    );
+    let both = state_with(
+        &crate::testkit::base_events(),
+        vec![
+            (
+                "user",
+                crate::event::EventKind::PermitGranted {
+                    id: "p1".into(),
+                    scope: crate::permit::PermitScope::Role,
+                    role: Some("actor-a".into()),
+                    permit_kind: crate::permit::PermitKind::Remote,
+                    rule: "host-a".into(),
+                    outward: true,
+                    from: 42,
+                    runner: "stage".into(),
+                },
+            ),
+            (
+                "user",
+                crate::event::EventKind::PermitGranted {
+                    id: "p2".into(),
+                    scope: crate::permit::PermitScope::Role,
+                    role: Some("actor-a".into()),
+                    permit_kind: crate::permit::PermitKind::Remote,
+                    rule: "host-b".into(),
+                    outward: true,
+                    from: 42,
+                    runner: "stage".into(),
+                },
+            ),
+        ],
+    );
+    assert!(stale(&action, &CardBase::MissingRemoteGrants, Some(&both)).is_some());
+}

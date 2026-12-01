@@ -62,6 +62,8 @@ mod guard_git_push_opts;
 mod guard_machine;
 mod guard_prep;
 mod guard_probes;
+mod guard_remote;
+mod guard_remote_parse;
 mod guard_rules;
 mod guard_shell;
 mod guard_shell_lex;
@@ -80,6 +82,7 @@ mod hcard_outward;
 mod hcard_outward_env;
 mod hcard_outward_exec;
 mod hcard_outward_git;
+mod hcard_remote;
 mod hcard_snapshot;
 mod hcoach;
 mod hcoach_cmd;
@@ -348,6 +351,8 @@ mod guard_git_tests;
 #[cfg(test)]
 mod guard_line_tests;
 #[cfg(test)]
+mod guard_remote_tests;
+#[cfg(test)]
 mod guard_tests;
 #[cfg(test)]
 mod guide_tests;
@@ -490,6 +495,9 @@ mod server_adopt_tests;
 
 #[cfg(test)]
 mod remote_test_core;
+
+#[cfg(test)]
+mod remote_card_tests;
 
 #[cfg(test)]
 mod remote_reads_tests;

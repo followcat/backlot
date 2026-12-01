@@ -136,6 +136,7 @@ fn refused(seq: u64, ts_ms: u64, role: &str, cmd: &str, argv: &[&str], rule: &st
         argv: argv.iter().map(|s| (*s).to_string()).collect(),
         rule: Some(rule.into()),
         disposition: RefusalDisposition::Refused,
+        hosts: Vec::new(),
     };
     evt(seq, ts_ms, "stage", kind)
 }

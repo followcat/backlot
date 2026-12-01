@@ -72,7 +72,8 @@ fn tool_input(payload: &serde_json::Value, cap: usize) -> Option<serde_json::Val
     let input = payload.get("tool_input")?;
     let mut out = serde_json::Map::new();
     if let Some(command) = field(input, "command") {
-        out.insert("command".into(), cut(command, cap).into());
+        let clean = backlot_model::redact::redact_command(command);
+        out.insert("command".into(), cut(&clean, cap).into());
         if let Some(description) = field(input, "description") {
             out.insert("description".into(), cut(description, cap).into());
         }
@@ -216,18 +217,92 @@ fn agy_deny_json(reason: &str) -> String {
     .unwrap_or_else(|_| r#"{"decision":"deny","reason":"refused by backlot"}"#.into())
 }
 
+fn pre_tool_decision_json(decision: &str, reason: &str) -> String {
+    serde_json::to_string(&serde_json::json!({
+        "hookSpecificOutput": {
+            "hookEventName": "PreToolUse",
+            "permissionDecision": decision,
+            "permissionDecisionReason": reason,
+        }
+    }))
+    .unwrap_or_else(|_| r#"{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"refused by backlot"}}"#.into())
+}
+
+struct HookRefusal {
+    command: String,
+    argv: Vec<String>,
+    rule: String,
+    disposition: backlot_model::event::RefusalDisposition,
+    hosts: Vec<String>,
+    cwd: PathBuf,
+    reason: String,
+}
+
+fn classify_line_for_hook(
+    line: &str,
+    info: &crate::guard::StudioGuardInfo,
+    env: &crate::cli::Env,
+    cwd: &Path,
+) -> Option<HookRefusal> {
+    let ctx = crate::guard_git::GitContext::from_info(info, &info.policy, cwd, env);
+    let m = crate::guard_shell::classify_command_line_with_ctx(line, &ctx);
+    match m.verdict {
+        crate::guard_rules::GuardVerdict::Allow => None,
+        crate::guard_rules::GuardVerdict::Card { command, rule } => Some(HookRefusal {
+            command,
+            argv: m.argv,
+            rule: rule.clone(),
+            disposition: backlot_model::event::RefusalDisposition::Card,
+            hosts: Vec::new(),
+            cwd: m.cwd,
+            reason: format!(
+                "refused by backlot ({rule}): sent to the person as a card; wait for the result"
+            ),
+        }),
+        crate::guard_rules::GuardVerdict::RemoteCard { hosts, command } => {
+            let reason = crate::guard_remote::remote_refusal_message(
+                info.remote_role_key.as_deref(),
+                &hosts,
+                &info.remote_declined,
+            );
+            Some(HookRefusal {
+                command,
+                argv: m.argv,
+                rule: "remote connection".into(),
+                disposition: backlot_model::event::RefusalDisposition::Card,
+                hosts,
+                cwd: m.cwd,
+                reason,
+            })
+        }
+        crate::guard_rules::GuardVerdict::Refuse { command, rule } => {
+            let reason = if let Some(err) = info.snapshot_error.as_deref() {
+                format!(
+                    "refused by backlot ({err}): {command} blocked until guard snapshot is valid"
+                )
+            } else {
+                format!(
+                    "refused by backlot: {command} is the person's to run; ask with backlot ask ({rule})"
+                )
+            };
+            Some(HookRefusal {
+                command,
+                argv: m.argv,
+                rule,
+                disposition: backlot_model::event::RefusalDisposition::Refused,
+                hosts: Vec::new(),
+                cwd: m.cwd,
+                reason,
+            })
+        }
+    }
+}
+
 fn agy_classify_pre_tool(
     payload: &serde_json::Value,
     env: &crate::cli::Env,
     cwd: &Path,
-) -> Option<(
-    String,
-    Vec<String>,
-    String,
-    backlot_model::event::RefusalDisposition,
-    PathBuf,
-    String,
-)> {
+) -> Option<HookRefusal> {
     let info = crate::guard::load_studio_guard_info(env);
     if (info.readonly || info.snapshot_error.is_some())
         && let Some(tool) = payload
@@ -253,53 +328,75 @@ fn agy_classify_pre_tool(
         } else {
             format!("refused by backlot: readonly role cannot run '{tool}'")
         };
-        return Some((
-            tool.to_string(),
-            vec![tool.to_string()],
-            "readonly file write".into(),
-            backlot_model::event::RefusalDisposition::Refused,
-            cwd.to_path_buf(),
+        return Some(HookRefusal {
+            command: tool.to_string(),
+            argv: vec![tool.to_string()],
+            rule: "readonly file write".into(),
+            disposition: backlot_model::event::RefusalDisposition::Refused,
+            hosts: Vec::new(),
+            cwd: cwd.to_path_buf(),
             reason,
-        ));
+        });
     }
     let line = agy_run_command_line(payload)?;
-    let ctx = crate::guard_git::GitContext::from_info(&info, &info.policy, cwd, env);
-    let m = crate::guard_shell::classify_command_line_with_ctx(line, &ctx);
-    match m.verdict {
-        crate::guard_rules::GuardVerdict::Allow => None,
-        crate::guard_rules::GuardVerdict::Card { command, rule } => {
-            let reason = format!(
-                "refused by backlot ({rule}): sent to the person as a card; wait for the result"
+    classify_line_for_hook(line, &info, env, cwd)
+}
+
+fn cline_deny_json(reason: &str) -> String {
+    serde_json::to_string(&serde_json::json!({
+        "cancel": true,
+        "errorMessage": reason,
+    }))
+    .unwrap_or_else(|_| r#"{"cancel":true,"errorMessage":"refused by backlot"}"#.into())
+}
+
+fn handle_cline_pre_tool(
+    payload: &serde_json::Value,
+    env: &crate::cli::Env,
+    cwd: &Path,
+    stdout: &mut impl Write,
+) -> ExitCode {
+    let Some(tc) = payload.get("tool_call") else {
+        return ExitCode::SUCCESS;
+    };
+    if tc.get("name").and_then(|v| v.as_str()) != Some("run_commands") {
+        return ExitCode::SUCCESS;
+    }
+    if !in_role_env(env) {
+        let _ = writeln!(stdout, r#"{{"cancel":false}}"#);
+        let _ = stdout.flush();
+        return ExitCode::SUCCESS;
+    }
+    let eff_cwd = payload_cwd(payload)
+        .map(PathBuf::from)
+        .unwrap_or_else(|| cwd.to_path_buf());
+    let info = crate::guard::load_studio_guard_info(env);
+    let cmds = tc
+        .get("input")
+        .and_then(|i| i.get("commands"))
+        .and_then(|v| v.as_array())
+        .into_iter()
+        .flatten()
+        .filter_map(|v| v.as_str());
+    for cmd in cmds {
+        if let Some(r) = classify_line_for_hook(cmd, &info, env, &eff_cwd) {
+            let _ = crate::guard::record_verdict_with_hosts(
+                env,
+                &r.cwd,
+                &r.command,
+                &r.argv,
+                Some(&r.rule),
+                r.disposition,
+                &r.hosts,
             );
-            Some((
-                command,
-                m.argv,
-                rule,
-                backlot_model::event::RefusalDisposition::Card,
-                m.cwd,
-                reason,
-            ))
-        }
-        crate::guard_rules::GuardVerdict::Refuse { command, rule } => {
-            let reason = if let Some(err) = info.snapshot_error.as_deref() {
-                format!(
-                    "refused by backlot ({err}): {command} blocked until guard snapshot is valid"
-                )
-            } else {
-                format!(
-                    "refused by backlot: {command} is the person's to run; ask with backlot ask ({rule})"
-                )
-            };
-            Some((
-                command,
-                m.argv,
-                rule,
-                backlot_model::event::RefusalDisposition::Refused,
-                m.cwd,
-                reason,
-            ))
+            let _ = writeln!(stdout, "{}", cline_deny_json(&r.reason));
+            let _ = stdout.flush();
+            return ExitCode::SUCCESS;
         }
     }
+    let _ = writeln!(stdout, r#"{{"cancel":false}}"#);
+    let _ = stdout.flush();
+    ExitCode::SUCCESS
 }
 
 fn line_with_cap(payload: &serde_json::Value, ts_ms: u64) -> String {
@@ -405,6 +502,7 @@ fn run_io_inner(
     let _ = test_done;
     let runner = runner_arg(args);
     let is_agy = runner == Some("agy");
+    let is_cline = runner == Some("cline");
     let file = if is_agy {
         env.get("BACKLOT_SIGNALS_FILE")
             .filter(|s| !s.is_empty())
@@ -413,7 +511,7 @@ fn run_io_inner(
     } else {
         file_arg(args)
     };
-    if !is_agy && file.is_none() && env.get("BACKLOT_ROLE") != Some("producer") {
+    if !is_agy && !is_cline && file.is_none() && env.get("BACKLOT_ROLE") != Some("producer") {
         return ExitCode::SUCCESS;
     }
     let mut buf = Vec::new();
@@ -429,6 +527,9 @@ fn run_io_inner(
         }
         return ExitCode::SUCCESS;
     };
+    if is_cline {
+        return handle_cline_pre_tool(&payload, env, cwd, stdout);
+    }
     let ts_ms = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_millis() as u64)
@@ -444,6 +545,55 @@ fn run_io_inner(
     };
 
     if !is_agy {
+        let is_pre = field(&payload, "hook_event_name") == Some("PreToolUse");
+        if is_pre
+            && matches!(runner, Some("cmd" | "claude"))
+            && in_role_env(env)
+            && let Some(cmd_line) = payload
+                .get("tool_input")
+                .and_then(|i| i.get("command"))
+                .and_then(|v| v.as_str())
+        {
+            let eff_cwd = payload_cwd(&payload)
+                .map(PathBuf::from)
+                .unwrap_or_else(|| cwd.to_path_buf());
+            let info = crate::guard::load_studio_guard_info(env);
+            if let Some(r) = classify_line_for_hook(cmd_line, &info, env, &eff_cwd) {
+                if let (Some(f), Some(l)) = (file, line) {
+                    append(&f, &l);
+                }
+                if let Some((f, l)) = capture {
+                    append(&f, &l);
+                }
+                let _ = crate::guard::record_verdict_with_hosts(
+                    env,
+                    &r.cwd,
+                    &r.command,
+                    &r.argv,
+                    Some(&r.rule),
+                    r.disposition,
+                    &r.hosts,
+                );
+                let _ = writeln!(stdout, "{}", pre_tool_decision_json("deny", &r.reason));
+                let _ = stdout.flush();
+                return ExitCode::SUCCESS;
+            }
+            if crate::guard_shell::line_is_remote_only(cmd_line) {
+                if let (Some(f), Some(l)) = (file, line) {
+                    append(&f, &l);
+                }
+                if let Some((f, l)) = capture {
+                    append(&f, &l);
+                }
+                let _ = writeln!(
+                    stdout,
+                    "{}",
+                    pre_tool_decision_json("allow", "remote connection granted")
+                );
+                let _ = stdout.flush();
+                return ExitCode::SUCCESS;
+            }
+        }
         if let (Some(f), Some(l)) = (file, line) {
             append(&f, &l);
             if let Some((_, auto)) = &allow {
@@ -475,7 +625,17 @@ fn run_io_inner(
     let worker_env = crate::cli::Env {
         vars: env.vars.clone(),
     };
-    let refused_for_worker = refused.clone();
+    let worker_refused = refused.as_ref().map(|r| {
+        (
+            r.command.clone(),
+            r.argv.clone(),
+            r.rule.clone(),
+            r.disposition,
+            r.hosts.clone(),
+            r.cwd.clone(),
+        )
+    });
+    let refused_reason = refused.map(|r| r.reason);
     let auto_for_worker = auto.clone();
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
@@ -493,9 +653,17 @@ fn run_io_inner(
         if let Some((f, l)) = capture {
             append(&f, &l);
         }
-        let outcome = match refused_for_worker {
-            Some((ref cmd, ref argv, ref rule, disp, ref eff_cwd, _)) => {
-                crate::guard::record_verdict(&worker_env, eff_cwd, cmd, argv, Some(rule), disp)
+        let outcome = match worker_refused {
+            Some((ref cmd, ref argv, ref rule, disp, ref hosts, ref eff_cwd)) => {
+                crate::guard::record_verdict_with_hosts(
+                    &worker_env,
+                    eff_cwd,
+                    cmd,
+                    argv,
+                    Some(rule),
+                    disp,
+                    hosts,
+                )
             }
             None => Ok(()),
         };
@@ -508,12 +676,12 @@ fn run_io_inner(
     }
 
     let machine_role = crate::guard_machine::is_machine_role(env);
-    match (refused, rx.recv_timeout(budget)) {
-        (Some((_, _, _, _, _, reason)), Ok(Ok(()))) => {
+    match (refused_reason, rx.recv_timeout(budget)) {
+        (Some(reason), Ok(Ok(()))) => {
             let _ = writeln!(stdout, "{}", agy_deny_json(&reason));
             let _ = stdout.flush();
         }
-        (Some((_, _, _, _, _, reason)), _) if machine_role => {
+        (Some(reason), _) if machine_role => {
             // Machine guard refusals must fail closed locally even if the
             // hub line or best-effort recording failed/timed out.
             let _ = writeln!(stdout, "{}", agy_deny_json(&reason));

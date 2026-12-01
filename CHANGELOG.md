@@ -10,6 +10,14 @@ v0.1.20), see [hc-tui's changelog](https://github.com/followcat/hc-tui/blob/main
 
 ## Unreleased
 
+## 0.5.8 — 2026-12-01
+
+### Changed
+
+- **A role connecting to a new server asks once with a card.** Instead of refusing `ssh`, `scp`, or remote `rsync` outright, the first connection to an unapproved host (or `backlot ask --remote <host>`) raises a one-time connection card for that role and host. Approving it remembers the host grant for that role and later actors cast to the same candidate; SSH tunnels, port forwarding, `ProxyCommand`, alternate `-F` configs, background control masters, and an `rsync -e` that is not plain `ssh` stay refused even with the grant, and recorded or displayed commands mask passwords, tokens, secret env vars, and URL credentials with `***`.
+
+## 0.5.7 — 2026-12-01
+
 ### Added
 
 - **Machine studios: a dropped line pauses instead of failing (B4 slice 9).** A disconnected hub↔machine line now pauses all non-finished studios on that machine instead of declaring roles lost, advancing stall/nudge/owed clocks, or tripping `work area failed` / `launch refused`. Queued messages stay queued and deliver once in order after reconnect (with the slice 8 binary handshake running before sampling and delivery), role calls via `bl.r.<rid>` fail fast with exit code `75` (`hub unreachable; the action will be recorded when the line returns`) and have outage duration subtracted from the request TTL check on delivery, summary/UI render affected roles as `paused` while keeping their last known work state, and one non-stacking informational `machine line down` attention is raised after 60 seconds and cleared with outage duration on reconnect. See [docs/studio/server.md](docs/studio/server.md).

@@ -104,6 +104,9 @@ pub(crate) struct StudioGuardInfo {
     pub audit_tasks: std::collections::BTreeSet<String>,
     pub permit_roots: Vec<PathBuf>,
     pub snapshot_error: Option<String>,
+    pub remote_role_key: Option<String>,
+    pub remote_hosts: std::collections::BTreeSet<String>,
+    pub remote_declined: std::collections::BTreeSet<String>,
 }
 
 /// Load studio `PushPolicy` and role work area from the ledger, or (for a
@@ -126,6 +129,9 @@ pub(crate) fn load_studio_guard_info(env: &Env) -> StudioGuardInfo {
             audit_tasks: std::collections::BTreeSet::new(),
             permit_roots: Vec::new(),
             snapshot_error: None,
+            remote_role_key: None,
+            remote_hosts: std::collections::BTreeSet::new(),
+            remote_declined: std::collections::BTreeSet::new(),
         };
     };
     let studio = sdir
@@ -144,6 +150,9 @@ pub(crate) fn load_studio_guard_info(env: &Env) -> StudioGuardInfo {
             audit_tasks: std::collections::BTreeSet::new(),
             permit_roots: Vec::new(),
             snapshot_error: None,
+            remote_role_key: None,
+            remote_hosts: std::collections::BTreeSet::new(),
+            remote_declined: std::collections::BTreeSet::new(),
         };
     };
     let Some(cfg) = state.studio.as_ref() else {
@@ -158,6 +167,9 @@ pub(crate) fn load_studio_guard_info(env: &Env) -> StudioGuardInfo {
             audit_tasks: std::collections::BTreeSet::new(),
             permit_roots: Vec::new(),
             snapshot_error: None,
+            remote_role_key: None,
+            remote_hosts: std::collections::BTreeSet::new(),
+            remote_declined: std::collections::BTreeSet::new(),
         };
     };
     let work_area = crate::workareas::role_dir(&sdir, &cfg.repo, &role, cfg.no_git);
@@ -176,6 +188,25 @@ pub(crate) fn load_studio_guard_info(env: &Env) -> StudioGuardInfo {
         .filter(|p| p.kind == backlot_model::event::PermitKind::Path)
         .map(|p| PathBuf::from(&p.rule))
         .collect();
+    let remote_role_key = backlot_model::permit::resolve_role_key(&state, &role);
+    let remote_hosts = remote_role_key
+        .as_deref()
+        .filter(|k| *k != "hollywood")
+        .map(|k| backlot_model::permit::remote_hosts_for(&state, k))
+        .unwrap_or_default();
+    let remote_declined = remote_role_key
+        .as_deref()
+        .filter(|k| *k != "hollywood")
+        .map(|k| {
+            state
+                .outward_requests
+                .iter()
+                .flat_map(|r| r.hosts.iter())
+                .filter(|h| state.remote_host_declined_before(&role, k, h, u64::MAX))
+                .cloned()
+                .collect()
+        })
+        .unwrap_or_default();
     StudioGuardInfo {
         policy: cfg.push.clone(),
         role_dir,
@@ -187,6 +218,9 @@ pub(crate) fn load_studio_guard_info(env: &Env) -> StudioGuardInfo {
         audit_tasks,
         permit_roots,
         snapshot_error: None,
+        remote_role_key,
+        remote_hosts,
+        remote_declined,
     }
 }
 
@@ -209,11 +243,13 @@ pub(crate) fn record_verdict_to_dir(
     argv: &[String],
     rule: Option<&str>,
     disposition: RefusalDisposition,
+    hosts: &[String],
 ) -> Result<(), String> {
     if !sdir.join("events.jsonl").is_file() {
         return Ok(());
     }
     let cmd_s = cap_command(command);
+    let redacted_argv = backlot_model::redact::redact_argv(argv);
     let cwd_s = cwd.to_string_lossy().into_owned();
 
     let by = EventBy {
@@ -226,9 +262,10 @@ pub(crate) fn record_verdict_to_dir(
         task,
         command: cmd_s.clone(),
         cwd: cwd_s,
-        argv: argv.to_vec(),
+        argv: redacted_argv,
         rule: rule.map(String::from),
         disposition,
+        hosts: hosts.to_vec(),
     };
     store::append(sdir, move |_, _| {
         Ok::<_, std::convert::Infallible>(Pending {
@@ -283,14 +320,27 @@ pub(crate) fn record_verdict(
     rule: Option<&str>,
     disposition: RefusalDisposition,
 ) -> Result<(), String> {
+    record_verdict_with_hosts(env, cwd, command, argv, rule, disposition, &[])
+}
+
+pub(crate) fn record_verdict_with_hosts(
+    env: &Env,
+    cwd: &Path,
+    command: &str,
+    argv: &[String],
+    rule: Option<&str>,
+    disposition: RefusalDisposition,
+    hosts: &[String],
+) -> Result<(), String> {
     if crate::guard_machine::is_machine_role(env) {
-        return crate::guard_machine::record_verdict_machine(
+        return crate::guard_machine::record_verdict_machine_with_hosts(
             env,
             cwd,
             command,
             argv,
             rule,
             disposition,
+            hosts,
         );
     }
     let Some((sdir, role_s)) = studio_role_from_env(env) else {
@@ -318,6 +368,7 @@ pub(crate) fn record_verdict(
         argv,
         rule,
         disposition,
+        hosts,
     )
 }
 
@@ -390,6 +441,23 @@ pub(crate) fn run_in_with_stdin(
                 );
                 let msg = format!(
                     "refused by backlot ({rule}): sent to the person as a card; wait for the result"
+                );
+                return (ExitCode::from(126), Some(msg));
+            }
+            GuardVerdict::RemoteCard { hosts, command } => {
+                let _ = record_verdict_with_hosts(
+                    env,
+                    &m.cwd,
+                    &command,
+                    &m.argv,
+                    Some("remote connection"),
+                    RefusalDisposition::Card,
+                    &hosts,
+                );
+                let msg = crate::guard_remote::remote_refusal_message(
+                    info.remote_role_key.as_deref(),
+                    &hosts,
+                    &info.remote_declined,
                 );
                 return (ExitCode::from(126), Some(msg));
             }

@@ -8,11 +8,12 @@ use crate::guard_git::{GitContext, classify_git, classify_pre_push};
 
 const COMMAND_CAP: usize = 200;
 
-/// 3-way guard classification for outward commands (push-perms spec §2.1).
+/// 4-way guard classification for outward commands.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum GuardVerdict {
     Allow,
     Card { command: String, rule: String },
+    RemoteCard { hosts: Vec<String>, command: String },
     Refuse { command: String, rule: String },
 }
 
@@ -67,6 +68,13 @@ pub(crate) fn classify_with_context(
     let mut argv = Vec::with_capacity(args.len() + 1);
     argv.push(name.to_string());
     argv.extend(args.iter().cloned());
+    if crate::guard_remote::is_remote_transport_program(name) {
+        return GuardMatch {
+            verdict: crate::guard_remote::classify_remote(name, args, ctx),
+            argv,
+            cwd: ctx.cwd.to_path_buf(),
+        };
+    }
     let verdict = match (classify_non_git(name, args), ctx.snapshot_error) {
         (GuardVerdict::Card { command, rule }, Some(err)) => GuardVerdict::Refuse {
             command,
@@ -81,9 +89,10 @@ pub(crate) fn classify_with_context(
     }
 }
 
-/// Format `raw` on one line capped at [`COMMAND_CAP`] characters.
+/// Redact credentials and format `raw` on one line capped at [`COMMAND_CAP`] characters.
 pub(crate) fn cap_command(raw: &str) -> String {
-    let single: String = raw
+    let redacted = backlot_model::redact::redact_command(raw);
+    let single: String = redacted
         .chars()
         .map(|c| {
             if matches!(c, '\r' | '\n' | '\0') {
@@ -224,9 +233,6 @@ fn classify_non_git(name: &str, args: &[String]) -> GuardVerdict {
         "systemd-run" => Some(("detaching from the role's tree", false)),
         "tmux" => is_tmux_detached(args).then_some(("detaching from the role's tree", false)),
         "backlot" => backlot_person_only_rule(args).map(|r| (r, false)),
-        "scp" => Some(("remote transport", false)),
-        "rsync" => is_rsync_refused(args).then_some(("remote transport", false)),
-        "ssh" => is_ssh_refused(args).then_some(("remote transport", false)),
         "npm" => is_npm_refused(args).then_some(("publish", false)),
         "cargo" => is_cargo_refused(args).then_some(("publish", false)),
         _ => None,
@@ -253,7 +259,7 @@ fn classify_non_git(name: &str, args: &[String]) -> GuardVerdict {
 }
 
 /// Legacy refusal check for `refused_command` callers: returns `Some(cmd)` on
-/// both `Refuse` and `Card` for non-git commands.
+/// `Refuse`, `Card`, or `RemoteCard` for non-git commands.
 #[cfg(test)]
 pub(crate) fn refused_command(name: &str, args: &[String]) -> Option<String> {
     if name == "git-push" {
@@ -263,9 +269,25 @@ pub(crate) fn refused_command(name: &str, args: &[String]) -> Option<String> {
         };
         return Some(cap_command(&raw));
     }
+    if crate::guard_remote::is_remote_transport_program(name) {
+        let policy = backlot_model::event::PushPolicy::default();
+        let env = crate::cli::Env::default();
+        let ctx = GitContext {
+            remote_role_key: Some("actor-a"),
+            ..GitContext::bare(&policy, std::path::Path::new("."), &env)
+        };
+        return match crate::guard_remote::classify_remote(name, args, &ctx) {
+            GuardVerdict::Allow => None,
+            GuardVerdict::Card { command, .. }
+            | GuardVerdict::RemoteCard { command, .. }
+            | GuardVerdict::Refuse { command, .. } => Some(command),
+        };
+    }
     match classify_non_git(name, args) {
         GuardVerdict::Allow => None,
-        GuardVerdict::Card { command, .. } | GuardVerdict::Refuse { command, .. } => Some(command),
+        GuardVerdict::Card { command, .. }
+        | GuardVerdict::RemoteCard { command, .. }
+        | GuardVerdict::Refuse { command, .. } => Some(command),
     }
 }
 
@@ -347,74 +369,6 @@ fn backlot_person_only_rule(args: &[String]) -> Option<&'static str> {
         ("machine", "install") => Some("machine install"),
         _ => None,
     }
-}
-
-fn has_host_colon(arg: &str) -> bool {
-    arg.find(':')
-        .is_some_and(|colon| colon > 0 && !arg[..colon].contains('/'))
-}
-
-fn is_rsync_refused(args: &[String]) -> bool {
-    const VALUE_FLAGS: &[&str] = &["-e", "--rsh"];
-    let mut after_dd = false;
-    let mut i = 0;
-    while i < args.len() {
-        let a = args[i].as_str();
-        if !after_dd && a == "--" {
-            after_dd = true;
-            i += 1;
-            continue;
-        }
-        if !after_dd && VALUE_FLAGS.contains(&a) {
-            i += 2;
-            continue;
-        }
-        if !after_dd && a.starts_with('-') {
-            i += 1;
-            continue;
-        }
-        if has_host_colon(a) {
-            return true;
-        }
-        i += 1;
-    }
-    false
-}
-
-fn is_ssh_refused(args: &[String]) -> bool {
-    // OpenSSH options whose single-letter flag consumes an argument.
-    const SSH_VAL_OPTS: &str = "BbcDEeFIiJlmOopQRSWw";
-    let mut after_dd = false;
-    let mut positionals = 0usize;
-    let mut i = 0;
-    while i < args.len() {
-        let a = args[i].as_str();
-        if !after_dd && a == "--" {
-            after_dd = true;
-            i += 1;
-            continue;
-        }
-        if !after_dd && a.starts_with('-') && a.len() > 1 {
-            let mut consumes_next = false;
-            let mut chars = a[1..].chars();
-            while let Some(c) = chars.next() {
-                if SSH_VAL_OPTS.contains(c) {
-                    if chars.as_str().is_empty() {
-                        consumes_next = true;
-                    }
-                    break;
-                }
-            }
-            i += if consumes_next { 2 } else { 1 };
-            continue;
-        }
-        positionals += 1;
-        if positionals >= 2 {
-            return true;
-        }
-        i += 1;
-    }
-    false
 }
 
 fn is_npm_refused(args: &[String]) -> bool {

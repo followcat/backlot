@@ -44,6 +44,8 @@ pub mod progress;
 pub mod push_policy;
 pub mod recast;
 pub mod records;
+pub mod redact;
+mod redact_spans;
 pub mod reduce;
 pub mod refusal;
 pub mod repo_notes;

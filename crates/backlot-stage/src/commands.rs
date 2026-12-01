@@ -802,7 +802,8 @@ pub fn build(caller: &Caller, cmd: Cmd, env: &Env, base: &Path) -> Result<Pendin
                 .unwrap_or_else(|| PathBuf::from("."))
                 .to_string_lossy()
                 .into_owned();
-            let cmd_s = command.unwrap_or_else(|| argv.join(" "));
+            let cmd_s =
+                crate::guard_rules::cap_command(&command.unwrap_or_else(|| argv.join(" ")));
             Ok(Box::new(move |_, _| {
                 Ok(pending(
                     EventKind::OutwardRequested {
@@ -812,6 +813,27 @@ pub fn build(caller: &Caller, cmd: Cmd, env: &Env, base: &Path) -> Result<Pendin
                         cwd: cwd_s,
                         argv,
                         why,
+                        hosts: Vec::new(),
+                    },
+                    by,
+                    Vec::new(),
+                ))
+            }))
+        }
+        Cmd::AskRemote { hosts, why } => {
+            let role = caller.role.clone();
+            let task = caller.task.clone();
+            let cmd_s = format!("backlot ask --remote {}", hosts.join(","));
+            Ok(Box::new(move |_, _| {
+                Ok(pending(
+                    EventKind::OutwardRequested {
+                        role,
+                        task,
+                        command: cmd_s,
+                        cwd: ".".into(),
+                        argv: Vec::new(),
+                        why,
+                        hosts,
                     },
                     by,
                     Vec::new(),
@@ -1332,4 +1354,35 @@ pub(crate) fn validate_ask_run(
     argv: &[String],
 ) -> Result<(String, PathBuf), Fail> {
     crate::hcard_outward::validate_ask_run(sdir, state, caller, env, argv)
+}
+
+/// Validate `backlot ask --remote` against the role's key and current remote grants.
+pub(crate) fn validate_ask_remote(
+    state: &StudioState,
+    caller: &Caller,
+    hosts: &[String],
+) -> Result<(), Fail> {
+    if caller.role == "user" {
+        return Err(Fail::refused("ask --remote is for a studio role"));
+    }
+    let Some(role_key) = backlot_model::permit::resolve_role_key(state, &caller.role) else {
+        return Err(Fail::refused(format!(
+            "cannot resolve role key for '{}'",
+            caller.role
+        )));
+    };
+    if role_key == "hollywood" {
+        return Err(Fail::refused("hollywood cannot request remote host access"));
+    }
+    if hosts.is_empty() {
+        return Err(Fail::refused("ask --remote needs at least one host"));
+    }
+    let granted = backlot_model::permit::remote_hosts_for(state, &role_key);
+    if hosts.iter().all(|h| granted.contains(h)) {
+        return Err(Fail::refused(format!(
+            "{role_key} already has remote access to {}",
+            hosts.join(", ")
+        )));
+    }
+    Ok(())
 }

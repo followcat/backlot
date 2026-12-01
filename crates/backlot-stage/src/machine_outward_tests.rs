@@ -299,7 +299,8 @@ fn machine_ask_run_end_to_end_proposes_applies_and_executes_remotely() {
 
     let exit = std::thread::scope(|s| {
         let handle = s.spawn(|| maybe_role(&argv, &menv).expect("handled"));
-        for _ in 0..80 {
+        let start = Instant::now();
+        while start.elapsed() < Duration::from_secs(10) {
             std::thread::sleep(Duration::from_millis(15));
             let _ = rt.block_on(crate::role_consume::drain_studio(
                 &stage,
@@ -308,7 +309,7 @@ fn machine_ask_run_end_to_end_proposes_applies_and_executes_remotely() {
                 "acme",
                 crate::live::now_ms(),
             ));
-            if load_state(&sdir).unwrap().outward_requests.len() == 1 {
+            if handle.is_finished() && load_state(&sdir).unwrap().outward_requests.len() == 1 {
                 break;
             }
         }
@@ -435,6 +436,7 @@ fn machine_ask_run_refuses_drift_planted_config_and_broken_snapshot() {
                     cwd: work.to_string_lossy().into_owned(),
                     argv: ok_argv,
                     why: Some("release".into()),
+                    hosts: Vec::new(),
                 },
             ),
             files: Vec::new(),
@@ -523,6 +525,7 @@ fn machine_outward_timeout_and_gh_pr_unpushed_precondition() {
                         "feat".into(),
                     ],
                     why: Some("open pr".into()),
+                    hosts: Vec::new(),
                 },
             ),
             files: Vec::new(),
@@ -570,6 +573,7 @@ fn machine_outward_timeout_and_gh_pr_unpushed_precondition() {
                         "HEAD:main".into(),
                     ],
                     why: Some("ship".into()),
+                    hosts: Vec::new(),
                 },
             ),
             files: Vec::new(),
@@ -606,5 +610,160 @@ fn machine_outward_timeout_and_gh_pr_unpushed_precondition() {
             .any(|c| c.card == 1 && c.outcome == OutwardOutcome::TimedOut),
         "{:?}",
         sstate.outward_completions
+    );
+}
+
+#[test]
+fn machine_ask_remote_grants_and_refreshes_snapshot() {
+    use backlot_model::hollywood::CardAction;
+    use backlot_model::permit::PermitKind;
+    use std::process::ExitCode;
+
+    let root = tmp("remote-card");
+    let (sdir, mbase, work, _bare, _head, user_env) = setup_machine_repo(&root);
+    let hdir = hollywood_dir(&root);
+    let core = FakeHcCore::spawn(root.join("hc.sock"), "core-a");
+
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let mut stage = rt.block_on(stage_on(&core, &root, &sdir));
+    let mut docs = RoleDocs::load(&sdir);
+    let (_rid, token) = docs
+        .issue("acme", "actor-t1-c1", "bl-acme-actor-t1-c1", 1)
+        .unwrap();
+    let mut menv = role_env(&token, &core.socket);
+    menv.vars.insert(
+        "BACKLOT_MACHINE_BASE".into(),
+        mbase.to_string_lossy().into_owned(),
+    );
+    menv.vars
+        .insert("BACKLOT_ROLE".into(), "actor-t1-c1".into());
+    menv.vars.insert("BACKLOT_TASK".into(), "t1".into());
+    let snap_path = mbase.join("guard.json").to_string_lossy().into_owned();
+    let sig_path = root.join("signals.jsonl").to_string_lossy().into_owned();
+    let hook_args = vec![
+        "--file".into(),
+        sig_path,
+        "--runner".into(),
+        "claude".into(),
+    ];
+    let hook_payload = br#"{"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"ssh ops@deploy.example.com uptime"}}"#;
+
+    // Before approval, hook denies ssh ops@deploy.example.com with a remote-card hint.
+    let mut before_out = Vec::new();
+    let mut before_in: &[u8] = hook_payload;
+    let before_code = crate::hook::run_io_env(
+        &hook_args,
+        &menv,
+        &work,
+        Duration::from_secs(2),
+        &mut before_in,
+        &mut before_out,
+    );
+    assert_eq!(before_code, ExitCode::SUCCESS);
+    let before_text = String::from_utf8_lossy(&before_out);
+    assert!(
+        before_text.contains("\"deny\"") && before_text.contains("deploy.example.com"),
+        "{before_text}"
+    );
+
+    let argv: Vec<String> = [
+        "ask",
+        "--remote",
+        "ops@deploy.example.com",
+        "--why",
+        "inspect staging logs",
+    ]
+    .iter()
+    .map(|s| s.to_string())
+    .collect();
+    let exit = std::thread::scope(|s| {
+        let handle = s.spawn(|| maybe_role(&argv, &menv).expect("handled"));
+        let start = Instant::now();
+        while start.elapsed() < Duration::from_secs(10) {
+            std::thread::sleep(Duration::from_millis(15));
+            let _ = rt.block_on(crate::role_consume::drain_studio(
+                &stage,
+                &mut docs,
+                &sdir,
+                "acme",
+                crate::live::now_ms(),
+            ));
+            if handle.is_finished() && load_state(&sdir).unwrap().outward_requests.len() == 1 {
+                break;
+            }
+        }
+        handle.join().unwrap()
+    });
+    assert_eq!(exit, ExitCode::SUCCESS);
+    stage
+        .cached
+        .insert("acme".into(), load_state(&sdir).unwrap());
+    rt.block_on(stage.propose_outward_async(&hdir)).unwrap();
+    let hstate = load_hstate(&hdir).unwrap();
+    assert_eq!(hstate.cards.len(), 1);
+    assert!(matches!(
+        &hstate.cards[&1].action,
+        CardAction::RemoteAccess { hosts, .. } if hosts == &vec!["deploy.example.com".to_string()]
+    ));
+
+    ok(&user_env, "card apply c1");
+    rt.block_on(stage.hcards_async(&hdir)).unwrap();
+    assert_eq!(load_hstate(&hdir).unwrap().cards[&1].state, CardState::Done);
+
+    let sstate = load_state(&sdir).unwrap();
+    assert!(sstate.permits.values().any(|p| {
+        p.kind == PermitKind::Remote
+            && p.role.as_deref() == Some("actor-a")
+            && p.rule == "deploy.example.com"
+            && p.outward
+            && p.runner == "stage"
+    }));
+    let (events, _) = crate::store::load_events(&sdir).unwrap();
+    assert!(events.iter().any(|e| {
+        matches!(&e.kind, EventKind::PermitGranted { rule, .. } if rule == "deploy.example.com")
+            && e.by.role == "user"
+    }));
+    let write = core
+        .writes()
+        .into_iter()
+        .rev()
+        .find(|w| w.on.as_deref() == Some("host-b") && w.path == snap_path)
+        .expect("RemoteAccess approval must sync updated guard.json to machine");
+    let updated: GuardSnapshot = serde_json::from_slice(&write.body).unwrap();
+    assert_eq!(
+        updated.remote_role_key("actor-t1-c1").as_deref(),
+        Some("actor-a")
+    );
+    assert!(
+        updated
+            .remote_hosts_for("actor-a")
+            .contains("deploy.example.com"),
+        "{updated:?}"
+    );
+
+    std::fs::write(mbase.join("guard.json"), &write.body).unwrap();
+    let mut after_out = Vec::new();
+    let mut after_in: &[u8] = hook_payload;
+    let after_code = crate::hook::run_io_env(
+        &hook_args,
+        &menv,
+        &work,
+        Duration::from_secs(2),
+        &mut after_in,
+        &mut after_out,
+    );
+    assert_eq!(
+        after_code,
+        ExitCode::SUCCESS,
+        "{}",
+        String::from_utf8_lossy(&after_out)
+    );
+    let after_text = String::from_utf8_lossy(&after_out);
+    assert!(
+        after_text.contains("\"allow\"") && after_text.contains("remote connection granted"),
+        "{after_text}"
     );
 }

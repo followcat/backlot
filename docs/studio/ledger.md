@@ -97,7 +97,7 @@ prints `already at ledger v1`.
 | `stage.answered` | role, dialog (`folder-trust`), key, working directory — `stage` only |
 | `ask.answered` / `ask.acknowledged` | role, target ask seq — `stage` / `user` only |
 | `role.progress` | role, optional task, one-line `text` (<= 200 chars) — any live studio role |
-| `outward.requested` | role, optional task, `command`, `cwd`, `argv`, optional `why` — explicit `backlot ask --run` card request |
+| `outward.requested` | role, optional task, `command`, `cwd`, `argv`, optional `why`, optional `hosts` — explicit `backlot ask --run` or `backlot ask --remote` card request |
 | `outward.completed` | `card`, `source_seq`, `outcome` (`Succeeded`/`Failed`/`TimedOut`/`Denied`/`Stale`), optional `exit_code`, `output_tail`, optional `log_file` — `stage` only |
 | `design.opened` | `version`, `round`, `suggest_skip` (`bool`, omitted when `false`), optional `reason`, `doc_file` — `producer` or `user` |
 | `design.entry` | `version`, `round`, `slot` (`proposal` / `buildability` / `summary` / `user_input` / `supplement`), `file`, optional `source` (`tell` / `hook` / `producer_note`), `refs` (`u64[]`, omitted when empty), `questions` (`DesignQuestion[]`: `{ id, prompt, recommendation, section_ref? }`, up to 3, omitted when empty), optional `checks` (`CheckDecl[]` with `origin: "design"` when `slot == "buildability"`, omitted when empty) |

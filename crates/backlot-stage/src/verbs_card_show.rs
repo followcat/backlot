@@ -144,12 +144,26 @@ pub(crate) fn card_show(base: &Path, env: &Env, id: u64) -> Result<CardShowResul
         None
     };
 
+    let mut action = card.action.clone();
+    match &mut action {
+        CardAction::RemoteAccess { command, .. } => {
+            *command = backlot_model::redact::redact_command(command);
+        }
+        CardAction::Outward {
+            argv, remote_url, ..
+        } => {
+            *argv = backlot_model::redact::redact_argv(argv);
+            *remote_url = backlot_model::redact::redact_command(remote_url);
+        }
+        _ => {}
+    }
+
     Ok(CardShowResult {
         id: format!("c{}", card.seq),
         seq: card.seq,
         state: card.state.as_str().into(),
-        action_label: card.action.label(),
-        action: card.action.clone(),
+        action_label: action.label(),
+        action,
         base: card.base.clone(),
         why: card.why.clone(),
         by: card.by.clone(),
@@ -308,6 +322,7 @@ pub(crate) fn format_card_show(res: &CardShowResult) -> String {
         ));
     }
     crate::hcard_outward::append_outward_preview(&mut out, &res.action);
+    crate::hcard_remote::append_remote_preview(&mut out, &res.action);
     if let CardAction::RepoNote {
         repo,
         entry_id,
