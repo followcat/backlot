@@ -30,6 +30,7 @@ pub(crate) fn eligible(role: &str, task: Option<TaskStatus>, work: Work) -> bool
 }
 
 /// Whether `evidence` indicates `role` is stalled at `now_ms` under `limit_ms`.
+#[cfg(test)]
 pub(crate) fn stalled(
     role: &str,
     task: Option<TaskStatus>,
@@ -114,8 +115,13 @@ impl crate::daemon::Stage {
         now_ms: u64,
     ) -> Result<(), Fail> {
         let (dir, state, role) = (w.dir, w.state, w.role);
+        let machine = state.studio.as_ref().and_then(|s| s.machine.as_deref());
+        if self.is_machine_down(machine) {
+            return Ok(());
+        }
+        let floor_ms = self.line_up_since(machine);
         let pair = (studio.to_string(), role.to_string());
-        self.check_looping_alert(dir, state, role, now_ms)?;
+        self.check_looping_alert(dir, state, role, now_ms, floor_ms)?;
         let Some(screen) = self.screens.borrow().get(&pair).cloned() else {
             return Ok(());
         };
@@ -228,12 +234,22 @@ impl crate::daemon::Stage {
                 )
             } else {
                 ev.clear_raised();
-                let raise = stalled(role, task, work, ev, now_ms, limit_ms).then(|| ev.clone());
+                let raise = (eligible(role, task, work)
+                    && ev.is_stalled_floored(now_ms, limit_ms, floor_ms))
+                .then(|| ev.clone());
                 (None, raise, change_ms, blocked)
             }
         };
 
-        self.check_no_progress_alert(dir, state, role, work_change_ms, &blocked_intervals, now_ms)?;
+        self.check_no_progress_alert(
+            dir,
+            state,
+            role,
+            work_change_ms,
+            &blocked_intervals,
+            now_ms,
+            floor_ms,
+        )?;
 
         if let Some((target, reason)) = cleared_action {
             record(
@@ -261,7 +277,7 @@ impl crate::daemon::Stage {
                     account: None,
                     reset_at_ms: None,
                 },
-                move |seq| stall_detail(&ev_snap, now_ms, seq),
+                move |seq| stall_detail(&ev_snap, now_ms, seq, floor_ms),
             )
             .await?;
             if let Some(ev) = self.liveness.borrow_mut().get_mut(&pair) {
@@ -278,6 +294,7 @@ impl crate::daemon::Stage {
         state: &StudioState,
         role: &str,
         now_ms: u64,
+        floor_ms: u64,
     ) -> Result<(), Fail> {
         if let Some(open) = state
             .open_attention()
@@ -294,7 +311,9 @@ impl crate::daemon::Stage {
             }
             return Ok(());
         }
-        if let Some(alert) = crate::liveness_progress::evaluate_looping(state, role, now_ms) {
+        if let Some(alert) =
+            crate::liveness_progress::evaluate_looping_floored(state, role, now_ms, floor_ms)
+        {
             record(
                 dir,
                 EventKind::AttentionRaised {
@@ -311,6 +330,7 @@ impl crate::daemon::Stage {
         Ok(())
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn check_no_progress_alert(
         &self,
         dir: &std::path::Path,
@@ -319,6 +339,7 @@ impl crate::daemon::Stage {
         work_change_ms: Option<u64>,
         blocked_intervals: &[(u64, u64)],
         now_ms: u64,
+        floor_ms: u64,
     ) -> Result<(), Fail> {
         if let Some(open) = state
             .open_attention()
@@ -337,12 +358,13 @@ impl crate::daemon::Stage {
             }
             return Ok(());
         }
-        if let Some(alert) = crate::liveness_progress::evaluate_no_progress(
+        if let Some(alert) = crate::liveness_progress::evaluate_no_progress_floored(
             state,
             role,
             work_change_ms,
             blocked_intervals,
             now_ms,
+            floor_ms,
         ) {
             record(
                 dir,
@@ -362,8 +384,8 @@ impl crate::daemon::Stage {
 }
 
 /// Format the `detail` field of `AttentionRaised` (`STALLED`).
-pub(crate) fn stall_detail(ev: &Evidence, now_ms: u64, seq: u64) -> String {
-    let silent_s = now_ms.saturating_sub(ev.silence_start_ms()) / 1000;
+pub(crate) fn stall_detail(ev: &Evidence, now_ms: u64, seq: u64, floor_ms: u64) -> String {
+    let silent_s = now_ms.saturating_sub(ev.silence_start_ms_floored(floor_ms)) / 1000;
     if let Some((argv, since_ms)) = ev.lock_wait() {
         let dur = age_short(now_ms.saturating_sub(since_ms));
         return format!("waiting on: {argv} for {dur}; screen saved to attention/{seq}.txt");

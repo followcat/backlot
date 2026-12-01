@@ -20,7 +20,6 @@
 use std::collections::HashSet;
 use std::path::Path;
 
-use backlot_model::req_wire::validate_timestamp;
 use backlot_model::role_wire::{
     MAX_ROLE_QUEUE, ROLE_ACK_SCHEMA, ROLE_REQ_SCHEMA, RoleAck, RoleAckDoc, RoleEnvelope,
     RoleReqDoc, role_ack_doc, role_req_doc,
@@ -80,14 +79,15 @@ async fn drain_one(
         None => return Ok(0),
     };
     let req_name = role_req_doc(&rid);
-    let got = stage
+    let got_res = stage
         .client
         .doc_get(DocGetParams {
             name: req_name.clone(),
             on: Some(machine.clone()),
         })
-        .await
-        .map_err(Fail::call)?;
+        .await;
+    stage.observe_machine_call(Some(&machine), &got_res, now_ms);
+    let got = got_res.map_err(Fail::call)?;
     if got.value.is_null() {
         return Ok(0);
     }
@@ -139,7 +139,9 @@ async fn drain_one(
 
         let ack = if idx >= MAX_ROLE_QUEUE {
             RoleAck::err(&envelope.req_id, now_ms, "the hub is behind")
-        } else if let Err(msg) = validate_timestamp(envelope.ts_ms, now_ms) {
+        } else if let Err(msg) =
+            stage.validate_role_timestamp(Some(&machine), envelope.ts_ms, now_ms)
+        {
             RoleAck::err(&envelope.req_id, now_ms, msg)
         } else {
             match envelope.parse_action() {

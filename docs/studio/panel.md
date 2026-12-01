@@ -326,6 +326,7 @@ escalation flag. The class decides what a person row shows; the raw reason never
 | `cursor dir was open` | info | the role's details only, dimmed |
 | `hooks unavailable` | info | the role's details only, dimmed |
 | `no progress` | info | low-noise note (`2 × stall_limit_s` active coding time without work-area changes; routed to director, never counts toward needs-you or stops the studio) |
+| `machine line down` | info | raised after 60 s disconnect (`paused` on machine studios until reconnect; cleared with outage length) |
 
 A `stuck` episode that escalates — a director-handled `permission prompt` when the director is
 blocked, not live, or unanswered past ten minutes (`default_stall_limit_s`), `rate limited` or

@@ -10,6 +10,15 @@ v0.1.20), see [hc-tui's changelog](https://github.com/followcat/hc-tui/blob/main
 
 ## Unreleased
 
+### Added
+
+- **Machine studios: a dropped line pauses instead of failing (B4 slice 9).** When the line between the hub and a machine drops, that machine's studios pause:
+  - Their roles show `paused` and how long the line has been down. None is marked lost, restarted, nudged or reported stalled, and their idle clocks start again from the reconnect.
+  - Messages to them wait and are delivered once, in order, after the reconnect and the version check.
+  - A role command made during the outage exits with code 75 and is recorded once when the line returns.
+  - After 60 s the studio shows one informational `machine line down` notice, cleared on reconnect.
+  With this slice, machine studios (B4) are complete. See [docs/studio/server.md](docs/studio/server.md).
+
 ## 0.5.8 — 2026-12-01
 
 ### Changed

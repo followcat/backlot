@@ -172,7 +172,8 @@ impl Stage {
                 && crate::cli::valid_studio_name(&studio)
             {
                 let sdir = store::studio_dir(&self.base, &studio);
-                self.sync_guard_snapshot(&studio, &sdir, false).await;
+                self.sync_guard_snapshot_at(&studio, &sdir, false, now_ms)
+                    .await;
             }
         }
         self.reconcile_cancelled_outward();

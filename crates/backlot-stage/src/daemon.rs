@@ -55,6 +55,8 @@ pub(crate) struct Inventory {
     pub(crate) finished: Vec<reconcile::LiveTerminal>,
     /// Address → what the program reports doing, for the summary.
     pub(crate) doing: BTreeMap<String, String>,
+    /// Known remote machines reported alongside `terminal.list`.
+    pub(crate) machines: Vec<hc_proto::machine::MachineView>,
 }
 
 /// Every live terminal the core knows — and, once a studio has
@@ -64,7 +66,7 @@ pub(crate) struct Inventory {
 /// asked for live terminals only, so its older tombstones cost
 /// nothing; one that does not report finished records simply reports
 /// none, and the sweep then leaves the panes as they were.
-async fn live_terminals(client: &Client, finished: bool) -> Result<Inventory, Fail> {
+pub(crate) async fn live_terminals(client: &Client, finished: bool) -> Result<Inventory, Fail> {
     let list = client
         .terminal_list(ListParams {
             all: finished,
@@ -76,6 +78,7 @@ async fn live_terminals(client: &Client, finished: bool) -> Result<Inventory, Fa
         terms: Vec::new(),
         finished: Vec::new(),
         doing: BTreeMap::new(),
+        machines: list.machines,
     };
     for t in list.terminals {
         if t.state == "finished"
@@ -248,6 +251,8 @@ pub(crate) struct Stage {
     /// with `<state>/machines/<machine>.stamp` (B4 slice 8).
     pub(crate) machine_handshakes:
         std::cell::RefCell<BTreeMap<String, crate::machine_backlot::CachedHandshake>>,
+    /// Per-machine hub↔machine line tracker (B4 slice 9).
+    pub(crate) machine_lines: std::cell::RefCell<crate::machine_line::MachineLines>,
     /// `machine` → `<machine state dir>` discovered during handshake so
     /// `ensure_machine_area` does not repeat `state_dir_sh()`.
     pub(crate) machine_state_dirs: std::cell::RefCell<BTreeMap<String, String>>,
@@ -631,7 +636,217 @@ impl Stage {
     /// never enough to stop, adopt or drop. One studio's bad ledger
     /// or failing pass logs and skips it; the others carry on, and
     /// only a lost core (`Fail::Core`) ends the stage.
+    /// Timestamp when `machine` went down, or `None` for local/up.
+    pub(crate) fn machine_down_since(&self, machine: Option<&str>) -> Option<u64> {
+        self.machine_lines.borrow().down_since(machine)
+    }
+
+    /// Whether `machine` is down. Local (`None`) is never down.
+    pub(crate) fn is_machine_down(&self, machine: Option<&str>) -> bool {
+        self.machine_lines.borrow().is_down(machine)
+    }
+
+    /// Idleness/stall clock floor for `machine` (`line_up_since` on reconnect, `0` otherwise).
+    pub(crate) fn line_up_since(&self, machine: Option<&str>) -> u64 {
+        self.machine_lines.borrow().line_up_since(machine)
+    }
+
+    /// Record that `machine` went down at `now_ms`, invalidating its cached
+    /// version handshake so reconnect re-verifies it first.
+    pub(crate) fn mark_machine_down(&self, machine: Option<&str>, now_ms: u64) {
+        let Some(name) = machine else {
+            return;
+        };
+        if self
+            .machine_lines
+            .borrow_mut()
+            .mark_down(Some(name), now_ms)
+        {
+            self.machine_handshakes.borrow_mut().remove(name);
+            crate::stagelog::stage_log!("line to machine {name} down");
+        }
+    }
+
+    /// Record that `machine` reconnected at `now_ms`.
+    pub(crate) fn mark_machine_up(&self, machine: Option<&str>, now_ms: u64) {
+        let Some(name) = machine else {
+            return;
+        };
+        if self.machine_lines.borrow_mut().mark_up(Some(name), now_ms) {
+            crate::stagelog::stage_log!("line to machine {name} back");
+        }
+    }
+
+    /// Update machine line states from `terminal.list` / inventory `machines`.
+    pub(crate) fn observe_inventory(&self, inv: &Inventory, now_ms: u64) {
+        for mv in &inv.machines {
+            if mv.state == "connected" {
+                self.mark_machine_up(Some(&mv.name), now_ms);
+            } else {
+                self.mark_machine_down(Some(&mv.name), now_ms);
+            }
+        }
+    }
+
+    /// Update machine line state from the outcome of an `{on: M}` RPC call.
+    pub(crate) fn observe_machine_call<T>(
+        &self,
+        machine: Option<&str>,
+        res: &Result<T, hc_proto::client::CallError>,
+        now_ms: u64,
+    ) {
+        let Some(name) = machine else {
+            return;
+        };
+        match res {
+            Ok(_) => self.mark_machine_up(Some(name), now_ms),
+            Err(err) if crate::driver::is_line_down_call_error(err) => {
+                self.mark_machine_down(Some(name), now_ms);
+            }
+            Err(_) => {}
+        }
+    }
+
+    pub(crate) fn needs_reconnect_handshake(&self, machine: Option<&str>) -> bool {
+        self.machine_lines
+            .borrow()
+            .needs_reconnect_handshake(machine)
+    }
+
+    pub(crate) fn clear_reconnect_handshake(&self, machine: &str) {
+        self.machine_lines
+            .borrow_mut()
+            .clear_reconnect_handshake(machine);
+    }
+
+    /// Validate a role request doc timestamp excluding outage durations on `machine`.
+    pub(crate) fn validate_role_timestamp(
+        &self,
+        machine: Option<&str>,
+        req_ts_ms: u64,
+        now_ms: u64,
+    ) -> Result<(), &'static str> {
+        if req_ts_ms > now_ms && req_ts_ms - now_ms > backlot_model::req_wire::REQ_FUTURE_SKEW_MS {
+            return Err("request timestamp in the future");
+        }
+        if req_ts_ms < now_ms
+            && self
+                .machine_lines
+                .borrow()
+                .connected_age_ms(machine, req_ts_ms, now_ms)
+                > backlot_model::req_wire::REQ_TTL_MS
+        {
+            return Err("request expired");
+        }
+        Ok(())
+    }
+
+    /// Wrap `self.exec_bridge` so any `ExecError::Unavailable` sets `flag`.
+    pub(crate) fn tracked_exec_bridge(
+        &self,
+        flag: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    ) -> crate::remote_git::ExecBridge {
+        let inner = self.exec_bridge.clone();
+        std::sync::Arc::new(move |params| {
+            let res = (inner)(params);
+            if let Err(ref e) = res
+                && e.is_unavailable()
+            {
+                flag.store(true, std::sync::atomic::Ordering::Relaxed);
+            }
+            res
+        })
+    }
+
+    /// Wrap `self.files_bridge` so any `ExecError::Unavailable` sets `flag`.
+    pub(crate) fn tracked_file_bridge(
+        &self,
+        flag: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    ) -> crate::remote_git::FileBridge {
+        let inner = self.files_bridge.clone();
+        std::sync::Arc::new(move |req| {
+            let res = (inner)(req);
+            if let Err(ref e) = res
+                && e.is_unavailable()
+            {
+                flag.store(true, std::sync::atomic::Ordering::Relaxed);
+            }
+            res
+        })
+    }
+
+    fn sync_line_down_attention(
+        &self,
+        dir: &Path,
+        fallback_state: &StudioState,
+        machine: Option<&str>,
+        now_ms: u64,
+    ) -> Result<bool, Fail> {
+        let Some(m) = machine else {
+            return Ok(false);
+        };
+        let fresh = store::load_state(dir).ok();
+        let state = fresh.as_ref().unwrap_or(fallback_state);
+        if state.finished.is_some() {
+            return Ok(false);
+        }
+        const LINE_DOWN_ATTN_MS: u64 = 60_000;
+        let down_since = self.machine_down_since(Some(m));
+        let open: Vec<backlot_model::state::Attention> = state
+            .open_attention()
+            .filter(|a| a.reason == crate::reasons::MACHINE_LINE_DOWN)
+            .cloned()
+            .collect();
+        let mut changed = false;
+        match down_since {
+            Some(since_ms) => {
+                if open.is_empty() && now_ms.saturating_sub(since_ms) >= LINE_DOWN_ATTN_MS {
+                    let dur = backlot_model::event::age_short(now_ms.saturating_sub(since_ms));
+                    crate::act::record(
+                        dir,
+                        backlot_model::event::EventKind::AttentionRaised {
+                            role: "stage".into(),
+                            reason: crate::reasons::MACHINE_LINE_DOWN.into(),
+                            detail: format!("line to {m} down for {dur}"),
+                            needs_user: false,
+                            account: None,
+                            reset_at_ms: None,
+                        },
+                    )?;
+                    changed = true;
+                }
+            }
+            None => {
+                for attn in open {
+                    let dur_ms = self
+                        .machine_lines
+                        .borrow()
+                        .last_outage_duration_ms(m)
+                        .unwrap_or_else(|| now_ms.saturating_sub(attn.ts_ms));
+                    let dur = backlot_model::event::age_short(dur_ms);
+                    crate::act::record(
+                        dir,
+                        backlot_model::event::EventKind::AttentionCleared {
+                            target: attn.seq,
+                            reason: Some(format!("line to {m} back after {dur}")),
+                        },
+                    )?;
+                    changed = true;
+                }
+            }
+        }
+        Ok(changed)
+    }
+
     pub(crate) async fn tick(&mut self, live: &Inventory) -> Result<(), Fail> {
+        let now_ms = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_millis() as u64)
+            .unwrap_or(0);
+        self.tick_at(live, now_ms).await
+    }
+
+    pub(crate) async fn tick_at(&mut self, live: &Inventory, now_ms: u64) -> Result<(), Fail> {
         self.read_stage_config();
         let present: BTreeSet<String> = store::studios(&self.base)
             .map_err(|e| Fail::refused(format!("cannot read {}: {e}", self.base.display())))?
@@ -694,10 +909,7 @@ impl Stage {
         let blocked =
             watch::discovery_blocked(&self.cached, &|name| store::studio_dir(&self.base, name));
         self.found_sessions.borrow_mut().clear();
-        let now_ms = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_millis() as u64)
-            .unwrap_or(0);
+        self.observe_inventory(live, now_ms);
         for name in self.cached.keys().cloned().collect::<Vec<_>>() {
             if self.broken.contains_key(&name) {
                 continue;
@@ -749,57 +961,88 @@ impl Stage {
             return Ok(());
         }
         self.flush_suppressed_probes(name, &dir);
+        self.observe_inventory(live, now_ms);
         let state = &self.cached[name];
         if !state.unknown_kinds.is_empty() {
             return Ok(());
+        }
+        let machine = state
+            .studio
+            .as_ref()
+            .and_then(|s| s.machine.as_deref())
+            .map(str::to_owned);
+        let reloaded_after_line;
+        let state = if self.sync_line_down_attention(&dir, state, machine.as_deref(), now_ms)? {
+            reloaded_after_line = load_studio(&dir)?;
+            &reloaded_after_line
+        } else {
+            state
+        };
+        if self.is_machine_down(machine.as_deref()) {
+            self.collect_finished_deliveries(name, &dir, state, now_ms)
+                .await?;
+            self.sync_line_down_attention(&dir, state, machine.as_deref(), now_ms)?;
+            return Ok(());
+        }
+        if let Some(m) = machine.as_deref()
+            && self.needs_reconnect_handshake(Some(m))
+        {
+            if !self
+                .ensure_machine_handshake_at(&dir, state, m, now_ms)
+                .await?
+            {
+                self.sync_line_down_attention(&dir, state, Some(m), now_ms)?;
+                return Ok(());
+            }
+            self.clear_reconnect_handshake(m);
         }
         let view = reconcile::studio_view(name, &live.terms);
         for action in reconcile::reconcile(name, state, &view, now_ms) {
             if !live_ledger() {
                 return Ok(());
             }
-            self.act(name, &dir, state, &action, real_slot_free, blocked)
+            self.act_at(name, &dir, state, &action, real_slot_free, blocked, now_ms)
                 .await?;
+            if self.is_machine_down(machine.as_deref()) {
+                self.sync_line_down_attention(&dir, state, machine.as_deref(), now_ms)?;
+                return Ok(());
+            }
         }
-        // A machine studio's role documents (B4 slice 5): drain each issued
-        // rid's `bl.r.<rid>` on the machine and write its answer to
-        // `bl.a.<rid>`. A hub studio issued none, so this is a no-op and no
-        // `doc.*` traffic is made for its roles.
-        if state
-            .studio
-            .as_ref()
-            .and_then(|s| s.machine.as_ref())
-            .is_some()
-        {
-            self.sync_guard_snapshot(name, &dir, false).await;
+        if machine.is_some() {
+            self.sync_guard_snapshot_at(name, &dir, false, now_ms).await;
+            if self.is_machine_down(machine.as_deref()) {
+                self.sync_line_down_attention(&dir, state, machine.as_deref(), now_ms)?;
+                return Ok(());
+            }
             let mut docs = crate::role_docs::RoleDocs::load(&dir);
             if !docs.is_empty() {
                 match crate::role_consume::drain_studio(self, &mut docs, &dir, name, now_ms).await {
                     Ok(n) => {
                         if n > 0 {
-                            self.sync_guard_snapshot(name, &dir, false).await;
+                            self.sync_guard_snapshot_at(name, &dir, false, now_ms).await;
                         }
                     }
-                    // A dead wire ends the stage, as everywhere.
                     Err(e @ Fail::Core(_)) => return Err(e),
-                    // A machine whose line is down (or a transient failure)
-                    // logs each distinct line once, never every tick, and the
-                    // rest of the pass carries on below.
                     Err(e) => {
                         self.log_role_doc_error(name, &e);
                     }
                 }
             }
+            if self.is_machine_down(machine.as_deref()) {
+                self.sync_line_down_attention(&dir, state, machine.as_deref(), now_ms)?;
+                return Ok(());
+            }
         }
-        // A finished studio's dead panes: the kill landed, the record
-        // did not. Ownership is the `backlot.studio` label, so another
-        // studio's record and the user's own shells stay.
         for action in reconcile::finish_sweep(name, state, &live.finished) {
             if !live_ledger() {
                 return Ok(());
             }
-            self.act(name, &dir, state, &action, real_slot_free, blocked)
+            self.act_at(name, &dir, state, &action, real_slot_free, blocked, now_ms)
                 .await?;
+            if self.is_machine_down(machine.as_deref()) {
+                self.sync_line_down_attention(&dir, state, machine.as_deref(), now_ms)?;
+                return Ok(());
+            }
         }
         if !live_ledger() {
             return Ok(());
@@ -809,10 +1052,18 @@ impl Stage {
             return Ok(());
         }
         self.watch(name, &dir, state, &live.terms, now_ms).await?;
+        if self.is_machine_down(machine.as_deref()) {
+            self.sync_line_down_attention(&dir, state, machine.as_deref(), now_ms)?;
+            return Ok(());
+        }
         if !live_ledger() {
             return Ok(());
         }
         self.deliver(name, &dir, state, &live.terms, now_ms).await?;
+        if self.is_machine_down(machine.as_deref()) {
+            self.sync_line_down_attention(&dir, state, machine.as_deref(), now_ms)?;
+            return Ok(());
+        }
         if !live_ledger() {
             return Ok(());
         }
@@ -868,6 +1119,9 @@ impl Stage {
         state: &StudioState,
         now_ms: u64,
     ) -> Result<(), Fail> {
+        if self.is_machine_down(state.studio.as_ref().and_then(|s| s.machine.as_deref())) {
+            return Ok(());
+        }
         let done = {
             let mut map = self.checking.borrow_mut();
             match map.get_mut(name) {
@@ -1051,6 +1305,8 @@ impl Stage {
                 continue;
             };
             let dir = store::studio_dir(&self.base, &studio.id);
+            let floor_ms = self.line_up_since(cfg.machine.as_deref());
+            let down_since = self.machine_down_since(cfg.machine.as_deref());
             for role in &mut studio.roles {
                 role.workdir = Some(
                     workareas::role_dir(&dir, &cfg.repo, &role.role, cfg.no_git)
@@ -1059,13 +1315,14 @@ impl Stage {
                 );
                 // The dock reads `idle <n>m` from the same stretch the
                 // nudge pass keeps — only while the role is live and
-                // waiting at its prompt.
+                // waiting at its prompt (floored at reconnect time).
                 if role.state == "live" && role.work == Some(Work::Waiting) {
                     role.idle_since_ms = self
                         .idle_since
                         .borrow()
                         .get(&(studio.id.clone(), role.role.clone()))
-                        .copied();
+                        .copied()
+                        .map(|ts| ts.max(floor_ms));
                 }
                 let pair = (studio.id.clone(), role.role.clone());
                 let work = self.work.borrow().get(&pair).copied().or(role.work);
@@ -1079,6 +1336,15 @@ impl Stage {
                     terminal_live,
                     now_ms,
                 );
+                if let (Some(m), Some(since_ms)) = (cfg.machine.as_deref(), down_since)
+                    && !matches!(role.state.as_str(), "closed" | "standby")
+                {
+                    let age = backlot_model::event::age_short(now_ms.saturating_sub(since_ms));
+                    role.state = "paused".into();
+                    role.doing = Some(format!("line to {m} down since {age}"));
+                    role.since_ms = since_ms;
+                    role.idle_since_ms = None;
+                }
             }
         }
         // The optional `hollywood` object — absent unless `[hollywood]`
@@ -1252,6 +1518,7 @@ impl Stage {
             last_signal: std::cell::RefCell::new(BTreeMap::new()),
             machine_tail: std::cell::RefCell::new(BTreeMap::new()),
             machine_handshakes: std::cell::RefCell::new(BTreeMap::new()),
+            machine_lines: std::cell::RefCell::new(crate::machine_line::MachineLines::default()),
             machine_state_dirs: std::cell::RefCell::new(BTreeMap::new()),
             interrupt_track: std::cell::RefCell::new(BTreeMap::new()),
             liveness: std::cell::RefCell::new(BTreeMap::new()),
@@ -1417,6 +1684,7 @@ async fn run_impl(
         last_signal: std::cell::RefCell::new(BTreeMap::new()),
         machine_tail: std::cell::RefCell::new(BTreeMap::new()),
         machine_handshakes: std::cell::RefCell::new(BTreeMap::new()),
+        machine_lines: std::cell::RefCell::new(crate::machine_line::MachineLines::default()),
         machine_state_dirs: std::cell::RefCell::new(BTreeMap::new()),
         interrupt_track: std::cell::RefCell::new(BTreeMap::new()),
         liveness: std::cell::RefCell::new(BTreeMap::new()),

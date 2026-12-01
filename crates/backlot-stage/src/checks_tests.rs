@@ -40,7 +40,7 @@ fn new_studio(env: &Env, scratch: &Scratch, cast: &str) -> Result<Vec<Event>, St
                 .expect("load events");
             Ok(events)
         }
-        Err(Fail::Usage(m) | Fail::Refused(m) | Fail::Core(m)) => Err(m),
+        Err(Fail::Usage(m) | Fail::Refused(m) | Fail::Core(m) | Fail::Unavailable(m)) => Err(m),
     }
 }
 

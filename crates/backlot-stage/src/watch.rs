@@ -375,6 +375,9 @@ impl Stage {
         let Some(cfg) = state.studio.as_ref() else {
             return Ok(());
         };
+        if self.is_machine_down(cfg.machine.as_deref()) {
+            return Ok(());
+        }
         let (repo, no_git) = (cfg.repo.clone(), cfg.no_git);
         for (key, role) in &state.roles {
             if !role.live {
@@ -548,9 +551,15 @@ impl Stage {
         if !self.stage_cfg.get().answer_trust {
             return Ok(());
         }
-        let text = match self.driver.read(&self.client, &term.address).await {
+        let machine = state.studio.as_ref().and_then(|s| s.machine.as_deref());
+        if self.is_machine_down(machine) {
+            return Ok(());
+        }
+        let read_res = self.driver.read(&self.client, &term.address).await;
+        self.observe_machine_call(machine, &read_res, now_ms);
+        let text = match read_res {
             Ok(r) => r.text,
-            // A refused read (the terminal raced away) is nothing.
+            // A refused or unavailable read is nothing here (`unavailable` marked M down).
             Err(CallError::Rpc(_)) => return Ok(()),
             Err(e) => return Err(Fail::call(e)),
         };

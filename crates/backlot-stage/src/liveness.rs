@@ -346,6 +346,10 @@ impl Evidence {
         self.last_moved_ms.max(self.eligible_since_ms.unwrap_or(0))
     }
 
+    pub(crate) fn silence_start_ms_floored(&self, floor_ms: u64) -> u64 {
+        self.silence_start_ms().max(floor_ms)
+    }
+
     pub(crate) fn effective_limit_ms(&self, limit_ms: u64) -> u64 {
         if self.lock_wait.is_some() {
             limit_ms.saturating_mul(LOCK_WAIT_MULTIPLIER)
@@ -354,9 +358,15 @@ impl Evidence {
         }
     }
 
+    #[cfg(test)]
     pub(crate) fn is_stalled(&self, now_ms: u64, limit_ms: u64) -> bool {
+        self.is_stalled_floored(now_ms, limit_ms, 0)
+    }
+
+    pub(crate) fn is_stalled_floored(&self, now_ms: u64, limit_ms: u64, floor_ms: u64) -> bool {
         self.eligible_since_ms.is_some()
-            && now_ms.saturating_sub(self.silence_start_ms()) >= self.effective_limit_ms(limit_ms)
+            && now_ms.saturating_sub(self.silence_start_ms_floored(floor_ms))
+                >= self.effective_limit_ms(limit_ms)
     }
 
     pub(crate) fn mark_raised(&mut self, raised_ms: u64) {

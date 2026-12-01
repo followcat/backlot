@@ -190,6 +190,7 @@ pub(super) fn draw_strip_role(buf: &mut Buffer, rect: Rect, role: &RoleSummary, 
         Person::Failed => "failed",
         Person::Lost => "lost",
         Person::Working => "work",
+        Person::Slot if role.state == "paused" => "pause",
         Person::Slot => "queue",
         _ => "",
     };

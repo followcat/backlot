@@ -534,7 +534,12 @@ async fn the_answer_never_comes_and_the_role_times_out_with_the_line_down_messag
         .await
         .unwrap_err();
     assert!(
-        err.message().contains("the hub has not answered"),
+        matches!(err, crate::cli::Fail::Unavailable(_)),
+        "line-down timeout must report Fail::Unavailable: {err:?}"
+    );
+    assert!(
+        err.message().contains("hub unreachable")
+            && err.message().contains("when the line returns"),
         "{}",
         err.message()
     );

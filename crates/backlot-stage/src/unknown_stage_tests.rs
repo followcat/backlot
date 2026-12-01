@@ -254,6 +254,7 @@ async fn stage_pauses_read_only_for_unknown_studio_marks_summary_and_runs_others
         }],
         finished: Vec::new(),
         doing: BTreeMap::new(),
+        machines: Vec::new(),
     };
 
     stage.tick(&inv).await.unwrap();

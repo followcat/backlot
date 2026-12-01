@@ -95,12 +95,22 @@ fn find_looping_burst(
 
 /// Evaluate Rule A (`looping`): `>= 5` identical non-probe `role.refused` hits
 /// within a 10-minute sliding window, repeating at most once per window.
+#[cfg(test)]
 pub(crate) fn evaluate_looping(
     state: &StudioState,
     role: &str,
     now_ms: u64,
 ) -> Option<LoopingAlert> {
-    let cutoff = now_ms.saturating_sub(LOOPING_WINDOW_MS);
+    evaluate_looping_floored(state, role, now_ms, 0)
+}
+
+pub(crate) fn evaluate_looping_floored(
+    state: &StudioState,
+    role: &str,
+    now_ms: u64,
+    floor_ms: u64,
+) -> Option<LoopingAlert> {
+    let cutoff = now_ms.saturating_sub(LOOPING_WINDOW_MS).max(floor_ms);
     let recent_loop = state
         .attention
         .iter()
@@ -206,12 +216,31 @@ fn no_progress_recipient(state: &StudioState, task: &Task) -> Option<String> {
 /// Evaluate Rule B (`no progress`): active coding actor with non-readonly profile
 /// and allowlisted `task_kind` running `>= 2 * stall_limit_s` (excluding waits)
 /// without a work-area change or new commit. Fires at most once per stretch.
+#[cfg(test)]
 pub(crate) fn evaluate_no_progress(
     state: &StudioState,
     role: &str,
     last_work_area_change_ms: Option<u64>,
     live_blocked_intervals: &[(u64, u64)],
     now_ms: u64,
+) -> Option<NoProgressAlert> {
+    evaluate_no_progress_floored(
+        state,
+        role,
+        last_work_area_change_ms,
+        live_blocked_intervals,
+        now_ms,
+        0,
+    )
+}
+
+pub(crate) fn evaluate_no_progress_floored(
+    state: &StudioState,
+    role: &str,
+    last_work_area_change_ms: Option<u64>,
+    live_blocked_intervals: &[(u64, u64)],
+    now_ms: u64,
+    floor_ms: u64,
 ) -> Option<NoProgressAlert> {
     let change_ms = last_work_area_change_ms?;
     let task_id = actor_task(role)?;
@@ -235,7 +264,7 @@ pub(crate) fn evaluate_no_progress(
         return None;
     }
 
-    let stretch_start_ms = change_ms.max(task_running_since_ms(task));
+    let stretch_start_ms = change_ms.max(task_running_since_ms(task)).max(floor_ms);
     if now_ms <= stretch_start_ms {
         return None;
     }

@@ -117,6 +117,7 @@ mod liveness_progress_tests;
 mod liveness_work;
 mod machine_backlot;
 mod machine_install;
+mod machine_line;
 mod members;
 mod members_ops;
 mod metrics_cli;
@@ -363,6 +364,8 @@ mod machine_files_tests;
 mod machine_git_tests;
 #[cfg(test)]
 mod machine_guards_tests;
+#[cfg(test)]
+mod machine_line_down_tests;
 #[cfg(test)]
 mod machine_outward_tests;
 #[cfg(test)]

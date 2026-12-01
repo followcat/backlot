@@ -89,7 +89,7 @@ impl Person {
                 };
             }
             "lost" => return Person::Lost,
-            "waiting" => return Person::Slot,
+            "waiting" | "paused" => return Person::Slot,
             "standby" => return Person::Standby,
             _ => {}
         }

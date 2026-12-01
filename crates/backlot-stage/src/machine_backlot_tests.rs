@@ -978,6 +978,7 @@ fn empty_inventory() -> crate::daemon::Inventory {
         terms: Vec::new(),
         finished: Vec::new(),
         doing: std::collections::BTreeMap::new(),
+        machines: Vec::new(),
     }
 }
 
@@ -1145,7 +1146,7 @@ async fn stage_clears_attention_and_launches_after_install_stamp_and_reconnect()
 }
 
 #[tokio::test]
-async fn stage_unreachable_machine_behaves_as_today() {
+async fn stage_unreachable_machine_pauses_without_work_area_or_version_attention() {
     let root = tmp("stage-unreachable");
     let dir = crate::store::studio_dir(&root, "acme");
     seed_stage_studio(&dir, Some("host-b"));
@@ -1165,24 +1166,29 @@ async fn stage_unreachable_machine_behaves_as_today() {
     let inv = empty_inventory();
     stage.tick(&inv).await.unwrap();
 
+    assert!(
+        stage.is_machine_down(Some("host-b")),
+        "unavailable handshake/probe marks host-b down"
+    );
     let loaded = crate::store::load_state(&dir).unwrap();
     assert!(
         !loaded
             .open_attention()
-            .any(|a| a.reason == "machine backlot mismatch"),
+            .any(|a| a.reason == crate::reasons::MACHINE_BACKLOT_VERSION),
         "unreachable machine must not raise mismatch attention: {:?}",
         loaded.attention
     );
     assert!(
-        loaded
+        !loaded
             .open_attention()
             .any(|a| a.reason == crate::reasons::WORK_AREA_FAILED),
-        "unreachable machine still hits the existing work-area failure path: {:?}",
+        "unreachable machine must not raise work area failed: {:?}",
         loaded.attention
     );
+    assert!(core.calls_to("terminal.run").is_empty());
 
     // When only `--version` returns RPC `unavailable` (while state_dir works),
-    // Stage still raises no mismatch attention and launches roles as today.
+    // Stage marks host-b down, raises no version/work-area attention, and waits.
     let root2 = tmp("stage-unreachable-probe");
     let dir2 = crate::store::studio_dir(&root2, "acme");
     seed_stage_studio(&dir2, Some("host-b"));
@@ -1201,6 +1207,7 @@ async fn stage_unreachable_machine_behaves_as_today() {
     });
     let mut stage2 = stage_on(&core2, &root2).await;
     stage2.tick(&inv).await.unwrap();
+    assert!(stage2.is_machine_down(Some("host-b")));
     let loaded2 = crate::store::load_state(&dir2).unwrap();
     assert!(
         !loaded2
@@ -1210,7 +1217,7 @@ async fn stage_unreachable_machine_behaves_as_today() {
         loaded2.attention
     );
     assert!(
-        !core2.calls_to("terminal.run").is_empty(),
-        "unreachable handshake leaves launch behavior unchanged"
+        core2.calls_to("terminal.run").is_empty(),
+        "unreachable machine waits without launching"
     );
 }

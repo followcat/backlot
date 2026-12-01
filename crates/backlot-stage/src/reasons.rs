@@ -42,6 +42,7 @@ pub const OWED: &str = "owed";
 pub const OVER_BUDGET: &str = "over budget";
 /// The machine's `backlot` binary is missing or disagrees with the hub's version (B4 slice 8).
 pub const MACHINE_BACKLOT_VERSION: &str = "machine backlot mismatch";
+pub const MACHINE_LINE_DOWN: &str = "machine line down";
 
 /// Every attention reason the stage raises — the docs test's copy of
 /// the guide's table.
@@ -60,6 +61,7 @@ pub const ALL: &[&str] = &[
     NOT_A_GIT_REPO,
     WORK_AREA_FAILED,
     MACHINE_BACKLOT_VERSION,
+    MACHINE_LINE_DOWN,
     RUNNER_NOT_SUPPORTED,
     PROFILE_NOT_SUPPORTED,
     CONFIG_MALFORMED,

@@ -1,6 +1,6 @@
 //! Self-contained fake `hc` core socket server for `server_*` tests.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, mpsc};
 use std::thread::JoinHandle;
@@ -15,6 +15,7 @@ use hc_proto::hello::{CoreInfo, HelloParams, HelloResult};
 use hc_proto::jsonrpc::{
     ErrResponse, Id, OkResponse, Request, Response, RpcError, Version, error_kind,
 };
+use hc_proto::machine::{MachineListResult, MachineView};
 use hc_proto::method;
 use hc_proto::terminal::{ListResult, ReadParams, ReadResult, RunParams, Terminal, TerminalParams};
 use serde_json::Value;
@@ -76,6 +77,23 @@ struct State {
     /// A scripted `doc.get` error message: while set, every `doc.get` answers
     /// this `unavailable` error (a down machine).
     doc_get_error: Option<String>,
+    /// Configured machine views returned by `terminal.list` and `machine.list`.
+    machines: BTreeMap<String, MachineView>,
+    /// Offline machines whose terminals are omitted from `terminal.list`.
+    hidden_offline_machines: BTreeSet<String>,
+    /// Scripted `terminal.read` screen texts keyed by terminal id/name.
+    read_scripts: BTreeMap<String, String>,
+    /// Scripted `terminal.send` faults (`unavailable`, optionally landing first).
+    send_faults: Vec<SendFault>,
+    /// Recorded `terminal.send` `(terminal, text)` payloads that reached the core.
+    sends: Vec<(String, String)>,
+}
+
+#[derive(Clone)]
+struct SendFault {
+    target: String,
+    land_before_error: bool,
+    once: bool,
 }
 
 /// One scripted `file.read` answer: matched by machine and exact path.
@@ -190,8 +208,23 @@ impl FakeHcCore {
         argv: &[&str],
         state: &str,
     ) -> Terminal {
+        self.add_terminal_on(None, name, labels, argv, state)
+    }
+
+    #[allow(dead_code)]
+    pub(crate) fn add_terminal_on(
+        &self,
+        on: Option<&str>,
+        name: Option<&str>,
+        labels: &[(&str, &str)],
+        argv: &[&str],
+        state: &str,
+    ) -> Terminal {
         let mut st = self.state.lock().unwrap();
-        let addr = format!("t{}", st.next_id);
+        let addr = match on {
+            Some(machine) => format!("{machine}/t{}", st.next_id),
+            None => format!("t{}", st.next_id),
+        };
         st.next_id += 1;
         let label_map = labels
             .iter()
@@ -201,6 +234,71 @@ impl FakeHcCore {
         let term = mk_terminal(&addr, name, label_map, argv_vec, state);
         st.terminals.push(term.clone());
         term
+    }
+
+    #[allow(dead_code)]
+    pub(crate) fn set_machine_state(&self, name: &str, state: &str, why: Option<&str>) {
+        let mut st = self.state.lock().unwrap();
+        st.machines.insert(
+            name.to_string(),
+            MachineView {
+                name: name.to_string(),
+                target: format!("ssh://{name}"),
+                id: format!("id-{name}"),
+                host: name.to_string(),
+                hostname: None,
+                version: "0.1.25".to_string(),
+                state: state.to_string(),
+                session: None,
+                since_ms: None,
+                temporary: false,
+                via: false,
+                why: why.map(str::to_string),
+            },
+        );
+        if state == "connected" {
+            st.hidden_offline_machines.remove(name);
+        }
+    }
+
+    #[allow(dead_code)]
+    pub(crate) fn set_machine_down(&self, name: &str, omit_terminals: bool) {
+        self.set_machine_state(name, "unreachable", Some("line down"));
+        if omit_terminals {
+            self.state
+                .lock()
+                .unwrap()
+                .hidden_offline_machines
+                .insert(name.to_string());
+        }
+    }
+
+    #[allow(dead_code)]
+    pub(crate) fn set_machine_up(&self, name: &str) {
+        self.set_machine_state(name, "connected", None);
+    }
+
+    #[allow(dead_code)]
+    pub(crate) fn script_terminal_read(&self, id: &str, text: &str) {
+        self.state
+            .lock()
+            .unwrap()
+            .read_scripts
+            .insert(id.to_string(), text.to_string());
+    }
+
+    #[allow(dead_code)]
+    pub(crate) fn script_send_fault(&self, target: &str, land_before_error: bool, once: bool) {
+        self.state.lock().unwrap().send_faults.push(SendFault {
+            target: target.to_string(),
+            land_before_error,
+            once,
+        });
+    }
+
+    #[allow(dead_code)]
+    pub(crate) fn sends(&self) -> Vec<(String, String)> {
+        self.state.lock().unwrap().sends.clone()
     }
 
     pub(crate) fn terminals(&self) -> Vec<Terminal> {
@@ -243,6 +341,15 @@ impl FakeHcCore {
         self.state.lock().unwrap().exec_table.push(script);
     }
 
+    #[allow(dead_code)]
+    pub(crate) fn script_replace_exec(&self, script: ExecScript) {
+        let mut st = self.state.lock().unwrap();
+        st.exec_table.retain(|s| {
+            !(s.on == script.on && s.argv_prefix == script.argv_prefix && s.line == script.line)
+        });
+        st.exec_table.push(script);
+    }
+
     /// Script one `file.read` answer.
     pub(crate) fn script_file_read(&self, script: FileReadScript) {
         self.state.lock().unwrap().file_reads.push(script);
@@ -277,7 +384,7 @@ impl FakeHcCore {
     }
 
     fn script_backlot_match_bin(&self, bin: String) {
-        self.script_exec(ExecScript {
+        self.script_replace_exec(ExecScript {
             on: None,
             argv_prefix: Some(vec![bin, "--version".into()]),
             line: None,
@@ -553,6 +660,7 @@ async fn serve_conn(
             method::FILE_WRITE,
             method::DOC_GET,
             method::DOC_SET,
+            method::MACHINE_LIST,
             method::EVENTS_SUBSCRIBE,
         ]
         .into_iter()
@@ -627,159 +735,232 @@ fn handle_request(req: &Request, state: &Arc<Mutex<State>>) -> Response {
 fn dispatch_request(req: &Request, state: &Arc<Mutex<State>>) -> Result<Value, RpcError> {
     let mut st = state.lock().unwrap();
     let params = req.params.clone().unwrap_or(Value::Null);
-    let val = match req.method.as_str() {
-        method::TERMINAL_LIST => serde_json::to_value(ListResult {
-            terminals: st.terminals.clone(),
-            hidden_finished: 0,
-            machines: Vec::new(),
-        }),
-        method::TERMINAL_GET => {
-            let p: TerminalParams = parse_params(req)?;
-            let t = find_term(&mut st.terminals, &p.terminal)?;
-            serde_json::to_value(t)
-        }
-        method::TERMINAL_RUN => {
-            let p: RunParams = parse_params(req)?;
-            st.calls.push(Call {
-                method: req.method.clone(),
-                params: params.clone(),
-            });
-            if let Some(name) = &p.name
-                && st
+    let val =
+        match req.method.as_str() {
+            method::TERMINAL_LIST => {
+                let terminals: Vec<Terminal> = st
                     .terminals
                     .iter()
-                    .any(|t| t.state != "finished" && t.name.as_deref() == Some(name))
-            {
-                return Err(RpcError::new(
-                    -32000,
-                    error_kind::CONFLICT,
-                    "duplicate name",
-                    "",
-                ));
+                    .filter(|t| {
+                        terminal_machine(&st.terminals, &t.address)
+                            .is_none_or(|m| !st.hidden_offline_machines.contains(m.as_str()))
+                    })
+                    .cloned()
+                    .collect();
+                serde_json::to_value(ListResult {
+                    terminals,
+                    hidden_finished: 0,
+                    machines: st.machines.values().cloned().collect(),
+                })
             }
-            let addr = match &p.on {
-                Some(machine) => format!("{machine}/t{}", st.next_id),
-                None => format!("t{}", st.next_id),
-            };
-            st.next_id += 1;
-            let term = mk_terminal(
-                &addr,
-                p.name.as_deref(),
-                p.labels.clone(),
-                p.argv.clone(),
-                "live",
-            );
-            st.runs.push(p);
-            st.terminals.push(term.clone());
-            serde_json::to_value(term)
-        }
-        method::TERMINAL_KILL => {
-            let p: TerminalParams = parse_params(req)?;
-            st.kills.push(p.terminal.clone());
-            let t = find_term(&mut st.terminals, &p.terminal)?;
-            t.state = "finished".to_string();
-            t.reason = Some("killed".to_string());
-            serde_json::to_value(t.clone())
-        }
-        method::TERMINAL_RM => {
-            let p: TerminalParams = parse_params(req)?;
-            st.rms.push(p.terminal.clone());
-            st.terminals
-                .retain(|t| t.address != p.terminal && t.name.as_deref() != Some(&p.terminal));
-            Ok(Value::Object(Default::default()))
-        }
-        method::TERMINAL_READ => {
-            let p: ReadParams = parse_params(req)?;
-            st.calls.push(Call {
-                method: req.method.clone(),
-                params: params.clone(),
-            });
-            serde_json::to_value(ReadResult {
-                text: read_text(&st.terminals, &p.terminal),
-                complete: true,
-                how: "screen".into(),
-                why: None,
-            })
-        }
-        "terminal.send" | "terminal.keys" | "terminal.label" => {
-            st.calls.push(Call {
-                method: req.method.clone(),
-                params: params.clone(),
-            });
-            Ok(Value::Object(Default::default()))
-        }
-        method::DOC_GET => {
-            let p: DocGetParams = parse_params(req)?;
-            st.calls.push(Call {
-                method: req.method.clone(),
-                params: params.clone(),
-            });
-            if let Some(msg) = &st.doc_get_error {
-                return Err(RpcError::new(
-                    -32000,
-                    error_kind::UNAVAILABLE,
-                    msg.clone(),
-                    "",
-                ));
+            method::MACHINE_LIST => serde_json::to_value(MachineListResult {
+                machines: st.machines.values().cloned().collect(),
+            }),
+            method::TERMINAL_GET => {
+                let p: TerminalParams = parse_params(req)?;
+                let machine = terminal_machine(&st.terminals, &p.terminal);
+                check_machine_up(&st, machine.as_deref())?;
+                let t = find_term(&mut st.terminals, &p.terminal)?;
+                serde_json::to_value(t)
             }
-            let key = doc_key(&p.on, &p.name);
-            let (version, value) = st.docs.get(&key).cloned().unwrap_or((0, Value::Null));
-            serde_json::to_value(DocGetResult { value, version })
-        }
-        method::DOC_SET => {
-            let p: DocSetParams = parse_params(req)?;
-            st.calls.push(Call {
-                method: req.method.clone(),
-                params: params.clone(),
-            });
-            let key = doc_key(&p.on, &p.name);
-            let cur = st.docs.get(&key).map(|(v, _)| *v).unwrap_or(0);
-            if p.version != cur {
-                return Err(RpcError::new(
-                    -32000,
-                    error_kind::CONFLICT,
-                    "version mismatch",
-                    "",
-                ));
+            method::TERMINAL_RUN => {
+                let p: RunParams = parse_params(req)?;
+                check_machine_up(&st, p.on.as_deref())?;
+                st.calls.push(Call {
+                    method: req.method.clone(),
+                    params: params.clone(),
+                });
+                if let Some(name) = &p.name
+                    && st
+                        .terminals
+                        .iter()
+                        .any(|t| t.state != "finished" && t.name.as_deref() == Some(name))
+                {
+                    return Err(RpcError::new(
+                        -32000,
+                        error_kind::CONFLICT,
+                        "duplicate name",
+                        "",
+                    ));
+                }
+                let addr = match &p.on {
+                    Some(machine) => format!("{machine}/t{}", st.next_id),
+                    None => format!("t{}", st.next_id),
+                };
+                st.next_id += 1;
+                let term = mk_terminal(
+                    &addr,
+                    p.name.as_deref(),
+                    p.labels.clone(),
+                    p.argv.clone(),
+                    "live",
+                );
+                st.runs.push(p);
+                st.terminals.push(term.clone());
+                serde_json::to_value(term)
             }
-            let next = cur + 1;
-            st.docs.insert(key, (next, p.value));
-            serde_json::to_value(DocSetResult { version: next })
-        }
-        method::EVENTS_SUBSCRIBE => serde_json::to_value(SubscribeResult {
-            seq: 0,
-            terminals: st.terminals.clone(),
-            channel: None,
-        }),
-        method::MACHINE_EXEC => {
-            let p: ExecParams = parse_params(req)?;
-            return exec_answer(&mut st, &p);
-        }
-        method::FILE_READ => {
-            let p: FileReadParams = parse_params(req)?;
-            return file_read_answer(&mut st, &p);
-        }
-        method::FILE_WRITE => {
-            let p: FileWriteParams = parse_params(req)?;
-            st.calls.push(Call {
-                method: req.method.clone(),
-                params: params.clone(),
-            });
-            let body = hc_proto::base64::decode(&p.data).unwrap_or_default();
-            st.writes.push(FileWriteRecord {
-                on: p.on.clone(),
-                path: p.path.clone(),
-                body,
-            });
-            serde_json::to_value(FileResult {
-                path: p.path,
-                bytes: 0,
-            })
-        }
-        other => {
-            return Err(RpcError::new(-32601, error_kind::UNKNOWN_METHOD, other, ""));
-        }
-    };
+            method::TERMINAL_KILL => {
+                let p: TerminalParams = parse_params(req)?;
+                let machine = terminal_machine(&st.terminals, &p.terminal);
+                check_machine_up(&st, machine.as_deref())?;
+                st.kills.push(p.terminal.clone());
+                let t = find_term(&mut st.terminals, &p.terminal)?;
+                t.state = "finished".to_string();
+                t.reason = Some("killed".to_string());
+                serde_json::to_value(t.clone())
+            }
+            method::TERMINAL_RM => {
+                let p: TerminalParams = parse_params(req)?;
+                let machine = terminal_machine(&st.terminals, &p.terminal);
+                check_machine_up(&st, machine.as_deref())?;
+                st.rms.push(p.terminal.clone());
+                st.terminals
+                    .retain(|t| t.address != p.terminal && t.name.as_deref() != Some(&p.terminal));
+                Ok(Value::Object(Default::default()))
+            }
+            method::TERMINAL_READ => {
+                let p: ReadParams = parse_params(req)?;
+                let machine = terminal_machine(&st.terminals, &p.terminal);
+                check_machine_up(&st, machine.as_deref())?;
+                st.calls.push(Call {
+                    method: req.method.clone(),
+                    params: params.clone(),
+                });
+                serde_json::to_value(ReadResult {
+                    text: read_text(&st.terminals, &st.read_scripts, &p.terminal),
+                    complete: true,
+                    how: "screen".into(),
+                    why: None,
+                })
+            }
+            "terminal.send" => {
+                let terminal = params
+                    .get("terminal")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_string();
+                let text = params
+                    .get("text")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_string();
+                let machine = terminal_machine(&st.terminals, &terminal);
+                check_machine_up(&st, machine.as_deref())?;
+                st.calls.push(Call {
+                    method: req.method.clone(),
+                    params: params.clone(),
+                });
+                if let Some(i) = st.send_faults.iter().position(|f| {
+                    f.target == terminal || machine.as_deref() == Some(f.target.as_str())
+                }) {
+                    let fault = if st.send_faults[i].once {
+                        st.send_faults.remove(i)
+                    } else {
+                        st.send_faults[i].clone()
+                    };
+                    if fault.land_before_error {
+                        st.sends.push((terminal, text));
+                    }
+                    return Err(RpcError::new(
+                        -32000,
+                        error_kind::UNAVAILABLE,
+                        "line dropped during send",
+                        "",
+                    ));
+                }
+                st.sends.push((terminal, text));
+                Ok(Value::Object(Default::default()))
+            }
+            "terminal.keys" | "terminal.label" => {
+                let terminal = params
+                    .get("terminal")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default();
+                let machine = terminal_machine(&st.terminals, terminal);
+                check_machine_up(&st, machine.as_deref())?;
+                st.calls.push(Call {
+                    method: req.method.clone(),
+                    params: params.clone(),
+                });
+                Ok(Value::Object(Default::default()))
+            }
+            method::DOC_GET => {
+                let p: DocGetParams = parse_params(req)?;
+                check_machine_up(&st, p.on.as_deref())?;
+                st.calls.push(Call {
+                    method: req.method.clone(),
+                    params: params.clone(),
+                });
+                if let Some(msg) = &st.doc_get_error {
+                    return Err(RpcError::new(
+                        -32000,
+                        error_kind::UNAVAILABLE,
+                        msg.clone(),
+                        "",
+                    ));
+                }
+                let key = doc_key(&p.on, &p.name);
+                let (version, value) = st.docs.get(&key).cloned().unwrap_or((0, Value::Null));
+                serde_json::to_value(DocGetResult { value, version })
+            }
+            method::DOC_SET => {
+                let p: DocSetParams = parse_params(req)?;
+                check_machine_up(&st, p.on.as_deref())?;
+                st.calls.push(Call {
+                    method: req.method.clone(),
+                    params: params.clone(),
+                });
+                let key = doc_key(&p.on, &p.name);
+                let cur = st.docs.get(&key).map(|(v, _)| *v).unwrap_or(0);
+                if p.version != cur {
+                    return Err(RpcError::new(
+                        -32000,
+                        error_kind::CONFLICT,
+                        "version mismatch",
+                        "",
+                    ));
+                }
+                let next = cur + 1;
+                st.docs.insert(key, (next, p.value));
+                serde_json::to_value(DocSetResult { version: next })
+            }
+            method::EVENTS_SUBSCRIBE => serde_json::to_value(SubscribeResult {
+                seq: 0,
+                terminals: st.terminals.clone(),
+                channel: None,
+            }),
+            method::MACHINE_EXEC => {
+                let p: ExecParams = parse_params(req)?;
+                check_machine_up(&st, p.on.as_deref())?;
+                return exec_answer(&mut st, &p);
+            }
+            method::FILE_READ => {
+                let p: FileReadParams = parse_params(req)?;
+                check_machine_up(&st, p.on.as_deref())?;
+                return file_read_answer(&mut st, &p);
+            }
+            method::FILE_WRITE => {
+                let p: FileWriteParams = parse_params(req)?;
+                check_machine_up(&st, p.on.as_deref())?;
+                st.calls.push(Call {
+                    method: req.method.clone(),
+                    params: params.clone(),
+                });
+                let body = hc_proto::base64::decode(&p.data).unwrap_or_default();
+                st.writes.push(FileWriteRecord {
+                    on: p.on.clone(),
+                    path: p.path.clone(),
+                    body,
+                });
+                serde_json::to_value(FileResult {
+                    path: p.path,
+                    bytes: 0,
+                })
+            }
+            other => {
+                return Err(RpcError::new(-32601, error_kind::UNKNOWN_METHOD, other, ""));
+            }
+        };
     Ok(val.expect("json serialize"))
 }
 
@@ -799,14 +980,50 @@ fn find_term<'a>(terms: &'a mut [Terminal], id: &str) -> Result<&'a mut Terminal
         .ok_or_else(|| RpcError::new(-32000, error_kind::NOT_FOUND, "missing", ""))
 }
 
-/// The screen text a fake `terminal.read` answers: a fixed line naming
-/// the address, so a test can tell local and machine reads apart.
-fn read_text(terms: &[Terminal], address: &str) -> String {
+fn terminal_machine(terms: &[Terminal], id: &str) -> Option<String> {
+    if let Some((machine, _)) = id.split_once('/') {
+        return Some(machine.to_string());
+    }
+    terms
+        .iter()
+        .find(|t| t.address == id || t.name.as_deref() == Some(id))
+        .and_then(|t| t.address.split_once('/'))
+        .map(|(m, _)| m.to_string())
+}
+
+fn check_machine_up(st: &State, on: Option<&str>) -> Result<(), RpcError> {
+    let Some(machine) = on else {
+        return Ok(());
+    };
+    if let Some(mv) = st.machines.get(machine)
+        && mv.state != "connected"
+    {
+        return Err(RpcError::new(
+            -32000,
+            error_kind::UNAVAILABLE,
+            format!("machine {machine} is {}", mv.state),
+            "",
+        ));
+    }
+    Ok(())
+}
+
+/// The screen text a fake `terminal.read` answers: a scripted override
+/// when set, or a fixed line naming the address, so a test can tell
+/// local and machine reads apart.
+fn read_text(terms: &[Terminal], scripts: &BTreeMap<String, String>, address: &str) -> String {
+    if let Some(text) = scripts.get(address) {
+        return text.clone();
+    }
     match terms
         .iter()
         .find(|t| t.address == address || t.name.as_deref() == Some(address))
     {
-        Some(t) => format!("screen of {}", t.address),
+        Some(t) => scripts
+            .get(&t.address)
+            .cloned()
+            .or_else(|| t.name.as_deref().and_then(|n| scripts.get(n)).cloned())
+            .unwrap_or_else(|| format!("screen of {}", t.address)),
         None => String::new(),
     }
 }

@@ -141,8 +141,11 @@ fn mirror_outbound(
             crate::digest::OutItem::Message(m) => m.file.as_deref(),
             crate::digest::OutItem::Report(r) => Some(r.file.as_str()),
         };
-        if let Some(rel) = rel {
-            let _ = mirror.copy_if_present(&hub_dir.join(rel), rel);
+        if let Some(rel) = rel
+            && let Err(e) = mirror.copy_if_present(&hub_dir.join(rel), rel)
+            && crate::remote_git::is_unavailable_io(&e)
+        {
+            return;
         }
     }
     if let Some(rel) = digest {
@@ -471,6 +474,41 @@ impl Stage {
     /// After the watch: land owed notices, collect finished sends,
     /// then offer each role's oldest queued item to `terminal.send`
     /// when its gate is open.
+    pub(crate) async fn collect_finished_deliveries(
+        &self,
+        studio: &str,
+        dir: &Path,
+        state: &StudioState,
+        now_ms: u64,
+    ) -> Result<(), Fail> {
+        let machine = state.studio.as_ref().and_then(|s| s.machine.as_deref());
+        let done = take_finished(&mut self.sending.borrow_mut(), studio);
+        for (pair, f) in done {
+            self.sent_ms.borrow_mut().insert(pair.clone(), now_ms);
+            match f.handle.await {
+                Ok(answer) => {
+                    self.observe_machine_call(machine, &answer, now_ms);
+                    let may_have_sent = match &answer {
+                        Ok(v) => send_outcome(v).is_ok(),
+                        Err(e) if sendfail::retryable(e) => !sendfail::refusal(e).not_typed(),
+                        Err(_) => false,
+                    };
+                    if may_have_sent {
+                        self.taint_ask(&pair.0, state, &pair.1);
+                    }
+                    match settle(dir, &f.seqs, answer) {
+                        Ok(line) => crate::stagelog::stage_log!("{line} to {}", pair.1),
+                        Err(e) => return Err(Fail::call(e)),
+                    }
+                }
+                Err(e) => {
+                    crate::stagelog::stage_log!("send to {} lost: {e}", pair.1);
+                }
+            }
+        }
+        Ok(())
+    }
+
     pub(crate) async fn deliver(
         &self,
         studio: &str,
@@ -479,6 +517,12 @@ impl Stage {
         live: &[LiveTerminal],
         now_ms: u64,
     ) -> Result<(), Fail> {
+        self.collect_finished_deliveries(studio, dir, state, now_ms)
+            .await?;
+        let machine_name = state.studio.as_ref().and_then(|s| s.machine.as_deref());
+        if self.is_machine_down(machine_name) {
+            return Ok(());
+        }
         // An actor's prompt waiting on a director who cannot answer is
         // the person's once the grace passes (field notes 1126 §5):
         // clear the director-owned attention and re-raise it
@@ -509,17 +553,17 @@ impl Stage {
 
         for mut n in notices::owed(state, dir) {
             if let (Some(machine_name), Some(mirror)) = (&machine, &mirror_root) {
+                let unavail = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+                let exec = self.tracked_exec_bridge(unavail.clone());
+                let files = self.tracked_file_bridge(unavail.clone());
                 // Collect the mirror-relative files the body names, mirror
                 // them, then rewrite the hub path spellings to the mirror.
-                let named = mirror_named_files(
-                    machine_name,
-                    &self.exec_bridge,
-                    &self.files_bridge,
-                    dir,
-                    mirror,
-                    &n.body,
-                )
-                .await?;
+                let named =
+                    mirror_named_files(machine_name, &exec, &files, dir, mirror, &n.body).await?;
+                if unavail.load(std::sync::atomic::Ordering::Relaxed) {
+                    self.mark_machine_down(Some(machine_name), now_ms);
+                    return Ok(());
+                }
                 n.body = rewrite_notice_paths(&n.body, &named);
             }
             let dest = format!("messages/{}-{}.md", n.source_seq, n.label);
@@ -588,33 +632,6 @@ impl Stage {
         };
         self.nudge(studio, dir, state, live, now_ms)?;
 
-        // Collect finished sends — a finished handle answers without
-        // blocking the tick. Only this studio's: another's record
-        // and seq belong to its own ledger.
-        let done = take_finished(&mut self.sending.borrow_mut(), studio);
-        for (pair, f) in done {
-            self.sent_ms.borrow_mut().insert(pair.clone(), now_ms);
-            match f.handle.await {
-                Ok(answer) => {
-                    let may_have_sent = match &answer {
-                        Ok(v) => send_outcome(v).is_ok(),
-                        Err(e) if sendfail::retryable(e) => !sendfail::refusal(e).not_typed(),
-                        Err(_) => false,
-                    };
-                    if may_have_sent {
-                        self.taint_ask(&pair.0, state, &pair.1);
-                    }
-                    match settle(dir, &f.seqs, answer) {
-                        Ok(line) => crate::stagelog::stage_log!("{line} to {}", pair.1),
-                        Err(e) => return Err(Fail::call(e)),
-                    }
-                }
-                Err(e) => {
-                    crate::stagelog::stage_log!("send to {} lost: {e}", pair.1);
-                }
-            }
-        }
-
         // A machine studio's role reads its messages and reports under
         // the studio mirror, not the hub studio dir (B4 slice 4): each
         // queued file is copied to the mirror before the send names it,
@@ -672,8 +689,9 @@ impl Stage {
                 let hub = dir.to_path_buf();
                 let mirror_root = name_dir.clone();
                 let machine_name = machine_name.clone();
-                let exec = self.exec_bridge.clone();
-                let files = self.files_bridge.clone();
+                let unavail = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+                let exec = self.tracked_exec_bridge(unavail.clone());
+                let files = self.tracked_file_bridge(unavail.clone());
                 let items = out.items.clone();
                 let digest = out.digest.clone();
                 tokio::task::spawn_blocking(move || {
@@ -689,6 +707,10 @@ impl Stage {
                 })
                 .await
                 .map_err(|e| Fail::refused(format!("mirror task: {e}")))?;
+                if unavail.load(std::sync::atomic::Ordering::Relaxed) {
+                    self.mark_machine_down(machine.as_deref(), now_ms);
+                    break;
+                }
             }
             let send = self.driver.send_handle(&self.client);
             let address = live

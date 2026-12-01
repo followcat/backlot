@@ -67,7 +67,10 @@ fn cast_parse_good_unknown_key_and_review_refused() {
         &cast_with_supervisor(2).replace("consult_cap = 2", "consult_cap = 2\nwisdom = \"lots\""),
     );
     let msg = match crate::commands::read_cast(std::path::Path::new(&unknown)).unwrap_err() {
-        crate::cli::Fail::Usage(m) | crate::cli::Fail::Refused(m) | crate::cli::Fail::Core(m) => m,
+        crate::cli::Fail::Usage(m)
+        | crate::cli::Fail::Refused(m)
+        | crate::cli::Fail::Core(m)
+        | crate::cli::Fail::Unavailable(m) => m,
     };
     assert!(msg.contains("unknown supervisor key 'wisdom'"), "{msg}");
 
@@ -78,7 +81,10 @@ fn cast_parse_good_unknown_key_and_review_refused() {
             .replace("consult_cap = 2", "consult_cap = 2\nreview = \"requested\""),
     );
     let msg = match crate::commands::read_cast(std::path::Path::new(&review)).unwrap_err() {
-        crate::cli::Fail::Usage(m) | crate::cli::Fail::Refused(m) | crate::cli::Fail::Core(m) => m,
+        crate::cli::Fail::Usage(m)
+        | crate::cli::Fail::Refused(m)
+        | crate::cli::Fail::Core(m)
+        | crate::cli::Fail::Unavailable(m) => m,
     };
     assert!(msg.contains("review comes later"), "{msg}");
 }

@@ -270,6 +270,7 @@ async fn a_tick_removes_a_finished_studios_records() {
             dead("bl-acme-sh1", "t9", "acme", "shell"),
         ],
         doing: BTreeMap::new(),
+        machines: Vec::new(),
     };
     // The shell carries the `backlot.shell` label a shell launch sets.
     let mut live = live;
@@ -293,6 +294,7 @@ async fn a_refused_removal_does_not_error_the_pass() {
         terms: Vec::new(),
         finished: vec![dead("bl-acme-t1", "t7", "acme", "actor-t1-c1")],
         doing: BTreeMap::new(),
+        machines: Vec::new(),
     };
     stage.tick(&live).await.unwrap();
     stage.tick(&live).await.unwrap();
@@ -318,6 +320,7 @@ async fn a_record_already_gone_is_clean() {
         terms: Vec::new(),
         finished: vec![dead("bl-acme-t1", "t7", "acme", "actor-t1-c1")],
         doing: BTreeMap::new(),
+        machines: Vec::new(),
     };
     stage.tick(&live).await.unwrap();
     assert_eq!(rm_calls(&fake), ["t7"]);
@@ -341,6 +344,7 @@ async fn a_core_without_terminal_rm_leaves_the_record() {
         terms: Vec::new(),
         finished: vec![dead("bl-acme-t1", "t7", "acme", "actor-t1-c1")],
         doing: BTreeMap::new(),
+        machines: Vec::new(),
     };
     let (mut quiet, quiet_fake) = stage_on(Rm::Removed, false).await;
     quiet.base = base.to_path_buf();
@@ -399,6 +403,7 @@ async fn a_tick_sweeps_finished_hollywood_tombstones() {
             },
         ],
         doing: BTreeMap::new(),
+        machines: Vec::new(),
     };
     st.tick(&live).await.unwrap();
     assert_eq!(rm_calls(&fake), ["t10", "t11"]);
