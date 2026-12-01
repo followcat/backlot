@@ -45,12 +45,25 @@ pub fn maybe_role(args: &[String], env: &Env) -> Option<ExitCode> {
             verb_name(&cmd)
         )))));
     }
+    let mut cmd = cmd;
     // The request's task: the flag (`--task`), else the pinned `BACKLOT_TASK`.
     let task = common.task.clone().or_else(|| {
         env.get("BACKLOT_TASK")
             .filter(|s| !s.is_empty())
             .map(String::from)
     });
+    if let Cmd::AskRun {
+        argv, cwd, command, ..
+    } = &mut cmd
+    {
+        match crate::hcard_outward::validate_ask_run_machine(env, argv) {
+            Ok((cmd_text, eff_cwd)) => {
+                *cwd = Some(eff_cwd);
+                *command = Some(cmd_text);
+            }
+            Err(e) => return Some(report(Err(e))),
+        }
+    }
     let endpoint = role_endpoint(env);
     let action = match to_action(&cmd, task) {
         Ok(action) => action,
@@ -71,7 +84,6 @@ fn ledger_free(cmd: &Cmd) -> bool {
 /// nor person-only reach this (the rest are handled before the refusal).
 fn verb_name(cmd: &Cmd) -> &'static str {
     match cmd {
-        Cmd::AskRun { .. } => "ask --run",
         Cmd::AskAcknowledge { .. } => "ask acknowledged",
         Cmd::CastSuggest { .. } => "cast --suggest",
         Cmd::Hollywood(_) | Cmd::TellHollywood { .. } => "hollywood",

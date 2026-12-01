@@ -12,8 +12,8 @@ use backlot_model::{EventBy, NewEvent};
 use crate::cli::{Env, check_studio_name};
 use crate::guard_git::{GitContext, is_fast_path};
 pub(crate) use crate::guard_prep::{
-    apply_env, find_real_binary, hollywood_role_dir, is_guard_shim_file, prepare_role,
-    prepare_role_bin, prepare_role_with, studio_role_dir,
+    apply_env, find_real_binary, hollywood_role_dir, prepare_role, prepare_role_bin,
+    prepare_role_with, studio_role_dir,
 };
 use crate::guard_rules::{GuardVerdict, cap_command, classify_with_context};
 use crate::store::{self, Pending, StoreError};
@@ -26,6 +26,17 @@ pub(crate) const SHIM_MARKER: &str = "# backlot-guard-shim";
 /// `<state>/hollywood/roles/hollywood`) when env carries role identity
 /// or `PATH` contains `<role_dir>/bin` with generated shims.
 pub(crate) fn role_dir_from_env(env: &Env) -> Option<PathBuf> {
+    if let (Some(base), Some(role)) = (
+        env.get("BACKLOT_MACHINE_BASE")
+            .filter(|s| !s.trim().is_empty()),
+        env.get("BACKLOT_ROLE").filter(|s| !s.trim().is_empty()),
+    ) {
+        return Some(Path::new(base).join("roles").join(role));
+    }
+    let machine = crate::guard_machine::is_machine_role(env);
+    if machine && let Some(rd) = crate::guard_machine::role_dir_from_path(env) {
+        return Some(rd);
+    }
     if let (Some(state_dir), Some(role)) = (env.get("BACKLOT_STATE_DIR"), env.get("BACKLOT_ROLE")) {
         if role == backlot_model::hollywood::HOLLYWOOD {
             return Some(
@@ -45,16 +56,8 @@ pub(crate) fn role_dir_from_env(env: &Env) -> Option<PathBuf> {
             );
         }
     }
-    let path_env = env.get("PATH")?;
-    for entry in path_env.split(':').filter(|s| !s.is_empty()) {
-        let dir = Path::new(entry);
-        if dir.file_name().and_then(|n| n.to_str()) == Some("bin")
-            && is_guard_shim_file(&dir.join("git"))
-            && let Some(role_dir) = dir.parent()
-            && role_dir.join("git-hooks/pre-push").is_file()
-        {
-            return Some(role_dir.to_path_buf());
-        }
+    if !machine {
+        return crate::guard_machine::role_dir_from_path(env);
     }
     None
 }
@@ -100,11 +103,17 @@ pub(crate) struct StudioGuardInfo {
     pub studio: Option<String>,
     pub audit_tasks: std::collections::BTreeSet<String>,
     pub permit_roots: Vec<PathBuf>,
+    pub snapshot_error: Option<String>,
 }
 
-/// Load studio `PushPolicy` and role work area from the ledger.
+/// Load studio `PushPolicy` and role work area from the ledger, or (for a
+/// machine role with `BACKLOT_ROLE_TOKEN` and no local ledger) from the
+/// machine's `guard.json` snapshot (fail-closed if missing or invalid).
 pub(crate) fn load_studio_guard_info(env: &Env) -> StudioGuardInfo {
     let role_dir = role_dir_from_env(env);
+    if crate::guard_machine::is_machine_role(env) {
+        return crate::guard_machine::load_machine_guard_info(env, role_dir);
+    }
     let Some((sdir, role)) = studio_role_from_env(env) else {
         return StudioGuardInfo {
             policy: PushPolicy::default(),
@@ -116,6 +125,7 @@ pub(crate) fn load_studio_guard_info(env: &Env) -> StudioGuardInfo {
             studio: None,
             audit_tasks: std::collections::BTreeSet::new(),
             permit_roots: Vec::new(),
+            snapshot_error: None,
         };
     };
     let studio = sdir
@@ -133,6 +143,7 @@ pub(crate) fn load_studio_guard_info(env: &Env) -> StudioGuardInfo {
             studio,
             audit_tasks: std::collections::BTreeSet::new(),
             permit_roots: Vec::new(),
+            snapshot_error: None,
         };
     };
     let Some(cfg) = state.studio.as_ref() else {
@@ -146,6 +157,7 @@ pub(crate) fn load_studio_guard_info(env: &Env) -> StudioGuardInfo {
             studio,
             audit_tasks: std::collections::BTreeSet::new(),
             permit_roots: Vec::new(),
+            snapshot_error: None,
         };
     };
     let work_area = crate::workareas::role_dir(&sdir, &cfg.repo, &role, cfg.no_git);
@@ -174,6 +186,7 @@ pub(crate) fn load_studio_guard_info(env: &Env) -> StudioGuardInfo {
         studio,
         audit_tasks,
         permit_roots,
+        snapshot_error: None,
     }
 }
 
@@ -183,38 +196,30 @@ enum Skip {
 }
 
 /// Append `role.refused` and (for `Refused` only, once per open episode) raise an
-/// informational `outward action` attention (`needs_user: false`) in the studio
-/// ledger: the role was told to `backlot ask` if it still needs the command, so
-/// nothing waits on the person.
-pub(crate) fn record_verdict(
-    env: &Env,
+/// informational `outward action` attention (`needs_user: false`) in `sdir`.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn record_verdict_to_dir(
+    sdir: &Path,
+    role_s: String,
+    task: Option<String>,
+    session: Option<String>,
+    via: Option<String>,
     cwd: &Path,
     command: &str,
     argv: &[String],
     rule: Option<&str>,
     disposition: RefusalDisposition,
 ) -> Result<(), String> {
-    let Some((sdir, role_s)) = studio_role_from_env(env) else {
-        return Ok(());
-    };
     if !sdir.join("events.jsonl").is_file() {
         return Ok(());
     }
-    if disposition == RefusalDisposition::Refused
-        && crate::guard_probes::is_suppressed_probe_refusal(env, argv, rule)
-    {
-        return crate::guard_probes::record_suppressed_probe(&sdir).map(|_| ());
-    }
-
-    let task = env.get("BACKLOT_TASK").map(String::from);
-    let session = env.get("HC_TERMINAL_ID").map(String::from);
     let cmd_s = cap_command(command);
     let cwd_s = cwd.to_string_lossy().into_owned();
 
     let by = EventBy {
         role: role_s.clone(),
         session,
-        via: None,
+        via,
     };
     let refused_kind = EventKind::RoleRefused {
         role: role_s.clone(),
@@ -225,7 +230,7 @@ pub(crate) fn record_verdict(
         rule: rule.map(String::from),
         disposition,
     };
-    store::append(&sdir, move |_, _| {
+    store::append(sdir, move |_, _| {
         Ok::<_, std::convert::Infallible>(Pending {
             event: NewEvent::new(by, refused_kind),
             files: Vec::new(),
@@ -238,7 +243,7 @@ pub(crate) fn record_verdict(
     }
 
     let detail = cmd_s;
-    let res = store::append(&sdir, move |state, _| {
+    let res = store::append(sdir, move |state, _| {
         if state
             .open_attention()
             .any(|a| a.role == role_s && a.reason == OUTWARD_ACTION && a.detail == detail)
@@ -264,6 +269,56 @@ pub(crate) fn record_verdict(
         Ok(_) | Err(StoreError::Build(Skip::Duplicate)) => Ok(()),
         Err(e) => Err(format!("attention.raised: {e:?}")),
     }
+}
+
+/// Append `role.refused` and (for `Refused` only, once per open episode) raise an
+/// informational `outward action` attention (`needs_user: false`) in the studio
+/// ledger: the role was told to `backlot ask` if it still needs the command, so
+/// nothing waits on the person. Machine roles ship signed requests over `bl.r.<rid>`.
+pub(crate) fn record_verdict(
+    env: &Env,
+    cwd: &Path,
+    command: &str,
+    argv: &[String],
+    rule: Option<&str>,
+    disposition: RefusalDisposition,
+) -> Result<(), String> {
+    if crate::guard_machine::is_machine_role(env) {
+        return crate::guard_machine::record_verdict_machine(
+            env,
+            cwd,
+            command,
+            argv,
+            rule,
+            disposition,
+        );
+    }
+    let Some((sdir, role_s)) = studio_role_from_env(env) else {
+        return Ok(());
+    };
+    if !sdir.join("events.jsonl").is_file() {
+        return Ok(());
+    }
+    if disposition == RefusalDisposition::Refused
+        && crate::guard_probes::is_suppressed_probe_refusal(env, argv, rule)
+    {
+        return crate::guard_probes::record_suppressed_probe(&sdir).map(|_| ());
+    }
+
+    let task = env.get("BACKLOT_TASK").map(String::from);
+    let session = env.get("HC_TERMINAL_ID").map(String::from);
+    record_verdict_to_dir(
+        &sdir,
+        role_s,
+        task,
+        session,
+        None,
+        cwd,
+        command,
+        argv,
+        rule,
+        disposition,
+    )
 }
 
 #[cfg(test)]
@@ -299,7 +354,11 @@ pub(crate) fn run_in_with_stdin(
     let mut fast_ok = false;
     if name == "git" {
         let default_policy = PushPolicy::default();
-        let fast_work = studio_role_from_env(env).and_then(|(s, r)| fast_work_area(&s, &r));
+        let fast_work = if crate::guard_machine::is_machine_role(env) {
+            crate::guard_machine::machine_fast_work_area(env, role_dir.as_deref())
+        } else {
+            studio_role_from_env(env).and_then(|(s, r)| fast_work_area(&s, &r))
+        };
         let fast_ctx = GitContext {
             role_dir: role_dir.as_deref(),
             work_area: fast_work.as_deref(),
@@ -343,9 +402,15 @@ pub(crate) fn run_in_with_stdin(
                     Some(&rule),
                     RefusalDisposition::Refused,
                 );
-                let msg = format!(
-                    "refused by backlot: {command} is the person's to run; ask with backlot ask ({rule})"
-                );
+                let msg = if let Some(err) = info.snapshot_error.as_deref() {
+                    format!(
+                        "refused by backlot ({err}): {command} blocked until guard snapshot is valid"
+                    )
+                } else {
+                    format!(
+                        "refused by backlot: {command} is the person's to run; ask with backlot ask ({rule})"
+                    )
+                };
                 return (ExitCode::from(126), Some(msg));
             }
         }

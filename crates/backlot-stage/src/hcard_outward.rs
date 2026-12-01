@@ -1,7 +1,6 @@
 //! Stage-side proposal, `gh pr create` precondition, staleness checking,
 //! and preview formatting for `CardAction::Outward` (push-perms spec §2.2).
 
-use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use backlot_model::EventBy;
@@ -11,8 +10,12 @@ use backlot_model::state::{OutwardRequestRecord, StudioState};
 
 use crate::cli::{Caller, Env, Fail};
 use crate::daemon::Stage;
+use crate::guard::StudioGuardInfo;
 use crate::guard_git::GitContext;
-use crate::guard_git_env::{normalize_resolve, path_inside, run_real_git};
+use crate::guard_git_env::{
+    has_git_override, machine_git_override, normalize_resolve, path_inside, run_real_git,
+    with_git_override,
+};
 use crate::guard_git_probe::resolve_default_remote;
 use crate::guard_rules::{GuardVerdict, classify_with_context};
 use crate::hcard_outward_env::{record_outward_completed, stage_probe_env};
@@ -32,6 +35,60 @@ pub(crate) type OutwardSpawn = dyn Fn(
     ) -> Result<Box<dyn crate::checkrun::CheckChild>, String>
     + Send
     + Sync;
+
+/// Resolve `(work_area, repo_root)` for a hub or machine studio role.
+pub(crate) fn outward_work_roots(
+    sdir: &Path,
+    cfg: &backlot_model::state::StudioConfig,
+    role: &str,
+) -> Result<(PathBuf, PathBuf), String> {
+    if cfg.machine.is_some() {
+        if cfg.no_git {
+            let repo = PathBuf::from(&cfg.repo);
+            return Ok((repo.clone(), repo));
+        }
+        let base = cfg
+            .worker_dir
+            .as_deref()
+            .filter(|s| !s.trim().is_empty())
+            .ok_or_else(|| "machine base worker_dir is not recorded yet".to_string())?;
+        let repo = Path::new(base.trim_end_matches('/')).join("repo");
+        let work =
+            crate::workareas::role_dir(Path::new(base), &repo.to_string_lossy(), role, false);
+        Ok((work, repo))
+    } else {
+        Ok((
+            crate::workareas::role_dir(sdir, &cfg.repo, role, cfg.no_git),
+            PathBuf::from(&cfg.repo),
+        ))
+    }
+}
+
+fn validate_ask_run_with_ctx(
+    argv: &[String],
+    eff_cwd: PathBuf,
+    ctx: &GitContext<'_>,
+) -> Result<(String, PathBuf), Fail> {
+    if argv.is_empty() {
+        return Err(Fail::usage("missing command after --run"));
+    }
+    if let Some(err) = ctx.snapshot_error {
+        return Err(Fail::refused(format!(
+            "refused by backlot ({err}): ask --run blocked until guard snapshot is valid"
+        )));
+    }
+    let m = classify_with_context(&argv[0], &argv[1..], "", ctx);
+    match m.verdict {
+        GuardVerdict::Card { command, .. } => Ok((command, eff_cwd)),
+        GuardVerdict::Allow => Err(Fail::refused(format!(
+            "'{}' is already allowed without a card",
+            argv.join(" ")
+        ))),
+        GuardVerdict::Refuse { command, rule } => Err(Fail::refused(format!(
+            "refused by backlot: {command} cannot run via a card ({rule})"
+        ))),
+    }
+}
 
 /// Validate `backlot ask --run` at CLI time (`classify == Card`).
 pub(crate) fn validate_ask_run(
@@ -67,77 +124,223 @@ pub(crate) fn validate_ask_run(
         members: &cfg.members,
         ..GitContext::bare(&cfg.push, &eff_cwd, env)
     };
-    let m = classify_with_context(&argv[0], &argv[1..], "", &ctx);
-    match m.verdict {
-        GuardVerdict::Card { command, .. } => Ok((command, eff_cwd)),
-        GuardVerdict::Allow => Err(Fail::refused(format!(
-            "'{}' is already allowed without a card",
-            argv.join(" ")
-        ))),
-        GuardVerdict::Refuse { command, rule } => Err(Fail::refused(format!(
-            "refused by backlot: {command} cannot run via a card ({rule})"
-        ))),
+    validate_ask_run_with_ctx(argv, eff_cwd.clone(), &ctx)
+}
+
+/// Validate `ask --run` on a machine role using `load_studio_guard_info(env)`
+/// (fail-closed if `<machine base>/guard.json` is missing or malformed).
+pub(crate) fn validate_ask_run_machine(
+    env: &Env,
+    argv: &[String],
+) -> Result<(String, PathBuf), Fail> {
+    if argv.is_empty() {
+        return Err(Fail::usage("missing command after --run"));
     }
+    let info: StudioGuardInfo = crate::guard::load_studio_guard_info(env);
+    if let Some(err) = info.snapshot_error.as_deref() {
+        return Err(Fail::refused(format!(
+            "refused by backlot ({err}): ask --run blocked until guard snapshot is valid"
+        )));
+    }
+    let cur = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+    let eff_cwd = if let Some(wa) = info.work_area.as_ref()
+        && wa.is_dir()
+        && !path_inside(
+            &normalize_resolve(&cur, &cur),
+            &[normalize_resolve(&cur, wa)],
+        ) {
+        wa.clone()
+    } else {
+        cur
+    };
+    let ctx = GitContext::from_info(&info, &info.policy, &eff_cwd, env);
+    validate_ask_run_with_ctx(argv, eff_cwd.clone(), &ctx)
+}
+
+/// Re-validate a machine role's `RoleAction::AskRun` on the hub against the
+/// authoritative hub state (caller wraps git probes with `with_git_override`).
+pub(crate) fn validate_ask_run_hub_machine(
+    sdir: &Path,
+    state: &StudioState,
+    role: &str,
+    env: &Env,
+    cwd: Option<&str>,
+    argv: &[String],
+) -> Result<(String, PathBuf), Fail> {
+    if argv.is_empty() {
+        return Err(Fail::usage("missing command after --run"));
+    }
+    let cfg = state
+        .studio
+        .as_ref()
+        .ok_or_else(|| Fail::refused("no studio recorded yet; run 'backlot studio new' first"))?;
+    let (work_area, repo_root) = outward_work_roots(sdir, cfg, role).map_err(Fail::refused)?;
+    let eff_cwd = match cwd.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(raw) => PathBuf::from(raw),
+        None => work_area.clone(),
+    };
+    let norm_work = normalize_resolve(&eff_cwd, &work_area);
+    let norm_cwd = normalize_resolve(&eff_cwd, &eff_cwd);
+    let key = backlot_model::permit::role_key(state, role);
+    let permit_roots: Vec<PathBuf> = backlot_model::permit::grants_for(state, &key)
+        .into_iter()
+        .filter(|p| p.kind == backlot_model::event::PermitKind::Path)
+        .map(|p| normalize_resolve(&eff_cwd, Path::new(&p.rule)))
+        .collect();
+    let mut allowed = vec![norm_work];
+    allowed.extend(permit_roots.iter().cloned());
+    if !path_inside(&norm_cwd, &allowed) {
+        return Err(Fail::refused("outward cwd outside role work area"));
+    }
+    let readonly = state
+        .role_actor(role)
+        .is_some_and(|a| a.permission_profile == "readonly");
+    let audit_tasks: std::collections::BTreeSet<String> = state
+        .tasks
+        .iter()
+        .filter(|(_, t)| t.is_readonly_or_audit())
+        .map(|(id, _)| id.clone())
+        .collect();
+    let ctx = GitContext {
+        work_area: Some(&work_area),
+        repo_root: Some(&repo_root),
+        members: &cfg.members,
+        readonly,
+        studio: state.studio.as_ref().map(|_| cfg.title.as_str()),
+        audit_tasks: Some(&audit_tasks),
+        permit_roots: &permit_roots,
+        ..GitContext::bare(&cfg.push, &eff_cwd, env)
+    };
+    validate_ask_run_with_ctx(argv, eff_cwd.clone(), &ctx)
 }
 
 impl Stage {
-    /// Propose `CardAction::Outward` cards for uncarded `role.refused (Card)`
-    /// or `outward.requested` events across all known studios.
-    pub(crate) fn propose_outward(&self, hdir: &Path) -> Result<(), Fail> {
-        let loaded;
-        let studios: &BTreeMap<String, StudioState> = if !self.cached.is_empty() {
-            &self.cached
+    fn collect_outward_studios(&self) -> Result<Vec<(String, StudioState)>, Fail> {
+        if !self.cached.is_empty() {
+            Ok(self
+                .cached
+                .iter()
+                .map(|(k, v)| (k.clone(), v.clone()))
+                .collect())
         } else {
             let names = store::studios(&self.base).map_err(|e| Fail::refused(e.to_string()))?;
-            let mut map = BTreeMap::new();
+            let mut list = Vec::new();
             for name in names {
                 let sdir = store::studio_dir(&self.base, &name);
                 if let Ok(st) = store::load_state(&sdir) {
-                    map.insert(name, st);
+                    list.push((name, st));
                 }
             }
-            loaded = map;
-            &loaded
-        };
-        for (studio_name, state) in studios {
-            if !crate::cli::valid_studio_name(studio_name)
+            Ok(list)
+        }
+    }
+
+    fn record_proposal_result(
+        &self,
+        hdir: &Path,
+        sdir: &Path,
+        req: &OutwardRequestRecord,
+        result: Result<(CardAction, String, CardBase), String>,
+    ) {
+        match result {
+            Ok((action, why, base)) => {
+                let _ = std::fs::create_dir_all(hdir);
+                let event = NewHollywoodEvent::new(
+                    EventBy::role("stage"),
+                    HollywoodKind::CardProposed { action, why, base },
+                );
+                let _ = store::append_hollywood(hdir, |_, _| {
+                    Ok::<_, std::convert::Infallible>(HPending {
+                        event,
+                        files: Vec::new(),
+                    })
+                });
+                self.hrefresh(hdir);
+            }
+            Err(reason) => record_outward_completed(
+                sdir,
+                0,
+                req.seq,
+                OutwardOutcome::Failed,
+                None,
+                reason,
+                None,
+            ),
+        }
+    }
+
+    /// Propose `CardAction::Outward` cards for uncarded `role.refused (Card)`
+    /// or `outward.requested` events across all known studios.
+    #[cfg(test)]
+    pub(crate) fn propose_outward(&self, hdir: &Path) -> Result<(), Fail> {
+        for (studio_name, state) in self.collect_outward_studios()? {
+            if !crate::cli::valid_studio_name(&studio_name)
                 || state.studio.is_none()
                 || state.finished.is_some()
             {
                 continue;
             }
-            let sdir = store::studio_dir(&self.base, studio_name);
+            let sdir = store::studio_dir(&self.base, &studio_name);
+            let machine = state.studio.as_ref().and_then(|c| c.machine.clone());
             for req in &state.outward_requests {
-                if self.hstate.borrow().has_outward_card(studio_name, req.seq)
+                if self.hstate.borrow().has_outward_card(&studio_name, req.seq)
                     || state.has_outward_source_completed(req.seq)
                 {
                     continue;
                 }
-                match build_proposal(studio_name, &sdir, state, req) {
-                    Ok((action, why, base)) => {
-                        let _ = std::fs::create_dir_all(hdir);
-                        let event = NewHollywoodEvent::new(
-                            EventBy::role("stage"),
-                            HollywoodKind::CardProposed { action, why, base },
-                        );
-                        let _ = store::append_hollywood(hdir, |_, _| {
-                            Ok::<_, std::convert::Infallible>(HPending {
-                                event,
-                                files: Vec::new(),
-                            })
-                        });
-                        self.hrefresh(hdir);
+                let result = match machine.as_ref() {
+                    Some(m) => {
+                        let runner = machine_git_override(self.exec_bridge.clone(), m.clone());
+                        with_git_override(runner, || {
+                            build_proposal(&studio_name, &sdir, &state, req)
+                        })
                     }
-                    Err(reason) => record_outward_completed(
-                        &sdir,
-                        0,
-                        req.seq,
-                        OutwardOutcome::Failed,
-                        None,
-                        reason,
-                        None,
-                    ),
+                    None => build_proposal(&studio_name, &sdir, &state, req),
+                };
+                self.record_proposal_result(hdir, &sdir, req, result);
+            }
+        }
+        Ok(())
+    }
+
+    /// Async outward proposal pass for [`Stage::hollywood`] / async tests:
+    /// offloads machine-studio git inspection onto `spawn_blocking`.
+    pub(crate) async fn propose_outward_async(&self, hdir: &Path) -> Result<(), Fail> {
+        for (studio_name, state) in self.collect_outward_studios()? {
+            if !crate::cli::valid_studio_name(&studio_name)
+                || state.studio.is_none()
+                || state.finished.is_some()
+            {
+                continue;
+            }
+            let sdir = store::studio_dir(&self.base, &studio_name);
+            let machine = state.studio.as_ref().and_then(|c| c.machine.clone());
+            for req in &state.outward_requests {
+                if self.hstate.borrow().has_outward_card(&studio_name, req.seq)
+                    || state.has_outward_source_completed(req.seq)
+                {
+                    continue;
                 }
+                let result = match machine.as_ref() {
+                    Some(m) => {
+                        let studio_in = studio_name.clone();
+                        let sdir_in = sdir.clone();
+                        let state_in = state.clone();
+                        let req_in = req.clone();
+                        let exec = self.exec_bridge.clone();
+                        let machine_in = m.clone();
+                        tokio::task::spawn_blocking(move || {
+                            let runner = machine_git_override(exec, machine_in);
+                            with_git_override(runner, || {
+                                build_proposal(&studio_in, &sdir_in, &state_in, &req_in)
+                            })
+                        })
+                        .await
+                        .map_err(|e| Fail::refused(format!("outward proposal task: {e}")))?
+                    }
+                    None => build_proposal(&studio_name, &sdir, &state, req),
+                };
+                self.record_proposal_result(hdir, &sdir, req, result);
             }
         }
         Ok(())
@@ -154,9 +357,9 @@ fn build_proposal(
         return Err("outward request has empty argv".into());
     }
     let cfg = state.studio.as_ref().ok_or("no studio config")?;
-    let work_area = crate::workareas::role_dir(sdir, &cfg.repo, &req.role, cfg.no_git);
+    let (work_area, repo_root) = outward_work_roots(sdir, cfg, &req.role)?;
     let cwd = Path::new(&req.cwd);
-    if !cwd.is_dir() {
+    if cfg.machine.is_none() && !cwd.is_dir() {
         return Err(format!("outward cwd does not exist: {}", cwd.display()));
     }
     let norm_cwd = normalize_resolve(cwd, cwd);
@@ -167,7 +370,7 @@ fn build_proposal(
     let clean = stage_probe_env();
     let ctx = GitContext {
         work_area: Some(&work_area),
-        repo_root: Some(Path::new(&cfg.repo)),
+        repo_root: Some(&repo_root),
         members: &cfg.members,
         ..GitContext::bare(&cfg.push, cwd, &clean)
     };
@@ -237,8 +440,16 @@ pub(crate) fn outward_stale(
     base: &CardBase,
     studio: Option<&StudioState>,
 ) -> Option<String> {
+    if studio
+        .and_then(|s| s.studio.as_ref())
+        .is_some_and(|c| c.machine.is_some())
+        && !has_git_override()
+    {
+        return None;
+    }
     let (
         CardAction::Outward {
+            role,
             argv,
             cwd,
             remote_url,
@@ -267,9 +478,25 @@ pub(crate) fn outward_stale(
         && let Some(st) = studio
         && let Some(cfg) = &st.studio
     {
+        let repo_root = cfg
+            .machine
+            .as_ref()
+            .and(cfg.worker_dir.as_deref())
+            .filter(|_| !cfg.no_git)
+            .map(|w| Path::new(w.trim_end_matches('/')).join("repo"))
+            .unwrap_or_else(|| PathBuf::from(&cfg.repo));
+        let work_area = cfg
+            .machine
+            .as_ref()
+            .and(cfg.worker_dir.as_deref())
+            .filter(|_| !cfg.no_git)
+            .map(|w| {
+                crate::workareas::role_dir(Path::new(w), &repo_root.to_string_lossy(), role, false)
+            });
         let branch = remote_ref.strip_prefix("refs/heads/").unwrap_or(remote_ref);
         let ctx = GitContext {
-            repo_root: Some(Path::new(&cfg.repo)),
+            work_area: work_area.as_deref(),
+            repo_root: Some(&repo_root),
             members: &cfg.members,
             ..GitContext::bare(&cfg.push, cwd_p, &clean)
         };

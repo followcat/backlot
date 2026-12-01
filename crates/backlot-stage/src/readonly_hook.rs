@@ -84,8 +84,16 @@ pub(crate) fn decision(
 ) -> Option<(String, String)> {
     let command = shell_command(runner, payload)?;
     let cwd = PathBuf::from(crate::hook::payload_cwd(payload)?.trim());
-    let (studio_dir, _role) = crate::guard::studio_role_from_env(env)?;
     let info = crate::guard::load_studio_guard_info(env);
+    if info.snapshot_error.is_some() {
+        return None;
+    }
+    let studio_dir = if crate::guard_machine::is_machine_role(env) {
+        crate::guard_machine::machine_base_from_env(env, info.role_dir.as_deref())
+            .or_else(|| info.work_area.clone())?
+    } else {
+        crate::guard::studio_role_from_env(env)?.0
+    };
     let work_area = info.work_area.clone()?;
     let role_dir = info.role_dir.clone()?;
     let ctx = crate::guard_git::GitContext::from_info(&info, &info.policy, &cwd, env);

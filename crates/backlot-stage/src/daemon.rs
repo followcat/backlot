@@ -295,6 +295,11 @@ pub(crate) struct Stage {
     /// 5), so a machine whose line is down logs once, not every tick.
     /// `studio_pass` takes `&self`, so this is a `RefCell` like `hlogged`.
     pub(crate) role_doc_logged: std::cell::RefCell<BTreeSet<String>>,
+    /// Studio → last [`GuardSnapshot`] written to `<machine base>/guard.json`
+    /// in this stage session, so unchanged ticks skip `file.write{on}` while
+    /// any input change re-syncs immediately (B4 slice 7).
+    pub(crate) guard_snapshots:
+        std::cell::RefCell<BTreeMap<String, backlot_model::guard_snapshot::GuardSnapshot>>,
     /// Hollywood's reduced state — the overseer is not a studio, so
     /// it keeps its own ledger, its own state and its own seen mark
     /// (`hseen`) under `<base>/hollywood/` (D13).
@@ -759,10 +764,15 @@ impl Stage {
             .and_then(|s| s.machine.as_ref())
             .is_some()
         {
+            self.sync_guard_snapshot(name, &dir, false).await;
             let mut docs = crate::role_docs::RoleDocs::load(&dir);
             if !docs.is_empty() {
                 match crate::role_consume::drain_studio(self, &mut docs, &dir, name, now_ms).await {
-                    Ok(_) => {}
+                    Ok(n) => {
+                        if n > 0 {
+                            self.sync_guard_snapshot(name, &dir, false).await;
+                        }
+                    }
                     // A dead wire ends the stage, as everywhere.
                     Err(e @ Fail::Core(_)) => return Err(e),
                     // A machine whose line is down (or a transient failure)
@@ -1248,6 +1258,7 @@ impl Stage {
             failed: BTreeMap::new(),
             logged: BTreeSet::new(),
             role_doc_logged: std::cell::RefCell::new(BTreeSet::new()),
+            guard_snapshots: std::cell::RefCell::new(BTreeMap::new()),
             hstate: std::cell::RefCell::new(Default::default()),
             hseen: std::cell::RefCell::new((0, 0)),
             hcfg: std::cell::RefCell::new(None),
@@ -1410,6 +1421,7 @@ async fn run_impl(
         failed: BTreeMap::new(),
         logged: BTreeSet::new(),
         role_doc_logged: std::cell::RefCell::new(BTreeSet::new()),
+        guard_snapshots: std::cell::RefCell::new(BTreeMap::new()),
         hstate: std::cell::RefCell::new(Default::default()),
         hseen: std::cell::RefCell::new((0, 0)),
         hcfg: std::cell::RefCell::new(None),

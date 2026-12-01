@@ -77,7 +77,7 @@ The hub-local CLI keeps writing the ledger directly, with no token. Remote studi
 ## Machine studios (B4, in progress)
 
 The end goal of B4 (0.6.0) is a studio whose repository and roles live on another machine while
-its ledger stays on the hub. Slices 2–6 are the first visible steps; slices 7–9 are still to come.
+its ledger stays on the hub. Slices 2–7 are the first visible steps; slices 8–9 are still to come.
 
 What works after this slice:
 
@@ -144,7 +144,7 @@ What works after this slice:
     line may be down)"* and never pretends success. Person-only verbs are refused before any request
     is built, exactly as the hub refuses them.
   - **Every other ledger verb a role's prompt tells it to run travels the same way (slice 5b).**
-    Except `ask --run` (slice 7), a machine role's `design open|write|supplement|note|next|show`,
+    Along with `ask --run` (slice 7), a machine role's `design open|write|supplement|note|next|show`,
     `decide`, `req revise`, `plan request`, `plan publish`, `dispatch`, `halt`, `resume`,
     `repo-note propose`, `priority`, `correct`, `close`, `reopen`, `attention clear` and
     `report show` are `RoleAction` variants too, built on the machine and run on the hub through the
@@ -201,17 +201,46 @@ What works after this slice:
   delivered. A hub role's body is unchanged.
 - `studio new --machine` is the person's own local command. It is refused over `--server`/`--remote`
   (those place studios on the hub), and a machine studio's `--repo` is resolved on the hub for now.
+- **Guards, push policy, and fail-closed snapshot on the machine (slice 7).**
+  - Before each launch (`act::launch`, forced before `terminal.run`) and whenever any guard input
+    changes in `daemon::studio_pass` (`cast`/`push` policy, `permits`, `members`, a task's
+    `readonly`/`audit` status, or `worker_dir`/`repo_root`), the hub writes one minimal
+    versioned JSON snapshot (`<base>/guard.json`, `schema: 1`, carrying `seq`, zero secrets,
+    tokens, or message bodies) to the machine via `file.write{on}` (resolving `worker_dir` even
+    for `no_git` machine studios).
+  - When `BACKLOT_ROLE_TOKEN` is non-empty and no local `events.jsonl` ledger exists for that
+    studio, `guard`, `hook` (`--runner agy`), and `readonly_hook` read `<base>/guard.json`
+    instead of any hub ledger. If the snapshot is missing, unreadable, or malformed, every outward
+    or policy-gated action (git writes, push, `git-push`, `-C`/`--work-tree`/`--git-dir`
+    redirects outside the role's work area, `gh`/`ssh`/`scp`/`rsync`/`cargo publish`/`npm publish`,
+    `agy` file-write tools and `PreToolUse` shell commands, `readonly_hook` auto-allow, and
+    `ask --run`) **fails closed** with a clear snapshot line, while read-only local work
+    (`git status`, `--version`, `hc ls`, tests) continues unaffected. Hub roles remain unchanged.
+  - Machine guard refusals (`RoleAction::GuardRefused`) post signed envelopes on `bl.r.<rid>`
+    with a short 400 ms bound so local refusal is never stalled by the hub; `agy` `PreToolUse`
+    always emits `deny` for machine roles even if recording fails or times out.
+  - Machine role launches omit hub `BACKLOT_STATE_DIR`, `exe_dir`, `path_env`, and hub
+    `[runner_env].PATH`, probe the machine's `$PATH` and `$XDG_CONFIG_HOME/backlot/config.toml`
+    `[runner_env.<runner>]` via `machine.exec{on}` + `file.read{on}`, prepend
+    `<base>/roles/<role>/bin` cleanly, and configure `core.hooksPath` for `<base>/roles/<role>/git-hooks`.
+    `studio new --machine`, `studio new --dry-run --machine`, `studio new --interactive --machine`,
+    `recast`, and `studio cast set` on machine studios skip hub-local runner probing and
+    `config.toml` `[runner_env]` writes.
+- **`ask --run` from a machine role (slice 7).** `ask --run` validates locally against
+  `<base>/guard.json`, carries `RoleAction::AskRun` over `bl.r.<rid>`, re-validates on the hub
+  over `machine.exec{on}`, and records `outward.requested`. `propose_outward_async` and
+  `start_outward_card_async` inspect git state, staleness, and `gh pr create` preconditions on the
+  machine (`machine.exec{on}`), spawn the approved `git`/`gh` command remotely with clean
+  machine env (120 s timeout), write hub `outward/c<n>.log`, record `outward.completed` +
+  `card.done`/`card.failed`, and queue the role `"outward"` notice.
 
-What does **not** work yet (B4 slices 7–9):
+What does **not** work yet (B4 slices 8–9):
 
-- **`ask --run` from a machine role (slice 7).** Every other ledger verb a role's prompt names
-  travels through its documents (slice 5b); `ask --run`, whose guard policy is slice 7's, is still
-  refused with *"… is not available to a machine role yet (B4)"*.
-- **The guards and their policy on the machine (slice 7), and installing the matching `backlot` on
-  the machine (slice 8).** Until slice 8, a machine role's guard shims and hooks name a
-  `<base>/bin/backlot` that does not exist yet.
+- **Installing the matching `backlot` on the machine (slice 8).** Until slice 8, a machine role's
+  guard shims and hooks name a `<base>/bin/backlot` that is not auto-installed yet.
 - **A dropped hub↔machine line (slice 9).** It is not yet handled as "paused" rather than "lost"; a
-  role's request times out with the line-down message meanwhile.
+  role's request times out with the line-down message meanwhile (and guard refusal events are not
+  buffered on the machine across outages yet).
 
 ## Adopting existing `<core_id>` state
 

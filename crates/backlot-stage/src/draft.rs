@@ -40,6 +40,7 @@ fn check_cast_and_runners(
     cast_path: &Path,
     env: &Env,
     disallow_checks: bool,
+    machine: bool,
 ) -> Result<(), Fail> {
     let cast = read_cast(cast_path)?;
     // The check declarations compile here too — a broken `run` would
@@ -52,10 +53,10 @@ fn check_cast_and_runners(
             "[[checks]] need a single git repository — a workspace or no-git studio cannot run them",
         ));
     }
-    // Every runner the draft names must have an adapter and a launch
-    // file that resolves under the PATH a launch gets.
+    // Every runner the draft names must have an adapter and (for hub studios)
+    // a launch file that resolves under the PATH a launch gets.
     let named = crate::commands::cast_runners(&cast);
-    check_runners(base, &named, env)?;
+    check_runners_for(base, &named, env, machine)?;
     Ok(())
 }
 
@@ -71,16 +72,38 @@ pub fn check(
     init: bool,
     no_git: bool,
 ) -> Result<Binding, Fail> {
+    check_for_machine(base, name, repo, cast_path, env, init, no_git, false)
+}
+
+/// [`check`] with explicit `machine` placement: a machine studio validates
+/// hub-resident repos only when present locally and never probes or writes hub
+/// runner PATHs into `<hub base>/config.toml`.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn check_for_machine(
+    base: &Path,
+    name: &str,
+    repo: &str,
+    cast_path: &Path,
+    env: &Env,
+    init: bool,
+    no_git: bool,
+    machine: bool,
+) -> Result<Binding, Fail> {
     check_name_free(base, name)?;
     // The check runs where the repository lives; a remote draft never
     // canonicalizes a hub path against the client.
     let repo = crate::args_studio::canonical_repo(repo);
-    let binding = crate::paths::check(&repo, init, no_git)?;
+    let binding = if machine && !Path::new(&repo).is_dir() {
+        crate::paths::Binding::default()
+    } else {
+        crate::paths::check(&repo, init, no_git)?
+    };
     check_cast_and_runners(
         base,
         cast_path,
         env,
         binding.no_git || !binding.members.is_empty(),
+        machine,
     )?;
     Ok(binding)
 }
@@ -99,7 +122,8 @@ pub(crate) fn check_plan(
     crate::members::check_target_absent(base, name)?;
     let mut git = crate::gitcmd::real_git;
     let plan = crate::members::inspect_plan(&mut git, members, new_repos)?;
-    check_cast_and_runners(base, cast_path, env, true)?;
+    // `--member`/`--new-repo` never combine with `--machine`.
+    check_cast_and_runners(base, cast_path, env, true, false)?;
     Ok(plan)
 }
 
@@ -107,11 +131,14 @@ pub(crate) fn check_plan(
 /// `backlot recast` and a recast card's proposal: every named runner
 /// has an adapter, seated ones detection reached only outside the
 /// inherited PATH earn their `[runner_env]` write, and the launch PATH
-/// resolves each one. An existing PATH is never rewritten.
-pub(crate) fn check_runners(
+/// resolves each one. An existing PATH is never rewritten. A studio
+/// on a remote machine (`machine == true`) skips the hub-local PATH
+/// probing and `[runner_env]` writes: its runners live on the machine.
+pub(crate) fn check_runners_for(
     base: &Path,
     named: &std::collections::BTreeSet<String>,
     env: &Env,
+    machine: bool,
 ) -> Result<(), Fail> {
     for runner in named {
         if !crate::runners::supported(runner) {
@@ -119,6 +146,9 @@ pub(crate) fn check_runners(
                 "runner '{runner}' is not supported (supported: fake, claude, codex, devin, opencode, cursor, cmd, cline, agy)"
             )));
         }
+    }
+    if machine {
+        return Ok(());
     }
     let scope = crate::runners::detect::scope(env);
     let mut stderr = std::io::stderr();

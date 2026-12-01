@@ -67,7 +67,13 @@ pub(crate) fn classify_with_context(
     let mut argv = Vec::with_capacity(args.len() + 1);
     argv.push(name.to_string());
     argv.extend(args.iter().cloned());
-    let verdict = classify_non_git(name, args);
+    let verdict = match (classify_non_git(name, args), ctx.snapshot_error) {
+        (GuardVerdict::Card { command, rule }, Some(err)) => GuardVerdict::Refuse {
+            command,
+            rule: format!("{err}; {rule}"),
+        },
+        (v, _) => v,
+    };
     GuardMatch {
         verdict,
         argv,

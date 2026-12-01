@@ -113,6 +113,7 @@ pub fn carries(cmd: &Cmd) -> bool {
         | Cmd::Progress { .. }
         | Cmd::Tell { .. }
         | Cmd::Ask { .. }
+        | Cmd::AskRun { .. }
         | Cmd::Block { .. }
         | Cmd::Review { .. }
         | Cmd::Finding { .. }
@@ -198,6 +199,17 @@ pub fn to_action(cmd: &Cmd, task: Option<String>) -> Result<RoleAction, Fail> {
         },
         Cmd::Ask { file } => RoleAction::Ask {
             text: read_named(file, "--file")?,
+        },
+        Cmd::AskRun {
+            argv,
+            why,
+            cwd,
+            command,
+        } => RoleAction::AskRun {
+            argv: argv.clone(),
+            why: why.clone(),
+            cwd: cwd.as_ref().map(|p| p.to_string_lossy().into_owned()),
+            command: command.clone(),
         },
         Cmd::Block { reason } => RoleAction::Block {
             task,
@@ -424,15 +436,18 @@ pub(crate) async fn run_action(
     ack_text(ack)
 }
 
-/// The whole token branch for one carried command: connect to the role's core
-/// (the machine's own, pinned by the env), sign with `BACKLOT_ROLE_TOKEN`,
-/// post, wait, print the answer.
-pub fn run(
+/// Connect to the role's local core, open a signed [`RoleLink`], and execute
+/// `work` under `timeout`. Shared by carried verbs and fire-and-forget guard
+/// refusal reporting.
+async fn with_role_link<F, Fut, T>(
     env: &Env,
-    action: RoleAction,
     endpoint: Option<Endpoint>,
-    timeout: std::time::Duration,
-) -> Result<String, Fail> {
+    work: F,
+) -> Result<T, Fail>
+where
+    F: FnOnce(RoleLink) -> Fut,
+    Fut: std::future::Future<Output = Result<T, Fail>>,
+{
     let token = env
         .get("BACKLOT_ROLE_TOKEN")
         .filter(|t| !t.trim().is_empty())
@@ -442,23 +457,73 @@ pub fn run(
     if !backlot_model::role_wire::valid_rid(&rid) {
         return Err(Fail::refused("the role token does not derive a usable id"));
     }
+    let client = match endpoint {
+        Some(ep) => Client::connect(&ep, None)
+            .await
+            .map_err(|e| Fail::refused(format!("cannot reach the role's core: {e}")))?,
+        None => match crate::link::connect(env, None, None).await {
+            Ok(link) => link.client,
+            Err(e) => {
+                return Err(Fail::refused(format!(
+                    "cannot reach the role's core: {}",
+                    e.message()
+                )));
+            }
+        },
+    };
+    let link = RoleLink::new(&token, client)?;
+    work(link).await
+}
+
+/// The whole token branch for one carried command: connect to the role's core
+/// (the machine's own, pinned by the env), sign with `BACKLOT_ROLE_TOKEN`,
+/// post, wait, print the answer.
+pub fn run(
+    env: &Env,
+    action: RoleAction,
+    endpoint: Option<Endpoint>,
+    timeout: std::time::Duration,
+) -> Result<String, Fail> {
     let rt = crate::link::runtime()?;
-    rt.block_on(async move {
-        let client = match endpoint {
-            Some(ep) => Client::connect(&ep, None)
-                .await
-                .map_err(|e| Fail::refused(format!("cannot reach the role's core: {e}")))?,
-            None => match crate::link::connect(env, None, None).await {
-                Ok(link) => link.client,
-                Err(e) => {
-                    return Err(Fail::refused(format!(
-                        "cannot reach the role's core: {}",
-                        e.message()
-                    )));
-                }
-            },
-        };
-        let link = RoleLink::new(&token, client)?;
+    rt.block_on(with_role_link(env, endpoint, |link| async move {
         run_action(&link, action, timeout).await
-    })
+    }))
+}
+
+/// Sign and append one [`RoleAction`] to `bl.r.<rid>` without waiting for hub
+/// acknowledgement, bounded by `timeout` on a dedicated OS thread so callers
+/// inside or outside a tokio runtime never panic or stall waiting on the hub.
+pub(crate) fn post_fire_and_forget(
+    env: &Env,
+    action: RoleAction,
+    timeout: std::time::Duration,
+) -> Result<(), String> {
+    let owned_env = Env {
+        vars: env.vars.clone(),
+    };
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::Builder::new()
+        .name("backlot-role-post".into())
+        .spawn(move || {
+            let res = (|| -> Result<(), String> {
+                let rt = crate::link::runtime().map_err(|e| e.message().to_string())?;
+                rt.block_on(async move {
+                    tokio::time::timeout(
+                        timeout,
+                        with_role_link(&owned_env, None, |link| async move {
+                            let ts_ms = crate::live::now_ms();
+                            let envelope = link.sign(new_req_id(), ts_ms, &action)?;
+                            link.append(&envelope).await
+                        }),
+                    )
+                    .await
+                    .map_err(|_| "timed out posting role request".to_string())?
+                    .map_err(|e| e.message().to_string())
+                })
+            })();
+            let _ = tx.send(res);
+        })
+        .map_err(|e| format!("spawn role post thread: {e}"))?;
+    rx.recv_timeout(timeout)
+        .map_err(|_| "timed out waiting for role post".to_string())?
 }

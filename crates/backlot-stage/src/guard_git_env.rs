@@ -1,12 +1,71 @@
 //! Git work-area containment, `GIT_CONFIG_*` checks, `real_git` probing,
 //! and plain alias word-splitting for the outward git guard.
 
+use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::path::{Component, Path, PathBuf};
 use std::process::Command;
+use std::sync::Arc;
+
+use hc_proto::exec::ExecParams;
 
 use crate::cli::Env;
 use crate::guard::find_real_binary;
+use crate::remote_git::ExecBridge;
+
+/// Pluggable git runner used when inspecting a remote machine studio's repo
+/// through `machine.exec{on}` (B4 slice 7).
+pub(crate) type GitExecFn = dyn Fn(&[&str], &Path) -> Option<(i32, String, String)> + Send + Sync;
+
+thread_local! {
+    static GIT_OVERRIDE: RefCell<Option<Arc<GitExecFn>>> = const { RefCell::new(None) };
+}
+
+/// True while running inside [`with_git_override`].
+pub(crate) fn has_git_override() -> bool {
+    GIT_OVERRIDE.with(|cell| cell.borrow().is_some())
+}
+
+/// Scope `runner` over [`run_real_git`] on the current thread until the
+/// closure finishes (restoring any prior override on unwind).
+pub(crate) fn with_git_override<R>(runner: Arc<GitExecFn>, f: impl FnOnce() -> R) -> R {
+    struct Reset(Option<Arc<GitExecFn>>);
+    impl Drop for Reset {
+        fn drop(&mut self) {
+            let prev = self.0.take();
+            GIT_OVERRIDE.with(|cell| *cell.borrow_mut() = prev);
+        }
+    }
+    let prev = GIT_OVERRIDE.with(|cell| cell.borrow_mut().replace(runner));
+    let _reset = Reset(prev);
+    f()
+}
+
+/// Build a [`GitExecFn`] that executes `git <args>` on `machine` with `cwd`
+/// via `machine.exec{on}`.
+pub(crate) fn machine_git_override(exec: ExecBridge, machine: String) -> Arc<GitExecFn> {
+    Arc::new(move |args: &[&str], cwd: &Path| {
+        let mut argv = Vec::with_capacity(args.len() + 1);
+        argv.push("git".to_string());
+        argv.extend(args.iter().map(|s| (*s).to_string()));
+        let res = (exec)(ExecParams {
+            on: Some(machine.clone()),
+            argv,
+            cwd: Some(cwd.to_string_lossy().into_owned()),
+            timeout: Some(crate::remote_git::git_timeout_secs()),
+            ..Default::default()
+        })
+        .ok()?;
+        if res.timed_out {
+            return None;
+        }
+        Some((
+            res.code.unwrap_or(-1),
+            res.stdout_text().unwrap_or_default(),
+            res.stderr_text().unwrap_or_default(),
+        ))
+    })
+}
 
 /// Normalize `target` against `base` lexically and canonicalize the deepest existing ancestor.
 pub(crate) fn normalize_resolve(base: &Path, target: &Path) -> PathBuf {
@@ -102,6 +161,9 @@ pub(crate) fn run_real_git(
     env: &Env,
     role_dir: Option<&Path>,
 ) -> Option<(i32, String, String)> {
+    if let Some(runner) = GIT_OVERRIDE.with(|cell| cell.borrow().clone()) {
+        return runner(args, cwd);
+    }
     let shim_bin = role_dir.map(|r| r.join("bin"));
     let proc_path = std::env::var("PATH").ok();
     let bin = find_real_binary("git", env.get("PATH"), shim_bin.as_deref())

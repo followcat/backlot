@@ -56,7 +56,8 @@ pub(crate) fn resolve_action(
             backlot_model::recast::check(&s, person, &actor)
                 .map_err(|e| Fail::refused(e.to_string()))?;
             let named = std::collections::BTreeSet::from([actor.runner.clone()]);
-            crate::draft::check_runners(base, &named, env)?;
+            let machine = s.studio.as_ref().is_some_and(|c| c.machine.is_some());
+            crate::draft::check_runners_for(base, &named, env, machine)?;
             Ok(CardAction::Recast {
                 studio: studio.clone(),
                 person: person.clone(),
