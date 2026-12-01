@@ -17,6 +17,15 @@ pub(crate) const PROMOTE_ITEMS: &[&str] = &[
     "config.toml",
     "agent.env",
     "processed-reqs.jsonl",
+    // Approved repository notes, account quota stalls and the machine
+    // version stamps live beside the studios; leaving them behind would hide
+    // them from the server. `live.json` too: role terminals and Hollywood
+    // keep the old core path pinned and read the server's live facts
+    // through the symlink.
+    "repo-notes",
+    "accounts.json",
+    "machines",
+    "live.json",
 ];
 
 #[derive(Debug, Clone)]

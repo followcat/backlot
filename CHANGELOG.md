@@ -10,6 +10,10 @@ v0.1.20), see [hc-tui's changelog](https://github.com/followcat/hc-tui/blob/main
 
 ## Unreleased
 
+### Fixed
+
+- **`server adopt` brings your approved repository notes along.** It moved the studios, Hollywood, the archive and the config, but left `repo-notes/` behind, so the server would have started without the notes you approved. It also left the account quota stalls (`accounts.json`), the machine version stamps (`machines/`) and the live role states (`live.json`) behind; without the last one, Hollywood and the roles would have stopped seeing who is working. All four now move with the rest.
+
 ## 0.6.1 — 2026-12-01
 
 ### Fixed
