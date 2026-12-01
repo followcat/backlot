@@ -1191,7 +1191,7 @@ fn a_signed_cli_request_from_the_right_token_appends_via_doc() {
                 crate::store::load_state(&dir_c).unwrap(),
             );
             let mut docs = RoleDocs::load(&dir_c);
-            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+            let deadline = std::time::Instant::now() + crate::role_client::DEFAULT_WAIT;
             while std::time::Instant::now() < deadline {
                 if crate::role_consume::drain_studio(
                     &stage,
