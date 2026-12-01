@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 
 use backlot_model::Usage;
 use backlot_model::event::{Check, Priority};
-use backlot_model::role_wire::RoleAction;
+use backlot_model::role_wire::{RoleAction, RoleBody};
 
 use crate::args::{Cmd, Common, TextSource};
 use crate::args_design::{DesignCmd, QuestionInput};
@@ -23,12 +23,18 @@ use crate::commands;
 use crate::daemon::Stage;
 use crate::store;
 
-/// Stage a body into a temp file the verb's own builder reads. The
-/// [`TempFile`](crate::doc_dispatch_studio::TempFile) is returned alongside
+/// Stage a carried body so the verb's own builder reads it as a file. The
+/// [`NamedBody`](crate::doc_dispatch_studio::NamedBody) is returned alongside
 /// its path so the caller binds it and the file outlives the builder call
-/// (dropping it removes the file).
-fn staged(kind: &str, body: &str) -> Result<(crate::doc_dispatch_studio::TempFile, PathBuf), Fail> {
-    let file = crate::doc_dispatch_studio::stage_content(kind, body)?;
+/// (dropping it removes the whole temp directory). The body is written under
+/// the leaf the machine sent — the source file's basename — so `copy_to`
+/// records the same name the local verb would; a body with no name (a
+/// `--text`/`--stdin` request) is staged under the local name.
+fn staged(
+    kind: &str,
+    body: &RoleBody,
+) -> Result<(crate::doc_dispatch_studio::NamedBody, PathBuf), Fail> {
+    let file = crate::doc_dispatch_studio::stage_named(kind, body.text(), body.name())?;
     let path = file.path().to_path_buf();
     Ok((file, path))
 }
@@ -76,7 +82,7 @@ pub async fn execute_action(
         }
         RoleAction::Progress { text } => {
             caller.task = request_task(role, None, env);
-            let (_keep, path) = staged("progress", &text)?;
+            let (_keep, path) = staged("progress", &RoleBody::unnamed(text))?;
             run_build(
                 stage,
                 env,
@@ -343,7 +349,7 @@ pub async fn execute_action(
             notify,
         } => {
             caller.task = request_task(role, None, env);
-            let (_keep, file) = staged("decision", &body)?;
+            let (_keep, file) = staged("decision", &RoleBody::unnamed(body))?;
             crate::verbs_decide::decide(
                 &stage.base,
                 &caller,
@@ -355,7 +361,7 @@ pub async fn execute_action(
         }
         RoleAction::ReqRevise { body, summary } => {
             caller.task = request_task(role, None, env);
-            let (_keep, file) = staged("requirement", &body)?;
+            let (_keep, file) = staged("requirement", &RoleBody::unnamed(body))?;
             run_build(
                 stage,
                 env,

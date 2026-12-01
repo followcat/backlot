@@ -13,13 +13,16 @@
 //!
 //! File arguments (`--report`, `--file`, `--text` body, and a file a verb
 //! reads such as `plan publish`'s plan) are read **on the machine** and
-//! travel as text inside the request. One body is capped at 256 KiB; a verb
-//! that needs several files carries them as a `{name: text}` map.
+//! travel inside the request. One body is capped at 256 KiB. A body read from
+//! a file also carries that file's basename ([`RoleBody`]) — checked with
+//! `valid_body_name` — so the hub stages it under the same name the local verb
+//! records; a `--text`/`--stdin` body carries no name. A verb that needs
+//! several files carries a `{name: RoleBody}` map.
 
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use backlot_model::role_wire::{RoleAction, RoleEnvelope};
+use backlot_model::role_wire::{RoleAction, RoleBody, RoleEnvelope, valid_body_name};
 use hc_proto::client::Client;
 use hc_proto::endpoint::Endpoint;
 
@@ -44,6 +47,30 @@ fn read_body(path: &Path, flag: &str) -> Result<String, Fail> {
     Ok(body)
 }
 
+/// Read one role-side body that is copied into the ledger, carrying the
+/// source file's basename so the hub stages it under the same leaf the local
+/// verb records. The name is checked here (`valid_body_name`) — a leaf with a
+/// directory part, `..`, a control character or over the length cap is
+/// refused before the request is built. `-` (stdin) carries no name.
+fn read_named(path: &Path, flag: &str) -> Result<RoleBody, Fail> {
+    let body = read_body(path, flag)?;
+    if path == Path::new("-") {
+        return Ok(RoleBody::unnamed(body));
+    }
+    let name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .ok_or_else(|| Fail::refused(format!("{flag}: '{}' names no file", path.display())))?;
+    if !valid_body_name(&name) {
+        return Err(Fail::refused(format!(
+            "{flag}: '{}' is not a usable file name (no folder, no '..', no control characters, at most {} characters)",
+            name,
+            backlot_model::role_wire::MAX_BODY_NAME_CHARS
+        )));
+    }
+    Ok(RoleBody::named(body, name))
+}
+
 fn read_text_source(source: &TextSource) -> Result<String, Fail> {
     match source {
         TextSource::Text(t) => {
@@ -56,6 +83,24 @@ fn read_text_source(source: &TextSource) -> Result<String, Fail> {
                 .map_err(|e| Fail::refused(format!("--stdin: {e}")))?;
             RoleLink::check_body("--stdin", &body)?;
             Ok(body)
+        }
+    }
+}
+
+/// A `TextSource` as a [`RoleBody`]: a `--file` body carries its basename; a
+/// `--text`/`--stdin` body has none (the hub stages it under the local name).
+fn read_text_body(source: &TextSource) -> Result<RoleBody, Fail> {
+    match source {
+        TextSource::File(p) => read_named(p, "--file"),
+        TextSource::Text(t) => {
+            RoleLink::check_body("--text", t)?;
+            Ok(RoleBody::unnamed(t.clone()))
+        }
+        TextSource::Stdin => {
+            let body = std::io::read_to_string(std::io::stdin())
+                .map_err(|e| Fail::refused(format!("--stdin: {e}")))?;
+            RoleLink::check_body("--stdin", &body)?;
+            Ok(RoleBody::unnamed(body))
         }
     }
 }
@@ -130,7 +175,7 @@ pub fn to_action(cmd: &Cmd, task: Option<String>) -> Result<RoleAction, Fail> {
         } => RoleAction::Deliver {
             task,
             commits: commits.clone(),
-            report: read_body(report, "--report")?,
+            report: read_named(report, "--report")?,
             checks: checks.clone(),
             usage: usage.clone(),
         },
@@ -145,13 +190,13 @@ pub fn to_action(cmd: &Cmd, task: Option<String>) -> Result<RoleAction, Fail> {
             answer,
         } => RoleAction::Tell {
             role: role.clone(),
-            text: read_text_source(source)?,
+            text: read_text_body(source)?,
             ask: *ask,
             note: *note,
             answer: *answer,
         },
         Cmd::Ask { file } => RoleAction::Ask {
-            text: read_body(file, "--file")?,
+            text: read_named(file, "--file")?,
         },
         Cmd::Block { reason } => RoleAction::Block {
             task,
@@ -169,18 +214,18 @@ pub fn to_action(cmd: &Cmd, task: Option<String>) -> Result<RoleAction, Fail> {
             verdict: *verdict,
             conclusion: conclusion.clone(),
             findings: match findings {
-                Some(f) => Some(read_body(f, "--findings")?),
+                Some(f) => Some(read_named(f, "--findings")?),
                 None => None,
             },
             upstream_changes: match upstream_changes {
-                Some(f) => Some(read_body(f, "--upstream-changes")?),
+                Some(f) => Some(read_named(f, "--upstream-changes")?),
                 None => None,
             },
         },
         Cmd::Finding { delivery, findings } => RoleAction::Finding {
             task,
             delivery: *delivery,
-            findings: read_body(findings, "--findings")?,
+            findings: read_named(findings, "--findings")?,
         },
         Cmd::TaskNew {
             title,
@@ -190,7 +235,7 @@ pub fn to_action(cmd: &Cmd, task: Option<String>) -> Result<RoleAction, Fail> {
         } => RoleAction::TaskNew {
             title: title.clone(),
             task_kind: task_kind.clone(),
-            acceptance: read_body(acceptance_file, "--acceptance-file")?,
+            acceptance: read_named(acceptance_file, "--acceptance-file")?,
             depends_on: depends_on.clone(),
         },
         Cmd::TaskState { change, reason } => RoleAction::TaskState {
@@ -212,7 +257,7 @@ pub fn to_action(cmd: &Cmd, task: Option<String>) -> Result<RoleAction, Fail> {
         },
         Cmd::Report { node, file } => RoleAction::Report {
             node: node.clone(),
-            text: read_body(file, "--file")?,
+            text: read_named(file, "--file")?,
         },
         Cmd::Status { json, all } => RoleAction::Status {
             json: *json,
@@ -247,10 +292,10 @@ pub fn to_action(cmd: &Cmd, task: Option<String>) -> Result<RoleAction, Fail> {
         Cmd::PlanRequest => RoleAction::PlanRequest,
         Cmd::PlanPublish { plan_kind, file } => RoleAction::PlanPublish {
             plan_kind: *plan_kind,
-            body: read_body(file, "--file")?,
+            body: read_named(file, "--file")?,
         },
         Cmd::Dispatch { file } => RoleAction::Dispatch {
-            body: read_body(file, "--file")?,
+            body: read_named(file, "--file")?,
         },
         Cmd::Halt { reason } => RoleAction::Halt {
             reason: reason.clone(),
@@ -326,26 +371,26 @@ fn design_action(cmd: &DesignCmd) -> Result<RoleAction, Fail> {
             if let Some(path) = questions_file {
                 files.insert(
                     "questions".to_string(),
-                    read_body(path, "--questions-file")?,
+                    read_named(path, "--questions-file")?,
                 );
             }
             if let Some(path) = checks_file {
-                files.insert("checks".to_string(), read_body(path, "--checks-file")?);
+                files.insert("checks".to_string(), read_named(path, "--checks-file")?);
             }
             RoleAction::DesignWrite {
                 slot: *slot,
                 refs: refs.clone(),
                 questions: inline,
-                body: read_body(file, "--file")?,
+                body: read_named(file, "--file")?,
                 files,
             }
         }
         DesignCmd::Supplement { file, refs } => RoleAction::DesignSupplement {
-            body: read_body(file, "--file")?,
+            body: read_named(file, "--file")?,
             refs: refs.clone(),
         },
         DesignCmd::Note { from: _, source } => RoleAction::DesignNote {
-            body: read_text_source(source)?,
+            body: read_text_body(source)?,
         },
         DesignCmd::Next => RoleAction::DesignNext,
         DesignCmd::Show {
