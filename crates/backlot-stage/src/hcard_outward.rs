@@ -238,7 +238,7 @@ impl Stage {
         }
     }
 
-    fn record_proposal_result(
+    pub(crate) fn record_proposal_result(
         &self,
         hdir: &Path,
         sdir: &Path,
@@ -286,6 +286,10 @@ impl Stage {
             let sdir = store::studio_dir(&self.base, &studio_name);
             let machine = state.studio.as_ref().and_then(|c| c.machine.clone());
             for req in &state.outward_requests {
+                if !req.hosts.is_empty() {
+                    self.propose_remote_request(hdir, &sdir, &studio_name, &state, req);
+                    continue;
+                }
                 if self.hstate.borrow().has_outward_card(&studio_name, req.seq)
                     || state.has_outward_source_completed(req.seq)
                 {
@@ -319,6 +323,10 @@ impl Stage {
             let sdir = store::studio_dir(&self.base, &studio_name);
             let machine = state.studio.as_ref().and_then(|c| c.machine.clone());
             for req in &state.outward_requests {
+                if !req.hosts.is_empty() {
+                    self.propose_remote_request(hdir, &sdir, &studio_name, &state, req);
+                    continue;
+                }
                 if self.hstate.borrow().has_outward_card(&studio_name, req.seq)
                     || state.has_outward_source_completed(req.seq)
                 {

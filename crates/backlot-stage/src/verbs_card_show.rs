@@ -308,6 +308,7 @@ pub(crate) fn format_card_show(res: &CardShowResult) -> String {
         ));
     }
     crate::hcard_outward::append_outward_preview(&mut out, &res.action);
+    crate::hcard_remote::append_remote_preview(&mut out, &res.action);
     if let CardAction::RepoNote {
         repo,
         entry_id,

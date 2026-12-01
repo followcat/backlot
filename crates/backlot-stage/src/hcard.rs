@@ -165,7 +165,15 @@ impl Stage {
             .cloned()
             .collect();
         for card in applied {
+            let sync_studio = matches!(&card.action, CardAction::RemoteAccess { .. })
+                .then(|| card.action.studio().to_string());
             self.hcard_async(hdir, &card, now_ms).await?;
+            if let Some(studio) = sync_studio
+                && crate::cli::valid_studio_name(&studio)
+            {
+                let sdir = store::studio_dir(&self.base, &studio);
+                self.sync_guard_snapshot(&studio, &sdir, false).await;
+            }
         }
         self.reconcile_cancelled_outward();
         Ok(())
@@ -250,6 +258,7 @@ impl Stage {
             CardAction::StudioNew { .. } => self.studio_new_step(hdir, sdir, card, sstate),
             CardAction::RepoNote { .. } | CardAction::Setup { .. } => unreachable!(),
             CardAction::Cast { .. } => self.cast_step(hdir, sdir, card, sstate),
+            CardAction::RemoteAccess { .. } => self.remote_access_step(sdir, card, sstate),
             _ => match &sstate {
                 None => Step::Fail(format!("no studio '{}'", card.action.studio())),
                 Some(s) if already_done(card, s) => Step::Done,

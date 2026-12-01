@@ -554,6 +554,28 @@ pub fn owed(state: &StudioState, dir: &Path) -> Vec<Notice> {
         else {
             continue;
         };
+        if !req.hosts.is_empty() {
+            let list = req.hosts.join(", ");
+            let body = match c.outcome {
+                backlot_model::event::OutwardOutcome::Succeeded => {
+                    let role_key = backlot_model::permit::role_key(state, &req.role);
+                    format!(
+                        "# remote access approved\n\nconnections to {list} are approved for {role_key}; run your command again\n"
+                    )
+                }
+                backlot_model::event::OutwardOutcome::Denied => format!(
+                    "# remote access declined\n\nthe person declined connections to {list}; don't retry; tell the producer why it is needed\n"
+                ),
+                _ => continue,
+            };
+            out.push(Notice {
+                source_seq: c.seq,
+                to: req.role.clone(),
+                label: "outward",
+                body,
+            });
+            continue;
+        }
         let status = match c.outcome {
             backlot_model::event::OutwardOutcome::Succeeded => "succeeded".to_string(),
             backlot_model::event::OutwardOutcome::Failed => match c.exit_code {

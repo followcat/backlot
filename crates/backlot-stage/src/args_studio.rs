@@ -1246,6 +1246,7 @@ pub(crate) fn ask(common: &mut Common, it: &mut It) -> Result<(Common, Cmd), Fai
     }
     let mut file = None;
     let mut run = false;
+    let mut remote: Option<String> = None;
     let mut why = None;
     let mut raw_cmd = None;
     let mut run_argv = Vec::new();
@@ -1265,6 +1266,16 @@ pub(crate) fn ask(common: &mut Common, it: &mut It) -> Result<(Common, Cmd), Fai
         if arg == "-h" || arg == "--help" {
             return Ok((std::mem::take(common), Cmd::Help(U_ASK)));
         }
+        // Handle `ask --remote` before `common_flag`, which otherwise consumes
+        // `--remote <target>` as the transport target on non-ask subcommands.
+        if arg == "--remote" {
+            remote = Some(it.value("--remote", U_ASK)?);
+            continue;
+        }
+        if let Some(v) = eq(&arg, "--remote") {
+            remote = Some(v.to_string());
+            continue;
+        }
         if common_flag(it, common, &arg, U_ASK)? {
             continue;
         }
@@ -1278,17 +1289,36 @@ pub(crate) fn ask(common: &mut Common, it: &mut It) -> Result<(Common, Cmd), Fai
             _ => return Err(usage(format!("unexpected argument '{arg}'"), U_ASK)),
         }
     }
-    if file.is_some() && run {
-        return Err(usage("pick one of --file or --run", U_ASK));
-    }
-    if !run {
-        let file = file.ok_or_else(|| usage("missing --file", U_ASK))?;
-        return Ok((std::mem::take(common), Cmd::Ask { file }));
+    let modes = usize::from(file.is_some()) + usize::from(run) + usize::from(remote.is_some());
+    if modes > 1 {
+        return Err(usage("pick one of --file, --run, or --remote", U_ASK));
     }
     if let Some(ref w) = why
         && w.trim().is_empty()
     {
         return Err(usage("--why must not be empty", U_ASK));
+    }
+    if let Some(raw_hosts) = remote {
+        let mut set = std::collections::BTreeSet::new();
+        for part in raw_hosts.split(',') {
+            let h = crate::guard_remote::normalize_host(part.trim())
+                .ok_or_else(|| usage(format!("bad remote host '{}'", part.trim()), U_ASK))?;
+            set.insert(h);
+        }
+        if set.is_empty() {
+            return Err(usage("missing host after --remote", U_ASK));
+        }
+        return Ok((
+            std::mem::take(common),
+            Cmd::AskRemote {
+                hosts: set.into_iter().collect(),
+                why,
+            },
+        ));
+    }
+    if !run {
+        let file = file.ok_or_else(|| usage("missing --file", U_ASK))?;
+        return Ok((std::mem::take(common), Cmd::Ask { file }));
     }
     let argv = if !run_argv.is_empty() {
         if raw_cmd.is_some() {

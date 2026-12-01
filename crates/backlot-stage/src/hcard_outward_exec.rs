@@ -565,6 +565,9 @@ impl Stage {
             .filter_map(|c| match &c.action {
                 CardAction::Outward {
                     studio, source_seq, ..
+                }
+                | CardAction::RemoteAccess {
+                    studio, source_seq, ..
                 } => Some((c.seq, studio.clone(), *source_seq, c.detail.clone())),
                 _ => None,
             })

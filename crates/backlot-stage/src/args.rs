@@ -163,6 +163,10 @@ pub enum Cmd {
         cwd: Option<PathBuf>,
         command: Option<String>,
     },
+    AskRemote {
+        hosts: Vec<String>,
+        why: Option<String>,
+    },
     PermsRevoke {
         id: String,
     },

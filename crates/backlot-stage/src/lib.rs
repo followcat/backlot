@@ -82,6 +82,7 @@ mod hcard_outward;
 mod hcard_outward_env;
 mod hcard_outward_exec;
 mod hcard_outward_git;
+mod hcard_remote;
 mod hcard_snapshot;
 mod hcoach;
 mod hcoach_cmd;
@@ -486,6 +487,9 @@ mod server_adopt_tests;
 
 #[cfg(test)]
 mod remote_test_core;
+
+#[cfg(test)]
+mod remote_card_tests;
 
 #[cfg(test)]
 mod remote_reads_tests;

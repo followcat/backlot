@@ -530,7 +530,12 @@ pub async fn execute_action(
                 },
             )
         }
-        RoleAction::AskRemote { .. } => Err(Fail::refused("ask --remote is not yet wired")),
+        RoleAction::AskRemote { hosts, why } => {
+            caller.task = request_task(role, None, env);
+            let state = crate::cli::load(dir)?;
+            commands::validate_ask_remote(&state, &caller, &hosts)?;
+            run_build(stage, env, dir, caller, Cmd::AskRemote { hosts, why })
+        }
     }
 }
 
