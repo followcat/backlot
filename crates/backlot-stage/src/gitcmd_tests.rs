@@ -190,3 +190,17 @@ fn the_cwd_is_honoured() {
     let outside = real_git(&["rev-parse", "--is-inside-work-tree"], &cwd);
     assert_ne!(outside.stdout.trim(), "true", "{outside:?}");
 }
+
+#[cfg(unix)]
+#[test]
+fn bounded_commands_never_wait_on_a_terminal_credential_prompt() {
+    let (_dir, cwd) = tmp();
+    let out = run_bounded(
+        "sh",
+        &["-c", "printf %s \"$GIT_TERMINAL_PROMPT\""],
+        &cwd,
+        Duration::from_secs(5),
+    );
+    assert_eq!(out.code, 0, "{out:?}");
+    assert_eq!(out.stdout, "0", "{out:?}");
+}

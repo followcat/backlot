@@ -92,6 +92,8 @@ pub(crate) fn card_show(base: &Path, env: &Env, id: u64) -> Result<CardShowResul
         cast,
         brief,
         no_git,
+        members,
+        new_repos,
         ..
     } = &card.action
     {
@@ -105,11 +107,19 @@ pub(crate) fn card_show(base: &Path, env: &Env, id: u64) -> Result<CardShowResul
             Err(e) => (None, Some(e.to_string())),
         };
         let brief_text = std::fs::read_to_string(&brief_path).ok();
+        let members_plan = if members.is_empty() && new_repos.is_empty() {
+            Vec::new()
+        } else {
+            let mut git = crate::gitcmd::real_git;
+            crate::members::inspect_plan(&mut git, members, new_repos)
+                .unwrap_or_else(|_| crate::members::format_unverified_plan(members, new_repos))
+        };
         Some(StudioNewDraft {
             studio: studio.clone(),
             title: title.clone(),
             repo: repo.clone(),
             no_git: *no_git,
+            members_plan,
             cast_path: cast_path.display().to_string(),
             brief_path: brief_path.display().to_string(),
             cast_text,
@@ -171,6 +181,9 @@ pub(crate) fn format_card_show(res: &CardShowResult) -> String {
             "\nstudio: {}\ntitle: {}\nrepo: {}",
             draft.studio, draft.title, draft.repo
         );
+        for line in &draft.members_plan {
+            let _ = write!(out, "\n{line}");
+        }
         match draft
             .cast_text
             .as_deref()

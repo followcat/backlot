@@ -106,7 +106,11 @@ backlot --via claude-code tell producer --text "Add search." --studio acme-shop 
   plain directory binds too: `studio new --init` runs `git init` plus an empty initial commit
   in it (the interactive flows offer that by default), or `studio new --no-git` binds it
   degraded — every role shares the path with no worktrees, no integration branch and no merge
-  checks.
+  checks. **Repositories in several places?** Pass `--member [<name>=]<path>[#<ref>]` and
+  `--new-repo <name>[#<branch>]` to `studio new` instead of assembling a workspace folder by hand —
+  each `--member` joins `<base>/studios/<studio>/workspace/<name>` as a detached linked worktree
+  (leaving your checkouts and branches untouched, fetching `<remote>/<b>` if needed), and each
+  `--new-repo` initializes an empty repository there.
 - **At least one agent CLI installed and logged in:** Claude Code (`claude`), Codex (`codex`),
   Devin (`devin`), OpenCode (`opencode`) or cursor-agent (`cursor`). The stage launches it with
   flags; nothing interactive runs. Each role in the cast file names its runner, so different roles
@@ -332,6 +336,12 @@ brief:
 
 ```sh
 backlot studio new --studio acme-shop --title "Shop" --repo /home/user/acme-shop --cast /home/user/cast.toml --ask-file /home/user/brief.md
+```
+
+When the repositories sit in different directories or include a new one:
+
+```sh
+backlot studio new --studio acme-shop --title "Shop" --member /home/user/acme-web --member api=/home/user/acme-api#origin/dev --new-repo proto --cast /home/user/cast.toml
 ```
 
 `backlot studio new` records `studio.created` in the studio's ledger and prints it back.

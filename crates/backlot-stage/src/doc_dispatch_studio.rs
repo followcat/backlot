@@ -55,6 +55,8 @@ pub(crate) async fn dispatch(
             studio_kind,
             init,
             no_git,
+            members,
+            new_repos,
             ask,
             dry_run,
         } => studio_new(
@@ -68,6 +70,8 @@ pub(crate) async fn dispatch(
             studio_kind,
             init,
             no_git,
+            members,
+            new_repos,
             ask,
             dry_run,
         ),
@@ -158,25 +162,44 @@ fn studio_new(
     studio_kind: Option<backlot_model::event::StudioKind>,
     init: bool,
     no_git: bool,
+    members: Vec<backlot_model::members::MemberSpec>,
+    new_repos: Vec<backlot_model::members::NewRepoSpec>,
     ask: Option<String>,
     dry_run: bool,
 ) -> Result<Value, Fail> {
     let id = check_studio_name(&id)?;
-    crate::args_studio::check_repo_absolute(&repo)?;
-    let repo = crate::args_studio::canonical_repo(&repo);
+    let has_members = !members.is_empty() || !new_repos.is_empty();
+    let repo = if has_members {
+        for m in &members {
+            crate::args_studio::check_repo_absolute(&m.path)?;
+        }
+        crate::members::workspace_dir(base, &id)
+            .to_string_lossy()
+            .into_owned()
+    } else {
+        crate::args_studio::check_repo_absolute(&repo)?;
+        crate::args_studio::canonical_repo(&repo)
+    };
     let ask = match ask {
         Some(body) if body.trim().is_empty() => return Err(Fail::refused("the ask is empty")),
         other => other,
     };
     let cast_file = TempFile::new("cast", &cast)?;
     if dry_run {
-        draft::check(base, &id, &repo, cast_file.path(), env, init, no_git)?;
+        let members_plan = if has_members {
+            let canon = crate::members::canonicalize_members(&members)?;
+            draft::check_plan(base, &id, &canon, &new_repos, cast_file.path(), env)?
+        } else {
+            draft::check(base, &id, &repo, cast_file.path(), env, init, no_git)?;
+            Vec::new()
+        };
         let notes = draft::dry_run_notes(cast_file.path())?;
         return to_json(StudioNewResult {
             studio: id,
             title,
             repo,
             dry_run: true,
+            members_plan,
             seq: None,
             ask_seq: None,
             first_message: ask.as_deref().map(crate::studio_fmt::first_message_line),
@@ -190,7 +213,11 @@ fn studio_new(
     let caller = Caller::doc_user(&id);
     let cmd = Cmd::StudioNew {
         title: Some(title.clone()),
-        repo: Some(repo.clone()),
+        repo: if has_members {
+            None
+        } else {
+            Some(repo.clone())
+        },
         cast_file: Some(cast_file.path().to_path_buf()),
         dry_run: false,
         interactive: false,
@@ -198,6 +225,8 @@ fn studio_new(
         kind: studio_kind,
         init,
         no_git,
+        members,
+        new_repos,
         ask: ask_file
             .as_ref()
             .map(|f| TextSource::File(f.path().to_path_buf())),
@@ -206,9 +235,12 @@ fn studio_new(
         // person's own local `--machine` (B4 slice 2).
         machine: None,
     };
-    let built = commands::build(&caller, cmd, env, base)?;
+    let (built, mut guard) = commands::build_studio_new(&caller, cmd, env, base)?;
     let dir = store::studio_dir(base, &id);
     let event = store::append(&dir, built)?;
+    if let Some(g) = guard.as_mut() {
+        g.commit();
+    }
     let ask_seq = match ask_file {
         Some(file) => {
             let queued = commands::ask_cmd(caller.by(), file.path().to_path_buf())?;
@@ -221,6 +253,7 @@ fn studio_new(
         title,
         repo,
         dry_run: false,
+        members_plan: Vec::new(),
         seq: Some(event.seq),
         ask_seq,
         first_message: None,

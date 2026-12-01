@@ -328,6 +328,10 @@ pub enum ReqAction {
         init: bool,
         #[serde(default, skip_serializing_if = "crate::event::is_false")]
         no_git: bool,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        members: Vec<crate::members::MemberSpec>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        new_repos: Vec<crate::members::NewRepoSpec>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         ask: Option<String>,
         #[serde(default, skip_serializing_if = "crate::event::is_false")]

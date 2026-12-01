@@ -228,6 +228,8 @@ fn guide_cast_file_parses_through_studio_new() {
             kind: None,
             init: false,
             no_git: false,
+            members: Vec::new(),
+            new_repos: Vec::new(),
             ask: None,
             machine: None,
         },
