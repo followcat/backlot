@@ -202,6 +202,7 @@ mod studio_check;
 mod studio_fmt;
 mod studio_list;
 mod studio_mirror;
+mod sub_thread;
 mod supervise;
 mod supervisor_dispute;
 mod supervisor_review;

@@ -12,7 +12,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use backlot_model::state::{RoleLastEvent, StudioState};
 use backlot_model::summary::{self, Summary, Work};
@@ -41,110 +41,7 @@ use crate::store::{self, StoreError};
 use crate::watch;
 use crate::workareas;
 
-/// Poll cadence: ledgers grow-check and, without `events.subscribe`,
-/// the terminal inventory.
-const TICK: Duration = Duration::from_secs(1);
-
-/// Bounds for `events.subscribe` reconnect backoff after the event stream drops
-/// while the core RPC connection stays up.
-const SUB_BACKOFF_INITIAL: Duration = Duration::from_secs(1);
-const SUB_BACKOFF_MAX: Duration = Duration::from_secs(30);
-/// Log one `stagelog` line if a single `step_daemon` takes longer than this.
-const SLOW_STEP_LOG_THRESHOLD: Duration = Duration::from_secs(10);
-
-struct WakeFlags {
-    changed: std::sync::atomic::AtomicBool,
-    req_wake: std::sync::atomic::AtomicBool,
-    notify: tokio::sync::Notify,
-}
-
-impl WakeFlags {
-    fn new() -> Self {
-        Self {
-            changed: std::sync::atomic::AtomicBool::new(false),
-            req_wake: std::sync::atomic::AtomicBool::new(false),
-            notify: tokio::sync::Notify::new(),
-        }
-    }
-
-    fn record(&self, is_req: bool) {
-        use std::sync::atomic::Ordering;
-        if is_req {
-            self.req_wake.store(true, Ordering::Release);
-        }
-        self.changed.store(true, Ordering::Release);
-        self.notify.notify_one();
-    }
-
-    fn take_req_wake(&self) -> bool {
-        self.req_wake
-            .swap(false, std::sync::atomic::Ordering::AcqRel)
-    }
-
-    async fn wait(&self) {
-        loop {
-            if self
-                .changed
-                .swap(false, std::sync::atomic::Ordering::AcqRel)
-            {
-                return;
-            }
-            self.notify.notified().await;
-        }
-    }
-}
-
-/// Continuously drains `events.subscribe` in its own task so slow daemon steps
-/// cannot stall socket reads and trigger core subscriber write timeouts.
-struct SubReader {
-    wake: std::sync::Arc<WakeFlags>,
-    closed_rx: tokio::sync::oneshot::Receiver<SubscribeError>,
-    task: tokio::task::JoinHandle<()>,
-}
-
-impl Drop for SubReader {
-    fn drop(&mut self) {
-        self.task.abort();
-    }
-}
-
-fn spawn_sub_reader(mut sub: Subscription) -> SubReader {
-    let wake = std::sync::Arc::new(WakeFlags::new());
-    let (closed_tx, closed_rx) = tokio::sync::oneshot::channel();
-    let wake_task = wake.clone();
-    let task = tokio::spawn(async move {
-        loop {
-            match sub.recv().await {
-                Ok(notif) => {
-                    let is_req = crate::doc_req::is_req_wake_event(&notif);
-                    wake_task.record(is_req);
-                }
-                Err(err) => {
-                    let _ = closed_tx.send(err);
-                    return;
-                }
-            }
-        }
-    });
-    SubReader {
-        wake,
-        closed_rx,
-        task,
-    }
-}
-
-enum SubState {
-    Live(SubReader),
-    Backoff {
-        delay: Duration,
-        next_at: tokio::time::Instant,
-    },
-    Unsupported,
-}
-
-fn is_sub_unsupported(err: &SubscribeError) -> bool {
-    matches!(err, SubscribeError::Call(CallError::Unsupported { .. }))
-}
+use crate::sub_thread::{SubEvent, SubTiming, spawn_sub_thread};
 
 /// The live terminal view the loop works on.
 #[derive(Default)]
@@ -1865,12 +1762,55 @@ async fn run_impl(
             .map(|d| d.as_millis() as u64)
             .unwrap_or(0),
     };
-    let endpoint = &link.endpoint;
+    let endpoint = link.endpoint.clone();
     let params = SubscribeParams::default();
-    run_loop_with(&mut stage, &link.client, &link.core_id, env, lease, || {
-        Subscription::connect(endpoint, None, &params)
-    })
+    run_loop_with(
+        &mut stage,
+        &link.client,
+        &link.core_id,
+        env,
+        lease,
+        move || {
+            let endpoint = endpoint.clone();
+            let params = params.clone();
+            async move { Subscription::connect(&endpoint, None, &params).await }
+        },
+    )
     .await
+}
+
+fn apply_sub_event(
+    ev: &SubEvent,
+    polling_only: &mut bool,
+    unsupported: &mut bool,
+    req_wake: &mut bool,
+) {
+    match ev {
+        SubEvent::Live => {
+            *polling_only = false;
+        }
+        SubEvent::Unavailable(e) => {
+            *polling_only = true;
+            crate::stagelog::stage_log!(
+                "core event stream unavailable ({e}); polling and backing off to subscribe"
+            );
+        }
+        SubEvent::Lost(e) => {
+            *polling_only = true;
+            crate::stagelog::stage_log!(
+                "core event stream closed ({e}); polling and backing off to resubscribe"
+            );
+        }
+        SubEvent::Resubscribed => {
+            *polling_only = false;
+            *req_wake = true;
+            crate::stagelog::stage_log!("resubscribed to core event stream");
+        }
+        SubEvent::Unsupported => {
+            *polling_only = true;
+            *unsupported = true;
+        }
+    }
 }
 
 /// Core event/poll loop parameterized over `connect_sub` so tests can drive
@@ -1880,28 +1820,59 @@ pub(crate) async fn run_loop_with<F, Fut>(
     client: &Client,
     core_id: &str,
     env: &Env,
-    mut lease: Option<&mut crate::server_lock::ServerLockGuard>,
-    mut connect_sub: F,
+    lease: Option<&mut crate::server_lock::ServerLockGuard>,
+    connect_sub: F,
 ) -> Result<(), Fail>
 where
-    F: FnMut() -> Fut,
-    Fut: std::future::Future<Output = Result<Subscription, SubscribeError>>,
+    F: FnMut() -> Fut + Send + 'static,
+    Fut: std::future::Future<Output = Result<Subscription, SubscribeError>> + 'static,
 {
-    // A core without `events.subscribe` (`Unsupported`) still works on `TICK`;
-    // a transient failure starts on `TICK` polling and retries with backoff.
-    let (mut sub, initial_sub_err) = match connect_sub().await {
-        Ok(s) => (SubState::Live(spawn_sub_reader(s)), None),
-        Err(e) if is_sub_unsupported(&e) => (SubState::Unsupported, None),
-        Err(e) => {
-            let delay = SUB_BACKOFF_INITIAL;
-            (
-                SubState::Backoff {
-                    delay,
-                    next_at: tokio::time::Instant::now() + delay,
-                },
-                Some(e),
-            )
-        }
+    run_loop_with_timing(
+        stage,
+        client,
+        core_id,
+        env,
+        lease,
+        SubTiming::default(),
+        || {},
+        connect_sub,
+    )
+    .await
+}
+
+/// Inner loop allowing tests to adjust `SubTiming` and inject a synchronous step
+/// hook while keeping the daemon on the caller's single-threaded runtime.
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn run_loop_with_timing<F, Fut, S>(
+    stage: &mut Stage,
+    client: &Client,
+    core_id: &str,
+    env: &Env,
+    mut lease: Option<&mut crate::server_lock::ServerLockGuard>,
+    timing: SubTiming,
+    mut on_step: S,
+    connect_sub: F,
+) -> Result<(), Fail>
+where
+    F: FnMut() -> Fut + Send + 'static,
+    Fut: std::future::Future<Output = Result<Subscription, SubscribeError>> + 'static,
+    S: FnMut(),
+{
+    enum WaitOutcome {
+        Event(Option<SubEvent>),
+        WakeOrTick,
+    }
+
+    // Run `events.subscribe` and backoff reconnects on a dedicated OS thread
+    // (`backlot-events`) with its own runtime so synchronous step work cannot
+    // freeze subscription reads on the daemon's current-thread runtime.
+    let mut sub = spawn_sub_thread(timing, connect_sub)?;
+    let (mut polling_only, mut unsupported, initial_sub_err) = match sub.events_rx.recv().await {
+        Some(SubEvent::Live) => (false, false, None),
+        Some(SubEvent::Unavailable(e)) => (true, false, Some(e)),
+        Some(SubEvent::Lost(e)) => (true, false, Some(e)),
+        Some(SubEvent::Resubscribed) => (false, false, None),
+        Some(SubEvent::Unsupported) | None => (true, true, None),
     };
     let mut throttle = doc::Throttle::default();
     let mut catalog = crate::catalog_doc::Publisher::new(core_id.to_owned(), env);
@@ -1935,68 +1906,40 @@ where
             &mut last_req_poll_ms,
         )
         .await?;
+        on_step();
         let step_elapsed = step_started.elapsed();
-        if step_elapsed > SLOW_STEP_LOG_THRESHOLD {
+        if step_elapsed > timing.slow_step_threshold {
             crate::stagelog::stage_log!("slow step: {:.1}s", step_elapsed.as_secs_f64());
         }
-        live = match &mut sub {
-            SubState::Live(reader) => {
-                let outcome = tokio::select! {
-                    biased;
-                    closed = &mut reader.closed_rx => Err(match closed {
-                        Ok(err) => err,
-                        Err(_) => SubscribeError::Closed,
-                    }),
-                    _ = tokio::time::timeout(TICK, reader.wake.wait()) => Ok(()),
-                };
-                req_wake |= reader.wake.take_req_wake();
-                match outcome {
-                    Ok(()) => refresh_inventory(client, stage, live).await?,
-                    Err(e) => {
-                        let delay = SUB_BACKOFF_INITIAL;
-                        sub = SubState::Backoff {
-                            delay,
-                            next_at: tokio::time::Instant::now() + delay,
-                        };
-                        let refreshed = refresh_inventory(client, stage, live).await?;
-                        crate::stagelog::stage_log!(
-                            "core event stream closed ({e}); polling and backing off to resubscribe"
-                        );
-                        refreshed
-                    }
-                }
-            }
-            SubState::Backoff { delay, next_at } => {
-                let delay = *delay;
-                let next_at = *next_at;
-                tokio::time::sleep(TICK).await;
-                let refreshed = refresh_inventory(client, stage, live).await?;
-                if tokio::time::Instant::now() >= next_at {
-                    match connect_sub().await {
-                        Ok(new_sub) => {
-                            crate::stagelog::stage_log!("resubscribed to core event stream");
-                            req_wake = true;
-                            sub = SubState::Live(spawn_sub_reader(new_sub));
-                        }
-                        Err(err) if is_sub_unsupported(&err) => {
-                            sub = SubState::Unsupported;
-                        }
-                        Err(_) => {
-                            let next_delay = delay.saturating_mul(2).min(SUB_BACKOFF_MAX);
-                            sub = SubState::Backoff {
-                                delay: next_delay,
-                                next_at: tokio::time::Instant::now() + next_delay,
-                            };
-                        }
-                    }
-                }
-                refreshed
-            }
-            SubState::Unsupported => {
-                tokio::time::sleep(TICK).await;
-                refresh_inventory(client, stage, live).await?
-            }
+        let wait = tokio::select! {
+            biased;
+            ev = sub.events_rx.recv(), if !unsupported => WaitOutcome::Event(ev),
+            _ = tokio::time::sleep(timing.tick), if polling_only => WaitOutcome::WakeOrTick,
+            _ = tokio::time::timeout(timing.tick, sub.wake.wait()), if !polling_only => WaitOutcome::WakeOrTick,
         };
+        req_wake |= sub.wake.take_req_wake();
+        live = refresh_inventory(client, stage, live).await?;
+        match wait {
+            WaitOutcome::WakeOrTick => {}
+            WaitOutcome::Event(Some(ev)) => {
+                apply_sub_event(&ev, &mut polling_only, &mut unsupported, &mut req_wake);
+            }
+            WaitOutcome::Event(None) => {
+                unsupported = true;
+                polling_only = true;
+            }
+        }
+        while !unsupported {
+            match sub.events_rx.try_recv() {
+                Ok(ev) => apply_sub_event(&ev, &mut polling_only, &mut unsupported, &mut req_wake),
+                Err(tokio::sync::mpsc::error::TryRecvError::Empty) => break,
+                Err(tokio::sync::mpsc::error::TryRecvError::Disconnected) => {
+                    unsupported = true;
+                    polling_only = true;
+                    break;
+                }
+            }
+        }
     }
 }
 
