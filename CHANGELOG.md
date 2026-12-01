@@ -10,6 +10,8 @@ v0.1.20), see [hc-tui's changelog](https://github.com/followcat/hc-tui/blob/main
 
 ## Unreleased
 
+## 0.6.4 — 2026-12-02
+
 ### Fixed
 
 - **The server no longer stops every few minutes on a busy machine.** With many agents running, the server fell behind on the core's event stream and the core cut it off, stopping every studio on the machine until someone started it again. The server now keeps reading the stream while it works and reconnects by itself if the stream drops.
