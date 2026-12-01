@@ -346,6 +346,17 @@ pub fn prepare_with(
     driver
         .write_file_mode(&p.settings, &bytes, 0o600)
         .map_err(|e| format!("{}: {e}", p.settings.display()))?;
+    // `.agy-settings.json` is backlot's own per-launch file. Left out of
+    // the exclude, every agy work area reads dirty: a readonly audit
+    // stops on it and a role asks the person to fix git. Unlike the
+    // hooks file it is excluded even when it already exists, since
+    // earlier launches wrote it without the exclude.
+    const SETTINGS_REL: &str = ".agy-settings.json";
+    if !super::hook_files::is_tracked_with(driver, dir, SETTINGS_REL)
+        && let Some(ex) = super::hook_files::exclude_path_with(driver, dir)
+    {
+        super::hook_files::exclude_add_with(driver, &ex, SETTINGS_REL)?;
+    }
 
     const REL: &str = ".agents/hooks.json";
     let cwd = super::hook_files::work_dir_of(&p.hooks);

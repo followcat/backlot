@@ -17,6 +17,7 @@ v0.1.20), see [hc-tui's changelog](https://github.com/followcat/hc-tui/blob/main
 
 ### Fixed
 
+- **An agy role's work area no longer reads dirty.** backlot writes `.agy-settings.json` into every agy work area at launch but never excluded it from git, so `git status` showed it as untracked: a readonly audit stopped on the "dirty" tree and a role asked the person to edit `.git/info/exclude` by hand. The file is now added to the repository's exclude on every launch and resume, including work areas an earlier launch already wrote, unless the repository tracks it.
 - **The reader footer says `esc close`.** A read-only view such as a studio's HALTED notice ended its footer with a bare `esc`, which left it unclear how to close it. The footer now reads `esc close` (or `←/→ · esc close` with siblings to step through) whenever the row has room, and falls back to the bare key before dropping any chip.
 
 ### Fixed
