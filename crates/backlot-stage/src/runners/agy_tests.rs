@@ -181,9 +181,6 @@ fn settings_splices_tool_permission_only() {
         "command(systemd-run)",
         "command(tmux new -d)",
         "command(tmux new-session -d)",
-        "command(scp)",
-        "command(rsync)",
-        "command(ssh)",
         "command(npm publish)",
         "command(cargo publish)",
     ];

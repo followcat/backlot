@@ -548,3 +548,80 @@ fn hollywood_cline_hook_allows_read_commands_and_studios_reads() {
         "hollywood cline hook cancelled studios read: {msg}"
     );
 }
+
+#[test]
+fn cline_pre_tool_script_delegates_remote_transport_to_backlot() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = tmp("remote-delegate");
+    let fake_bin = dir.join("fake-bin");
+    fs::create_dir_all(&fake_bin).unwrap();
+    let backlot_exe = fake_bin.join("backlot");
+    let mode_file = dir.join("granted");
+
+    // Fake `backlot hook --runner cline` returning cancel before grant and allow after.
+    let script_body = format!(
+        "#!/bin/sh\nif [ \"$1\" = hook ] && [ \"$2\" = --runner ] && [ \"$3\" = cline ]; then\n  if [ -f {} ]; then\n    printf '{{\"cancel\":false}}\\n'\n  else\n    printf '{{\"cancel\":true,\"errorMessage\":\"refused by backlot (remote connection): host-a approval requested\"}}\\n'\n  fi\n  exit 0\nfi\nexit 1\n",
+        mode_file.display()
+    );
+    fs::write(&backlot_exe, script_body).unwrap();
+    fs::set_permissions(&backlot_exe, fs::Permissions::from_mode(0o755)).unwrap();
+
+    let signals = dir.join("cline-signals.jsonl");
+    let hook = dir.join("PreToolUse.sh");
+    fs::write(
+        &hook,
+        script(&Spec {
+            worktree: WORKTREE,
+            signals: &signals,
+            allowed: &rules(),
+            role: "actor-t1-c1",
+        }),
+    )
+    .unwrap();
+
+    let run_hook = |cmd: &str| -> (bool, String) {
+        let mut child = Command::new("sh")
+            .arg(&hook)
+            .env(
+                "PATH",
+                format!(
+                    "{}:{}",
+                    fake_bin.display(),
+                    std::env::var("PATH").unwrap_or_default()
+                ),
+            )
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let input = commands_of(&[cmd]);
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(input.as_bytes())
+            .unwrap();
+        let out = child.wait_with_output().unwrap();
+        let v: serde_json::Value =
+            serde_json::from_str(String::from_utf8_lossy(&out.stdout).trim()).unwrap();
+        (
+            v["cancel"].as_bool().unwrap(),
+            v["errorMessage"].as_str().unwrap_or("").to_string(),
+        )
+    };
+
+    let (cancel_before, msg_before) = run_hook("sshpass -e ssh host-a uptime");
+    assert!(cancel_before);
+    assert!(msg_before.contains("host-a"), "{msg_before}");
+
+    // Mixed non-remote unallowed command still fails closed without delegating.
+    let (cancel_mix, _) = run_hook("ssh host-a uptime && curl https://example.com");
+    assert!(cancel_mix);
+
+    // Simulate granted host -> allowed.
+    fs::write(&mode_file, "ok").unwrap();
+    let (cancel_after, _) = run_hook("ssh host-a uptime");
+    assert!(!cancel_after);
+}

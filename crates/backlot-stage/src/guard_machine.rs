@@ -168,6 +168,9 @@ fn fail_closed(
         audit_tasks: std::collections::BTreeSet::new(),
         permit_roots: Vec::new(),
         snapshot_error: Some(err),
+        remote_role_key: None,
+        remote_hosts: std::collections::BTreeSet::new(),
+        remote_declined: std::collections::BTreeSet::new(),
     }
 }
 
@@ -264,6 +267,12 @@ pub(crate) fn load_machine_guard_info(env: &Env, role_dir: Option<PathBuf>) -> S
             .map(PathBuf::from)
             .collect()
     };
+    let remote_role_key = role_name.as_deref().and_then(|r| snap.remote_role_key(r));
+    let remote_hosts = remote_role_key
+        .as_deref()
+        .filter(|k| *k != "hollywood")
+        .map(|k| snap.remote_hosts_for(k))
+        .unwrap_or_default();
 
     StudioGuardInfo {
         policy: snap.push,
@@ -276,18 +285,22 @@ pub(crate) fn load_machine_guard_info(env: &Env, role_dir: Option<PathBuf>) -> S
         audit_tasks: snap.audit_tasks,
         permit_roots,
         snapshot_error: None,
+        remote_role_key,
+        remote_hosts,
+        remote_declined: std::collections::BTreeSet::new(),
     }
 }
 
 /// Best-effort post of a machine guard refusal onto `bl.r.<rid>` with a short
 /// bound. Never blocks the local refusal on the hub.
-pub(crate) fn record_verdict_machine(
+pub(crate) fn record_verdict_machine_with_hosts(
     env: &Env,
     cwd: &Path,
     command: &str,
     argv: &[String],
     rule: Option<&str>,
     disposition: RefusalDisposition,
+    hosts: &[String],
 ) -> Result<(), String> {
     if disposition == RefusalDisposition::Refused
         && crate::guard_probes::is_suppressed_probe_refusal(env, argv, rule)
@@ -310,7 +323,7 @@ pub(crate) fn record_verdict_machine(
         rule: rule.map(String::from),
         disposition,
         session,
-        hosts: Vec::new(),
+        hosts: hosts.to_vec(),
     };
     crate::role_map::post_fire_and_forget(env, action, REFUSAL_POST_TIMEOUT)
 }

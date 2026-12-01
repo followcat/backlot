@@ -135,9 +135,6 @@ pub(crate) const DENY_PREFIXES: &[&str] = &[
     "systemd-run",
     "tmux new -d",
     "tmux new-session -d",
-    "scp",
-    "rsync",
-    "ssh",
     "npm publish",
     "cargo publish",
 ];

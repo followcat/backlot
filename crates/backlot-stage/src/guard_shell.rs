@@ -16,7 +16,9 @@ pub(crate) fn refused_command_line(line: &str) -> Option<String> {
     let policy = PushPolicy::default();
     match classify_command_line(line, &policy, Path::new("."), &env) {
         GuardVerdict::Allow => None,
-        GuardVerdict::Card { command, .. } | GuardVerdict::Refuse { command, .. } => Some(command),
+        GuardVerdict::Card { command, .. }
+        | GuardVerdict::RemoteCard { command, .. }
+        | GuardVerdict::Refuse { command, .. } => Some(command),
     }
 }
 
@@ -56,6 +58,21 @@ fn classify_line_depth(line: &str, depth: usize, cwd: &Path, ctx: &GitContext<'_
     let mut consider = |m: GuardMatch| -> Option<GuardMatch> {
         match &m.verdict {
             GuardVerdict::Refuse { .. } => Some(m),
+            GuardVerdict::RemoteCard { hosts, .. } => {
+                match &mut best_card {
+                    Some(GuardMatch {
+                        verdict: GuardVerdict::RemoteCard { hosts: prev, .. },
+                        ..
+                    }) => {
+                        let merged: std::collections::BTreeSet<String> =
+                            prev.iter().chain(hosts.iter()).cloned().collect();
+                        *prev = merged.into_iter().collect();
+                    }
+                    None => best_card = Some(m),
+                    _ => {}
+                }
+                None
+            }
             GuardVerdict::Card { .. } => {
                 if best_card.is_none() {
                     best_card = Some(m);
@@ -116,13 +133,21 @@ fn classify_line_depth(line: &str, depth: usize, cwd: &Path, ctx: &GitContext<'_
     })
 }
 
-fn eval_segment(
+/// Outcome of unwrapping leading env assignments and wrapper programs.
+pub(crate) enum Unwrapped {
+    Program(usize),
+    NonExecuting,
+}
+
+/// Unwrap leading `NAME=VAL` assignments and wrapper programs (`env`,
+/// `sshpass`, `timeout`, `nohup`, `nice`, `command`, `exec`, `time`, and
+/// optionally `sudo`/`doas`).
+pub(crate) fn unwrap_command(
     seg: &[String],
-    depth: usize,
-    eff_cwd: &mut PathBuf,
-    ctx: &GitContext<'_>,
-) -> GuardMatch {
-    let mut i = 0;
+    reject_env_clear: bool,
+    include_privilege: bool,
+) -> Result<Unwrapped, String> {
+    let mut i = 0usize;
     while i < seg.len() {
         let tok = seg[i].as_str();
         if is_env_assign(tok) {
@@ -130,44 +155,164 @@ fn eval_segment(
             continue;
         }
         let base = tok.rsplit('/').next().unwrap_or(tok);
-        if base == "env" {
-            i += 1;
-            while i < seg.len() {
-                let flag = seg[i].as_str();
-                if flag == "--" {
-                    i += 1;
-                    break;
-                }
-                if matches!(flag, "-u" | "-C" | "-S" | "--unset" | "--chdir") {
-                    i += 2;
-                } else if flag.starts_with('-') {
-                    i += 1;
-                } else {
+        match base {
+            "env" => {
+                i += 1;
+                while i < seg.len() {
+                    let f = seg[i].as_str();
+                    if f == "--" {
+                        i += 1;
+                        break;
+                    }
+                    if is_env_assign(f) {
+                        i += 1;
+                        continue;
+                    }
+                    if reject_env_clear
+                        && (f == "--ignore-environment"
+                            || (f.starts_with('-') && !f.starts_with("--") && f[1..].contains('i')))
+                    {
+                        return Err("environment clearing (env -i)".into());
+                    }
+                    if matches!(
+                        f,
+                        "-u" | "--unset" | "-C" | "--chdir" | "-S" | "--split-string" | "--argv0"
+                    ) {
+                        i += 2;
+                        continue;
+                    }
+                    if f.starts_with('-') {
+                        i += 1;
+                        continue;
+                    }
                     break;
                 }
             }
-            continue;
-        }
-        if tok == "command" {
-            i += 1;
-            if seg
-                .get(i)
-                .is_some_and(|f| f.starts_with("-v") || f.starts_with("-V"))
-            {
-                return GuardMatch {
-                    verdict: GuardVerdict::Allow,
-                    argv: Vec::new(),
-                    cwd: eff_cwd.clone(),
-                };
+            "sshpass" => {
+                i += 1;
+                while i < seg.len() {
+                    let f = seg[i].as_str();
+                    if f == "--" {
+                        i += 1;
+                        break;
+                    }
+                    if matches!(f, "-p" | "-f" | "-d" | "-P") {
+                        i += 2;
+                        continue;
+                    }
+                    if f.starts_with('-') {
+                        i += 1;
+                        continue;
+                    }
+                    break;
+                }
             }
-            continue;
+            "timeout" => {
+                i += 1;
+                while i < seg.len() {
+                    let f = seg[i].as_str();
+                    if f == "--" {
+                        i += 1;
+                        break;
+                    }
+                    if matches!(f, "-k" | "--kill-after" | "-s" | "--signal") {
+                        i += 2;
+                        continue;
+                    }
+                    if f.starts_with('-') {
+                        i += 1;
+                        continue;
+                    }
+                    break;
+                }
+                if i < seg.len() {
+                    // Skip the required <duration> operand before the wrapped command.
+                    i += 1;
+                }
+            }
+            "nice" => {
+                i += 1;
+                while i < seg.len() {
+                    let f = seg[i].as_str();
+                    if f == "--" {
+                        i += 1;
+                        break;
+                    }
+                    if matches!(f, "-n" | "--adjustment") {
+                        i += 2;
+                        continue;
+                    }
+                    if f.starts_with('-') {
+                        i += 1;
+                        continue;
+                    }
+                    break;
+                }
+            }
+            "command" => {
+                i += 1;
+                while i < seg.len() {
+                    let f = seg[i].as_str();
+                    if f == "--" {
+                        i += 1;
+                        break;
+                    }
+                    if f.starts_with('-')
+                        && !f.starts_with("--")
+                        && (f.contains('v') || f.contains('V'))
+                    {
+                        return Ok(Unwrapped::NonExecuting);
+                    }
+                    if f.starts_with('-') {
+                        i += 1;
+                        continue;
+                    }
+                    break;
+                }
+            }
+            "nohup" | "exec" | "time" => {
+                i += 1;
+                while i < seg.len() && (seg[i] == "--" || seg[i] == "-p") {
+                    let stop = seg[i] == "--";
+                    i += 1;
+                    if stop {
+                        break;
+                    }
+                }
+            }
+            "sudo" | "doas" if include_privilege => {
+                i += 1;
+                while i < seg.len() && seg[i].starts_with('-') {
+                    if matches!(seg[i].as_str(), "-u" | "-g" | "-k") {
+                        i += 2;
+                    } else {
+                        i += 1;
+                    }
+                }
+            }
+            _ => return Ok(Unwrapped::Program(i)),
         }
-        if matches!(tok, "exec" | "nohup" | "time") {
-            i += 1;
-            continue;
-        }
-        break;
     }
+    Ok(Unwrapped::NonExecuting)
+}
+
+fn eval_segment(
+    seg: &[String],
+    depth: usize,
+    eff_cwd: &mut PathBuf,
+    ctx: &GitContext<'_>,
+) -> GuardMatch {
+    let i = match unwrap_command(seg, false, false) {
+        Ok(Unwrapped::Program(idx)) => idx,
+        Ok(Unwrapped::NonExecuting) => {
+            return GuardMatch {
+                verdict: GuardVerdict::Allow,
+                argv: Vec::new(),
+                cwd: eff_cwd.clone(),
+            };
+        }
+        Err(rule) => return refuse_seg(seg, &rule, eff_cwd),
+    };
     let Some(cmd) = seg.get(i) else {
         return GuardMatch {
             verdict: GuardVerdict::Allow,
@@ -268,42 +413,37 @@ const INTERPRETERS: &[&str] = &[
     "python", "python3", "node", "perl", "ruby", "deno", "bun", "php", "lua",
 ];
 
-/// The index of a segment's program, past env assignments and the
-/// `env`/`command`/`exec`/`nohup`/`time` wrappers `eval_segment` unwraps.
-fn program_index(seg: &[String]) -> Option<usize> {
-    let mut i = 0;
-    while i < seg.len() {
-        let tok = seg[i].as_str();
-        if is_env_assign(tok) {
-            i += 1;
-            continue;
-        }
-        let base = tok.rsplit('/').next().unwrap_or(tok);
-        if base == "env" {
-            i += 1;
-            while i < seg.len() {
-                let flag = seg[i].as_str();
-                if flag == "--" {
-                    i += 1;
-                    break;
-                }
-                if matches!(flag, "-u" | "-C" | "-S" | "--unset" | "--chdir") {
-                    i += 2;
-                } else if flag.starts_with('-') {
-                    i += 1;
-                } else {
-                    break;
-                }
-            }
-            continue;
-        }
-        if matches!(base, "command" | "exec" | "nohup" | "time") {
-            i += 1;
-            continue;
-        }
-        return Some(i);
+/// True when `line` parses cleanly, every segment is a remote transport
+/// (`ssh`/`scp`/`rsync`) or directory setup (`cd`), and at least one
+/// remote transport segment is present.
+pub(crate) fn line_is_remote_only(line: &str) -> bool {
+    let Ok(parsed) = split_shell_segments_checked(line) else {
+        return false;
+    };
+    if !parsed.nested.is_empty() || !parsed.heredocs.is_empty() || parsed.segments.is_empty() {
+        return false;
     }
-    None
+    let mut saw_remote = false;
+    for seg in &parsed.segments {
+        let Some(idx) = program_index(seg) else {
+            continue;
+        };
+        let base = seg[idx].rsplit('/').next().unwrap_or(seg[idx].as_str());
+        if crate::guard_remote::is_remote_transport_program(base) {
+            saw_remote = true;
+        } else if base != "cd" {
+            return false;
+        }
+    }
+    saw_remote
+}
+
+/// The index of a segment's program, past env assignments and wrappers.
+fn program_index(seg: &[String]) -> Option<usize> {
+    match unwrap_command(seg, false, false) {
+        Ok(Unwrapped::Program(i)) => (i < seg.len()).then_some(i),
+        Ok(Unwrapped::NonExecuting) | Err(_) => None,
+    }
 }
 
 fn refuse_seg(seg: &[String], rule: &str, cwd: &Path) -> GuardMatch {

@@ -461,7 +461,7 @@ pub async fn execute_action(
             rule,
             disposition,
             session,
-            hosts: _,
+            hosts,
         } => {
             let task = request_task(role, task, env);
             crate::guard::record_verdict_to_dir(
@@ -475,6 +475,7 @@ pub async fn execute_action(
                 &argv,
                 rule.as_deref(),
                 disposition,
+                &hosts,
             )
             .map_err(Fail::refused)?;
             Ok("recorded".into())

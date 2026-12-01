@@ -80,6 +80,9 @@ fn validate_ask_run_with_ctx(
     let m = classify_with_context(&argv[0], &argv[1..], "", ctx);
     match m.verdict {
         GuardVerdict::Card { command, .. } => Ok((command, eff_cwd)),
+        GuardVerdict::RemoteCard { command, .. } => Err(Fail::refused(format!(
+            "refused by backlot: {command} uses a remote connection card (use backlot ask --remote instead)"
+        ))),
         GuardVerdict::Allow => Err(Fail::refused(format!(
             "'{}' is already allowed without a card",
             argv.join(" ")
@@ -376,6 +379,9 @@ fn build_proposal(
     };
     let rule = match classify_with_context(&req.argv[0], &req.argv[1..], "", &ctx).verdict {
         GuardVerdict::Card { rule, .. } => rule,
+        GuardVerdict::RemoteCard { .. } => {
+            return Err("remote connection uses a remote access card".into());
+        }
         GuardVerdict::Allow => return Err("outward command no longer needs a card".into()),
         GuardVerdict::Refuse { rule, .. } => {
             return Err(format!("outward command cannot run via a card ({rule})"));

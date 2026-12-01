@@ -344,13 +344,6 @@ fn refuse_role_gate(
     Ok(())
 }
 
-fn is_env_assign(word: &str) -> bool {
-    let Some((k, _)) = word.split_once('=') else {
-        return false;
-    };
-    !k.is_empty() && !k.starts_with('-') && k.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
-}
-
 /// Inspect one already-split shell segment (program + args, before wrapper unwrapping)
 /// for Hole 3 self-approval patterns: `BACKLOT_*`, `env -i`, `--ignore-environment`,
 /// `backlot card apply|cancel`, `backlot perms revoke`, and unauthorised `backlot approve`.
@@ -361,58 +354,20 @@ pub(crate) fn check_segment_self_approval(words: &[String], role: Option<&str>) 
     if words.iter().any(|w| w == "--ignore-environment") {
         return Some("environment clearing (--ignore-environment)".into());
     }
-    let mut i = 0usize;
-    while i < words.len() {
-        let w = words[i].as_str();
-        if is_env_assign(w) {
-            i += 1;
-            continue;
-        }
-        match w.rsplit('/').next().unwrap_or(w) {
-            "env" => {
-                i += 1;
-                while i < words.len() {
-                    let f = words[i].as_str();
-                    if f == "--" {
-                        i += 1;
-                        break;
-                    }
-                    if is_env_assign(f) {
-                        i += 1;
-                        continue;
-                    }
-                    if f == "--ignore-environment"
-                        || (f.starts_with('-') && !f.starts_with("--") && f[1..].contains('i'))
-                    {
-                        return Some("environment clearing (env -i)".into());
-                    }
-                    if matches!(f, "-u" | "--unset" | "-C" | "-S") {
-                        i += 2;
-                        continue;
-                    }
-                    if f.starts_with('-') {
-                        i += 1;
-                        continue;
-                    }
-                    break;
-                }
+    match crate::guard_shell::unwrap_command(words, true, true) {
+        Err(reason) => Some(reason),
+        Ok(crate::guard_shell::Unwrapped::NonExecuting) => None,
+        Ok(crate::guard_shell::Unwrapped::Program(i)) => {
+            let Some(prog) = words.get(i) else {
+                return None;
+            };
+            if prog.rsplit('/').next().unwrap_or(prog.as_str()) == "backlot" {
+                check_backlot_args(&words[i + 1..], role)
+            } else {
+                None
             }
-            "command" | "nohup" | "exec" => i += 1,
-            "timeout" | "sudo" | "doas" => {
-                i += 1;
-                while i < words.len() && words[i].starts_with('-') {
-                    if matches!(words[i].as_str(), "-u" | "-g" | "-k") {
-                        i += 2;
-                    } else {
-                        i += 1;
-                    }
-                }
-            }
-            "backlot" => return check_backlot_args(&words[i + 1..], role),
-            _ => return None,
         }
     }
-    None
 }
 
 fn check_backlot_args(args: &[String], role: Option<&str>) -> Option<String> {

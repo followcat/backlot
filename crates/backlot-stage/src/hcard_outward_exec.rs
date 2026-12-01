@@ -233,6 +233,11 @@ fn prepare_outward_exec(
     let matched = classify_with_context(bin_name, &argv[1..], "", &ctx);
     match &matched.verdict {
         GuardVerdict::Card { .. } => {}
+        GuardVerdict::RemoteCard { .. } => {
+            return Err(PrepErr::Fail(
+                "remote connection uses a remote access card".into(),
+            ));
+        }
         GuardVerdict::Allow => {
             return Err(PrepErr::Fail(
                 "outward command no longer needs a card".into(),

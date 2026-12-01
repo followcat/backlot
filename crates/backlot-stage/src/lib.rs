@@ -62,6 +62,8 @@ mod guard_git_push_opts;
 mod guard_machine;
 mod guard_prep;
 mod guard_probes;
+mod guard_remote;
+mod guard_remote_parse;
 mod guard_rules;
 mod guard_shell;
 mod guard_shell_lex;
@@ -343,6 +345,8 @@ mod guard_git_review1_tests;
 mod guard_git_tests;
 #[cfg(test)]
 mod guard_line_tests;
+#[cfg(test)]
+mod guard_remote_tests;
 #[cfg(test)]
 mod guard_tests;
 #[cfg(test)]

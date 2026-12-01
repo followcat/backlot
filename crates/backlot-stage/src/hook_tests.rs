@@ -331,3 +331,152 @@ fn a_readonly_hook_needs_the_payload_cwd_inside_the_roots() {
         assert!(!text.contains("PermitAutoAllow"), "{text}");
     }
 }
+
+#[test]
+fn cmd_and_cline_pre_tool_remote_card_before_and_allow_after_grant() {
+    use backlot_model::event::{EventKind, PermitKind, PermitScope, RefusalDisposition};
+    use backlot_model::{EventBy, NewEvent};
+
+    let (s, mut env) = crate::cli_testkit::scratch();
+    let cast = crate::cli_testkit::fixture(&s, "cast.toml", crate::cli_testkit::CAST_TOML);
+    crate::cli_testkit::ok(
+        &env,
+        &format!("studio new --title Shop --repo /home/user/acme-shop --cast {cast}"),
+    );
+    let sdir = crate::store::studio_dir(&s.dir, "acme-shop");
+    let work = sdir.join("work/integration");
+    std::fs::create_dir_all(&work).unwrap();
+    env.vars.insert("BACKLOT_STUDIO".into(), "acme-shop".into());
+    env.vars.insert("BACKLOT_ROLE".into(), "director".into());
+    let sig = sdir.join("roles/director/signals.jsonl");
+
+    let run_cmd_hook = |cmd: &str| -> String {
+        let payload = json!({
+            "hook_event_name": "PreToolUse",
+            "cwd": work,
+            "tool_name": "Bash",
+            "tool_input": {"command": cmd},
+        });
+        let argv = vec![
+            "--runner".into(),
+            "cmd".into(),
+            "--file".into(),
+            sig.to_string_lossy().into_owned(),
+        ];
+        let body = payload.to_string();
+        let mut inp = body.as_bytes();
+        let mut out = Vec::new();
+        assert_eq!(
+            crate::hook::run_io_env(
+                &argv,
+                &env,
+                &work,
+                std::time::Duration::from_millis(1500),
+                &mut inp,
+                &mut out,
+            ),
+            ExitCode::SUCCESS
+        );
+        String::from_utf8(out).unwrap()
+    };
+
+    let run_cline_hook = |cmd: &str| -> Value {
+        let payload = json!({
+            "tool_call": {
+                "name": "run_commands",
+                "input": {"commands": [cmd]},
+            },
+            "cwd": work,
+        });
+        let argv = vec!["--runner".into(), "cline".into()];
+        let body = payload.to_string();
+        let mut inp = body.as_bytes();
+        let mut out = Vec::new();
+        assert_eq!(
+            crate::hook::run_io_env(
+                &argv,
+                &env,
+                &work,
+                std::time::Duration::from_millis(1500),
+                &mut inp,
+                &mut out,
+            ),
+            ExitCode::SUCCESS
+        );
+        serde_json::from_str(String::from_utf8(out).unwrap().trim()).unwrap()
+    };
+
+    // Before grant: both cmd and cline deny/cancel and record role.refused(Card) with hosts.
+    let cmd_before: Value = serde_json::from_str(run_cmd_hook("ssh host-a uptime").trim()).unwrap();
+    assert_eq!(
+        cmd_before["hookSpecificOutput"]["permissionDecision"],
+        "deny"
+    );
+    let reason = cmd_before["hookSpecificOutput"]["permissionDecisionReason"]
+        .as_str()
+        .unwrap();
+    assert!(reason.contains("host-a"), "{reason}");
+    assert!(!reason.contains("ask --run"), "{reason}");
+
+    let cline_before = run_cline_hook("ssh host-a uptime");
+    assert_eq!(cline_before["cancel"], true);
+    assert!(
+        cline_before["errorMessage"]
+            .as_str()
+            .unwrap()
+            .contains("host-a")
+    );
+
+    let (events, _) = crate::store::load_events(&sdir).unwrap();
+    let card_refusals: Vec<_> = events
+        .iter()
+        .filter_map(|e| match &e.kind {
+            EventKind::RoleRefused {
+                disposition: RefusalDisposition::Card,
+                hosts,
+                ..
+            } if !hosts.is_empty() => Some(hosts.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(card_refusals.len(), 2);
+    assert_eq!(card_refusals[0], vec!["host-a".to_string()]);
+
+    // Grant remote access for director -> host-a.
+    crate::store::append(&sdir, |_, _| {
+        Ok::<_, std::convert::Infallible>(crate::store::Pending {
+            event: NewEvent::new(
+                EventBy::role("user"),
+                EventKind::PermitGranted {
+                    id: "p-rem-1".into(),
+                    scope: PermitScope::Role,
+                    role: Some("director".into()),
+                    permit_kind: PermitKind::Remote,
+                    rule: "host-a".into(),
+                    outward: true,
+                    from: 1,
+                    runner: "stage".into(),
+                },
+            ),
+            files: Vec::new(),
+        })
+    })
+    .unwrap();
+
+    // After grant: both cmd and cline allow `ssh host-a uptime`.
+    let cmd_after: Value = serde_json::from_str(run_cmd_hook("ssh host-a uptime").trim()).unwrap();
+    assert_eq!(
+        cmd_after["hookSpecificOutput"]["permissionDecision"],
+        "allow"
+    );
+    let cline_after = run_cline_hook("ssh host-a uptime");
+    assert_eq!(cline_after["cancel"], false);
+
+    // Hard-refused option still denies even with the host grant.
+    let cmd_tunnel: Value =
+        serde_json::from_str(run_cmd_hook("ssh -L 8080:localhost:80 host-a id").trim()).unwrap();
+    assert_eq!(
+        cmd_tunnel["hookSpecificOutput"]["permissionDecision"],
+        "deny"
+    );
+}
