@@ -280,6 +280,13 @@ pub(crate) fn render_cast(
                 let avail = rect.width.saturating_sub(1);
                 let label = if view.server_stopped {
                     "server stopped"
+                } else if view.server_startable {
+                    let full = "server stopped — s to start";
+                    if avail >= display_width(full) as u16 {
+                        full
+                    } else {
+                        "server stopped · s start"
+                    }
                 } else {
                     let full = "stage stopped — s to start";
                     if avail >= display_width(full) as u16 {

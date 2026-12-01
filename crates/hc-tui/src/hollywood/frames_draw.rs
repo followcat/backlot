@@ -35,6 +35,7 @@ pub(super) fn draw_studio(
     selected: bool,
     active: bool,
     status: &super::sheet::Status<'_>,
+    server_managed: bool,
     compose: bool,
     palette: &Palette,
 ) {
@@ -66,7 +67,16 @@ pub(super) fn draw_studio(
     );
 
     let inner = rect.width.saturating_sub(4);
-    draw_state_row(buf, rect, inner, studio, status, bg, palette);
+    draw_state_row(
+        buf,
+        rect,
+        inner,
+        studio,
+        status,
+        server_managed,
+        bg,
+        palette,
+    );
     if rect.height >= 7 {
         draw_who_row(buf, rect, rect.y + 2, inner, studio.studio, bg, palette);
         draw_what_row(buf, rect, rect.y + 3, inner, studio.studio, bg, palette);
@@ -206,18 +216,21 @@ fn draw_chrome(
     put_text(buf, rect.x + rect.width - 1, bottom, 1, br, edge);
 }
 
+#[allow(clippy::too_many_arguments)]
 fn draw_state_row(
     buf: &mut Buffer,
     rect: Rect,
     inner: u16,
     studio: StudioRef<'_>,
     status: &super::sheet::Status<'_>,
+    server_managed: bool,
     bg: Color,
     palette: &Palette,
 ) {
     let (conn, stage) = status(studio.machine);
     let room = inner.saturating_sub(2) as usize;
-    let (mark, word, colour) = studio_line(studio.studio, conn, stage, room, palette);
+    let (mark, word, colour) =
+        studio_line(studio.studio, conn, stage, server_managed, room, palette);
     let y = rect.y + 1;
     put_text(buf, rect.x + 2, y, 1, mark, on(colour, bg));
     put_text(
@@ -393,6 +406,7 @@ pub(crate) fn studio_line<'a>(
     studio: &'a StudioSummary,
     conn: Conn,
     stage: bool,
+    server_managed: bool,
     room: usize,
     palette: &Palette,
 ) -> (&'static str, &'a str, Color) {
@@ -409,7 +423,13 @@ pub(crate) fn studio_line<'a>(
         return ("×", "offline", palette.red);
     }
     if !stage {
-        let word = if room >= "stage stopped · s start".len() {
+        let word = if server_managed {
+            if room >= "server stopped · s start".len() {
+                "server stopped · s start"
+            } else {
+                "server stopped"
+            }
+        } else if room >= "stage stopped · s start".len() {
             "stage stopped · s start"
         } else {
             "stage stopped"

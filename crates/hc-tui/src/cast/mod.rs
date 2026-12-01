@@ -74,6 +74,8 @@ pub(crate) struct CastView<'a> {
     pub(crate) stopped: bool,
     /// Read-only role view (`stage` / `cat`).
     pub(crate) server_stopped: bool,
+    /// Stopped server-managed core (`s` runs `backlot server start`).
+    pub(crate) server_startable: bool,
     /// True while `WorkspaceRegion::Cast` owns keyboard focus.
     pub(crate) region_focused: bool,
     /// Focused row inside Cast when `region_focused` is true.
@@ -209,6 +211,7 @@ impl<'a> CastView<'a> {
             hint,
             stopped: false,
             server_stopped: false,
+            server_startable: false,
             region_focused: false,
             cursor_target: None,
             remembered_target: None,

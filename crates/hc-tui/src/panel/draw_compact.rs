@@ -93,6 +93,7 @@ pub(super) fn draw_compact_studio(
     label: &StudioLabel,
     selected: bool,
     focused_terminal: bool,
+    server_managed: bool,
     now_ms: u64,
     palette: &Palette,
 ) {
@@ -151,7 +152,15 @@ pub(super) fn draw_compact_studio(
             }
         }
         CompactKind::StageDown => {
-            tail_parts.push(("stage down".into(), Style::default().fg(palette.peach)));
+            tail_parts.push((
+                if server_managed {
+                    "server down"
+                } else {
+                    "stage down"
+                }
+                .into(),
+                Style::default().fg(palette.peach),
+            ));
             if rect.width >= 30 {
                 tail_parts.push((" [s]".into(), Style::default().fg(palette.subtext0)));
             }

@@ -238,6 +238,7 @@ pub(super) fn draw_strip_summary(
     studio: StudioRef<'_>,
     stage: bool,
     reachable: bool,
+    server_managed: bool,
     palette: &Palette,
 ) {
     let start_x = rect.x + 2;
@@ -257,12 +258,17 @@ pub(super) fn draw_strip_summary(
         return;
     }
     if !stage {
+        let line = if server_managed {
+            "◌ server down"
+        } else {
+            "◌ stage down"
+        };
         put_text(
             buf,
             start_x,
             rect.y,
             inner_w,
-            &truncate_end("◌ stage down", inner_w as usize),
+            &truncate_end(line, inner_w as usize),
             Style::default().fg(palette.peach),
         );
         return;

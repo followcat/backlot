@@ -41,6 +41,7 @@ pub(super) fn draw_wait(
     buf.set_style(rect, Style::default().bg(bg));
     let stopped_server = matches!(wait, Wait::Stage(item) if !item.offline && item.machine.is_none())
         && hollywood.server_stopped_cmd.is_some();
+    let is_server_managed = matches!(wait, Wait::Stage(item) if !item.offline && hollywood.is_server_managed(item.machine));
     let colour = super::items::glyph_colour(wait, palette);
     let mut parts = if stopped_server {
         super::items::WaitParts {
@@ -51,7 +52,7 @@ pub(super) fn draw_wait(
             rest: String::new(),
         }
     } else {
-        super::items::wait_parts(wait, local, multi)
+        super::items::wait_parts_with_server(wait, local, multi, is_server_managed)
     };
     if rect.width < 90 && parts.gap.len() > 1 {
         parts.gap = " ";

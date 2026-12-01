@@ -71,7 +71,8 @@ impl App {
 
     /// Seat `menu` at `point` — the context-menu shell renders and
     /// routes it like every other menu.
-    pub(crate) fn open_studio_menu(&mut self, menu: StudioMenu, point: (u16, u16)) {
+    pub(crate) fn open_studio_menu(&mut self, mut menu: StudioMenu, point: (u16, u16)) {
+        menu.server_managed = self.is_server_managed(menu.machine());
         if menu.items().is_empty() {
             return;
         }

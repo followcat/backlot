@@ -74,6 +74,7 @@ fn cast_view<'a>(summary: &'a Summary, focused: Option<&'a str>) -> CastView<'a>
         hint: false,
         stopped: false,
         server_stopped: false,
+        server_startable: false,
         region_focused: false,
         cursor_target: None,
         remembered_target: None,

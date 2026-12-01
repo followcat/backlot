@@ -241,12 +241,12 @@ impl App {
             }
             None => return,
         };
-        if !self.can_start_stage(machine.as_deref())
-            || self.machine_stage_running(machine.as_deref())
-        {
+        if self.machine_stage_running(machine.as_deref()) {
             return;
         }
-        self.run_action(studio_cmds::stage_start(machine));
+        if let Some(action) = self.start_action_for(machine) {
+            self.run_action(action);
+        }
     }
 
     /// `f` on a ready-to-finish studio's rows: arm the inline

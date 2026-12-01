@@ -181,7 +181,7 @@ mod scorecard_cli;
 mod sendfail;
 mod server_adopt;
 mod server_adopt_fs;
-mod server_lock;
+pub mod server_lock;
 mod server_mode;
 mod server_service;
 mod service;

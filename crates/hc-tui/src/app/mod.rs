@@ -69,6 +69,7 @@ mod runtime;
 mod sched;
 mod seen;
 mod selection_copy;
+mod server_pointer;
 mod settings;
 mod shared;
 mod shell_state;
@@ -316,6 +317,11 @@ pub struct App {
     /// flow's env probe) land on this channel.
     mv_tx: mpsc::Sender<machine_versions::MachineProbe>,
     mv_rx: mpsc::Receiver<machine_versions::MachineProbe>,
+    /// Per-machine `server-pointer.json` cache and probe replies (`s` starts
+    /// `backlot server start --session <s>` instead of `stage start`).
+    server_pointers: server_pointer::ServerPointers,
+    sp_tx: mpsc::Sender<server_pointer::ServerPointerProbe>,
+    sp_rx: mpsc::Receiver<server_pointer::ServerPointerProbe>,
     /// Machines whose env probe is in flight for the install flow.
     install_env: std::collections::BTreeSet<String>,
     /// `<machine> → backlot version before its install popup ran` —

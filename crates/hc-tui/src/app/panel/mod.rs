@@ -404,17 +404,22 @@ impl App {
         self.server_target.is_some() || panel::data::has_catalog_doc(&self.view, None)
     }
 
-    /// `false` in server mode or when `backlot-cat` exists on `machine`:
-    /// client TUI never starts a server terminal itself.
+    /// `false` in non-server-pointer `--server` mode or when `backlot-cat`
+    /// exists on `machine`: client TUI never starts an unknown server itself.
+    /// Server-managed machines carrying `server-pointer.json` are started
+    /// with `backlot server start --session <session>`.
     pub(crate) fn can_start_stage(&self, machine: Option<&str>) -> bool {
+        if self.is_server_managed(machine) {
+            return true;
+        }
         !(self.server_target.is_some() && machine.is_none())
             && !panel::data::has_catalog_doc(&self.view, machine)
     }
 
     /// One-line start command when `backlot-cat` exists while the server
-    /// terminal is gone.
+    /// terminal is gone and no `server-pointer.json` grants direct `s` start.
     pub(crate) fn server_stopped_command(&self, max_width: Option<usize>) -> Option<String> {
-        if !panel::data::server_stopped(&self.view, None) {
+        if self.is_server_managed(None) || !panel::data::server_stopped(&self.view, None) {
             return None;
         }
         let ep_session = match self.panel_endpoint.as_ref() {

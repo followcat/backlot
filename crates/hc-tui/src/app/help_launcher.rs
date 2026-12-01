@@ -95,8 +95,11 @@ impl App {
                             launch: Launch::Surface(Surface::CallSheet),
                         });
                     } else {
+                        let managed = self.is_server_managed(item.machine);
+                        menu.server_managed = managed;
+                        let noun = if managed { "server" } else { "stage" };
                         rows.push(HelpRow {
-                            label: format!("Start stage · {machine}"),
+                            label: format!("Start {noun} · {machine}"),
                             hint: self.sheet_hint("s"),
                             glyph: "◌",
                             launch: Launch::Act {
@@ -324,14 +327,19 @@ impl App {
                     },
                 });
             }
-            if !installed {
+            if !installed && !menu.server_managed {
                 continue;
             }
             if down {
-                // W1: a stage-down machine's own start, so its
+                // W1: a stage/server-down machine's own start, so its
                 // ledger studios are reachable from the keyboard.
+                let noun = if menu.server_managed {
+                    "server"
+                } else {
+                    "stage"
+                };
                 rows.push(HelpRow {
-                    label: format!("Start the stage · {name}"),
+                    label: format!("Start the {noun} · {name}"),
                     hint: "run ↵".to_owned(),
                     glyph: "",
                     launch: Launch::Act {

@@ -82,7 +82,11 @@ pub(super) struct Action {
 }
 
 /// The rows for `opts`, in page order.
-pub(super) fn actions_for(opts: &OpeningOpts, server_stopped: bool) -> Vec<Action> {
+pub(super) fn actions_for(
+    opts: &OpeningOpts,
+    server_stopped: bool,
+    server_managed: bool,
+) -> Vec<Action> {
     let mut rows = vec![Action {
         key: "n",
         label: "New studio",
@@ -96,7 +100,11 @@ pub(super) fn actions_for(opts: &OpeningOpts, server_stopped: bool) -> Vec<Actio
     if !opts.stage_running && !server_stopped {
         rows.push(Action {
             key: "s",
-            label: "Start the stage",
+            label: if server_managed {
+                "Start the server"
+            } else {
+                "Start the stage"
+            },
         });
     }
     rows.push(Action {
@@ -127,6 +135,7 @@ pub(crate) fn render_opening(
 
 /// Like [`render_opening`], plus an optional read-only command banner
 /// when connected to a stopped server (`backlot-cat` present, no server terminal).
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn render_opening_server(
     buffer: &mut Buffer,
     area: Rect,
@@ -135,14 +144,34 @@ pub(crate) fn render_opening_server(
     frame: Option<u8>,
     server_cmd: Option<&str>,
 ) {
+    render_opening_server_managed(buffer, area, palette, opts, frame, server_cmd, false);
+}
+
+pub(crate) fn render_opening_server_managed(
+    buffer: &mut Buffer,
+    area: Rect,
+    palette: &Palette,
+    opts: OpeningOpts,
+    frame: Option<u8>,
+    server_cmd: Option<&str>,
+    server_managed: bool,
+) {
     if area.is_empty() {
         return;
     }
     buffer.set_style(area, Style::default().bg(palette.panel_bg));
-    if card::render_server(buffer, area, palette, &opts, frame, server_cmd) {
+    if card::render_server_managed(
+        buffer,
+        area,
+        palette,
+        &opts,
+        frame,
+        server_cmd,
+        server_managed,
+    ) {
         return;
     }
-    render_plain(buffer, area, palette, &opts, server_cmd);
+    render_plain(buffer, area, palette, &opts, server_cmd, server_managed);
 }
 
 /// Today's plain layout — the ladder's last fallback, and what a
@@ -154,8 +183,9 @@ fn render_plain(
     palette: &Palette,
     opts: &OpeningOpts,
     server_cmd: Option<&str>,
+    server_managed: bool,
 ) {
-    let rows = actions_for(opts, server_cmd.is_some());
+    let rows = actions_for(opts, server_cmd.is_some(), server_managed);
     let key_col = rows.iter().map(|a| a.key.len()).max().unwrap_or(1) as u16;
     let label_max = rows
         .iter()

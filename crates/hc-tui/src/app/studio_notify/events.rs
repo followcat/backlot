@@ -132,7 +132,16 @@ fn ping_text(text: String) -> String {
 /// needs-you list's own order. A blocked Hollywood and an unreachable
 /// machine are not events: N1 names prompts, asks, replies, cards,
 /// ready studios and stopped stages only.
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn derive(machines: &[MachineSummary], status: &Status<'_>) -> Vec<StudioEvent> {
+    derive_with_server(machines, status, &std::collections::BTreeSet::new())
+}
+
+pub(crate) fn derive_with_server(
+    machines: &[MachineSummary],
+    status: &Status<'_>,
+    server_managed: &std::collections::BTreeSet<Option<String>>,
+) -> Vec<StudioEvent> {
     let mut out = Vec::new();
     for wait in waiting_items(machines, status) {
         let target = wait.target();
@@ -284,10 +293,15 @@ pub(crate) fn derive(machines: &[MachineSummary], status: &Status<'_>) -> Vec<St
             },
             Wait::Stage(item) if !item.offline => {
                 let machine = item.machine.unwrap_or(crate::project::LOCAL_LABEL);
+                let managed = match item.machine {
+                    None => server_managed.contains(&None),
+                    Some(m) => server_managed.iter().any(|e| e.as_deref() == Some(m)),
+                };
+                let noun = if managed { "server" } else { "stage" };
                 StudioEvent {
                     kind: StudioEventKind::StageStopped,
                     key: format!("stage\0{}", item.machine.unwrap_or("")),
-                    title: format!("stage stopped on {machine}"),
+                    title: format!("{noun} stopped on {machine}"),
                     body: Some(format!(
                         "{} studio{} waiting on it",
                         item.studios,

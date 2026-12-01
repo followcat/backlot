@@ -20,6 +20,7 @@ impl App {
         let (waiting_res_tx, waiting_rx) = mpsc::channel(64);
         let (image_read_done_tx, image_read_done_rx) = mpsc::channel(8);
         let (mv_tx, mv_rx) = mpsc::channel(16);
+        let (sp_tx, sp_rx) = mpsc::channel(16);
         let (update_tx, update_rx) = mpsc::channel(16);
         let (skill_tx, skill_rx) = mpsc::channel(16);
         let view = View::default();
@@ -158,6 +159,9 @@ impl App {
             machine_versions: Default::default(),
             mv_tx,
             mv_rx,
+            server_pointers: Default::default(),
+            sp_tx,
+            sp_rx,
             install_env: Default::default(),
             install_upgrade: Default::default(),
             stage_restart_pending: Default::default(),

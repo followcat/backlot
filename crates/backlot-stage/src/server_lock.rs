@@ -19,7 +19,7 @@ pub(crate) const LOCK_FILE: &str = "server.lock";
 /// Human-readable liveness lease refreshed by a running `backlot-server`.
 pub(crate) const LEASE_FILE: &str = "server-lease.json";
 /// Tombstone written into each retired legacy `<core_id>` directory.
-pub(crate) const POINTER_FILE: &str = "server-pointer.json";
+pub const POINTER_FILE: &str = "server-pointer.json";
 /// Lease refresh cadence while the daemon loop runs.
 pub(crate) const LEASE_RENEW_MS: u64 = 5_000;
 /// Advertised lease TTL in `server-lease.json` (advisory; OS `flock` governs liveness).
@@ -38,12 +38,12 @@ pub(crate) struct ServerLease {
 
 /// Tombstone left in each retired `<core_id>` directory after `server adopt`.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-pub(crate) struct ServerPointer {
-    pub(crate) version: u32,
-    pub(crate) core_id: String,
-    pub(crate) session: String,
-    pub(crate) server_dir: String,
-    pub(crate) adopted_ms: u64,
+pub struct ServerPointer {
+    pub version: u32,
+    pub core_id: String,
+    pub session: String,
+    pub server_dir: String,
+    pub adopted_ms: u64,
 }
 
 /// Information about an active `backlot-server` holding `server.lock`.
@@ -137,10 +137,24 @@ pub(crate) fn is_pointer_dir(dir: &Path) -> bool {
     dir.join(POINTER_FILE).is_file()
 }
 
+/// Parse a serialized `server-pointer.json` document if valid.
+pub fn parse_pointer(text: &str) -> Option<ServerPointer> {
+    serde_json::from_str(text).ok()
+}
+
 /// Read `dir/server-pointer.json` if present and valid.
-pub(crate) fn read_pointer(dir: &Path) -> Option<ServerPointer> {
+pub fn read_pointer(dir: &Path) -> Option<ServerPointer> {
     let text = fs::read_to_string(dir.join(POINTER_FILE)).ok()?;
-    serde_json::from_str(&text).ok()
+    parse_pointer(&text)
+}
+
+/// Shell command reading `server-pointer.json` for `core_id` on a host
+/// (pinned `BACKLOT_STATE_DIR`, else `${XDG_STATE_HOME:-$HOME/.local/state}/backlot/<sanitized>`).
+pub fn pointer_probe_command(core_id: &str) -> String {
+    let sanitized = store::sanitize(core_id);
+    format!(
+        "if [ -n \"${{BACKLOT_STATE_DIR:-}}\" ] && [ -f \"$BACKLOT_STATE_DIR/{POINTER_FILE}\" ]; then cat \"$BACKLOT_STATE_DIR/{POINTER_FILE}\"; elif [ -f \"${{XDG_STATE_HOME:-$HOME/.local/state}}/backlot/{sanitized}/{POINTER_FILE}\" ]; then cat \"${{XDG_STATE_HOME:-$HOME/.local/state}}/backlot/{sanitized}/{POINTER_FILE}\"; fi"
+    )
 }
 
 /// Atomically write `dir/server-pointer.json`.
@@ -153,7 +167,7 @@ pub(crate) fn write_pointer(dir: &Path, ptr: &ServerPointer) -> Result<(), Fail>
 }
 
 /// Return a retired `server-pointer.json` if `BACKLOT_STATE_DIR` or `core_id` points to one.
-pub(crate) fn check_retired_core(
+pub fn check_retired_core(
     vars: &BTreeMap<String, String>,
     core_id: Option<&str>,
 ) -> Option<ServerPointer> {

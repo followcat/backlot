@@ -32,11 +32,12 @@ impl StudioMenu {
         if self.offline {
             return Vec::new();
         }
-        vec![item(
-            "Start stage".to_owned(),
-            Some('s'),
-            StudioAct::StageStart,
-        )]
+        let label = if self.server_managed {
+            "Start server"
+        } else {
+            "Start stage"
+        };
+        vec![item(label.to_owned(), Some('s'), StudioAct::StageStart)]
     }
 
     /// A machine row's menu (U6c §4): only the valid actions for
@@ -72,12 +73,13 @@ impl StudioMenu {
                 StudioAct::MachineInstall,
             ));
         }
-        if installed.is_some() && self.stage_down {
-            out.push(item(
-                "Start the stage".to_owned(),
-                Some('s'),
-                StudioAct::StageStart,
-            ));
+        if (installed.is_some() || self.server_managed) && self.stage_down {
+            let label = if self.server_managed {
+                "Start the server"
+            } else {
+                "Start the stage"
+            };
+            out.push(item(label.to_owned(), Some('s'), StudioAct::StageStart));
         } else if installed.is_some() {
             out.push(item(
                 "Restart the stage".to_owned(),

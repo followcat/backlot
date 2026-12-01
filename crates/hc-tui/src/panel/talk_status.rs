@@ -61,6 +61,7 @@ pub(super) fn resolve(
     studio: StudioRef<'_>,
     line: &StudioExchange,
     stage_running: bool,
+    server_managed: bool,
     pending: &ActionTracker,
     palette: &Palette,
     now_ms: u64,
@@ -83,7 +84,12 @@ pub(super) fn resolve(
     if has_queue {
         if !stage_running {
             return (
-                "… queued · stage stopped — [s] start".to_owned(),
+                if server_managed {
+                    "… queued · server stopped — [s] start"
+                } else {
+                    "… queued · stage stopped — [s] start"
+                }
+                .to_owned(),
                 palette.peach,
                 false,
                 true,
@@ -123,14 +129,22 @@ pub(super) fn draw_talk_status(
     studio: StudioRef<'_>,
     line: &StudioExchange,
     stage_running: bool,
+    server_managed: bool,
     pending: &ActionTracker,
     frame: Style,
     palette: &Palette,
     now_ms: u64,
 ) -> bool {
     draw_inner(buf, rect, frame);
-    let (label, fg, bold, animated) =
-        resolve(studio, line, stage_running, pending, palette, now_ms);
+    let (label, fg, bold, animated) = resolve(
+        studio,
+        line,
+        stage_running,
+        server_managed,
+        pending,
+        palette,
+        now_ms,
+    );
     let width = rect.width.saturating_sub(6);
     if width > 0 {
         let mut style = Style::default().fg(fg);

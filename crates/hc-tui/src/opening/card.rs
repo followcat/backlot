@@ -78,15 +78,16 @@ fn layout(area: Rect, rows: usize) -> Option<Layout> {
 
 /// Paint the card. `true` when it drew; `false` sends the caller on to
 /// the plain layout.
-pub(super) fn render_server(
+pub(super) fn render_server_managed(
     buffer: &mut Buffer,
     area: Rect,
     palette: &Palette,
     opts: &OpeningOpts,
     frame: Option<u8>,
     server_cmd: Option<&str>,
+    server_managed: bool,
 ) -> bool {
-    let rows = actions_for(opts, server_cmd.is_some());
+    let rows = actions_for(opts, server_cmd.is_some(), server_managed);
     let Some(layout) = layout(area, rows.len()) else {
         return false;
     };

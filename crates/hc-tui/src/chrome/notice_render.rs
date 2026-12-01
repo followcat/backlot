@@ -221,6 +221,9 @@ pub(crate) enum ToastChip {
     /// `[s] start stage` — `backlot stage start` on the recorded
     /// machine while the stage is stopped.
     StartStage,
+    /// `[s] start server` — `backlot server start` on the recorded
+    /// server-managed machine while its server is stopped.
+    StartServer,
 }
 
 impl ToastChip {
@@ -229,6 +232,7 @@ impl ToastChip {
         match self {
             ToastChip::CopyCmd => "[C] copy cmd",
             ToastChip::StartStage => "[s] start stage",
+            ToastChip::StartServer => "[s] start server",
         }
     }
 }

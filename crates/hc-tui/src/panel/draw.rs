@@ -302,9 +302,14 @@ pub(crate) fn render(
             Row::StageDown { machine } => {
                 // `◌ host-b · stage stopped · s start` once several
                 // machines answered; bare on the only machine.
+                let label = if panel.is_server_managed(*machine) {
+                    "server stopped · s start"
+                } else {
+                    "stage stopped · s start"
+                };
                 let text = match if multi { machine.or(local) } else { None } {
-                    Some(name) => format!("◌ {name} · stage stopped · s start"),
-                    None => "◌ stage stopped · s start".to_string(),
+                    Some(name) => format!("◌ {name} · {label}"),
+                    None => format!("◌ {label}"),
                 };
                 put_text(
                     buf,
@@ -336,17 +341,21 @@ pub(crate) fn render(
                 let avail_bottom = (body.y + body.height).saturating_sub(tail_h);
                 super::draw_empty::draw_empty(buf, body, rect, avail_bottom, palette);
             }
-            Row::StoppedLedger { count, .. } => {
+            Row::StoppedLedger { count, machine } => {
                 // W1b: the tree lists studios the lot could not see —
-                // say how many, and that `s` starts the stage they wait on.
-                let full = format!("{count} studios on stopped stages — s to start");
-                let mid = format!("{count} studios on stopped stages · s start");
+                // say how many, and that `s` starts the stage/server they wait on.
+                let kind = match machine {
+                    Some(m) if panel.is_server_managed(m.as_deref()) => "servers",
+                    _ => "stages",
+                };
+                let full = format!("{count} studios on stopped {kind} — s to start");
+                let mid = format!("{count} studios on stopped {kind} · s start");
                 let text = if rect.width >= display_width(&full) as u16 {
                     full
                 } else if rect.width >= display_width(&mid) as u16 {
                     mid
                 } else {
-                    format!("{count} on stopped stages · s start")
+                    format!("{count} on stopped {kind} · s start")
                 };
                 put_text(
                     buf,
@@ -428,6 +437,7 @@ pub(crate) fn render(
                     &label(*studio),
                     paints,
                     mark == Some(&studio.key()),
+                    panel.is_server_managed(studio.machine),
                     now_ms,
                     palette,
                 );
@@ -521,6 +531,7 @@ pub(crate) fn render(
                     *studio,
                     line,
                     stage_running(studio.machine),
+                    panel.is_server_managed(studio.machine),
                     pending,
                     frame_of(&studio.key()),
                     palette,
@@ -633,7 +644,15 @@ pub(crate) fn render(
                 stage,
                 reachable,
             } => {
-                draw_strip_summary(buf, rect, *studio, *stage, *reachable, palette);
+                draw_strip_summary(
+                    buf,
+                    rect,
+                    *studio,
+                    *stage,
+                    *reachable,
+                    panel.is_server_managed(studio.machine),
+                    palette,
+                );
             }
             Row::SetupHint => {
                 put_text(

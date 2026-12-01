@@ -172,6 +172,30 @@ impl App {
         rows
     }
 
+    pub(crate) fn resolve_local_argv(
+        endpoint: Option<&hc_proto::endpoint::Endpoint>,
+        endpoint_args: &[String],
+        server_mode: bool,
+        argv: &[String],
+    ) -> Option<Vec<String>> {
+        let server_start = argv.len() >= 2 && argv[0] == "server" && argv[1] == "start";
+        if server_mode && !server_start {
+            return None;
+        }
+        let mut full = argv.to_vec();
+        if server_start {
+            if let Some(hc_proto::endpoint::Endpoint::Remote(r)) = endpoint {
+                full.push("--remote".into());
+                full.push(r.target.clone());
+            }
+        } else {
+            // Endpoint flags ride after the subcommand — the same argv shape
+            // `panel_argv` builds.
+            full.extend(endpoint_args.iter().cloned());
+        }
+        Some(full)
+    }
+
     /// The `backlot` call for a machine: `live_exe()` locally with
     /// the endpoint flags, `RemoteRunner::run_output` remotely —
     /// never a remote path checked against the local disk (A6.3).
@@ -181,49 +205,41 @@ impl App {
         if let Some(run) = &self.ns_run {
             return run.clone();
         }
-        if self.server_mode() {
-            let rpc = self.rpc_opener.clone();
-            let ep = self.panel_endpoint.clone();
-            let studio = self.studio.current.as_ref().map(|k| k.id.clone());
-            let timeout = self.server_ack_timeout;
-            let remote = self.remote_runner.clone();
-            return Arc::new(move |machine, argv, stdin| match machine {
-                Some(machine) => match remote.clone() {
+        let remote = self.remote_runner.clone();
+        let endpoint = self.panel_endpoint.clone();
+        let endpoint_args = self.panel_endpoint_args.clone();
+        let server_mode = self.server_mode();
+        let rpc = self.rpc_opener.clone();
+        let studio = self.studio.current.as_ref().map(|k| k.id.clone());
+        let timeout = self.server_ack_timeout;
+        Arc::new(move |machine, argv, stdin| match machine {
+            Some(machine) => {
+                match remote.clone() {
                     Some(runner) => runner.run_output(machine, argv, stdin),
                     None => Box::pin(async move {
                         Err(format!("cannot reach {machine}: no remote connection"))
                     }),
-                },
+                }
+            }
+            None => match Self::resolve_local_argv(
+                endpoint.as_ref(),
+                &endpoint_args,
+                server_mode,
+                &argv,
+            ) {
+                Some(full) => {
+                    let exe = crate::live_exe::live_exe();
+                    Box::pin(run_local(exe, full, stdin))
+                }
                 None => crate::server_action::run(
                     rpc.clone(),
-                    ep.clone(),
+                    endpoint.clone(),
                     argv,
                     stdin,
                     studio.clone(),
                     timeout,
                 ),
-            });
-        }
-        let remote = self.remote_runner.clone();
-        let endpoint_args = self.panel_endpoint_args.clone();
-        Arc::new(move |machine, argv, stdin| {
-            let remote = remote.clone();
-            match machine {
-                Some(machine) => match remote {
-                    Some(runner) => runner.run_output(machine, argv, stdin),
-                    None => Box::pin(async move {
-                        Err(format!("cannot reach {machine}: no remote connection"))
-                    }),
-                },
-                None => {
-                    // Endpoint flags ride after the subcommand — the
-                    // same argv shape `panel_argv` builds.
-                    let mut full = argv.clone();
-                    full.extend(endpoint_args.iter().cloned());
-                    let exe = crate::live_exe::live_exe();
-                    Box::pin(run_local(exe, full, stdin))
-                }
-            }
+            },
         })
     }
 

@@ -214,6 +214,7 @@ impl App {
             self.latest_release(),
         )
         .with_finished(finished, open)
+        .with_server_managed(self.is_server_managed(machine.as_deref()))
     }
 
     // ---------- probing ----------
@@ -468,9 +469,9 @@ impl App {
         }
         if self.stage_restart_pending.remove(&action.machine)
             && ok
-            && self.can_start_stage(action.machine.as_deref())
+            && let Some(start) = self.start_action_for(action.machine.clone())
         {
-            self.run_action(crate::studio_cmds::stage_start(action.machine.clone()));
+            self.run_action(start);
         }
     }
 }

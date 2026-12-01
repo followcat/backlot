@@ -115,6 +115,7 @@ fn cast_view(summary: &Summary, studio_chrome: bool) -> CastView<'_> {
         hint: false,
         stopped: false,
         server_stopped: false,
+        server_startable: false,
         region_focused: false,
         cursor_target: None,
         remembered_target: None,

@@ -50,6 +50,8 @@ mod zone;
 pub(crate) use chips_scroll::strip_normalize_scroll;
 pub(crate) use draw::{HollywoodRender, render};
 pub(crate) use frames::reveal_target_scroll;
+#[cfg(test)]
+pub(crate) use frames_draw::studio_line;
 pub(crate) use handoff_ui::{
     PillSwitchState, handoff_phase, handoff_target_short, is_handoff_active, is_quota_or_error,
     pill_switch_state, rollback_banner,
@@ -236,6 +238,8 @@ pub(crate) struct Hollywood {
     /// One-line start command when `backlot-cat` is present while the server
     /// terminal is gone.
     pub server_stopped_cmd: Option<String>,
+    /// Machines (`None` = local core) whose core dir carries `server-pointer.json`.
+    pub server_managed: std::collections::BTreeSet<Option<String>>,
     /// Currently active main-pane studio (renders `▸` prefix on unselected frame).
     pub active_studio: Option<crate::studio::StudioKey>,
     /// Optional clock override (`ms` since epoch) used by tests for exchange age labels.
@@ -284,6 +288,7 @@ impl Hollywood {
             spin: 0,
             seen_hollywood_seq: None,
             server_stopped_cmd: None,
+            server_managed: Default::default(),
             active_studio: None,
             now_ms: None,
         }
@@ -293,6 +298,16 @@ impl Hollywood {
     pub(crate) fn clear_reply(&mut self) {
         self.reply_to = None;
         self.reply_kind = None;
+    }
+
+    pub(crate) fn is_server_managed(&self, machine: Option<&str>) -> bool {
+        match machine {
+            None => self.server_managed.contains(&None),
+            Some(m) => self
+                .server_managed
+                .iter()
+                .any(|entry| entry.as_deref() == Some(m)),
+        }
     }
 
     /// Drawn at all — the pill face counts.

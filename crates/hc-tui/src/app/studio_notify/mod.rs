@@ -9,7 +9,7 @@
 
 mod events;
 
-pub(crate) use events::{StudioEvent, StudioEventKind, derive};
+use events::{StudioEvent, StudioEventKind, derive_with_server};
 
 use std::time::Instant;
 
@@ -58,7 +58,8 @@ impl super::App {
             return;
         }
         let status = crate::hollywood::status_of(&self.view);
-        let derived = derive(&machines, &status);
+        let server_managed = self.server_managed_set();
+        let derived = derive_with_server(&machines, &status, &server_managed);
         drop(status);
         if !self.studio_seeded {
             self.studio_seen
