@@ -234,6 +234,7 @@ fn studio_new(
         // resolves on the hub, and machine placement travels with the
         // person's own local `--machine` (B4 slice 2).
         machine: None,
+        install: false,
     };
     let (built, mut guard) = commands::build_studio_new(&caller, cmd, env, base)?;
     let dir = store::studio_dir(base, &id);

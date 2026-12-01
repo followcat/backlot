@@ -98,6 +98,7 @@ file, a dry-run command or the card request text, and tell the person.
 - Accept a delivery while declared `[[checks]]` still have no recorded run (`backlot review --task <task> --delivery 1 --verdict accepted --conclusion <r>`).
 - List or revoke remembered permissions (`backlot permit list`, `backlot permit revoke --id <id>`).
 - Start, stop, adopt, or manage the server (`backlot server start`, `run`, `stop`, `adopt`, `service`).
+- Install or update backlot on a machine (`backlot machine install <machine>`).
 - Show or remove approved repository notes directly (`backlot repo-note show`, `backlot repo-note remove --id <n>`; propose notes with `backlot repo-note propose --id <n> --text <r> --why <r>`).
 - Acknowledge a user ask (`backlot ask acknowledged --person <role> --target <seq>`).
 - Protected-branch, default-branch, tag, unrecorded/new-remote, `--all`/`--branches`/glob/matching/detached git pushes and `gh pr create` (prepare a user card with `backlot ask --run --why <r> -- git push`), plus hard-refused outward commands (force/delete/mirror pushes, mutating `gh`, `hc` control, sockets/daemons, remote `ssh`/`scp`/`rsync`, `npm publish`/`cargo publish`).

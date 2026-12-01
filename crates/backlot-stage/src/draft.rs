@@ -75,6 +75,18 @@ pub fn check(
     check_for_machine(base, name, repo, cast_path, env, init, no_git, false)
 }
 
+/// Validate studio name syntax, reserved names (`hollywood`, and `bin` on
+/// `--machine`), and uniqueness under `base` before touching the machine or disk.
+pub(crate) fn check_studio_slot(base: &Path, name: &str, machine: bool) -> Result<(), Fail> {
+    check_name_free(base, name)?;
+    if machine && name == crate::workareas::RESERVED_MACHINE_STUDIO {
+        return Err(Fail::refused(
+            "studio name 'bin' is reserved for machine studios (shared binary dir .../remote/bin)",
+        ));
+    }
+    Ok(())
+}
+
 /// [`check`] with explicit `machine` placement: a machine studio validates
 /// hub-resident repos only when present locally and never probes or writes hub
 /// runner PATHs into `<hub base>/config.toml`.
@@ -89,12 +101,7 @@ pub(crate) fn check_for_machine(
     no_git: bool,
     machine: bool,
 ) -> Result<Binding, Fail> {
-    check_name_free(base, name)?;
-    if machine && name == crate::workareas::RESERVED_MACHINE_STUDIO {
-        return Err(Fail::refused(
-            "studio name 'bin' is reserved for machine studios (shared binary dir .../remote/bin)",
-        ));
-    }
+    check_studio_slot(base, name, machine)?;
     // The check runs where the repository lives; a remote draft never
     // canonicalizes a hub path against the client.
     let repo = crate::args_studio::canonical_repo(repo);

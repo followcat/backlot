@@ -79,7 +79,7 @@ pub fn read(common: &Common, cmd: &Cmd, env: &Env, base: &Path) -> Option<Result
             &title.clone().unwrap_or_default(),
             &repo.clone().unwrap_or_default(),
             &cast_file.clone().unwrap_or_default(),
-            (*init, *no_git, machine.is_some()),
+            (*init, *no_git, machine.as_deref()),
             members,
             new_repos,
             ask.as_ref(),
@@ -452,7 +452,7 @@ fn dry_run(
     title: &str,
     repo: &str,
     cast_file: &Path,
-    flags: (bool, bool, bool),
+    flags: (bool, bool, Option<&str>),
     members: &[backlot_model::members::MemberSpec],
     new_repos: &[backlot_model::members::NewRepoSpec],
     ask: Option<&crate::args::TextSource>,
@@ -467,8 +467,19 @@ fn dry_run(
         (ws, plan)
     } else {
         let repo = crate::args_studio::canonical_repo(repo);
+        crate::draft::check_studio_slot(base, &name, flags.2.is_some())?;
+        if let Some(machine) = flags.2 {
+            crate::machine_backlot::preflight_studio_new(common, env, base, machine, false)?;
+        }
         crate::draft::check_for_machine(
-            base, &name, &repo, cast_file, env, flags.0, flags.1, flags.2,
+            base,
+            &name,
+            &repo,
+            cast_file,
+            env,
+            flags.0,
+            flags.1,
+            flags.2.is_some(),
         )?;
         (repo, Vec::new())
     };

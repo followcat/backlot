@@ -49,6 +49,7 @@ pub(crate) enum CliVerb<'a> {
     CardMutate,
     PermsRevoke,
     ServerControl,
+    MachineInstall,
     HollywoodControl,
     DesignSign,
     StudioCheck,
@@ -228,6 +229,12 @@ pub(crate) fn check_cli_gate_with(
             anc.as_ref(),
             "the server is started, stopped or adopted by the person",
             "",
+        ),
+        CliVerb::MachineInstall => enforce_user_only_gate(
+            env_role,
+            anc.as_ref(),
+            common,
+            "installing backlot on a machine is the user's call",
         ),
         CliVerb::HollywoodControl => refuse_role_gate(
             env_role,
@@ -455,6 +462,9 @@ fn check_backlot_args(args: &[String], role: Option<&str>) -> Option<String> {
         }
         ["server", "run" | "start" | "stop" | "adopt" | "service", ..] => {
             Some("server control is the person's (backlot server)".into())
+        }
+        ["machine", "install", ..] => {
+            Some("installing backlot on a machine is the person's (backlot machine install)".into())
         }
         ["hollywood", "switch" | "setup", ..] => {
             Some("switching hollywood is the person's (backlot hollywood switch|setup)".into())

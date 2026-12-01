@@ -78,7 +78,8 @@ const COMMANDS: &[Cmd] = &[
     Cmd {
         pick: "backlot studio new",
         usage: U_STUDIO,
-        subst: &[],
+        // --install is the person's alone (Decision 3).
+        subst: &[(" [--install]", "")],
     },
     Cmd {
         pick: "backlot studio cast set",

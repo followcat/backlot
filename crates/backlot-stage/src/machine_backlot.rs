@@ -35,7 +35,6 @@ pub(crate) enum Handshake {
 }
 
 /// Format the one-line user refusal or attention detail for `Missing` / `Mismatch`.
-#[allow(dead_code)]
 pub(crate) fn format_mismatch_line(
     machine: &str,
     handshake: &Handshake,
@@ -285,7 +284,6 @@ pub(crate) async fn exec_checked(
 
 /// Record a completion stamp on the hub state directory so a running stage
 /// notices an out-of-band `machine install` on its next tick.
-#[allow(dead_code)]
 pub(crate) fn write_install_stamp(base: &Path, machine: &str) {
     if !crate::cli::valid_machine_name(machine) {
         return;
@@ -309,4 +307,90 @@ pub(crate) fn read_install_stamp(base: &Path, machine: &str) -> Option<String> {
 
 fn install_stamp_path(base: &Path, machine: &str) -> PathBuf {
     base.join("machines").join(format!("{machine}.stamp"))
+}
+
+/// CLI entrypoint for `backlot machine install <machine>`.
+pub(crate) fn run_cli_install(
+    common: &crate::args::Common,
+    env: &crate::cli::Env,
+    machine: &str,
+) -> Result<String, Fail> {
+    crate::link::runtime()?.block_on(async {
+        let link = crate::link::connect(
+            env,
+            common.session.as_deref().map(std::ffi::OsStr::new),
+            common.remote.as_deref(),
+        )
+        .await?;
+        let hub_base = match env.get("BACKLOT_STATE_DIR") {
+            Some(d) => PathBuf::from(d),
+            None => crate::server_lock::effective_base(&env.vars, &link.core_id),
+        };
+        let out = crate::machine_install::install_for_env(&link.client, machine, env).await?;
+        write_install_stamp(&hub_base, machine);
+        Ok(out.message(machine))
+    })
+}
+
+/// Preflight check for `studio new --machine <m>` (`--dry-run`, `--interactive`,
+/// or real creation). `Missing` / `Mismatch` refuses unless `install` is set.
+pub(crate) fn preflight_studio_new(
+    common: &crate::args::Common,
+    env: &crate::cli::Env,
+    hub_base: &Path,
+    machine: &str,
+    install: bool,
+) -> Result<(), Fail> {
+    let has_core_pin = common.session.is_some()
+        || common.remote.is_some()
+        || env.get("HC_SESSION").is_some()
+        || env.get("HC_CORE_SOCKET").is_some()
+        || env.get("HC_SOCKET").is_some();
+    if env.get("BACKLOT_STATE_DIR").is_some() && !has_core_pin {
+        if install {
+            return Err(Fail::refused(
+                "cannot reach the hc core: set HC_SESSION or HC_SOCKET alongside BACKLOT_STATE_DIR to run --install",
+            ));
+        }
+        return Ok(());
+    }
+    crate::link::runtime()?.block_on(async {
+        let link = match crate::link::connect(
+            env,
+            common.session.as_deref().map(std::ffi::OsStr::new),
+            common.remote.as_deref(),
+        )
+        .await
+        {
+            Ok(link) => link,
+            Err(err) if install => return Err(err),
+            Err(_) => return Ok(()),
+        };
+        let expected = crate::version::version_text();
+        let (h, _) = handshake(&link.client, machine, &expected, None, None).await?;
+        match h {
+            Handshake::Match { .. } => Ok(()),
+            Handshake::Unreachable { reason } => {
+                if install {
+                    Err(Fail::refused(format!(
+                        "cannot reach machine '{machine}': {reason}"
+                    )))
+                } else {
+                    Ok(())
+                }
+            }
+            Handshake::Missing { .. } | Handshake::Mismatch { .. } => {
+                if install {
+                    crate::machine_install::install_for_env(&link.client, machine, env).await?;
+                    write_install_stamp(hub_base, machine);
+                    Ok(())
+                } else {
+                    Err(Fail::refused(
+                        format_mismatch_line(machine, &h, true)
+                            .expect("missing or mismatch formats a line"),
+                    ))
+                }
+            }
+        }
+    })
 }

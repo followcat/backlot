@@ -36,7 +36,6 @@ pub(crate) enum InstallOutcome {
 }
 
 impl InstallOutcome {
-    #[allow(dead_code)]
     pub(crate) fn message(&self, machine: &str) -> String {
         match self {
             InstallOutcome::AlreadyMatched { bin_path, version } => {
@@ -93,7 +92,6 @@ fn sargs(items: &[&str]) -> Vec<String> {
 }
 
 /// Run `backlot machine install <machine>` (and `studio new --machine --install`).
-#[allow(dead_code)]
 pub(crate) async fn install_on_client(
     client: &Client,
     machine: &str,
@@ -419,4 +417,22 @@ async fn install_release(client: &Client, target: &Target<'_>) -> Result<(), Fai
         return Err(dev_err());
     }
     Ok(())
+}
+
+pub(crate) async fn install_for_env(
+    client: &Client,
+    machine: &str,
+    env: &crate::cli::Env,
+) -> Result<InstallOutcome, Fail> {
+    #[cfg(test)]
+    if let Some(path) = env.get("BACKLOT_TEST_HUB_EXE") {
+        let bytes = std::fs::read(path).map_err(|e| Fail::refused(format!("read {path}: {e}")))?;
+        let cfg = InstallConfig {
+            payload: Some(&bytes),
+            ..Default::default()
+        };
+        return install_on_client(client, machine, &cfg).await;
+    }
+    let _ = env;
+    install_on_client(client, machine, &InstallConfig::default()).await
 }

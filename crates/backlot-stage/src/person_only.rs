@@ -15,6 +15,7 @@ pub(crate) enum GuardKind {
     CardMutate,
     PermsRevoke,
     ServerControl,
+    MachineInstall,
     HollywoodControl,
     DesignSign,
     StudioCheck,
@@ -37,6 +38,7 @@ impl GuardKind {
             CliVerb::CardMutate => Self::CardMutate,
             CliVerb::PermsRevoke => Self::PermsRevoke,
             CliVerb::ServerControl => Self::ServerControl,
+            CliVerb::MachineInstall => Self::MachineInstall,
             CliVerb::HollywoodControl => Self::HollywoodControl,
             CliVerb::DesignSign => Self::DesignSign,
             CliVerb::StudioCheck => Self::StudioCheck,
@@ -102,6 +104,10 @@ pub(crate) const ENTRIES: &[PersonOnlyEntry] = &[
     PersonOnlyEntry {
         kind: GuardKind::ServerControl,
         bullet: "Start, stop, adopt, or manage the server (`backlot server start`, `run`, `stop`, `adopt`, `service`).",
+    },
+    PersonOnlyEntry {
+        kind: GuardKind::MachineInstall,
+        bullet: "Install or update backlot on a machine (`backlot machine install <machine>`).",
     },
     PersonOnlyEntry {
         kind: GuardKind::RepoNoteAdmin,

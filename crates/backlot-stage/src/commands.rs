@@ -534,6 +534,7 @@ pub(crate) fn build_studio_new(
         new_repos,
         ask: _,
         machine,
+        install: _,
     } = cmd
     else {
         unreachable!("build_studio_new only handles Cmd::StudioNew");
@@ -678,6 +679,7 @@ pub fn build(caller: &Caller, cmd: Cmd, env: &Env, base: &Path) -> Result<Pendin
         | Cmd::StageRun
         | Cmd::StageWatch { .. }
         | Cmd::StageService { .. }
+        | Cmd::MachineInstall { .. }
         | Cmd::Runners { .. }
         | Cmd::Guide { .. }
         | Cmd::Skill(_)

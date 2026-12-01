@@ -10,6 +10,9 @@ pub mod agy;
 pub(crate) mod caps_doc;
 pub mod claude;
 pub mod cline;
+#[cfg(test)]
+pub(crate) mod cline_hook;
+#[cfg(not(test))]
 mod cline_hook;
 mod cline_hook_awk;
 pub mod cmd;

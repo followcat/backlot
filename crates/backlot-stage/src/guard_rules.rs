@@ -223,7 +223,7 @@ fn classify_non_git(name: &str, args: &[String]) -> GuardVerdict {
             .then_some(("server socket", false)),
         "systemd-run" => Some(("detaching from the role's tree", false)),
         "tmux" => is_tmux_detached(args).then_some(("detaching from the role's tree", false)),
-        "backlot" => is_backlot_server(args).then_some(("server control", false)),
+        "backlot" => backlot_person_only_rule(args).map(|r| (r, false)),
         "scp" => Some(("remote transport", false)),
         "rsync" => is_rsync_refused(args).then_some(("remote transport", false)),
         "ssh" => is_ssh_refused(args).then_some(("remote transport", false)),
@@ -329,8 +329,8 @@ fn is_tmux_detached(args: &[String]) -> bool {
     })
 }
 
-/// `backlot server run|start|stop|adopt|service` is the person's.
-fn is_backlot_server(args: &[String]) -> bool {
+/// `backlot server run|start|stop|adopt|service` and `backlot machine install` are the person's.
+fn backlot_person_only_rule(args: &[String]) -> Option<&'static str> {
     const VALUE_FLAGS: &[&str] = &[
         "--session",
         "-s",
@@ -340,14 +340,13 @@ fn is_backlot_server(args: &[String]) -> bool {
         "--core",
         "--remote",
     ];
-    let Some((idx, sub)) = next_positional(args, VALUE_FLAGS) else {
-        return false;
-    };
-    if sub != "server" {
-        return false;
+    let (idx, sub) = next_positional(args, VALUE_FLAGS)?;
+    let (_, action) = next_positional(&args[idx + 1..], VALUE_FLAGS)?;
+    match (sub, action) {
+        ("server", "run" | "start" | "stop" | "adopt" | "service") => Some("server control"),
+        ("machine", "install") => Some("machine install"),
+        _ => None,
     }
-    next_positional(&args[idx + 1..], VALUE_FLAGS)
-        .is_some_and(|(_, action)| matches!(action, "run" | "start" | "stop" | "adopt" | "service"))
 }
 
 fn has_host_colon(arg: &str) -> bool {

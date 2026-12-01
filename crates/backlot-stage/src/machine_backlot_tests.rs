@@ -751,3 +751,140 @@ async fn same_arch_missing_sha256_tools_refuses_and_cleans_up_new() {
         "rm -f backlot.new ran"
     );
 }
+
+#[test]
+fn cli_machine_install_runs_and_is_person_only() {
+    use std::collections::BTreeMap;
+    use std::os::unix::fs::PermissionsExt;
+
+    let root = tmp("cli-person-only");
+    let remote_state = root.join("remote-state");
+    let fake_exe = root.join("fake-backlot");
+    let expected = version_text();
+    let payload = version_script_payload(&expected, 64);
+    std::fs::write(&fake_exe, &payload).unwrap();
+    std::fs::set_permissions(&fake_exe, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    let core = FakeHcCore::spawn(root.join("hc.sock"), "core-a");
+    let os = if cfg!(target_os = "macos") {
+        "Darwin"
+    } else {
+        "Linux"
+    };
+    let arch = if cfg!(target_arch = "aarch64") {
+        "arm64"
+    } else {
+        "x86_64"
+    };
+    let uname_sm: &'static str = Box::leak(format!("{os} {arch}").into_boxed_str());
+    install_real_shell_remote(&core, &remote_state, uname_sm);
+
+    let env = crate::cli::Env {
+        vars: BTreeMap::from([
+            (
+                "BACKLOT_STATE_DIR".into(),
+                root.to_string_lossy().into_owned(),
+            ),
+            (
+                "HC_SOCKET".into(),
+                core.socket.to_string_lossy().into_owned(),
+            ),
+            (
+                "BACKLOT_TEST_HUB_EXE".into(),
+                fake_exe.to_string_lossy().into_owned(),
+            ),
+        ]),
+    };
+
+    // 1. CLI installs onto the machine and is idempotent on repeat.
+    let out1 = crate::cli::run(&["machine".into(), "install".into(), "host-b".into()], &env)
+        .expect("backlot machine install succeeds");
+    assert!(out1.contains("installed "), "{out1}");
+    assert!(
+        crate::machine_backlot::read_install_stamp(&root, "host-b").is_some(),
+        "stamp recorded"
+    );
+    let out2 = crate::cli::run(&["machine".into(), "install".into(), "host-b".into()], &env)
+        .expect("second install is idempotent");
+    assert!(out2.contains("already has matching"), "{out2}");
+
+    // 2. Person-only across CLI gate, proc_guard, guard_rules, guard_shell, cline hook, skill & prompts,
+    //    while Hollywood's CLI reference omits it.
+    let mut role_vars = env.vars.clone();
+    role_vars.insert("BACKLOT_ROLE".into(), "producer".into());
+    role_vars.insert("BACKLOT_STUDIO".into(), "acme-shop".into());
+    let role_env = crate::cli::Env { vars: role_vars };
+    let role_err = crate::cli::run(
+        &["machine".into(), "install".into(), "host-b".into()],
+        &role_env,
+    )
+    .unwrap_err();
+    assert!(
+        matches!(role_err, crate::cli::Fail::Refused(_)),
+        "CLI refuses role env: {role_err:?}"
+    );
+    assert!(
+        crate::proc_guard::check_segment_self_approval(
+            &[
+                "backlot".into(),
+                "machine".into(),
+                "install".into(),
+                "host-b".into()
+            ],
+            Some("producer"),
+        )
+        .is_some(),
+        "proc_guard refuses backlot machine install"
+    );
+    assert!(
+        crate::guard_rules::refused_command(
+            "backlot",
+            &["machine".into(), "install".into(), "host-b".into()],
+        )
+        .is_some(),
+        "guard_rules refuses backlot machine install"
+    );
+    assert!(
+        crate::guard_shell::refused_command_line("backlot machine install host-b").is_some(),
+        "guard_shell refuses backlot machine install"
+    );
+    let cline_script = crate::runners::cline_hook::script(&crate::runners::cline_hook::Spec {
+        worktree: &root.to_string_lossy(),
+        signals: &root.join("signals.jsonl"),
+        allowed: &["backlot".into()],
+        role: "actor-t1-c1",
+    });
+    let mut cline_cmd = Command::new("/bin/sh")
+        .arg("-c")
+        .arg(&cline_script)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    cline_cmd
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(br#"{"toolName":"run_commands","parameters":{"commands":["backlot machine install host-b"]}}"#)
+        .unwrap();
+    let cline_out = cline_cmd.wait_with_output().unwrap();
+    let cline_stdout = String::from_utf8_lossy(&cline_out.stdout);
+    assert!(
+        cline_stdout.contains("\"cancel\":true"),
+        "cline hook must deny machine install: {cline_stdout}"
+    );
+    assert!(
+        crate::person_only::ENTRIES
+            .iter()
+            .any(|e| e.bullet.contains("backlot machine install <machine>")),
+        "person_only.rs lists machine install"
+    );
+    assert!(
+        crate::skill::SKILL.contains("backlot machine install <machine>"),
+        "SKILL.md lists machine install"
+    );
+    assert!(
+        !crate::hwcli::generate().contains("machine install"),
+        "Hollywood CLI reference must stay without machine install"
+    );
+}

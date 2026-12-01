@@ -14,10 +14,11 @@ use backlot_model::{EventBy, NewEvent};
 use hc_proto::client::Client;
 use hc_proto::endpoint::{Endpoint, Local};
 
+use crate::cli::Env;
 use crate::cli_testkit::{CAST_TOML, fixture, ok, scratch};
 use crate::daemon::Stage;
 use crate::reconcile::LiveTerminal;
-use crate::server_fake_core::FakeHcCore;
+use crate::server_fake_core::{ExecErrorScript, ExecScript, FakeHcCore};
 use crate::test_support::TestDir;
 
 // ---------------------------------------------------------------------
@@ -505,4 +506,283 @@ fn studio_new_refuses_bin_for_machine_studio() {
             "dry={dry}: {err:?}"
         );
     }
+}
+
+#[test]
+fn studio_new_machine_runs_handshake_and_install_flag() {
+    use std::collections::BTreeMap;
+    use std::io::Write;
+    use std::os::unix::fs::PermissionsExt;
+    use std::process::{Command, Stdio};
+    use std::sync::Arc;
+
+    let (scratch, mut env) = scratch();
+    let fake_cast = CAST_TOML
+        .replace("runner-p", "fake")
+        .replace("runner-d", "fake")
+        .replace("runner-w", "fake")
+        .replace("runner-a", "fake")
+        .replace("runner-b", "fake");
+    let cast = fixture(&scratch, "cast.toml", &fake_cast);
+    let state = "/home/user/.local/state";
+    let expected = crate::version::version_text();
+    let bin = crate::workareas::machine_bin_path(state);
+
+    // 1. Mismatch (0.3.0) refuses with exact line — real, --dry-run, and --interactive.
+    let mm_core = FakeHcCore::spawn(scratch.dir.join("mm.sock"), "core-mm");
+    mm_core.script_state_dir(state);
+    mm_core.script_exec(ExecScript {
+        on: Some("host-b".into()),
+        argv_prefix: Some(vec![bin.clone(), "--version".into()]),
+        line: None,
+        stdout: "backlot 0.3.0 (8a668d400001)\n".into(),
+        stderr: String::new(),
+        code: 0,
+        timed_out: false,
+        truncated: false,
+        once: false,
+    });
+    env.vars.insert(
+        "HC_SOCKET".into(),
+        mm_core.socket.to_string_lossy().into_owned(),
+    );
+
+    let err = crate::cli::run(
+        &[
+            "studio".into(),
+            "new".into(),
+            "--title".into(),
+            "Shop".into(),
+            "--repo".into(),
+            "/home/user/acme-shop".into(),
+            "--cast".into(),
+            cast.clone(),
+            "--machine".into(),
+            "host-b".into(),
+        ],
+        &env,
+    )
+    .unwrap_err();
+    let msg = err.message();
+    assert!(msg.contains(&expected), "{msg}");
+    assert!(msg.contains(&bin), "{msg}");
+    assert!(msg.contains("backlot 0.3.0 (8a668d400001)"), "{msg}");
+    assert!(msg.contains("add --install"), "{msg}");
+    assert!(msg.contains("backlot machine install host-b"), "{msg}");
+
+    let dry_err = crate::cli::run(
+        &[
+            "studio".into(),
+            "new".into(),
+            "--dry-run".into(),
+            "--title".into(),
+            "Shop".into(),
+            "--repo".into(),
+            "/home/user/acme-shop".into(),
+            "--cast".into(),
+            cast.clone(),
+            "--machine".into(),
+            "host-b".into(),
+        ],
+        &env,
+    )
+    .unwrap_err();
+    assert_eq!(dry_err.message(), msg);
+
+    let wiz_err = crate::cli::run(
+        &[
+            "studio".into(),
+            "new".into(),
+            "--interactive".into(),
+            "--machine".into(),
+            "host-b".into(),
+        ],
+        &env,
+    )
+    .unwrap_err();
+    assert_eq!(wiz_err.message(), msg);
+
+    // 2. Missing binary refuses too.
+    let miss_core = FakeHcCore::spawn(scratch.dir.join("miss.sock"), "core-miss");
+    miss_core.script_state_dir(state);
+    miss_core.script_exec_error(ExecErrorScript {
+        on: Some("host-b".into()),
+        argv_prefix: Some(vec![bin.clone(), "--version".into()]),
+        line: None,
+        require_input: false,
+        kind: "spawn_failed".into(),
+        message: "No such file or directory".into(),
+        once: false,
+    });
+    env.vars.insert(
+        "HC_SOCKET".into(),
+        miss_core.socket.to_string_lossy().into_owned(),
+    );
+    let miss_err = crate::cli::run(
+        &[
+            "studio".into(),
+            "new".into(),
+            "--title".into(),
+            "Shop".into(),
+            "--repo".into(),
+            "/home/user/acme-shop".into(),
+            "--cast".into(),
+            cast.clone(),
+            "--machine".into(),
+            "host-b".into(),
+        ],
+        &env,
+    )
+    .unwrap_err();
+    assert!(miss_err.message().contains("none found"), "{miss_err:?}");
+
+    // 3. Matching binary proceeds without --install.
+    let ok_core = FakeHcCore::spawn(scratch.dir.join("ok.sock"), "core-ok");
+    ok_core.script_backlot_match(state);
+    env.vars.insert(
+        "HC_SOCKET".into(),
+        ok_core.socket.to_string_lossy().into_owned(),
+    );
+    crate::cli::run(
+        &[
+            "studio".into(),
+            "new".into(),
+            "--title".into(),
+            "Shop".into(),
+            "--repo".into(),
+            "/home/user/acme-shop".into(),
+            "--cast".into(),
+            cast.clone(),
+            "--machine".into(),
+            "host-b".into(),
+        ],
+        &env,
+    )
+    .expect("matching binary allows studio new");
+
+    // 4. --install installs onto a missing machine and proceeds to create studio.
+    let remote_state = scratch.dir.join("remote-state-inst");
+    let inst_dir = scratch.dir.join("inst-hub");
+    std::fs::create_dir_all(&inst_dir).unwrap();
+    let fake_exe = inst_dir.join("fake-hub-backlot");
+    let script_body = format!("#!/bin/sh\nprintf '%s\\n' '{expected}'\n");
+    std::fs::write(&fake_exe, script_body.as_bytes()).unwrap();
+    std::fs::set_permissions(&fake_exe, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    let inst_core = FakeHcCore::spawn(scratch.dir.join("inst.sock"), "core-inst");
+    let rs = remote_state.clone();
+    let rs_bin = crate::workareas::machine_bin_path(&rs.to_string_lossy());
+    inst_core.set_exec_handler(Arc::new(move |params| {
+        if params.argv.first().map(String::as_str) == Some("uname") {
+            let os = if cfg!(target_os = "macos") {
+                "Darwin"
+            } else {
+                "Linux"
+            };
+            let arch = if cfg!(target_arch = "aarch64") {
+                "arm64"
+            } else {
+                "x86_64"
+            };
+            return Some(Ok(hc_proto::exec::ExecResult {
+                stdout: hc_proto::base64::encode(format!("{os} {arch}\n").as_bytes()),
+                stderr: hc_proto::base64::encode(b""),
+                code: Some(0),
+                signal: None,
+                timed_out: false,
+                truncated: false,
+                ms: 1,
+            }));
+        }
+        if params.line.as_deref() == Some(crate::workareas::state_dir_sh()) {
+            return Some(Ok(hc_proto::exec::ExecResult {
+                stdout: hc_proto::base64::encode(rs.to_string_lossy().as_bytes()),
+                stderr: hc_proto::base64::encode(b""),
+                code: Some(0),
+                signal: None,
+                timed_out: false,
+                truncated: false,
+                ms: 1,
+            }));
+        }
+        if let Some(prog) = params.argv.first()
+            && prog.starts_with('/')
+            && !Path::new(prog).exists()
+        {
+            return Some(Err(hc_proto::jsonrpc::RpcError::new(
+                -32000,
+                "spawn_failed",
+                "No such file or directory",
+                "",
+            )));
+        }
+        let mut cmd = Command::new(&params.argv[0]);
+        cmd.args(&params.argv[1..]).envs(&params.env);
+        if let Some(ref b64) = params.input {
+            let raw = hc_proto::base64::decode(b64).unwrap();
+            cmd.stdin(Stdio::piped());
+            let mut ch = cmd.spawn().unwrap();
+            ch.stdin.take().unwrap().write_all(&raw).unwrap();
+            let o = ch.wait_with_output().unwrap();
+            return Some(Ok(hc_proto::exec::ExecResult {
+                stdout: hc_proto::base64::encode(&o.stdout),
+                stderr: hc_proto::base64::encode(&o.stderr),
+                code: o.status.code(),
+                signal: None,
+                timed_out: false,
+                truncated: false,
+                ms: 1,
+            }));
+        }
+        let o = cmd.output().unwrap();
+        Some(Ok(hc_proto::exec::ExecResult {
+            stdout: hc_proto::base64::encode(&o.stdout),
+            stderr: hc_proto::base64::encode(&o.stderr),
+            code: o.status.code(),
+            signal: None,
+            timed_out: false,
+            truncated: false,
+            ms: 1,
+        }))
+    }));
+    let inst_env = Env {
+        vars: BTreeMap::from([
+            (
+                "BACKLOT_STATE_DIR".into(),
+                inst_dir.to_string_lossy().into_owned(),
+            ),
+            ("BACKLOT_STUDIO".into(), "acme-shop".into()),
+            (
+                "HC_SOCKET".into(),
+                inst_core.socket.to_string_lossy().into_owned(),
+            ),
+            (
+                "BACKLOT_TEST_HUB_EXE".into(),
+                fake_exe.to_string_lossy().into_owned(),
+            ),
+        ]),
+    };
+    crate::cli::run(
+        &[
+            "studio".into(),
+            "new".into(),
+            "--title".into(),
+            "Shop".into(),
+            "--repo".into(),
+            "/home/user/acme-shop".into(),
+            "--cast".into(),
+            cast,
+            "--machine".into(),
+            "host-b".into(),
+            "--install".into(),
+        ],
+        &inst_env,
+    )
+    .expect("studio new --install installs then creates studio");
+    assert!(Path::new(&rs_bin).exists(), "binary installed");
+    assert!(
+        studio_dir(&inst_dir, "acme-shop")
+            .join("events.jsonl")
+            .is_file()
+    );
 }
