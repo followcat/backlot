@@ -4,7 +4,7 @@
 //! Only single-width codepoints; only `working` animates.
 
 use backlot_model::attention::AttentionClass;
-use backlot_model::event::{PERMISSION_PROMPT, Priority};
+use backlot_model::event::{PERMISSION_PROMPT, Priority, ProgressKind};
 use backlot_model::state::TaskStatus;
 use backlot_model::summary::{RoleSummary, Work};
 use ratatui::style::{Color, Modifier, Style};
@@ -370,6 +370,28 @@ impl Health {
             Health::Offline => palette.red,
             Health::Ready => palette.teal,
         }
+    }
+}
+
+/// A progress note's kind mark: a plain note has none, a finding is
+/// `◆`, a decision `■` and a milestone `▣` — squares, never circles.
+pub(crate) fn progress_kind_glyph(kind: ProgressKind) -> &'static str {
+    match kind {
+        ProgressKind::Note => "",
+        ProgressKind::Finding => "◆",
+        ProgressKind::Decision => "■",
+        ProgressKind::Milestone => "▣",
+    }
+}
+
+/// A progress kind's palette token for its mark.
+#[allow(dead_code)]
+pub(crate) fn progress_kind_color(kind: ProgressKind, palette: &Palette) -> Color {
+    match kind {
+        ProgressKind::Note => palette.overlay0,
+        ProgressKind::Finding => palette.blue,
+        ProgressKind::Decision => palette.accent,
+        ProgressKind::Milestone => palette.green,
     }
 }
 

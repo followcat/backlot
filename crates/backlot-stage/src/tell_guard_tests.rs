@@ -164,7 +164,7 @@ fn ask_records_purpose_ask_and_shows_in_role_asks() {
 
     let studios = vec![("acme-shop".to_string(), state)];
     let mut cache = BTreeMap::new();
-    let snippets = studio_snippets(&scratch.dir, &studios, &mut cache);
+    let (snippets, _) = studio_snippets(&scratch.dir, &studios, &mut cache);
     let summary = summary_with_exchange(
         &studios,
         &BTreeMap::new(),

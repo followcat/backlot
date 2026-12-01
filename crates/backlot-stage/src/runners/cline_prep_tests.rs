@@ -67,15 +67,18 @@ fn allowed_commands_per_role() {
         .chain(["git add".to_string(), "git commit".to_string()])
         .collect();
     assert_eq!(allow_commands("actor-t1-c1", &odd), actor_odd);
-    // Hollywood: exactly the overseer's set + `backlot progress`, `withdraw`, `coach`, and `studio cast set --dry-run`.
+    // Hollywood: exactly the shared overseer set (`claude::hollywood_commands()`).
     let h = allow_commands("hollywood", &[]);
-    assert_eq!(h.len(), 11, "{h:?}");
-    assert!(h.contains(&"backlot progress".to_string()));
-    assert!(h.contains(&"backlot hollywood report".to_string()));
-    assert!(h.contains(&"backlot hollywood withdraw".to_string()));
+    let expected: Vec<String> = super::claude::hollywood_commands()
+        .iter()
+        .map(|c| (*c).to_string())
+        .collect();
+    assert_eq!(h, expected, "{h:?}");
+    assert!(h.contains(&"backlot msg show".to_string()));
+    assert!(h.contains(&"backlot report show".to_string()));
+    assert!(h.contains(&"backlot scorecard".to_string()));
+    assert!(h.contains(&"backlot design show".to_string()));
     assert!(h.contains(&"backlot hollywood coach".to_string()));
-    assert!(h.contains(&"backlot studio cast set --dry-run".to_string()));
-    assert!(h.contains(&"backlot guide".to_string()));
     assert!(!h.contains(&"backlot".to_string()));
 }
 

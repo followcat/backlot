@@ -14,6 +14,9 @@ use crate::summary::cap;
 /// Maximum user-facing exchange turns carried per studio in the summary.
 pub const MAX_STUDIO_EXCHANGE: usize = 6;
 
+/// Maximum Unicode scalar characters kept in one [`StudioExchange::body`].
+pub const MAX_EXCHANGE_BODY_CHARS: usize = 1200;
+
 /// One user-facing turn in a studio's conversation timeline.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct StudioExchange {
@@ -42,6 +45,12 @@ pub struct StudioExchange {
     pub ts_ms: Option<u64>,
     /// One-line snippet (≤ [`HEADLINE_CHARS`] = 200 chars).
     pub text: String,
+    /// The body excerpt behind the snippet (≤ [`MAX_EXCHANGE_BODY_CHARS`]
+    /// chars), so a selected entry can show what was actually done and
+    /// how, not only its title. Absent on older documents and when the
+    /// turn has no readable file.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub body: Option<String>,
     /// Studio-relative path (`messages/…` or `reports/…`) opened on Enter.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub file: Option<String>,
@@ -130,6 +139,16 @@ fn cap_snippet(s: &str) -> String {
         .collect()
 }
 
+fn cap_body(s: &str) -> Option<String> {
+    let cleaned: String = s
+        .chars()
+        .filter(|c| *c == '\n' || !c.is_control())
+        .take(MAX_EXCHANGE_BODY_CHARS)
+        .collect();
+    let trimmed = cleaned.trim();
+    (!trimmed.is_empty()).then(|| trimmed.to_string())
+}
+
 fn clean_relpath(s: &str) -> Option<String> {
     (!s.is_empty() && s.chars().count() <= HEADLINE_CHARS && !s.chars().any(char::is_control))
         .then(|| s.to_owned())
@@ -137,10 +156,21 @@ fn clean_relpath(s: &str) -> Option<String> {
 
 /// Project `state`'s newest [`MAX_STUDIO_EXCHANGE`] user-facing turns
 /// using stage-supplied `seq -> snippet` lines (`snippets`). Pure: performs
-/// zero filesystem I/O.
+/// zero filesystem I/O. The [`StudioExchange::body`] excerpt is left out —
+/// use [`studio_exchange_with_bodies`] when the stage read one.
 pub fn studio_exchange(
     state: &StudioState,
     snippets: &BTreeMap<u64, String>,
+) -> Vec<StudioExchange> {
+    studio_exchange_with_bodies(state, snippets, &BTreeMap::new())
+}
+
+/// [`studio_exchange`] plus the body excerpt the stage cut from each
+/// file it already read — `bodies` maps a turn's seq to its excerpt.
+pub fn studio_exchange_with_bodies(
+    state: &StudioState,
+    snippets: &BTreeMap<u64, String>,
+    bodies: &BTreeMap<u64, String>,
 ) -> Vec<StudioExchange> {
     newest_turns(state)
         .into_iter()
@@ -169,6 +199,7 @@ pub fn studio_exchange(
                     task,
                     ts_ms: (m.ts_ms > 0).then_some(m.ts_ms),
                     text,
+                    body: bodies.get(&m.seq).and_then(|b| cap_body(b)),
                     file: m.file.as_deref().and_then(clean_relpath),
                     dropped_reason: m
                         .dropped_reason
@@ -197,6 +228,7 @@ pub fn studio_exchange(
                     task,
                     ts_ms: (r.ts_ms > 0).then_some(r.ts_ms),
                     text,
+                    body: bodies.get(&r.seq).and_then(|b| cap_body(b)),
                     file: clean_relpath(&r.file),
                     dropped_reason: None,
                 }

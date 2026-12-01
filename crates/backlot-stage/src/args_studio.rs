@@ -4,6 +4,7 @@
 use std::path::{Path, PathBuf};
 
 use backlot_model::correct::parse_plan_kind;
+use backlot_model::event::ProgressKind;
 
 use crate::args::*;
 use crate::cli::Fail;
@@ -1053,11 +1054,25 @@ pub(crate) fn tell(common: &mut Common, it: &mut It) -> Result<(Common, Cmd), Fa
 pub(crate) fn progress(common: &mut Common, it: &mut It) -> Result<(Common, Cmd), Fail> {
     let mut src = Source::default();
     let mut line = None;
+    let mut kind = ProgressKind::Note;
     while let Some(arg) = it.next() {
         if arg == "-h" || arg == "--help" {
             return Ok((std::mem::take(common), Cmd::Help(U_PROGRESS)));
         }
         if common_flag(it, common, &arg, U_PROGRESS)? {
+            continue;
+        }
+        if arg == "--kind" {
+            let value = it
+                .next()
+                .ok_or_else(|| usage("--kind needs a value", U_PROGRESS))?;
+            kind = ProgressKind::parse(&value)
+                .ok_or_else(|| usage(format!("unknown progress kind '{value}'"), U_PROGRESS))?;
+            continue;
+        }
+        if let Some(value) = arg.strip_prefix("--kind=") {
+            kind = ProgressKind::parse(value)
+                .ok_or_else(|| usage(format!("unknown progress kind '{value}'"), U_PROGRESS))?;
             continue;
         }
         if src.flag(it, &arg, U_PROGRESS)? {
@@ -1087,7 +1102,7 @@ pub(crate) fn progress(common: &mut Common, it: &mut It) -> Result<(Common, Cmd)
         }
         (None, _) => src.one(U_PROGRESS)?,
     };
-    Ok((std::mem::take(common), Cmd::Progress { source }))
+    Ok((std::mem::take(common), Cmd::Progress { source, kind }))
 }
 
 /// `runners [--json]` — the detection table or its G4 document.

@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 pub use crate::design::{DesignGate, DesignQuestion, DesignSlot, EntrySource, SignMode};
 pub use crate::permit::{PermitKind, PermitRecord, PermitScope};
 pub use crate::progress::{
-    MAX_PROGRESS_CHARS, MAX_RUNNING_CHARS, age_short, normalize_progress_text,
+    MAX_PROGRESS_CHARS, MAX_RUNNING_CHARS, ProgressKind, age_short, normalize_progress_text,
 };
 pub use crate::push_policy::{PushPolicy, RecordedRemote};
 /// `Usage`/`UsageTotals` live in `crate::usage`; the `event::`
@@ -936,6 +936,11 @@ pub enum EventKind {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         task: Option<String>,
         text: String,
+        /// `kind` is the event's own serde tag, so the note's kind is
+        /// spelled `progress_kind` on the wire (like `plan_kind` and
+        /// `task_kind`). The default `note` is never written.
+        #[serde(default, skip_serializing_if = "ProgressKind::is_note")]
+        progress_kind: ProgressKind,
     },
     /// `permit.granted`: the person remembered an allowed prompt as a
     /// narrow rule. `role` is set exactly on `scope == role` and holds

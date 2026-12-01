@@ -106,6 +106,9 @@ async fn alt_l_from_pane_with_lot_hidden_enters_studio_on_priority_row() {
         Some(Target::Person("acme-shop".into(), "actor-bob".into()))
     );
     assert!(!app.panel.editing);
+    // Esc lands on the `›` line first, then closes the overlay.
+    key(&mut app, hc_vt::Key::Escape);
+    assert_eq!(app.panel.selected, Some(Target::Input("acme-shop".into())));
     key(&mut app, hc_vt::Key::Escape);
     assert_eq!(app.panel.mode, PanelMode::Closed);
 }

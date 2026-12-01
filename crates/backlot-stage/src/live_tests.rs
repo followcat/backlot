@@ -46,6 +46,7 @@ fn role_summary(role: &str, work: Option<Work>, doing: Option<&str>) -> RoleSumm
         idle_since_ms: None,
         queue: None,
         account: None,
+        recent_progress: Vec::new(),
     }
 }
 

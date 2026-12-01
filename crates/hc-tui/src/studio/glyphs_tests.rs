@@ -69,6 +69,11 @@ fn every_glyph_is_single_width() {
             "box/block glyph {ch:?}"
         );
     }
+    // The progress-kind marks are one cell each (the Geometric Shapes
+    // block is East-Asian-Ambiguous, so only the plain width is pinned).
+    for ch in ['◆', '■', '▣'] {
+        assert_eq!(UnicodeWidthChar::width(ch), Some(1), "kind glyph {ch:?}");
+    }
     // Every ornament glyph outside Box/Block elements must be strictly narrow
     // (`width == Some(1)` and `East_Asian_Width == N` via `width_cjk == Some(1)`).
     for ch in ['✦', '‹', '›', '▪', '◉', '▸', '▾', '◌', '✓', '⏎', '↵', '↩'] {
@@ -182,6 +187,7 @@ fn person_of_reads_a_role() {
         idle_since_ms: None,
         queue: None,
         account: None,
+        recent_progress: Vec::new(),
     };
     assert_eq!(Person::of(&role("closed")), Person::Closed);
     let mut resumable = role("closed");

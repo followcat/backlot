@@ -57,6 +57,14 @@ pub(crate) fn allow_rules() -> Vec<String> {
         .collect()
 }
 
+/// The overseer's command set for Hollywood in Devin's `Exec(<cmd>)` form.
+pub(crate) fn hollywood_allow_rules() -> Vec<String> {
+    super::claude::hollywood_commands()
+        .iter()
+        .map(|cmd| format!("Exec({cmd})"))
+        .collect()
+}
+
 /// Build or byte-preservingly splice `<cwd>/.devin/config.local.json`:
 /// `hooks` and — when `allow` is non-empty or `readonly` sets
 /// `permissions.deny` — `permissions`. Every other key keeps its bytes.
@@ -261,11 +269,10 @@ pub fn plan(identity: &ActorIdentity, ctx: &LaunchCtx) -> Result<Launch, PlanErr
                 .join("roles")
                 .join(ctx.role)
                 .join("signals.jsonl"),
-            // The shared read-only set for a studio role; Hollywood is
-            // the overseer and takes none (D17a keeps it to backlot's
-            // own commands, which it is not pre-allowed here at all).
+            // Hollywood uses the shared overseer set; studio roles use the
+            // shared read-only set.
             allow: if ctx.role == "hollywood" {
-                Vec::new()
+                hollywood_allow_rules()
             } else {
                 allow_rules()
             },

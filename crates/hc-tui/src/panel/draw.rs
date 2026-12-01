@@ -14,8 +14,8 @@ use ratatui::style::Style;
 use super::config::StudioKeys;
 use super::data::{MachineSummary, spans_machines, studio_label};
 use super::draw_blocks::{
-    draw_input, draw_outward_card, draw_owed, draw_person, draw_reopen, draw_talk, draw_top,
-    draw_usage,
+    draw_input, draw_outward_card, draw_owed, draw_person, draw_reopen, draw_talk,
+    draw_talk_expansion, draw_top, draw_trail_more, draw_trail_note, draw_usage,
 };
 use super::draw_cards::{draw_stacked, draw_strip, draw_strip_role, draw_strip_summary};
 use super::draw_compact::draw_compact_studio;
@@ -25,7 +25,7 @@ use super::draw_deco_blocks::{
 };
 use super::draw_tasks::{draw_closed_fold, draw_drawer, draw_fold, draw_task};
 use super::rows::{Row, Target};
-use super::{Panel, PanelMode, rows};
+use super::{Panel, PanelMode, rows_with_width};
 use crate::chrome::palette::Palette;
 use crate::chrome::render::put_text;
 use crate::chrome::scroll::{ScrollMetrics, list_scroll_metrics, render_list_scrollbar};
@@ -186,7 +186,7 @@ pub(crate) fn render(
         return hits;
     }
     hits.body = body;
-    let all = rows(
+    let all = rows_with_width(
         machines,
         &stage_running,
         &reachable,
@@ -194,6 +194,7 @@ pub(crate) fn render(
         mode,
         current,
         body.height,
+        body.width.saturating_sub(1),
     );
     let multi = spans_machines(machines);
     let label = |studio: super::data::StudioRef<'_>| {
@@ -287,7 +288,14 @@ pub(crate) fn render(
             } else {
                 rect
             };
-            buf.set_style(inner, glyphs::selection(palette));
+            let style = if matches!(row, Row::Talk { .. }) && !panel.plain_chrome {
+                // The selected talk entry lifts onto the raised row it
+                // shares with its expansion and the input line.
+                Style::default().bg(elev.raised_row).fg(palette.text)
+            } else {
+                glyphs::selection(palette)
+            };
+            buf.set_style(inner, style);
         }
         match row {
             Row::Title => {}
@@ -473,7 +481,38 @@ pub(crate) fn render(
                 draw_drawer(buf, rect, text, frame_of(&studio.key()), palette);
             }
             Row::Talk { studio, line } => {
-                draw_talk(buf, rect, line, paints, frame_of(&studio.key()), palette);
+                draw_talk(
+                    buf,
+                    rect,
+                    line,
+                    paints,
+                    panel.plain_chrome,
+                    now_ms,
+                    frame_of(&studio.key()),
+                    palette,
+                );
+            }
+            Row::TalkExpansion {
+                studio,
+                text,
+                hint,
+                dim,
+            } => {
+                draw_talk_expansion(
+                    buf,
+                    rect,
+                    text,
+                    *hint,
+                    *dim,
+                    frame_of(&studio.key()),
+                    palette,
+                );
+            }
+            Row::TrailNote { studio, note } => {
+                draw_trail_note(buf, rect, note, now_ms, frame_of(&studio.key()), palette);
+            }
+            Row::TrailMore { studio, count } => {
+                draw_trail_more(buf, rect, *count, frame_of(&studio.key()), palette);
             }
             Row::TalkStatus { studio, line } => {
                 hits.working_drawn |= super::talk_status::draw_talk_status(
@@ -628,6 +667,9 @@ pub(crate) fn render(
                 | Row::AcceptedFold { .. }
                 | Row::ClosedFold { .. }
                 | Row::Talk { .. }
+                | Row::TalkExpansion { .. }
+                | Row::TrailNote { .. }
+                | Row::TrailMore { .. }
                 | Row::ReopenProducer { .. }
         );
         let interior_border = interior

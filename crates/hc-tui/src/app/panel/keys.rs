@@ -211,6 +211,25 @@ impl App {
             }
             return;
         }
+        // ↑/↓ inside a block browse its entries above the `›` line;
+        // past them the ordinary bounded move stays.
+        if plain
+            && matches!(
+                code,
+                crossterm::event::KeyCode::Up | crossterm::event::KeyCode::Down
+            )
+            && matches!(
+                key.input.action,
+                hc_vt::Action::Press | hc_vt::Action::Repeat
+            )
+            && matches!(
+                self.focus.workspace,
+                crate::focus::WorkspaceRegion::Lot(crate::focus::LotLevel::InsideStudio(_))
+            )
+            && self.panel_browse_entry(code == crossterm::event::KeyCode::Up)
+        {
+            return;
+        }
         let move_delta = if matches!(
             code,
             crossterm::event::KeyCode::Down | crossterm::event::KeyCode::Char('j')
@@ -276,6 +295,20 @@ impl App {
                     crate::focus::WorkspaceRegion::Lot(crate::focus::LotLevel::InsideStudio(
                         studio,
                     )) => {
+                        // Esc returns to the `›` line from any of the
+                        // block's browsable entries.
+                        let on_entry = matches!(
+                            &self.panel.selected,
+                            Some(Target::Talk(key, _) | Target::Person(key, _)) if *key == studio
+                        );
+                        if on_entry
+                            && self
+                                .panel_targets()
+                                .contains(&Target::Input(studio.clone()))
+                        {
+                            self.panel_focus_target(&Target::Input(studio));
+                            return;
+                        }
                         let machines = self.panel_summaries();
                         let count = crate::panel::data::studios(&machines).len();
                         if count >= 2 {

@@ -1,25 +1,35 @@
 //! B4 slice 5: a machine role's `backlot` request builder.
 //!
-//! `maybe_run` branches here when `BACKLOT_ROLE_TOKEN` is set. Only the
-//! ledger verbs travel: `deliver`, `progress`, `tell`, `ask`, `block`,
-//! `review`, `finding`, `task`, `cast`, `report`, and the reads `status`,
-//! `records`, `msg show` and `card show`. Person-only verbs never reach
-//! this branch — `carries` refuses them, and they fall through to the same
-//! gate the hub applies.
+//! `maybe_run` branches here when `BACKLOT_ROLE_TOKEN` is set. Every verb a
+//! role's prompt tells it to run travels — `deliver`, `progress`, `tell`,
+//! `ask`, `block`, `review`, `finding`, `task`, `cast`, `report`,
+//! `req revise`, `plan request|publish`, `dispatch`, `halt`, `resume`,
+//! `decide`, `repo-note propose`, `priority`, `correct`, `close`, `reopen`,
+//! `attention clear`, `report show`, the `design` subcommands a role runs,
+//! and the reads `status`, `records`, `msg show` and `card show`. `ask --run`
+//! (slice 7) is the only ledger verb still uncarried. Person-only verbs never
+//! reach this branch — `carries` refuses them, and they fall through to the
+//! same gate the hub applies.
 //!
-//! File arguments (`--report`, `--file`, `--text` body) are read **on the
-//! machine** and travel as text inside the request. One body is capped at
-//! 256 KiB.
+//! File arguments (`--report`, `--file`, `--text` body, and a file a verb
+//! reads such as `plan publish`'s plan) are read **on the machine** and
+//! travel inside the request. One body is capped at 256 KiB. A body read from
+//! a file also carries that file's basename ([`RoleBody`]) — checked with
+//! `valid_body_name` — so the hub stages it under the same name the local verb
+//! records; a `--text`/`--stdin` body carries no name. A verb that needs
+//! several files carries a `{name: RoleBody}` map.
 
+use std::collections::BTreeMap;
 use std::path::Path;
 
-use backlot_model::role_wire::{RoleAction, RoleEnvelope};
+use backlot_model::role_wire::{RoleAction, RoleBody, RoleEnvelope, valid_body_name};
 use hc_proto::client::Client;
 use hc_proto::endpoint::Endpoint;
 
 use backlot_model::event::TaskStateChange;
 
-use crate::args::{CardCmd, Cmd, TextSource};
+use crate::args::{CardCmd, Cmd, RepoNoteCmd, TextSource};
+use crate::args_design::{DesignCmd, QuestionInput};
 use crate::cli::{Env, Fail};
 use crate::role_client::{RoleLink, ack_text, new_req_id};
 
@@ -35,6 +45,30 @@ fn read_body(path: &Path, flag: &str) -> Result<String, Fail> {
     };
     RoleLink::check_body(flag, &body)?;
     Ok(body)
+}
+
+/// Read one role-side body that is copied into the ledger, carrying the
+/// source file's basename so the hub stages it under the same leaf the local
+/// verb records. The name is checked here (`valid_body_name`) — a leaf with a
+/// directory part, `..`, a control character or over the length cap is
+/// refused before the request is built. `-` (stdin) carries no name.
+fn read_named(path: &Path, flag: &str) -> Result<RoleBody, Fail> {
+    let body = read_body(path, flag)?;
+    if path == Path::new("-") {
+        return Ok(RoleBody::unnamed(body));
+    }
+    let name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .ok_or_else(|| Fail::refused(format!("{flag}: '{}' names no file", path.display())))?;
+    if !valid_body_name(&name) {
+        return Err(Fail::refused(format!(
+            "{flag}: '{}' is not a usable file name (no folder, no '..', no control characters, at most {} characters)",
+            name,
+            backlot_model::role_wire::MAX_BODY_NAME_CHARS
+        )));
+    }
+    Ok(RoleBody::named(body, name))
 }
 
 fn read_text_source(source: &TextSource) -> Result<String, Fail> {
@@ -53,31 +87,76 @@ fn read_text_source(source: &TextSource) -> Result<String, Fail> {
     }
 }
 
+/// A `TextSource` as a [`RoleBody`]: a `--file` body carries its basename; a
+/// `--text`/`--stdin` body has none (the hub stages it under the local name).
+fn read_text_body(source: &TextSource) -> Result<RoleBody, Fail> {
+    match source {
+        TextSource::File(p) => read_named(p, "--file"),
+        TextSource::Text(t) => {
+            RoleLink::check_body("--text", t)?;
+            Ok(RoleBody::unnamed(t.clone()))
+        }
+        TextSource::Stdin => {
+            let body = std::io::read_to_string(std::io::stdin())
+                .map_err(|e| Fail::refused(format!("--stdin: {e}")))?;
+            RoleLink::check_body("--stdin", &body)?;
+            Ok(RoleBody::unnamed(body))
+        }
+    }
+}
+
 /// Whether a parsed command is one the token branch carries. Pure — it reads
 /// no file — so the dispatcher can test it before touching the machine.
 pub fn carries(cmd: &Cmd) -> bool {
+    match cmd {
+        Cmd::Deliver { .. }
+        | Cmd::Progress { .. }
+        | Cmd::Tell { .. }
+        | Cmd::Ask { .. }
+        | Cmd::Block { .. }
+        | Cmd::Review { .. }
+        | Cmd::Finding { .. }
+        | Cmd::Cast { .. }
+        | Cmd::Report { .. }
+        | Cmd::Status { .. }
+        | Cmd::Records { .. }
+        | Cmd::MsgShow { .. }
+        | Cmd::RepoNote(RepoNoteCmd::Propose { .. })
+        | Cmd::Correct { .. }
+        | Cmd::AttentionClear { .. }
+        | Cmd::ReportShow { .. }
+        | Cmd::ReqRevise { .. }
+        | Cmd::PlanRequest
+        | Cmd::PlanPublish { .. }
+        | Cmd::Dispatch { .. }
+        | Cmd::Halt { .. }
+        | Cmd::Resume { .. }
+        | Cmd::Decide { .. } => true,
+        Cmd::Card(CardCmd::Show { .. }) => true,
+        Cmd::TaskNew { .. } => true,
+        Cmd::TaskState {
+            change: TaskStateChange::Paused | TaskStateChange::Resumed | TaskStateChange::Abandoned,
+            ..
+        } => true,
+        // `priority`, `close` and `reopen` are the user's or the director's;
+        // carried, they reach the hub's own role gate, which refuses others.
+        Cmd::Priority { .. } | Cmd::Close { .. } | Cmd::Reopen { .. } => true,
+        Cmd::Design(dcmd) => design_carried(dcmd),
+        _ => false,
+    }
+}
+
+/// The `design` subcommands a role runs through its documents. `sign` is the
+/// person's (refused as person-only) and is not carried.
+fn design_carried(cmd: &DesignCmd) -> bool {
     matches!(
         cmd,
-        Cmd::Deliver { .. }
-            | Cmd::Progress { .. }
-            | Cmd::Tell { .. }
-            | Cmd::Ask { .. }
-            | Cmd::Block { .. }
-            | Cmd::Review { .. }
-            | Cmd::Finding { .. }
-            | Cmd::TaskNew { .. }
-            | Cmd::TaskState {
-                change: TaskStateChange::Paused
-                    | TaskStateChange::Resumed
-                    | TaskStateChange::Abandoned,
-                ..
-            }
-            | Cmd::Cast { .. }
-            | Cmd::Report { .. }
-            | Cmd::Status { .. }
-            | Cmd::Records { .. }
-            | Cmd::MsgShow { .. }
-            | Cmd::Card(CardCmd::Show { .. })
+        DesignCmd::Open { .. }
+            | DesignCmd::Write { .. }
+            | DesignCmd::Supplement { .. }
+            | DesignCmd::Note { .. }
+            | DesignCmd::Next
+            | DesignCmd::Show { .. }
     )
 }
 
@@ -96,12 +175,13 @@ pub fn to_action(cmd: &Cmd, task: Option<String>) -> Result<RoleAction, Fail> {
         } => RoleAction::Deliver {
             task,
             commits: commits.clone(),
-            report: read_body(report, "--report")?,
+            report: read_named(report, "--report")?,
             checks: checks.clone(),
             usage: usage.clone(),
         },
-        Cmd::Progress { source } => RoleAction::Progress {
+        Cmd::Progress { source, kind } => RoleAction::Progress {
             text: read_text_source(source)?,
+            progress_kind: *kind,
         },
         Cmd::Tell {
             role,
@@ -111,13 +191,13 @@ pub fn to_action(cmd: &Cmd, task: Option<String>) -> Result<RoleAction, Fail> {
             answer,
         } => RoleAction::Tell {
             role: role.clone(),
-            text: read_text_source(source)?,
+            text: read_text_body(source)?,
             ask: *ask,
             note: *note,
             answer: *answer,
         },
         Cmd::Ask { file } => RoleAction::Ask {
-            text: read_body(file, "--file")?,
+            text: read_named(file, "--file")?,
         },
         Cmd::Block { reason } => RoleAction::Block {
             task,
@@ -135,18 +215,18 @@ pub fn to_action(cmd: &Cmd, task: Option<String>) -> Result<RoleAction, Fail> {
             verdict: *verdict,
             conclusion: conclusion.clone(),
             findings: match findings {
-                Some(f) => Some(read_body(f, "--findings")?),
+                Some(f) => Some(read_named(f, "--findings")?),
                 None => None,
             },
             upstream_changes: match upstream_changes {
-                Some(f) => Some(read_body(f, "--upstream-changes")?),
+                Some(f) => Some(read_named(f, "--upstream-changes")?),
                 None => None,
             },
         },
         Cmd::Finding { delivery, findings } => RoleAction::Finding {
             task,
             delivery: *delivery,
-            findings: read_body(findings, "--findings")?,
+            findings: read_named(findings, "--findings")?,
         },
         Cmd::TaskNew {
             title,
@@ -156,7 +236,7 @@ pub fn to_action(cmd: &Cmd, task: Option<String>) -> Result<RoleAction, Fail> {
         } => RoleAction::TaskNew {
             title: title.clone(),
             task_kind: task_kind.clone(),
-            acceptance: read_body(acceptance_file, "--acceptance-file")?,
+            acceptance: read_named(acceptance_file, "--acceptance-file")?,
             depends_on: depends_on.clone(),
         },
         Cmd::TaskState { change, reason } => RoleAction::TaskState {
@@ -178,7 +258,7 @@ pub fn to_action(cmd: &Cmd, task: Option<String>) -> Result<RoleAction, Fail> {
         },
         Cmd::Report { node, file } => RoleAction::Report {
             node: node.clone(),
-            text: read_body(file, "--file")?,
+            text: read_named(file, "--file")?,
         },
         Cmd::Status { json, all } => RoleAction::Status {
             json: *json,
@@ -194,8 +274,139 @@ pub fn to_action(cmd: &Cmd, task: Option<String>) -> Result<RoleAction, Fail> {
             json: *json,
         },
         Cmd::Card(CardCmd::Show { id }) => RoleAction::CardShow { id: *id },
+        Cmd::Design(dcmd) => design_action(dcmd)?,
+        Cmd::Decide {
+            id,
+            file,
+            supersedes,
+            notify,
+        } => RoleAction::Decide {
+            id: id.clone(),
+            body: read_body(file, "--file")?,
+            supersedes: supersedes.clone(),
+            notify: notify.clone(),
+        },
+        Cmd::ReqRevise { source, summary } => RoleAction::ReqRevise {
+            body: read_text_source(source)?,
+            summary: summary.clone(),
+        },
+        Cmd::PlanRequest => RoleAction::PlanRequest,
+        Cmd::PlanPublish { plan_kind, file } => RoleAction::PlanPublish {
+            plan_kind: *plan_kind,
+            body: read_named(file, "--file")?,
+        },
+        Cmd::Dispatch { file } => RoleAction::Dispatch {
+            body: read_named(file, "--file")?,
+        },
+        Cmd::Halt { reason } => RoleAction::Halt {
+            reason: reason.clone(),
+        },
+        Cmd::Resume {
+            note,
+            false_positive,
+        } => RoleAction::Resume {
+            note: note.clone(),
+            false_positive: *false_positive,
+        },
+        Cmd::RepoNote(RepoNoteCmd::Propose { id, text, why }) => RoleAction::RepoNotePropose {
+            id: id.clone(),
+            text: text.clone(),
+            why: why.clone(),
+        },
+        Cmd::Priority { level } => RoleAction::Priority {
+            task,
+            level: *level,
+        },
+        Cmd::Correct { event, reason, set } => RoleAction::Correct {
+            event: *event,
+            reason: reason.clone(),
+            set: set.clone(),
+        },
+        Cmd::Close { person } => RoleAction::Close {
+            person: person.clone(),
+        },
+        Cmd::Reopen { person } => RoleAction::Reopen {
+            person: person.clone(),
+        },
+        Cmd::AttentionClear { target } => RoleAction::AttentionClear { target: *target },
+        Cmd::ReportShow { file } => RoleAction::ReportShow {
+            file: file.to_string_lossy().into_owned(),
+        },
         _ => {
             return Err(Fail::refused("not a request the role document carries"));
+        }
+    })
+}
+
+/// The `design` subcommands as a [`RoleAction`], reading every body on the
+/// machine. `--question @file` and `--questions-file`/`--checks-file` bodies
+/// travel with the request; `sign` never reaches here (the dispatcher refuses
+/// it as person-only).
+fn design_action(cmd: &DesignCmd) -> Result<RoleAction, Fail> {
+    Ok(match cmd {
+        DesignCmd::Open {
+            req,
+            suggest_skip,
+            reason,
+        } => RoleAction::DesignOpen {
+            req: *req,
+            suggest_skip: *suggest_skip,
+            reason: reason.clone(),
+        },
+        DesignCmd::Write {
+            slot,
+            file,
+            refs,
+            questions,
+            questions_file,
+            checks_file,
+        } => {
+            let mut inline = Vec::with_capacity(questions.len());
+            for q in questions {
+                match q {
+                    QuestionInput::Inline(raw) => inline.push(raw.clone()),
+                    QuestionInput::File(path) => inline.push(read_body(path, "--question")?),
+                }
+            }
+            let mut files = BTreeMap::new();
+            if let Some(path) = questions_file {
+                files.insert(
+                    "questions".to_string(),
+                    read_named(path, "--questions-file")?,
+                );
+            }
+            if let Some(path) = checks_file {
+                files.insert("checks".to_string(), read_named(path, "--checks-file")?);
+            }
+            RoleAction::DesignWrite {
+                slot: *slot,
+                refs: refs.clone(),
+                questions: inline,
+                body: read_named(file, "--file")?,
+                files,
+            }
+        }
+        DesignCmd::Supplement { file, refs } => RoleAction::DesignSupplement {
+            body: read_named(file, "--file")?,
+            refs: refs.clone(),
+        },
+        DesignCmd::Note { from: _, source } => RoleAction::DesignNote {
+            body: read_text_body(source)?,
+        },
+        DesignCmd::Next => RoleAction::DesignNext,
+        DesignCmd::Show {
+            version,
+            round,
+            json,
+        } => RoleAction::DesignShow {
+            version: *version,
+            round: *round,
+            json: *json,
+        },
+        DesignCmd::Sign { .. } => {
+            return Err(Fail::refused(
+                "signing off the opening design is the user's call",
+            ));
         }
     })
 }

@@ -10,11 +10,16 @@
 //! Additive-only: an unknown action tag yields a single error answer ack,
 //! never a wedged queue. Bodies (`--report`, `--file`, `--text`) travel as
 //! text inside the envelope; one body is capped at [`MAX_ROLE_BODY_BYTES`].
+//! A body read from a file also carries that file's basename ([`RoleBody`]),
+//! so the hub stages it under the same name the local verb records.
+
+use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::event::{Check, Priority, TaskStateChange, Verdict};
+use crate::design::DesignSlot;
+use crate::event::{Check, PlanKind, Priority, TaskStateChange, Verdict};
 use crate::usage::Usage;
 
 /// The request document name prefix: `bl.r.<rid>`.
@@ -171,6 +176,64 @@ impl RoleAck {
     }
 }
 
+/// A body read from a file, carried with its basename so the hub stages it
+/// under the same name the local verb records (`commands::copy_to` takes the
+/// recorded leaf from the source file name). A `--text`/`--stdin` body has no
+/// name: `name` is `None` and the hub stages it under the same name the local
+/// CLI does for those sources.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct RoleBody {
+    pub text: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+}
+
+impl RoleBody {
+    /// A body read from a file, carrying its basename.
+    pub fn named(text: impl Into<String>, name: impl Into<String>) -> Self {
+        RoleBody {
+            text: text.into(),
+            name: Some(name.into()),
+        }
+    }
+
+    /// A body with no source file (`--text`, `--stdin`).
+    pub fn unnamed(text: impl Into<String>) -> Self {
+        RoleBody {
+            text: text.into(),
+            name: None,
+        }
+    }
+
+    /// The body text.
+    pub fn text(&self) -> &str {
+        &self.text
+    }
+
+    /// The carried basename, if the body came from a file.
+    pub fn name(&self) -> Option<&str> {
+        self.name.as_deref()
+    }
+}
+
+/// Whether `name` is a usable body basename: a bare leaf with no directory
+/// part, no `..`, no control character, and at most [`MAX_BODY_NAME_CHARS`]
+/// characters. A hand-built request naming anything else is refused before
+/// the hub stages a file under it.
+pub fn valid_body_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.chars().count() <= MAX_BODY_NAME_CHARS
+        && name != "."
+        && name != ".."
+        && !name
+            .chars()
+            .any(|c| c == '/' || c == '\\' || c.is_control())
+        && !name.starts_with('.')
+}
+
+/// The most characters a carried body basename may have.
+pub const MAX_BODY_NAME_CHARS: usize = 200;
+
 /// One ledger verb a role may run through its own document pair. These are
 /// the verbs the role CLI executes locally today, carried as content.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -182,18 +245,28 @@ pub enum RoleAction {
         task: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         commits: Option<String>,
-        report: String,
+        report: RoleBody,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         checks: Vec<Check>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         usage: Option<Usage>,
     },
     /// `progress --file <file>` / `progress "<text>"`.
-    Progress { text: String },
+    Progress {
+        text: String,
+        /// Like `role.progress` itself: `kind` is this enum's tag, so
+        /// the note's kind is spelled `progress_kind`. The default
+        /// `note` is never written.
+        #[serde(
+            default,
+            skip_serializing_if = "crate::progress::ProgressKind::is_note"
+        )]
+        progress_kind: crate::progress::ProgressKind,
+    },
     /// `tell <role> --file <file> [--ask] [--note] [--answer <seq>]`.
     Tell {
         role: String,
-        text: String,
+        text: RoleBody,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         ask: bool,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -202,7 +275,7 @@ pub enum RoleAction {
         answer: Option<u64>,
     },
     /// `ask --file <file>`.
-    Ask { text: String },
+    Ask { text: RoleBody },
     /// `block --reason <r>`.
     Block {
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -218,22 +291,22 @@ pub enum RoleAction {
         verdict: Verdict,
         conclusion: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        findings: Option<String>,
+        findings: Option<RoleBody>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        upstream_changes: Option<String>,
+        upstream_changes: Option<RoleBody>,
     },
     /// `finding --task <t> --delivery <n> --findings <json>`.
     Finding {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         task: Option<String>,
         delivery: u32,
-        findings: String,
+        findings: RoleBody,
     },
     /// `task new --title <t> --kind <k> --acceptance-file <file>`.
     TaskNew {
         title: String,
         task_kind: String,
-        acceptance: String,
+        acceptance: RoleBody,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         depends_on: Vec<String>,
     },
@@ -257,7 +330,7 @@ pub enum RoleAction {
         readonly: bool,
     },
     /// `report --node <n> --file <file>`.
-    Report { node: String, text: String },
+    Report { node: String, text: RoleBody },
     /// `status [--json] [--all]` — a read answered by the hub verbatim.
     Status { json: bool, all: bool },
     /// `records [--json] [--all] [--kind <k>]` — a read.
@@ -271,6 +344,101 @@ pub enum RoleAction {
     MsgShow { seq: u64, json: bool },
     /// `card show <id>` — a read the hub serves from its own ledger.
     CardShow { id: u64 },
+
+    // -- B4 slice 5b: the rest of a role's verbs. -----------------------
+    /// `design open [--req <n>] [--suggest-skip --reason <r>]`.
+    DesignOpen {
+        req: Option<u32>,
+        suggest_skip: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reason: Option<String>,
+    },
+    /// `design write --slot <slot> --file <f> [--refs <seqs>]
+    /// [--question <json>] [--questions-file <f>] [--checks-file <f>].
+    ///
+    /// The `--file` body, and a `--questions-file`/`--checks-file` body,
+    /// travel as [`RoleBody`] inside `files`; the runner reads them on the
+    /// machine and stages them on the hub under their own names. `questions`
+    /// carries the inline `--question` JSON strings verbatim.
+    DesignWrite {
+        slot: DesignSlot,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        refs: Vec<u64>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        questions: Vec<String>,
+        body: RoleBody,
+        #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+        files: BTreeMap<String, RoleBody>,
+    },
+    /// `design supplement --file <f> --refs <seqs>`.
+    DesignSupplement { body: RoleBody, refs: Vec<u64> },
+    /// `design note --from user --file <f>`.
+    DesignNote { body: RoleBody },
+    /// `design next`.
+    DesignNext,
+    /// `design show [--version <n>] [--round <n>] [--json]` — a read.
+    DesignShow {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        version: Option<u32>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        round: Option<u32>,
+        json: bool,
+    },
+
+    /// `decide --id <id> --file <f> [--supersedes <id>] [--notify <roles>]`.
+    Decide {
+        id: String,
+        body: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        supersedes: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        notify: Option<String>,
+    },
+
+    /// `req revise --file <f> --summary <s>`.
+    ReqRevise { body: String, summary: String },
+    /// `plan request`.
+    PlanRequest,
+    /// `plan publish --kind <k> --file <f>`.
+    PlanPublish { plan_kind: PlanKind, body: RoleBody },
+    /// `dispatch --file <f>`.
+    Dispatch { body: RoleBody },
+
+    /// `halt --reason <r>`.
+    Halt { reason: String },
+    /// `resume [--note <n>] [--false-positive]`.
+    Resume {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        note: Option<String>,
+        false_positive: bool,
+    },
+
+    /// `repo-note propose --id <id> --text <t> --why <w>`.
+    RepoNotePropose {
+        id: String,
+        text: String,
+        why: String,
+    },
+    /// `priority --task <t> --level <l>`.
+    Priority {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        task: Option<String>,
+        level: Priority,
+    },
+    /// `correct --event <seq> --reason <r> --set <k=v>…`.
+    Correct {
+        event: u64,
+        reason: String,
+        set: BTreeMap<String, String>,
+    },
+    /// `close --person <p>`.
+    Close { person: String },
+    /// `reopen --person <p>`.
+    Reopen { person: String },
+    /// `attention clear <seq>`.
+    AttentionClear { target: u64 },
+    /// `report show --file <relpath>` — a read the hub answers verbatim.
+    ReportShow { file: String },
 }
 
 impl RoleAction {
@@ -282,6 +450,8 @@ impl RoleAction {
                 | RoleAction::Records { .. }
                 | RoleAction::MsgShow { .. }
                 | RoleAction::CardShow { .. }
+                | RoleAction::DesignShow { .. }
+                | RoleAction::ReportShow { .. }
         )
     }
 }
@@ -320,11 +490,161 @@ mod tests {
         let action = RoleAction::Deliver {
             task: Some("t1".into()),
             commits: Some("a..b".into()),
-            report: "body".into(),
+            report: RoleBody::named("body", "report.md"),
             checks: Vec::new(),
             usage: None,
         };
         let env = RoleEnvelope::new("req-1", 5, &action).unwrap();
         assert_eq!(env.parse_action().unwrap(), action);
+    }
+
+    /// A small body for the round-trip cases below.
+    fn body(text: &str) -> RoleBody {
+        RoleBody::named(text, "f.md")
+    }
+
+    #[test]
+    fn the_slice_5b_actions_round_trip_through_the_envelope() {
+        let mut files = BTreeMap::new();
+        files.insert("questions".to_string(), body("[]"));
+        let actions = vec![
+            RoleAction::DesignOpen {
+                req: Some(2),
+                suggest_skip: true,
+                reason: Some("tiny fix".into()),
+            },
+            RoleAction::DesignWrite {
+                slot: DesignSlot::Summary,
+                refs: vec![3, 4],
+                questions: vec![r#"{"id":"Q1"}"#.into()],
+                body: body("summary"),
+                files,
+            },
+            RoleAction::DesignSupplement {
+                body: body("supp"),
+                refs: vec![7],
+            },
+            RoleAction::DesignNote {
+                body: RoleBody::unnamed("note"),
+            },
+            RoleAction::DesignNext,
+            RoleAction::DesignShow {
+                version: Some(1),
+                round: None,
+                json: true,
+            },
+            RoleAction::Decide {
+                id: "AD-1".into(),
+                body: "decided".into(),
+                supersedes: Some("AD-0".into()),
+                notify: Some("writer,director".into()),
+            },
+            RoleAction::ReqRevise {
+                body: "req".into(),
+                summary: "first".into(),
+            },
+            RoleAction::PlanRequest,
+            RoleAction::PlanPublish {
+                plan_kind: PlanKind::Plan,
+                body: body("plan"),
+            },
+            RoleAction::Dispatch {
+                body: body("dispatch"),
+            },
+            RoleAction::Halt {
+                reason: "wrong base".into(),
+            },
+            RoleAction::Resume {
+                note: Some("rebased".into()),
+                false_positive: true,
+            },
+            RoleAction::RepoNotePropose {
+                id: "build-cmd".into(),
+                text: "run the farm first".into(),
+                why: "seen failing".into(),
+            },
+            RoleAction::Priority {
+                task: Some("t1".into()),
+                level: Priority::High,
+            },
+            RoleAction::Correct {
+                event: 9,
+                reason: "typo".into(),
+                set: BTreeMap::from([("title".to_string(), "new".to_string())]),
+            },
+            RoleAction::Close {
+                person: "actor-t1-c1".into(),
+            },
+            RoleAction::Reopen {
+                person: "actor-t1-c1".into(),
+            },
+            RoleAction::AttentionClear { target: 5 },
+            RoleAction::ReportShow {
+                file: "reports/1-report.md".into(),
+            },
+        ];
+        for action in actions {
+            let env = RoleEnvelope::new("req-1", 5, &action).unwrap();
+            assert_eq!(env.parse_action().unwrap(), action, "{action:?}");
+        }
+    }
+
+    #[test]
+    fn a_body_name_must_be_a_bare_leaf() {
+        for good in ["report.md", "acme-v2-plan.md", "f", "a b.txt", "x_1-2.md"] {
+            assert!(valid_body_name(good), "{good:?} should be valid");
+        }
+        for bad in [
+            "",
+            ".",
+            "..",
+            "a/b",
+            "..\\x",
+            "../x",
+            "a\\b",
+            "bad\nname",
+            "nul\u{0}byte",
+            ".hidden",
+        ] {
+            assert!(!valid_body_name(bad), "{bad:?} should be refused");
+        }
+        assert!(!valid_body_name(&"x".repeat(MAX_BODY_NAME_CHARS + 1)));
+        assert!(valid_body_name(&"x".repeat(MAX_BODY_NAME_CHARS)));
+    }
+
+    #[test]
+    fn a_named_body_carries_its_name_and_an_unnamed_one_does_not() {
+        let named = RoleBody::named("body", "acme-v2-plan.md");
+        assert_eq!(named.name(), Some("acme-v2-plan.md"));
+        assert_eq!(named.text(), "body");
+        let unnamed = RoleBody::unnamed("typed");
+        assert_eq!(unnamed.name(), None);
+        assert_eq!(unnamed.text(), "typed");
+    }
+
+    #[test]
+    fn the_read_actions_are_reads() {
+        assert!(
+            RoleAction::DesignShow {
+                version: None,
+                round: None,
+                json: false,
+            }
+            .is_read()
+        );
+        assert!(
+            RoleAction::ReportShow {
+                file: "reports/x.md".into(),
+            }
+            .is_read()
+        );
+        assert!(
+            !RoleAction::DesignOpen {
+                req: None,
+                suggest_skip: false,
+                reason: None,
+            }
+            .is_read()
+        );
     }
 }

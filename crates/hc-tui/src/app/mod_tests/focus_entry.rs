@@ -221,6 +221,13 @@ async fn esc_inside_single_studio_lot_skips_straight_to_terminal() {
         app.focus.workspace,
         WorkspaceRegion::Lot(LotLevel::InsideStudio(StudioKey::local("acme-shop")))
     );
+    // Esc first returns to the `›` line, then a single studio skips
+    // Studios and goes straight to Terminal.
+    key(&mut app, hc_vt::Key::Escape);
+    assert_eq!(
+        app.focus.workspace,
+        WorkspaceRegion::Lot(LotLevel::InsideStudio(StudioKey::local("acme-shop")))
+    );
     key(&mut app, hc_vt::Key::Escape);
     assert_eq!(
         app.focus.workspace,

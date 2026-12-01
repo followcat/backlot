@@ -135,6 +135,15 @@ impl App {
                         let _ = self.hollywood_focus_studios();
                         return;
                     }
+                    // Strip/frame scroll carets `‹` and `›` step one chip/frame.
+                    if contains(self.hollywood_hits.scroll_left, point) {
+                        self.hollywood_frame_scroll(-1);
+                        return;
+                    }
+                    if contains(self.hollywood_hits.scroll_right, point) {
+                        self.hollywood_frame_scroll(1);
+                        return;
+                    }
                     // Clicking a waiting row or talk line selects it (focus
                     // follows); actions run via the item's action chips or
                     // keyboard shortcuts. Clicking a studio chip/frame opens
@@ -218,13 +227,14 @@ impl App {
         !rect.is_empty() && contains(rect, point)
     }
 
-    /// The wheel's sideways step over the frames or studio chip strip.
+    /// The wheel's / caret's sideways step over the frames or studio chip strip.
     fn hollywood_frame_scroll(&mut self, delta: isize) {
         let (visible, _) = self.hollywood_frame_window();
-        let total = if self.hollywood_hits.strip {
+        if self.hollywood_hits.strip {
             // The strip scrolls the pinned general chip together with the
             // studios; `[+ new]` stays fixed outside the window.
-            self.hollywood_frames()
+            let total = self
+                .hollywood_frames()
                 .iter()
                 .filter(|t| {
                     matches!(
@@ -233,15 +243,43 @@ impl App {
                             | crate::hollywood::Target::Studio(_)
                     )
                 })
-                .count()
+                .count();
+            let max = total.saturating_sub(visible);
+            let next =
+                (self.hollywood.frame_scroll as isize + delta).clamp(0, max as isize) as usize;
+            let machines = self.panel_summaries();
+            let frames = crate::hollywood::frames(&machines);
+            let status = crate::hollywood::status_of(&self.view);
+            let (waits, _) = crate::hollywood::band_rows_with_echoes(
+                &machines,
+                &status,
+                self.has_hollywood_cfg,
+                &self.hollywood.reply_echoes,
+            );
+            let band_rect = self.hollywood_band_rect();
+            self.hollywood.frame_scroll = crate::hollywood::strip_normalize_scroll(
+                band_rect.width,
+                &frames,
+                &waits,
+                &status,
+                self.hollywood.active_studio.as_ref(),
+                Some(crate::project::LOCAL_LABEL),
+                crate::panel::data::spans_machines(&machines),
+                next,
+                &self.shell.palette,
+            );
         } else {
             // Expanded frames pin the general frame statically; only the
-            // studio/new frames after it use `frame_scroll`.
-            self.hollywood_frames().len().saturating_sub(1)
-        };
-        let max = total.saturating_sub(visible);
-        let next = self.hollywood.frame_scroll as isize + delta;
-        self.hollywood.frame_scroll = next.clamp(0, max as isize) as usize;
+            // studio/new frames after it use `frame_scroll` (1-based past `0`).
+            let total = self.hollywood_frames().len().saturating_sub(1);
+            let max = total.saturating_sub(visible) + 1;
+            let next = if self.hollywood.frame_scroll == 0 && delta > 0 {
+                2.min(max)
+            } else {
+                (self.hollywood.frame_scroll as isize + delta).clamp(0, max as isize) as usize
+            };
+            self.hollywood.frame_scroll = next;
+        }
     }
 
     /// The scrollbar grab continues — drag math mirrors the panel's.

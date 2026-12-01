@@ -463,6 +463,7 @@ pub fn apply(state: &mut HollywoodState, e: &HollywoodEvent) {
             state.progress = Some(crate::progress::RoleProgress {
                 text: text.clone(),
                 ts_ms: e.ts_ms,
+                kind: Default::default(),
             });
         }
     }

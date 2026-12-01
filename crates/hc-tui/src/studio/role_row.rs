@@ -250,16 +250,25 @@ impl Person {
                 elapsed_age(role.since_ms, now_ms),
                 attention.or_else(|| Some("director reviewing".into())),
             ),
-            Person::Working => (
-                elapsed_age(role.since_ms, now_ms),
-                clean_single_line(
-                    role.progress
-                        .as_ref()
-                        .map(|p| p.text.as_str())
-                        .or_else(|| role.running.as_ref().map(|r| r.cmd.as_str()))
-                        .or_else(|| role.doing.as_deref().filter(|d| *d != "idle")),
-                ),
-            ),
+            Person::Working => {
+                let progress = role.progress.as_ref().map(|p| {
+                    let mark = super::glyphs::progress_kind_glyph(p.kind);
+                    if mark.is_empty() {
+                        p.text.clone()
+                    } else {
+                        format!("{mark} {}", p.text)
+                    }
+                });
+                (
+                    elapsed_age(role.since_ms, now_ms),
+                    clean_single_line(
+                        progress
+                            .as_deref()
+                            .or_else(|| role.running.as_ref().map(|r| r.cmd.as_str()))
+                            .or_else(|| role.doing.as_deref().filter(|d| *d != "idle")),
+                    ),
+                )
+            }
             Person::Slot => (
                 elapsed_age(role.since_ms, now_ms),
                 clean_single_line(

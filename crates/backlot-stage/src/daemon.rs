@@ -342,7 +342,8 @@ pub(crate) struct Stage {
     pub(crate) hagents_synced: std::cell::Cell<bool>,
     /// Cached `(studio, seq) -> snippet` lines for `StudioSummary.exchange`
     /// so immutable message/report files are read from disk at most once.
-    pub(crate) exchange_cache: std::cell::RefCell<BTreeMap<(String, u64), String>>,
+    pub(crate) exchange_cache:
+        std::cell::RefCell<BTreeMap<(String, u64), exchange_read::ExchangePreview>>,
     /// Per-`(studio, role)` tracking for terminal-answered open `tell user`
     /// questions.
     pub(crate) ask_watch:
@@ -962,7 +963,7 @@ impl Stage {
                 )
             })
             .collect();
-        let snippets = exchange_read::studio_snippets(
+        let (snippets, bodies) = exchange_read::studio_snippets(
             &self.base,
             &owned,
             &mut self.exchange_cache.borrow_mut(),
@@ -986,13 +987,14 @@ impl Stage {
                 })
                 .collect()
         };
-        let mut s = summary::summary_with_running(
+        let mut s = summary::summary_with_bodies(
             &owned,
             doing,
             &self.work.borrow(),
             &failed,
             &errors,
             &snippets,
+            &bodies,
             &proc_running,
             0,
         );

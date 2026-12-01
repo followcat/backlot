@@ -25,60 +25,80 @@ struct Cmd {
     pick: &'static str,
     /// The parser's usage string for it.
     usage: &'static str,
-    /// A literal the usage text carries that Hollywood's copy names
-    /// concretely — `tell`'s `<role>` is always `producer` for it.
-    subst: Option<(&'static str, &'static str)>,
+    /// Literal replacements on the sliced line — `tell`'s `<role>` is
+    /// always `producer`, and `--ask | --note` do not apply to it.
+    subst: &'static [(&'static str, &'static str)],
 }
 
-/// Hollywood's overseer set — the same commands `runners/*::allow_rules`
+/// Hollywood's overseer set — the same commands `runners/*`
 /// pre-allows. The read-only `backlot --help` / `backlot help` are the
 /// escape for anything not listed.
 const COMMANDS: &[Cmd] = &[
     Cmd {
         pick: "backlot status",
         usage: U_STATUS,
-        subst: None,
+        subst: &[],
     },
     Cmd {
         pick: "backlot records",
         usage: U_RECORDS,
-        subst: None,
+        subst: &[],
+    },
+    Cmd {
+        pick: "backlot msg show",
+        usage: U_MSG,
+        subst: &[],
+    },
+    Cmd {
+        pick: "backlot report show",
+        usage: U_REPORT,
+        subst: &[],
+    },
+    Cmd {
+        pick: "backlot scorecard",
+        usage: U_SCORECARD,
+        subst: &[],
+    },
+    Cmd {
+        pick: "backlot design show",
+        usage: U_DESIGN,
+        subst: &[],
     },
     Cmd {
         pick: "backlot tell ",
         usage: U_TELL,
-        // Hollywood may write to a producer only (D17a).
-        subst: Some(("<role>", "producer")),
+        // Hollywood may write to a producer only, without --ask/--note (D17a).
+        subst: &[("<role>", "producer"), (" [--ask | --note]", "")],
     },
     Cmd {
         pick: "backlot progress",
         usage: U_PROGRESS,
-        subst: None,
+        subst: &[],
     },
     Cmd {
         pick: "backlot studio new",
         usage: U_STUDIO,
-        subst: None,
+        subst: &[],
     },
     Cmd {
         pick: "backlot studio cast set",
         usage: U_STUDIO,
-        subst: None,
+        subst: &[],
     },
     Cmd {
         pick: "backlot hollywood propose",
         usage: U_HOLLYWOOD,
-        subst: None,
+        subst: &[],
     },
     Cmd {
         pick: "backlot hollywood report",
         usage: U_HOLLYWOOD,
-        subst: None,
+        subst: &[],
     },
     Cmd {
         pick: "backlot hollywood withdraw",
         usage: U_HOLLYWOOD,
-        subst: None,
+        subst: &[],
     },
     Cmd {
         pick: "backlot hollywood coach",
@@ -88,7 +108,7 @@ const COMMANDS: &[Cmd] = &[
     Cmd {
         pick: "backlot guide",
         usage: U_GUIDE,
-        subst: None,
+        subst: &[],
     },
 ];
 
@@ -136,7 +156,7 @@ fn line(cmd: &Cmd) -> String {
         .map(|i| i + after)
         .unwrap_or(rest.len());
     let mut line = rest[..end].trim().to_string();
-    if let Some((from, to)) = cmd.subst {
+    for &(from, to) in cmd.subst {
         line = line.replace(from, to);
     }
     if let Some(i) = line.find(" actions:") {

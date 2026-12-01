@@ -10,11 +10,23 @@ only for a command it does not list. Read-only anywhere: `backlot help`,
 - `backlot records [--studio <name>] [--all] [--kind <task_kind>] [--json]`
   flags: --studio --all --kind --json
 
-- `backlot tell producer (--file <f> | --text <msg> | --stdin) [--ask | --note]`
-  flags: --file --text --stdin --ask --note
+- `backlot msg show <seq> [--json]`
+  flags: --json
 
-- `backlot progress (<line> | --file <f> | --text <msg> | --stdin)`
+- `backlot report show --studio <s> --file <relpath>`
+  flags: --studio --file
+
+- `backlot scorecard [--studio <id>] [--json]`
+  flags: --studio --json
+
+- `backlot design show [--version <n>] [--round <r>] [--json]`
+  flags: --version --round --json
+
+- `backlot tell producer (--file <f> | --text <msg> | --stdin)`
   flags: --file --text --stdin
+
+- `backlot progress [--kind finding|decision|milestone] (<line> | --file <f> | --text <msg> | --stdin)`
+  flags: --kind --file --text --stdin
 
 - `backlot studio new --title <t> --repo <path> --cast <file.toml> [--ask <text> | --ask-file <f>] [--mode standard|experimental] [--kind fix|feature|investigate|review] [--machine <name>] [--dry-run]`
   flags: --title --repo --cast --ask --ask-file --mode --kind --machine --dry-run

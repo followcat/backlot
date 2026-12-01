@@ -10,10 +10,57 @@ pub const MAX_PROGRESS_CHARS: usize = 200;
 /// Maximum Unicode scalar characters kept in one `RoleSummary.running` command.
 pub const MAX_RUNNING_CHARS: usize = 60;
 
+/// The newest notes a role's summary keeps for its progress trail.
+pub const MAX_RECENT_PROGRESS: usize = 5;
+
+/// What a `role.progress` note is: a plain step note, a confirmed fact,
+/// the approach a role settled on, or a milestone it reached. The
+/// default is [`ProgressKind::Note`], and it is skipped on the wire so
+/// older ledgers replay and older readers see the event they know.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ProgressKind {
+    #[default]
+    Note,
+    Finding,
+    Decision,
+    Milestone,
+}
+
+impl ProgressKind {
+    /// The CLI spelling.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            ProgressKind::Note => "note",
+            ProgressKind::Finding => "finding",
+            ProgressKind::Decision => "decision",
+            ProgressKind::Milestone => "milestone",
+        }
+    }
+
+    /// The CLI spelling back to a kind — only the four known words.
+    pub fn parse(raw: &str) -> Option<ProgressKind> {
+        match raw {
+            "note" => Some(ProgressKind::Note),
+            "finding" => Some(ProgressKind::Finding),
+            "decision" => Some(ProgressKind::Decision),
+            "milestone" => Some(ProgressKind::Milestone),
+            _ => None,
+        }
+    }
+
+    /// True for the default, which is never written.
+    pub fn is_note(&self) -> bool {
+        *self == ProgressKind::Note
+    }
+}
+
 /// The role's latest `role.progress` report from the ledger.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RoleProgress {
     pub text: String,
+    #[serde(default, skip_serializing_if = "ProgressKind::is_note")]
+    pub kind: ProgressKind,
     pub ts_ms: u64,
 }
 

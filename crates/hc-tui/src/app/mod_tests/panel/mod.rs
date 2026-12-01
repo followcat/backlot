@@ -560,7 +560,10 @@ async fn narrow_80x24_hides_unfocused_and_opens_expanded_overlay_on_toggle() {
     key(&mut app, hc_vt::Key::Char(' '));
     assert!(app.panel.drawer.is_some());
 
-    // `Esc` closes back to 0 cols; second `Ctrl+B y` re-opens cleanly.
+    // `Esc` returns from the person row to the `›` line; the next
+    // `Esc` closes back to 0 cols, and `Ctrl+B y` re-opens cleanly.
+    key(&mut app, hc_vt::Key::Escape);
+    assert_eq!(app.panel.selected, Some(Target::Input("acme-shop".into())));
     key(&mut app, hc_vt::Key::Escape);
     assert_eq!(app.panel_mode_at(80), PanelMode::Closed);
     assert!(!app.panel.focused);

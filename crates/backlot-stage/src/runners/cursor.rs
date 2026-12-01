@@ -138,24 +138,10 @@ pub(crate) fn allow_rules_for(
     if role == "hollywood" {
         // D17a: exactly the overseer's set — anything else stops at
         // the prompt, which is the user's to answer.
-        return [
-            "backlot status",
-            "backlot records",
-            "backlot tell producer",
-            "backlot progress",
-            "backlot hollywood propose",
-            "backlot hollywood report",
-            "backlot hollywood withdraw",
-            "backlot hollywood coach",
-            "backlot studio new --dry-run",
-            "backlot studio cast set --dry-run",
-            // Read-only, compiled into the binary: the docs, no disk
-            // search.
-            "backlot guide",
-        ]
-        .iter()
-        .map(|c| format!("Shell({c})"))
-        .collect();
+        return super::claude::hollywood_commands()
+            .iter()
+            .map(|c| format!("Shell({c})"))
+            .collect();
     }
     let mut rules = vec!["Shell(backlot)".to_string()];
     for cmd in super::native_read_only() {
@@ -256,6 +242,10 @@ pub fn plan(identity: &ActorIdentity, ctx: &LaunchCtx) -> Result<Launch, PlanErr
         argv.extend(["--resume".into(), id.to_string()]);
     }
     argv.extend(["--trust".into(), "--model".into(), identity.model.clone()]);
+    if ctx.role == "hollywood" {
+        let studios = super::hollywood_studios_dir(ctx.studio_dir);
+        argv.extend(["--add-dir".into(), studios.to_string_lossy().into_owned()]);
+    }
     if let Some(p) = ctx.prompt {
         argv.push(p.into());
     }

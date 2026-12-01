@@ -67,39 +67,20 @@ fn ledger_free(cmd: &Cmd) -> bool {
     matches!(cmd, Cmd::Help(_) | Cmd::Guide { .. } | Cmd::Skill(_))
 }
 
-/// The command word a refusal names.
+/// The command word a refusal names — only verbs that are neither carried
+/// nor person-only reach this (the rest are handled before the refusal).
 fn verb_name(cmd: &Cmd) -> &'static str {
     match cmd {
-        Cmd::Help(_) => "help",
-        Cmd::Guide { .. } => "guide",
-        Cmd::Skill(_) => "skill",
-        Cmd::PlanPublish { .. } => "plan publish",
-        Cmd::PlanRequest => "plan request",
-        Cmd::Dispatch { .. } => "dispatch",
-        Cmd::Priority { .. } => "priority",
-        Cmd::Correct { .. } => "correct",
-        Cmd::Decide { .. } => "decide",
-        Cmd::RepoNote(_) => "repo-note",
-        Cmd::ReportShow { .. } => "report show",
-        Cmd::ReqRevise { .. } => "req revise",
         Cmd::AskRun { .. } => "ask --run",
         Cmd::AskAcknowledge { .. } => "ask acknowledged",
-        Cmd::AttentionClear { .. } => "attention clear",
         Cmd::CastSuggest { .. } => "cast --suggest",
-        Cmd::Design(_) => "design",
         Cmd::Hollywood(_) | Cmd::TellHollywood { .. } => "hollywood",
-        Cmd::Card(_) => "card",
         Cmd::Metrics { .. } => "metrics",
         Cmd::Digest { .. } => "digest",
         Cmd::Runners { .. } => "runners",
         Cmd::Repos { .. } => "repos",
         Cmd::StudioList { .. } => "studio list",
         Cmd::StudioMigrate { .. } => "studio migrate",
-        Cmd::StudioCast(_) => "studio cast",
-        Cmd::Halt { .. } => "halt",
-        Cmd::Resume { .. } => "resume",
-        Cmd::Close { .. } => "close",
-        Cmd::Reopen { .. } => "reopen",
         _ => "this command",
     }
 }

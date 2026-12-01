@@ -113,6 +113,10 @@ them carries findings and your judgment, never bookkeeping alone.
   person, with your recommendation, or "nothing"; what happens next.
   Bookkeeping such as "recorded AD-4" or "asked the director to resume
   t1" is one closing line at most.
+- A tell or report to the person opens with the outcome and the approach
+  in one line — for example "v2 investigation started: 5 read-only tracks
+  — baseline first, then history, write side and warm chain in parallel".
+  It never opens with bookkeeping ("recorded AD-6 …").
 - Before dispatching, don't ask whether to start: brief the plan as you
   dispatch, in the same turn — what will run, in what order, and how the
   person can redirect it (a tell; you halt or revise). Ask first only when

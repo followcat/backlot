@@ -14,8 +14,8 @@ use std::path::{Path, PathBuf};
 use backlot_model::event::{ActorIdentity, EventKind};
 use backlot_model::req_wire::validate_timestamp;
 use backlot_model::role_wire::{
-    MAX_ROLE_BODY_BYTES, ROLE_REQ_SCHEMA, RoleAckDoc, RoleAction, RoleEnvelope, RoleReqDoc,
-    role_ack_doc, role_req_doc,
+    MAX_ROLE_BODY_BYTES, ROLE_REQ_SCHEMA, RoleAckDoc, RoleAction, RoleBody, RoleEnvelope,
+    RoleReqDoc, role_ack_doc, role_req_doc,
 };
 use hc_proto::client::Client;
 use hc_proto::endpoint::{Endpoint, Local};
@@ -32,11 +32,11 @@ use crate::test_support::TestDir;
 const MACHINE: &str = "host-b";
 const BASE: &str = "/home/user/.local/state/backlot/remote/acme/";
 
-fn tmp(name: &str) -> TestDir {
+pub(crate) fn tmp(name: &str) -> TestDir {
     TestDir::new(&format!("backlot-role-docs-{name}"))
 }
 
-fn actor() -> ActorIdentity {
+pub(crate) fn actor() -> ActorIdentity {
     ActorIdentity {
         runner: "fake".into(),
         runner_version: None,
@@ -49,7 +49,7 @@ fn actor() -> ActorIdentity {
 /// A no-git studio with one task cast to `actor-a`, a requirement version,
 /// a recorded machine base (machine studios only), and (with `machine`) a
 /// machine.
-fn seed_with(dir: &Path, machine: Option<&str>) {
+pub(crate) fn seed_with(dir: &Path, machine: Option<&str>) {
     std::fs::create_dir_all(dir).unwrap();
     let created = EventKind::StudioCreated {
         studio_kind: None,
@@ -129,11 +129,11 @@ fn seed_with(dir: &Path, machine: Option<&str>) {
     }
 }
 
-fn seed(dir: &Path) {
+pub(crate) fn seed(dir: &Path) {
     seed_with(dir, Some(MACHINE));
 }
 
-fn role_env(token: &str, core_socket: &Path) -> Env {
+pub(crate) fn role_env(token: &str, core_socket: &Path) -> Env {
     let mut vars = BTreeMap::new();
     vars.insert("BACKLOT_STUDIO".into(), "acme".into());
     vars.insert("BACKLOT_ROLE".into(), "actor-t1-c1".into());
@@ -150,7 +150,7 @@ fn role_env(token: &str, core_socket: &Path) -> Env {
     Env { vars }
 }
 
-fn endpoint(core: &FakeHcCore) -> Endpoint {
+pub(crate) fn endpoint(core: &FakeHcCore) -> Endpoint {
     Endpoint::Local(Local {
         session: "fake".into(),
         socket: core.socket.clone(),
@@ -160,7 +160,7 @@ fn endpoint(core: &FakeHcCore) -> Endpoint {
     })
 }
 
-async fn stage_on(core: &FakeHcCore, base: &Path, dir: &Path) -> Stage {
+pub(crate) async fn stage_on(core: &FakeHcCore, base: &Path, dir: &Path) -> Stage {
     let client = Client::connect(&endpoint(core), None)
         .await
         .expect("connect the fake core");
@@ -176,7 +176,7 @@ async fn stage_on(core: &FakeHcCore, base: &Path, dir: &Path) -> Stage {
     stage
 }
 
-async fn link(core: &FakeHcCore, rid: &str) -> RoleLink {
+pub(crate) async fn link(core: &FakeHcCore, rid: &str) -> RoleLink {
     let client = Client::connect(&endpoint(core), None)
         .await
         .expect("connect the fake core");
@@ -188,7 +188,7 @@ async fn link(core: &FakeHcCore, rid: &str) -> RoleLink {
 
 /// Post `action` as the role (no wait), then drain the hub, then read the
 /// answer back.
-async fn post_drain_answer(
+pub(crate) async fn post_drain_answer(
     core: &FakeHcCore,
     stage: &Stage,
     dir: &Path,
@@ -297,6 +297,7 @@ async fn progress_tell_ask_and_status_json_round_trip() {
         &rid,
         RoleAction::Progress {
             text: "step one done".into(),
+            progress_kind: Default::default(),
         },
     )
     .await
@@ -311,7 +312,7 @@ async fn progress_tell_ask_and_status_json_round_trip() {
         &rid,
         RoleAction::Tell {
             role: "director".into(),
-            text: "here is my note".into(),
+            text: RoleBody::unnamed("here is my note"),
             ask: false,
             note: false,
             answer: None,
@@ -328,7 +329,7 @@ async fn progress_tell_ask_and_status_json_round_trip() {
         &mut docs,
         &rid,
         RoleAction::Ask {
-            text: "may I proceed?".into(),
+            text: RoleBody::named("may I proceed?", "question.md"),
         },
     )
     .await
@@ -382,6 +383,7 @@ async fn a_duplicate_request_id_is_appended_once_and_answered_twice() {
         now,
         &RoleAction::Progress {
             text: "once".into(),
+            progress_kind: Default::default(),
         },
     )
     .unwrap();
@@ -439,6 +441,7 @@ async fn an_expired_request_is_refused() {
         old,
         &RoleAction::Progress {
             text: "too late".into(),
+            progress_kind: Default::default(),
         },
     )
     .unwrap();
@@ -517,6 +520,7 @@ async fn the_answer_never_comes_and_the_role_times_out_with_the_line_down_messag
 
     let action = RoleAction::Progress {
         text: "waiting".into(),
+        progress_kind: Default::default(),
     };
     let err = run_action(&link, action, std::time::Duration::from_millis(200))
         .await
@@ -546,6 +550,7 @@ async fn a_request_under_an_unissued_rid_is_ignored() {
         crate::live::now_ms(),
         &RoleAction::Progress {
             text: "from nowhere".into(),
+            progress_kind: Default::default(),
         },
     )
     .unwrap();
@@ -676,6 +681,7 @@ async fn a_restarted_stage_still_drains_a_running_roles_document() {
         crate::live::now_ms(),
         &RoleAction::Progress {
             text: "buffered".into(),
+            progress_kind: Default::default(),
         },
     )
     .unwrap();
@@ -852,7 +858,7 @@ fn deliver_t1(dir: &Path) {
 
 /// A stage whose cached state is reloaded from `dir`, drained under `role`'s
 /// token env (the task fallback for a fixed role reads it).
-async fn stage_for(core: &FakeHcCore, base: &Path, dir: &Path, role: &str) -> Stage {
+pub(crate) async fn stage_for(core: &FakeHcCore, base: &Path, dir: &Path, role: &str) -> Stage {
     let mut stage = stage_on(core, base, dir).await;
     stage.env_vars = BTreeMap::from([
         ("BACKLOT_STUDIO".into(), "acme".into()),
@@ -1000,7 +1006,7 @@ async fn an_actor_cannot_move_its_task() {
     let action = RoleAction::Deliver {
         task: Some("t2".into()),
         commits: Some("a..b".into()),
-        report: "# done\n".into(),
+        report: RoleBody::named("# done\n", "report.md"),
         checks: Vec::new(),
         usage: None,
     };
@@ -1042,9 +1048,11 @@ async fn an_uncarried_verb_is_refused_and_touches_no_ledger() {
         e
     };
 
+    // Verbs no slice carries: `ask --run` (slice 7) and `cast --suggest`
+    // (a read answered on the hub, not a ledger append the pair carries).
     for args in [
-        vec!["plan", "publish", "--kind", "plan", "--file", "x.md"],
-        vec!["dispatch", "--file", "x.md"],
+        vec!["ask", "--run", "--why", "why", "--", "true"],
+        vec!["cast", "--task", "t1", "--suggest"],
     ] {
         let argv: Vec<String> = args.iter().map(|s| s.to_string()).collect();
         let code = crate::role_dispatch::maybe_role(&argv, &env).expect("handled");

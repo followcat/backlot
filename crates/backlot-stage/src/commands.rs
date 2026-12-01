@@ -1213,7 +1213,7 @@ pub fn build(caller: &Caller, cmd: Cmd, env: &Env, base: &Path) -> Result<Pendin
         // and the append path never sees them (R24).
         Cmd::ReportShow { .. } => Err(Fail::refused("report show appends nothing")),
         Cmd::MsgShow { .. } => Err(Fail::refused("msg show appends nothing")),
-        Cmd::Progress { source } => {
+        Cmd::Progress { source, kind } => {
             let text = read_progress_source(&source)?;
             let role = caller.role.clone();
             let task = if backlot_model::state::actor_task(&role).is_some() || role == "actor" {
@@ -1223,7 +1223,12 @@ pub fn build(caller: &Caller, cmd: Cmd, env: &Env, base: &Path) -> Result<Pendin
             };
             Ok(Box::new(move |_, _| {
                 Ok(pending(
-                    EventKind::RoleProgress { role, task, text },
+                    EventKind::RoleProgress {
+                        role,
+                        task,
+                        text,
+                        progress_kind: kind,
+                    },
                     by,
                     Vec::new(),
                 ))
