@@ -129,7 +129,10 @@ impl FakeHcCore {
             next_id: 1,
             ..State::default()
         }));
-        let (shutdown, _) = broadcast::channel(4);
+        // The accept loop's receiver exists before the thread starts: a
+        // receiver subscribed after `ready` could miss a shutdown sent by a
+        // test that finishes first, and `Drop` would then join forever.
+        let (shutdown, mut sd_rx) = broadcast::channel(4);
         let (ready_tx, ready_rx) = mpsc::sync_channel(1);
         let sock_clone = socket.clone();
         let state_clone = state.clone();
@@ -142,7 +145,6 @@ impl FakeHcCore {
             rt.block_on(async move {
                 let listener = UnixListener::bind(&sock_clone).expect("bind fake hc socket");
                 let _ = ready_tx.send(());
-                let mut sd_rx = sd_clone.subscribe();
                 loop {
                     tokio::select! {
                         _ = sd_rx.recv() => break,

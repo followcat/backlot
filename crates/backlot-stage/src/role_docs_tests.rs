@@ -1043,7 +1043,7 @@ async fn an_uncarried_verb_is_refused_and_touches_no_ledger() {
     };
 
     for args in [
-        vec!["plan", "publish", "--plan-kind", "plan", "--file", "x.md"],
+        vec!["plan", "publish", "--kind", "plan", "--file", "x.md"],
         vec!["dispatch", "--file", "x.md"],
     ] {
         let argv: Vec<String> = args.iter().map(|s| s.to_string()).collect();
