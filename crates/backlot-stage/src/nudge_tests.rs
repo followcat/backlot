@@ -806,6 +806,7 @@ fn a_progress_only_reply_earns_the_second_nudge_and_no_delay() {
                 role: "actor-t1-c1".into(),
                 task: Some("t1".into()),
                 text: "checking the branch".into(),
+                progress_kind: Default::default(),
             },
         ),
     );

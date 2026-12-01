@@ -95,7 +95,10 @@ fn exchange_rows_render_glyphs_selection_and_contextual_read_hint() {
     assert_eq!(buf[(sel_rect.x + 1, sel_rect.y)].symbol(), "▌");
     assert_eq!(buf[(sel_rect.x + 2, sel_rect.y)].symbol(), "✦");
     assert_eq!(buf[(sel_rect.x + 2, sel_rect.y)].fg, palette.accent);
-    assert_eq!(buf[(sel_rect.x + 3, sel_rect.y)].bg, palette.selection_bg);
+    assert_eq!(
+        buf[(sel_rect.x + 3, sel_rect.y)].bg,
+        palette.elevation().raised_row
+    );
     assert_eq!(buf[(area.width - 1, sel_rect.y)].symbol(), "│");
 
     // Footer shows `⏎ read` when `file.is_some()`.

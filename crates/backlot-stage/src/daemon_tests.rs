@@ -889,10 +889,13 @@ async fn deleted_studio_evicts_all_state_and_mid_tick_vanish_never_errors() {
         .work
         .borrow_mut()
         .insert(crate::hstage::hkey(), backlot_model::summary::Work::Waiting);
-    stage
-        .exchange_cache
-        .borrow_mut()
-        .insert(("acme".into(), 1), "snippet".into());
+    stage.exchange_cache.borrow_mut().insert(
+        ("acme".into(), 1),
+        crate::exchange_read::ExchangePreview {
+            line: "snippet".into(),
+            body: None,
+        },
+    );
     stage
         .session_warned
         .borrow_mut()

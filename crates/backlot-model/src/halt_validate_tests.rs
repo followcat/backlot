@@ -73,6 +73,7 @@ fn halted_studio_refuses_new_task_cast_but_running_work_continues() {
                     role: "actor-t1-c1".into(),
                     task: Some("t1".into()),
                     text: "finishing tests".into(),
+                    progress_kind: Default::default(),
                 },
             ),
         ),

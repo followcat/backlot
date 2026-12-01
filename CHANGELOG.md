@@ -14,6 +14,16 @@ v0.1.20), see [hc-tui's changelog](https://github.com/followcat/hc-tui/blob/main
 
 - **Machine studios, in progress (B4 slice 5b).** Every other ledger verb a machine role's prompt tells it to run now travels through its own documents too — except `ask --run`, which slice 7 owns. `design open|write|supplement|note|next|show`, `decide`, `req revise`, `plan request`, `plan publish`, `dispatch`, `halt`, `resume`, `repo-note propose`, `priority`, `correct`, `close`, `reopen`, `attention clear` and `report show` are `RoleAction` variants, built on the machine (each `--file` body read there and capped at 256 KiB; several files travel as a `{name: text}` map) and executed on the hub through the same code path the local verb uses — the extra steps the local CLI runs around the append (a `design write`'s question/checks preflight, `decide`'s recipient expansion and body formatting, a `plan publish`'s or `dispatch`'s file copy) run on the hub, with the identity from the rid record and `by.via: "doc"`. Each file body carries its source basename, so a copy the hub records keeps the name and extension the role chose (`plan publish --file /tmp/acme-v2-plan.md` records `plan/<seq>-plan-acme-v2-plan.md`, not a staged `backlot-req-…txt`): the basename is validated on the role side and again on the hub (a bare leaf, no `/`, no `..`, no control character, at most 200 characters), a `--text`/`--stdin` body stages under the local `backlot-body-…txt` name, and the hub writes it to a fresh mode-0700 temp directory removed on drop. `design show` and `report show` print the hub's answer verbatim. `ask --run` still answers *"… is not available to a machine role yet (B4)"*. A hub studio is unchanged ([docs/studio/server.md](docs/studio/server.md)).
 
+### Changed
+
+- **Read a studio block with ↑/↓, and see what each entry says.** With the Lot focused and the `›` line resting, ↑/↓ walk the block's talk lines (newest first) and then its role rows; ↓ from the newest line returns to the input and Esc returns there from any entry. The selected entry expands in place — a talk line shows its whole text and the body behind it, a role row shows its recent progress notes — and every talk line now carries the sender's mark, a right-aligned age, an ask chip and a report chip.
+- **Roles now record what they found and how they will proceed.** `backlot progress --kind finding|decision|milestone` marks a confirmed fact, a settled approach or a reached milestone, and the Lot shows a role's newest five notes under its row with a mark per kind.
+- **A talk entry carries the opening of its message.** The summary now includes the first part of each message or report body, so the Lot can show what was done and how, not only the first line. Older clients ignore it, and the first line is left out when it simply repeats the title.
+
+### Fixed
+
+- **The Call Sheet's STUDIOS strip shows every studio it has room for.** A stale scroll could hide the first studios off the left edge behind `‹` while the strip had room to spare on the right; the strip now pulls back left whenever the chips fit. Cycling the Hollywood compose target with ←/→ reveals the targeted studio's chip, opening the dock reveals it too, and clicking `‹` or `›` scrolls one chip.
+
 ## 0.5.2 — 2026-12-01
 
 ### Added

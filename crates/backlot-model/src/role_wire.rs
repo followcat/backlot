@@ -252,7 +252,17 @@ pub enum RoleAction {
         usage: Option<Usage>,
     },
     /// `progress --file <file>` / `progress "<text>"`.
-    Progress { text: String },
+    Progress {
+        text: String,
+        /// Like `role.progress` itself: `kind` is this enum's tag, so
+        /// the note's kind is spelled `progress_kind`. The default
+        /// `note` is never written.
+        #[serde(
+            default,
+            skip_serializing_if = "crate::progress::ProgressKind::is_note"
+        )]
+        progress_kind: crate::progress::ProgressKind,
+    },
     /// `tell <role> --file <file> [--ask] [--note] [--answer <seq>]`.
     Tell {
         role: String,

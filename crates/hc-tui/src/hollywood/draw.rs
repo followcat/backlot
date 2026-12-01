@@ -55,6 +55,11 @@ pub(crate) struct HollywoodRender {
     pub more_left: bool,
     /// Frames or chips sit after it.
     pub more_right: bool,
+    /// Left/right scroll caret (`‹`/`›`) hit rects in the STUDIOS zone.
+    pub scroll_left: Rect,
+    pub scroll_right: Rect,
+    /// Normalized start chip index drawn in 1-row strip mode.
+    pub strip_scroll: usize,
     /// The open detail view's hit map.
     pub view: Option<view::ViewRender>,
     /// The input editor's cursor while the line is editing.

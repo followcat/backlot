@@ -40,6 +40,7 @@ fn base_role(work: Work, since_ms: u64) -> RoleSummary {
         idle_since_ms: None,
         queue: None,
         account: None,
+        recent_progress: Vec::new(),
     }
 }
 
@@ -121,6 +122,7 @@ fn panel_renders_inline_working_detail_with_progress_priority_and_omits_extra_ro
     working.progress = Some(RoleProgress {
         text: "running the parity suite".into(),
         ts_ms: now_ms - 12 * 60_000,
+    kind: Default::default(),
     });
     working.running = Some(RoleRunning {
         cmd: "cargo test".into(),
@@ -158,6 +160,7 @@ fn panel_renders_inline_working_detail_with_progress_priority_and_omits_extra_ro
     idle.progress = Some(RoleProgress {
         text: "leftover note".into(),
         ts_ms: now_ms - 12 * 60_000,
+    kind: Default::default(),
     });
     let idle_lines = render_panel(studio_with(idle, now_ms), 72);
     assert!(
@@ -196,6 +199,7 @@ fn working_ages_advance_with_injected_wall_clock_for_fixed_summary() {
     role.progress = Some(RoleProgress {
         text: "running the parity suite".into(),
         ts_ms: updated_ms - 2 * 60_000,
+    kind: Default::default(),
     });
     let fixed_summary = studio_with(role, updated_ms);
 

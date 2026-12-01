@@ -80,7 +80,10 @@ pub async fn execute_action(
                 stage, env, dir, studio, caller, commits, report, checks, usage,
             )
         }
-        RoleAction::Progress { text } => {
+        RoleAction::Progress {
+            text,
+            progress_kind,
+        } => {
             caller.task = request_task(role, None, env);
             let (_keep, path) = staged("progress", &RoleBody::unnamed(text))?;
             run_build(
@@ -90,6 +93,7 @@ pub async fn execute_action(
                 caller,
                 Cmd::Progress {
                     source: TextSource::File(path),
+                    kind: progress_kind,
                 },
             )
         }

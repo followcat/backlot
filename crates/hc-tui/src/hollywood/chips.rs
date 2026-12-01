@@ -7,6 +7,7 @@ use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier, Style};
 
+use super::chips_scroll::{fit_from, normalize_start, strip_widths};
 use super::items::WaitBucket;
 use super::rows::{Frame, wait_studio_key};
 use super::sheet::{Conn, Status, Wait};
@@ -18,30 +19,33 @@ use crate::panel::data::{StudioRef, studio_label};
 use crate::studio::StudioKey;
 
 const NEW_CHIP_TEXT: &str = "[+ new]";
-const NEW_CHIP_W: u16 = 7;
+pub(super) const NEW_CHIP_W: u16 = 7;
 
 /// What the strip drew: the chip rects, label rect, studio count, and overflow.
 #[derive(Default)]
 pub(crate) struct ChipsRender {
     pub hits: Vec<(Rect, Target)>,
     pub label_rect: Rect,
+    pub scroll_left: Rect,
+    pub scroll_right: Rect,
+    pub scroll: usize,
     pub drawn_studios: usize,
     pub more_left: bool,
     pub more_right: bool,
 }
 
 #[derive(Clone, Copy)]
-struct StripView<'a> {
-    active_studio: Option<&'a StudioKey>,
-    narrow: bool,
-    local: Option<&'a str>,
-    multi: bool,
-    compose_target: Option<&'a StudioKey>,
-    compose_hollywood: bool,
-    compose_focused: bool,
+pub(super) struct StripView<'a> {
+    pub active_studio: Option<&'a StudioKey>,
+    pub narrow: bool,
+    pub local: Option<&'a str>,
+    pub multi: bool,
+    pub compose_target: Option<&'a StudioKey>,
+    pub compose_hollywood: bool,
+    pub compose_focused: bool,
 }
 
-fn studio_segs(
+pub(super) fn studio_segs(
     studio: StudioRef<'_>,
     waits: &[Wait<'_>],
     status: &Status<'_>,
@@ -116,126 +120,22 @@ fn studio_segs(
     segs
 }
 
-fn segs_width(segs: &[(String, Color, bool)]) -> u16 {
+pub(super) fn hollywood_segs(view: StripView<'_>, palette: &Palette) -> Vec<(String, Color, bool)> {
+    let elev = palette.elevation();
+    let marked = view.compose_focused && view.compose_hollywood;
+    vec![
+        ("[".into(), elev.muted_surface, false),
+        (
+            "✦ hollywood".into(),
+            if marked { palette.accent } else { palette.text },
+            marked,
+        ),
+        ("]".into(), elev.muted_surface, false),
+    ]
+}
+
+pub(super) fn segs_width(segs: &[(String, Color, bool)]) -> u16 {
     segs.iter().map(|(s, _, _)| display_width(s) as u16).sum()
-}
-
-/// Compute `(widths, prefix_end, new_x)` matching `chips::render` for
-/// uneven-width strip scroll calculation.
-fn strip_widths(
-    width: u16,
-    studios_n: usize,
-    frames: &[Frame<'_>],
-    waits: &[Wait<'_>],
-    status: &Status<'_>,
-    view: StripView<'_>,
-    palette: &Palette,
-) -> (Vec<u16>, u16, u16) {
-    let wide = width >= 20;
-    let label = format!("STUDIOS {studios_n}");
-    let label_w = display_width(&label) as u16;
-    let label_start = if wide { MARGIN + 1 } else { 1 };
-    let chips_start = label_start + label_w + if wide { 3 } else { 2 };
-    let new_x = width.saturating_sub(if wide { MARGIN + 1 } else { 1 } + NEW_CHIP_W);
-    let widths = frames
-        .iter()
-        .filter_map(|f| match f {
-            Frame::Hollywood => Some(15),
-            Frame::Studio(studio) => {
-                let segs = studio_segs(*studio, waits, status, view, palette);
-                Some(segs_width(&segs))
-            }
-            Frame::New => None,
-        })
-        .collect();
-    (widths, chips_start, new_x)
-}
-
-fn fit_from(widths: &[u16], start: usize, chips_start: u16, new_x: u16) -> (usize, bool) {
-    if start >= widths.len() || new_x <= chips_start {
-        return (0, start < widths.len());
-    }
-    let room_full = new_x.saturating_sub(chips_start);
-    let room_caret = new_x.saturating_sub(chips_start + 2);
-    let mut sum = 0u16;
-    let mut fits_all = true;
-    for (offset, w) in widths[start..].iter().enumerate() {
-        let gap = u16::from(offset > 0);
-        if sum + gap + *w > room_full {
-            fits_all = false;
-            break;
-        }
-        sum += gap + *w;
-    }
-    if fits_all {
-        return (widths.len() - start, false);
-    }
-    let mut x = 0u16;
-    let mut count = 0usize;
-    for (offset, w) in widths[start..].iter().enumerate() {
-        let gap = u16::from(offset > 0);
-        if x + gap + *w > room_caret {
-            break;
-        }
-        x += gap + *w;
-        count += 1;
-    }
-    (count, true)
-}
-
-/// Adjust `scroll` so studio chip `target_idx` is completely visible in
-/// the 1-row strip with uneven chip widths.
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn strip_reveal_scroll(
-    width: u16,
-    frames: &[Frame<'_>],
-    waits: &[Wait<'_>],
-    status: &Status<'_>,
-    active_studio: Option<&StudioKey>,
-    local: Option<&str>,
-    multi: bool,
-    current_scroll: usize,
-    target_idx: usize,
-    palette: &Palette,
-) -> usize {
-    let studios_n = frames
-        .iter()
-        .filter(|f| matches!(f, Frame::Studio(_)))
-        .count();
-    let chips_n = frames.iter().filter(|f| !matches!(f, Frame::New)).count();
-    if chips_n == 0 {
-        return 0;
-    }
-    let target = target_idx.min(chips_n - 1);
-    let view = StripView {
-        active_studio,
-        narrow: width < 60,
-        local,
-        multi,
-        compose_target: None,
-        compose_hollywood: false,
-        compose_focused: false,
-    };
-    let (widths, chips_start, new_x) =
-        strip_widths(width, studios_n, frames, waits, status, view, palette);
-    // Prefer the leftmost window that shows the target. The pinned
-    // general chip means index 0 is a real target too; keeping a stale
-    // positive scroll would hide it even when it and the selected studio
-    // fit together.
-    for start in 0..=current_scroll.min(target) {
-        let (drawn, _) = fit_from(&widths, start, chips_start, new_x);
-        if target < start + drawn.max(1) {
-            return start;
-        }
-    }
-    let mut start = current_scroll.min(target);
-    loop {
-        let (drawn, _) = fit_from(&widths, start, chips_start, new_x);
-        if target < start + drawn.max(1) || start >= target {
-            return start;
-        }
-        start += 1;
-    }
 }
 
 /// Draw the 1-row studio chip strip with pinned `[+ new]` at the right.
@@ -345,28 +245,14 @@ pub(crate) fn render(
             .push((Rect::new(new_x, rect.y, NEW_CHIP_W, 1), Target::NewStudio));
     }
 
-    let start = if chips.is_empty() {
-        0
-    } else {
-        scroll.min(chips.len() - 1)
-    };
+    let start = normalize_start(&widths, scroll, chips_rel_start, new_rel_x);
+    out.scroll = start;
     let (count, more_right) = fit_from(&widths, start, chips_rel_start, new_rel_x);
     let mut x = chips_start;
     for (studio, target) in chips.into_iter().skip(start).take(count) {
         let segs = match studio {
             Some(studio) => studio_segs(studio, waits, status, view, palette),
-            None => {
-                let marked = view.compose_focused && view.compose_hollywood;
-                vec![
-                    ("[".into(), elev.muted_surface, false),
-                    (
-                        "✦ hollywood".into(),
-                        if marked { palette.accent } else { palette.text },
-                        marked,
-                    ),
-                    ("]".into(), elev.muted_surface, false),
-                ]
-            }
+            None => hollywood_segs(view, palette),
         };
         let w = segs_width(&segs);
         let sel = !suppress_highlights && selected == Some(&target);
@@ -392,17 +278,14 @@ pub(crate) fn render(
     out.more_left = start > 0;
     out.more_right = more_right;
     if out.more_left && chips_start > rect.x + 1 {
-        put_text(
-            buf,
-            chips_start.saturating_sub(2).max(label_x + label_w),
-            rect.y,
-            1,
-            "‹",
-            base.fg(palette.accent),
-        );
+        let lx = chips_start.saturating_sub(2).max(label_x + label_w);
+        put_text(buf, lx, rect.y, 1, "‹", base.fg(palette.accent));
+        out.scroll_left = Rect::new(lx, rect.y, 1, 1);
     }
     if out.more_right && new_x >= rect.x + 2 {
-        put_text(buf, new_x - 2, rect.y, 1, "›", base.fg(palette.accent));
+        let rx = new_x - 2;
+        put_text(buf, rx, rect.y, 1, "›", base.fg(palette.accent));
+        out.scroll_right = Rect::new(rx, rect.y, 1, 1);
     }
     let leader_end = if out.more_right {
         new_x.saturating_sub(3)

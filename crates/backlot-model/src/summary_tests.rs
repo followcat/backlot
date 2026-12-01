@@ -1635,6 +1635,7 @@ fn a_directors_progress_after_its_ask_leaves_the_ask_open() {
             role: "director".into(),
             task: Some("t1".into()),
             text: "still blocked, waiting for the user".into(),
+            progress_kind: Default::default(),
         },
     ));
     let state = replay(&events);
