@@ -10,6 +10,7 @@ mod focus_dock_tests;
 mod keys_tests;
 mod reader_design_tests;
 mod rows_tests;
+mod strip_scroll_tests;
 mod zones_tests;
 
 use backlot_model::summary::Summary;

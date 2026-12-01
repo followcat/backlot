@@ -15,6 +15,7 @@ mod band_detail;
 mod band_lower;
 mod band_wait;
 mod chips;
+mod chips_scroll;
 mod compose_chip;
 pub(crate) mod decision;
 mod draw;
@@ -46,8 +47,9 @@ mod title;
 mod view;
 mod zone;
 
+pub(crate) use chips_scroll::strip_normalize_scroll;
 pub(crate) use draw::{HollywoodRender, render};
-pub(crate) use frames::reveal_frame_scroll;
+pub(crate) use frames::reveal_target_scroll;
 pub(crate) use handoff_ui::{
     PillSwitchState, handoff_phase, handoff_target_short, is_handoff_active, is_quota_or_error,
     pill_switch_state, rollback_banner,
