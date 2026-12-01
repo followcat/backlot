@@ -329,7 +329,7 @@ fn prepare_writes_the_session_settings() {
         settings: settings.clone(),
         hooks: dir.join("work/.agents/hooks.json"),
         signals: dir.join("signals.jsonl"),
-        trusted_workspace: Some(dir.join("work")),
+        trusted_workspaces: vec![dir.join("work")],
         allow: Vec::new(),
         readonly: false,
     };
@@ -382,7 +382,7 @@ fn hooks_file_splices_byte_exact_excludes_worktree_and_skips_tracked() {
         settings: wt.join(".agy-settings.json"),
         hooks: hooks.clone(),
         signals: sig.clone(),
-        trusted_workspace: Some(wt.clone()),
+        trusted_workspaces: vec![wt.clone()],
         allow: Vec::new(),
         readonly: false,
     };
@@ -443,7 +443,7 @@ fn hooks_file_splices_byte_exact_excludes_worktree_and_skips_tracked() {
         settings: tracked_repo.join(".agy-settings.json"),
         hooks: tracked_hooks.clone(),
         signals: sig,
-        trusted_workspace: Some(tracked_repo.clone()),
+        trusted_workspaces: vec![tracked_repo.clone()],
         allow: Vec::new(),
         readonly: false,
     };
@@ -664,10 +664,13 @@ async fn stage_hollywood_and_handoff_agy_launches_trust_work_area() {
         .unwrap()
         .to_string_lossy()
         .into_owned();
+    let canon_studios = crate::permit_cmd::deepest_canonical(&dir.path().join("studios"))
+        .to_string_lossy()
+        .into_owned();
     let v: Value = serde_json::from_slice(&fs::read(&settings_path).unwrap()).unwrap();
     assert_eq!(
         v["trustedWorkspaces"],
-        serde_json::json!([canon_hdir]),
+        serde_json::json!([canon_hdir, canon_studios]),
         "hollywood: {v}"
     );
 
@@ -697,7 +700,7 @@ async fn stage_hollywood_and_handoff_agy_launches_trust_work_area() {
     let v_handoff: Value = serde_json::from_slice(&fs::read(&settings_path).unwrap()).unwrap();
     assert_eq!(
         v_handoff["trustedWorkspaces"],
-        serde_json::json!([canon_hdir]),
+        serde_json::json!([canon_hdir, canon_studios]),
         "handoff: {v_handoff}"
     );
 
@@ -765,7 +768,7 @@ fn settings_splices_trusted_workspaces_and_respects_answer_trust() {
         serde_json::json!(["/home/user/other"])
     );
 
-    // `plan` sets trusted_workspace for fresh and resume when answer_trust = true, None when false.
+    // `plan` sets trusted_workspaces for fresh and resume when answer_trust = true, empty when false.
     let env = BTreeMap::new();
     for resume in [None, Some("0373977e-3d0c-4628-9218-13ba9695cd55")] {
         let mut c = ctx(&env, cwd);
@@ -774,15 +777,15 @@ fn settings_splices_trusted_workspaces_and_respects_answer_trust() {
             panic!("expected AgyPrep");
         };
         assert_eq!(
-            on_prep.trusted_workspace.as_deref(),
-            Some(Path::new(cwd)),
+            on_prep.trusted_workspaces,
+            vec![Path::new(cwd).to_path_buf()],
             "resume={resume:?}"
         );
         c.answer_trust = false;
         let Prep::Agy(off_prep) = plan(&ident(Some("high")), &c).unwrap().prep.unwrap() else {
             panic!("expected AgyPrep");
         };
-        assert_eq!(off_prep.trusted_workspace, None, "resume={resume:?}");
+        assert!(off_prep.trusted_workspaces.is_empty(), "resume={resume:?}");
     }
 }
 
@@ -818,7 +821,7 @@ fn prepare_canonicalizes_symlinked_work_area_and_respects_none() {
     let Some(Prep::Agy(p)) = l.prep else {
         panic!("expected AgyPrep");
     };
-    assert_eq!(p.trusted_workspace.as_deref(), Some(link.as_path()));
+    assert_eq!(p.trusted_workspaces, vec![link.clone()]);
     assert_eq!(prepare(&p).unwrap(), None);
     let v: serde_json::Value =
         serde_json::from_slice(&fs::read(real.join(".agy-settings.json")).unwrap()).unwrap();
@@ -1015,4 +1018,162 @@ async fn stage_studio_launches_fresh_resume_and_recast_trust_work_area() {
         .unwrap();
     let v_off: Value = serde_json::from_slice(&fs::read(&settings_path).unwrap()).unwrap();
     assert!(v_off.get("trustedWorkspaces").is_none(), "{v_off}");
+}
+
+/// Hollywood on agy pins `allow` from the overseer list (no ` *`), adds
+/// `--add-dir <base>/studios` (and puts it in `trustedWorkspaces` when
+/// `answer_trust` is on, even before `studios/` exists), sets `readonly = true`,
+/// and leaves non-Hollywood agy roles unchanged.
+#[test]
+fn hollywood_plan_and_prepare_pin_allow_studios_and_readonly() {
+    let dir = tmp("hw-pinned");
+    let real_base = dir.join("real-state");
+    let link_base = dir.join("link-state");
+    fs::create_dir_all(real_base.join("hollywood")).unwrap();
+    #[cfg(unix)]
+    let (base_dir, canon_base) = if std::os::unix::fs::symlink(&real_base, &link_base).is_ok() {
+        (link_base.clone(), fs::canonicalize(&real_base).unwrap())
+    } else {
+        (real_base.clone(), fs::canonicalize(&real_base).unwrap())
+    };
+    #[cfg(not(unix))]
+    let (base_dir, canon_base) = (real_base.clone(), fs::canonicalize(&real_base).unwrap());
+
+    let hdir = base_dir.join("hollywood");
+    let studios = base_dir.join("studios");
+    let hdir_str = hdir.to_string_lossy().into_owned();
+    let studios_str = studios.to_string_lossy().into_owned();
+    let canon_hdir = canon_base.join("hollywood").to_string_lossy().into_owned();
+    let canon_studios = canon_base.join("studios").to_string_lossy().into_owned();
+
+    let env = BTreeMap::new();
+    for resume in [None, Some("conv-hw-1")] {
+        let hw_ctx = LaunchCtx {
+            terminal: "bl-hollywood",
+            cwd: &hdir_str,
+            prompt: resume.is_none().then_some("watch"),
+            resume,
+            studio_dir: &hdir_str,
+            stage_env: &env,
+            role: "hollywood",
+            checks: &[],
+            answer_trust: true,
+            machine: false,
+        };
+        let l = plan(&ident(Some("high")), &hw_ctx).unwrap();
+        assert!(
+            l.argv
+                .windows(2)
+                .any(|w| w == ["--add-dir", studios_str.as_str()]),
+            "resume={resume:?}: missing --add-dir {studios_str} in {:?}",
+            l.argv
+        );
+        let Some(Prep::Agy(p)) = l.prep else {
+            panic!("expected AgyPrep");
+        };
+        assert!(p.readonly, "hollywood agy prep must set readonly = true");
+        let expected_allow: Vec<String> = super::claude::hollywood_commands()
+            .iter()
+            .map(|c| (*c).to_string())
+            .collect();
+        assert_eq!(p.allow, expected_allow);
+
+        let _ = fs::remove_file(&p.settings);
+        assert_eq!(prepare(&p).unwrap(), None);
+        let v: serde_json::Value = serde_json::from_slice(&fs::read(&p.settings).unwrap()).unwrap();
+        assert_eq!(v["toolPermission"], "always-proceed");
+        assert_eq!(
+            v["trustedWorkspaces"],
+            serde_json::json!([canon_hdir, canon_studios]),
+            "resume={resume:?}: {v}"
+        );
+        let allow: Vec<&str> = v["permissions"]["allow"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|x| x.as_str().unwrap())
+            .collect();
+        for cmd in super::claude::hollywood_commands() {
+            let want = format!("command({cmd})");
+            assert!(allow.contains(&want.as_str()), "missing {want}: {allow:?}");
+            assert!(!want.contains(" *"), "unexpected wildcard in {want}");
+        }
+        let deny: Vec<&str> = v["permissions"]["deny"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|x| x.as_str().unwrap())
+            .collect();
+        for git_write in [
+            "command(git commit)",
+            "command(git push)",
+            "command(git add)",
+        ] {
+            assert!(
+                deny.contains(&git_write),
+                "missing readonly deny {git_write}: {deny:?}"
+            );
+        }
+    }
+
+    // With answer_trust = false, Hollywood omits trustedWorkspaces.
+    let off_ctx = LaunchCtx {
+        terminal: "bl-hollywood",
+        cwd: &hdir_str,
+        prompt: Some("watch"),
+        resume: None,
+        studio_dir: &hdir_str,
+        stage_env: &env,
+        role: "hollywood",
+        checks: &[],
+        answer_trust: false,
+        machine: false,
+    };
+    let Prep::Agy(off_p) = plan(&ident(Some("high")), &off_ctx).unwrap().prep.unwrap() else {
+        panic!("expected AgyPrep");
+    };
+    fs::remove_file(&off_p.settings).unwrap();
+    prepare(&off_p).unwrap();
+    let v_off: serde_json::Value =
+        serde_json::from_slice(&fs::read(&off_p.settings).unwrap()).unwrap();
+    assert!(v_off.get("trustedWorkspaces").is_none(), "{v_off}");
+
+    // Non-Hollywood agy role stays unchanged: empty allow, no --add-dir, readonly = false,
+    // and only its own cwd in trustedWorkspaces.
+    let work = dir.join("actor-work");
+    fs::create_dir_all(&work).unwrap();
+    let work_str = work.to_string_lossy().into_owned();
+    let canon_work = fs::canonicalize(&work)
+        .unwrap()
+        .to_string_lossy()
+        .into_owned();
+    let actor_l = plan(&ident(Some("high")), &ctx(&env, &work_str)).unwrap();
+    assert!(
+        !actor_l.argv.iter().any(|a| a == "--add-dir"),
+        "{:?}",
+        actor_l.argv
+    );
+    let Some(Prep::Agy(actor_p)) = actor_l.prep else {
+        panic!("expected AgyPrep");
+    };
+    assert!(actor_p.allow.is_empty(), "{:?}", actor_p.allow);
+    assert!(!actor_p.readonly);
+    prepare(&actor_p).unwrap();
+    let actor_v: serde_json::Value =
+        serde_json::from_slice(&fs::read(&actor_p.settings).unwrap()).unwrap();
+    assert!(actor_v["permissions"].get("allow").is_none(), "{actor_v}");
+    assert_eq!(
+        actor_v["trustedWorkspaces"],
+        serde_json::json!([canon_work])
+    );
+    let actor_deny: Vec<&str> = actor_v["permissions"]["deny"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|x| x.as_str().unwrap())
+        .collect();
+    assert!(
+        !actor_deny.contains(&"command(git commit)"),
+        "{actor_deny:?}"
+    );
 }

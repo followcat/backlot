@@ -81,9 +81,9 @@ pub struct AgyPrep {
     pub hooks: PathBuf,
     /// `<studio>/roles/<role>/signals.jsonl`.
     pub signals: PathBuf,
-    /// Work-area path to add to `trustedWorkspaces`, or `None` when
+    /// Work-area paths to add to `trustedWorkspaces`, empty when
     /// `[stage] answer_trust` is off.
-    pub trusted_workspace: Option<PathBuf>,
+    pub trusted_workspaces: Vec<PathBuf>,
     /// Remembered shell command stems to write as `command(<stem>)`
     /// entries in `permissions.allow`.
     pub allow: Vec<String>,
@@ -202,7 +202,7 @@ fn permissions_json(existing: &str, readonly: bool, extra_allow: &[String]) -> S
     serde_json::to_string(&serde_json::Value::Object(map)).unwrap_or_default()
 }
 
-fn trusted_workspaces_json(existing: &str, cwd: &str) -> String {
+fn trusted_workspaces_json(existing: &str, dirs: &[String]) -> String {
     let mut list = serde_json::from_str::<serde_json::Value>(existing)
         .ok()
         .and_then(|v| {
@@ -211,8 +211,13 @@ fn trusted_workspaces_json(existing: &str, cwd: &str) -> String {
                 .cloned()
         })
         .unwrap_or_default();
-    if !list.iter().any(|entry| entry.as_str() == Some(cwd)) {
-        list.push(serde_json::Value::String(cwd.to_string()));
+    for dir in dirs {
+        if !list
+            .iter()
+            .any(|entry| entry.as_str() == Some(dir.as_str()))
+        {
+            list.push(serde_json::Value::String(dir.clone()));
+        }
     }
     serde_json::to_string(&serde_json::Value::Array(list)).unwrap_or_default()
 }
@@ -227,12 +232,13 @@ pub(crate) fn settings_content(
     existing: Option<&[u8]>,
     trusted_workspace: Option<&str>,
 ) -> Result<Vec<u8>, String> {
-    settings_content_for(existing, trusted_workspace, false, &[])
+    let dirs: Vec<String> = trusted_workspace.into_iter().map(str::to_string).collect();
+    settings_content_for(existing, &dirs, false, &[])
 }
 
 fn settings_content_for(
     existing: Option<&[u8]>,
-    trusted_workspace: Option<&str>,
+    trusted_workspaces: &[String],
     readonly: bool,
     extra_allow: &[String],
 ) -> Result<Vec<u8>, String> {
@@ -253,8 +259,11 @@ fn settings_content_for(
             );
         }
         obj.insert("permissions".into(), serde_json::Value::Object(permissions));
-        if let Some(cwd) = trusted_workspace {
-            obj.insert("trustedWorkspaces".into(), serde_json::json!([cwd]));
+        if !trusted_workspaces.is_empty() {
+            obj.insert(
+                "trustedWorkspaces".into(),
+                serde_json::json!(trusted_workspaces),
+            );
         }
         Ok(format!(
             "{}\n",
@@ -274,10 +283,10 @@ fn settings_content_for(
     let Some(with_perms) = splice_permissions(&with_tp, &perms) else {
         return fresh();
     };
-    let Some(cwd) = trusted_workspace else {
+    if trusted_workspaces.is_empty() {
         return Ok(format!("{with_perms}\n").into_bytes());
-    };
-    let tw = trusted_workspaces_json(trimmed, cwd);
+    }
+    let tw = trusted_workspaces_json(trimmed, trusted_workspaces);
     match splice_member(&with_perms, "trustedWorkspaces", &tw) {
         Some(spliced) => Ok(format!("{spliced}\n").into_bytes()),
         None => fresh(),
@@ -287,7 +296,7 @@ fn settings_content_for(
 /// Write `<cwd>/.agy-settings.json` before the launch — agy reads
 /// it once at startup, so the value must be in place before
 /// `terminal.run` and a failure is an attention, never a
-/// half-allowed role. Canonicalizes `p.trusted_workspace` after
+/// half-allowed role. Canonicalizes `p.trusted_workspaces` after
 /// creating the work directory so agy sees its physical cwd. The file
 /// lands mode 600 like every stage-written file; always `Ok(None)` —
 /// the workdir itself is the boundary and there is no open-dir drift
@@ -316,23 +325,24 @@ pub fn prepare_with(
     let existing = driver.read_file(&p.settings).ok().map(String::into_bytes);
     // A machine work area is not on this host, so `canonicalize` cannot
     // resolve it; the machine's own spelling is what agy trusts there.
-    let trusted = p.trusted_workspace.as_deref().map(|ws| {
+    let mut trusted = Vec::with_capacity(p.trusted_workspaces.len());
+    for ws in &p.trusted_workspaces {
         let target = if ws.as_os_str().is_empty() {
             Path::new(".")
         } else {
-            ws
+            ws.as_path()
         };
-        std::fs::canonicalize(target)
-            .unwrap_or_else(|_| target.to_path_buf())
-            .to_string_lossy()
-            .into_owned()
-    });
-    let bytes = settings_content_for(
-        existing.as_deref(),
-        trusted.as_deref(),
-        p.readonly,
-        &p.allow,
-    )?;
+        let resolved = if driver.is_remote() {
+            target.to_path_buf()
+        } else {
+            crate::permit_cmd::deepest_canonical(target)
+        };
+        let s = resolved.to_string_lossy().into_owned();
+        if !trusted.contains(&s) {
+            trusted.push(s);
+        }
+    }
+    let bytes = settings_content_for(existing.as_deref(), &trusted, p.readonly, &p.allow)?;
     driver
         .write_file_mode(&p.settings, &bytes, 0o600)
         .map_err(|e| format!("{}: {e}", p.settings.display()))?;
@@ -479,8 +489,9 @@ pub fn session_at(
 }
 
 pub fn plan(identity: &ActorIdentity, ctx: &LaunchCtx) -> Result<Launch, PlanError> {
+    let is_hollywood = ctx.role == "hollywood";
     let readonly = match identity.permission_profile.as_str() {
-        "standard" | "worktree" => false,
+        "standard" | "worktree" => is_hollywood,
         "readonly" => true,
         other => return Err(PlanError::profile(other)),
     };
@@ -499,6 +510,10 @@ pub fn plan(identity: &ActorIdentity, ctx: &LaunchCtx) -> Result<Launch, PlanErr
         "--settings".into(),
         settings.to_string_lossy().into_owned(),
     ]);
+    let studios_dir = is_hollywood.then(|| super::hollywood_studios_dir(ctx.studio_dir));
+    if let Some(studios) = &studios_dir {
+        argv.extend(["--add-dir".into(), studios.to_string_lossy().into_owned()]);
+    }
     // `-i` carries the first prompt on a fresh launch only — a
     // resume's arrives after the composer opens, devin's rule.
     if ctx.resume.is_none()
@@ -506,6 +521,23 @@ pub fn plan(identity: &ActorIdentity, ctx: &LaunchCtx) -> Result<Launch, PlanErr
     {
         argv.extend(["-i".into(), p.into()]);
     }
+    let mut trusted_workspaces = Vec::new();
+    if ctx.answer_trust {
+        trusted_workspaces.push(PathBuf::from(ctx.cwd));
+        if let Some(studios) = studios_dir
+            && studios != Path::new(ctx.cwd)
+        {
+            trusted_workspaces.push(studios);
+        }
+    }
+    let allow = if is_hollywood {
+        super::claude::hollywood_commands()
+            .iter()
+            .map(|c| (*c).to_string())
+            .collect()
+    } else {
+        Vec::new()
+    };
     Ok(Launch {
         argv,
         env: BTreeMap::new(),
@@ -518,8 +550,8 @@ pub fn plan(identity: &ActorIdentity, ctx: &LaunchCtx) -> Result<Launch, PlanErr
                 .join("roles")
                 .join(ctx.role)
                 .join("signals.jsonl"),
-            trusted_workspace: ctx.answer_trust.then(|| PathBuf::from(ctx.cwd)),
-            allow: Vec::new(),
+            trusted_workspaces,
+            allow,
             readonly,
         })),
     })
