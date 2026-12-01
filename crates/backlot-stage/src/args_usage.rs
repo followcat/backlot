@@ -18,7 +18,7 @@ pub(crate) const U_DECIDE: &str = "usage: backlot decide --id AD-<n> --file <pat
 pub(crate) const U_REPO_NOTE: &str = "usage: backlot repo-note propose --id <slug> --text <text> --why <reason>\n       backlot repo-note show [--repo <path>]\n       backlot repo-note remove --id <slug> [--repo <path>]";
 pub(crate) const U_MSG: &str = "usage: backlot msg show <seq> [--json]\n       backlot --remote <host> msg show <seq> [--json]";
 pub(crate) const U_PROGRESS: &str = "usage: backlot progress [--kind finding|decision|milestone] (<line> | --file <f> | --text <msg> | --stdin)";
-pub(crate) const U_TASK: &str = "usage: backlot task new --title <t> --kind <k> --acceptance-file <f> [--depends-on <id>...]\n       backlot task pause|resume|abandon|takeover --task <id> --reason <r>";
+pub(crate) const U_TASK: &str = "usage: backlot task new --title <t> --kind <k> --acceptance-file <f> [--depends-on <id>...] [--supervised]\n       backlot task supervise --task <id>\n       backlot task pause|resume|abandon|takeover --task <id> --reason <r>";
 pub(crate) const U_CAST: &str = "usage: backlot cast --task <id> --actor <name> [--reason <r>] [--priority low|normal|high] [--readonly]\n       backlot cast --task <id> --suggest [--json]";
 pub(crate) const U_PRIORITY: &str = "usage: backlot priority --task <id> --level low|normal|high";
 pub(crate) const U_REOPEN: &str = "usage: backlot reopen --person <role key>";
@@ -29,6 +29,8 @@ pub(crate) const U_APPROVE: &str =
     "usage: backlot approve --person <role key> --decision allow|deny [--scope once|role|studio]";
 pub(crate) const U_ATTENTION: &str = "usage: backlot attention clear <seq>";
 pub(crate) const U_DELIVER: &str = "usage: backlot deliver [--commits A..B] --report <f|-> [--check name=pass|fail...]\n       [--tokens-in <n>] [--tokens-out <n>] [--cache-read-tokens <n>] [--cost-usd <d>]";
+pub(crate) const U_VERDICT: &str = "usage: backlot verdict [--task <id>] --verdict pass|changes-requested --report <f|-> [--findings <file.json>]\n       [--tokens-in <n>] [--tokens-out <n>] [--cache-read-tokens <n>] [--cost-usd <d>]";
+pub(crate) const U_DISPUTE: &str = "usage: backlot dispute --task <id> --reason <r>";
 pub(crate) const U_BLOCK: &str = "usage: backlot block --reason <r>";
 pub(crate) const U_REVIEW: &str = "usage: backlot review --task <id> --delivery <n> --verdict \
 accepted|partially-accepted|changes-requested|blocked --conclusion <text> \

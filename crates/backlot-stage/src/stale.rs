@@ -26,10 +26,9 @@ fn delivery_at(state: &StudioState, seq: u64) -> Option<(&Task, &DeliveryRecord)
 
 /// The task holding a review recorded at `seq`, when one does.
 fn review_at(state: &StudioState, seq: u64) -> Option<&Task> {
-    state
-        .tasks
-        .values()
-        .find(|t| t.reviews.iter().any(|r| r.seq == seq))
+    state.tasks.values().find(|t| {
+        t.reviews.iter().any(|r| r.seq == seq) || t.supervision_events.iter().any(|s| s.seq == seq)
+    })
 }
 
 /// The task holding a `task.state` change recorded at `seq`.
@@ -100,6 +99,15 @@ pub(crate) fn stale_reason(state: &StudioState, m: &Message) -> Option<&'static 
         "at-cap" => {
             let t = review_at(state, seq)?;
             (t.status != TaskStatus::AtCap).then_some("no longer at cap")
+        }
+        "supervision" => {
+            let t = review_at(state, seq)?;
+            if t.deliveries.iter().any(|d| d.seq > seq) {
+                Some("superseded")
+            } else {
+                (t.status == TaskStatus::PendingSupervision || t.status.is_terminal())
+                    .then_some("supervision moved on")
+            }
         }
         "blocked" => {
             let t = change_at(state, seq)?;

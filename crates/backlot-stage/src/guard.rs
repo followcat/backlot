@@ -102,6 +102,7 @@ pub(crate) struct StudioGuardInfo {
     pub readonly: bool,
     pub studio: Option<String>,
     pub audit_tasks: std::collections::BTreeSet<String>,
+    pub pending_supervision_tasks: std::collections::BTreeSet<String>,
     pub permit_roots: Vec<PathBuf>,
     pub snapshot_error: Option<String>,
     pub remote_role_key: Option<String>,
@@ -127,6 +128,7 @@ pub(crate) fn load_studio_guard_info(env: &Env) -> StudioGuardInfo {
             readonly: false,
             studio: None,
             audit_tasks: std::collections::BTreeSet::new(),
+            pending_supervision_tasks: std::collections::BTreeSet::new(),
             permit_roots: Vec::new(),
             snapshot_error: None,
             remote_role_key: None,
@@ -148,6 +150,7 @@ pub(crate) fn load_studio_guard_info(env: &Env) -> StudioGuardInfo {
             readonly: false,
             studio,
             audit_tasks: std::collections::BTreeSet::new(),
+            pending_supervision_tasks: std::collections::BTreeSet::new(),
             permit_roots: Vec::new(),
             snapshot_error: None,
             remote_role_key: None,
@@ -165,6 +168,7 @@ pub(crate) fn load_studio_guard_info(env: &Env) -> StudioGuardInfo {
             readonly: false,
             studio,
             audit_tasks: std::collections::BTreeSet::new(),
+            pending_supervision_tasks: std::collections::BTreeSet::new(),
             permit_roots: Vec::new(),
             snapshot_error: None,
             remote_role_key: None,
@@ -180,6 +184,12 @@ pub(crate) fn load_studio_guard_info(env: &Env) -> StudioGuardInfo {
         .tasks
         .values()
         .filter(|t| t.is_readonly_or_audit())
+        .map(|t| t.id.clone())
+        .collect();
+    let pending_supervision_tasks = state
+        .tasks
+        .values()
+        .filter(|t| t.status == backlot_model::TaskStatus::PendingSupervision)
         .map(|t| t.id.clone())
         .collect();
     let key = backlot_model::permit::role_key(&state, &role);
@@ -216,6 +226,7 @@ pub(crate) fn load_studio_guard_info(env: &Env) -> StudioGuardInfo {
         readonly,
         studio,
         audit_tasks,
+        pending_supervision_tasks,
         permit_roots,
         snapshot_error: None,
         remote_role_key,

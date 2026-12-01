@@ -97,16 +97,32 @@ fn delivery_task(step: &Step) -> Option<&str> {
         .then_some(task)
 }
 
+fn verdict_task(step: &Step) -> Option<&str> {
+    let task = actor_task(&step.owner)?;
+    step.command
+        .starts_with(&format!("backlot verdict --task {task} "))
+        .then_some(task)
+}
+
 /// The body the nudge file carries: what is owed, the command that
 /// discharges it, and where a question or a wait goes. An actor's
-/// delivery step gets the directive form — name the task, keep working
-/// until `backlot deliver`, do not end the turn on a progress line,
-/// and a block goes to the task's reviewer.
+/// delivery or audit-verdict step gets the directive form — name the task,
+/// keep working until the closing verb lands, do not end the turn on a
+/// progress line, and a block goes to the task's reviewer.
 pub(crate) fn nudge_body(state: &StudioState, step: &Step) -> String {
     if let Some(task) = delivery_task(step) {
         let reviewer = reviewer_of(state, task);
         return format!(
             "# {label} is owed\n\nTask `{task}` is running and its delivery is yours:\n\n    {command}\n\nKeep working until that command lands; do not end the turn with a `backlot progress` line. If something blocks you, say why with `backlot tell {reviewer} --file <file>` — the stage reads the ledger, so a message there reaches whoever can unblock you.\n",
+            label = step.label,
+            task = task,
+            command = step.command,
+        );
+    }
+    if let Some(task) = verdict_task(step) {
+        let reviewer = reviewer_of(state, task);
+        return format!(
+            "# {label} is owed\n\nAudit task `{task}` is running and its verdict is yours:\n\n    {command}\n\nKeep working until `backlot verdict` lands; do not end the turn with a `backlot progress` line. If something blocks you, say why with `backlot tell {reviewer} --file <file>` — the stage reads the ledger, so a message there reaches whoever can unblock you.\n",
             label = step.label,
             task = task,
             command = step.command,

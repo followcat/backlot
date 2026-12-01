@@ -31,6 +31,7 @@ pub(crate) struct GitContext<'a> {
     pub readonly: bool,
     pub studio: Option<&'a str>,
     pub audit_tasks: Option<&'a std::collections::BTreeSet<String>>,
+    pub pending_supervision_tasks: Option<&'a std::collections::BTreeSet<String>>,
     pub permit_roots: &'a [PathBuf],
     pub snapshot_error: Option<&'a str>,
     pub remote_role_key: Option<&'a str>,
@@ -50,6 +51,7 @@ impl<'a> GitContext<'a> {
             readonly: false,
             studio: None,
             audit_tasks: None,
+            pending_supervision_tasks: None,
             permit_roots: &[],
             snapshot_error: None,
             remote_role_key: None,
@@ -74,6 +76,7 @@ impl<'a> GitContext<'a> {
             readonly: info.readonly,
             studio: info.studio.as_deref(),
             audit_tasks: Some(&info.audit_tasks),
+            pending_supervision_tasks: Some(&info.pending_supervision_tasks),
             permit_roots: &info.permit_roots,
             snapshot_error: info.snapshot_error.as_deref(),
             remote_role_key: info.remote_role_key.as_deref(),
@@ -745,8 +748,9 @@ fn audit_integration_refusal(
         return None;
     }
     let studio = ctx.studio?;
-    let audit_tasks = ctx.audit_tasks?;
-    if audit_tasks.is_empty() {
+    let audit_empty = ctx.audit_tasks.is_none_or(|s| s.is_empty());
+    let sup_empty = ctx.pending_supervision_tasks.is_none_or(|s| s.is_empty());
+    if audit_empty && sup_empty {
         return None;
     }
     let prefix = format!("backlot/{studio}/");
@@ -764,12 +768,20 @@ fn audit_integration_refusal(
                 })
                 .unwrap_or(norm);
             let branch = stripped.strip_prefix("origin/").unwrap_or(stripped);
-            if let Some(task) = branch.strip_prefix(&prefix)
-                && audit_tasks.contains(task)
-            {
-                return Some(format!(
-                    "audit/readonly task '{task}' cannot be merged or integrated"
-                ));
+            if let Some(task) = branch.strip_prefix(&prefix) {
+                if ctx.audit_tasks.is_some_and(|s| s.contains(task)) {
+                    return Some(format!(
+                        "audit/readonly task '{task}' cannot be merged or integrated"
+                    ));
+                }
+                if ctx
+                    .pending_supervision_tasks
+                    .is_some_and(|s| s.contains(task))
+                {
+                    return Some(format!(
+                        "task '{task}' is pending supervision and cannot be merged or integrated yet"
+                    ));
+                }
             }
         }
     }

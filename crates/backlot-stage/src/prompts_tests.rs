@@ -77,6 +77,13 @@ fn state_with_task() -> StudioState {
             closed_ts_ms: None,
             closed_seq: None,
             actor_started_ms: None,
+            supervised: false,
+            audit_for: None,
+            pending_supervision: None,
+            latest_supervision: None,
+            supervision_events: Vec::new(),
+            disputed_audits: Default::default(),
+            audit_verdicts: Vec::new(),
         },
     );
     state
@@ -1866,5 +1873,67 @@ fn hollywood_allow_list_contains_withdraw_and_cast_dry_run_for_every_runner() {
             && HOLLYWOOD.contains("--member")
             && HOLLYWOOD.contains("--new-repo"),
         "hollywood.md misses --member/--new-repo drafting guidance"
+    );
+}
+
+#[test]
+fn supervision_audit_actor_prompt_uses_verdict_and_director_gets_review_rules() {
+    let dir = tmp();
+    fs::create_dir_all(dir.path().join("plan")).unwrap();
+    fs::write(
+        dir.path().join("plan/10-t2-acceptance.md"),
+        "Audit range: abc123..def456\n",
+    )
+    .unwrap();
+    let mut state = state_with_task();
+    state.studio = Some(StudioConfig {
+        roles: RoleConfigs {
+            supervisor: Some(backlot_model::event::SupervisorConfig {
+                actor: actor(),
+                consult_cap: 2,
+                review: Default::default(),
+            }),
+            ..studio_config(Vec::new()).roles
+        },
+        ..studio_config(Vec::new())
+    });
+    let mut audit_task = state.tasks["t1"].clone();
+    audit_task.id = "t2".into();
+    audit_task.title = "Supervise t1 d1".into();
+    audit_task.task_kind = "audit".into();
+    audit_task.acceptance = "plan/10-t2-acceptance.md".into();
+    audit_task.audit_for = Some(backlot_model::state::AuditTarget {
+        task: "t1".into(),
+        delivery: 1,
+        review_seq: 5,
+    });
+    state.tasks.insert("t2".into(), audit_task);
+
+    let mut audit_st = start(RoleKind::Actor, "actor-t2-c1", Some("t2"));
+    audit_st.actor.permission_profile = "readonly".into();
+    let rendered_path = prepare(dir.path(), "acme-shop", &audit_st, &state).unwrap();
+    let rendered = fs::read_to_string(&rendered_path).unwrap();
+    assert!(rendered.contains("backlot verdict"), "{rendered}");
+    assert!(rendered.contains("changes-requested"), "{rendered}");
+    assert!(rendered.contains("evidence"), "{rendered}");
+    assert!(
+        !rendered.contains("backlot deliver --report"),
+        "audit actor prompt must not ask for backlot deliver:\n{rendered}"
+    );
+    for left in ["{studio}", "{task}", "{permission_profile}", "{acceptance}"] {
+        assert!(
+            !rendered.contains(left),
+            "unresolved placeholder {left} in:\n{rendered}"
+        );
+    }
+
+    let dir_st = start(RoleKind::Director, "director", None);
+    let dir_path = prepare(dir.path(), "acme-shop", &dir_st, &state).unwrap();
+    let dir_prompt = fs::read_to_string(&dir_path).unwrap();
+    assert!(dir_prompt.contains("pending_supervision"), "{dir_prompt}");
+    assert!(dir_prompt.contains("backlot dispute"), "{dir_prompt}");
+    assert!(
+        dir_prompt.contains("backlot task supervise"),
+        "{dir_prompt}"
     );
 }

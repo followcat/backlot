@@ -379,6 +379,8 @@ fn mk_task(id: &str, kind: &str, acc: &str, actor: ActorIdentity, report: Option
                 checks: Vec::new(),
                 requirement_version: 1,
                 usage: None,
+                by: "actor-t1-c1".into(),
+                candidate: Some("a".into()),
                 ts_ms: 2,
             })
             .into_iter()
@@ -394,6 +396,13 @@ fn mk_task(id: &str, kind: &str, acc: &str, actor: ActorIdentity, report: Option
         closed_ts_ms: None,
         closed_seq: None,
         actor_started_ms: None,
+        supervised: false,
+        audit_for: None,
+        pending_supervision: None,
+        latest_supervision: None,
+        supervision_events: Vec::new(),
+        disputed_audits: Default::default(),
+        audit_verdicts: Vec::new(),
     }
 }
 

@@ -203,6 +203,9 @@ mod studio_fmt;
 mod studio_list;
 mod studio_mirror;
 mod supervise;
+mod supervisor_dispute;
+mod supervisor_review;
+mod supervisor_review_outcome;
 mod tell_guard;
 mod transcript;
 mod transcript_ext;
@@ -545,6 +548,8 @@ mod studio_members_card_delete_tests;
 mod studio_members_tests;
 #[cfg(test)]
 mod supervisor_reconcile_tests;
+#[cfg(test)]
+mod supervisor_review_tests;
 #[cfg(test)]
 mod supervisor_tests;
 #[cfg(test)]

@@ -18,6 +18,7 @@ const PRODUCER: &str = include_str!("../prompts/producer.md");
 const DIRECTOR: &str = include_str!("../prompts/director.md");
 const WRITER: &str = include_str!("../prompts/writer.md");
 const SUPERVISOR: &str = include_str!("../prompts/supervisor.md");
+const SUPERVISOR_AUDIT: &str = include_str!("../prompts/supervisor_audit.md");
 const ACTOR: &str = include_str!("../prompts/actor.md");
 /// The section a fixed role's first prompt gains when `role.recast`
 /// replaced the agent that used to play it.
@@ -426,7 +427,17 @@ pub(crate) fn render_prompt(
             ),
         );
     }
-    let mut text = render(template(start.kind), &fields);
+    let raw_template = if start
+        .task
+        .as_deref()
+        .and_then(|id| state.tasks.get(id))
+        .is_some_and(|t| t.audit_for.is_some())
+    {
+        SUPERVISOR_AUDIT
+    } else {
+        template(start.kind)
+    };
+    let mut text = render(raw_template, &fields);
     // A role whose previous agent ran a different identity is taking
     // the role over: it must read the state it inherits before acting.
     // An actor's identity moved if its task's newest cast was rewritten

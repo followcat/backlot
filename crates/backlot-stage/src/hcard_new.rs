@@ -250,7 +250,7 @@ fn studio_created_kind(
             producer: cast.producer.clone(),
             director: cast.director.clone(),
             writer: cast.writer.clone(),
-            supervisor: None,
+            supervisor: cast.supervisor.clone(),
         }),
         candidates: cast.candidates.clone(),
         rework_cap: cast

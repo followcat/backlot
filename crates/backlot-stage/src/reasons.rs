@@ -24,6 +24,8 @@ pub use crate::runners::{CONFIG_MALFORMED, PROFILE_NOT_SUPPORTED, RUNNER_NOT_SUP
 #[cfg(test)]
 pub(crate) use crate::watch::{SESSION_NOT_FOUND, TRUST_REFUSED};
 #[cfg(test)]
+pub use backlot_model::event::SUPERVISION_SKIPPED;
+#[cfg(test)]
 pub use backlot_model::event::{
     CANNOT_RESUME, LOOPING, NO_PROGRESS, OUTWARD_ACTION, PERMISSION_PROMPT, QUESTION, STALLED,
 };
@@ -50,6 +52,7 @@ pub const MACHINE_LINE_DOWN: &str = "machine line down";
 pub const ALL: &[&str] = &[
     PERMISSION_PROMPT,
     OUTWARD_ACTION,
+    SUPERVISION_SKIPPED,
     QUESTION,
     STALLED,
     LOOPING,

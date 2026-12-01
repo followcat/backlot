@@ -332,6 +332,37 @@ pub(crate) fn format_card_show(res: &CardShowResult) -> String {
     {
         let _ = write!(out, "\nrepo: {repo}\nentry: {entry_id}\nnote:\n{text}");
     }
+    if let CardAction::Dispute {
+        task,
+        delivery,
+        audit_task,
+        range,
+        reason,
+        findings,
+        ..
+    } = &res.action
+    {
+        let _ = write!(
+            out,
+            "\ntask: {task} delivery {delivery} (audit {audit_task})\nrange: {}\nreason: {reason}",
+            if range.trim().is_empty() {
+                "(none)"
+            } else {
+                range.as_str()
+            }
+        );
+        if !findings.is_empty() {
+            out.push_str("\nfindings:");
+            for f in findings {
+                let ev = f
+                    .evidence
+                    .as_ref()
+                    .map(|e| format!(" [evidence: {}]", e.display_line()))
+                    .unwrap_or_default();
+                let _ = write!(out, "\n- [{:?}] {}: {}{ev}", f.severity, f.id, f.summary);
+            }
+        }
+    }
     // A `cast` card shows the dry-run diff its file would make, the same
     // text `studio cast set --dry-run` prints.
     if let Some(diff) = &res.cast_diff {

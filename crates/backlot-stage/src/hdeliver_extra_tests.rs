@@ -174,6 +174,7 @@ async fn passive_context_never_wakes_and_rides_once_and_long_person_overflows_to
         conclusion: "shipped".into(),
         findings: Vec::new(),
         upstream_changes: Vec::new(),
+        supervised: false,
         seq: 11,
         ts_ms: 0,
     });

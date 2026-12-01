@@ -138,17 +138,19 @@ pub(crate) fn read_cast(path: &Path) -> Result<CastFile, Fail> {
         && let Some(table) = value.get("supervisor").and_then(toml::Value::as_table)
     {
         for key in table.keys() {
-            if key == "review" {
-                return Err(Fail::usage(
-                    "supervisor.review comes later; this phase seats only consult",
-                ));
-            }
             if !matches!(
                 key.as_str(),
-                "runner" | "model" | "effort" | "permission_profile" | "consult_cap"
+                "runner" | "model" | "effort" | "permission_profile" | "consult_cap" | "review"
             ) {
                 return Err(Fail::usage(format!("unknown supervisor key '{key}'")));
             }
+        }
+        if let Some(raw) = table.get("review") {
+            let s = raw.as_str().ok_or_else(|| {
+                Fail::usage("supervisor.review must be a string (all, high, requested, or off)")
+            })?;
+            s.parse::<backlot_model::supervise::ReviewMode>()
+                .map_err(Fail::usage)?;
         }
     }
     let cast: CastFile = toml::from_str(&text)
@@ -661,6 +663,51 @@ pub(crate) fn build_studio_new(
     Ok((builder, guard))
 }
 
+/// Atomically append `task.created` (and `task.supervised` when `--supervised`
+/// is set) for local CLI and machine-role execution.
+pub(crate) fn append_task_new(
+    dir: &Path,
+    caller: &Caller,
+    title: String,
+    task_kind: String,
+    acceptance_file: PathBuf,
+    depends_on: Vec<String>,
+    supervised: bool,
+) -> Result<Vec<backlot_model::event::Event>, Fail> {
+    must_exist(&acceptance_file, "--acceptance-file")?;
+    let by = caller.by();
+    store::append_many(dir, move |state, seq| {
+        let id = format!("t{}", state.tasks.len() + 1);
+        let pf = copy_to(
+            "plan",
+            seq,
+            &acceptance_file,
+            Some(&format!("{id}-acceptance")),
+        );
+        let mut out = vec![pending(
+            EventKind::TaskCreated {
+                task: id.clone(),
+                title,
+                task_kind,
+                requirement_version: state.requirement_version,
+                acceptance: pf.dest.clone(),
+                dependencies: depends_on,
+            },
+            by.clone(),
+            vec![pf],
+        )];
+        if supervised {
+            out.push(pending(
+                EventKind::TaskSupervised { task: id },
+                by,
+                Vec::new(),
+            ));
+        }
+        Ok(out)
+    })
+    .map_err(Fail::from)
+}
+
 /// Parse and pre-check the command; the returned closure runs under
 /// the append lock with the replayed state and the seq it will get.
 /// `env` and `base` serve `studio new`'s `[runner_env]` PATH write.
@@ -877,7 +924,13 @@ pub fn build(caller: &Caller, cmd: Cmd, env: &Env, base: &Path) -> Result<Pendin
             task_kind,
             acceptance_file,
             depends_on,
+            supervised,
         } => {
+            if supervised {
+                return Err(Fail::refused(
+                    "task new --supervised must use append_task_new",
+                ));
+            }
             must_exist(&acceptance_file, "--acceptance-file")?;
             Ok(Box::new(move |state, seq| {
                 let id = format!("t{}", state.tasks.len() + 1);
@@ -899,6 +952,12 @@ pub fn build(caller: &Caller, cmd: Cmd, env: &Env, base: &Path) -> Result<Pendin
                     by,
                     vec![pf],
                 ))
+            }))
+        }
+        Cmd::TaskSupervise => {
+            let task = caller.task.clone().unwrap_or_default();
+            Ok(Box::new(move |_, _| {
+                Ok(pending(EventKind::TaskSupervised { task }, by, Vec::new()))
             }))
         }
         Cmd::Cast {
@@ -1285,6 +1344,83 @@ pub fn build(caller: &Caller, cmd: Cmd, env: &Env, base: &Path) -> Result<Pendin
                     },
                     by,
                     vec![pf],
+                ))
+            }))
+        }
+        Cmd::Verdict {
+            verdict,
+            report,
+            findings,
+            usage,
+        } => {
+            must_exist(&report, "--report")?;
+            let findings_data: Vec<Finding> = match &findings {
+                Some(f) => read_json(f, "--findings")?,
+                None => Vec::new(),
+            };
+            let task = caller.task.clone().unwrap_or_default();
+            Ok(Box::new(move |state, seq| {
+                let t = state
+                    .tasks
+                    .get(&task)
+                    .ok_or_else(|| Fail::refused(format!("no task '{task}'")))?;
+                if t.audit_for.is_none() {
+                    return Err(Fail::refused(format!(
+                        "task '{task}' is not a supervision audit task"
+                    )));
+                }
+                let mut files = vec![copy_to(
+                    "reports",
+                    seq,
+                    &report,
+                    Some(&format!("{task}-verdict")),
+                )];
+                if let Some(f) = findings {
+                    files.push(copy_to(
+                        "reports",
+                        seq,
+                        &f,
+                        Some(&format!("{task}-verdict-findings")),
+                    ));
+                }
+                Ok(pending(
+                    EventKind::SupervisionVerdict {
+                        task,
+                        verdict,
+                        report: files[0].dest.clone(),
+                        findings: findings_data,
+                        usage,
+                    },
+                    by,
+                    files,
+                ))
+            }))
+        }
+        Cmd::Dispute { reason } => {
+            let task = caller.task.clone().unwrap_or_default();
+            Ok(Box::new(move |state, _| {
+                let t = state
+                    .tasks
+                    .get(&task)
+                    .ok_or_else(|| Fail::refused(format!("no task '{task}'")))?;
+                let outcome = t.latest_supervision.as_ref().ok_or_else(|| {
+                    Fail::refused(format!("task '{task}' has no supervision verdict to dispute"))
+                })?;
+                if outcome.verdict != backlot_model::supervise::AuditVerdict::ChangesRequested {
+                    return Err(Fail::refused(format!(
+                        "task '{task}' latest supervision verdict is '{}', nothing to dispute",
+                        outcome.verdict
+                    )));
+                }
+                Ok(pending(
+                    EventKind::TaskDisputed {
+                        task,
+                        audit_task: outcome.audit_task.clone(),
+                        delivery: outcome.delivery,
+                        reason,
+                    },
+                    by,
+                    Vec::new(),
                 ))
             }))
         }

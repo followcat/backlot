@@ -475,10 +475,13 @@ pub(crate) fn exec_event(
     let needs_task = matches!(
         cmd,
         Cmd::Deliver { .. }
+            | Cmd::Verdict { .. }
+            | Cmd::Dispute { .. }
             | Cmd::Block { .. }
             | Cmd::Cast { .. }
             | Cmd::Review { .. }
             | Cmd::Finding { .. }
+            | Cmd::TaskSupervise
             | Cmd::TaskState { .. }
             | Cmd::Priority { .. }
     );
@@ -647,6 +650,11 @@ pub(crate) fn exec_event(
         }
         let driver = gate_driver(&state);
         let wroot = work_root(&state, &dir);
+        if t.audit_for.is_some() {
+            return Err(Fail::refused(format!(
+                "task '{task}' is a supervision audit task: use 'backlot verdict --verdict pass|changes-requested --report ...' instead"
+            )));
+        }
         if t.is_readonly_or_audit() {
             if commits.is_some() {
                 return Err(Fail::refused(format!(
@@ -814,6 +822,25 @@ pub(crate) fn exec_event(
         Cmd::RepoNote(crate::args::RepoNoteCmd::Propose { id, text, why }) => Some(
             crate::repo_note::propose_in_studio(base, &caller, &id, &text, &why)?,
         ),
+        Cmd::TaskNew {
+            title,
+            task_kind,
+            acceptance_file,
+            depends_on,
+            supervised,
+        } => {
+            let events = commands::append_task_new(
+                &dir,
+                &caller,
+                title,
+                task_kind,
+                acceptance_file,
+                depends_on,
+                supervised,
+            )?;
+            let lines: Vec<String> = events.iter().map(render::confirm).collect();
+            Some(lines.join("\n"))
+        }
         other => {
             let is_finish = matches!(other, Cmd::StudioFinish { .. });
             let (built, mut guard) = match other {
@@ -830,6 +857,9 @@ pub(crate) fn exec_event(
             })?;
             if let Some(g) = guard.as_mut() {
                 g.commit();
+            }
+            if matches!(event.kind, backlot_model::EventKind::TaskDisputed { .. }) {
+                let _ = crate::supervisor_review::propose_disputes_for_studio(base, &caller.studio);
             }
             let mut out = render::confirm(&event);
             if let Some(note) = recast_note.get() {

@@ -80,13 +80,28 @@ fn cast_parse_good_unknown_key_and_review_refused() {
         &cast_with_supervisor(2)
             .replace("consult_cap = 2", "consult_cap = 2\nreview = \"requested\""),
     );
-    let msg = match crate::commands::read_cast(std::path::Path::new(&review)).unwrap_err() {
+    let parsed_review = crate::commands::read_cast(std::path::Path::new(&review)).unwrap();
+    assert_eq!(
+        parsed_review.supervisor.as_ref().map(|s| s.review),
+        Some(backlot_model::supervise::ReviewMode::Requested)
+    );
+
+    let bad_review = fixture(
+        &sc,
+        "bad-review.toml",
+        &cast_with_supervisor(2)
+            .replace("consult_cap = 2", "consult_cap = 2\nreview = \"invalid\""),
+    );
+    let msg = match crate::commands::read_cast(std::path::Path::new(&bad_review)).unwrap_err() {
         crate::cli::Fail::Usage(m)
         | crate::cli::Fail::Refused(m)
         | crate::cli::Fail::Core(m)
         | crate::cli::Fail::Unavailable(m) => m,
     };
-    assert!(msg.contains("review comes later"), "{msg}");
+    assert!(
+        msg.contains("supervisor.review") || msg.contains("review"),
+        "{msg}"
+    );
 }
 
 #[test]

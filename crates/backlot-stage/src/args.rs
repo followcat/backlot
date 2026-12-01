@@ -214,9 +214,20 @@ pub enum Cmd {
         task_kind: String,
         acceptance_file: PathBuf,
         depends_on: Vec<String>,
+        supervised: bool,
     },
+    TaskSupervise,
     TaskState {
         change: TaskStateChange,
+        reason: String,
+    },
+    Verdict {
+        verdict: backlot_model::supervise::AuditVerdict,
+        report: PathBuf,
+        findings: Option<PathBuf>,
+        usage: Option<backlot_model::event::Usage>,
+    },
+    Dispute {
         reason: String,
     },
     Cast {
@@ -711,6 +722,7 @@ pub fn parse(args: &[String]) -> Result<(Common, Cmd), Fail> {
             };
             match sub.as_str() {
                 "new" => args_task::task_new(&mut common, &mut it),
+                "supervise" => args_task::task_supervise(&mut common, &mut it),
                 "pause" => args_task::task_state(&mut common, &mut it, TaskStateChange::Paused),
                 "resume" => args_task::task_state(&mut common, &mut it, TaskStateChange::Resumed),
                 "abandon" => {
@@ -758,6 +770,8 @@ pub fn parse(args: &[String]) -> Result<(Common, Cmd), Fail> {
             }
         }
         "deliver" => args_task::deliver(&mut common, &mut it),
+        "verdict" => args_task::verdict(&mut common, &mut it),
+        "dispute" => args_task::dispute(&mut common, &mut it),
         "block" => args_task::block(&mut common, &mut it),
         "review" => args_task::review(&mut common, &mut it),
         "finding" => args_task::finding(&mut common, &mut it),

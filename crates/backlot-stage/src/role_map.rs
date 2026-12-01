@@ -118,6 +118,8 @@ pub fn carries(cmd: &Cmd) -> bool {
         | Cmd::Block { .. }
         | Cmd::Review { .. }
         | Cmd::Finding { .. }
+        | Cmd::Verdict { .. }
+        | Cmd::Dispute { .. }
         | Cmd::Cast { .. }
         | Cmd::Report { .. }
         | Cmd::Status { .. }
@@ -135,7 +137,7 @@ pub fn carries(cmd: &Cmd) -> bool {
         | Cmd::Resume { .. }
         | Cmd::Decide { .. } => true,
         Cmd::Card(CardCmd::Show { .. }) => true,
-        Cmd::TaskNew { .. } => true,
+        Cmd::TaskNew { .. } | Cmd::TaskSupervise => true,
         Cmd::TaskState {
             change: TaskStateChange::Paused | TaskStateChange::Resumed | TaskStateChange::Abandoned,
             ..
@@ -245,16 +247,41 @@ pub fn to_action(cmd: &Cmd, task: Option<String>) -> Result<RoleAction, Fail> {
             delivery: *delivery,
             findings: read_named(findings, "--findings")?,
         },
+        Cmd::Verdict {
+            verdict,
+            report,
+            findings,
+            usage,
+        } => RoleAction::Verdict {
+            task,
+            verdict: *verdict,
+            report: read_named(report, "--report")?,
+            findings: match findings {
+                Some(f) => Some(read_named(f, "--findings")?),
+                None => None,
+            },
+            usage: usage.clone(),
+        },
+        Cmd::Dispute { reason } => RoleAction::Dispute {
+            task,
+            reason: reason.clone(),
+        },
+        Cmd::TaskSupervise => RoleAction::TaskSupervise {
+            task: task
+                .ok_or_else(|| crate::args::usage("missing --task", crate::args_usage::U_TASK))?,
+        },
         Cmd::TaskNew {
             title,
             task_kind,
             acceptance_file,
             depends_on,
+            supervised,
         } => RoleAction::TaskNew {
             title: title.clone(),
             task_kind: task_kind.clone(),
             acceptance: read_named(acceptance_file, "--acceptance-file")?,
             depends_on: depends_on.clone(),
+            supervised: *supervised,
         },
         Cmd::TaskState { change, reason } => RoleAction::TaskState {
             task,

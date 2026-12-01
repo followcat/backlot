@@ -26,7 +26,8 @@ fn every_stage_reason_is_classified() {
         | reasons::XDG_CONFIG_HOME_SET
         | reasons::OUTWARD_ACTION
         | reasons::NO_PROGRESS
-        | reasons::MACHINE_LINE_DOWN => Info,
+        | reasons::MACHINE_LINE_DOWN
+        | reasons::SUPERVISION_SKIPPED => Info,
         _ => NeedsYou,
     };
     for reason in reasons::ALL {

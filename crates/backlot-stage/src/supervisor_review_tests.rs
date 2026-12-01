@@ -1,0 +1,1071 @@
+//! Fail-first tests for Supervisor Phase 2: Review (审片).
+//! Neutral fixture names only: `acme-shop`, `alice`, `host-a`.
+
+use std::collections::BTreeMap;
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use backlot_model::EventBy;
+use backlot_model::event::{ActorIdentity, EventKind};
+use backlot_model::state::TaskStatus;
+use hc_proto::client::Client;
+use hc_proto::codec::Reader;
+use hc_proto::frame::{Frame, Kind};
+use serde_json::{Value, json};
+use tokio::io::AsyncWriteExt;
+
+use crate::cli::Env;
+use crate::cli_testkit::*;
+use crate::daemon::Stage;
+use crate::guard::run_in;
+use crate::ratelimit::AGENT_ERROR;
+use crate::store::{self, Pending};
+
+const SUPERVISED_CAST: &str = r#"
+mode = "standard"
+design_gate = "off"
+rework_cap = 2
+
+[producer]
+runner = "fake"
+model = "model-p"
+effort = "high"
+permission_profile = "standard"
+
+[director]
+runner = "fake"
+model = "model-d"
+effort = "high"
+permission_profile = "standard"
+
+[writer]
+runner = "fake"
+model = "model-w"
+effort = "high"
+permission_profile = "standard"
+
+[supervisor]
+runner = "fake"
+model = "model-s"
+effort = "high"
+permission_profile = "standard"
+
+[[candidates]]
+name = "actor-a"
+runner = "fake"
+model = "model-a"
+effort = "high"
+permission_profile = "worktree"
+
+[[candidates]]
+name = "actor-b"
+runner = "fake"
+model = "model-b"
+effort = "high"
+permission_profile = "worktree"
+"#;
+
+async fn fake_stage(base: &Path) -> Stage {
+    let (core_side, client_side) = tokio::io::duplex(64 * 1024);
+    tokio::spawn(async move {
+        let (read, mut write) = tokio::io::split(core_side);
+        let mut reader = Reader::new(read);
+        let Some(Ok(hello_bytes)) = Some(reader.read_line().await) else {
+            return;
+        };
+        let Ok(Some(hello_line)) = Ok::<_, ()>(hello_bytes) else {
+            return;
+        };
+        let req: Value = serde_json::from_slice(&hello_line).unwrap();
+        assert_eq!(req["method"], "hello");
+        let hello = serde_json::to_vec(&json!({
+            "jsonrpc": "2.0",
+            "id": req["id"],
+            "result": {
+                "generation": 1,
+                "version": "fake-core 0.0",
+                "framed": true,
+                "core": {"id": "core-fake-1", "name": "fake-core"},
+                "methods": [
+                    "terminal.run",
+                    "terminal.close",
+                    "terminal.kill",
+                    "terminal.rm",
+                    "terminal.send",
+                    "terminal.keys",
+                    "terminal.label",
+                    "terminal.list",
+                    "terminal.read",
+                    "events.subscribe"
+                ],
+                "features": [],
+            }
+        }))
+        .unwrap();
+        let _ = write.write_all(&hello).await;
+        let _ = write.write_all(b"\n").await;
+
+        let mut term_seq = 0u64;
+        while let Ok(Some(frame)) = reader.read_frame().await {
+            if frame.channel != 0 || frame.kind != Kind::Data {
+                continue;
+            }
+            let req: Value = serde_json::from_slice(&frame.payload).unwrap();
+            let method = req["method"].as_str().unwrap_or("");
+            let result = match method {
+                "terminal.run" => {
+                    term_seq += 1;
+                    json!({
+                        "address": format!("fake://term-{term_seq}"),
+                        "name": req["params"]["name"],
+                        "labels": {},
+                        "argv": [],
+                        "cwd": "",
+                        "state": "live",
+                    })
+                }
+                "terminal.list" => json!({"terminals": []}),
+                "terminal.read" => json!({"text": ""}),
+                _ => json!({}),
+            };
+            let reply = serde_json::to_vec(&json!({
+                "jsonrpc": "2.0",
+                "id": req["id"],
+                "result": result,
+            }))
+            .unwrap();
+            if write
+                .write_all(&Frame::data(0, reply).encode())
+                .await
+                .is_err()
+            {
+                break;
+            }
+        }
+    });
+    let (read, write) = tokio::io::split(client_side);
+    let client = Client::open(Box::pin(read), Box::pin(write), None)
+        .await
+        .unwrap();
+    let mut stage = Stage::for_test(client);
+    stage.base = base.to_path_buf();
+    stage
+}
+
+fn tick(base: &Path, now_ms: u64) {
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    rt.block_on(async {
+        let mut stage = fake_stage(base).await;
+        stage.tick_at(&Default::default(), now_ms).await.unwrap();
+    });
+}
+
+fn setup_studio_with_repo(scratch: &Scratch, env: &Env, cast_toml: &str) -> PathBuf {
+    let repo = shared_repo(scratch);
+    let cast = fixture(scratch, "cast.toml", cast_toml);
+    ok(
+        env,
+        &format!(
+            "studio new --title Shop --repo {} --cast {cast}",
+            repo.display()
+        ),
+    );
+    let req = fixture(scratch, "req.md", "# Requirements\nBuild widget\n");
+    ok(
+        env,
+        &format!("req revise --file {req} --summary initial --as producer"),
+    );
+    repo
+}
+
+fn append_event(base: &Path, role: &str, kind: EventKind) {
+    let dir = store::studio_dir(base, "acme-shop");
+    store::append(&dir, move |_, _| {
+        Ok::<_, std::convert::Infallible>(Pending {
+            event: backlot_model::NewEvent::new(EventBy::role(role), kind),
+            files: Vec::new(),
+        })
+    })
+    .unwrap();
+}
+
+#[test]
+fn cast_review_modes_parse_default_refuse_and_show() {
+    let (scratch, env) = scratch();
+    // Default omits `review` in `cast show`.
+    let cast_default = fixture(&scratch, "cast-default.toml", SUPERVISED_CAST);
+    ok(
+        &env,
+        &format!("studio new --title Shop --repo /home/user/acme-shop --cast {cast_default}"),
+    );
+    let shown = ok(&env, "studio cast show");
+    assert!(
+        !shown.contains("review ="),
+        "default review=\"all\" must be omitted by cast show: {shown}"
+    );
+
+    // Every valid mode parses; non-default modes print in `cast show`.
+    for mode in ["all", "high", "requested", "off"] {
+        let toml = SUPERVISED_CAST.replace(
+            "permission_profile = \"standard\"\n\n[[candidates]]",
+            &format!("permission_profile = \"standard\"\nreview = \"{mode}\"\n\n[[candidates]]"),
+        );
+        let path = fixture(&scratch, &format!("cast-{mode}.toml"), &toml);
+        let parsed = crate::commands::read_cast(Path::new(&path))
+            .unwrap_or_else(|e| panic!("review={mode} failed to parse: {}", e.message()));
+        assert!(parsed.supervisor.is_some());
+        if mode != "all" {
+            ok(&env, &format!("studio cast set --file {path}"));
+            let shown_mode = ok(&env, "studio cast show");
+            assert!(
+                shown_mode.contains(&format!("review = \"{mode}\"")),
+                "expected review = \"{mode}\" in cast show:\n{shown_mode}"
+            );
+        }
+    }
+
+    // Back to default omits `review` again.
+    ok(&env, &format!("studio cast set --file {cast_default}"));
+    let shown_back = ok(&env, "studio cast show");
+    assert!(!shown_back.contains("review ="), "{shown_back}");
+
+    // Unknown value refused by name.
+    let bogus = SUPERVISED_CAST.replace(
+        "permission_profile = \"standard\"\n\n[[candidates]]",
+        "permission_profile = \"standard\"\nreview = \"always\"\n\n[[candidates]]",
+    );
+    let bogus_path = fixture(&scratch, "cast-bogus.toml", &bogus);
+    let err = crate::commands::read_cast(Path::new(&bogus_path))
+        .expect_err("invalid review must be refused")
+        .message()
+        .to_string();
+    assert!(
+        err.contains("always"),
+        "refusal should name invalid value 'always': {err}"
+    );
+
+    // Phase 1 ledger without `review` field replays unchanged cleanly.
+    let sdir = store::studio_dir(&scratch.dir, "acme-shop");
+    let raw_before = fs::read_to_string(sdir.join("events.jsonl")).unwrap();
+    let line1 = raw_before.lines().next().unwrap();
+    let parsed_ev: backlot_model::Event = serde_json::from_str(line1).unwrap();
+    assert_eq!(serde_json::to_string(&parsed_ev).unwrap(), line1);
+}
+
+#[test]
+fn supervised_all_accept_holds_creates_audit_and_pass_completes() {
+    let (scratch, env) = scratch();
+    setup_studio_with_repo(&scratch, &env, SUPERVISED_CAST);
+    let integ = shared_area(&scratch, "integration");
+
+    // Pre-seed consult session on fixed `supervisor` seat to ensure audit uses a fresh session.
+    append_event(
+        &scratch.dir,
+        "stage",
+        EventKind::RoleStarted {
+            role: "supervisor".into(),
+            terminal: Some("bl-acme-shop-supervisor".into()),
+            actor: Some(ActorIdentity {
+                runner: "fake".into(),
+                runner_version: None,
+                model: "model-s".into(),
+                effort: Some("high".into()),
+                permission_profile: "standard".into(),
+            }),
+            session_id: Some("consult-sess-99".into()),
+            reason: Some("consult".into()),
+            prompt_hash: None,
+        },
+    );
+
+    let acc1 = fixture(
+        &scratch,
+        "acc1.md",
+        "# T1 Acceptance\n- Implement foo() returning 42.\n",
+    );
+    ok(
+        &env,
+        &format!("task new --title BuildFoo --kind feature --acceptance-file {acc1} --as director"),
+    );
+    ok(&env, "cast --task t1 --actor actor-a --as director");
+    let w1 = shared_area(&scratch, "t1");
+    let c1 = commit_in(&w1, "feat1");
+    let rep1 = fixture(&scratch, "rep1.md", "Implemented foo()\n");
+    ok(
+        &env,
+        &format!("deliver --commits {c1}^..{c1} --report {rep1} --as actor-t1-c1 --task t1"),
+    );
+
+    // Dependent task t2 cannot be cast while t1 is pending supervision.
+    let acc2 = fixture(&scratch, "acc2.md", "# T2 Acceptance\n- Use foo()\n");
+    ok(
+        &env,
+        &format!(
+            "task new --title UseFoo --kind feature --acceptance-file {acc2} --depends-on t1 --as director"
+        ),
+    );
+
+    // Director accepts t1 -> becomes pending supervision, NOT closed/accepted yet.
+    ok(
+        &env,
+        "review --task t1 --delivery 1 --verdict accepted --conclusion good --as director",
+    );
+    let status_v: Value = serde_json::from_str(&ok(&env, "status --json")).unwrap();
+    assert_eq!(status_v["tasks"]["t1"]["status"], "pending_supervision");
+    assert!(status_v["finished"].is_null());
+
+    // Integration of t1 is held behind supervision finishing:
+    // 1) dependent cast t2 is refused
+    let dep_refused = refused(&env, "cast --task t2 --actor actor-a --as director");
+    assert!(
+        dep_refused.contains("t1"),
+        "expected dependency hold on t1, got: {dep_refused}"
+    );
+    // 2) guard refuses merging t1 branch into integration while pending supervision
+    let mut guard_vars = env.vars.clone();
+    guard_vars.insert("BACKLOT_ROLE".into(), "director".into());
+    guard_vars.insert("PATH".into(), std::env::var("PATH").unwrap_or_default());
+    let guard_env = Env { vars: guard_vars };
+    let (g_code, g_msg) = run_in(
+        &["git".into(), "merge".into(), "backlot/acme-shop/t1".into()],
+        &guard_env,
+        &integ,
+        false,
+    );
+    assert_ne!(
+        g_code,
+        std::process::ExitCode::SUCCESS,
+        "guard must refuse merging pending_supervision branch into integration: {g_msg:?}"
+    );
+    assert!(
+        g_msg
+            .as_deref()
+            .unwrap_or("")
+            .contains("pending supervision"),
+        "expected pending supervision refusal, got: {g_msg:?}"
+    );
+
+    // Stage tick creates audit task t3 (--kind audit, --readonly, candidate supervisor, fresh session)
+    // and generates acceptance carrying build acceptance + range + evidence rule.
+    tick(&scratch.dir, 10_000);
+    let state = store::load_state(&store::studio_dir(&scratch.dir, "acme-shop")).unwrap();
+    assert!(
+        state.tasks.contains_key("t3"),
+        "stage should create audit task t3: {:?}",
+        state.tasks.keys().collect::<Vec<_>>()
+    );
+    let t3 = &state.tasks["t3"];
+    assert_eq!(t3.task_kind, "audit");
+    let cast3 = t3.cast.as_ref().expect("audit t3 cast");
+    assert_eq!(cast3.candidate, "supervisor");
+    assert_eq!(cast3.actor.runner, "fake");
+    assert_eq!(cast3.actor.model, "model-s");
+    assert_eq!(cast3.actor.effort.as_deref(), Some("high"));
+    assert_eq!(cast3.actor.permission_profile, "readonly");
+
+    // Audit role is actor-t3-c1 in a fresh session (never consult seat's session).
+    let desired = crate::reconcile::reconcile("acme-shop", &state, &BTreeMap::new(), 11_000);
+    let start_t3 = desired
+        .iter()
+        .find_map(|a| match a {
+            crate::reconcile::Action::Start(s) if s.role == "actor-t3-c1" => Some(s),
+            _ => None,
+        })
+        .expect("reconcile wants actor-t3-c1");
+    assert_eq!(start_t3.resume, None, "audit must start in a fresh session");
+    assert_ne!(start_t3.terminal, "bl-acme-shop-supervisor");
+
+    // Generated audit acceptance carries build acceptance, commit range, and evidence rule.
+    let sdir = store::studio_dir(&scratch.dir, "acme-shop");
+    let audit_acc = fs::read_to_string(sdir.join(&t3.acceptance)).unwrap();
+    assert!(
+        audit_acc.contains("Implement foo() returning 42."),
+        "{audit_acc}"
+    );
+    assert!(audit_acc.contains(&c1), "{audit_acc}");
+    assert!(audit_acc.to_lowercase().contains("evidence"), "{audit_acc}");
+
+    // Prepare readonly audit worktree & submit verdict: pass.
+    let _w3 = shared_area(&scratch, "t3");
+    let pass_argv = [
+        "verdict",
+        "--task",
+        "t3",
+        "--verdict",
+        "pass",
+        "--report",
+        "-",
+        "--as",
+        "actor-t3-c1",
+    ]
+    .map(String::from);
+    crate::cli::run_stdin(
+        &pass_argv,
+        &env,
+        Some("# Audit Pass\nAll checks verified; advisory note only.\n"),
+    )
+    .unwrap();
+
+    // t1 accept completes, t3 is terminal, and integration merge + dependent cast unblock.
+    let after_v: Value = serde_json::from_str(&ok(&env, "status --json")).unwrap();
+    assert_eq!(after_v["tasks"]["t1"]["status"], "accepted");
+    assert_eq!(after_v["tasks"]["t3"]["status"], "accepted");
+    let (g_after, g_after_msg) = run_in(
+        &[
+            "git".into(),
+            "merge".into(),
+            "backlot/acme-shop/t1".into(),
+            "--no-edit".into(),
+        ],
+        &guard_env,
+        &integ,
+        false,
+    );
+    assert_eq!(
+        g_after,
+        std::process::ExitCode::SUCCESS,
+        "after audit pass, integration merge must be allowed: {g_after_msg:?}"
+    );
+    ok(&env, "cast --task t2 --actor actor-a --as director");
+}
+
+#[test]
+fn audit_changes_requested_evidence_rule_rework_and_cap() {
+    let (scratch, env) = scratch();
+    // Set rework_cap = 1 so one audit send-back + second send-back hits cap.
+    let cast_cap1 = SUPERVISED_CAST.replace("rework_cap = 2", "rework_cap = 1");
+    setup_studio_with_repo(&scratch, &env, &cast_cap1);
+    let acc = fixture(&scratch, "acc.md", "# Acceptance\nReturn non-zero\n");
+    ok(
+        &env,
+        &format!("task new --title FixBug --kind fix --acceptance-file {acc} --as director"),
+    );
+    ok(&env, "cast --task t1 --actor actor-a --as director");
+    let w1 = shared_area(&scratch, "t1");
+
+    // Round 1 -> deliver -> director accepts -> audit created (t2).
+    let c1 = commit_in(&w1, "v1");
+    let rep1 = fixture(&scratch, "rep1.md", "fixed v1\n");
+    ok(
+        &env,
+        &format!("deliver --commits {c1}^..{c1} --report {rep1} --as actor-t1-c1 --task t1"),
+    );
+    ok(
+        &env,
+        "review --task t1 --delivery 1 --verdict accepted --conclusion ok --as director",
+    );
+    tick(&scratch.dir, 10_000);
+    let _w2 = shared_area(&scratch, "t2");
+
+    // changes-requested WITHOUT findings refuses.
+    let err_none = refused(
+        &env,
+        &format!("verdict --task t2 --verdict changes-requested --report {rep1} --as actor-t2-c1"),
+    );
+    assert!(
+        err_none.to_lowercase().contains("evidence"),
+        "missing findings must refuse naming evidence: {err_none}"
+    );
+
+    // changes-requested with finding WITHOUT evidence refuses.
+    let no_ev = fixture(
+        &scratch,
+        "no-ev.json",
+        r#"[{"id":"F1","summary":"looks suspicious","severity":"medium"}]"#,
+    );
+    let err_no_ev = refused(
+        &env,
+        &format!(
+            "verdict --task t2 --verdict changes-requested --report {rep1} --findings {no_ev} --as actor-t2-c1"
+        ),
+    );
+    assert!(
+        err_no_ev.to_lowercase().contains("evidence"),
+        "finding without evidence must refuse: {err_no_ev}"
+    );
+
+    // changes-requested WITH valid evidence succeeds and sends t1 back to rework (Running, round 1 of 1).
+    let with_ev = fixture(
+        &scratch,
+        "with-ev.json",
+        r#"[{"id":"F1","summary":"returns zero","severity":"high","cause":"delivery_defect","evidence":{"command":"cargo test","output":"assertion failed: got 0"}}]"#,
+    );
+    ok(
+        &env,
+        &format!(
+            "verdict --task t2 --verdict changes-requested --report {rep1} --findings {with_ev} --as actor-t2-c1"
+        ),
+    );
+    let sdir = store::studio_dir(&scratch.dir, "acme-shop");
+    let s1 = store::load_state(&sdir).unwrap();
+    assert_eq!(s1.tasks["t1"].status, TaskStatus::Running);
+    assert_eq!(s1.tasks["t1"].rework_rounds, 1);
+    let notices = crate::notices::owed(&s1, &sdir);
+    assert!(
+        notices
+            .iter()
+            .any(|n| n.to == "actor-t1-c1" && n.label == "rework" && n.body.contains("F1")),
+        "build actor must get rework notice with audit finding F1: {notices:?}"
+    );
+
+    // Round 2 -> deliver -> director accepts -> second audit (t3) requests changes again -> hits rework_cap -> AtCap (person).
+    let c2 = commit_in(&w1, "v2");
+    let rep2 = fixture(&scratch, "rep2.md", "fixed v2\n");
+    ok(
+        &env,
+        &format!("deliver --commits {c2}^..{c2} --report {rep2} --as actor-t1-c1 --task t1"),
+    );
+    ok(
+        &env,
+        "review --task t1 --delivery 2 --verdict accepted --conclusion ok2 --as director",
+    );
+    tick(&scratch.dir, 20_000);
+    let _w3 = shared_area(&scratch, "t3");
+    ok(
+        &env,
+        &format!(
+            "verdict --task t3 --verdict changes-requested --report {rep2} --findings {with_ev} --as actor-t3-c1"
+        ),
+    );
+    let s2 = store::load_state(&sdir).unwrap();
+    assert_eq!(s2.tasks["t1"].status, TaskStatus::AtCap);
+    let cap_notices = crate::notices::owed(&s2, &sdir);
+    assert!(
+        cap_notices
+            .iter()
+            .any(|n| n.to == "producer" && n.label == "at-cap"),
+        "capped task must escalate to producer/person: {cap_notices:?}"
+    );
+}
+
+#[test]
+fn selection_modes_high_requested_readonly_and_no_supervisor() {
+    // 1) high mode: normal priority accepts straight away; high priority triggers pending_supervision.
+    {
+        let (scratch, env) = scratch();
+        let cast_high = SUPERVISED_CAST.replace(
+            "permission_profile = \"standard\"\n\n[[candidates]]",
+            "permission_profile = \"standard\"\nreview = \"high\"\n\n[[candidates]]",
+        );
+        setup_studio_with_repo(&scratch, &env, &cast_high);
+        let acc = fixture(&scratch, "acc.md", "# Acc\n");
+        let rep = fixture(&scratch, "rep.md", "done\n");
+
+        ok(
+            &env,
+            &format!("task new --title LowP --kind feature --acceptance-file {acc} --as director"),
+        );
+        ok(&env, "cast --task t1 --actor actor-a --as director");
+        let w1 = shared_area(&scratch, "t1");
+        let c1 = commit_in(&w1, "low");
+        ok(
+            &env,
+            &format!("deliver --commits {c1}^..{c1} --report {rep} --as actor-t1-c1 --task t1"),
+        );
+        ok(
+            &env,
+            "review --task t1 --delivery 1 --verdict accepted --conclusion ok --as director",
+        );
+        let st1: Value = serde_json::from_str(&ok(&env, "status --json")).unwrap();
+        assert_eq!(st1["tasks"]["t1"]["status"], "accepted");
+
+        ok(
+            &env,
+            &format!("task new --title HighP --kind feature --acceptance-file {acc} --as director"),
+        );
+        ok(
+            &env,
+            "cast --task t2 --actor actor-a --priority high --as director",
+        );
+        let w2 = shared_area(&scratch, "t2");
+        let c2 = commit_in(&w2, "high");
+        ok(
+            &env,
+            &format!("deliver --commits {c2}^..{c2} --report {rep} --as actor-t2-c1 --task t2"),
+        );
+        ok(
+            &env,
+            "review --task t2 --delivery 1 --verdict accepted --conclusion ok --as director",
+        );
+        let st2: Value = serde_json::from_str(&ok(&env, "status --json")).unwrap();
+        assert_eq!(st2["tasks"]["t2"]["status"], "pending_supervision");
+    }
+
+    // 2) requested mode: task new --supervised AND task supervise --task t2 trigger supervision; unmarked does not;
+    //    readonly & --kind audit are never supervised even under "all".
+    {
+        let (scratch, env) = scratch();
+        let cast_req = SUPERVISED_CAST.replace(
+            "permission_profile = \"standard\"\n\n[[candidates]]",
+            "permission_profile = \"standard\"\nreview = \"requested\"\n\n[[candidates]]",
+        );
+        setup_studio_with_repo(&scratch, &env, &cast_req);
+        let acc = fixture(&scratch, "acc.md", "# Acc\n");
+        let rep = fixture(&scratch, "rep.md", "done\n");
+
+        // t1 unflagged -> immediate accept
+        ok(
+            &env,
+            &format!("task new --title Plain --kind feature --acceptance-file {acc} --as director"),
+        );
+        ok(&env, "cast --task t1 --actor actor-a --as director");
+        let w1 = shared_area(&scratch, "t1");
+        let c1 = commit_in(&w1, "plain");
+        ok(
+            &env,
+            &format!("deliver --commits {c1}^..{c1} --report {rep} --as actor-t1-c1 --task t1"),
+        );
+        ok(
+            &env,
+            "review --task t1 --delivery 1 --verdict accepted --conclusion ok --as director",
+        );
+        assert_eq!(
+            store::load_state(&store::studio_dir(&scratch.dir, "acme-shop"))
+                .unwrap()
+                .tasks["t1"]
+                .status,
+            TaskStatus::Accepted
+        );
+
+        // t2 via `task new --supervised`
+        ok(
+            &env,
+            &format!(
+                "task new --title SupNew --kind feature --acceptance-file {acc} --supervised --as director"
+            ),
+        );
+        ok(&env, "cast --task t2 --actor actor-a --as director");
+        let w2 = shared_area(&scratch, "t2");
+        let c2 = commit_in(&w2, "supnew");
+        ok(
+            &env,
+            &format!("deliver --commits {c2}^..{c2} --report {rep} --as actor-t2-c1 --task t2"),
+        );
+        ok(
+            &env,
+            "review --task t2 --delivery 1 --verdict accepted --conclusion ok --as director",
+        );
+        let st2: Value = serde_json::from_str(&ok(&env, "status --json")).unwrap();
+        assert_eq!(st2["tasks"]["t2"]["status"], "pending_supervision");
+
+        // t3 via `task supervise --task t3`
+        ok(
+            &env,
+            &format!(
+                "task new --title SupFlag --kind feature --acceptance-file {acc} --as director"
+            ),
+        );
+        ok(&env, "task supervise --task t3 --as director");
+        ok(&env, "cast --task t3 --actor actor-a --as director");
+        let w3 = shared_area(&scratch, "t3");
+        let c3 = commit_in(&w3, "supflag");
+        ok(
+            &env,
+            &format!("deliver --commits {c3}^..{c3} --report {rep} --as actor-t3-c1 --task t3"),
+        );
+        ok(
+            &env,
+            "review --task t3 --delivery 1 --verdict accepted --conclusion ok --as director",
+        );
+        let st3: Value = serde_json::from_str(&ok(&env, "status --json")).unwrap();
+        assert_eq!(st3["tasks"]["t3"]["status"], "pending_supervision");
+    }
+
+    // 3) "all" never supervises readonly or --kind audit or deliveries under supervisor's own identity.
+    {
+        let (scratch, env) = scratch();
+        setup_studio_with_repo(&scratch, &env, SUPERVISED_CAST);
+        let acc = fixture(&scratch, "acc.md", "# Acc\n");
+        let rep = fixture(&scratch, "rep.md", "done\n");
+
+        // readonly non-audit task
+        ok(
+            &env,
+            &format!(
+                "task new --title RoRead --kind analysis --acceptance-file {acc} --as director"
+            ),
+        );
+        ok(
+            &env,
+            "cast --task t1 --actor actor-a --readonly --as director",
+        );
+        let _w1 = shared_area(&scratch, "t1");
+        ok(
+            &env,
+            &format!("deliver --report {rep} --as actor-t1-c1 --task t1"),
+        );
+        ok(
+            &env,
+            "review --task t1 --delivery 1 --verdict accepted --conclusion ok --as director",
+        );
+        assert_eq!(
+            store::load_state(&store::studio_dir(&scratch.dir, "acme-shop"))
+                .unwrap()
+                .tasks["t1"]
+                .status,
+            TaskStatus::Accepted
+        );
+
+        // --kind audit task
+        ok(
+            &env,
+            &format!(
+                "task new --title ManAudit --kind audit --acceptance-file {acc} --as director"
+            ),
+        );
+        ok(
+            &env,
+            "cast --task t2 --actor actor-a --readonly --as director",
+        );
+        let _w2 = shared_area(&scratch, "t2");
+        ok(
+            &env,
+            &format!("deliver --report {rep} --as actor-t2-c1 --task t2"),
+        );
+        ok(
+            &env,
+            "review --task t2 --delivery 1 --verdict accepted --conclusion ok --as director",
+        );
+        assert_eq!(
+            store::load_state(&store::studio_dir(&scratch.dir, "acme-shop"))
+                .unwrap()
+                .tasks["t2"]
+                .status,
+            TaskStatus::Accepted
+        );
+
+        // Delivery under supervisor's own identity (take-over independence)
+        let (sc_sup, env_sup) = crate::cli_testkit::scratch();
+        let sup_cast = format!(
+            "{SUPERVISED_CAST}\n[[candidates]]\nname = \"actor-sup\"\nrunner = \"fake\"\nmodel = \"model-s\"\neffort = \"high\"\npermission_profile = \"standard\"\n"
+        );
+        setup_studio_with_repo(&sc_sup, &env_sup, &sup_cast);
+        let acc3 = fixture(&sc_sup, "acc3.md", "# Acc\n");
+        let rep3 = fixture(&sc_sup, "rep3.md", "done\n");
+        ok(
+            &env_sup,
+            &format!(
+                "task new --title SelfSup --kind feature --acceptance-file {acc3} --as director"
+            ),
+        );
+        ok(&env_sup, "cast --task t1 --actor actor-sup --as director");
+        let w3 = work_area(&sc_sup, "t1");
+        let c3 = commit_in(&w3, "sup-work");
+        ok(
+            &env_sup,
+            &format!("deliver --commits {c3}^..{c3} --report {rep3} --as actor-t1-c1 --task t1"),
+        );
+        ok(
+            &env_sup,
+            "review --task t1 --delivery 1 --verdict accepted --conclusion ok --as director",
+        );
+        let sdir3 = store::studio_dir(&sc_sup.dir, "acme-shop");
+        assert_eq!(
+            store::load_state(&sdir3).unwrap().tasks["t1"].status,
+            TaskStatus::Accepted
+        );
+    }
+
+    // 4) Studio without [supervisor] behaves unchanged.
+    {
+        let (scratch, env) = scratch();
+        setup_studio_with_repo(
+            &scratch,
+            &env,
+            &format!("design_gate = \"off\"\n{CAST_TOML}"),
+        );
+        let acc = fixture(&scratch, "acc.md", "# Acc\n");
+        let rep = fixture(&scratch, "rep.md", "done\n");
+        ok(
+            &env,
+            &format!("task new --title Unsup --kind feature --acceptance-file {acc} --as director"),
+        );
+        ok(&env, "cast --task t1 --actor actor-a --as director");
+        let w1 = work_area(&scratch, "t1");
+        let c1 = commit_in(&w1, "unsup");
+        ok(
+            &env,
+            &format!("deliver --commits {c1}^..{c1} --report {rep} --as actor-t1-c1 --task t1"),
+        );
+        ok(
+            &env,
+            "review --task t1 --delivery 1 --verdict accepted --conclusion ok --as director",
+        );
+        assert_eq!(
+            store::load_state(&store::studio_dir(&scratch.dir, "acme-shop"))
+                .unwrap()
+                .tasks["t1"]
+                .status,
+            TaskStatus::Accepted
+        );
+    }
+}
+
+#[test]
+fn dispute_once_per_audit_card_uphold_and_overrule() {
+    // Subcase A: uphold (cancel dispute card) -> rework; second dispute refused; role cannot apply card.
+    {
+        let (scratch, env) = scratch();
+        setup_studio_with_repo(&scratch, &env, SUPERVISED_CAST);
+        let acc = fixture(&scratch, "acc.md", "# Acc\nCheck edge case\n");
+        let rep = fixture(&scratch, "rep.md", "done\n");
+        ok(
+            &env,
+            &format!("task new --title Edge --kind feature --acceptance-file {acc} --as director"),
+        );
+        ok(&env, "cast --task t1 --actor actor-a --as director");
+        let w1 = shared_area(&scratch, "t1");
+        let c1 = commit_in(&w1, "edge");
+        ok(
+            &env,
+            &format!("deliver --commits {c1}^..{c1} --report {rep} --as actor-t1-c1 --task t1"),
+        );
+        ok(
+            &env,
+            "review --task t1 --delivery 1 --verdict accepted --conclusion clean --as director",
+        );
+        tick(&scratch.dir, 10_000);
+        let _w2 = shared_area(&scratch, "t2");
+        let findings = fixture(
+            &scratch,
+            "f.json",
+            r#"[{"id":"F9","summary":"edge panic","severity":"high","cause":"delivery_defect","evidence":"test_edge panicked at line 12"}]"#,
+        );
+        ok(
+            &env,
+            &format!(
+                "verdict --task t2 --verdict changes-requested --report {rep} --findings {findings} --as actor-t2-c1"
+            ),
+        );
+
+        ok(
+            &env,
+            "dispute --task t1 --reason false-positive-on-test-fixture --as director",
+        );
+        // Second dispute on same audit is refused.
+        let second = refused(&env, "dispute --task t1 --reason try-again --as director");
+        assert!(
+            second.contains("already been disputed") || second.contains("once"),
+            "{second}"
+        );
+
+        // Card exists in hollywood and carries finding, director reason, and range.
+        let list = ok(&env, "card list");
+        let card_id = list
+            .split_whitespace()
+            .find(|w| w.starts_with('c') && w[1..].chars().all(|c| c.is_ascii_digit()))
+            .expect("dispute card id")
+            .to_string();
+        let shown = ok(&env, &format!("card show {card_id}"));
+        assert!(shown.contains("F9"), "card missing finding: {shown}");
+        assert!(
+            shown.contains("false-positive-on-test-fixture"),
+            "card missing director reason: {shown}"
+        );
+        assert!(shown.contains(&c1), "card missing range: {shown}");
+
+        // Applying or cancelling card as director is refused (person-only).
+        let role_apply = refused(&env, &format!("card apply {card_id} --as director"));
+        assert!(role_apply.contains("user"), "{role_apply}");
+
+        // Person upholds audit (cancels dispute) -> tick executes -> rework triggers on t1.
+        ok(
+            &env,
+            &format!("card cancel {card_id} --reason audit-is-right --as user"),
+        );
+        tick(&scratch.dir, 20_000);
+        let sdir = store::studio_dir(&scratch.dir, "acme-shop");
+        let state = store::load_state(&sdir).unwrap();
+        assert_eq!(state.tasks["t1"].status, TaskStatus::Running);
+        let notices = crate::notices::owed(&state, &sdir);
+        assert!(
+            notices
+                .iter()
+                .any(|n| n.to == "actor-t1-c1" && n.label == "rework"),
+            "uphold must trigger rework notice: {notices:?}"
+        );
+
+        // Second dispute still refused even after uphold.
+        let after_uphold = refused(&env, "dispute --task t1 --reason retry --as director");
+        assert!(
+            after_uphold.contains("already been disputed") || after_uphold.contains("once"),
+            "{after_uphold}"
+        );
+    }
+
+    // Subcase B: overrule (apply dispute card) -> accept completes!
+    {
+        let (scratch, env) = scratch();
+        setup_studio_with_repo(&scratch, &env, SUPERVISED_CAST);
+        let acc = fixture(&scratch, "acc.md", "# Acc\n");
+        let rep = fixture(&scratch, "rep.md", "done\n");
+        ok(
+            &env,
+            &format!(
+                "task new --title OverruleMe --kind feature --acceptance-file {acc} --as director"
+            ),
+        );
+        ok(&env, "cast --task t1 --actor actor-a --as director");
+        let w1 = shared_area(&scratch, "t1");
+        let c1 = commit_in(&w1, "overrule");
+        ok(
+            &env,
+            &format!("deliver --commits {c1}^..{c1} --report {rep} --as actor-t1-c1 --task t1"),
+        );
+        ok(
+            &env,
+            "review --task t1 --delivery 1 --verdict partially-accepted --conclusion minor-doc-gap --as director",
+        );
+        tick(&scratch.dir, 10_000);
+        let _w2 = shared_area(&scratch, "t2");
+        let findings = fixture(
+            &scratch,
+            "f.json",
+            r#"[{"id":"F2","summary":"style nit","severity":"low","evidence":"checked diff line 3"}]"#,
+        );
+        ok(
+            &env,
+            &format!(
+                "verdict --task t2 --verdict changes-requested --report {rep} --findings {findings} --as actor-t2-c1"
+            ),
+        );
+        ok(
+            &env,
+            "dispute --task t1 --reason acceptable-gap --as director",
+        );
+        let list = ok(&env, "card list");
+        let card_id = list
+            .split_whitespace()
+            .find(|w| w.starts_with('c') && w[1..].chars().all(|c| c.is_ascii_digit()))
+            .expect("dispute card id")
+            .to_string();
+        ok(&env, &format!("card apply {card_id} --as user"));
+        tick(&scratch.dir, 20_000);
+        let state = store::load_state(&store::studio_dir(&scratch.dir, "acme-shop")).unwrap();
+        assert_eq!(
+            state.tasks["t1"].status,
+            TaskStatus::PartiallyAccepted,
+            "overrule completes accept with director's original verdict"
+        );
+    }
+}
+
+#[test]
+fn abandoned_or_twice_failed_audit_completes_with_supervision_skipped() {
+    // Subcase A: audit abandoned -> completes with `supervision skipped` info attention.
+    {
+        let (scratch, env) = scratch();
+        setup_studio_with_repo(&scratch, &env, SUPERVISED_CAST);
+        let acc = fixture(&scratch, "acc.md", "# Acc\n");
+        let rep = fixture(&scratch, "rep.md", "done\n");
+        ok(
+            &env,
+            &format!(
+                "task new --title SkipAbandon --kind feature --acceptance-file {acc} --as director"
+            ),
+        );
+        ok(&env, "cast --task t1 --actor actor-a --as director");
+        let w1 = shared_area(&scratch, "t1");
+        let c1 = commit_in(&w1, "abandon-audit");
+        ok(
+            &env,
+            &format!("deliver --commits {c1}^..{c1} --report {rep} --as actor-t1-c1 --task t1"),
+        );
+        ok(
+            &env,
+            "review --task t1 --delivery 1 --verdict accepted --conclusion ok --as director",
+        );
+        tick(&scratch.dir, 10_000);
+        ok(
+            &env,
+            "task abandon --task t2 --reason audit-stalled --as director",
+        );
+        tick(&scratch.dir, 20_000);
+        let state = store::load_state(&store::studio_dir(&scratch.dir, "acme-shop")).unwrap();
+        assert_eq!(state.tasks["t1"].status, TaskStatus::Accepted);
+        assert!(
+            state
+                .attention
+                .iter()
+                .any(|a| a.reason == "supervision skipped" && !a.needs_user),
+            "expected informational `supervision skipped` attention: {:?}",
+            state.attention
+        );
+    }
+
+    // Subcase B: audit fails once -> retries once cleanly (`c2`); fails second time -> `supervision skipped` + accept completes.
+    {
+        let (scratch, env) = scratch();
+        setup_studio_with_repo(&scratch, &env, SUPERVISED_CAST);
+        let acc = fixture(&scratch, "acc.md", "# Acc\n");
+        let rep = fixture(&scratch, "rep.md", "done\n");
+        ok(
+            &env,
+            &format!(
+                "task new --title FailTwice --kind feature --acceptance-file {acc} --as director"
+            ),
+        );
+        ok(&env, "cast --task t1 --actor actor-a --as director");
+        let w1 = shared_area(&scratch, "t1");
+        let c1 = commit_in(&w1, "fail-twice");
+        ok(
+            &env,
+            &format!("deliver --commits {c1}^..{c1} --report {rep} --as actor-t1-c1 --task t1"),
+        );
+        ok(
+            &env,
+            "review --task t1 --delivery 1 --verdict accepted --conclusion ok --as director",
+        );
+        tick(&scratch.dir, 10_000);
+
+        // First failure on audit c1 (`agent error` attention on `actor-t2-c1`).
+        append_event(
+            &scratch.dir,
+            "stage",
+            EventKind::AttentionRaised {
+                role: "actor-t2-c1".into(),
+                reason: AGENT_ERROR.into(),
+                detail: "runner crashed #1".into(),
+                needs_user: false,
+                account: None,
+                reset_at_ms: None,
+            },
+        );
+        tick(&scratch.dir, 20_000);
+        let mid_v: Value = serde_json::from_str(&ok(&env, "status --json")).unwrap();
+        assert_eq!(
+            mid_v["tasks"]["t1"]["status"], "pending_supervision",
+            "first audit failure retries instead of skipping"
+        );
+        let mid = store::load_state(&store::studio_dir(&scratch.dir, "acme-shop")).unwrap();
+        assert_eq!(mid.tasks["t2"].casts.len(), 2, "expected fresh retry c2");
+
+        // Second failure on audit c2 -> abandons audit & skips supervision, completing t1.
+        append_event(
+            &scratch.dir,
+            "stage",
+            EventKind::AttentionRaised {
+                role: "actor-t2-c2".into(),
+                reason: AGENT_ERROR.into(),
+                detail: "runner crashed #2".into(),
+                needs_user: false,
+                account: None,
+                reset_at_ms: None,
+            },
+        );
+        tick(&scratch.dir, 30_000);
+        let end = store::load_state(&store::studio_dir(&scratch.dir, "acme-shop")).unwrap();
+        assert_eq!(end.tasks["t1"].status, TaskStatus::Accepted);
+        assert_eq!(end.tasks["t2"].status, TaskStatus::Abandoned);
+        assert!(
+            end.attention
+                .iter()
+                .any(|a| a.reason == "supervision skipped" && !a.needs_user),
+            "expected informational `supervision skipped` attention: {:?}",
+            end.attention
+        );
+    }
+}

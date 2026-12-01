@@ -57,7 +57,9 @@ fn is_dash(path: &std::path::Path) -> bool {
 fn stdin_uses(cmd: &Cmd) -> Vec<&'static str> {
     let mut uses = Vec::new();
     match cmd {
-        Cmd::Deliver { report, .. } if is_dash(report) => uses.push("--report -"),
+        Cmd::Deliver { report, .. } | Cmd::Verdict { report, .. } if is_dash(report) => {
+            uses.push("--report -")
+        }
         Cmd::StudioNew { cast_file, ask, .. } => {
             if cast_file.as_deref().is_some_and(is_dash) {
                 uses.push("--cast -");
@@ -115,16 +117,17 @@ pub(crate) fn materialize(cmd: &mut Cmd, stdin: Option<&str>) -> Result<StagedIn
     };
     let mut staged = StagedInput { paths: Vec::new() };
 
-    if let Cmd::Deliver { report, .. } = cmd
-        && is_dash(report)
-    {
-        let body = body.as_deref().unwrap_or_default();
-        if body.trim().is_empty() {
-            return Err(Fail::refused("the report body is empty"));
+    match cmd {
+        Cmd::Deliver { report, .. } | Cmd::Verdict { report, .. } if is_dash(report) => {
+            let body = body.as_deref().unwrap_or_default();
+            if body.trim().is_empty() {
+                return Err(Fail::refused("the report body is empty"));
+            }
+            let path = stage_body("report", body, true)?;
+            *report = path.clone();
+            staged.push(path);
         }
-        let path = stage_body("report", body, true)?;
-        *report = path.clone();
-        staged.push(path);
+        _ => {}
     }
 
     match cmd {

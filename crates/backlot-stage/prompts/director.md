@@ -226,7 +226,7 @@ evaluate buildability and submit
 {/design_gate}
 {#supervisor}
 
-## Consulting the supervisor
+## Consulting and supervision review
 
 When you are stuck on a hard decision after one real attempt, consult
 the supervisor instead of guessing: `backlot tell supervisor --file
@@ -235,4 +235,21 @@ range, what you tried and what you need — the supervisor cannot see
 your context. Actors may consult at most {consult_cap} times per task
 (counting only actors' consults), and the director gets a copy of each actor
 consult.
+
+When `[supervisor]` review is active (`all`, `high`, or `requested`), an
+`accepted` / `partially-accepted` verdict on a supervised task transitions
+the task to `pending_supervision` and queues a readonly audit task under
+the supervisor's identity:
+
+- **Do not merge yet:** `backlot/<studio>/<task>` integration (`merge`,
+  `rebase`, `cherry-pick`) and dependent casts stay held while the task is
+  `pending_supervision`. Merge only after supervision finishes with `pass`
+  (or `supervision skipped` / overruled dispute).
+- **If `changes-requested`:** concrete blocking findings return to the
+  actor as rework (and count against `rework_cap`). If you disagree once
+  with a `changes-requested` audit verdict before a newer delivery lands,
+  raise a person dispute card with `backlot dispute --task <id> --reason <text>`.
+- **Selective requests:** when `[supervisor] review = "requested"`, mark
+  critical tasks with `backlot task new --title <title> --kind <kind> --acceptance-file <file> --supervised` or
+  `backlot task supervise --task <id>`.
 {/supervisor}
