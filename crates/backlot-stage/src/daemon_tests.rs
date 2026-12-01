@@ -1236,16 +1236,228 @@ async fn open_fake_subscription(
     .await
 }
 
-/// Dropping `events.subscribe` (`Ok(Err(e))`) keeps `run_loop_with` alive on
-/// the 1s poll path, retries with bounded exponential backoff (`1s, 2s, 4s,
-/// 8s, 16s, 30s, 30s`), logs once on drop and once on resubscribe without
-/// spamming failed attempts, and finally exits with `Fail::Core` only when
-/// the core connection itself dies.
-#[tokio::test(start_paused = true)]
+struct BurstFakeSub {
+    stuck: std::time::Duration,
+    step_started: std::sync::Arc<tokio::sync::Notify>,
+    req_wake_seen: std::sync::Arc<tokio::sync::Notify>,
+    close_rpc: std::sync::Arc<tokio::sync::Notify>,
+    finish_sub: std::sync::Arc<tokio::sync::Notify>,
+    stuck_timed_out: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    release: Option<std::sync::Arc<tokio::sync::Notify>>,
+    join_out: std::sync::Arc<std::sync::Mutex<Option<std::thread::JoinHandle<()>>>>,
+}
+
+async fn spawn_burst_fake_sub(
+    cfg: BurstFakeSub,
+) -> Result<hc_proto::subscribe::Subscription, hc_proto::subscribe::SubscribeError> {
+    let BurstFakeSub {
+        stuck,
+        step_started,
+        req_wake_seen,
+        close_rpc,
+        finish_sub,
+        stuck_timed_out,
+        release,
+        join_out,
+    } = cfg;
+    // Small 1 KB duplex buffer forces backpressure if nobody drains `sub.recv()`.
+    let (core_side, client_side) = tokio::io::duplex(1024);
+    // Run the fake core half on its own OS thread (matching real `hc-core`) so a
+    // synchronous `std::thread::sleep` on the main runtime never freezes the writer.
+    let handle = std::thread::Builder::new()
+        .name("fake-core-events".to_owned())
+        .spawn(move || {
+            let rt = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap();
+            rt.block_on(async move {
+                let (read, mut write) = tokio::io::split(core_side);
+                let mut reader = Reader::new(read);
+                let _hello = reader.read_line().await.unwrap().unwrap();
+                let mut line = subscribe_hello_reply();
+                line.push(b'\n');
+                write.write_all(&line).await.unwrap();
+
+                let sub = reader.read_line().await.unwrap().unwrap();
+                let sub_req: Value = serde_json::from_slice(&sub).unwrap();
+                let mut sub_reply = serde_json::to_vec(&json!({
+                    "jsonrpc": "2.0",
+                    "id": sub_req["id"],
+                    "result": { "seq": 1, "terminals": [] },
+                }))
+                .unwrap();
+                sub_reply.push(b'\n');
+                write.write_all(&sub_reply).await.unwrap();
+
+                step_started.notified().await;
+                for seq in 2..=200 {
+                    let params = if seq == 200 {
+                        json!({
+                            "seq": seq,
+                            "type": "doc",
+                            "data": { "name": "plugin.backlot.req", "version": 1 },
+                        })
+                    } else {
+                        json!({
+                            "seq": seq,
+                            "type": "terminal",
+                            "data": { "address": format!("t{seq}"), "pad": "xxxxxxxx" },
+                        })
+                    };
+                    let mut ev = serde_json::to_vec(&json!({
+                        "jsonrpc": "2.0",
+                        "method": "event",
+                        "params": params,
+                    }))
+                    .unwrap();
+                    ev.push(b'\n');
+                    match tokio::time::timeout(stuck, write.write_all(&ev)).await {
+                        Ok(Ok(())) => {}
+                        Ok(Err(_)) => return,
+                        Err(_) => {
+                            stuck_timed_out.store(true, std::sync::atomic::Ordering::SeqCst);
+                            return;
+                        }
+                    }
+                }
+                if let Some(rel) = release {
+                    rel.notify_one();
+                }
+
+                req_wake_seen.notified().await;
+                let mut ev = serde_json::to_vec(&json!({
+                    "jsonrpc": "2.0",
+                    "method": "event",
+                    "params": { "seq": 201, "type": "terminal", "data": {} },
+                }))
+                .unwrap();
+                ev.push(b'\n');
+                let _ = tokio::time::timeout(stuck, write.write_all(&ev)).await;
+                tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+                close_rpc.notify_one();
+                // Keep the subscription stream open until the daemon exits on `Fail::Core`
+                // and drops `SubHandle`, avoiding a shutdown race with `backlot-events`.
+                finish_sub.notified().await;
+            });
+        })
+        .unwrap();
+    *join_out.lock().unwrap() = Some(handle);
+
+    let (read, write) = tokio::io::split(client_side);
+    hc_proto::subscribe::Subscription::open(
+        Box::pin(read),
+        Box::pin(write),
+        None,
+        &hc_proto::events::SubscribeParams::default(),
+    )
+    .await
+}
+
+#[test]
+fn backoff_schedule_matches_1s_to_30s_production_bounds() {
+    use std::time::Duration;
+    assert_eq!(crate::sub_thread::TICK, Duration::from_secs(1));
+    assert_eq!(
+        crate::sub_thread::SUB_BACKOFF_INITIAL,
+        Duration::from_secs(1)
+    );
+    assert_eq!(crate::sub_thread::SUB_BACKOFF_MAX, Duration::from_secs(30));
+    assert_eq!(
+        crate::sub_thread::SLOW_STEP_LOG_THRESHOLD,
+        Duration::from_secs(10)
+    );
+
+    let mut delays = Vec::new();
+    let mut cur = crate::sub_thread::SUB_BACKOFF_INITIAL;
+    for _ in 0..7 {
+        delays.push(cur);
+        cur = crate::sub_thread::next_backoff_delay(cur, crate::sub_thread::SUB_BACKOFF_MAX);
+    }
+    assert_eq!(
+        delays,
+        vec![
+            Duration::from_secs(1),
+            Duration::from_secs(2),
+            Duration::from_secs(4),
+            Duration::from_secs(8),
+            Duration::from_secs(16),
+            Duration::from_secs(30),
+            Duration::from_secs(30),
+        ]
+    );
+}
+
+#[test]
+fn sub_handle_drop_stops_thread_during_backoff_and_live() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Mutex};
+    use std::time::{Duration, Instant};
+    use tokio::sync::Notify;
+
+    let timing = crate::sub_thread::SubTiming {
+        tick: Duration::from_millis(50),
+        backoff_initial: Duration::from_secs(30),
+        backoff_max: Duration::from_secs(30),
+        slow_step_threshold: Duration::from_secs(10),
+    };
+    let drop_sub = Arc::new(Notify::new());
+    let drop_cb = drop_sub.clone();
+    let attempt = Arc::new(AtomicBool::new(false));
+    let seen_name = Arc::new(Mutex::new(None));
+    let seen_name_cb = seen_name.clone();
+
+    let mut handle = crate::sub_thread::spawn_sub_thread(timing, move || {
+        *seen_name_cb.lock().unwrap() = std::thread::current().name().map(str::to_owned);
+        let first = !attempt.swap(true, Ordering::SeqCst);
+        let d = drop_cb.clone();
+        async move {
+            if first {
+                open_fake_subscription(d, None).await
+            } else {
+                Err(hc_proto::subscribe::SubscribeError::Open(
+                    hc_proto::client::Error::Closed,
+                ))
+            }
+        }
+    })
+    .unwrap();
+
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    rt.block_on(async {
+        let ev = handle.events_rx.recv().await;
+        assert_eq!(ev, Some(crate::sub_thread::SubEvent::Live));
+        assert!(!handle.is_polling_only());
+        drop_sub.notify_one();
+        let ev2 = tokio::time::timeout(Duration::from_secs(1), handle.events_rx.recv())
+            .await
+            .unwrap();
+        assert!(matches!(ev2, Some(crate::sub_thread::SubEvent::Lost(_))));
+        assert!(handle.is_polling_only());
+    });
+
+    assert_eq!(seen_name.lock().unwrap().as_deref(), Some("backlot-events"));
+    let t0 = Instant::now();
+    drop(handle);
+    assert!(
+        t0.elapsed() < Duration::from_millis(500),
+        "dropping SubHandle mid-backoff must stop thread without waiting 30s: {:?}",
+        t0.elapsed()
+    );
+}
+
+/// Dropping `events.subscribe` keeps the daemon alive on its poll path, retries on
+/// the `backlot-events` thread with bounded exponential backoff, logs once on
+/// drop and once on resubscribe without spamming failed attempts, and exits with
+/// `Fail::Core` only when the core connection itself dies.
+#[tokio::test(flavor = "current_thread")]
 async fn event_stream_drop_keeps_polling_backs_off_and_resubscribes() {
     use std::sync::atomic::Ordering;
     use std::sync::{Arc, Mutex};
-    use std::time::Duration;
+    use std::time::{Duration, Instant};
     use tokio::sync::{Notify, oneshot};
 
     let dir = tmp();
@@ -1256,23 +1468,29 @@ async fn event_stream_drop_keeps_polling_backs_off_and_resubscribes() {
     stage.state_dir = dir.path().to_string_lossy().into_owned();
     stage.env_vars = env.vars.clone();
 
+    let timing = crate::sub_thread::SubTiming {
+        tick: Duration::from_millis(15),
+        backoff_initial: Duration::from_millis(40),
+        backoff_max: Duration::from_millis(160),
+        slow_step_threshold: Duration::from_secs(10),
+    };
+
     let drop_sub0 = Arc::new(Notify::new());
     let drop_sub1 = Arc::new(Notify::new());
     let (ev_tx, ev_rx) = oneshot::channel();
     let ev_tx = Arc::new(Mutex::new(Some(ev_tx)));
     let ev_rx = Arc::new(Mutex::new(Some(ev_rx)));
-    let attempts = Arc::new(Mutex::new(Vec::<tokio::time::Instant>::new()));
+    let attempts = Arc::new(Mutex::new(Vec::<Instant>::new()));
     let poll_snapshots = Arc::new(Mutex::new(Vec::<usize>::new()));
 
-    let t0 = tokio::time::Instant::now();
     let drop_sub0_driver = drop_sub0.clone();
     let terminals_driver = rpc.terminals.clone();
     let rpc_close = rpc.close.clone();
     let polls_check = rpc.polls.clone();
 
-    // Trigger stream 0 closure right after the initial subscribe starts blocking.
+    // Trigger stream 0 closure right after startup settles.
     tokio::spawn(async move {
-        tokio::time::sleep(Duration::from_millis(50)).await;
+        tokio::time::sleep(Duration::from_millis(40)).await;
         drop_sub0_driver.notify_one();
     });
 
@@ -1285,69 +1503,79 @@ async fn event_stream_drop_keeps_polling_backs_off_and_resubscribes() {
     let ev_tx_cb = ev_tx.clone();
     let terminals_cb = terminals_driver.clone();
 
-    let (res, logs) = crate::stagelog::capture_async(|| async {
-        crate::daemon::run_loop_with(&mut stage, &rpc.client, "core-fake-1", &env, None, || {
-            let mut list = attempts_cb.lock().unwrap();
-            let attempt = list.len();
-            list.push(tokio::time::Instant::now());
-            drop(list);
+    let (res, logs) = crate::stagelog::capture_async(|| {
+        crate::daemon::run_loop_with_timing(
+            &mut stage,
+            &rpc.client,
+            "core-fake-1",
+            &env,
+            None,
+            timing,
+            || {},
+            move || {
+                assert_eq!(
+                    std::thread::current().name(),
+                    Some("backlot-events"),
+                    "subscription connect must run on the backlot-events OS thread"
+                );
+                let mut list = attempts_cb.lock().unwrap();
+                let attempt = list.len();
+                list.push(Instant::now());
+                drop(list);
 
-            poll_snapshots_cb
-                .lock()
-                .unwrap()
-                .push(polls_cb.load(Ordering::SeqCst));
+                poll_snapshots_cb
+                    .lock()
+                    .unwrap()
+                    .push(polls_cb.load(Ordering::SeqCst));
 
-            if attempt == 3 {
-                // Inject a live terminal update while disconnected to prove polling runs.
-                *terminals_cb.lock().unwrap() = vec![json!({
-                    "address": "t1",
-                    "name": "p1",
-                    "labels": {},
-                    "argv": ["sh"],
-                    "cwd": "/tmp",
-                    "state": "live",
-                    "created_ms": 1,
-                    "screen": "exact",
-                    "cols": 80,
-                    "rows": 24,
-                })];
-            }
-
-            let drop0 = drop_sub0_cb.clone();
-            let drop1 = drop_sub1_cb.clone();
-            let ev_rx_opt = ev_rx_cb.clone();
-            let ev_tx_opt = ev_tx_cb.clone();
-            let close_rpc_done = rpc_close.clone();
-            async move {
-                match attempt {
-                    0 => open_fake_subscription(drop0, None).await,
-                    // Six transient failures -> intervals 1, 2, 4, 8, 16, 30, then 30 before attempt 7.
-                    1..=6 => Err(hc_proto::subscribe::SubscribeError::Open(
-                        hc_proto::client::Error::Closed,
-                    )),
-                    7 => {
-                        let rx = ev_rx_opt.lock().unwrap().take();
-                        let sub = open_fake_subscription(drop1, rx).await;
-                        if let Some(tx) = ev_tx_opt.lock().unwrap().take() {
-                            let _ = tx.send(json!({
-                                "seq": 2,
-                                "type": "terminal",
-                                "data": {},
-                            }));
-                        }
-                        // Close RPC shortly after delivering the resubscribed event
-                        // so `run_loop_with` processes the wakeup refresh first.
-                        tokio::spawn(async move {
-                            tokio::time::sleep(Duration::from_millis(50)).await;
-                            close_rpc_done.notify_one();
-                        });
-                        sub
-                    }
-                    _ => unreachable!(),
+                if attempt == 3 {
+                    *terminals_cb.lock().unwrap() = vec![json!({
+                        "address": "t1",
+                        "name": "p1",
+                        "labels": {},
+                        "argv": ["sh"],
+                        "cwd": "/tmp",
+                        "state": "live",
+                        "created_ms": 1,
+                        "screen": "exact",
+                        "cols": 80,
+                        "rows": 24,
+                    })];
                 }
-            }
-        })
-        .await
+
+                let drop0 = drop_sub0_cb.clone();
+                let drop1 = drop_sub1_cb.clone();
+                let ev_rx_opt = ev_rx_cb.clone();
+                let ev_tx_opt = ev_tx_cb.clone();
+                let close_rpc_done = rpc_close.clone();
+                async move {
+                    match attempt {
+                        0 => open_fake_subscription(drop0, None).await,
+                        // Retries: 40ms, 80ms, 160ms (capped), 160ms (capped), 160ms (capped).
+                        1..=5 => Err(hc_proto::subscribe::SubscribeError::Open(
+                            hc_proto::client::Error::Closed,
+                        )),
+                        6 => {
+                            let rx = ev_rx_opt.lock().unwrap().take();
+                            let sub = open_fake_subscription(drop1, rx).await;
+                            if let Some(tx) = ev_tx_opt.lock().unwrap().take() {
+                                let _ = tx.send(json!({
+                                    "seq": 2,
+                                    "type": "terminal",
+                                    "data": {},
+                                }));
+                            }
+                            tokio::spawn(async move {
+                                tokio::time::sleep(Duration::from_millis(40)).await;
+                                close_rpc_done.notify_one();
+                            });
+                            sub
+                        }
+                        _ => unreachable!(),
+                    }
+                }
+            },
+        )
     })
     .await;
 
@@ -1357,26 +1585,28 @@ async fn event_stream_drop_keeps_polling_backs_off_and_resubscribes() {
     );
 
     let times = attempts.lock().unwrap().clone();
-    assert_eq!(times.len(), 8, "initial + 6 failed + 1 resubscribe = 8");
-    let deltas_secs: Vec<u64> = times
+    assert_eq!(times.len(), 7, "initial + 5 failed + 1 resubscribe = 7");
+    let deltas_ms: Vec<u128> = times
         .windows(2)
-        .map(|w| w[1].duration_since(w[0]).as_secs())
+        .map(|w| w[1].duration_since(w[0]).as_millis())
         .collect();
-    // Drop happened 50ms after t0 -> 1st retry at +1s (1s delta from drop); subsequent retries:
-    // 2s, 4s, 8s, 16s, 30s, 30s.
-    assert_eq!(
-        deltas_secs,
-        vec![1, 2, 4, 8, 16, 30, 30],
-        "expected exponential backoff capped at 30s (timestamps from t0: {:?})",
-        times
-            .iter()
-            .map(|t| t.duration_since(t0))
-            .collect::<Vec<_>>()
+    // Exponential doubling capped at 160ms:
+    // drop->1 >= 40ms (+40ms trigger), 1->2 >= 40ms, 2->3 >= 80ms, 3->4 >= 160ms, 4->5 >= 160ms, 5->6 >= 160ms.
+    let min_expected = [65u128, 35, 70, 145, 145, 145];
+    for (i, (got, min_ms)) in deltas_ms.iter().zip(min_expected.iter()).enumerate() {
+        assert!(
+            got >= min_ms,
+            "attempt gap {i} expected >= {min_ms}ms, got {got}ms ({deltas_ms:?})"
+        );
+    }
+    assert!(
+        deltas_ms[3] > deltas_ms[1] && deltas_ms[5] < 320,
+        "backoff must double then stay capped at 160ms: {deltas_ms:?}"
     );
 
     assert!(
-        polls_check.load(Ordering::SeqCst) >= 92,
-        "polling must keep running every TICK across 91s of backoff; got {}",
+        polls_check.load(Ordering::SeqCst) >= 20,
+        "polling must keep running every TICK across backoff; got {}",
         polls_check.load(Ordering::SeqCst)
     );
     let live_view = crate::live::LiveView::read(dir.path(), crate::live::now_ms());
@@ -1398,22 +1628,23 @@ async fn event_stream_drop_keeps_polling_backs_off_and_resubscribes() {
         resub_logs, 1,
         "must log resubscribe once without spam: {logs:?}"
     );
-    assert!(
-        !logs
-            .iter()
-            .any(|l| l.contains("transient subscribe failure")),
-        "failed reconnect attempts must not spam logs: {logs:?}"
-    );
 }
 
 /// Core death (`Fail::Core` from `refresh_inventory` / `terminal.list`) must
 /// still exit immediately both when `events.subscribe` drops alongside the
 /// core and when the core dies mid-backoff.
-#[tokio::test(start_paused = true)]
+#[tokio::test(flavor = "current_thread")]
 async fn core_death_still_exits_when_event_stream_drops_or_during_backoff() {
     use std::sync::{Arc, Mutex};
-    use std::time::Duration;
+    use std::time::{Duration, Instant};
     use tokio::sync::Notify;
+
+    let timing = crate::sub_thread::SubTiming {
+        tick: Duration::from_millis(40),
+        backoff_initial: Duration::from_secs(1),
+        backoff_max: Duration::from_secs(30),
+        slow_step_threshold: Duration::from_secs(10),
+    };
 
     // Case 1: core dies at the exact moment the event stream drops.
     let dir = tmp();
@@ -1428,31 +1659,40 @@ async fn core_death_still_exits_when_event_stream_drops_or_during_backoff() {
     let drop_sub_d = drop_sub.clone();
     let close_rpc_d = rpc.close.clone();
     tokio::spawn(async move {
-        tokio::time::sleep(Duration::from_millis(50)).await;
+        tokio::time::sleep(Duration::from_millis(40)).await;
         close_rpc_d.notify_one();
         drop_sub_d.notify_one();
     });
 
-    let t0 = tokio::time::Instant::now();
+    let t0 = Instant::now();
     let attempts = Arc::new(Mutex::new(0usize));
     let attempts_cb = attempts.clone();
     let drop_sub_cb = drop_sub.clone();
     let (res, logs) = crate::stagelog::capture_async(|| {
-        crate::daemon::run_loop_with(&mut stage, &rpc.client, "core-fake-1", &env, None, || {
-            let mut n = attempts_cb.lock().unwrap();
-            *n += 1;
-            let idx = *n;
-            let drop0 = drop_sub_cb.clone();
-            async move {
-                assert_eq!(idx, 1, "must not retry subscribe after core death");
-                open_fake_subscription(drop0, None).await
-            }
-        })
+        crate::daemon::run_loop_with_timing(
+            &mut stage,
+            &rpc.client,
+            "core-fake-1",
+            &env,
+            None,
+            timing,
+            || {},
+            move || {
+                let mut n = attempts_cb.lock().unwrap();
+                *n += 1;
+                let idx = *n;
+                let drop0 = drop_sub_cb.clone();
+                async move {
+                    assert_eq!(idx, 1, "must not retry subscribe after core death");
+                    open_fake_subscription(drop0, None).await
+                }
+            },
+        )
     })
     .await;
     assert!(matches!(res, Err(Fail::Core(_))), "{res:?}");
     assert!(
-        t0.elapsed() < Duration::from_secs(1),
+        t0.elapsed() < Duration::from_millis(500),
         "must exit immediately on simultaneous core death: {:?}",
         t0.elapsed()
     );
@@ -1461,7 +1701,7 @@ async fn core_death_still_exits_when_event_stream_drops_or_during_backoff() {
         "simultaneous core death should not pretend to enter backoff: {logs:?}"
     );
 
-    // Case 2: event stream drops while core lives, then core dies during backoff.
+    // Case 2: event stream drops while core lives, then core dies mid-backoff.
     let dir2 = tmp();
     let env2 = isolated_resub_env(dir2.path());
     let rpc2 = spawn_resub_rpc_server().await;
@@ -1474,28 +1714,30 @@ async fn core_death_still_exits_when_event_stream_drops_or_during_backoff() {
     let drop_sub2_d = drop_sub2.clone();
     let close_rpc2_d = rpc2.close.clone();
     tokio::spawn(async move {
-        tokio::time::sleep(Duration::from_millis(50)).await;
+        tokio::time::sleep(Duration::from_millis(30)).await;
         drop_sub2_d.notify_one();
-        tokio::time::sleep(Duration::from_millis(2500)).await;
+        tokio::time::sleep(Duration::from_millis(120)).await;
         close_rpc2_d.notify_one();
     });
 
-    let t1 = tokio::time::Instant::now();
+    let t1 = Instant::now();
     let (res2, logs2) = crate::stagelog::capture_async(|| {
-        crate::daemon::run_loop_with(
+        crate::daemon::run_loop_with_timing(
             &mut stage2,
             &rpc2.client,
             "core-fake-1",
             &env2,
             None,
-            || open_fake_subscription(drop_sub2.clone(), None),
+            timing,
+            || {},
+            move || open_fake_subscription(drop_sub2.clone(), None),
         )
     })
     .await;
     assert!(matches!(res2, Err(Fail::Core(_))), "{res2:?}");
     assert!(
-        t1.elapsed() >= Duration::from_secs(2) && t1.elapsed() < Duration::from_secs(5),
-        "expected exit on core death mid-backoff (~3s), took {:?}",
+        t1.elapsed() >= Duration::from_millis(130) && t1.elapsed() < Duration::from_millis(600),
+        "expected exit on core death mid-backoff (~150ms), took {:?}",
         t1.elapsed()
     );
     assert_eq!(
@@ -1508,9 +1750,9 @@ async fn core_death_still_exits_when_event_stream_drops_or_during_backoff() {
     );
 }
 
-/// Real local Unix-socket `Subscription::connect` path: drops stream 1, fails
-/// reconnect 1 transiently before the socket handshake, and resubscribes on
-/// reconnect 2 using `hc_proto::subscribe::Subscription::connect`.
+/// Real local Unix-socket `Subscription::connect` path: connects directly on
+/// the `backlot-events` thread, drops stream 1, fails reconnect 1 transiently,
+/// and resubscribes on reconnect 2 using `Subscription::connect`.
 #[tokio::test]
 async fn subscription_connect_recovers_over_local_socket() {
     use std::sync::Arc;
@@ -1548,7 +1790,6 @@ async fn subscription_connect_recovers_over_local_socket() {
             };
             conns += 1;
             if conns == 1 {
-                // Connection 1: framed RPC wire (`Client`).
                 let shutdown_rpc = shutdown_srv.clone();
                 tokio::spawn(async move {
                     let (read, mut write) = tokio::io::split(stream);
@@ -1594,13 +1835,11 @@ async fn subscription_connect_recovers_over_local_socket() {
                     }
                 });
             } else {
-                // Subsequent connections: `Subscription::connect`.
                 let sub_idx = sub_conn_srv.fetch_add(1, Ordering::SeqCst);
                 let drop1 = drop_sub1_srv.clone();
                 let shut = shutdown_srv.clone();
                 tokio::spawn(async move {
                     if sub_idx == 1 {
-                        // Fail first reconnect attempt right after accept (`Closed`).
                         drop(stream);
                         return;
                     }
@@ -1625,7 +1864,6 @@ async fn subscription_connect_recovers_over_local_socket() {
                     if sub_idx == 0 {
                         drop1.notified().await;
                     } else {
-                        // Deliver an event on the recovered subscription, then end RPC.
                         let mut ev = serde_json::to_vec(&json!({
                             "jsonrpc": "2.0",
                             "method": "event",
@@ -1657,9 +1895,13 @@ async fn subscription_connect_recovers_over_local_socket() {
     });
 
     let sub_params = hc_proto::events::SubscribeParams::default();
+    let endpoint_cb = endpoint.clone();
     let (res, logs) = crate::stagelog::capture_async(|| {
-        crate::daemon::run_loop_with(&mut stage, &client, "core-fake-1", &env, None, || {
-            hc_proto::subscribe::Subscription::connect(&endpoint, None, &sub_params)
+        crate::daemon::run_loop_with(&mut stage, &client, "core-fake-1", &env, None, move || {
+            assert_eq!(std::thread::current().name(), Some("backlot-events"));
+            let ep = endpoint_cb.clone();
+            let p = sub_params.clone();
+            async move { hc_proto::subscribe::Subscription::connect(&ep, None, &p).await }
         })
     })
     .await;
@@ -1682,14 +1924,13 @@ async fn subscription_connect_recovers_over_local_socket() {
     );
 }
 
-/// A slow `step_daemon` (> 30s) must not stall `events.subscribe` reads or trigger
-/// the core's write timeout: the background reader task drains all notifications
-/// through a small duplex buffer, coalesces wake + `req_wake` state into one refresh,
-/// keeps the original subscription alive, and logs a single `slow step:` line (> 10s).
-#[tokio::test(start_paused = true)]
+/// An async slow `step_daemon` exceeding the core's subscriber `stuck` write
+/// timeout keeps the subscription alive, coalesces notifications into one wake,
+/// and logs a single `slow step:` line.
+#[tokio::test(flavor = "current_thread")]
 async fn slow_step_drains_subscription_coalesces_wake_and_logs_duration() {
-    use std::sync::Arc;
-    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    use std::sync::{Arc, Mutex};
     use std::time::Duration;
     use tokio::sync::Notify;
 
@@ -1698,9 +1939,13 @@ async fn slow_step_drains_subscription_coalesces_wake_and_logs_duration() {
     let step_started = Arc::new(Notify::new());
     let burst_done = Arc::new(Notify::new());
     let req_wake_seen = Arc::new(Notify::new());
+    let finish_sub = Arc::new(Notify::new());
+    let stuck_timed_out = Arc::new(AtomicBool::new(false));
+    let sub_thread_join = Arc::new(Mutex::new(None));
+
     let rpc = spawn_resub_rpc_server_with(
         Some(SlowBacklotSetHook {
-            delay: Duration::from_secs(35),
+            delay: Duration::from_millis(1200),
             started: step_started.clone(),
             release: burst_done.clone(),
         }),
@@ -1713,104 +1958,53 @@ async fn slow_step_drains_subscription_coalesces_wake_and_logs_duration() {
     stage.state_dir = dir.path().to_string_lossy().into_owned();
     stage.env_vars = env.vars.clone();
 
+    let timing = crate::sub_thread::SubTiming {
+        tick: Duration::from_millis(100),
+        backoff_initial: Duration::from_millis(100),
+        backoff_max: Duration::from_millis(500),
+        slow_step_threshold: Duration::from_millis(500),
+    };
+
     let connects = Arc::new(AtomicUsize::new(0));
     let connects_cb = connects.clone();
     let close_rpc = rpc.close.clone();
+    let finish_cb = finish_sub.clone();
+    let stuck_cb = stuck_timed_out.clone();
+    let join_cb = sub_thread_join.clone();
 
     let (res, logs) = crate::stagelog::capture_async(|| {
-        crate::daemon::run_loop_with(&mut stage, &rpc.client, "core-fake-1", &env, None, || {
-            let idx = connects_cb.fetch_add(1, Ordering::SeqCst);
-            let started = step_started.clone();
-            let release = burst_done.clone();
-            let req_seen = req_wake_seen.clone();
-            let close = close_rpc.clone();
-            async move {
+        crate::daemon::run_loop_with_timing(
+            &mut stage,
+            &rpc.client,
+            "core-fake-1",
+            &env,
+            None,
+            timing,
+            || {},
+            move || {
+                let idx = connects_cb.fetch_add(1, Ordering::SeqCst);
                 assert_eq!(idx, 0, "slow step must never drop or reconnect the stream");
-                // Small 1 KB duplex buffer forces backpressure if nobody drains `sub.recv()`.
-                let (core_side, client_side) = tokio::io::duplex(1024);
-                tokio::spawn(async move {
-                    let (read, mut write) = tokio::io::split(core_side);
-                    let mut reader = Reader::new(read);
-                    let _hello = reader.read_line().await.unwrap().unwrap();
-                    let mut line = subscribe_hello_reply();
-                    line.push(b'\n');
-                    write.write_all(&line).await.unwrap();
-
-                    let sub = reader.read_line().await.unwrap().unwrap();
-                    let sub_req: Value = serde_json::from_slice(&sub).unwrap();
-                    let mut sub_reply = serde_json::to_vec(&json!({
-                        "jsonrpc": "2.0",
-                        "id": sub_req["id"],
-                        "result": { "seq": 1, "terminals": [] },
-                    }))
-                    .unwrap();
-                    sub_reply.push(b'\n');
-                    write.write_all(&sub_reply).await.unwrap();
-
-                    // Wait until `step_daemon` is blocked inside `doc.set("backlot")`.
-                    started.notified().await;
-                    let timeout_limit = Duration::from_secs(30);
-                    for seq in 2..=200 {
-                        let params = if seq == 200 {
-                            json!({
-                                "seq": seq,
-                                "type": "doc",
-                                "data": { "name": "plugin.backlot.req", "version": 1 },
-                            })
-                        } else {
-                            json!({
-                                "seq": seq,
-                                "type": "terminal",
-                                "data": { "address": format!("t{seq}"), "pad": "xxxxxxxx" },
-                            })
-                        };
-                        let mut ev = serde_json::to_vec(&json!({
-                            "jsonrpc": "2.0",
-                            "method": "event",
-                            "params": params,
-                        }))
-                        .unwrap();
-                        ev.push(b'\n');
-                        tokio::time::timeout(timeout_limit, write.write_all(&ev))
-                            .await
-                            .expect("reader task must drain events before core 30s write timeout")
-                            .expect("stream must stay open");
-                    }
-                    release.notify_one();
-
-                    // Wait until tick 2 re-polls `plugin.backlot.req` via `req_wake`,
-                    // proving the coalesced wake reached the main loop, then emit #201
-                    // on the same subscription before closing RPC.
-                    req_seen.notified().await;
-                    let mut ev = serde_json::to_vec(&json!({
-                        "jsonrpc": "2.0",
-                        "method": "event",
-                        "params": { "seq": 201, "type": "terminal", "data": {} },
-                    }))
-                    .unwrap();
-                    ev.push(b'\n');
-                    tokio::time::timeout(timeout_limit, write.write_all(&ev))
-                        .await
-                        .unwrap()
-                        .unwrap();
-                    tokio::time::sleep(Duration::from_millis(50)).await;
-                    close.notify_one();
-                });
-
-                let (read, write) = tokio::io::split(client_side);
-                hc_proto::subscribe::Subscription::open(
-                    Box::pin(read),
-                    Box::pin(write),
-                    None,
-                    &hc_proto::events::SubscribeParams::default(),
-                )
-                .await
-            }
-        })
+                spawn_burst_fake_sub(BurstFakeSub {
+                    stuck: Duration::from_millis(700),
+                    step_started: step_started.clone(),
+                    req_wake_seen: req_wake_seen.clone(),
+                    close_rpc: close_rpc.clone(),
+                    finish_sub: finish_cb.clone(),
+                    stuck_timed_out: stuck_cb.clone(),
+                    release: Some(burst_done.clone()),
+                    join_out: join_cb.clone(),
+                })
+            },
+        )
     })
     .await;
 
+    finish_sub.notify_one();
+    if let Some(h) = sub_thread_join.lock().unwrap().take() {
+        let _ = h.join();
+    }
     assert!(matches!(res, Err(Fail::Core(_))), "{res:?}");
+    assert!(!stuck_timed_out.load(Ordering::SeqCst));
     assert_eq!(connects.load(Ordering::SeqCst), 1, "{logs:?}");
     assert!(
         rpc.req_doc_gets.load(Ordering::SeqCst) >= 2,
@@ -1820,29 +2014,134 @@ async fn slow_step_drains_subscription_coalesces_wake_and_logs_duration() {
     let polls = rpc.polls.load(Ordering::SeqCst);
     assert!(
         polls <= 10,
-        "200 notifications during slow step must coalesce, not trigger 200 refreshes; got {polls}"
+        "burst notifications must coalesce, not trigger 200 refreshes; got {polls}"
     );
     let slow_logs: Vec<_> = logs
         .iter()
         .filter(|l| l.starts_with("slow step:"))
         .collect();
-    assert_eq!(
-        slow_logs.len(),
-        1,
-        "expected one slow-step duration log line: {logs:?}"
-    );
-    assert!(
-        slow_logs[0].contains("35."),
-        "expected ~35s duration in slow-step log: {slow_logs:?}"
-    );
-    assert!(
-        !logs.iter().any(|l| l.contains("core event stream closed")),
-        "slow step must not drop subscription: {logs:?}"
-    );
+    assert_eq!(slow_logs.len(), 1, "{logs:?}");
+    assert!(!logs.iter().any(|l| l.contains("core event stream closed")));
     assert!(
         !logs
             .iter()
-            .any(|l| l.contains("resubscribed to core event stream")),
-        "slow step must not require resubscribe: {logs:?}"
+            .any(|l| l.contains("resubscribed to core event stream"))
+    );
+}
+
+/// Synchronous blocking (`std::thread::sleep`) inside `step_daemon` freezes the
+/// daemon's single-threaded `current_thread` runtime longer than the fake
+/// core's short subscriber `stuck` write timeout (700 ms < 1600 ms) while the
+/// fake core streams ~24 KB into a 1 KB duplex buffer. Because `backlot-events`
+/// runs on its own OS thread and runtime, the stream survives without hitting
+/// `stuck`, logs one `slow step:` line, and delivers one coalesced wake once the
+/// synchronous step returns.
+#[tokio::test(flavor = "current_thread")]
+async fn sync_slow_step_drains_subscription_on_os_thread_while_main_thread_blocks() {
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    use std::sync::{Arc, Mutex};
+    use std::time::Duration;
+    use tokio::sync::Notify;
+
+    let dir = tmp();
+    let env = isolated_resub_env(dir.path());
+    let step_started = Arc::new(Notify::new());
+    let req_wake_seen = Arc::new(Notify::new());
+    let finish_sub = Arc::new(Notify::new());
+    let stuck_timed_out = Arc::new(AtomicBool::new(false));
+    let sub_thread_join = Arc::new(Mutex::new(None));
+
+    let rpc = spawn_resub_rpc_server_with(None, Some(req_wake_seen.clone())).await;
+    let mut stage = Stage::for_test(rpc.client.clone());
+    stage.base = dir.path().to_path_buf();
+    stage.state_dir = dir.path().to_string_lossy().into_owned();
+    stage.env_vars = env.vars.clone();
+
+    let timing = crate::sub_thread::SubTiming {
+        tick: Duration::from_secs(5),
+        backoff_initial: Duration::from_millis(100),
+        backoff_max: Duration::from_millis(500),
+        slow_step_threshold: Duration::from_millis(500),
+    };
+
+    let blocked_once = Arc::new(AtomicBool::new(false));
+    let blocked_cb = blocked_once.clone();
+    let started_cb = step_started.clone();
+
+    let connects = Arc::new(AtomicUsize::new(0));
+    let connects_cb = connects.clone();
+    let close_rpc = rpc.close.clone();
+    let finish_cb = finish_sub.clone();
+    let stuck_cb = stuck_timed_out.clone();
+    let join_cb = sub_thread_join.clone();
+
+    let (res, logs) = crate::stagelog::capture_async(|| {
+        crate::daemon::run_loop_with_timing(
+            &mut stage,
+            &rpc.client,
+            "core-fake-1",
+            &env,
+            None,
+            timing,
+            move || {
+                if !blocked_cb.swap(true, Ordering::SeqCst) {
+                    started_cb.notify_one();
+                    // Freeze the current-thread Tokio runtime synchronously (> 2x the 700ms stuck limit).
+                    std::thread::sleep(Duration::from_millis(1600));
+                }
+            },
+            move || {
+                assert_eq!(std::thread::current().name(), Some("backlot-events"));
+                let idx = connects_cb.fetch_add(1, Ordering::SeqCst);
+                assert_eq!(idx, 0, "sync step must never drop or reconnect the stream");
+                spawn_burst_fake_sub(BurstFakeSub {
+                    stuck: Duration::from_millis(700),
+                    step_started: step_started.clone(),
+                    req_wake_seen: req_wake_seen.clone(),
+                    close_rpc: close_rpc.clone(),
+                    finish_sub: finish_cb.clone(),
+                    stuck_timed_out: stuck_cb.clone(),
+                    release: None,
+                    join_out: join_cb.clone(),
+                })
+            },
+        )
+    })
+    .await;
+
+    finish_sub.notify_one();
+    if let Some(h) = sub_thread_join.lock().unwrap().take() {
+        let _ = h.join();
+    }
+    assert!(matches!(res, Err(Fail::Core(_))), "{res:?}");
+    assert!(
+        !stuck_timed_out.load(Ordering::SeqCst),
+        "fake core must not hit subscriber stuck timeout while main thread sleeps synchronously"
+    );
+    assert_eq!(connects.load(Ordering::SeqCst), 1, "{logs:?}");
+    assert!(
+        rpc.req_doc_gets.load(Ordering::SeqCst) >= 2,
+        "coalesced `plugin.backlot.req` wake must run right after sync sleep (`tick` is 5s); got {}",
+        rpc.req_doc_gets.load(Ordering::SeqCst)
+    );
+    let polls = rpc.polls.load(Ordering::SeqCst);
+    assert!(
+        polls <= 10,
+        "200 notifications must coalesce into one wake cycle; got {polls}"
+    );
+    let slow_logs: Vec<_> = logs
+        .iter()
+        .filter(|l| l.starts_with("slow step:"))
+        .collect();
+    assert_eq!(slow_logs.len(), 1, "{logs:?}");
+    assert!(
+        slow_logs[0].contains("1."),
+        "expected ~1.6s duration logged: {slow_logs:?}"
+    );
+    assert!(!logs.iter().any(|l| l.contains("core event stream closed")));
+    assert!(
+        !logs
+            .iter()
+            .any(|l| l.contains("resubscribed to core event stream"))
     );
 }

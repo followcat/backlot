@@ -42,17 +42,20 @@ While `backlot-server` is running on a machine:
 
 ### Event-stream drain and resilience
 
-Both `backlot-server` and `backlot-stage` continuously drain `events.subscribe` in a dedicated
-reader task (`spawn_sub_reader`) that coalesces wake flags instead of only calling `sub.recv()`
-between supervisor ticks. Because the `hc` core drops a plain event subscriber whose socket write
-stalls for 30 s, draining on its own task prevents long supervisor steps (> 30 s, such as synchronous
-batch role starts or remote workspace prep) from overflowing the stream and disconnecting.
+Both `backlot-server` and `backlot-stage` continuously run `events.subscribe`, `sub.recv()`, and
+reconnect backoff on a dedicated OS thread (`backlot-events`) with its own current-thread Tokio
+runtime, sharing coalesced wake flags (`WakeFlags`) and stream transitions with the main daemon loop.
+Because the daemon's own loop uses `link::runtime()` (`new_current_thread`) and executes synchronous
+role-start work (such as git work-area setup, runner `--version` probes, and prompt prep), running
+the subscriber on its own OS thread and reactor prevents synchronous stalls (> 30 s) from blocking
+socket reads and tripping the `hc` core's 30 s subscriber write timeout.
 
 - Any single supervisor step exceeding 10 s logs one `"slow step: <N.N>s"` diagnostic line in the
   stage log.
-- If the core event stream drops anyway, the daemon logs once, keeps polling every tick while
-  backing off (`1 s`, `2 s`, `4 s`, `8 s`, `16 s`, capped at `30 s`) to reopen `events.subscribe`,
-  and exits cleanly only if the core itself dies.
+- If the core event stream drops anyway, the `backlot-events` thread signals the transition so the
+  daemon logs once and polls every tick while the thread backs off (`1 s`, `2 s`, `4 s`, `8 s`,
+  `16 s`, capped at `30 s`) to reopen `events.subscribe`, exiting cleanly on handle drop and stopping
+  the daemon only if the core RPC calls themselves fail.
 
 ### Client start of a stopped server
 
