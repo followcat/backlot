@@ -84,6 +84,7 @@ fn stdin_uses(cmd: &Cmd) -> Vec<&'static str> {
             _ => {}
         },
         Cmd::Tell { source, .. }
+        | Cmd::TellHollywood { source, .. }
         | Cmd::ReqRevise { source, .. }
         | Cmd::Progress { source, .. }
         | Cmd::Design(crate::args::DesignCmd::Note { source, .. })
@@ -164,6 +165,7 @@ pub(crate) fn materialize(cmd: &mut Cmd, stdin: Option<&str>) -> Result<StagedIn
             _ => {}
         },
         Cmd::Tell { source, .. }
+        | Cmd::TellHollywood { source, .. }
         | Cmd::ReqRevise { source, .. }
         | Cmd::Progress { source, .. }
         | Cmd::Design(crate::args::DesignCmd::Note { source, .. }) => {

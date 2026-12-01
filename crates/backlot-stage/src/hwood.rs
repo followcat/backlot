@@ -455,9 +455,18 @@ pub fn mirror_tell(base: &Path, by: &EventBy, studio: &str, file: &Path) -> Resu
 pub fn run(common: Common, cmd: Cmd, env: &Env) -> Result<String, Fail> {
     match cmd {
         Cmd::TellHollywood {
-            ref text,
+            ref source,
             ref about,
-        } => tell_hollywood(&common, env, text, about.as_deref()),
+        } => {
+            let text = match source {
+                crate::args::TextSource::Text(t) => t.clone(),
+                crate::args::TextSource::File(path) => std::fs::read_to_string(path)
+                    .map_err(|e| Fail::refused(format!("{}: {e}", path.display())))?,
+                crate::args::TextSource::Stdin => std::io::read_to_string(std::io::stdin())
+                    .map_err(|e| Fail::refused(format!("--stdin: {e}")))?,
+            };
+            tell_hollywood(&common, env, &text, about.as_deref())
+        }
         Cmd::Hollywood(HollywoodCmd::Propose {
             ref action,
             ref why,

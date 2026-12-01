@@ -731,3 +731,22 @@ fn hollywood_report_ask_opens_question_and_tell_clears_it() {
     .unwrap();
     assert!(v5.get("question").is_none(), "{v5}");
 }
+
+#[test]
+fn tell_hollywood_preserves_newlines_and_show_reads_them() {
+    let (scratch, env) = scratch();
+    let out = argv_ok(
+        &env,
+        &["tell", "hollywood", "first line\nsecond line\nthird line"],
+    );
+    assert!(out.contains("message.sent"), "{out}");
+    let seq = hwood_events(&scratch).last().unwrap().seq;
+    match &hwood_events(&scratch).last().unwrap().kind {
+        HollywoodKind::MessageSent { text, .. } => {
+            assert_eq!(text.as_deref(), Some("first line\nsecond line\nthird line"));
+        }
+        other => panic!("expected message.sent, got {other:?}"),
+    }
+    let shown = argv_ok(&env, &["hollywood", "show", &seq.to_string()]);
+    assert_eq!(shown, "first line\nsecond line\nthird line");
+}
