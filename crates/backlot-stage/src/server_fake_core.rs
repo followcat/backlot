@@ -267,9 +267,16 @@ impl FakeHcCore {
     /// Script the shared `<state>/backlot/remote/bin/backlot --version` answer
     /// to match this build's `version_text()`, plus the `state_dir` probe.
     pub(crate) fn script_backlot_match(&self, state_dir: &str) {
-        let dir = state_dir.trim();
         self.script_state_dir(state_dir);
-        let bin = crate::workareas::machine_bin_path(dir);
+        self.script_backlot_match_bin(crate::workareas::machine_bin_path(state_dir.trim()));
+    }
+
+    /// Script `<machine base>/../bin/backlot --version` to match this build's `version_text()`.
+    pub(crate) fn script_backlot_match_for_base(&self, base: &str) {
+        self.script_backlot_match_bin(crate::workareas::machine_bin_for_base(base));
+    }
+
+    fn script_backlot_match_bin(&self, bin: String) {
         self.script_exec(ExecScript {
             on: None,
             argv_prefix: Some(vec![bin, "--version".into()]),

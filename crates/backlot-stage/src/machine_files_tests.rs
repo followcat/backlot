@@ -222,6 +222,7 @@ fn nothing_blocked() -> std::collections::BTreeSet<(String, String)> {
 }
 
 async fn stage_on(core: &FakeHcCore, base: &Path) -> Stage {
+    core.script_backlot_match("/home/user/.local/state\n");
     let endpoint = Endpoint::Local(Local {
         session: "fake".into(),
         socket: core.socket.clone(),

@@ -34,6 +34,13 @@ pub(crate) enum Handshake {
     },
 }
 
+/// Cached per-machine handshake outcome plus the install stamp observed when queried.
+#[derive(Debug, Clone)]
+pub(crate) struct CachedHandshake {
+    pub outcome: Handshake,
+    pub stamp: Option<String>,
+}
+
 /// Format the one-line user refusal or attention detail for `Missing` / `Mismatch`.
 pub(crate) fn format_mismatch_line(
     machine: &str,
@@ -292,12 +299,13 @@ pub(crate) fn write_install_stamp(base: &Path, machine: &str) {
     if std::fs::create_dir_all(&dir).is_err() {
         return;
     }
-    let stamp = format!("{}", crate::live::now_ms());
+    static STAMP_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let seq = STAMP_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let stamp = format!("{}-{seq}", crate::live::now_ms());
     let path = install_stamp_path(base, machine);
     let _ = std::fs::write(path, stamp);
 }
 
-#[allow(dead_code)]
 pub(crate) fn read_install_stamp(base: &Path, machine: &str) -> Option<String> {
     if !crate::cli::valid_machine_name(machine) {
         return None;

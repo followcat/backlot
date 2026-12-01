@@ -132,6 +132,7 @@ fn seed_machine(dir: &Path, bare: &str, worker: &str) {
 }
 
 fn script_repo_area(core: &FakeHcCore, base: &str) {
+    core.script_backlot_match_for_base(base);
     core.script_exec(ExecScript {
         on: Some("host-b".into()),
         argv_prefix: Some(vec![

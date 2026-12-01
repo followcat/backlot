@@ -888,3 +888,328 @@ fn cli_machine_install_runs_and_is_person_only() {
         "Hollywood CLI reference must stay without machine install"
     );
 }
+
+fn seed_stage_studio(dir: &Path, machine: Option<&str>) {
+    use backlot_model::event::{
+        ActorIdentity, Candidate, DesignGate, EventKind, RoleConfigs, StudioMode,
+    };
+    use backlot_model::{EventBy, NewEvent};
+
+    std::fs::create_dir_all(dir.join("repo")).unwrap();
+    let actor = ActorIdentity {
+        runner: "fake".into(),
+        runner_version: None,
+        model: "m".into(),
+        effort: Some("high".into()),
+        permission_profile: "standard".into(),
+    };
+    let created = EventKind::StudioCreated {
+        studio_kind: None,
+        title: "acme".into(),
+        repo: dir.join("repo").to_string_lossy().into_owned(),
+        members: Vec::new(),
+        no_git: true,
+        mode: StudioMode::Standard,
+        roles: Box::new(RoleConfigs {
+            producer: actor.clone(),
+            director: actor.clone(),
+            writer: actor.clone(),
+            supervisor: None,
+        }),
+        candidates: vec![Candidate {
+            name: "actor-a".into(),
+            runner: actor.runner.clone(),
+            runner_version: None,
+            model: actor.model.clone(),
+            effort: actor.effort.clone(),
+            permission_profile: actor.permission_profile.clone(),
+        }],
+        rework_cap: 2,
+        stall_limit_s: 600,
+        nudge_after_s: 180,
+        escalate_after_s: 600,
+        check_env: Vec::new(),
+        checks: Vec::new(),
+        task_budget_s: None,
+        limits: Default::default(),
+        max_actors: backlot_model::event::default_max_actors(),
+        push: Default::default(),
+        design_gate: DesignGate::Off,
+        machine: machine.map(String::from),
+    };
+    for (role, kind) in [
+        ("user", created),
+        (
+            "producer",
+            EventKind::ReqVersion {
+                version: 1,
+                file: "req/v1.md".into(),
+                summary: "first".into(),
+            },
+        ),
+        (
+            "director",
+            backlot_model::testkit::task_created("t1", "feature", 1),
+        ),
+    ] {
+        crate::store::append(dir, |_, _| {
+            Ok::<_, std::convert::Infallible>(crate::store::Pending {
+                event: NewEvent::new(EventBy::role(role), kind),
+                files: Vec::new(),
+            })
+        })
+        .unwrap();
+    }
+}
+
+async fn stage_on(core: &FakeHcCore, base: &Path) -> crate::daemon::Stage {
+    let client = connect_fake(core, base).await;
+    let mut stage = crate::daemon::Stage::for_test(client);
+    stage.base = base.to_path_buf();
+    stage.exe_dir = base.join("exe").to_string_lossy().into_owned();
+    stage.path_env = "/usr/bin:/bin".into();
+    stage.state_dir = base.to_string_lossy().into_owned();
+    stage
+}
+
+fn empty_inventory() -> crate::daemon::Inventory {
+    crate::daemon::Inventory {
+        terms: Vec::new(),
+        finished: Vec::new(),
+        doing: std::collections::BTreeMap::new(),
+    }
+}
+
+#[tokio::test]
+async fn stage_mismatch_blocks_all_roles_and_raises_one_studio_attention() {
+    let root = tmp("stage-mismatch");
+    let dir = crate::store::studio_dir(&root, "acme");
+    seed_stage_studio(&dir, Some("host-b"));
+
+    let core = FakeHcCore::spawn(root.join("hc.sock"), "core-a");
+    let state = "/home/user/.local/state";
+    let bin = crate::workareas::machine_bin_path(state);
+    core.script_state_dir(state);
+    core.script_exec(ExecScript {
+        on: Some("host-b".into()),
+        argv_prefix: Some(vec![bin.clone(), "--version".into()]),
+        line: None,
+        stdout: "backlot 0.3.0 (oldcommit000)\n".into(),
+        stderr: String::new(),
+        code: 0,
+        timed_out: false,
+        truncated: false,
+        once: false,
+    });
+
+    let mut stage = stage_on(&core, &root).await;
+    let inv = empty_inventory();
+    stage.tick(&inv).await.unwrap();
+    stage.tick(&inv).await.unwrap();
+
+    assert!(
+        core.calls_to("terminal.run").is_empty(),
+        "no role should launch when machine backlot mismatches: {:?}",
+        core.calls_to("terminal.run")
+    );
+    let version_probes = core
+        .execs()
+        .into_iter()
+        .filter(|e| e.argv == vec![bin.as_str(), "--version"])
+        .count();
+    assert_eq!(
+        version_probes, 1,
+        "running stage should cache handshake across roles and ticks"
+    );
+
+    let loaded = crate::store::load_state(&dir).unwrap();
+    let open: Vec<_> = loaded.open_attention().collect();
+    assert_eq!(open.len(), 1, "one studio attention raised: {open:?}");
+    assert_eq!(open[0].reason, "machine backlot mismatch");
+    assert!(open[0].needs_user, "needs_user set on mismatch attention");
+    assert!(
+        open[0].detail.contains("backlot 0.3.0 (oldcommit000)"),
+        "detail names found version: {}",
+        open[0].detail
+    );
+    assert!(
+        open[0].detail.contains(&version_text()),
+        "detail names expected version: {}",
+        open[0].detail
+    );
+    assert!(
+        open[0].detail.contains("backlot machine install host-b"),
+        "detail names install command: {}",
+        open[0].detail
+    );
+}
+
+#[tokio::test]
+async fn stage_clears_attention_and_launches_after_install_stamp_and_reconnect() {
+    let root = tmp("stage-recover");
+    let dir = crate::store::studio_dir(&root, "acme");
+    seed_stage_studio(&dir, Some("host-b"));
+
+    let core = FakeHcCore::spawn(root.join("hc.sock"), "core-a");
+    let state = "/home/user/.local/state";
+    let bin = crate::workareas::machine_bin_path(state);
+    core.script_state_dir(state);
+    // First probe fails with missing binary (`once: true`); subsequent probes match hub.
+    core.script_exec_error(ExecErrorScript {
+        on: Some("host-b".into()),
+        argv_prefix: Some(vec![bin.clone(), "--version".into()]),
+        line: None,
+        require_input: false,
+        kind: "spawn_failed".into(),
+        message: "No such file or directory".into(),
+        once: true,
+    });
+    core.script_backlot_match(state);
+
+    let mut stage = stage_on(&core, &root).await;
+    let inv = empty_inventory();
+    stage.tick(&inv).await.unwrap();
+    assert!(core.calls_to("terminal.run").is_empty());
+    assert_eq!(
+        crate::store::load_state(&dir)
+            .unwrap()
+            .open_attention()
+            .count(),
+        1
+    );
+
+    // Without install stamp, a second tick still uses cached Missing and does not probe.
+    stage.tick(&inv).await.unwrap();
+    assert!(core.calls_to("terminal.run").is_empty());
+
+    // Simulate `backlot machine install host-b` touching the stamp.
+    write_install_stamp(&root, "host-b");
+    stage.tick(&inv).await.unwrap();
+
+    let loaded = crate::store::load_state(&dir).unwrap();
+    assert!(
+        loaded.open_attention().next().is_none(),
+        "matching handshake clears the open attention: {:?}",
+        loaded.open_attention().collect::<Vec<_>>()
+    );
+    assert!(
+        !core.calls_to("terminal.run").is_empty(),
+        "roles launch once handshake matches"
+    );
+
+    // Reconnect scenario: a pre-existing mismatch attention clears on a fresh Stage
+    // whose machine now matches.
+    let root2 = tmp("stage-reconnect");
+    let dir2 = crate::store::studio_dir(&root2, "acme");
+    seed_stage_studio(&dir2, Some("host-b"));
+    let core2 = FakeHcCore::spawn(root2.join("hc2.sock"), "core-a");
+    core2.script_exec(ExecScript {
+        on: Some("host-b".into()),
+        argv_prefix: Some(vec![bin.clone(), "--version".into()]),
+        line: None,
+        stdout: "backlot 0.3.0 (old)\n".into(),
+        stderr: String::new(),
+        code: 0,
+        timed_out: false,
+        truncated: false,
+        once: true,
+    });
+    core2.script_backlot_match(state);
+
+    let mut stage1 = stage_on(&core2, &root2).await;
+    stage1.tick(&inv).await.unwrap();
+    assert!(core2.calls_to("terminal.run").is_empty());
+    assert_eq!(
+        crate::store::load_state(&dir2)
+            .unwrap()
+            .open_attention()
+            .count(),
+        1
+    );
+
+    let mut stage2 = stage_on(&core2, &root2).await;
+    stage2.tick(&inv).await.unwrap();
+    assert!(
+        crate::store::load_state(&dir2)
+            .unwrap()
+            .open_attention()
+            .next()
+            .is_none(),
+        "reconnected stage clears mismatch attention when machine matches"
+    );
+    assert!(
+        !core2.calls_to("terminal.run").is_empty(),
+        "reconnected stage launches roles on match"
+    );
+}
+
+#[tokio::test]
+async fn stage_unreachable_machine_behaves_as_today() {
+    let root = tmp("stage-unreachable");
+    let dir = crate::store::studio_dir(&root, "acme");
+    seed_stage_studio(&dir, Some("host-b"));
+
+    let core = FakeHcCore::spawn(root.join("hc.sock"), "core-a");
+    core.script_exec_error(ExecErrorScript {
+        on: Some("host-b".into()),
+        argv_prefix: None,
+        line: None,
+        require_input: false,
+        kind: "unavailable".into(),
+        message: "machine is offline".into(),
+        once: false,
+    });
+
+    let mut stage = stage_on(&core, &root).await;
+    let inv = empty_inventory();
+    stage.tick(&inv).await.unwrap();
+
+    let loaded = crate::store::load_state(&dir).unwrap();
+    assert!(
+        !loaded
+            .open_attention()
+            .any(|a| a.reason == "machine backlot mismatch"),
+        "unreachable machine must not raise mismatch attention: {:?}",
+        loaded.attention
+    );
+    assert!(
+        loaded
+            .open_attention()
+            .any(|a| a.reason == crate::reasons::WORK_AREA_FAILED),
+        "unreachable machine still hits the existing work-area failure path: {:?}",
+        loaded.attention
+    );
+
+    // When only `--version` returns RPC `unavailable` (while state_dir works),
+    // Stage still raises no mismatch attention and launches roles as today.
+    let root2 = tmp("stage-unreachable-probe");
+    let dir2 = crate::store::studio_dir(&root2, "acme");
+    seed_stage_studio(&dir2, Some("host-b"));
+    let core2 = FakeHcCore::spawn(root2.join("hc.sock"), "core-a");
+    let state = "/home/user/.local/state";
+    let bin = crate::workareas::machine_bin_path(state);
+    core2.script_state_dir(state);
+    core2.script_exec_error(ExecErrorScript {
+        on: Some("host-b".into()),
+        argv_prefix: Some(vec![bin, "--version".into()]),
+        line: None,
+        require_input: false,
+        kind: "unavailable".into(),
+        message: "probe unreachable".into(),
+        once: false,
+    });
+    let mut stage2 = stage_on(&core2, &root2).await;
+    stage2.tick(&inv).await.unwrap();
+    let loaded2 = crate::store::load_state(&dir2).unwrap();
+    assert!(
+        !loaded2
+            .open_attention()
+            .any(|a| a.reason == crate::reasons::MACHINE_BACKLOT_VERSION),
+        "unreachable handshake must not raise mismatch attention: {:?}",
+        loaded2.attention
+    );
+    assert!(
+        !core2.calls_to("terminal.run").is_empty(),
+        "unreachable handshake leaves launch behavior unchanged"
+    );
+}

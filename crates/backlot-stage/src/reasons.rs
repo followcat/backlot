@@ -40,6 +40,8 @@ pub const OWED: &str = "owed";
 /// A running or delivered task passed `task_budget_s` (S9e) — one
 /// per task ever; it clears `done` when the task is terminal.
 pub const OVER_BUDGET: &str = "over budget";
+/// The machine's `backlot` binary is missing or disagrees with the hub's version (B4 slice 8).
+pub const MACHINE_BACKLOT_VERSION: &str = "machine backlot mismatch";
 
 /// Every attention reason the stage raises — the docs test's copy of
 /// the guide's table.
@@ -57,6 +59,7 @@ pub const ALL: &[&str] = &[
     LAUNCH_REFUSED,
     NOT_A_GIT_REPO,
     WORK_AREA_FAILED,
+    MACHINE_BACKLOT_VERSION,
     RUNNER_NOT_SUPPORTED,
     PROFILE_NOT_SUPPORTED,
     CONFIG_MALFORMED,
