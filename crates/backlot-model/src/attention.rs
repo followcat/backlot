@@ -83,6 +83,7 @@ impl AttentionClass {
             | "inherited XDG_CONFIG_HOME"
             | "cursor dir was open"
             | "hooks unavailable"
+            | "machine line down"
             | crate::event::NO_PROGRESS => AttentionClass::Info,
             r if r.ends_with(" prep failed") => AttentionClass::NeedsYou,
             _ => AttentionClass::NeedsYou,
