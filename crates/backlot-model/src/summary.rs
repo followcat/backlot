@@ -123,6 +123,11 @@ pub struct StudioSummary {
     /// user's. Documents an older stage wrote read as `false`.
     #[serde(default, skip_serializing_if = "is_false")]
     pub ready_to_finish: bool,
+    /// Whether the READY prompt was muted (`studio.held`); cleared by new
+    /// work (`task.created`, `req.version`, `studio.reopened`), `studio.unheld`,
+    /// or `studio.finished`. Documents an older stage wrote read as `false`.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub held: bool,
     /// Tasks in `accepted` or `partially accepted` — the ready row's
     /// `<done>/<total>` (S1). Documents an older stage wrote read 0.
     #[serde(default, skip_serializing_if = "is_zero")]
@@ -732,6 +737,7 @@ pub fn summary_with_bodies(
                     machine: None,
                     worker_dir: None,
                     ready_to_finish: false,
+                    held: false,
                     tasks_done: 0,
                     tasks_total: 0,
                     actors_live: 0,
@@ -876,6 +882,7 @@ pub fn summary_with_bodies(
             ready_to_finish: !state.tasks.is_empty()
                 && state.tasks.values().all(|t| t.status.is_terminal())
                 && state.finished.is_none(),
+            held: state.held,
             tasks_done: state
                 .tasks
                 .values()

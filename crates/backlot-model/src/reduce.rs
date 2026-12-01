@@ -357,6 +357,7 @@ pub fn apply(state: &mut StudioState, event: &Event) {
             summary,
         } => {
             crate::design_reduce::apply_req_version(state);
+            state.held = false;
             state.requirement_version = *version;
             state.requirements.push(ReqRecord {
                 version: *version,
@@ -425,6 +426,7 @@ pub fn apply(state: &mut StudioState, event: &Event) {
             state
                 .targets
                 .insert(seq, SeqTarget::TaskCreated(task.clone()));
+            state.held = false;
         }
         EventKind::TaskCast {
             task,
@@ -870,6 +872,7 @@ pub fn apply(state: &mut StudioState, event: &Event) {
             });
         }
         EventKind::StudioFinished { reason } => {
+            state.held = false;
             state.finished = Some(FinishRecord {
                 seq,
                 reason: reason.clone(),
@@ -878,6 +881,7 @@ pub fn apply(state: &mut StudioState, event: &Event) {
         }
         EventKind::StudioReopened { reason, card } => {
             state.finished = None;
+            state.held = false;
             state.reopened = Some(crate::state::ReopenRecord {
                 seq,
                 reason: reason.clone(),
@@ -946,6 +950,14 @@ pub fn apply(state: &mut StudioState, event: &Event) {
         }
         EventKind::StudioCoach { muted, .. } => {
             state.coach_muted = *muted;
+            state.targets.insert(seq, SeqTarget::Studio);
+        }
+        EventKind::StudioHeld { .. } => {
+            state.held = true;
+            state.targets.insert(seq, SeqTarget::Studio);
+        }
+        EventKind::StudioUnheld { .. } => {
+            state.held = false;
             state.targets.insert(seq, SeqTarget::Studio);
         }
         EventKind::Unknown { .. } => {}
