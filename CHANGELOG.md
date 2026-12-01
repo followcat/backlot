@@ -10,6 +10,8 @@ v0.1.20), see [hc-tui's changelog](https://github.com/followcat/hc-tui/blob/main
 
 ## Unreleased
 
+## 0.5.6 — 2026-12-01
+
 ### Added
 
 - **Hollywood's questions stand out, and every compose line wraps.** When Hollywood needs your decision or action, its report is a question (`hollywood report --ask`): the Call Sheet leads its waiting list with `? ASKS hollywood`, the talk line carries a `?` chip and the reader says `QUESTION`, until you reply. The Call Sheet's tell line, the Lot's `tell producer` line and the reader's compose line now wrap over up to five rows instead of scrolling sideways, never splitting a wide character; Alt+Enter, Ctrl+J or Shift+Enter (where the terminal reports it) insert a newline, and Enter sends the message with its line breaks.
@@ -20,7 +22,6 @@ v0.1.20), see [hc-tui's changelog](https://github.com/followcat/hc-tui/blob/main
   - Refusals are recorded on the hub without the command ever waiting for it.
   - The role uses the machine's own `PATH`, tools and `[runner_env]`, not the hub's.
   - `ask --run` works from a machine role: the card is recorded on the hub, and the approved command runs on the machine, in the role's work area.
-
   See [docs/studio/server.md](docs/studio/server.md).
 
 ### Fixed
