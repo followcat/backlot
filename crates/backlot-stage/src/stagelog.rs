@@ -41,10 +41,46 @@ impl LogLines {
 thread_local! {
     /// The single-threaded stage's shared emitter.
     static LINES: RefCell<LogLines> = RefCell::new(LogLines::default());
+    #[cfg(test)]
+    static CAPTURE: RefCell<Option<Vec<String>>> = const { RefCell::new(None) };
+}
+
+#[cfg(test)]
+struct CaptureGuard;
+
+#[cfg(test)]
+impl Drop for CaptureGuard {
+    fn drop(&mut self) {
+        CAPTURE.with(|c| {
+            *c.borrow_mut() = None;
+        });
+    }
+}
+
+/// Capture every `stage_log!` call on the current thread while running `f`.
+#[cfg(test)]
+pub(crate) async fn capture_async<F, Fut, T>(f: F) -> (T, Vec<String>)
+where
+    F: FnOnce() -> Fut,
+    Fut: std::future::Future<Output = T>,
+{
+    CAPTURE.with(|c| {
+        *c.borrow_mut() = Some(Vec::new());
+    });
+    let _guard = CaptureGuard;
+    let out = f().await;
+    let lines = CAPTURE.with(|c| c.borrow_mut().take().unwrap_or_default());
+    (out, lines)
 }
 
 /// Print one `stage:` line through the shared collapse.
 pub(crate) fn line(text: &str) {
+    #[cfg(test)]
+    CAPTURE.with(|c| {
+        if let Some(buf) = c.borrow_mut().as_mut() {
+            buf.push(text.to_string());
+        }
+    });
     LINES.with(|l| {
         for out in l.borrow_mut().feed(text) {
             eprintln!("stage: {out}");

@@ -1016,3 +1016,833 @@ async fn the_skill_state_rescans_when_skills_json_changes() {
         "an install outside the stage must not wait for the ten-minute rescan"
     );
 }
+
+fn isolated_resub_env(dir: &Path) -> crate::cli::Env {
+    let mut vars = BTreeMap::new();
+    vars.insert(
+        "HOME".into(),
+        dir.join("home").to_string_lossy().into_owned(),
+    );
+    vars.insert(
+        "XDG_STATE_HOME".into(),
+        dir.join("state").to_string_lossy().into_owned(),
+    );
+    vars.insert(
+        "XDG_CONFIG_HOME".into(),
+        dir.join("cfg").to_string_lossy().into_owned(),
+    );
+    vars.insert(
+        "BACKLOT_STATE_DIR".into(),
+        dir.to_string_lossy().into_owned(),
+    );
+    crate::cli::Env { vars }
+}
+
+fn subscribe_hello_reply() -> Vec<u8> {
+    serde_json::to_vec(&json!({
+        "jsonrpc": "2.0",
+        "id": 0,
+        "result": {
+            "generation": 1,
+            "version": "fake-core 0.0",
+            "framed": false,
+            "core": {"id": "core-fake-1", "name": "fake-core"},
+            "methods": ["events.subscribe"],
+            "features": [],
+        }
+    }))
+    .unwrap()
+}
+
+struct ResubRpcHandle {
+    client: Client,
+    polls: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+    req_doc_gets: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+    terminals: std::sync::Arc<std::sync::Mutex<Vec<Value>>>,
+    close: std::sync::Arc<tokio::sync::Notify>,
+}
+
+struct SlowBacklotSetHook {
+    delay: std::time::Duration,
+    started: std::sync::Arc<tokio::sync::Notify>,
+    release: std::sync::Arc<tokio::sync::Notify>,
+}
+
+async fn spawn_resub_rpc_server() -> ResubRpcHandle {
+    spawn_resub_rpc_server_with(None, None).await
+}
+
+async fn spawn_resub_rpc_server_with(
+    mut slow_backlot_set: Option<SlowBacklotSetHook>,
+    on_req_doc_get_second: Option<std::sync::Arc<tokio::sync::Notify>>,
+) -> ResubRpcHandle {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::{Arc, Mutex};
+    use tokio::sync::Notify;
+
+    let (core_side, client_side) = tokio::io::duplex(64 * 1024);
+    let polls = Arc::new(AtomicUsize::new(0));
+    let req_doc_gets = Arc::new(AtomicUsize::new(0));
+    let terminals = Arc::new(Mutex::new(Vec::<Value>::new()));
+    let close = Arc::new(Notify::new());
+
+    let polls_srv = polls.clone();
+    let req_gets_srv = req_doc_gets.clone();
+    let terminals_srv = terminals.clone();
+    let close_srv = close.clone();
+    tokio::spawn(async move {
+        let (read, mut write) = tokio::io::split(core_side);
+        let mut reader = Reader::new(read);
+        let hello = reader.read_line().await.unwrap().unwrap();
+        let request: Value = serde_json::from_slice(&hello).unwrap();
+        assert_eq!(request["method"], "hello");
+        let methods = [
+            "terminal.list",
+            "machine.list",
+            "doc.get",
+            "doc.set",
+            "events.subscribe",
+        ];
+        write.write_all(&hello_reply(&methods)).await.unwrap();
+        write.write_all(b"\n").await.unwrap();
+
+        loop {
+            let next = tokio::select! {
+                _ = close_srv.notified() => break,
+                res = reader.read_frame() => match res {
+                    Ok(Some(f)) => f,
+                    _ => break,
+                }
+            };
+            if next.channel != 0 || next.kind != Kind::Data {
+                continue;
+            }
+            let req: Value = serde_json::from_slice(&next.payload).unwrap();
+            let result = match req["method"].as_str().unwrap_or("") {
+                "terminal.list" => {
+                    polls_srv.fetch_add(1, Ordering::SeqCst);
+                    let terms = terminals_srv.lock().unwrap().clone();
+                    json!({ "terminals": terms, "hidden_finished": 0, "machines": [] })
+                }
+                "machine.list" => json!({ "machines": [] }),
+                "doc.get" => {
+                    if req["params"]["name"].as_str() == Some("plugin.backlot.req") {
+                        let count = req_gets_srv.fetch_add(1, Ordering::SeqCst) + 1;
+                        if count == 2
+                            && let Some(n) = &on_req_doc_get_second
+                        {
+                            n.notify_one();
+                        }
+                    }
+                    json!({ "value": null, "version": 0 })
+                }
+                "doc.set" => {
+                    if req["params"]["name"].as_str() == Some("backlot")
+                        && let Some(hook) = slow_backlot_set.take()
+                    {
+                        hook.started.notify_one();
+                        hook.release.notified().await;
+                        tokio::time::sleep(hook.delay).await;
+                    }
+                    json!({ "version": 1 })
+                }
+                _ => json!(null),
+            };
+            let reply = serde_json::to_vec(&json!({
+                "jsonrpc": "2.0",
+                "id": req["id"],
+                "result": result,
+            }))
+            .unwrap();
+            if write
+                .write_all(&Frame::data(0, reply).encode())
+                .await
+                .is_err()
+            {
+                break;
+            }
+        }
+    });
+
+    let (read, write) = tokio::io::split(client_side);
+    let client = Client::open(Box::pin(read), Box::pin(write), None)
+        .await
+        .unwrap();
+    ResubRpcHandle {
+        client,
+        polls,
+        req_doc_gets,
+        terminals,
+        close,
+    }
+}
+
+async fn open_fake_subscription(
+    drop_stream: std::sync::Arc<tokio::sync::Notify>,
+    event_rx: Option<tokio::sync::oneshot::Receiver<Value>>,
+) -> Result<hc_proto::subscribe::Subscription, hc_proto::subscribe::SubscribeError> {
+    let (core_side, client_side) = tokio::io::duplex(64 * 1024);
+    tokio::spawn(async move {
+        let (read, mut write) = tokio::io::split(core_side);
+        let mut reader = Reader::new(read);
+        let hello = reader.read_line().await.unwrap().unwrap();
+        let req: Value = serde_json::from_slice(&hello).unwrap();
+        assert_eq!(req["method"], "hello");
+        let mut line = subscribe_hello_reply();
+        line.push(b'\n');
+        write.write_all(&line).await.unwrap();
+
+        let sub = reader.read_line().await.unwrap().unwrap();
+        let sub_req: Value = serde_json::from_slice(&sub).unwrap();
+        assert_eq!(sub_req["method"], "events.subscribe");
+        let mut sub_reply = serde_json::to_vec(&json!({
+            "jsonrpc": "2.0",
+            "id": sub_req["id"],
+            "result": { "seq": 1, "terminals": [] },
+        }))
+        .unwrap();
+        sub_reply.push(b'\n');
+        write.write_all(&sub_reply).await.unwrap();
+
+        if let Some(rx) = event_rx {
+            tokio::select! {
+                _ = drop_stream.notified() => {}
+                res = rx => {
+                    if let Ok(notif) = res {
+                        let mut ev = serde_json::to_vec(&json!({
+                            "jsonrpc": "2.0",
+                            "method": "event",
+                            "params": notif,
+                        }))
+                        .unwrap();
+                        ev.push(b'\n');
+                        let _ = write.write_all(&ev).await;
+                    }
+                    drop_stream.notified().await;
+                }
+            }
+        } else {
+            drop_stream.notified().await;
+        }
+    });
+
+    let (read, write) = tokio::io::split(client_side);
+    hc_proto::subscribe::Subscription::open(
+        Box::pin(read),
+        Box::pin(write),
+        None,
+        &hc_proto::events::SubscribeParams::default(),
+    )
+    .await
+}
+
+/// Dropping `events.subscribe` (`Ok(Err(e))`) keeps `run_loop_with` alive on
+/// the 1s poll path, retries with bounded exponential backoff (`1s, 2s, 4s,
+/// 8s, 16s, 30s, 30s`), logs once on drop and once on resubscribe without
+/// spamming failed attempts, and finally exits with `Fail::Core` only when
+/// the core connection itself dies.
+#[tokio::test(start_paused = true)]
+async fn event_stream_drop_keeps_polling_backs_off_and_resubscribes() {
+    use std::sync::atomic::Ordering;
+    use std::sync::{Arc, Mutex};
+    use std::time::Duration;
+    use tokio::sync::{Notify, oneshot};
+
+    let dir = tmp();
+    let env = isolated_resub_env(dir.path());
+    let rpc = spawn_resub_rpc_server().await;
+    let mut stage = Stage::for_test(rpc.client.clone());
+    stage.base = dir.path().to_path_buf();
+    stage.state_dir = dir.path().to_string_lossy().into_owned();
+    stage.env_vars = env.vars.clone();
+
+    let drop_sub0 = Arc::new(Notify::new());
+    let drop_sub1 = Arc::new(Notify::new());
+    let (ev_tx, ev_rx) = oneshot::channel();
+    let ev_tx = Arc::new(Mutex::new(Some(ev_tx)));
+    let ev_rx = Arc::new(Mutex::new(Some(ev_rx)));
+    let attempts = Arc::new(Mutex::new(Vec::<tokio::time::Instant>::new()));
+    let poll_snapshots = Arc::new(Mutex::new(Vec::<usize>::new()));
+
+    let t0 = tokio::time::Instant::now();
+    let drop_sub0_driver = drop_sub0.clone();
+    let terminals_driver = rpc.terminals.clone();
+    let rpc_close = rpc.close.clone();
+    let polls_check = rpc.polls.clone();
+
+    // Trigger stream 0 closure right after the initial subscribe starts blocking.
+    tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        drop_sub0_driver.notify_one();
+    });
+
+    let attempts_cb = attempts.clone();
+    let poll_snapshots_cb = poll_snapshots.clone();
+    let polls_cb = rpc.polls.clone();
+    let ev_rx_cb = ev_rx.clone();
+    let drop_sub0_cb = drop_sub0.clone();
+    let drop_sub1_cb = drop_sub1.clone();
+    let ev_tx_cb = ev_tx.clone();
+    let terminals_cb = terminals_driver.clone();
+
+    let (res, logs) = crate::stagelog::capture_async(|| async {
+        crate::daemon::run_loop_with(&mut stage, &rpc.client, "core-fake-1", &env, None, || {
+            let mut list = attempts_cb.lock().unwrap();
+            let attempt = list.len();
+            list.push(tokio::time::Instant::now());
+            drop(list);
+
+            poll_snapshots_cb
+                .lock()
+                .unwrap()
+                .push(polls_cb.load(Ordering::SeqCst));
+
+            if attempt == 3 {
+                // Inject a live terminal update while disconnected to prove polling runs.
+                *terminals_cb.lock().unwrap() = vec![json!({
+                    "address": "t1",
+                    "name": "p1",
+                    "labels": {},
+                    "argv": ["sh"],
+                    "cwd": "/tmp",
+                    "state": "live",
+                    "created_ms": 1,
+                    "screen": "exact",
+                    "cols": 80,
+                    "rows": 24,
+                })];
+            }
+
+            let drop0 = drop_sub0_cb.clone();
+            let drop1 = drop_sub1_cb.clone();
+            let ev_rx_opt = ev_rx_cb.clone();
+            let ev_tx_opt = ev_tx_cb.clone();
+            let close_rpc_done = rpc_close.clone();
+            async move {
+                match attempt {
+                    0 => open_fake_subscription(drop0, None).await,
+                    // Six transient failures -> intervals 1, 2, 4, 8, 16, 30, then 30 before attempt 7.
+                    1..=6 => Err(hc_proto::subscribe::SubscribeError::Open(
+                        hc_proto::client::Error::Closed,
+                    )),
+                    7 => {
+                        let rx = ev_rx_opt.lock().unwrap().take();
+                        let sub = open_fake_subscription(drop1, rx).await;
+                        if let Some(tx) = ev_tx_opt.lock().unwrap().take() {
+                            let _ = tx.send(json!({
+                                "seq": 2,
+                                "type": "terminal",
+                                "data": {},
+                            }));
+                        }
+                        // Close RPC shortly after delivering the resubscribed event
+                        // so `run_loop_with` processes the wakeup refresh first.
+                        tokio::spawn(async move {
+                            tokio::time::sleep(Duration::from_millis(50)).await;
+                            close_rpc_done.notify_one();
+                        });
+                        sub
+                    }
+                    _ => unreachable!(),
+                }
+            }
+        })
+        .await
+    })
+    .await;
+
+    assert!(
+        matches!(res, Err(Fail::Core(_))),
+        "expected Fail::Core when RPC closes at the end, got {res:?}"
+    );
+
+    let times = attempts.lock().unwrap().clone();
+    assert_eq!(times.len(), 8, "initial + 6 failed + 1 resubscribe = 8");
+    let deltas_secs: Vec<u64> = times
+        .windows(2)
+        .map(|w| w[1].duration_since(w[0]).as_secs())
+        .collect();
+    // Drop happened 50ms after t0 -> 1st retry at +1s (1s delta from drop); subsequent retries:
+    // 2s, 4s, 8s, 16s, 30s, 30s.
+    assert_eq!(
+        deltas_secs,
+        vec![1, 2, 4, 8, 16, 30, 30],
+        "expected exponential backoff capped at 30s (timestamps from t0: {:?})",
+        times
+            .iter()
+            .map(|t| t.duration_since(t0))
+            .collect::<Vec<_>>()
+    );
+
+    assert!(
+        polls_check.load(Ordering::SeqCst) >= 92,
+        "polling must keep running every TICK across 91s of backoff; got {}",
+        polls_check.load(Ordering::SeqCst)
+    );
+    let live_view = crate::live::LiveView::read(dir.path(), crate::live::now_ms());
+    assert!(
+        live_view.running,
+        "live.json must have been maintained across polling ticks"
+    );
+
+    let drop_logs = logs
+        .iter()
+        .filter(|l| l.contains("core event stream closed"))
+        .count();
+    let resub_logs = logs
+        .iter()
+        .filter(|l| l.contains("resubscribed to core event stream"))
+        .count();
+    assert_eq!(drop_logs, 1, "must log drop exactly once: {logs:?}");
+    assert_eq!(
+        resub_logs, 1,
+        "must log resubscribe once without spam: {logs:?}"
+    );
+    assert!(
+        !logs
+            .iter()
+            .any(|l| l.contains("transient subscribe failure")),
+        "failed reconnect attempts must not spam logs: {logs:?}"
+    );
+}
+
+/// Core death (`Fail::Core` from `refresh_inventory` / `terminal.list`) must
+/// still exit immediately both when `events.subscribe` drops alongside the
+/// core and when the core dies mid-backoff.
+#[tokio::test(start_paused = true)]
+async fn core_death_still_exits_when_event_stream_drops_or_during_backoff() {
+    use std::sync::{Arc, Mutex};
+    use std::time::Duration;
+    use tokio::sync::Notify;
+
+    // Case 1: core dies at the exact moment the event stream drops.
+    let dir = tmp();
+    let env = isolated_resub_env(dir.path());
+    let rpc = spawn_resub_rpc_server().await;
+    let mut stage = Stage::for_test(rpc.client.clone());
+    stage.base = dir.path().to_path_buf();
+    stage.state_dir = dir.path().to_string_lossy().into_owned();
+    stage.env_vars = env.vars.clone();
+
+    let drop_sub = Arc::new(Notify::new());
+    let drop_sub_d = drop_sub.clone();
+    let close_rpc_d = rpc.close.clone();
+    tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        close_rpc_d.notify_one();
+        drop_sub_d.notify_one();
+    });
+
+    let t0 = tokio::time::Instant::now();
+    let attempts = Arc::new(Mutex::new(0usize));
+    let attempts_cb = attempts.clone();
+    let drop_sub_cb = drop_sub.clone();
+    let (res, logs) = crate::stagelog::capture_async(|| {
+        crate::daemon::run_loop_with(&mut stage, &rpc.client, "core-fake-1", &env, None, || {
+            let mut n = attempts_cb.lock().unwrap();
+            *n += 1;
+            let idx = *n;
+            let drop0 = drop_sub_cb.clone();
+            async move {
+                assert_eq!(idx, 1, "must not retry subscribe after core death");
+                open_fake_subscription(drop0, None).await
+            }
+        })
+    })
+    .await;
+    assert!(matches!(res, Err(Fail::Core(_))), "{res:?}");
+    assert!(
+        t0.elapsed() < Duration::from_secs(1),
+        "must exit immediately on simultaneous core death: {:?}",
+        t0.elapsed()
+    );
+    assert!(
+        !logs.iter().any(|l| l.contains("core event stream closed")),
+        "simultaneous core death should not pretend to enter backoff: {logs:?}"
+    );
+
+    // Case 2: event stream drops while core lives, then core dies during backoff.
+    let dir2 = tmp();
+    let env2 = isolated_resub_env(dir2.path());
+    let rpc2 = spawn_resub_rpc_server().await;
+    let mut stage2 = Stage::for_test(rpc2.client.clone());
+    stage2.base = dir2.path().to_path_buf();
+    stage2.state_dir = dir2.path().to_string_lossy().into_owned();
+    stage2.env_vars = env2.vars.clone();
+
+    let drop_sub2 = Arc::new(Notify::new());
+    let drop_sub2_d = drop_sub2.clone();
+    let close_rpc2_d = rpc2.close.clone();
+    tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        drop_sub2_d.notify_one();
+        tokio::time::sleep(Duration::from_millis(2500)).await;
+        close_rpc2_d.notify_one();
+    });
+
+    let t1 = tokio::time::Instant::now();
+    let (res2, logs2) = crate::stagelog::capture_async(|| {
+        crate::daemon::run_loop_with(
+            &mut stage2,
+            &rpc2.client,
+            "core-fake-1",
+            &env2,
+            None,
+            || open_fake_subscription(drop_sub2.clone(), None),
+        )
+    })
+    .await;
+    assert!(matches!(res2, Err(Fail::Core(_))), "{res2:?}");
+    assert!(
+        t1.elapsed() >= Duration::from_secs(2) && t1.elapsed() < Duration::from_secs(5),
+        "expected exit on core death mid-backoff (~3s), took {:?}",
+        t1.elapsed()
+    );
+    assert_eq!(
+        logs2
+            .iter()
+            .filter(|l| l.contains("core event stream closed"))
+            .count(),
+        1,
+        "{logs2:?}"
+    );
+}
+
+/// Real local Unix-socket `Subscription::connect` path: drops stream 1, fails
+/// reconnect 1 transiently before the socket handshake, and resubscribes on
+/// reconnect 2 using `hc_proto::subscribe::Subscription::connect`.
+#[tokio::test]
+async fn subscription_connect_recovers_over_local_socket() {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::time::Duration;
+    use tokio::sync::Notify;
+
+    let sock_dir = TestDir::new_in(Path::new("/tmp"), "bl-sub");
+    let sock_path = sock_dir.join("hc.sock");
+    let state_dir = tmp();
+    let env = isolated_resub_env(state_dir.path());
+
+    let mut ep_env: hc_proto::endpoint::Env = hc_proto::endpoint::Env::new();
+    ep_env.insert("HC_SOCKET".into(), sock_path.as_os_str().to_os_string());
+    let endpoint =
+        hc_proto::endpoint::resolve(&ep_env, None, None, &hc_proto::endpoint::Sys).unwrap();
+
+    let listener = tokio::net::UnixListener::bind(&sock_path).unwrap();
+    let sub_conn_count = Arc::new(AtomicUsize::new(0));
+    let shutdown = Arc::new(Notify::new());
+    let drop_sub1 = Arc::new(Notify::new());
+
+    let sub_conn_srv = sub_conn_count.clone();
+    let shutdown_srv = shutdown.clone();
+    let drop_sub1_srv = drop_sub1.clone();
+    tokio::spawn(async move {
+        let mut conns = 0usize;
+        loop {
+            let stream = tokio::select! {
+                _ = shutdown_srv.notified() => break,
+                res = listener.accept() => match res {
+                    Ok((s, _)) => s,
+                    Err(_) => break,
+                }
+            };
+            conns += 1;
+            if conns == 1 {
+                // Connection 1: framed RPC wire (`Client`).
+                let shutdown_rpc = shutdown_srv.clone();
+                tokio::spawn(async move {
+                    let (read, mut write) = tokio::io::split(stream);
+                    let mut reader = Reader::new(read);
+                    let _hello = reader.read_line().await.unwrap().unwrap();
+                    let methods = [
+                        "terminal.list",
+                        "machine.list",
+                        "doc.get",
+                        "doc.set",
+                        "events.subscribe",
+                    ];
+                    write.write_all(&hello_reply(&methods)).await.unwrap();
+                    write.write_all(b"\n").await.unwrap();
+                    loop {
+                        let frame = tokio::select! {
+                            _ = shutdown_rpc.notified() => break,
+                            res = reader.read_frame() => match res {
+                                Ok(Some(f)) => f,
+                                _ => break,
+                            }
+                        };
+                        if frame.channel != 0 || frame.kind != Kind::Data {
+                            continue;
+                        }
+                        let req: Value = serde_json::from_slice(&frame.payload).unwrap();
+                        let res = match req["method"].as_str().unwrap_or("") {
+                            "terminal.list" => {
+                                json!({ "terminals": [], "hidden_finished": 0, "machines": [] })
+                            }
+                            "machine.list" => json!({ "machines": [] }),
+                            "doc.get" => json!({ "value": null, "version": 0 }),
+                            "doc.set" => json!({ "version": 1 }),
+                            _ => json!(null),
+                        };
+                        let reply = serde_json::to_vec(&json!({
+                            "jsonrpc": "2.0",
+                            "id": req["id"],
+                            "result": res,
+                        }))
+                        .unwrap();
+                        let _ = write.write_all(&Frame::data(0, reply).encode()).await;
+                    }
+                });
+            } else {
+                // Subsequent connections: `Subscription::connect`.
+                let sub_idx = sub_conn_srv.fetch_add(1, Ordering::SeqCst);
+                let drop1 = drop_sub1_srv.clone();
+                let shut = shutdown_srv.clone();
+                tokio::spawn(async move {
+                    if sub_idx == 1 {
+                        // Fail first reconnect attempt right after accept (`Closed`).
+                        drop(stream);
+                        return;
+                    }
+                    let (read, mut write) = tokio::io::split(stream);
+                    let mut reader = Reader::new(read);
+                    let _hello = reader.read_line().await.unwrap().unwrap();
+                    let mut line = subscribe_hello_reply();
+                    line.push(b'\n');
+                    write.write_all(&line).await.unwrap();
+
+                    let sub = reader.read_line().await.unwrap().unwrap();
+                    let sub_req: Value = serde_json::from_slice(&sub).unwrap();
+                    let mut sub_reply = serde_json::to_vec(&json!({
+                        "jsonrpc": "2.0",
+                        "id": sub_req["id"],
+                        "result": { "seq": 1, "terminals": [] },
+                    }))
+                    .unwrap();
+                    sub_reply.push(b'\n');
+                    write.write_all(&sub_reply).await.unwrap();
+
+                    if sub_idx == 0 {
+                        drop1.notified().await;
+                    } else {
+                        // Deliver an event on the recovered subscription, then end RPC.
+                        let mut ev = serde_json::to_vec(&json!({
+                            "jsonrpc": "2.0",
+                            "method": "event",
+                            "params": { "seq": 2, "type": "terminal", "data": {} },
+                        }))
+                        .unwrap();
+                        ev.push(b'\n');
+                        let _ = write.write_all(&ev).await;
+                        tokio::time::sleep(Duration::from_millis(50)).await;
+                        shut.notify_waiters();
+                    }
+                });
+            }
+        }
+    });
+
+    let client = hc_proto::client::Client::connect(&endpoint, None)
+        .await
+        .unwrap();
+    let mut stage = Stage::for_test(client.clone());
+    stage.base = state_dir.path().to_path_buf();
+    stage.state_dir = state_dir.path().to_string_lossy().into_owned();
+    stage.env_vars = env.vars.clone();
+
+    let drop_driver = drop_sub1.clone();
+    tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        drop_driver.notify_one();
+    });
+
+    let sub_params = hc_proto::events::SubscribeParams::default();
+    let (res, logs) = crate::stagelog::capture_async(|| {
+        crate::daemon::run_loop_with(&mut stage, &client, "core-fake-1", &env, None, || {
+            hc_proto::subscribe::Subscription::connect(&endpoint, None, &sub_params)
+        })
+    })
+    .await;
+
+    assert!(matches!(res, Err(Fail::Core(_))), "{res:?}");
+    assert_eq!(sub_conn_count.load(Ordering::SeqCst), 3, "{logs:?}");
+    assert_eq!(
+        logs.iter()
+            .filter(|l| l.contains("core event stream closed"))
+            .count(),
+        1,
+        "{logs:?}"
+    );
+    assert_eq!(
+        logs.iter()
+            .filter(|l| l.contains("resubscribed to core event stream"))
+            .count(),
+        1,
+        "{logs:?}"
+    );
+}
+
+/// A slow `step_daemon` (> 30s) must not stall `events.subscribe` reads or trigger
+/// the core's write timeout: the background reader task drains all notifications
+/// through a small duplex buffer, coalesces wake + `req_wake` state into one refresh,
+/// keeps the original subscription alive, and logs a single `slow step:` line (> 10s).
+#[tokio::test(start_paused = true)]
+async fn slow_step_drains_subscription_coalesces_wake_and_logs_duration() {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::time::Duration;
+    use tokio::sync::Notify;
+
+    let dir = tmp();
+    let env = isolated_resub_env(dir.path());
+    let step_started = Arc::new(Notify::new());
+    let burst_done = Arc::new(Notify::new());
+    let req_wake_seen = Arc::new(Notify::new());
+    let rpc = spawn_resub_rpc_server_with(
+        Some(SlowBacklotSetHook {
+            delay: Duration::from_secs(35),
+            started: step_started.clone(),
+            release: burst_done.clone(),
+        }),
+        Some(req_wake_seen.clone()),
+    )
+    .await;
+
+    let mut stage = Stage::for_test(rpc.client.clone());
+    stage.base = dir.path().to_path_buf();
+    stage.state_dir = dir.path().to_string_lossy().into_owned();
+    stage.env_vars = env.vars.clone();
+
+    let connects = Arc::new(AtomicUsize::new(0));
+    let connects_cb = connects.clone();
+    let close_rpc = rpc.close.clone();
+
+    let (res, logs) = crate::stagelog::capture_async(|| {
+        crate::daemon::run_loop_with(&mut stage, &rpc.client, "core-fake-1", &env, None, || {
+            let idx = connects_cb.fetch_add(1, Ordering::SeqCst);
+            let started = step_started.clone();
+            let release = burst_done.clone();
+            let req_seen = req_wake_seen.clone();
+            let close = close_rpc.clone();
+            async move {
+                assert_eq!(idx, 0, "slow step must never drop or reconnect the stream");
+                // Small 1 KB duplex buffer forces backpressure if nobody drains `sub.recv()`.
+                let (core_side, client_side) = tokio::io::duplex(1024);
+                tokio::spawn(async move {
+                    let (read, mut write) = tokio::io::split(core_side);
+                    let mut reader = Reader::new(read);
+                    let _hello = reader.read_line().await.unwrap().unwrap();
+                    let mut line = subscribe_hello_reply();
+                    line.push(b'\n');
+                    write.write_all(&line).await.unwrap();
+
+                    let sub = reader.read_line().await.unwrap().unwrap();
+                    let sub_req: Value = serde_json::from_slice(&sub).unwrap();
+                    let mut sub_reply = serde_json::to_vec(&json!({
+                        "jsonrpc": "2.0",
+                        "id": sub_req["id"],
+                        "result": { "seq": 1, "terminals": [] },
+                    }))
+                    .unwrap();
+                    sub_reply.push(b'\n');
+                    write.write_all(&sub_reply).await.unwrap();
+
+                    // Wait until `step_daemon` is blocked inside `doc.set("backlot")`.
+                    started.notified().await;
+                    let timeout_limit = Duration::from_secs(30);
+                    for seq in 2..=200 {
+                        let params = if seq == 200 {
+                            json!({
+                                "seq": seq,
+                                "type": "doc",
+                                "data": { "name": "plugin.backlot.req", "version": 1 },
+                            })
+                        } else {
+                            json!({
+                                "seq": seq,
+                                "type": "terminal",
+                                "data": { "address": format!("t{seq}"), "pad": "xxxxxxxx" },
+                            })
+                        };
+                        let mut ev = serde_json::to_vec(&json!({
+                            "jsonrpc": "2.0",
+                            "method": "event",
+                            "params": params,
+                        }))
+                        .unwrap();
+                        ev.push(b'\n');
+                        tokio::time::timeout(timeout_limit, write.write_all(&ev))
+                            .await
+                            .expect("reader task must drain events before core 30s write timeout")
+                            .expect("stream must stay open");
+                    }
+                    release.notify_one();
+
+                    // Wait until tick 2 re-polls `plugin.backlot.req` via `req_wake`,
+                    // proving the coalesced wake reached the main loop, then emit #201
+                    // on the same subscription before closing RPC.
+                    req_seen.notified().await;
+                    let mut ev = serde_json::to_vec(&json!({
+                        "jsonrpc": "2.0",
+                        "method": "event",
+                        "params": { "seq": 201, "type": "terminal", "data": {} },
+                    }))
+                    .unwrap();
+                    ev.push(b'\n');
+                    tokio::time::timeout(timeout_limit, write.write_all(&ev))
+                        .await
+                        .unwrap()
+                        .unwrap();
+                    tokio::time::sleep(Duration::from_millis(50)).await;
+                    close.notify_one();
+                });
+
+                let (read, write) = tokio::io::split(client_side);
+                hc_proto::subscribe::Subscription::open(
+                    Box::pin(read),
+                    Box::pin(write),
+                    None,
+                    &hc_proto::events::SubscribeParams::default(),
+                )
+                .await
+            }
+        })
+    })
+    .await;
+
+    assert!(matches!(res, Err(Fail::Core(_))), "{res:?}");
+    assert_eq!(connects.load(Ordering::SeqCst), 1, "{logs:?}");
+    assert!(
+        rpc.req_doc_gets.load(Ordering::SeqCst) >= 2,
+        "coalesced `plugin.backlot.req` wake must trigger immediate req poll; got {}",
+        rpc.req_doc_gets.load(Ordering::SeqCst)
+    );
+    let polls = rpc.polls.load(Ordering::SeqCst);
+    assert!(
+        polls <= 10,
+        "200 notifications during slow step must coalesce, not trigger 200 refreshes; got {polls}"
+    );
+    let slow_logs: Vec<_> = logs
+        .iter()
+        .filter(|l| l.starts_with("slow step:"))
+        .collect();
+    assert_eq!(
+        slow_logs.len(),
+        1,
+        "expected one slow-step duration log line: {logs:?}"
+    );
+    assert!(
+        slow_logs[0].contains("35."),
+        "expected ~35s duration in slow-step log: {slow_logs:?}"
+    );
+    assert!(
+        !logs.iter().any(|l| l.contains("core event stream closed")),
+        "slow step must not drop subscription: {logs:?}"
+    );
+    assert!(
+        !logs
+            .iter()
+            .any(|l| l.contains("resubscribed to core event stream")),
+        "slow step must not require resubscribe: {logs:?}"
+    );
+}
