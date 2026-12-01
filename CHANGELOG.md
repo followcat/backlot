@@ -10,6 +10,8 @@ v0.1.20), see [hc-tui's changelog](https://github.com/followcat/hc-tui/blob/main
 
 ## Unreleased
 
+## 0.6.4 — 2026-12-02
+
 ### Fixed
 
 - **The server stays connected to the core while it starts agents.** Starting several roles at once kept the server too busy to listen, and the core cut it off; the server now listens on its own thread, so a batch of role starts no longer drops the connection.
