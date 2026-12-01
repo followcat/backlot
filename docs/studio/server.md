@@ -74,10 +74,10 @@ A client on another machine (`--server host-a[/backlot]`, `BACKLOT_SERVER`, or `
 The hub-local CLI keeps writing the ledger directly, with no token. Remote studio *placement*
 (`--remote` on `studio new`) is still Phase 2 and refuses as before.
 
-## Machine studios (B4, in progress)
+## Machine studios (B4)
 
 The end goal of B4 (0.6.0) is a studio whose repository and roles live on another machine while
-its ledger stays on the hub. Slices 2–8 are implemented; slice 9 is still to come.
+its ledger stays on the hub. Slices 2–9 are implemented; B4 is complete.
 
 What works after this slice:
 
@@ -140,8 +140,9 @@ What works after this slice:
     `HC_SESSION`/`HC_SOCKET`), and waits for the matching answer in `bl.a.<rid>`. A body
     (`--report`/`--file`/`--text`) travels as text inside the request, read on the machine and capped
     at 256 KiB; a bigger one is refused on the role side before anything is written. The read verbs
-    print the hub's answer verbatim, JSON included. A timeout says *"the hub has not answered (the
-    line may be down)"* and never pretends success. Person-only verbs are refused before any request
+    print the hub's answer verbatim, JSON included. A timeout says *"hub unreachable; the action
+    will be recorded when the line returns"* (exit code `75`) and never pretends success. Person-only
+    verbs are refused before any request
     is built, exactly as the hub refuses them.
   - **Every other ledger verb a role's prompt tells it to run travels the same way (slice 5b).**
     Along with `ask --run` (slice 7), a machine role's `design open|write|supplement|note|next|show`,
@@ -263,13 +264,38 @@ What works after this slice:
     changes). On `Missing`/`Mismatch`, all launches on that machine wait and one studio attention
     (`machine backlot mismatch`, `needs you`) is raised naming both versions and
     `backlot machine install <machine>`, clearing as soon as the next handshake matches. An
-    unreachable machine behaves as before.
-
-What does **not** work yet (B4 slice 9):
-
-- **A dropped hub↔machine line (slice 9).** It is not yet handled as "paused" rather than "lost"; a
-  role's request times out with the line-down message meanwhile (and guard refusal events are not
-  buffered on the machine across outages yet).
+    unreachable machine invalidates the cached handshake and pauses the machine without raising a
+    mismatch.
+- **A dropped hub↔machine line pauses instead of failing (slice 9).** `MachineLines` tracks per-machine
+  disconnects from `terminal.list` (`MachineView.state != "connected"`) and `UNAVAILABLE` RPC
+  errors on machine-targeted calls (no extra ping probes):
+  - **Paused, never lost:** while `M` is down, the stage skips reconcile, relaunch, `finish_sweep`,
+    relabel, `check`, `watch`/D9 screen sampling, `stall`, and `nudge` for every studio on `M`
+    (keeping task actors live and unaffected local/other-machine studios running). Launches and
+    git/work-area prep wait cleanly on `UNAVAILABLE` without raising `work area failed` or
+    `launch refused`. Summary reports affected non-closed/non-standby roles as `state = "paused"`
+    with `doing = "line to <M> down since <age>"`, `idle_since_ms = None`, and their last known
+    `work` preserved; `hc-tui` Lot/Call Sheet render `paused` using the waiting glyph/tint (`◌`).
+  - **Clocks & attention:** `machine line down` (`AttentionClass::Info`, `needs_user: false`) is
+    raised once per non-finished studio after 60 s of disconnect (without stacking on flaps) and
+    clears on reconnect naming the outage duration. All silence, stall, looping, no-progress,
+    idle/nudge, and owed clocks are floored at `line_up_since` on reconnect so nothing trips
+    immediately when the line returns.
+  - **Queued sends & reply-lost edge case:** queued messages stay queued while down and deliver once
+    in order on reconnect. If an in-flight `terminal.send` hits `UNAVAILABLE`, it leaves the message
+    queued (never emitting `message.delivered`); if the send already reached the remote terminal
+    before the RPC reply was dropped, reconnecting sends at most one bounded retry digest batch per
+    role (seq-addressed) before settling `message.delivered`.
+  - **Reconnect order:** reconnects always invalidate and re-run the slice 8 binary handshake
+    first, then resume screen sampling (`watch`), then deliver queued messages, while clocks count
+    from `line_up_since`.
+  - **Role → hub (`bl.r.<rid>`) outages:** role CLI calls bound their document wait (`BACKLOT_ROLE_WAIT_MS`
+    defaulting to the role wait timeout) and fail fast without retrying in a loop, printing
+    `hub unreachable; the action will be recorded when the line returns` and exiting with code `75`
+    (`EXIT_UNAVAILABLE`, distinct from refusal `1` and usage `2`). On reconnect, `role_consume`
+    validates request timestamps subtracting any overlapping outage duration on that studio's
+    machine from the 60 s TTL window while retaining strict replay deduplication. (Guard refusal
+    events remain best-effort while disconnected and are not buffered on the machine.)
 
 ## Adopting existing `<core_id>` state
 

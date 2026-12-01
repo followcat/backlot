@@ -12,6 +12,7 @@ v0.1.20), see [hc-tui's changelog](https://github.com/followcat/hc-tui/blob/main
 
 ### Added
 
+- **Machine studios: a dropped line pauses instead of failing (B4 slice 9).** A disconnected hub↔machine line now pauses all non-finished studios on that machine instead of declaring roles lost, advancing stall/nudge/owed clocks, or tripping `work area failed` / `launch refused`. Queued messages stay queued and deliver once in order after reconnect (with the slice 8 binary handshake running before sampling and delivery), role calls via `bl.r.<rid>` fail fast with exit code `75` (`hub unreachable; the action will be recorded when the line returns`) and have outage duration subtracted from the request TTL check on delivery, summary/UI render affected roles as `paused` while keeping their last known work state, and one non-stacking informational `machine line down` attention is raised after 60 seconds and cleared with outage duration on reconnect. See [docs/studio/server.md](docs/studio/server.md).
 - **Machine studios, in progress (B4 slice 8).** The `backlot` on a machine is now the hub's own build, checked and installed by the person:
   - One binary per machine, at `<machine state>/backlot/remote/bin/backlot`. A machine studio cannot be named `bin`.
   - `studio new --machine` (also `--dry-run` and `--interactive`) refuses when that binary is missing or its `backlot --version` line differs from the hub's, naming both versions and the fix.
