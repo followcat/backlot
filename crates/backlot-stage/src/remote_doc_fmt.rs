@@ -3,8 +3,9 @@
 use backlot_model::req_results::{
     AskAcknowledgeResult, AttentionClearResult, CardApplyResult, CardCancelResult, CardShowResult,
     CloseResult, DesignSignResult, DesignStartRoundResult, HollywoodSetupResult, RecastResult,
-    ReopenResult, RestartResult, StudioFinishResult, StudioNewResult, StudioPlan,
-    StudioReopenResult, TaskPriorityResult, TaskStateResult, TellHollywoodResult, TellResult,
+    ReopenResult, RestartResult, StudioFinishResult, StudioHoldResult, StudioNewResult, StudioPlan,
+    StudioReopenResult, StudioUnholdResult, TaskPriorityResult, TaskStateResult,
+    TellHollywoodResult, TellResult,
 };
 use backlot_model::req_wire::{ReqAction, ResAck};
 use serde::de::DeserializeOwned;
@@ -206,6 +207,12 @@ pub fn format_ack_json(action: &ReqAction, ack: ResAck, json: bool) -> Result<St
         }
         ReqAction::StudioReopen { .. } => {
             crate::studio_fmt::studio_reopen(&parse_res::<StudioReopenResult>(&ack)?)
+        }
+        ReqAction::StudioHold { .. } => {
+            crate::studio_fmt::studio_hold(&parse_res::<StudioHoldResult>(&ack)?)
+        }
+        ReqAction::StudioUnhold { .. } => {
+            crate::studio_fmt::studio_unhold(&parse_res::<StudioUnholdResult>(&ack)?)
         }
         ReqAction::StudioCastShow { json: want, .. } => {
             let res: backlot_model::req_results::StudioCastShowResult = parse_res(&ack)?;

@@ -115,9 +115,11 @@ and `Actor records` read the ledger, `Start stage` still stands while the stage 
 their own closed rows, never in this menu.
 
 A ready-but-unfinished studio reads `state: "finished"` in the document too, so the menu keys on
-`ready_to_finish` to keep `Finish` for it. In the band, `f` on a studio's frame arms that finish
-only when the frame's studio is `ready_to_finish`; a finished chip, an open-task studio and the
-new-studio frame leave `f` a no-op.
+`ready_to_finish` to keep `Finish` for it. Holding a ready studio (`q` on its `READY` row or
+`backlot studio hold`) keeps `ready_to_finish: true` and sets `held: true`: in the Call Sheet's
+Studios zone its frame (`✓ held`) and chip (`[acme-shop ✓ held]`) draw in muted style rather than
+ready teal, while `f` on its frame still arms finish (a finished chip, an open-task studio and the
+new-studio frame still leave `f` a no-op).
 
 Two lifecycle rows join that list (W4b). A finished studio also offers **`Free work areas
 (prune)…`**: the confirm shows `studio prune <studio> --dry-run`'s plan verbatim, and Enter then
@@ -389,7 +391,8 @@ roles with a `needs you` attention or an unanswered question; Hollywood with a u
 Enter actions as its live row) or a blocked screen with no prompt (`HOLLYWOOD blocked`); studios
 with no requirement; stopped stages and unreachable machines with live studios; open cards
 (including `Dispute` cards where apply overrules a `changes-requested` audit and cancel upholds rework);
-studios ready to finish. The Call Sheet's waiting rows, the lot pill's urgent count and the band's
+studios ready to finish (omitting studios with `held: true` while keeping their prompts, cards,
+stopped stages and asks visible). The Call Sheet's waiting rows, the lot pill's urgent count and the band's
 calm row all read this one list. `✓ nothing waiting on you` shows only while it is empty; there is
 no separate `!N flagged` suffix — a `stuck` role shows on its own row and never counts here.
 
@@ -419,7 +422,7 @@ is derived from the `backlot` documents (the same needs-you list above), keyed s
 | A user-owned prompt on Hollywood | `hollywood needs you: <command>` |
 | A new Hollywood reply | `hollywood replied: <headline>` |
 | An open card | `card waiting: <action>` |
-| A studio with every task done | `acme-shop is ready to finish` |
+| A studio with every task done (and not held) | `acme-shop is ready to finish` |
 | A stage that stopped with live studios | `stage stopped on host-a` |
 
 - The **first document after start seeds silently**: what predates the client is not news, and a

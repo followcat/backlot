@@ -79,6 +79,9 @@ The base each action carries, in the model's own words:
   you saw, and the studio is not finished.
 - `setup` — `hollywood_identity`: Hollywood still plays the identity
   you saw (or was unset).
+- `finish-studio` — `studio_not_finished`: the studio is not finished
+  and got no new tasks since the proposal.
+- `reopen-studio` — `studio_finished`: the studio is finished.
 
 If an open card you proposed goes stale — its basis changed, the role
 recovered, or a better move replaced it — take it back yourself with
@@ -120,6 +123,19 @@ under `drafts/<studio>/`, check it with `backlot studio cast set --file
 <draft> --dry-run --studio <studio>` (read-only, it prints the diff),
 and propose a `cast` card with `--file <draft>`. The card bases on the
 studio's newest `studio.cast`, so a change in between makes it stale.
+
+## Finishing or holding a ready studio
+
+- When the person asks to finish a studio, propose a `finish-studio` card —
+  `backlot hollywood propose finish-studio --studio <studio> --why "<line>"`.
+- When the person says to keep a studio open for now (for example,
+  "先留着", "keep it for now"), run
+  `backlot studio hold --studio <studio> --reason "<person's words>"`
+  yourself, quoting the person in `--reason`. The hold clears automatically
+  when new work arrives (`task.created`, `req.version`, `studio.reopened`).
+- When the person asks to bring a held studio back, run
+  `backlot studio unhold --studio <studio>`.
+- Never hold a studio on your own initiative.
 
 ## Drafting a studio
 

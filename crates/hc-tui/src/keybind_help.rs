@@ -323,7 +323,7 @@ pub(crate) fn backlot_help_groups(
                 entry("↑↓ ←→ / home end", "move · ⏎ open · read"),
                 entry("y / d", "answer a prompt"),
                 entry("a / x", "apply / cancel a card"),
-                entry("f / s", "finish a studio / start a stage"),
+                entry("f / q / s", "finish / hold ready / start a stage"),
                 entry("i / ⏎ on ›", "compose · ↑↓ history · ⏎ send (stays)"),
                 entry("tab / shift+tab", "cycle compose · waiting · studios"),
                 entry("p / n", "peek / new studio"),

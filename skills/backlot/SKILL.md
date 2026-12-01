@@ -73,6 +73,8 @@ backlot task pause --task t1 --reason "waiting on design" --studio acme-shop --a
 backlot task resume --task t1 --reason "design settled" --studio acme-shop --as user
 backlot task takeover --task t1 --reason "the actor is stuck" --studio acme-shop --as user
 backlot task abandon --task t1 --reason "no longer needed" --studio acme-shop --as user
+backlot studio hold --studio acme-shop --reason "keep it for now" --as user
+backlot studio unhold --studio acme-shop --as user
 ```
 
 Run `studio new` without `--dry-run` only when the person asked for that studio. `--ask`

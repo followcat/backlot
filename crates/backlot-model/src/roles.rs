@@ -73,9 +73,9 @@ pub fn check(state: &StudioState, new: &NewEvent) -> Result<(), Refusal> {
     if role == "actor" {
         return Err(Refusal::BareActor);
     }
-    // Hollywood talks *to* studios, never inside them: the plain
-    // `tell producer` message and `coach` messages are all a studio
-    // ledger takes from it (R26) — no reports, no other kind.
+    // Hollywood talks *to* studios, never inside them: `tell producer`,
+    // `coach`, and `studio.held`/`studio.unheld` are all a studio
+    // ledger takes from it — no reports, no other kind.
     if role == crate::hollywood::HOLLYWOOD {
         return match &new.kind {
             EventKind::MessageQueued {
@@ -84,6 +84,7 @@ pub fn check(state: &StudioState, new: &NewEvent) -> Result<(), Refusal> {
             EventKind::MessageQueued {
                 purpose: Some(p), ..
             } if p == "coach" => Ok(()),
+            EventKind::StudioHeld { .. } | EventKind::StudioUnheld { .. } => Ok(()),
             _ => Err(cannot(
                 role,
                 "its 'tell <studio> producer' or a studio person",
@@ -320,6 +321,16 @@ pub fn check(state: &StudioState, new: &NewEvent) -> Result<(), Refusal> {
             Err(cannot(role, "the user"))
         };
     }
+    if matches!(
+        &new.kind,
+        EventKind::StudioHeld { .. } | EventKind::StudioUnheld { .. }
+    ) {
+        return if matches!(role, "user" | crate::hollywood::HOLLYWOOD) {
+            Ok(())
+        } else {
+            Err(cannot(role, who_can(&new.kind)))
+        };
+    }
     match &new.kind {
         EventKind::DesignOpened { .. } => {
             if !matches!(role, "producer" | "user") {
@@ -453,5 +464,6 @@ fn who_can(kind: &EventKind) -> &'static str {
         EventKind::StudioHalted { .. } => "any studio role or the user",
         EventKind::StudioResumed { .. } => "the user, the producer or the director",
         EventKind::StudioCoach { .. } => "the user",
+        EventKind::StudioHeld { .. } | EventKind::StudioUnheld { .. } => "the user or hollywood",
     }
 }

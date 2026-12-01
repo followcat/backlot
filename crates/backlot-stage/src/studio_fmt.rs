@@ -2,7 +2,9 @@
 //! CLI prints, and the text a remote ack is rendered into from the
 //! same struct.
 
-use backlot_model::req_results::{StudioFinishResult, StudioNewResult, StudioReopenResult};
+use backlot_model::req_results::{
+    StudioFinishResult, StudioHoldResult, StudioNewResult, StudioReopenResult, StudioUnholdResult,
+};
 
 /// The first non-empty line of a message, trimmed and capped at the
 /// 60 characters `studio new --dry-run` restates.
@@ -46,4 +48,12 @@ pub(crate) fn studio_finish(r: &StudioFinishResult) -> String {
 
 pub(crate) fn studio_reopen(r: &StudioReopenResult) -> String {
     format!("event {}: studio.reopened", r.seq)
+}
+
+pub(crate) fn studio_hold(r: &StudioHoldResult) -> String {
+    format!("event {}: studio.held", r.seq)
+}
+
+pub(crate) fn studio_unhold(r: &StudioUnholdResult) -> String {
+    format!("event {}: studio.unheld", r.seq)
 }

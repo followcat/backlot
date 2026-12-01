@@ -136,6 +136,7 @@ fn base_fits(action: &CardAction, base: &CardBase) -> Result<(), HRefusal> {
         (CardAction::Restart { .. }, CardBase::PersonRestartable) => Ok(()),
         (CardAction::Cast { .. }, CardBase::CastSeq { .. }) => Ok(()),
         (CardAction::ReopenStudio { .. }, CardBase::StudioFinished) => Ok(()),
+        (CardAction::FinishStudio { .. }, CardBase::StudioNotFinished { .. }) => Ok(()),
         (CardAction::Setup { .. }, CardBase::HollywoodIdentity { .. }) => Ok(()),
         (
             CardAction::Outward {
@@ -247,6 +248,7 @@ fn base_kind(base: &CardBase) -> &'static str {
         CardBase::PersonRestartable => "person_restartable",
         CardBase::CastSeq { .. } => "cast_seq",
         CardBase::StudioFinished => "studio_finished",
+        CardBase::StudioNotFinished { .. } => "studio_not_finished",
         CardBase::HollywoodIdentity { .. } => "hollywood_identity",
         CardBase::GitHead { .. } => "git_head",
         CardBase::RepoNoteEntry { .. } => "repo_note_entry",
@@ -268,6 +270,7 @@ fn action_kind(action: &CardAction) -> &'static str {
         CardAction::Restart { .. } => "restart",
         CardAction::Cast { .. } => "cast",
         CardAction::ReopenStudio { .. } => "reopen_studio",
+        CardAction::FinishStudio { .. } => "finish_studio",
         CardAction::Setup { .. } => "setup",
         CardAction::Outward { .. } => "outward",
         CardAction::RepoNote { .. } => "repo_note",

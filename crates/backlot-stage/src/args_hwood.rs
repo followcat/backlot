@@ -75,7 +75,7 @@ pub(crate) const U_HOLLYWOOD: &str = "usage:
 [--title <t>] [--repo <path>] [--member [<name>=]<path>[#<ref>]] [--new-repo <name>[#<branch>]] \
 [--id <slug>] [--text <text>] [--cast <f>] [--brief <f>] [--fresh] [--file <f>]
 [--answers <seqs>] --why <line>
-       actions: studio-new | close | reopen | reopen-studio | priority | pause | resume | abandon | recast | restart | cast | setup | repo-note
+       actions: studio-new | close | reopen | reopen-studio | finish-studio | priority | pause | resume | abandon | recast | restart | cast | setup | repo-note
   backlot hollywood report \"<headline>\" [--ask] [--body <f>] [--answers <seqs>]
   backlot hollywood withdraw <card> --reason <text>
   backlot hollywood coach --studio <s> --to producer|director|writer --about <seq> --signal <name> (--text <t> | --file <f> | --stdin)
@@ -272,6 +272,17 @@ pub(crate) fn propose(common: &mut Common, it: &mut It) -> Result<(Common, Cmd),
                 return Err(usage("reopen-studio takes no --person", U_HOLLYWOOD));
             }
             CardAction::ReopenStudio {
+                studio: studio("--studio")?,
+            }
+        }
+        // `finish-studio` finishes a live studio: the person's own
+        // `studio finish` is the command, and a card is Hollywood's way
+        // to propose it.
+        "finish-studio" => {
+            if person.is_some() {
+                return Err(usage("finish-studio takes no --person", U_HOLLYWOOD));
+            }
+            CardAction::FinishStudio {
                 studio: studio("--studio")?,
             }
         }

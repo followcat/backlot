@@ -1145,27 +1145,7 @@ pub fn build(caller: &Caller, cmd: Cmd, env: &Env, base: &Path) -> Result<Pendin
         // terminal, naming them. A studio with no requirement and no
         // tasks refuses unless `--force` — an accidental finish of a
         // just-made studio (L5).
-        Cmd::StudioFinish { reason, force } => {
-            if caller.role != "user" {
-                return Err(Fail::refused(FINISH_IS_THE_PERSONS_CALL));
-            }
-            Ok(Box::new(move |state, _| {
-                if !force
-                    && state.requirement_version == 0
-                    && state.tasks.is_empty()
-                    && state.plans.is_empty()
-                {
-                    return Err(Fail::refused(
-                        backlot_model::validate::Refusal::NothingBuilt.to_string(),
-                    ));
-                }
-                Ok(pending(
-                    EventKind::StudioFinished { reason },
-                    by,
-                    Vec::new(),
-                ))
-            }))
-        }
+        Cmd::StudioFinish { reason, force } => studio_finish_build(by, reason, force),
         Cmd::StudioReopen { reason } => {
             // Reopening is the person's: a role terminal cannot do it,
             // and Hollywood's own ledger has no say — it may only ask
@@ -1208,6 +1188,12 @@ pub fn build(caller: &Caller, cmd: Cmd, env: &Env, base: &Path) -> Result<Pendin
                 ))
             }))
         }
+        Cmd::StudioHold { reason } => Ok(Box::new(move |_, _| {
+            Ok(pending(EventKind::StudioHeld { reason }, by, Vec::new()))
+        })),
+        Cmd::StudioUnhold => Ok(Box::new(move |_, _| {
+            Ok(pending(EventKind::StudioUnheld {}, by, Vec::new()))
+        })),
         Cmd::Halt { reason } => Ok(Box::new(move |_, _| {
             Ok(pending(
                 EventKind::StudioHalted { reason },
@@ -1529,4 +1515,47 @@ pub(crate) fn validate_ask_remote(
         )));
     }
     Ok(())
+}
+
+/// Build the `studio.finished` append closure — shared between `backlot studio finish`,
+/// the remote doc queue handler, and the `finish-studio` card.
+pub(crate) fn studio_finish_build(
+    by: backlot_model::EventBy,
+    reason: String,
+    force: bool,
+) -> Result<PendingBuilder, Fail> {
+    if by.role != "user" {
+        return Err(Fail::refused(FINISH_IS_THE_PERSONS_CALL));
+    }
+    Ok(Box::new(move |state, _| {
+        if !force
+            && state.requirement_version == 0
+            && state.tasks.is_empty()
+            && state.plans.is_empty()
+        {
+            return Err(Fail::refused(
+                backlot_model::validate::Refusal::NothingBuilt.to_string(),
+            ));
+        }
+        Ok(pending(
+            EventKind::StudioFinished { reason },
+            by,
+            Vec::new(),
+        ))
+    }))
+}
+
+/// Append `studio.finished` and write the studio's scorecard — the shared
+/// implementation behind `backlot studio finish` and `CardAction::FinishStudio`.
+pub(crate) fn finish_studio(
+    base: &Path,
+    studio: &str,
+    by: backlot_model::EventBy,
+    reason: String,
+    force: bool,
+) -> Result<(backlot_model::Event, Option<String>), Fail> {
+    let built = studio_finish_build(by, reason, force)?;
+    let event = store::append(&store::studio_dir(base, studio), built)?;
+    let scorecard_note = crate::scorecard_cli::write_at_finish(base, studio);
+    Ok((event, scorecard_note))
 }

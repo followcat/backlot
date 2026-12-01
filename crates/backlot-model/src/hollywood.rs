@@ -390,6 +390,10 @@ pub enum CardAction {
     /// changes and new tasks work again. The person's own command is
     /// `backlot studio reopen`; a card is the way Hollywood asks.
     ReopenStudio { studio: String },
+    /// Finish a live studio (`studio.finished`): runs the same check and
+    /// append as `backlot studio finish`. The person's own command is
+    /// `backlot studio finish`; a card is the way Hollywood asks.
+    FinishStudio { studio: String },
     /// Change Hollywood's own actor (`[hollywood]` in config plus a
     /// fresh restart so the new agent takes over).
     Setup {
@@ -487,6 +491,7 @@ impl CardAction {
             | CardAction::Restart { studio, .. }
             | CardAction::Cast { studio, .. }
             | CardAction::ReopenStudio { studio }
+            | CardAction::FinishStudio { studio }
             | CardAction::Outward { studio, .. }
             | CardAction::RepoNote { studio, .. }
             | CardAction::RemoteAccess { studio, .. }
@@ -521,6 +526,7 @@ impl CardAction {
                     .unwrap_or_else(|| cast.clone())
             ),
             CardAction::ReopenStudio { studio } => format!("reopen studio {studio}"),
+            CardAction::FinishStudio { studio } => format!("finish studio {studio}"),
             CardAction::Setup { .. } => {
                 let actor = self.setup_actor().expect("Setup yields actor");
                 format!("setup hollywood → {}", crate::recast::identity_text(&actor))
@@ -633,6 +639,10 @@ pub enum CardBase {
     /// The studio was finished — a `studio reopen` that lands on a
     /// studio still running is stale.
     StudioFinished,
+    /// The studio was not finished and had this many tasks — a
+    /// `finish-studio` card goes stale if the studio was finished or
+    /// got a new task since.
+    StudioNotFinished { tasks: usize },
     /// Hollywood's configured identity at proposal time (`None` when
     /// `[hollywood]` was not yet set).
     HollywoodIdentity { actor: Option<ActorIdentity> },
@@ -886,6 +896,23 @@ pub fn stale(action: &CardAction, base: &CardBase, studio: Option<&StudioState>)
                 Some(format!("studio '{name}' is not finished"))
             }
         }
+        CardBase::StudioNotFinished { tasks } => {
+            let CardAction::FinishStudio { .. } = action else {
+                return Some("base does not match the action".into());
+            };
+            let Some(s) = studio else {
+                return Some(format!("no studio '{name}'"));
+            };
+            if s.finished.is_some() {
+                return Some(format!("studio '{name}' is already finished"));
+            }
+            if s.tasks.len() != *tasks {
+                return Some(format!(
+                    "studio '{name}' got new tasks since this card was proposed"
+                ));
+            }
+            None
+        }
     }
 }
 
@@ -898,6 +925,7 @@ pub fn stale(action: &CardAction, base: &CardBase, studio: Option<&StudioState>)
 /// - `restart` — one person's terminal;
 /// - `cast` — one studio's settings;
 /// - `reopen studio` — one studio's finished state;
+/// - `finish studio` — one studio's open state;
 /// - `studio-new` — one studio name;
 /// - `setup` — Hollywood's own identity.
 ///
@@ -932,6 +960,9 @@ pub fn supersedes(new: &CardAction, old: &CardAction) -> bool {
         ) => ns == os && np == op,
         (CardAction::Cast { studio: ns, .. }, CardAction::Cast { studio: os, .. }) => ns == os,
         (CardAction::ReopenStudio { studio: ns }, CardAction::ReopenStudio { studio: os }) => {
+            ns == os
+        }
+        (CardAction::FinishStudio { studio: ns }, CardAction::FinishStudio { studio: os }) => {
             ns == os
         }
         (CardAction::StudioNew { studio: ns, .. }, CardAction::StudioNew { studio: os, .. }) => {

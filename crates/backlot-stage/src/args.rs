@@ -304,6 +304,13 @@ pub enum Cmd {
     StudioReopen {
         reason: String,
     },
+    /// `studio hold [--reason <r>]`: user or Hollywood holds a READY
+    /// studio out of needs-you until new work arrives or `unhold`.
+    StudioHold {
+        reason: Option<String>,
+    },
+    /// `studio unhold`: user or Hollywood clears `studio.held`.
+    StudioUnhold,
     /// `studio kind --kind <k> --reason <r>`: record the studio's kind
     /// after creation — the person's, or the producer writing down what
     /// the person agreed.
@@ -670,6 +677,8 @@ pub fn parse(args: &[String]) -> Result<(Common, Cmd), Fail> {
                 "coach" => args_studio::studio_coach(&mut common, &mut it),
                 "finish" => args_studio::studio_finish(&mut common, &mut it),
                 "reopen" => args_studio::studio_reopen(&mut common, &mut it),
+                "hold" => args_studio::studio_hold(&mut common, &mut it),
+                "unhold" => args_studio::studio_unhold(&mut common, &mut it),
                 "prune" => args_studio::studio_prune(&mut common, &mut it),
                 "delete" => args_studio::studio_delete(&mut common, &mut it),
                 "migrate" => args_studio::studio_migrate(&mut common, &mut it),

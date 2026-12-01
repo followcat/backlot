@@ -508,6 +508,8 @@ pub(crate) fn exec_event(
         | Cmd::StudioCast(crate::args::CastCmd::Set { .. })
         | Cmd::StudioCheck(_)
         | Cmd::StudioCoach { .. }
+        | Cmd::StudioHold { .. }
+        | Cmd::StudioUnhold
         | Cmd::StudioKind { .. }
         | Cmd::Halt { .. }
         | Cmd::Resume { .. }
@@ -587,10 +589,14 @@ pub(crate) fn exec_event(
         _ => caller(&common, env, needs_task)?,
     };
     // Hollywood's one write into a studio is `tell <studio>
-    // producer` (R26). `ask` records the identical event, so the
-    // command — not the ledger's role gate — is where the rest is
-    // refused, ahead of any state read or file copy.
-    if caller.role == "hollywood" && !matches!(&cmd, Cmd::Tell { role, .. } if role == "producer") {
+    // producer` (R26) — plus holding/unholding a studio's READY prompt
+    // on the person's behalf. `ask` records the identical `tell` event,
+    // so the command — not the ledger's role gate — is where the rest
+    // is refused, ahead of any state read or file copy.
+    if caller.role == "hollywood"
+        && !matches!(&cmd, Cmd::Tell { role, .. } if role == "producer")
+        && !matches!(&cmd, Cmd::StudioHold { .. } | Cmd::StudioUnhold)
+    {
         return Err(Fail::refused(
             "role 'hollywood' cannot do this; in a studio it may only 'tell <studio> producer'",
         ));

@@ -385,6 +385,48 @@ pub(crate) fn studio_reopen(common: &mut Common, it: &mut It) -> Result<(Common,
     Ok((std::mem::take(common), Cmd::StudioReopen { reason }))
 }
 
+/// `studio hold [--reason <r>]`: user or Hollywood quiets a studio's READY
+/// needs-you row until new work arrives or `unhold`.
+pub(crate) fn studio_hold(common: &mut Common, it: &mut It) -> Result<(Common, Cmd), Fail> {
+    let mut reason = None;
+    while let Some(arg) = it.next() {
+        if arg == "-h" || arg == "--help" {
+            return Ok((std::mem::take(common), Cmd::Help(U_STUDIO)));
+        }
+        if common_flag(it, common, &arg, U_STUDIO)? {
+            continue;
+        }
+        let val = if arg == "--reason" {
+            Some(it.value("--reason", U_STUDIO)?)
+        } else if let Some(v) = eq(&arg, "--reason") {
+            Some(v.to_string())
+        } else {
+            return Err(usage(format!("unexpected argument '{arg}'"), U_STUDIO));
+        };
+        if let Some(r) = val {
+            if r.trim().is_empty() {
+                return Err(usage("--reason must not be empty", U_STUDIO));
+            }
+            reason = Some(r);
+        }
+    }
+    Ok((std::mem::take(common), Cmd::StudioHold { reason }))
+}
+
+/// `studio unhold`: clear `studio.held` immediately.
+pub(crate) fn studio_unhold(common: &mut Common, it: &mut It) -> Result<(Common, Cmd), Fail> {
+    while let Some(arg) = it.next() {
+        if arg == "-h" || arg == "--help" {
+            return Ok((std::mem::take(common), Cmd::Help(U_STUDIO)));
+        }
+        if common_flag(it, common, &arg, U_STUDIO)? {
+            continue;
+        }
+        return Err(usage(format!("unexpected argument '{arg}'"), U_STUDIO));
+    }
+    Ok((std::mem::take(common), Cmd::StudioUnhold))
+}
+
 pub(crate) fn studio_coach(common: &mut Common, it: &mut It) -> Result<(Common, Cmd), Fail> {
     let (mut mute, mut unmute, mut reason) = (false, false, None);
     while let Some(arg) = it.next() {

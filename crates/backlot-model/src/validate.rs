@@ -1178,6 +1178,13 @@ pub fn validate(state: &StudioState, new: &NewEvent) -> Result<(), Refusal> {
             }
             Ok(())
         }
+        EventKind::StudioHeld { .. } | EventKind::StudioUnheld { .. } => {
+            require_studio(state)?;
+            if state.finished.is_some() {
+                return Err(Refusal::AlreadyFinished);
+            }
+            Ok(())
+        }
         EventKind::Unknown { raw_kind } => Err(Refusal::NewerRecords(vec![raw_kind.clone()])),
     }
 }

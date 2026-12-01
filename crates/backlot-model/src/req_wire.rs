@@ -364,6 +364,20 @@ pub enum ReqAction {
         #[serde(default, skip_serializing_if = "String::is_empty")]
         reason: String,
     },
+    /// `studio hold`: hold a studio's READY prompt until new work arrives or `unhold`.
+    StudioHold {
+        studio: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reason: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        as_role: Option<String>,
+    },
+    /// `studio unhold`: clear `studio.held` immediately.
+    StudioUnhold {
+        studio: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        as_role: Option<String>,
+    },
     /// `studio cast show`: the effective cast as a cast file (or the
     /// settings as JSON). Read-only; answered from the hub.
     StudioCastShow {

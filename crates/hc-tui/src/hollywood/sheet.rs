@@ -368,7 +368,7 @@ pub(crate) fn waiting_items<'a>(
     }
     for m in machines {
         for studio in &m.summary.studios {
-            if studio.ready_to_finish && !studio.needs_upgrade {
+            if studio.ready_to_finish && !studio.needs_upgrade && !studio.held {
                 out.push(Wait::Ready(ReadyItem {
                     machine: m.machine.as_deref(),
                     studio,

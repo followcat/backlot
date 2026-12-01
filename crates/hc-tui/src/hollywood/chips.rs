@@ -56,6 +56,9 @@ pub(super) fn studio_segs(
     let label = studio_label(&studio.studio.id, studio.machine, view.local, view.multi);
     let (conn, stage) = status(studio.machine);
     let health = crate::panel::health_of(studio.studio, stage, conn != Conn::Offline);
+    let held = studio.studio.ready_to_finish
+        && studio.studio.held
+        && health == crate::studio::glyphs::Health::Ready;
     let key = (studio.machine, studio.studio.id.as_str());
     let (mut b, mut a, mut c) = (0usize, 0usize, 0usize);
     for w in waits {
@@ -95,7 +98,15 @@ pub(super) fn studio_segs(
         segs.push((format!(" {tag}"), palette.subtext0, false));
     }
     segs.push((" ".into(), palette.text, false));
-    segs.push((health.glyph().to_string(), health.color(palette), false));
+    segs.push((
+        health.glyph().to_string(),
+        if held {
+            palette.overlay0
+        } else {
+            health.color(palette)
+        },
+        false,
+    ));
     if b > 0 {
         segs.push((format!(" !{b}"), palette.red, true));
     } else if a > 0 {
@@ -115,6 +126,9 @@ pub(super) fn studio_segs(
             palette.subtext0,
             false,
         ));
+    }
+    if held {
+        segs.push((" held".into(), palette.overlay0, false));
     }
     segs.push(("]".into(), elev.muted_surface, false));
     segs

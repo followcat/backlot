@@ -11,12 +11,13 @@ use crossterm::event::KeyCode;
 
 /// The row keys the footer can name, with the words a lit slot
 /// shows in the full tier.
-const ROW_KEYS: [(char, &str); 7] = [
+const ROW_KEYS: [(char, &str); 8] = [
     ('y', "y/d answer"),
     ('d', "y/d answer"),
     ('a', "a/x card"),
     ('x', "a/x card"),
     ('f', "f finish"),
+    ('q', "q hold"),
     ('s', "s start"),
     ('p', "p peek"),
 ];
@@ -41,6 +42,7 @@ fn footer_of(app: &App, agent: bool) -> String {
         app.hollywood.selected.as_ref(),
         app.hollywood.editing,
         &waits,
+        &machines,
         agent,
         asking,
         196,
