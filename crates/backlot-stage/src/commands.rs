@@ -517,6 +517,7 @@ pub fn build(caller: &Caller, cmd: Cmd, env: &Env, base: &Path) -> Result<Pendin
         | Cmd::Records { .. }
         | Cmd::Metrics { .. }
         | Cmd::Digest { .. }
+        | Cmd::Scorecard { .. }
         | Cmd::CastSuggest { .. }
         | Cmd::StageStart
         | Cmd::StageStop

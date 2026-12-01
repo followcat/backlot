@@ -358,6 +358,11 @@ pub enum Cmd {
         since: Option<String>,
         format: DigestFormat,
     },
+    /// `scorecard [--studio <id>] [--json]` — one studio's capability
+    /// measures, read-only from its ledger.
+    Scorecard {
+        json: bool,
+    },
     StageStart,
     StageStop,
     StageRun,
@@ -738,6 +743,7 @@ pub fn parse(args: &[String]) -> Result<(Common, Cmd), Fail> {
         "records" => args_task::records(&mut common, &mut it),
         "metrics" => args_task::metrics(&mut common, &mut it),
         "digest" => args_task::digest(&mut common, &mut it),
+        "scorecard" => args_task::scorecard(&mut common, &mut it),
         "hollywood" => args_hwood::hollywood(&mut common, &mut it),
         "card" => args_hwood::card(&mut common, &mut it),
         "design" => args_design::design(&mut common, &mut it),

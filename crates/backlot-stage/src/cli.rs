@@ -43,6 +43,7 @@ const COMMANDS: &[&str] = &[
     "records",
     "metrics",
     "digest",
+    "scorecard",
     "finding",
     "stage",
     "priority",
@@ -774,6 +775,7 @@ pub(crate) fn exec_event(
             crate::repo_note::propose_in_studio(base, &caller, &id, &text, &why)?,
         ),
         other => {
+            let is_finish = matches!(other, Cmd::StudioFinish { .. });
             let built = commands::build(&caller, other, env, base)?;
             let recast_note = std::cell::Cell::new(None);
             let event = store::append(&dir, |state, seq| {
@@ -786,6 +788,15 @@ pub(crate) fn exec_event(
             let mut out = render::confirm(&event);
             if let Some(note) = recast_note.get() {
                 out.push_str(&format!(" — {note}"));
+            }
+            // A finish writes the capability scorecard beside the
+            // ledger. Never a gate: a compute error is logged and the
+            // finish stands.
+            if is_finish
+                && let Some(note) = crate::scorecard_cli::write_at_finish(base, &caller.studio)
+            {
+                out.push('\n');
+                out.push_str(&note);
             }
             if let Some(file) = ask {
                 let ask = commands::ask_cmd(caller.by(), file)?;

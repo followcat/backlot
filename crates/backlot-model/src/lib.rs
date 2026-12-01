@@ -121,6 +121,8 @@ mod limits_tests;
 #[cfg(test)]
 mod loop_tests;
 #[cfg(test)]
+mod metrics_scorecard_tests;
+#[cfg(test)]
 mod metrics_test_fx;
 #[cfg(test)]
 mod metrics_tests;
