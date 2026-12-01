@@ -518,6 +518,10 @@ mod studio_cast_tests;
 #[cfg(test)]
 mod studio_kind_tests;
 #[cfg(test)]
+mod studio_members_card_delete_tests;
+#[cfg(test)]
+mod studio_members_tests;
+#[cfg(test)]
 mod supervisor_reconcile_tests;
 #[cfg(test)]
 mod supervisor_tests;
