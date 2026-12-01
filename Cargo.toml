@@ -18,7 +18,9 @@ backlot-model = { path = "crates/backlot-model" }
 backlot-stage = { path = "crates/backlot-stage" }
 hc-proto = { path = "crates/hc-proto" }
 hc-vt = { path = "crates/hc-vt" }
+hmac = "0.12"
 libc = "0.2"
+sha2 = "0.10"
 crossterm = "0.29"
 ratatui = { version = "0.30.2", default-features = false, features = ["std", "macros", "crossterm"] }
 serde = { version = "1", features = ["derive"] }

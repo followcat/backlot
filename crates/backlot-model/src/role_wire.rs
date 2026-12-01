@@ -1,11 +1,16 @@
-//! Per-role document wire (B4 slice 5): a machine role appends its ledger
-//! requests to `bl.r.<rid>` on its own core and reads the answers from
+//! Per-role document wire (B4 slice 5 + slice 6): a machine role appends its
+//! ledger requests to `bl.r.<rid>` on its own core and reads the answers from
 //! `bl.a.<rid>`; the hub stage drains the request and writes the ledger.
 //!
 //! The pair is the same request/result shape as `plugin.backlot.req` /
 //! `plugin.backlot.res`, but per role: `<rid>` is the first twelve hex
 //! characters of `sha256(token)`, the token living only in the role's
-//! environment. The hub never sees the token, only the `<rid>`.
+//! environment. The hub never sees the token, only `<rid>` and the derived
+//! verification key `k = HMAC-SHA256(token, "backlot-role-v1")`.
+//!
+//! Each envelope carries `mac = HMAC-SHA256(k, canonical(req_id, ts_ms, rid, action))`
+//! encoded as 64 lowercase hex characters and verified in constant time before
+//! parsing or executing the action.
 //!
 //! Additive-only: an unknown action tag yields a single error answer ack,
 //! never a wedged queue. Bodies (`--report`, `--file`, `--text`) travel as
@@ -15,12 +20,16 @@
 
 use std::collections::BTreeMap;
 
+use hmac::{Hmac, Mac};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use sha2::Sha256;
 
 use crate::design::DesignSlot;
 use crate::event::{Check, PlanKind, Priority, TaskStateChange, Verdict};
 use crate::usage::Usage;
+
+type HmacSha256 = Hmac<Sha256>;
 
 /// The request document name prefix: `bl.r.<rid>`.
 pub const ROLE_REQ_PREFIX: &str = "bl.r.";
@@ -42,11 +51,185 @@ pub const ROLE_DOC_MAX_BYTES: usize = 1_048_576;
 /// Hex digits in a role id.
 pub const RID_LEN: usize = 12;
 
+/// Domain tag for deriving the per-launch 32-byte MAC verification key `k`
+/// from `BACKLOT_ROLE_TOKEN`: `k = HMAC-SHA256(token, ROLE_KEY_DOMAIN)`.
+pub const ROLE_KEY_DOMAIN: &[u8] = b"backlot-role-v1";
+
+/// Domain prefix for the canonical envelope MAC input (B4 slice 6).
+pub const ROLE_MAC_DOMAIN: &[u8] = b"backlot-role-mac/1\0";
+
 /// `<rid>` for a role token: the first [`RID_LEN`] hex characters of
 /// `sha256(token)`. The token never leaves the role; only this is stored.
 pub fn role_rid(token: &str) -> String {
     let hex = crate::hollywood::sha256_hex(token.as_bytes());
     hex[..RID_LEN].to_string()
+}
+
+/// Derive the 32-byte verification key `k = HMAC-SHA256(token, "backlot-role-v1")`.
+///
+/// Using HMAC-SHA256 with `token` as key and `"backlot-role-v1"` as the domain
+/// message domain-separates `k` from `role_rid(token)` (raw `sha256(token)`),
+/// reuses the vetted HMAC-SHA256 primitive, and reveals neither `token` nor
+/// `k` from `rid`.
+pub fn role_key(token: &str) -> [u8; 32] {
+    let mut mac = HmacSha256::new_from_slice(token.as_bytes()).expect("HMAC accepts any key size");
+    mac.update(ROLE_KEY_DOMAIN);
+    mac.finalize().into_bytes().into()
+}
+
+/// Lowercase 64-hex-digit representation of `role_key(token)` for hub storage
+/// in `<studio dir>/role-docs.json` (mode `0600`).
+pub fn role_key_hex(token: &str) -> String {
+    encode_hex(&role_key(token))
+}
+
+/// Parse a 64-character lowercase hex key or MAC tag into raw 32 bytes.
+pub fn parse_hex_32(hex: &str) -> Option<[u8; 32]> {
+    if hex.len() != 64 || !hex.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')) {
+        return None;
+    }
+    let mut out = [0u8; 32];
+    for (dst, pair) in out.iter_mut().zip(hex.as_bytes().chunks_exact(2)) {
+        let hi = hex_nibble(pair[0])?;
+        let lo = hex_nibble(pair[1])?;
+        *dst = (hi << 4) | lo;
+    }
+    Some(out)
+}
+
+fn hex_nibble(b: u8) -> Option<u8> {
+    match b {
+        b'0'..=b'9' => Some(b - b'0'),
+        b'a'..=b'f' => Some(b - b'a' + 10),
+        _ => None,
+    }
+}
+
+fn encode_hex(bytes: &[u8]) -> String {
+    let mut out = String::with_capacity(bytes.len() * 2);
+    for b in bytes {
+        use std::fmt::Write as _;
+        let _ = write!(out, "{b:02x}");
+    }
+    out
+}
+
+/// Canonical compact UTF-8 JSON serialization for a JSON value: object keys are
+/// explicitly sorted lexicographically by UTF-8 byte order with no whitespace,
+/// so the byte encoding is invariant across JSON round-trips.
+pub fn canonical_json_bytes(value: &Value) -> Vec<u8> {
+    let mut out = Vec::new();
+    write_canonical_json(value, &mut out);
+    out
+}
+
+fn write_canonical_json(value: &Value, out: &mut Vec<u8>) {
+    match value {
+        Value::Null => out.extend_from_slice(b"null"),
+        Value::Bool(true) => out.extend_from_slice(b"true"),
+        Value::Bool(false) => out.extend_from_slice(b"false"),
+        Value::Number(n) => {
+            let _ = serde_json::to_writer(&mut *out, n);
+        }
+        Value::String(s) => {
+            let _ = serde_json::to_writer(&mut *out, s);
+        }
+        Value::Array(arr) => {
+            out.push(b'[');
+            for (i, item) in arr.iter().enumerate() {
+                if i > 0 {
+                    out.push(b',');
+                }
+                write_canonical_json(item, out);
+            }
+            out.push(b']');
+        }
+        Value::Object(map) => {
+            let mut entries: Vec<(&String, &Value)> = map.iter().collect();
+            entries.sort_by(|(a, _), (b, _)| a.cmp(b));
+            out.push(b'{');
+            for (i, (k, v)) in entries.into_iter().enumerate() {
+                if i > 0 {
+                    out.push(b',');
+                }
+                let _ = serde_json::to_writer(&mut *out, k);
+                out.push(b':');
+                write_canonical_json(v, out);
+            }
+            out.push(b'}');
+        }
+    }
+}
+
+/// Canonical byte encoding signed by [`RoleEnvelope`]:
+///
+/// ```text
+/// "backlot-role-mac/1\0"
+///   || u64_be(req_id.len()) || req_id_utf8
+///   || u64_be(ts_ms)
+///   || u64_be(rid.len())    || rid_utf8
+///   || u64_be(action_bytes.len()) || canonical_json_bytes(action)
+/// ```
+///
+/// Every variable-length field is 8-byte big-endian length-prefixed so no
+/// boundary ambiguity or delimiter injection is possible.
+pub fn canonical_mac_input(req_id: &str, ts_ms: u64, rid: &str, action: &Value) -> Vec<u8> {
+    let action_bytes = canonical_json_bytes(action);
+    let cap = ROLE_MAC_DOMAIN.len() + 8 + req_id.len() + 8 + 8 + rid.len() + 8 + action_bytes.len();
+    let mut out = Vec::with_capacity(cap);
+    out.extend_from_slice(ROLE_MAC_DOMAIN);
+    out.extend_from_slice(&(req_id.len() as u64).to_be_bytes());
+    out.extend_from_slice(req_id.as_bytes());
+    out.extend_from_slice(&ts_ms.to_be_bytes());
+    out.extend_from_slice(&(rid.len() as u64).to_be_bytes());
+    out.extend_from_slice(rid.as_bytes());
+    out.extend_from_slice(&(action_bytes.len() as u64).to_be_bytes());
+    out.extend_from_slice(&action_bytes);
+    out
+}
+
+/// Compute `HMAC-SHA256(k, canonical(req_id, ts_ms, rid, action))` as 32 bytes.
+pub fn compute_mac(
+    key: &[u8; 32],
+    req_id: &str,
+    ts_ms: u64,
+    rid: &str,
+    action: &Value,
+) -> [u8; 32] {
+    let input = canonical_mac_input(req_id, ts_ms, rid, action);
+    let mut mac = HmacSha256::new_from_slice(key).expect("32-byte key is valid for HMAC-SHA256");
+    mac.update(&input);
+    mac.finalize().into_bytes().into()
+}
+
+/// Compute the lowercase 64-hex-digit MAC tag for an envelope.
+pub fn compute_mac_hex(
+    key: &[u8; 32],
+    req_id: &str,
+    ts_ms: u64,
+    rid: &str,
+    action: &Value,
+) -> String {
+    encode_hex(&compute_mac(key, req_id, ts_ms, rid, action))
+}
+
+/// Constant-time MAC verification over `(req_id, ts_ms, rid, action)`.
+/// Uses `hmac::Mac::verify_slice` (`subtle::ConstantTimeEq` internally).
+pub fn verify_mac(
+    key: &[u8; 32],
+    req_id: &str,
+    ts_ms: u64,
+    rid: &str,
+    action: &Value,
+    mac_hex: Option<&str>,
+) -> bool {
+    let Some(tag) = mac_hex.and_then(parse_hex_32) else {
+        return false;
+    };
+    let input = canonical_mac_input(req_id, ts_ms, rid, action);
+    let mut mac = HmacSha256::new_from_slice(key).expect("32-byte key is valid for HMAC-SHA256");
+    mac.update(&input);
+    mac.verify_slice(&tag).is_ok()
 }
 
 /// The request document name for `rid`: `bl.r.<rid>`.
@@ -89,11 +272,18 @@ pub struct RoleEnvelope {
     pub req_id: String,
     pub ts_ms: u64,
     /// A serialized [`RoleAction`]; kept opaque so an unknown action tag
-    /// answers one error ack instead of failing the whole queue.
+    /// answers one error ack instead of failing the whole queue, and so the
+    /// hub verifies [`Self::mac`] before parsing the action.
     pub action: Value,
+    /// `HMAC-SHA256(k, canonical(req_id, ts_ms, rid, action))` as 64
+    /// lowercase hex characters (B4 slice 6).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mac: Option<String>,
 }
 
 impl RoleEnvelope {
+    /// Build an unsigned envelope (used only for structural/negative tests;
+    /// live role requests must use [`Self::signed`]).
     pub fn new(
         req_id: impl Into<String>,
         ts_ms: u64,
@@ -103,7 +293,40 @@ impl RoleEnvelope {
             req_id: req_id.into(),
             ts_ms,
             action: serde_json::to_value(action)?,
+            mac: None,
         })
+    }
+
+    /// Build a signed envelope authenticated under `key` and bound to `rid`.
+    pub fn signed(
+        req_id: impl Into<String>,
+        ts_ms: u64,
+        rid: &str,
+        key: &[u8; 32],
+        action: &RoleAction,
+    ) -> Result<Self, serde_json::Error> {
+        let req_id = req_id.into();
+        let action_val = serde_json::to_value(action)?;
+        let mac = compute_mac_hex(key, &req_id, ts_ms, rid, &action_val);
+        Ok(RoleEnvelope {
+            req_id,
+            ts_ms,
+            action: action_val,
+            mac: Some(mac),
+        })
+    }
+
+    /// Verify [`Self::mac`] in constant time against `key` and `rid` before
+    /// parsing [`Self::action`].
+    pub fn verify_mac(&self, key: &[u8; 32], rid: &str) -> bool {
+        verify_mac(
+            key,
+            &self.req_id,
+            self.ts_ms,
+            rid,
+            &self.action,
+            self.mac.as_deref(),
+        )
     }
 
     pub fn parse_action(&self) -> Result<RoleAction, String> {
@@ -646,5 +869,80 @@ mod tests {
             }
             .is_read()
         );
+    }
+
+    #[test]
+    fn key_derivation_is_deterministic_and_domain_separated_from_rid() {
+        let token = "0123456789abcdef0123456789abcdef";
+        let k1 = role_key(token);
+        let k2 = role_key(token);
+        assert_eq!(k1, k2);
+        let k_hex = role_key_hex(token);
+        assert_eq!(k_hex.len(), 64);
+        assert_eq!(parse_hex_32(&k_hex), Some(k1));
+        assert_ne!(k_hex, crate::hollywood::sha256_hex(token.as_bytes()));
+        assert_ne!(role_key("other-token"), k1);
+        assert_eq!(parse_hex_32("short"), None);
+        assert_eq!(parse_hex_32(&"G".repeat(64)), None);
+    }
+
+    #[test]
+    fn canonical_json_sorts_object_keys_and_mac_input_is_length_delimited() {
+        let a: Value = serde_json::from_str(r#"{"z":1,"a":{"d":4,"b":2}}"#).unwrap();
+        let b: Value = serde_json::from_str(r#"{"a":{"b":2,"d":4},"z":1}"#).unwrap();
+        assert_eq!(canonical_json_bytes(&a), canonical_json_bytes(&b));
+        assert_eq!(
+            String::from_utf8(canonical_json_bytes(&a)).unwrap(),
+            r#"{"a":{"b":2,"d":4},"z":1}"#
+        );
+        // Field boundaries cannot collide across adjacent strings.
+        assert_ne!(
+            canonical_mac_input("ab", 5, "c", &a),
+            canonical_mac_input("a", 5, "bc", &a)
+        );
+    }
+
+    #[test]
+    fn signed_envelope_verifies_and_rejects_tamper_wrong_key_wrong_rid_and_missing_mac() {
+        let token = "0123456789abcdef0123456789abcdef";
+        let rid = role_rid(token);
+        let key = role_key(token);
+        let action = RoleAction::Progress {
+            text: "step one".into(),
+            progress_kind: Default::default(),
+        };
+
+        let env = RoleEnvelope::signed("req-1", 1000, &rid, &key, &action).unwrap();
+        assert!(env.mac.is_some());
+        assert!(env.verify_mac(&key, &rid));
+
+        // Wrong key or another role's token fails.
+        let other_key = role_key("fedcba9876543210fedcba9876543210");
+        assert!(!env.verify_mac(&other_key, &rid));
+
+        // Wrong rid fails.
+        assert!(!env.verify_mac(&key, "000000000000"));
+
+        // Tampered action fails.
+        let mut tampered_action = env.clone();
+        tampered_action.action = serde_json::json!({ "kind": "progress", "text": "tampered" });
+        assert!(!tampered_action.verify_mac(&key, &rid));
+
+        // Tampered req_id or ts_ms fails.
+        let mut tampered_id = env.clone();
+        tampered_id.req_id = "req-2".into();
+        assert!(!tampered_id.verify_mac(&key, &rid));
+
+        let mut tampered_ts = env.clone();
+        tampered_ts.ts_ms = 1001;
+        assert!(!tampered_ts.verify_mac(&key, &rid));
+
+        // Unsigned or malformed MAC fails.
+        let unsigned = RoleEnvelope::new("req-1", 1000, &action).unwrap();
+        assert!(!unsigned.verify_mac(&key, &rid));
+
+        let mut bad_hex = env.clone();
+        bad_hex.mac = Some("not-hex".into());
+        assert!(!bad_hex.verify_mac(&key, &rid));
     }
 }
