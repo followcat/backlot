@@ -145,6 +145,7 @@ pub(super) fn block_states(
     panel: &Panel,
     current: Option<&StudioKey>,
     body_height: u16,
+    body_width: usize,
     compact_of: &dyn Fn(StudioRef<'_>) -> Option<CompactKind>,
     ctx: &dyn Fn(StudioRef<'_>) -> bool,
 ) -> std::collections::BTreeMap<StudioKey, BlockState> {
@@ -194,6 +195,7 @@ pub(super) fn block_states(
                 ctx(*studio),
                 panel.accepted_open(key),
                 panel.closed_open(key),
+                body_width,
             ),
             BlockState::Folded => folded_block_height(studio.studio),
             BlockState::Compact(_) => compact_height(key),

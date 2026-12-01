@@ -234,12 +234,42 @@ pub(super) fn closed_height(studio: StudioRef<'_>, panel: &Panel, closed_open: b
 /// borders, compose divider + `›` (or reopen line), owed/report/confirm/
 /// next/usage lines, live people, role dividers, task section,
 /// and closed section.
+/// Lines the selected entry's expansion adds to `studio`'s block:
+/// a talk line's wrapped snippet plus body, or a role row's trail.
+fn expansion_height(studio: StudioRef<'_>, panel: &Panel, width: usize) -> usize {
+    if !panel.focused || panel.plain_chrome {
+        return 0;
+    }
+    let key = studio.key();
+    match panel.selected.as_ref() {
+        Some(Target::Talk(selected, seq)) if *selected == key => studio
+            .studio
+            .exchange
+            .iter()
+            .find(|line| line.seq == *seq)
+            .map(|line| super::talk_expand::talk_expansion(line, width.saturating_sub(5)).len())
+            .unwrap_or(0),
+        Some(Target::Person(selected, role)) if *selected == key => studio
+            .studio
+            .roles
+            .iter()
+            .find(|r| r.role == *role)
+            .map(|role| {
+                super::talk_expand::trail_expansion(role).len()
+                    + usize::from(super::talk_expand::trail_more(role).is_some())
+            })
+            .unwrap_or(0),
+        _ => 0,
+    }
+}
+
 pub(super) fn block_height(
     studio: StudioRef<'_>,
     panel: &Panel,
     owed: bool,
     accepted_open: bool,
     closed_open: bool,
+    width: usize,
 ) -> usize {
     let has_input_divider = !(studio.studio.state == "finished" && !studio.studio.ready_to_finish);
     let report_pending = !studio.studio.needs_upgrade && super::data::report_pending(studio.studio);
@@ -262,18 +292,21 @@ pub(super) fn block_height(
     height += divider_count_for(&shown);
     height += tasks_height(studio, panel, accepted_open);
     height += closed_height(studio, panel, closed_open);
+    height += expansion_height(studio, panel, width);
     height
 }
 
 /// How many newest `exchange` lines the selected full block may render
 /// under `body_height` without starving roles, tasks, folded blocks,
 /// or the `›` input line.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn talk_budgets(
     studios: &[StudioRef<'_>],
     states: &std::collections::BTreeMap<StudioKey, BlockState>,
     panel: &Panel,
     current: Option<&StudioKey>,
     body_height: u16,
+    body_width: usize,
     header_rows: usize,
     ctx: &dyn Fn(StudioRef<'_>) -> bool,
 ) -> std::collections::BTreeMap<StudioKey, usize> {
@@ -314,6 +347,7 @@ pub(super) fn talk_budgets(
                         ctx(*studio),
                         panel.accepted_open(&key),
                         panel.closed_open(&key),
+                        body_width,
                     ),
                     BlockState::Folded => folded_block_height(studio.studio),
                     BlockState::Compact(_) => {

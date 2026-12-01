@@ -12,7 +12,7 @@ impl App {
     /// `rows` reads that as "no constraint" so every block opens.
     pub(crate) fn panel_targets(&self) -> Vec<Target> {
         let machines = self.panel_summaries();
-        panel::rows(
+        panel::rows_with_width(
             &machines,
             |m| self.machine_stage_running(m),
             |m| self.machine_reachable(m),
@@ -20,6 +20,7 @@ impl App {
             self.panel_mode_at(self.area.0),
             self.studio.current.as_ref(),
             self.panel_hits.body.height,
+            self.panel_body_width(),
         )
         .iter()
         .map(|r| r.target())
@@ -53,6 +54,16 @@ impl App {
             .or_else(|| targets.iter().position(fallback))
             .unwrap_or(0)
     }
+    /// The body width the dock draws into — derived from `self.area`
+    /// when undrawn, so pre-first-draw row planning wraps the selected
+    /// expansion at a sane width.
+    pub(super) fn panel_body_width(&self) -> u16 {
+        if self.panel_hits.body.width > 0 {
+            return self.panel_hits.body.width;
+        }
+        self.panel_width(self.area.0).saturating_sub(2).max(26)
+    }
+
     /// The body height the dock draws into — derived from `self.area`
     /// when undrawn so an opening jump (`Alt+L`) computes block
     /// stacking and scroll for the frame about to render.
@@ -84,6 +95,64 @@ impl App {
             self.panel.selected_row = Some(index);
             self.panel_reveal_selected();
         }
+    }
+
+    /// ↑/↓ on a full block: browse the entries above its `›` line,
+    /// newest talk line first, then the role rows, and back down to the
+    /// input. Returns false when there is nowhere inside the block to
+    /// go, so the caller keeps its ordinary bounded move.
+    pub(super) fn panel_browse_entry(&mut self, up: bool) -> bool {
+        let machines = self.panel_summaries();
+        let Some(key) = self
+            .panel
+            .selected
+            .as_ref()
+            .and_then(Target::studio)
+            .cloned()
+        else {
+            return false;
+        };
+        let Some(studio) = crate::panel::data::studio(&machines, &key) else {
+            return false;
+        };
+        let targets = self.panel_targets();
+        let input = Target::Input(key.clone());
+        if !targets.contains(&input) {
+            return false; // no `›` line: not a full block
+        }
+        // Above the input, bottom-up: the newest talk line first, then
+        // the older ones, then the role rows from the bottom of the
+        // block upward.
+        let mut order: Vec<Target> = studio
+            .studio
+            .exchange
+            .iter()
+            .rev()
+            .map(|line| Target::Talk(key.clone(), line.seq))
+            .collect();
+        order.extend(
+            crate::studio::cast_order(studio.studio)
+                .into_iter()
+                .rev()
+                .filter(|role| role.state != "closed")
+                .map(|role| Target::Person(key.clone(), role.role.clone())),
+        );
+        let current = self.panel.selected.clone();
+        let next = match order
+            .iter()
+            .position(|target| Some(target) == current.as_ref())
+        {
+            Some(idx) if up => order.get(idx + 1).cloned(),
+            Some(0) => Some(input),
+            Some(idx) => Some(order[idx - 1].clone()),
+            None if current.as_ref() == Some(&input) && up => order.first().cloned(),
+            None => None,
+        };
+        let Some(next) = next else {
+            return false;
+        };
+        self.panel_focus_target(&next);
+        true
     }
 
     /// j/k/arrows and paging: move the selection by `delta` rows and

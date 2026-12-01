@@ -487,11 +487,156 @@ pub(super) fn draw_reopen(buf: &mut Buffer, rect: Rect, frame: Style, palette: &
     );
 }
 
-/// One user-facing exchange turn inside a block: `│ › <text> │` for
-/// the user (`subtext0`) and `│ ✦ <text> │` for `producer` /
-/// `hollywood` / reports (`accent` glyph, `text` snippet), matching
-/// the Call Sheet's talk rows.
+/// The mark before a talk line: the person's `›`, the producer's or
+/// Hollywood's `✦`, and a fixed role's or an actor's one-cell badge in
+/// its role colour.
+fn sender_mark(who: &str, palette: &Palette) -> (&'static str, ratatui::style::Color) {
+    match who {
+        "user" => ("›", palette.subtext0),
+        "producer" | "hollywood" => ("✦", palette.accent),
+        other => match glyphs::RoleBadge::of_role(other) {
+            Some(badge) => (badge.glyph(), badge.color(palette)),
+            None => ("✦", palette.accent),
+        },
+    }
+}
+
+/// One user-facing exchange turn inside a block: the sender's mark,
+/// the snippet (with a dim ` — <first clause>` when the body exists and
+/// the line is only a title), a dim right-aligned age, a small accent
+/// `?` chip for an ask and a dim `report` chip for a report.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn draw_talk(
+    buf: &mut Buffer,
+    rect: Rect,
+    line: &backlot_model::summary::StudioExchange,
+    selected: bool,
+    plain_chrome: bool,
+    now_ms: u64,
+    frame: Style,
+    palette: &Palette,
+) {
+    if plain_chrome {
+        draw_talk_plain(buf, rect, line, selected, frame, palette);
+        return;
+    }
+    draw_inner(buf, rect, frame);
+    let (glyph, glyph_fg) = sender_mark(&line.who, palette);
+    put_text(
+        buf,
+        rect.x + 2,
+        rect.y,
+        1,
+        glyph,
+        Style::default().fg(glyph_fg),
+    );
+    let left = rect.x + 4;
+    let right = rect.x + rect.width.saturating_sub(1);
+    if left >= right {
+        return;
+    }
+    let dim = Style::default().fg(palette.overlay0);
+    let age = line
+        .ts_ms
+        .map(|ts| backlot_model::event::age_short(now_ms.saturating_sub(ts)));
+    let report = line.kind.as_deref() == Some("report");
+    // Right-hand zone, right-aligned: dim age, then the accent `?` ask
+    // chip, then the dim `report` kind chip. The age goes first when
+    // the line is narrow.
+    let mut suffix: Vec<(String, Style)> = Vec::new();
+    if report {
+        suffix.push(("report".into(), dim));
+    }
+    if line.ask {
+        suffix.push((
+            "?".into(),
+            Style::default()
+                .fg(palette.accent)
+                .add_modifier(Modifier::BOLD),
+        ));
+    }
+    if let Some(age) = age {
+        suffix.push((age, dim));
+    }
+    let suffix_width = |parts: &[(String, Style)]| {
+        parts
+            .iter()
+            .map(|(text, _)| display_width(text))
+            .sum::<usize>()
+            + parts.len().saturating_sub(1)
+    };
+    while left + 8 + suffix_width(&suffix) as u16 > right && !suffix.is_empty() {
+        suffix.remove(0);
+    }
+    let suffix_w = suffix_width(&suffix) as u16;
+    let text_right = right.saturating_sub(suffix_w + u16::from(suffix_w > 0));
+    // Draw the suffix right-aligned.
+    let mut x = right.saturating_sub(suffix_w);
+    for (text, style) in &suffix {
+        let w = display_width(text) as u16;
+        put_text(buf, x, rect.y, w, text, *style);
+        x += w + 1;
+    }
+
+    let mut style = match line.dropped_reason.as_deref() {
+        Some(_) => dim,
+        None if line.who == "user" && !selected => Style::default().fg(palette.subtext0),
+        None => Style::default().fg(palette.text),
+    };
+    if selected {
+        style = style.add_modifier(Modifier::BOLD);
+    }
+    let text_w = text_right.saturating_sub(left) as usize;
+    if text_w == 0 {
+        return;
+    }
+    let display = match line.dropped_reason.as_deref() {
+        Some(reason) => format!("{} (dropped: {reason})", line.text),
+        None => line.text.clone(),
+    };
+    // The resting row carries the body's first clause after ` — ` when
+    // the snippet is only a title or bookkeeping.
+    let clause = line
+        .body
+        .as_deref()
+        .filter(|_| super::talk_expand::title_or_bookkeeping(&display))
+        .and_then(super::talk_expand::first_clause)
+        .filter(|clause| !display.contains(clause.as_str()));
+    let (shown, clause_text) = match clause {
+        Some(clause) => {
+            let sep = 3usize;
+            let clause_w = display_width(&clause);
+            if sep + clause_w <= text_w / 2 {
+                let cut = text_w.saturating_sub(sep + clause_w);
+                (truncate_end(&display, cut), Some(clause))
+            } else {
+                (truncate_end(&display, text_w), None)
+            }
+        }
+        None => (truncate_end(&display, text_w), None),
+    };
+    let shown_w = display_width(&shown) as u16;
+    put_text(buf, left, rect.y, shown_w, &shown, style);
+    if let Some(clause) = clause_text {
+        let cx = left + shown_w;
+        put_text(buf, cx, rect.y, 3, " — ", dim);
+        let cw = text_right
+            .saturating_sub(cx + 3)
+            .min(display_width(&clause) as u16);
+        put_text(
+            buf,
+            cx + 3,
+            rect.y,
+            cw,
+            &truncate_end(&clause, cw as usize),
+            dim,
+        );
+    }
+}
+
+/// The talk line under `--plain` / `[theme] source = "herdr"` — the
+/// pre-Babylon one-line form, unchanged cell for cell.
+fn draw_talk_plain(
     buf: &mut Buffer,
     rect: Rect,
     line: &backlot_model::summary::StudioExchange,
@@ -541,6 +686,134 @@ pub(super) fn draw_talk(
             style,
         );
     }
+}
+
+/// One wrapped line of the selected talk entry's expansion, under its
+/// row on the raised row background.
+pub(super) fn draw_talk_expansion(
+    buf: &mut Buffer,
+    rect: Rect,
+    text: &str,
+    hint: bool,
+    frame: Style,
+    palette: &Palette,
+) {
+    let elev = palette.elevation();
+    draw_inner(buf, rect, frame);
+    if rect.width > 2 {
+        buf.set_style(
+            Rect::new(rect.x + 1, rect.y, rect.width.saturating_sub(2), 1),
+            Style::default().bg(elev.raised_row),
+        );
+    }
+    let width = rect.width.saturating_sub(5);
+    put_text(
+        buf,
+        rect.x + 4,
+        rect.y,
+        width,
+        &truncate_end(text, width as usize),
+        Style::default().fg(palette.text).bg(elev.raised_row),
+    );
+    if hint {
+        let hint_w = display_width(super::talk_expand::OPEN_HINT) as u16;
+        let x = rect.x.saturating_add(rect.width).saturating_sub(1 + hint_w);
+        if x > rect.x + 3 {
+            put_text(
+                buf,
+                x,
+                rect.y,
+                hint_w,
+                super::talk_expand::OPEN_HINT,
+                Style::default().fg(palette.overlay0).bg(elev.raised_row),
+            );
+        }
+    }
+}
+
+/// One note of the selected role row's trail: the kind's glyph, the
+/// text and a dim age, on the raised row background.
+pub(super) fn draw_trail_note(
+    buf: &mut Buffer,
+    rect: Rect,
+    note: &backlot_model::summary::RoleProgress,
+    now_ms: u64,
+    frame: Style,
+    palette: &Palette,
+) {
+    let elev = palette.elevation();
+    draw_inner(buf, rect, frame);
+    if rect.width > 2 {
+        buf.set_style(
+            Rect::new(rect.x + 1, rect.y, rect.width.saturating_sub(2), 1),
+            Style::default().bg(elev.raised_row),
+        );
+    }
+    let glyph = glyphs::progress_kind_glyph(note.kind);
+    let glyph_w = display_width(glyph) as u16;
+    if glyph_w > 0 {
+        put_text(
+            buf,
+            rect.x + 4,
+            rect.y,
+            glyph_w,
+            glyph,
+            Style::default()
+                .fg(glyphs::progress_kind_color(note.kind, palette))
+                .bg(elev.raised_row),
+        );
+    }
+    let left = rect.x + 4 + glyph_w + u16::from(glyph_w > 0);
+    let right = rect.x + rect.width.saturating_sub(1);
+    let age = backlot_model::event::age_short(now_ms.saturating_sub(note.ts_ms));
+    let age_w = display_width(&age) as u16;
+    let age_x = right.saturating_sub(age_w);
+    put_text(
+        buf,
+        age_x,
+        rect.y,
+        age_w,
+        &age,
+        Style::default().fg(palette.overlay0).bg(elev.raised_row),
+    );
+    let text_w = age_x.saturating_sub(1 + left);
+    if text_w > 0 {
+        put_text(
+            buf,
+            left,
+            rect.y,
+            text_w,
+            &truncate_end(&note.text, text_w as usize),
+            Style::default().fg(palette.subtext0).bg(elev.raised_row),
+        );
+    }
+}
+
+/// The trail's closing `… +N` line.
+pub(super) fn draw_trail_more(
+    buf: &mut Buffer,
+    rect: Rect,
+    count: usize,
+    frame: Style,
+    palette: &Palette,
+) {
+    let elev = palette.elevation();
+    draw_inner(buf, rect, frame);
+    if rect.width > 2 {
+        buf.set_style(
+            Rect::new(rect.x + 1, rect.y, rect.width.saturating_sub(2), 1),
+            Style::default().bg(elev.raised_row),
+        );
+    }
+    let width = rect.width.saturating_sub(5);
+    put_text(
+        buf,
+        rect.x + 4,
+        rect.y,
+        width,
+        &truncate_end(&format!("… +{count}"), width as usize),
+        Style::default().fg(palette.overlay0).bg(elev.raised_row),
+    );
 }
 
 /// One open outward push/PR card inside an expanded block:

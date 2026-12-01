@@ -175,8 +175,8 @@ fn height_functions_agree_with_emitted_rows() {
             let compact = |s: crate::panel::data::StudioRef<'_>| {
                 crate::panel::draw_compact::compact_kind(s.studio, true, true)
             };
-            let states = block_states(&refs, &p, None, body_height, &compact, &owed);
-            let budgets = talk_budgets(&refs, &states, &p, None, body_height, 0, &owed);
+            let states = block_states(&refs, &p, None, body_height, 26, &compact, &owed);
+            let budgets = talk_budgets(&refs, &states, &p, None, body_height, 26, 0, &owed);
             let all = rows(&list, |_| true, |_| true, &p, p.mode, None, body_height);
 
             for studio in &refs {
@@ -195,6 +195,7 @@ fn height_functions_agree_with_emitted_rows() {
                             owed(*studio),
                             p.accepted_open(&key),
                             p.closed_open(&key),
+                            26,
                         ) + talk_count;
                         assert_eq!(
                             emitted.len(),

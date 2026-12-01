@@ -137,7 +137,9 @@ async fn space_and_enter_toggle_closed_fold_and_o_reopens_opened_seat() {
     key(&mut app, hc_vt::Key::Escape);
     key(&mut app, hc_vt::Key::ArrowUp); // Talk 2
     key(&mut app, hc_vt::Key::ArrowUp); // Talk 1
-    key(&mut app, hc_vt::Key::ArrowUp); // Closed fold row!
+    // `k` keeps the ordinary bounded row move, which reaches the fold
+    // line; ↑ browses the block's talk and role entries instead.
+    key(&mut app, hc_vt::Key::Char('k')); // Closed fold row!
 
     // Space opens the closed seats; `o` on actor-a reopens it.
     key(&mut app, hc_vt::Key::Char(' '));

@@ -25,6 +25,7 @@ mod row_lines;
 mod rows;
 mod rows_fit;
 mod rows_fold;
+mod talk_expand;
 mod talk_status;
 mod update;
 
@@ -35,7 +36,7 @@ pub(crate) use data::{key as document_key, stage_running};
 pub(crate) use draw::{PanelRender, render};
 pub(crate) use remote::RemoteRunner;
 pub(crate) use row_lines::{info_line, owed_text};
-pub(crate) use rows::{Row, Section, StoppedLedger, Target, rows};
+pub(crate) use rows::{Row, Section, StoppedLedger, Target, rows, rows_with_width};
 pub(crate) use rows_fit::{health_of, mark_counts};
 pub(crate) use rows_fold::closed_fold_summary;
 pub(crate) use update::{UpdateHint, newest};

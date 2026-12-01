@@ -105,12 +105,51 @@ async fn up_down_and_esc_preserve_panel_editing_invariant_across_talk_rows() {
     );
     assert!(!app.panel_editing());
 
-    // `Up` above the oldest Talk row lands on `ClosedFold` (above closed seats).
+    // `Up` above the oldest Talk row walks into the block's role rows,
+    // bottom-up (actor-bob, then actor-alice).
     key(&mut app, hc_vt::Key::ArrowUp);
     assert_eq!(
         app.panel.selected,
-        Some(Target::ClosedFold("acme-shop".into()))
+        Some(Target::Person("acme-shop".into(), "actor-bob".into()))
     );
+    key(&mut app, hc_vt::Key::ArrowUp);
+    assert_eq!(
+        app.panel.selected,
+        Some(Target::Person("acme-shop".into(), "actor-alice".into()))
+    );
+    // `Down` walks back down the same way, and from the newest talk
+    // line to the `›` input.
+    key(&mut app, hc_vt::Key::ArrowDown);
+    assert_eq!(
+        app.panel.selected,
+        Some(Target::Person("acme-shop".into(), "actor-bob".into()))
+    );
+    key(&mut app, hc_vt::Key::ArrowDown);
+    assert_eq!(
+        app.panel.selected,
+        Some(Target::Talk("acme-shop".into(), 10))
+    );
+    key(&mut app, hc_vt::Key::ArrowDown);
+    assert_eq!(
+        app.panel.selected,
+        Some(Target::Talk("acme-shop".into(), 11))
+    );
+    key(&mut app, hc_vt::Key::ArrowDown);
+    assert_eq!(
+        app.panel.selected,
+        Some(Target::Talk("acme-shop".into(), 12))
+    );
+    key(&mut app, hc_vt::Key::ArrowDown);
+    assert_eq!(app.panel.selected, Some(Target::Input("acme-shop".into())));
+
+    // `Esc` from a talk line returns to the `›` line.
+    key(&mut app, hc_vt::Key::ArrowUp);
+    assert_eq!(
+        app.panel.selected,
+        Some(Target::Talk("acme-shop".into(), 12))
+    );
+    key(&mut app, hc_vt::Key::Escape);
+    assert_eq!(app.panel.selected, Some(Target::Input("acme-shop".into())));
     assert!(!app.panel_editing());
 
     // `Esc` from `Input` rests the line on the same row — the dock
@@ -123,6 +162,36 @@ async fn up_down_and_esc_preserve_panel_editing_invariant_across_talk_rows() {
     assert_eq!(app.panel.selected, Some(Target::Input("acme-shop".into())));
     key(&mut app, hc_vt::Key::Escape);
     assert!(!app.panel.focused);
+}
+
+/// While the `›` line composes, the arrows stay in the editor: ↑/↓
+/// never move the dock's selection onto a talk line.
+#[tokio::test]
+async fn while_typing_the_arrows_do_not_move_the_selection() {
+    let mut app = app_with_studio_exchange();
+    app.area = (120, 28);
+    open_panel(&mut app);
+    draw_to(&mut app, 120, 28);
+    key(&mut app, hc_vt::Key::Char('i'));
+    assert_eq!(app.panel.selected, Some(Target::Input("acme-shop".into())));
+    assert!(app.panel_editing());
+    for c in ['h', 'i'] {
+        key(&mut app, hc_vt::Key::Char(c));
+    }
+    key(&mut app, hc_vt::Key::ArrowUp);
+    assert_eq!(
+        app.panel.selected,
+        Some(Target::Input("acme-shop".into())),
+        "↑ stayed in the editor"
+    );
+    assert!(app.panel_editing());
+    key(&mut app, hc_vt::Key::ArrowDown);
+    assert_eq!(
+        app.panel.selected,
+        Some(Target::Input("acme-shop".into())),
+        "↓ stayed in the editor"
+    );
+    assert!(app.panel_editing());
 }
 
 #[tokio::test]

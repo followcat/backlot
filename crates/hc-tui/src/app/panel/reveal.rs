@@ -26,7 +26,7 @@ impl App {
         machines: &'a [MachineSummary],
         body_height: u16,
     ) -> Vec<panel::Row<'a>> {
-        panel::rows(
+        panel::rows_with_width(
             machines,
             |m| self.machine_stage_running(m),
             |m| self.machine_reachable(m),
@@ -34,6 +34,7 @@ impl App {
             self.panel_mode_at(self.area.0),
             self.studio.current.as_ref(),
             body_height,
+            self.panel_body_width(),
         )
     }
 
