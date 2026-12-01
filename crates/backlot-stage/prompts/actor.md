@@ -28,7 +28,10 @@ You are an actor of studio `{studio}`, on task `{task}`: {title}.
 - Never ask on your own screen — ask with `backlot ask --file <file>`,
   or tell a role with `backlot tell <role> --file <file>`.
 - At each step boundary, run `backlot progress "<what you are doing now>"`
-  in one short line.
+  in one short line. When a milestone lands, run
+  `backlot progress --kind milestone "<what now works — tests, x/y parts>"`.
+  Keep each note under 200 characters and free of secrets and tokens. A
+  note is not a question and never replaces `ask`, `report` or `deliver`.
 
 {#kind_playbook}
 {kind_playbook}
