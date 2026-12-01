@@ -11,11 +11,13 @@
 //! Only ledger verbs reach here; person-only verbs are refused before this
 //! branch exactly as on the hub. Bodies travel as text inside the request.
 
+use std::fmt;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use backlot_model::role_wire::{
     MAX_ROLE_ACKS, MAX_ROLE_BODY_BYTES, MAX_ROLE_QUEUE, ROLE_DOC_MAX_BYTES, ROLE_REQ_SCHEMA,
-    RoleAck, RoleAckDoc, RoleEnvelope, RoleReqDoc, role_ack_doc, role_req_doc,
+    RoleAck, RoleAckDoc, RoleAction, RoleEnvelope, RoleReqDoc, role_ack_doc, role_key,
+    role_req_doc, role_rid, valid_rid,
 };
 use hc_proto::client::{CallError, Client};
 use hc_proto::doc::{DocGetParams, DocSetParams};
@@ -37,13 +39,48 @@ fn now_ms() -> u64 {
         .unwrap_or(0)
 }
 
-/// One role's document pair on `client` — the machine's own core.
+/// One role's document pair on `client` — the machine's own core — holding
+/// only the derived `rid` and signing key `k` from `BACKLOT_ROLE_TOKEN`.
 pub struct RoleLink {
     pub rid: String,
+    key: [u8; 32],
     pub client: Client,
 }
 
+impl fmt::Debug for RoleLink {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("RoleLink")
+            .field("rid", &self.rid)
+            .field("key", &"[redacted]")
+            .finish()
+    }
+}
+
 impl RoleLink {
+    /// Derive `<rid>` and signing key `k` from `BACKLOT_ROLE_TOKEN`.
+    pub fn new(token: &str, client: Client) -> Result<Self, Fail> {
+        if token.trim().is_empty() {
+            return Err(Fail::refused("no role token"));
+        }
+        let rid = role_rid(token);
+        if !valid_rid(&rid) {
+            return Err(Fail::refused("the role token does not derive a usable id"));
+        }
+        let key = role_key(token);
+        Ok(RoleLink { rid, key, client })
+    }
+
+    /// Build a signed request envelope bound to this role's `rid` and `k`.
+    pub fn sign(
+        &self,
+        req_id: impl Into<String>,
+        ts_ms: u64,
+        action: &RoleAction,
+    ) -> Result<RoleEnvelope, Fail> {
+        RoleEnvelope::signed(req_id, ts_ms, &self.rid, &self.key, action)
+            .map_err(|e| Fail::refused(format!("request encode: {e}")))
+    }
+
     /// Refuse a body over the 256 KiB cap before anything is read or posted.
     pub fn check_body(flag: &str, body: &str) -> Result<(), Fail> {
         let n = body.len();
@@ -223,5 +260,23 @@ mod tests {
             doc.acks.last().unwrap().req_id,
             format!("r{}", MAX_ROLE_ACKS + 9)
         );
+    }
+
+    #[tokio::test]
+    async fn role_link_rejects_empty_token_and_redacts_key_in_debug() {
+        let dir = crate::test_support::TestDir::new("backlot-role-client-link");
+        let core = crate::server_fake_core::FakeHcCore::spawn(dir.join("hc.sock"), "core-a");
+        let ep = crate::role_docs_tests::endpoint(&core);
+        let client = Client::connect(&ep, None).await.unwrap();
+        let err = RoleLink::new("  ", client.clone()).unwrap_err();
+        assert!(err.message().contains("no role token"));
+
+        let token = "0123456789abcdef0123456789abcdef";
+        let link = RoleLink::new(token, client).unwrap();
+        let k_hex = backlot_model::role_wire::role_key_hex(token);
+        let dbg = format!("{link:?}");
+        assert!(!dbg.contains(token));
+        assert!(!dbg.contains(&k_hex));
+        assert!(dbg.contains(&link.rid));
     }
 }

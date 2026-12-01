@@ -337,6 +337,8 @@ async fn handoff_commits_on_strong_proof_drains_queued_tells_and_retains_previou
                     file: None,
                     source_seq: None,
                     about: None,
+                    purpose: None,
+                    signal: None,
                 },
             ),
             files: Vec::new(),

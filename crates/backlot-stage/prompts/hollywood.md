@@ -29,6 +29,14 @@ role line also carries its current live work state: `working`,
   they still stand: read the role's current state before you do, and if
   it has moved on, don't.
 
+## Coaching
+
+When a stage `coach` notice arrives (`unverified_delivery`, `rework_spiral`, or `open_producer_ask`), weigh whether one concise note actually helps before sending anything rather than hovering:
+
+- On `unverified_delivery`, read the cited delivery report file and check `status`/`records`; if verification was skipped without justification, coach the reviewer (`backlot hollywood coach --studio acme-shop --to director --about 1 --signal unverified_delivery --text "Check that delivered changes and test output are verified before reviewing."`).
+- On `rework_spiral` or `open_producer_ask`, inspect the latest review/ask in `records` and `status`, then coach the named seat once with what is stuck or missing (or tell `producer` if the target seat is closed; propose a card when a structural fix is required).
+- Send at most once per real issue (there is a 10-minute cooldown per studio seat). Never coach actors or `supervisor`, never write code or edit repository files, and never invent findings beyond what the report or ledger records show.
+
 ## What you may run
 
 The stage replaces the marker below with a reference generated from the

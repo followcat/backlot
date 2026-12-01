@@ -52,6 +52,7 @@ pub(crate) enum CliVerb<'a> {
     HollywoodControl,
     DesignSign,
     StudioCheck,
+    StudioCoach,
     RepoNoteAdmin,
     Approve { person: &'a str },
 }
@@ -234,54 +235,30 @@ pub(crate) fn check_cli_gate_with(
             "switching hollywood is the person's call",
             "; propose a setup card with 'backlot hollywood propose setup ...' instead",
         ),
-        CliVerb::DesignSign => {
-            refuse_role_gate(
-                env_role,
-                anc.as_ref(),
-                "signing off the opening design is the user's call",
-                "",
-            )?;
-            if let Some(flag_role) = common.role.as_deref()
-                && flag_role != "user"
-            {
-                return Err(Fail::refused(format!(
-                    "signing off the opening design is the user's call — cannot run --as '{flag_role}'"
-                )));
-            }
-            Ok(())
-        }
-        CliVerb::StudioCheck => {
-            refuse_role_gate(
-                env_role,
-                anc.as_ref(),
-                "changing studio checks is the user's call",
-                "",
-            )?;
-            if let Some(flag_role) = common.role.as_deref()
-                && flag_role != "user"
-            {
-                return Err(Fail::refused(format!(
-                    "changing studio checks is the user's call — cannot run --as '{flag_role}'"
-                )));
-            }
-            Ok(())
-        }
-        CliVerb::RepoNoteAdmin => {
-            refuse_role_gate(
-                env_role,
-                anc.as_ref(),
-                "reading or removing repo-notes is the user's call",
-                "",
-            )?;
-            if let Some(flag_role) = common.role.as_deref()
-                && flag_role != "user"
-            {
-                return Err(Fail::refused(format!(
-                    "reading or removing repo-notes is the user's call — cannot run --as '{flag_role}'"
-                )));
-            }
-            Ok(())
-        }
+        CliVerb::DesignSign => enforce_user_only_gate(
+            env_role,
+            anc.as_ref(),
+            common,
+            "signing off the opening design is the user's call",
+        ),
+        CliVerb::StudioCheck => enforce_user_only_gate(
+            env_role,
+            anc.as_ref(),
+            common,
+            "changing studio checks is the user's call",
+        ),
+        CliVerb::StudioCoach => enforce_user_only_gate(
+            env_role,
+            anc.as_ref(),
+            common,
+            "muting coaching is the user's call",
+        ),
+        CliVerb::RepoNoteAdmin => enforce_user_only_gate(
+            env_role,
+            anc.as_ref(),
+            common,
+            "reading or removing repo-notes is the user's call",
+        ),
         CliVerb::Approve { person } => {
             if let Some(a) = anc {
                 let anc_role = a.effective_role().ok_or_else(|| {
@@ -327,6 +304,23 @@ pub(crate) fn check_cli_gate_with(
             Ok(())
         }
     }
+}
+
+fn enforce_user_only_gate(
+    env_role: Option<&str>,
+    anc: Option<&RoleAncestor>,
+    common: &Common,
+    headline: &str,
+) -> Result<(), Fail> {
+    refuse_role_gate(env_role, anc, headline, "")?;
+    if let Some(flag_role) = common.role.as_deref()
+        && flag_role != "user"
+    {
+        return Err(Fail::refused(format!(
+            "{headline} — cannot run --as '{flag_role}'"
+        )));
+    }
+    Ok(())
 }
 
 fn refuse_role_gate(

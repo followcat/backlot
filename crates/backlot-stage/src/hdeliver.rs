@@ -33,6 +33,20 @@ fn errors(stage: &Stage) -> BTreeMap<String, String> {
 }
 
 impl Stage {
+    fn resolve_hcoach_cfg(&self, hdir: &Path) -> crate::config::HollywoodCoachCfg {
+        if let Some(cfg) = self.hcoach_cfg.get() {
+            return cfg;
+        }
+        let inferred = if !self.state_dir.is_empty() {
+            Some(Path::new(&self.state_dir))
+        } else if !self.base.as_os_str().is_empty() {
+            Some(self.base.as_path())
+        } else {
+            hdir.parent()
+        };
+        crate::config::hollywood_coach_layered(inferred, &self.env_vars).unwrap_or_default()
+    }
+
     /// Queue owed notices, drop moved sources, send what the gate
     /// allows — the studios' deliver pass on Hollywood's ledger.
     pub(crate) async fn hdeliver(
@@ -49,10 +63,22 @@ impl Stage {
             .collect();
         let errs = errors(self);
 
+        let studio_base = (!self.base.as_os_str().is_empty())
+            .then_some(self.base.as_path())
+            .or_else(|| hdir.parent());
+        let coach_cfg = self.resolve_hcoach_cfg(hdir);
+
         // Owed notices land as `message.sent` with the body file in
         // the same append — `source_seq` dedups across restarts, and
         // the scratch write keeps a crash from leaving a torn body.
-        for n in hnotice::owed(&studios, &errs, &self.hstate.borrow(), now_ms) {
+        for n in hnotice::owed_with(
+            &studios,
+            &errs,
+            &self.hstate.borrow(),
+            now_ms,
+            studio_base,
+            coach_cfg,
+        ) {
             std::fs::create_dir_all(hdir.join("messages"))
                 .map_err(|e| Fail::refused(format!("notice file: {e}")))?;
             let scratch = hdir.join("messages").join(format!(".new-{}", n.label));
@@ -61,6 +87,7 @@ impl Stage {
             let label = n.label;
             let studio = n.studio.clone();
             let token = n.token.clone();
+            let signal = n.signal.map(str::to_string);
             let source = n.source_seq;
             let event = store::append_hollywood(hdir, move |_, seq| {
                 Ok::<HPending, std::convert::Infallible>(HPending {
@@ -73,6 +100,8 @@ impl Stage {
                             file: Some(format!("messages/{seq}-{label}.md")),
                             source_seq: source,
                             about: None,
+                            purpose: None,
+                            signal,
                         },
                     ),
                     files: vec![PendingFile {

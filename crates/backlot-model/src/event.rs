@@ -1046,6 +1046,14 @@ pub enum EventKind {
         #[serde(default, skip_serializing_if = "is_false")]
         false_positive: bool,
     },
+    /// `studio.coach`: mute or unmute Hollywood coaching on this studio.
+    /// Person-only; reduced into `StudioState::coach_muted`.
+    #[serde(rename = "studio.coach")]
+    StudioCoach {
+        muted: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reason: Option<String>,
+    },
     /// `target` is the seq of the event being corrected; `set` holds
     /// the changed fields. The earlier event stays in the log.
     #[serde(rename = "correction")]
@@ -1147,6 +1155,7 @@ impl EventKind {
             EventKind::DesignSigned { .. } => "design.signed",
             EventKind::StudioHalted { .. } => "studio.halted",
             EventKind::StudioResumed { .. } => "studio.resumed",
+            EventKind::StudioCoach { .. } => "studio.coach",
             EventKind::Correction { .. } => "correction",
             EventKind::Unknown { .. } => "unknown",
         }

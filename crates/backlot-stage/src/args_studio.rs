@@ -317,6 +317,43 @@ pub(crate) fn studio_reopen(common: &mut Common, it: &mut It) -> Result<(Common,
     Ok((std::mem::take(common), Cmd::StudioReopen { reason }))
 }
 
+pub(crate) fn studio_coach(common: &mut Common, it: &mut It) -> Result<(Common, Cmd), Fail> {
+    let (mut mute, mut unmute, mut reason) = (false, false, None);
+    while let Some(arg) = it.next() {
+        if arg == "-h" || arg == "--help" {
+            return Ok((std::mem::take(common), Cmd::Help(U_STUDIO)));
+        }
+        if common_flag(it, common, &arg, U_STUDIO)? {
+            continue;
+        }
+        match arg.as_str() {
+            "--mute" => mute = true,
+            "--unmute" => unmute = true,
+            "--reason" => {
+                let r = it.value("--reason", U_STUDIO)?;
+                if r.trim().is_empty() {
+                    return Err(usage("--reason must not be empty", U_STUDIO));
+                }
+                reason = Some(r);
+            }
+            _ => return Err(usage(format!("unexpected argument '{arg}'"), U_STUDIO)),
+        }
+    }
+    if mute && unmute {
+        return Err(usage("pick one of --mute or --unmute", U_STUDIO));
+    }
+    if !mute && !unmute {
+        return Err(usage("missing --mute or --unmute", U_STUDIO));
+    }
+    Ok((
+        std::mem::take(common),
+        Cmd::StudioCoach {
+            muted: mute,
+            reason,
+        },
+    ))
+}
+
 /// `studio prune [<studio> | --all-finished] [--dry-run] [--force]`:
 /// one finished studio, or every finished one. The scope rules are the
 /// runner's — this only collects the flags.

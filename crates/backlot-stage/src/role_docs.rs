@@ -1,28 +1,36 @@
-//! B4 slice 5: the hub's record of the role documents it issued.
+//! B4 slice 5 + slice 6: the hub's record of the role documents it issued.
 //!
 //! At every machine-role launch and resume the stage makes a fresh random
 //! token (128 bits, hex) and puts it in the role's environment as
 //! `BACKLOT_ROLE_TOKEN`. `<rid>` is the first twelve hex characters of
 //! `sha256(token)`; the role's documents are `bl.r.<rid>` (requests) and
-//! `bl.a.<rid>` (answers). Only `<rid>` is kept here — the token itself
-//! never reaches the hub, the ledger, a log line or a document.
+//! `bl.a.<rid>` (answers). Only `<rid>` and the derived MAC verification key
+//! `k = HMAC-SHA256(token, "backlot-role-v1")` are kept here — the token
+//! itself never reaches the hub, the ledger, a log line or a document.
 //!
 //! The record lives in `<studio dir>/role-docs.json` (mode 0600) and is
 //! rewritten on every launch and every handled request, so a restarted
 //! stage still recognises the documents of roles that are already running.
-//! It also keeps each rid's handled `req_id`s with the answer they got, so
-//! a duplicate request is answered again but never appended twice.
+//! Records without a valid `k` (from a stage started before slice 6) are
+//! treated as retired. Each rid keeps its handled `req_id`s bounded in FIFO
+//! insertion order (`MAX_ROLE_ACKS = 64` stored acks, pruned after 24 h, plus
+//! a bounded 120 s active-window id set if > 64 requests occur inside one
+//! timestamp window), so duplicates are answered without re-executing.
 
 use std::collections::BTreeMap;
+use std::fmt;
 use std::path::{Path, PathBuf};
 
-use backlot_model::role_wire::{MAX_ROLE_ACKS, RoleAck, role_rid};
+use backlot_model::req_wire::{DEDUPE_TTL_MS, REQ_FUTURE_SKEW_MS, REQ_TTL_MS};
+use backlot_model::role_wire::{MAX_ROLE_ACKS, RoleAck, parse_hex_32, role_key_hex, role_rid};
 use serde::{Deserialize, Serialize};
 
 use crate::cli::Fail;
 
 const ROLE_DOCS_FILE: &str = "role-docs.json";
 const ROLE_DOCS_SCHEMA: &str = "backlot-role-docs/1";
+const MAX_REPLAY_WINDOW: usize = 1024;
+const REPLAY_WINDOW_MS: u64 = REQ_TTL_MS + REQ_FUTURE_SKEW_MS;
 
 /// The one line a launch refuses with when the OS cannot supply randomness.
 pub(crate) const NO_RANDOMNESS: &str = "no system randomness for the role token";
@@ -56,7 +64,7 @@ fn hex(bytes: &[u8]) -> String {
 }
 
 /// The hub's record of one issued role document pair.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
 pub struct RoleDocRecord {
     pub studio: String,
     pub role: String,
@@ -65,12 +73,49 @@ pub struct RoleDocRecord {
     /// The terminal address the launch answered, once it has.
     #[serde(default)]
     pub address: String,
-    /// A monotonic launch counter, so slice 6 can order a role's launches.
+    /// A monotonic launch counter, so launches are ordered per studio.
     pub launch_seq: u64,
     pub ts_ms: u64,
+    /// Derived verification key `k = HMAC-SHA256(token, "backlot-role-v1")`
+    /// as 64 lowercase hex characters. Absent on pre-slice-6 records, which
+    /// are treated as retired. The token itself is never stored.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub k: Option<String>,
     /// Handled `req_id`s and the answer they got — the duplicate rule.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub seen: BTreeMap<String, RoleAck>,
+    /// Insertion order of `seen` keys for oldest-first eviction.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub seen_order: Vec<String>,
+    /// Handled `req_id -> ts_ms` evicted from `seen` while still inside the
+    /// 120 s `validate_timestamp` window, preventing replay when >64 requests
+    /// arrive in one window.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub recent_ids: BTreeMap<String, u64>,
+}
+
+impl fmt::Debug for RoleDocRecord {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("RoleDocRecord")
+            .field("studio", &self.studio)
+            .field("role", &self.role)
+            .field("terminal", &self.terminal)
+            .field("address", &self.address)
+            .field("launch_seq", &self.launch_seq)
+            .field("ts_ms", &self.ts_ms)
+            .field("k", &self.k.as_ref().map(|_| "[redacted]"))
+            .field("seen_len", &self.seen.len())
+            .field("recent_ids_len", &self.recent_ids.len())
+            .finish()
+    }
+}
+
+impl RoleDocRecord {
+    /// Decode the 32-byte MAC verification key `k`, returning `None` when
+    /// absent (pre-slice-6 record) or malformed (treated as retired).
+    pub fn verification_key(&self) -> Option<[u8; 32]> {
+        self.k.as_deref().and_then(parse_hex_32)
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -101,19 +146,34 @@ pub struct RoleDocs {
 impl RoleDocs {
     /// Load a studio's role documents; a missing or unreadable file is an
     /// empty record, never an error (a stage restart over an old studio).
+    /// Records without a valid `k` (from before slice 6) are treated as retired.
     pub fn load(studio_dir: &Path) -> RoleDocs {
         let path = studio_dir.join(ROLE_DOCS_FILE);
-        let file = match std::fs::read_to_string(&path) {
+        #[cfg(unix)]
+        if let Ok(meta) = std::fs::metadata(&path) {
+            use std::os::unix::fs::PermissionsExt;
+            if meta.permissions().mode() & 0o077 != 0 {
+                let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
+            }
+        }
+        let mut file = match std::fs::read_to_string(&path) {
             Ok(text) => serde_json::from_str::<RoleDocsFile>(&text).unwrap_or_default(),
             Err(_) => RoleDocsFile::default(),
         };
+        // A pre-slice-6 record without `k` (or with a malformed `k`) is
+        // treated as retired; relaunching/resuming issues a fresh token.
+        file.entries.retain(|_, e| e.verification_key().is_some());
+        for entry in file.entries.values_mut() {
+            sync_seen_order(entry);
+        }
         RoleDocs { path, file }
     }
 
-    /// Issue a fresh token for a launch and record its rid. Any prior entry
-    /// for the same `(studio, role)` is dropped: a relaunched role writes to
-    /// its new rid, and the old document is ignored (only issued rids are
-    /// read). The token is returned for the role's env; it is never stored.
+    /// Issue a fresh token for a launch and record its rid and derived
+    /// verification key `k`. Any prior entry for the same `(studio, role)` is
+    /// dropped: a relaunched role writes to its new rid, and the old document
+    /// is ignored (only active issued rids are read). The token is returned for
+    /// the role's env; it is never stored.
     pub fn issue(
         &mut self,
         studio: &str,
@@ -128,6 +188,7 @@ impl RoleDocs {
             .entries
             .retain(|_, e| !(e.studio == studio && e.role == role));
         let rid = role_rid(&token);
+        let k = role_key_hex(&token);
         self.file.next_seq += 1;
         self.file.entries.insert(
             rid.clone(),
@@ -138,10 +199,13 @@ impl RoleDocs {
                 address: String::new(),
                 launch_seq: self.file.next_seq,
                 ts_ms,
+                k: Some(k),
                 seen: BTreeMap::new(),
+                seen_order: Vec::new(),
+                recent_ids: BTreeMap::new(),
             },
         );
-        let _ = self.save();
+        self.save()?;
         Ok((rid, token))
     }
 
@@ -199,25 +263,51 @@ impl RoleDocs {
 
     /// The cached answer for a handled `req_id` on this rid.
     pub fn cached_ack(&self, rid: &str, req_id: &str) -> Option<RoleAck> {
-        self.file
-            .entries
-            .get(rid)
-            .and_then(|e| e.seen.get(req_id))
-            .cloned()
+        let entry = self.file.entries.get(rid)?;
+        if let Some(ack) = entry.seen.get(req_id) {
+            return Some(ack.clone());
+        }
+        entry
+            .recent_ids
+            .get(req_id)
+            .map(|ts_ms| RoleAck::err(req_id, *ts_ms, "duplicate request"))
     }
 
     /// Remember a handled request's answer, so a duplicate is answered the
-    /// same way and never appended twice. Persists immediately.
+    /// same way and never appended twice. Bounded in insertion order at
+    /// `MAX_ROLE_ACKS` (64) stored acks and pruned after `DEDUPE_TTL_MS` (24 h),
+    /// with active-window ids (`REPLAY_WINDOW_MS`, 120 s) tracked up to
+    /// `MAX_REPLAY_WINDOW` if >64 requests occur within one timestamp window.
+    /// Persists immediately.
     pub fn remember(&mut self, rid: &str, ack: RoleAck) {
         if let Some(entry) = self.file.entries.get_mut(rid) {
-            entry.seen.insert(ack.req_id.clone(), ack);
+            let now_ms = ack.ts_ms;
+            let req_id = ack.req_id.clone();
+            sync_seen_order(entry);
+
+            let cutoff_24h = now_ms.saturating_sub(DEDUPE_TTL_MS);
+            entry.seen.retain(|_, a| a.ts_ms >= cutoff_24h);
+            entry.seen_order.retain(|id| entry.seen.contains_key(id));
+
+            let cutoff_window = now_ms.saturating_sub(REPLAY_WINDOW_MS);
+            entry.recent_ids.retain(|_, ts| *ts >= cutoff_window);
+
+            entry.seen.insert(req_id.clone(), ack);
+            entry.seen_order.retain(|id| id != &req_id);
+            entry.seen_order.push(req_id);
+
             while entry.seen.len() > MAX_ROLE_ACKS {
-                let first = entry.seen.keys().next().cloned();
-                match first {
-                    Some(k) => {
-                        entry.seen.remove(&k);
-                    }
-                    None => break,
+                let oldest = if !entry.seen_order.is_empty() {
+                    entry.seen_order.remove(0)
+                } else if let Some(k) = entry.seen.keys().next().cloned() {
+                    k
+                } else {
+                    break;
+                };
+                if let Some(evicted) = entry.seen.remove(&oldest)
+                    && evicted.ts_ms >= cutoff_window
+                {
+                    record_recent_id(&mut entry.recent_ids, evicted.req_id, evicted.ts_ms);
                 }
             }
         }
@@ -243,9 +333,36 @@ impl RoleDocs {
     }
 }
 
+fn sync_seen_order(entry: &mut RoleDocRecord) {
+    entry.seen_order.retain(|id| entry.seen.contains_key(id));
+    if entry.seen_order.len() < entry.seen.len() {
+        for key in entry.seen.keys() {
+            if !entry.seen_order.iter().any(|id| id == key) {
+                entry.seen_order.push(key.clone());
+            }
+        }
+    }
+}
+
+fn record_recent_id(recent: &mut BTreeMap<String, u64>, req_id: String, ts_ms: u64) {
+    recent.insert(req_id, ts_ms);
+    while recent.len() > MAX_REPLAY_WINDOW {
+        let Some(oldest) = recent
+            .iter()
+            .min_by_key(|(_, ts)| **ts)
+            .map(|(id, _)| id.clone())
+        else {
+            break;
+        };
+        recent.remove(&oldest);
+    }
+}
+
 /// Write `body` at `path`, owner-only (mode 0600).
 fn write_private(path: &Path, body: &[u8]) -> Result<(), Fail> {
     use std::io::Write as _;
+    #[cfg(unix)]
+    let _ = std::fs::remove_file(path);
     let mut opts = std::fs::OpenOptions::new();
     opts.create(true).write(true).truncate(true);
     #[cfg(unix)]
@@ -256,6 +373,12 @@ fn write_private(path: &Path, body: &[u8]) -> Result<(), Fail> {
     let mut f = opts
         .open(path)
         .map_err(|e| Fail::refused(format!("role docs open: {e}")))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        f.set_permissions(std::fs::Permissions::from_mode(0o600))
+            .map_err(|e| Fail::refused(format!("role docs chmod: {e}")))?;
+    }
     f.write_all(body)
         .map_err(|e| Fail::refused(format!("role docs write: {e}")))
 }
@@ -277,10 +400,15 @@ mod tests {
         assert_eq!(rid, role_rid(&token));
         // The token is 128 bits, hex.
         assert_eq!(token.len(), 32);
-        // The record keeps the rid, never the token.
+        // The record keeps the rid and derived k, never the token.
         let record = docs.record(&rid).unwrap();
         assert_eq!(record.role, "producer");
+        assert_eq!(record.k.as_deref(), Some(role_key_hex(&token).as_str()));
         assert!(!serde_json::to_string(record).unwrap().contains(&token));
+        // Debug output redacts `k`.
+        let dbg = format!("{record:?}");
+        assert!(!dbg.contains(record.k.as_deref().unwrap()));
+        assert!(!dbg.contains(&token));
     }
 
     #[test]
@@ -308,6 +436,86 @@ mod tests {
         let ack = RoleAck::ok_text("req-1", 1, "done");
         docs.remember(&rid, ack.clone());
         assert_eq!(docs.cached_ack(&rid, "req-1"), Some(ack));
+    }
+
+    #[test]
+    fn seen_evicts_oldest_in_insertion_order_and_retains_active_window_ids() {
+        let dir = TestDir::new("backlot-role-docs");
+        let mut docs = RoleDocs::load(&dir);
+        let (rid, _) = docs
+            .issue("acme", "producer", "bl-acme-producer", 1)
+            .unwrap();
+        let now = 1_000_000_u64;
+        // Insert 65 requests whose ids are reverse-alphabetical so lexicographic
+        // eviction would have dropped the newest entry (`req-000`), whereas FIFO
+        // drops `req-064` (the first inserted) and tracks it in `recent_ids`.
+        for i in (0..=MAX_ROLE_ACKS).rev() {
+            docs.remember(&rid, RoleAck::ok_text(format!("req-{i:03}"), now, "ok"));
+        }
+        let rec = docs.record(&rid).unwrap();
+        assert_eq!(rec.seen.len(), MAX_ROLE_ACKS);
+        assert!(rec.seen.contains_key("req-000"), "newest stays in seen");
+        assert!(!rec.seen.contains_key("req-064"), "oldest left seen");
+        // Still inside the 120s window, so `cached_ack` refuses replay.
+        assert!(docs.cached_ack(&rid, "req-064").is_some());
+        // Once >120s elapses, `recent_ids` prunes the expired entry.
+        docs.remember(
+            &rid,
+            RoleAck::ok_text("later", now + REPLAY_WINDOW_MS + 1, "ok"),
+        );
+        let rec = docs.record(&rid).unwrap();
+        assert!(rec.recent_ids.is_empty());
+    }
+
+    #[test]
+    fn a_record_without_k_on_disk_is_retired_on_load() {
+        let dir = TestDir::new("backlot-role-docs");
+        let pre_slice6 = serde_json::json!({
+            "schema": "backlot-role-docs/1",
+            "next_seq": 1,
+            "entries": {
+                "0123456789ab": {
+                    "studio": "acme",
+                    "role": "producer",
+                    "terminal": "bl-acme-producer",
+                    "address": "host-b/t1",
+                    "launch_seq": 1,
+                    "ts_ms": 100
+                }
+            }
+        });
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join(ROLE_DOCS_FILE),
+            serde_json::to_vec(&pre_slice6).unwrap(),
+        )
+        .unwrap();
+
+        let docs = RoleDocs::load(&dir);
+        assert!(docs.record("0123456789ab").is_none());
+        assert!(docs.records("acme").is_empty());
+        assert!(docs.is_empty());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn role_docs_file_is_mode_0600_even_with_stale_tmp() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = TestDir::new("backlot-role-docs-mode");
+        std::fs::create_dir_all(&dir).unwrap();
+        let tmp_path = dir.join("role-docs.json.tmp");
+        std::fs::write(&tmp_path, b"stale").unwrap();
+        std::fs::set_permissions(&tmp_path, std::fs::Permissions::from_mode(0o644)).unwrap();
+
+        let mut docs = RoleDocs::load(&dir);
+        docs.issue("acme", "producer", "bl-acme-producer", 1)
+            .unwrap();
+        let mode = std::fs::metadata(dir.join(ROLE_DOCS_FILE))
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o777;
+        assert_eq!(mode, 0o600);
     }
 
     /// The launch's refusal maps the no-randomness failure to its own line,

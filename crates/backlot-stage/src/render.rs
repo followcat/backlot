@@ -755,6 +755,13 @@ pub fn confirm(event: &backlot_model::Event) -> String {
     let subject = match &event.kind {
         EventKind::StudioCreated { title, .. } => format!(" '{title}'"),
         EventKind::StudioKindSet { studio_kind, .. } => format!(" {studio_kind}"),
+        EventKind::StudioCoach { muted, .. } => {
+            if *muted {
+                " muted".into()
+            } else {
+                " unmuted".into()
+            }
+        }
         EventKind::ReqVersion { version, .. } => format!(" v{version}"),
         EventKind::PlanPublished { plan_kind, .. } => format!(" {plan_kind:?}"),
         EventKind::TaskCreated { task, title, .. } => format!(" {task} '{title}'"),

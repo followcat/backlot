@@ -1042,6 +1042,18 @@ pub fn build(caller: &Caller, cmd: Cmd, env: &Env, base: &Path) -> Result<Pendin
                 Vec::new(),
             ))
         })),
+        Cmd::StudioCoach { muted, reason } => {
+            if caller.role != "user" {
+                return Err(Fail::refused("muting coaching is the user's call"));
+            }
+            Ok(Box::new(move |_, _| {
+                Ok(pending(
+                    EventKind::StudioCoach { muted, reason },
+                    by,
+                    Vec::new(),
+                ))
+            }))
+        }
         Cmd::Halt { reason } => Ok(Box::new(move |_, _| {
             Ok(pending(
                 EventKind::StudioHalted { reason },

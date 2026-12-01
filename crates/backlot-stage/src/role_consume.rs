@@ -1,11 +1,14 @@
-//! B4 slice 5: the hub's consumer for the role document pair.
+//! B4 slice 5 + slice 6: the hub's consumer for the role document pair.
 //!
-//! The stage reads each issued role's `bl.r.<rid>` on the machine, runs each
-//! request through the same code path the local verb uses — as that role,
-//! with the identity from the rid record, `via: "doc"` — and writes the
-//! answer to `bl.a.<rid>`. A duplicate request id is answered again but never
-//! appended twice; an expired one is refused (`validate_timestamp`); only
-//! rids the stage itself issued are read.
+//! The stage reads each active issued role's `bl.r.<rid>` on the machine,
+//! verifies its envelope MAC in constant time under the stored key `k` before
+//! parsing or executing the action, runs each valid request through the same
+//! code path the local verb uses — as that role, with the identity from the
+//! rid record, `via: "doc"` — and writes the answer to `bl.a.<rid>`. A
+//! duplicate request id is answered again from the stored ack without
+//! re-execution; an expired one is refused (`validate_timestamp`); unknown or
+//! retired rids (including pre-slice-6 records without `k`) are not walked
+//! and leave no side effects.
 //!
 //! How the request is read: the stage calls `doc.get{on: <machine>}` for the
 //! rid's document once per tick, at most one read per role per tick. The
@@ -33,6 +36,9 @@ use crate::role_docs::{RoleDocRecord, RoleDocs};
 use crate::role_exec::execute_action;
 
 const MAX_CAS_ATTEMPTS: usize = 8;
+/// Uniform refusal message for a missing or invalid request MAC — never leaks
+/// whether the rid exists or which part of verification failed.
+pub(crate) const AUTH_REFUSED: &str = "request authentication failed";
 
 /// Drain every issued role's request document for one studio, once. Returns
 /// how many requests were executed (so the summary can be refreshed).
@@ -64,6 +70,10 @@ async fn drain_one(
     let rid = match docs.rid_of(record) {
         Some(rid) => rid.to_string(),
         None => return Ok(0),
+    };
+    let Some(key) = record.verification_key() else {
+        // A rid record without a valid `k` (from before slice 6) is retired.
+        return Ok(0);
     };
     let machine = match stage.studio_machine(studio) {
         Some(m) => m,
@@ -101,19 +111,24 @@ async fn drain_one(
             _ => {
                 if let Some(req_id) = raw.get("req_id").and_then(Value::as_str)
                     && !req_id.trim().is_empty()
+                    && docs.cached_ack(&rid, req_id).is_none()
                 {
-                    handled_ids.insert(req_id.to_string());
-                    if docs.cached_ack(&rid, req_id).is_none() {
-                        let ack = RoleAck::err(req_id, now_ms, "malformed request envelope");
-                        docs.remember(&rid, ack.clone());
-                        new_acks.push(ack);
-                    }
-                } else {
-                    handled_corrupt.push(raw.clone());
+                    new_acks.push(RoleAck::err(req_id, now_ms, "malformed request envelope"));
                 }
+                handled_corrupt.push(raw.clone());
                 continue;
             }
         };
+
+        // Verify the MAC in constant time BEFORE checking replay, parsing
+        // the action, or executing anything. A bad or missing MAC is refused
+        // with a uniform ack error, never appended, and never recorded in the
+        // handled-id cache (so untrusted writes cannot evict legitimate ids).
+        if !envelope.verify_mac(&key, &rid) {
+            new_acks.push(RoleAck::err(&envelope.req_id, now_ms, AUTH_REFUSED));
+            handled_corrupt.push(raw.clone());
+            continue;
+        }
 
         handled_ids.insert(envelope.req_id.clone());
 
@@ -122,10 +137,6 @@ async fn drain_one(
             continue;
         }
 
-        // `// B4 slice 6`: the hardened trust check goes here — proving the
-        // request came from the terminal this rid launched, and refusing a
-        // rid the stage did not issue. Today only issued rids are read (the
-        // record set this loop walks), which is the trust slice 5 relies on.
         let ack = if idx >= MAX_ROLE_QUEUE {
             RoleAck::err(&envelope.req_id, now_ms, "the hub is behind")
         } else if let Err(msg) = validate_timestamp(envelope.ts_ms, now_ms) {

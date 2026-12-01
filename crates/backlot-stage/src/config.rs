@@ -425,6 +425,66 @@ pub(crate) fn design_layered(
     })
 }
 
+/// Default age before an unanswered producer ask triggers `open_producer_ask`.
+pub const DEFAULT_OPEN_PRODUCER_ASK_TIMEOUT_S: u64 = 300;
+
+/// Coaching thresholds parsed from `[hollywood]` (core config wins over user).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct HollywoodCoachCfg {
+    pub open_producer_ask_timeout_ms: u64,
+}
+
+impl Default for HollywoodCoachCfg {
+    fn default() -> Self {
+        Self {
+            open_producer_ask_timeout_ms: DEFAULT_OPEN_PRODUCER_ASK_TIMEOUT_S * 1000,
+        }
+    }
+}
+
+fn hollywood_coach_timeout_in(text: &str) -> Result<Option<u64>, String> {
+    let parsed: toml::Value = toml::from_str(text).map_err(|e| match e.span() {
+        Some(span) => format!("config.toml: malformed at {}", line_col(text, span.start)),
+        None => "config.toml: malformed".to_string(),
+    })?;
+    let Some(section) = parsed.get("hollywood") else {
+        return Ok(None);
+    };
+    let table = section
+        .as_table()
+        .ok_or_else(|| "config.toml: hollywood is not a table".to_string())?;
+    let Some(val) = table.get("open_producer_ask_timeout_s") else {
+        return Ok(None);
+    };
+    let secs = val
+        .as_integer()
+        .and_then(|n| u64::try_from(n).ok())
+        .ok_or_else(|| {
+            "config.toml: hollywood.open_producer_ask_timeout_s must be a non-negative integer"
+                .to_string()
+        })?;
+    Ok(Some(secs))
+}
+
+/// Read `[hollywood].open_producer_ask_timeout_s` layered across user config
+/// and per-core `<state_dir>/config.toml` (core config wins when both set).
+pub(crate) fn hollywood_coach_layered(
+    state_dir: Option<&Path>,
+    env: &BTreeMap<String, String>,
+) -> Result<HollywoodCoachCfg, String> {
+    let user_opt = hollywood_coach_timeout_in(&read_opt_config(&config_path(env))?)?;
+    let core_opt = match state_dir {
+        Some(sd) => hollywood_coach_timeout_in(&read_opt_config(&sd.join("config.toml"))?)?,
+        None => None,
+    };
+    let secs = core_opt
+        .or(user_opt)
+        .unwrap_or(DEFAULT_OPEN_PRODUCER_ASK_TIMEOUT_S);
+    Ok(HollywoodCoachCfg {
+        open_producer_ask_timeout_ms: secs.saturating_mul(1000),
+    })
+}
+
 /// Read layered `[design]` configuration using `BACKLOT_STATE_DIR` (when set)
 /// and the user config.
 pub fn design(env: &BTreeMap<String, String>) -> Result<DesignCfg, String> {
@@ -760,5 +820,54 @@ mod tests {
         assert!(err.contains("column"), "{err}");
         assert!(!err.contains("pw"), "{err}");
         assert!(!err.contains("http"), "{err}");
+    }
+
+    #[test]
+    fn hollywood_coach_timeout_layers_core_over_user_with_default() {
+        let root = crate::test_support::TestDir::new("backlot-cfg-hcoach");
+        let xdg = root.join("xdg");
+        let state = root.join("state");
+        std::fs::create_dir_all(xdg.join("backlot")).unwrap();
+        std::fs::create_dir_all(&state).unwrap();
+        let mut env = BTreeMap::new();
+        env.insert("XDG_CONFIG_HOME".into(), xdg.to_string_lossy().into_owned());
+        // Default 5 minutes when absent.
+        assert_eq!(
+            hollywood_coach_layered(Some(&state), &env).unwrap(),
+            HollywoodCoachCfg {
+                open_producer_ask_timeout_ms: 300_000
+            }
+        );
+        // User config sets 120s.
+        std::fs::write(
+            xdg.join("backlot/config.toml"),
+            "[hollywood]\nopen_producer_ask_timeout_s = 120\n",
+        )
+        .unwrap();
+        assert_eq!(
+            hollywood_coach_layered(Some(&state), &env).unwrap(),
+            HollywoodCoachCfg {
+                open_producer_ask_timeout_ms: 120_000
+            }
+        );
+        // Core config overrides user config with 45s.
+        std::fs::write(
+            state.join("config.toml"),
+            "[hollywood]\nopen_producer_ask_timeout_s = 45\n",
+        )
+        .unwrap();
+        assert_eq!(
+            hollywood_coach_layered(Some(&state), &env).unwrap(),
+            HollywoodCoachCfg {
+                open_producer_ask_timeout_ms: 45_000
+            }
+        );
+        // Negative integer is rejected.
+        std::fs::write(
+            state.join("config.toml"),
+            "[hollywood]\nopen_producer_ask_timeout_s = -1\n",
+        )
+        .unwrap();
+        assert!(hollywood_coach_layered(Some(&state), &env).is_err());
     }
 }

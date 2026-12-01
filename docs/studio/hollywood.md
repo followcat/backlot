@@ -563,18 +563,41 @@ backlot hollywood report "two studios idle, one card open" --answers 42 --as hol
 backlot tell producer --file /home/user/note.md --studio acme-shop --as hollywood
 ```
 
+## Coaching
+
+The stage watches running studios for coaching signals and wakes Hollywood with `coach` notices (one per `(studio, signal, source seq)`), without interrupting actors or the supervisor:
+
+- **`unverified_delivery`**: a non-readonly, non-audit task stays `Delivered` after its declared `[[checks]]` have settled (or when none are declared) while both the delivery's `checks` list and `task.checked` records are empty. The notice names `task.reviewer()`, the delivery seq, and `<studio_dir>/<delivery.report>`.
+- **`rework_spiral`**: a `Running` task hits `cap >= 1` (`rework_cap`) `changes-requested` rounds on its current cast (`review.seq` after `task.casts` max seq — resetting on recast) with no newer delivery after the review. The notice names `task.reviewer()` and the review seq.
+- **`open_producer_ask`**: the producer's newest unanswered `ask` (`ask_answered_at` empty) stays open past 5 minutes (`300s`). New studios with `requirement_version == 0` and no user message yet (bootstrap ask) are skipped; the timeout is configurable under `[hollywood].open_producer_ask_timeout_s` in core `<state_dir>/config.toml`.
+
+When a signal warrants a brief intervention, Hollywood coaches a fixed seat — `producer`, `director`, or `writer` — via `backlot hollywood coach` (never actors or `supervisor`, never writing code or files):
+
+```sh
+backlot hollywood coach --studio acme-shop --to director --about 12 --signal unverified_delivery --text "verify check output before reviewing" --as hollywood
+backlot studio coach --mute --reason "pause coaching while iterating"
+backlot studio coach --unmute
+```
+
+Guards and lifecycle:
+
+- **Fixed seats and closed targets**: only `hollywood` may send coaching messages; `to` must be `producer`, `director`, or `writer` (closed seats refuse and direct Hollywood to `producer`), and coach messages never wake a closed seat.
+- **Dedup & cooldown**: coaching dedups per `(to, source_seq)` and enforces a 10-minute cooldown per `(studio, seat)` under the append lock.
+- **Stale drops**: the stage drops already-queued coach messages (`message.dropped`) once the cited delivery is reviewed or superseded by a newer delivery, the ask is answered, the task goes terminal, or the studio finishes.
+- **Muting (`backlot studio coach`)**: person-only (`--as user`). A muted studio raises no new `coach` wakeup notices and refuses new `backlot hollywood coach` sends; **a mute does not drop coach messages already queued** (they still deliver or stale-drop normally).
+
 ## What Hollywood may and may not do
 
 Its role rules, enforced at append:
 
 - **Reads everything**: `status`, `records` and `studio new --dry-run` — with `--studio <name>`
   or `--all` to pick (`status --all` shows every studio then Hollywood's cards and headline).
-- **Writes only its own ledger**: card proposals, reports, and the message mirror. Inside a
-  studio's ledger the only event it may record is a plain `tell` *to the producer* — never to
-  directors, writers or actors, never an `ask` or a report, and never any other studio event
-  (R26).
-- **Cannot act for you**: `card apply` and `card cancel` refuse whenever `BACKLOT_ROLE` is set —
-  a role terminal is never the user. And the stage is never Hollywood's either.
+- **Writes its ledger and scoped producer/coaching mail**: card proposals, reports, and the message
+  mirror. Inside a studio's ledger it may record only a plain `tell` *to the producer* (`R26`) or a
+  scoped coaching note (`purpose = "coach"`) to `producer`, `director`, or `writer` — never to
+  actors or `supervisor`, never an `ask` or a report, and never any other studio event.
+- **Cannot act for you**: `card apply`, `card cancel`, and `studio coach` refuse whenever
+  `BACKLOT_ROLE` is set — a role terminal is never the user. And the stage is never Hollywood's either.
 - **`hollywood` is a reserved name**: no studio can take it; its ledger is not a studio.
 
 And the honesty note (D17a): the card gate is a **working rule, not a security boundary**. Identity
@@ -584,9 +607,9 @@ but a role terminal that unsets `BACKLOT_ROLE` looks like yours, and that is wha
 `card apply`. What holds in practice is the pair of rules above plus the runner's own permission
 prompt: Hollywood's launch pre-allows exactly `backlot status`, `backlot records`,
 `backlot tell <studio> producer`, `backlot progress`, `backlot hollywood propose`,
-`backlot hollywood report`, `backlot hollywood withdraw`, `backlot studio new --dry-run`,
-`backlot studio cast set --dry-run`, and on `claude`/`cmd` the read-only `backlot --help` /
-`backlot help`, so anything else it types stops at a prompt you see. That prompt is yours: the
+`backlot hollywood report`, `backlot hollywood withdraw`, `backlot hollywood coach`,
+`backlot studio new --dry-run`, `backlot studio cast set --dry-run`, and on `claude`/`cmd` the
+read-only `backlot --help` / `backlot help`, so anything else it types stops at a prompt you see. That prompt is yours: the
 stage sends a key only for a decision you recorded — `y`/`d` on the bar's Hollywood prompt row —
 and only while the prompt that decision answered still shows.
 

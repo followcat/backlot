@@ -253,6 +253,7 @@ fn person_only_actions_sync_with_code_guards_and_render_into_prompts() {
         CliVerb::HollywoodControl,
         CliVerb::DesignSign,
         CliVerb::StudioCheck,
+        CliVerb::StudioCoach,
         CliVerb::RepoNoteAdmin,
         CliVerb::Approve { person: "director" },
     ];
@@ -355,6 +356,8 @@ fn person_only_actions_sync_with_code_guards_and_render_into_prompts() {
         "restart --person hollywood --reason x",
         "studio check add --name lint --run true",
         "studio check remove --name lint",
+        "studio coach --mute --reason spam",
+        "studio coach --unmute",
         "design sign",
         "studio finish --reason done",
         "studio reopen --reason more",

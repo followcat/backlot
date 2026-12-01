@@ -482,6 +482,7 @@ pub(crate) fn exec_event(
         Cmd::Recast { .. }
             | Cmd::StudioCast(crate::args::CastCmd::Set { .. })
             | Cmd::StudioCheck(_)
+            | Cmd::StudioCoach { .. }
     ) && env.get("BACKLOT_ROLE").is_some()
     {
         return Err(Fail::refused(
@@ -495,6 +496,7 @@ pub(crate) fn exec_event(
         | Cmd::Recast { .. }
         | Cmd::StudioCast(crate::args::CastCmd::Set { .. })
         | Cmd::StudioCheck(_)
+        | Cmd::StudioCoach { .. }
         | Cmd::StudioKind { .. }
         | Cmd::Halt { .. }
         | Cmd::Resume { .. }

@@ -874,6 +874,57 @@ fn studio_exchange_keeps_dropped_user_tell_with_reason() {
     assert_eq!(ex[0].dropped_reason.as_deref(), Some("actor_closed"));
 }
 
+#[test]
+fn studio_exchange_includes_coach_messages_with_kind_and_recipient() {
+    let mut state = base_state();
+    state.messages.push(msg(
+        10,
+        "user",
+        "producer",
+        Some("messages/10-tell.md"),
+        None,
+        None,
+    ));
+    // A notice with source_seq stays hidden, while Hollywood's coach message surfaces.
+    state.messages.push(msg(
+        11,
+        "stage",
+        "director",
+        Some("messages/5-delivered.md"),
+        None,
+        Some(5),
+    ));
+    state.messages.push(msg(
+        12,
+        "hollywood",
+        "director",
+        Some("messages/12-coach.md"),
+        Some("coach"),
+        Some(5),
+    ));
+
+    let files = studio_exchange_files(&state);
+    assert_eq!(
+        files,
+        vec![
+            (10, "messages/10-tell.md".into()),
+            (12, "messages/12-coach.md".into()),
+        ]
+    );
+    let snippets: BTreeMap<u64, String> = [
+        (10, "please verify".into()),
+        (12, "read d1 report first".into()),
+    ]
+    .into();
+    let ex = studio_exchange(&state, &snippets);
+    assert_eq!(ex.len(), 2);
+    assert_eq!(ex[1].seq, 12);
+    assert_eq!(ex[1].who, "hollywood");
+    assert_eq!(ex[1].to.as_deref(), Some("director"));
+    assert_eq!(ex[1].kind.as_deref(), Some("coach"));
+    assert_eq!(ex[1].text, "read d1 report first");
+}
+
 /// An older document's exchange turns carry no `body`; they parse and
 /// read as `None`.
 #[test]
