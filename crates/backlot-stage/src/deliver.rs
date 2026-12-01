@@ -509,6 +509,31 @@ impl Stage {
         Ok(())
     }
 
+    /// Mirror any hub paths named in a stage-generated body to the machine's
+    /// studio mirror, rewriting hub paths to mirror paths. Returns `Ok(None)`
+    /// after marking the machine down if the bridge failed.
+    async fn mirror_body(
+        &self,
+        dir: &Path,
+        now_ms: u64,
+        machine: Option<&str>,
+        mirror_root: Option<&Path>,
+        mut body: String,
+    ) -> Result<Option<String>, Fail> {
+        if let (Some(machine_name), Some(mirror)) = (machine, mirror_root) {
+            let unavail = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+            let exec = self.tracked_exec_bridge(unavail.clone());
+            let files = self.tracked_file_bridge(unavail.clone());
+            let named = mirror_named_files(machine_name, &exec, &files, dir, mirror, &body).await?;
+            if unavail.load(std::sync::atomic::Ordering::Relaxed) {
+                self.mark_machine_down(Some(machine_name), now_ms);
+                return Ok(None);
+            }
+            body = rewrite_notice_paths(&body, &named);
+        }
+        Ok(Some(body))
+    }
+
     pub(crate) async fn deliver(
         &self,
         studio: &str,
@@ -535,6 +560,13 @@ impl Stage {
         } else {
             state
         };
+        let after_close;
+        let state = if crate::trouble::close_stale(dir, state)? {
+            after_close = crate::daemon::load_studio(dir)?;
+            &after_close
+        } else {
+            state
+        };
         // Notices owed by this state, as ordinary queued messages —
         // the body file lands first so a crash mid-append leaves a
         // rewritable file, and `source_seq` dedups across restarts.
@@ -551,29 +583,57 @@ impl Stage {
             _ => None,
         };
 
-        for mut n in notices::owed(state, dir) {
-            if let (Some(machine_name), Some(mirror)) = (&machine, &mirror_root) {
-                let unavail = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-                let exec = self.tracked_exec_bridge(unavail.clone());
-                let files = self.tracked_file_bridge(unavail.clone());
-                // Collect the mirror-relative files the body names, mirror
-                // them, then rewrite the hub path spellings to the mirror.
-                let named =
-                    mirror_named_files(machine_name, &exec, &files, dir, mirror, &n.body).await?;
-                if unavail.load(std::sync::atomic::Ordering::Relaxed) {
-                    self.mark_machine_down(Some(machine_name), now_ms);
-                    return Ok(());
-                }
-                n.body = rewrite_notice_paths(&n.body, &named);
+        let mut consulted = false;
+        for mut c in crate::trouble::owed(state, dir) {
+            let Some(body) = self
+                .mirror_body(
+                    dir,
+                    now_ms,
+                    machine.as_deref(),
+                    mirror_root.as_deref(),
+                    c.body,
+                )
+                .await?
+            else {
+                return Ok(());
+            };
+            c.body = body;
+            let source_seq = c.source_seq;
+            let target = c.for_role.clone();
+            if crate::trouble::queue_consult(dir, c)? {
+                eprintln!("stage: consult {source_seq} (for {target}) queued for supervisor");
+                grew = true;
+                consulted = true;
             }
+        }
+        let after_trouble;
+        let state = if consulted {
+            after_trouble = crate::daemon::load_studio(dir)?;
+            &after_trouble
+        } else {
+            state
+        };
+
+        for n in notices::owed(state, dir) {
+            let Some(body) = self
+                .mirror_body(
+                    dir,
+                    now_ms,
+                    machine.as_deref(),
+                    mirror_root.as_deref(),
+                    n.body,
+                )
+                .await?
+            else {
+                return Ok(());
+            };
             let dest = format!("messages/{}-{}.md", n.source_seq, n.label);
             let path = dir.join(&dest);
             if let Some(parent) = path.parent() {
                 std::fs::create_dir_all(parent)
                     .map_err(|e| Fail::refused(format!("notice file: {e}")))?;
             }
-            std::fs::write(&path, &n.body)
-                .map_err(|e| Fail::refused(format!("notice file: {e}")))?;
+            std::fs::write(&path, &body).map_err(|e| Fail::refused(format!("notice file: {e}")))?;
             eprintln!(
                 "stage: notice {} ({}) queued for {}",
                 n.source_seq, n.label, n.to

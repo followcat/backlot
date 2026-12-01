@@ -52,6 +52,8 @@ pub(crate) struct MsgView {
     pub purpose: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub source_seq: Option<u64>,
+    #[serde(rename = "for", skip_serializing_if = "Option::is_none")]
+    pub for_role: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub in_reply_to: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -140,6 +142,7 @@ fn build_view(
         file: None,
         purpose: None,
         source_seq: None,
+        for_role: None,
         in_reply_to: None,
         recorded_by: None,
         source: None,
@@ -157,6 +160,7 @@ fn build_view(
             file,
             purpose,
             source_seq,
+            for_role,
             ..
         } => populate_queued(
             dir,
@@ -167,6 +171,7 @@ fn build_view(
             file.as_deref(),
             purpose.as_deref(),
             *source_seq,
+            for_role.as_deref(),
             &mut view,
         )?,
         EventKind::AskAnswered { role, target } => {
@@ -292,6 +297,7 @@ fn populate_queued(
     file: Option<&str>,
     purpose: Option<&str>,
     source_seq: Option<u64>,
+    for_role: Option<&str>,
     view: &mut MsgView,
 ) -> Result<(), Fail> {
     let ev = &events[pos];
@@ -308,6 +314,9 @@ fn populate_queued(
     view.file = eff_file.clone();
     view.purpose = purpose.map(str::to_string);
     view.source_seq = source_seq;
+    view.for_role = rec
+        .and_then(|m| m.for_role.clone())
+        .or_else(|| for_role.map(str::to_string));
     view.in_reply_to = in_reply_to;
     view.delivered = rec.map(|m| m.delivered);
     view.dropped = rec.map(|m| m.dropped);

@@ -996,6 +996,13 @@ impl Stage {
             }
             self.clear_reconnect_handshake(m);
         }
+        let reloaded_after_trouble;
+        let state = if crate::trouble::close_stale(&dir, state)? {
+            reloaded_after_trouble = load_studio(&dir)?;
+            &reloaded_after_trouble
+        } else {
+            state
+        };
         let view = reconcile::studio_view(name, &live.terms);
         for action in reconcile::reconcile(name, state, &view, now_ms) {
             if !live_ledger() {

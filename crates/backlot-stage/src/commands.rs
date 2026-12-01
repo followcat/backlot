@@ -364,10 +364,10 @@ pub(crate) fn tell_cmd(
                         && m.purpose.as_deref() == Some("consult")
                 })
                 .ok_or_else(|| Fail::usage(format!("no unanswered consult #{target}")))?;
-            if consult.from != to {
+            let expected = backlot_model::wanted::consult_target(consult);
+            if expected != to {
                 return Err(Fail::usage(format!(
-                    "consult #{target} belongs to {}; answer {} instead",
-                    consult.from, consult.from
+                    "consult #{target} belongs to {expected}; answer {expected} instead",
                 )));
             }
             if backlot_model::wanted::consult_answered(state, target) {
