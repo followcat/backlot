@@ -17,8 +17,8 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use backlot_model::design::DesignSlot;
-use backlot_model::event::{EventKind, Priority};
-use backlot_model::role_wire::{RoleAction, role_req_doc};
+use backlot_model::event::{EventKind, PlanKind, Priority};
+use backlot_model::role_wire::{RoleAction, RoleBody, role_req_doc};
 
 use crate::cli::Env;
 use crate::role_docs::RoleDocs;
@@ -80,7 +80,7 @@ async fn a_producer_token_opens_writes_and_reads_the_design() {
                 slot,
                 refs: Vec::new(),
                 questions: Vec::new(),
-                body: format!("{role} body\n"),
+                body: RoleBody::named(format!("{role} body\n"), "entry.md"),
                 files: BTreeMap::new(),
             },
         )
@@ -100,7 +100,7 @@ async fn a_producer_token_opens_writes_and_reads_the_design() {
             slot: DesignSlot::Summary,
             refs: Vec::new(),
             questions: Vec::new(),
-            body: summary.into(),
+            body: RoleBody::named(summary, "summary.md"),
             files: BTreeMap::new(),
         },
     )
@@ -311,31 +311,16 @@ fn parity_pair(
 /// The events appended after `from` as `(kind tag, payload)`; the payload is
 /// the event's `kind` object, which is what parity compares (never `by`).
 ///
-/// A verb that copies a file records a destination built from the source's
-/// basename: the local run reads the real name, the hub stages the body under
-/// a generated `backlot-req-…` name. That leaf is a staging artifact, not a
-/// payload difference — the copied body is identical (the design test proves
-/// it) — so a `file` is normalised to its directory, comparing where the copy
-/// landed but not its staged leaf name.
+/// The recorded `file` is compared in full: a carried body stages on the hub
+/// under the source file's basename, so `copy_to` records the same leaf the
+/// local verb records — including a `.md` source keeping its `.md`.
 fn appended(dir: &Path, from: usize) -> Vec<(String, serde_json::Value)> {
     let (events, _) = crate::store::load_events(dir).unwrap();
     events
         .iter()
         .skip(from)
         .map(|e| {
-            let mut v = serde_json::to_value(&e.kind).unwrap();
-            if let Some(obj) = v.as_object_mut()
-                && let Some(serde_json::Value::String(file)) = obj.get("file").cloned()
-            {
-                let dir_part = Path::new(&file)
-                    .parent()
-                    .map(|p| {
-                        let s = p.to_string_lossy().into_owned();
-                        if s.is_empty() { s } else { format!("{s}/") }
-                    })
-                    .unwrap_or_else(|| "<none>".into());
-                obj.insert("file".into(), serde_json::Value::String(dir_part));
-            }
+            let v = serde_json::to_value(&e.kind).unwrap();
             let kind = v
                 .get("kind")
                 .and_then(|k| k.as_str())
@@ -477,10 +462,245 @@ fn parity_halt_resume_priority_plan_request_revise_publish_dispatch_decide() {
                 "seen failing",
             ],
         ),
+        // File-copying verbs: the recorded `file` must keep the source leaf.
+        (
+            "actor-t1-c1",
+            &["deliver", "--report", f.as_str(), "--commits", "a..b"],
+        ),
+        ("actor-t1-c1", &["tell", "director", "--file", f.as_str()]),
+        ("actor-t1-c1", &["ask", "--file", f.as_str()]),
+        (
+            "director",
+            &["report", "--node", "integration", "--file", f.as_str()],
+        ),
     ];
     for (role, argv) in cases {
         parity(role, argv);
     }
+}
+
+#[test]
+fn parity_task_new_acceptance_keeps_the_source_name() {
+    // `task new --acceptance-file` copies the file under `plan/<seq>-<id>-acceptance-<leaf>`.
+    let root_in = tmp("parity-tasknew-in");
+    let f = input(&root_in, "acme-acceptance.md", "1. done\n");
+    parity(
+        "director",
+        &[
+            "task",
+            "new",
+            "--title",
+            "second",
+            "--kind",
+            "feature",
+            "--acceptance-file",
+            f.as_str(),
+        ],
+    );
+}
+
+#[test]
+fn parity_a_text_body_keeps_the_local_staged_name() {
+    // `--text` carries no name. The local CLI materializes it to
+    // `backlot-body-<pid>-<n>.txt` before the builder copies it; the hub must
+    // stage it under that same scheme — not the old `backlot-req-…txt`. The
+    // `<n>` counter is per-stage, so the leaf cannot be byte-identical across
+    // two runs; this asserts the recorded `file` is a local `backlot-body-…txt`
+    // leaf, proving the no-name case stages under the local name.
+    let (root_l, dir_l, root_t, dir_t) = parity_pair("text-name");
+
+    let local_argv: Vec<String> = ["tell", "director", "--text", "a short note"]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+    let before_l = crate::store::load_events(&dir_l).unwrap().0.len();
+    crate::cli::run(&local_argv, &local_env(&root_l, "actor-t1-c1")).expect("local tell");
+    let local = appended(&dir_l, before_l);
+
+    let (common, cmd) = crate::args::parse(&local_argv).unwrap();
+    let env_t = local_env(&root_t, "actor-t1-c1");
+    let task = common
+        .task
+        .clone()
+        .or_else(|| env_t.get("BACKLOT_TASK").map(String::from));
+    let action = crate::role_map::to_action(&cmd, task).unwrap();
+    let core = FakeHcCore::spawn(root_t.join("hc.sock"), "core-a");
+    let before_t = crate::store::load_events(&dir_t).unwrap().0.len();
+    crate::link::runtime().unwrap().block_on(async {
+        let stage = stage_for(&core, &root_t, &dir_t, "actor-t1-c1").await;
+        let mut docs = RoleDocs::load(&dir_t);
+        let (rid, _t) = docs
+            .issue("acme", "actor-t1-c1", "bl-acme-actor-t1-c1", 1)
+            .unwrap();
+        post_drain_answer(&core, &stage, &dir_t, &mut docs, &rid, action)
+            .await
+            .expect("token tell");
+    });
+    let via_doc = appended(&dir_t, before_t);
+
+    let leaf = |v: &serde_json::Value| -> String {
+        v.get("file")
+            .and_then(|f| f.as_str())
+            .and_then(|f| f.rsplit('/').next())
+            .unwrap_or_default()
+            .to_string()
+    };
+    let local_leaf = leaf(&local[0].1);
+    let doc_leaf = leaf(&via_doc[0].1);
+    // `messages/<seq>-<leaf>`: the recorded name is the `<seq>-` prefix plus
+    // the staged body name.
+    assert!(
+        local_leaf.contains("backlot-body-") && local_leaf.ends_with(".txt"),
+        "local name carries the staged body name: {local_leaf}"
+    );
+    assert!(
+        doc_leaf.contains("backlot-body-") && doc_leaf.ends_with(".txt"),
+        "the hub stages a no-name body under the local name: {doc_leaf}"
+    );
+    assert!(
+        !doc_leaf.contains("backlot-req-"),
+        "not the old staged-content name: {doc_leaf}"
+    );
+}
+
+/// The recorded `file` leaf (or `report` leaf for a delivery) of the newest
+/// event of `kind`.
+fn recorded_leaf(dir: &Path, kind: &str) -> String {
+    let (events, _) = crate::store::load_events(dir).unwrap();
+    let ev = events
+        .iter()
+        .rev()
+        .find(|e| {
+            serde_json::to_value(&e.kind)
+                .ok()
+                .and_then(|v| v.get("kind").and_then(|k| k.as_str()).map(String::from))
+                .as_deref()
+                == Some(kind)
+        })
+        .unwrap_or_else(|| panic!("no {kind} event"));
+    let v = serde_json::to_value(&ev.kind).unwrap();
+    v.get("file")
+        .or_else(|| v.get("report"))
+        .and_then(|f| f.as_str())
+        .map(|f| f.rsplit('/').next().unwrap_or_default().to_string())
+        .unwrap_or_default()
+}
+
+/// A token role's `plan publish` records the source leaf, with its `.md`.
+#[tokio::test]
+async fn a_token_plan_publish_records_the_source_name_with_its_extension() {
+    let root = tmp("plan-name");
+    let dir = crate::store::studio_dir(&root, "acme");
+    seed(&dir);
+    let core = FakeHcCore::spawn(root.join("hc.sock"), "core-a");
+    let stage = stage_for(&core, &root, &dir, "writer").await;
+    let mut docs = RoleDocs::load(&dir);
+    let (rid, _t) = docs.issue("acme", "writer", "bl-acme-writer", 1).unwrap();
+
+    post_drain_answer(
+        &core,
+        &stage,
+        &dir,
+        &mut docs,
+        &rid,
+        RoleAction::PlanPublish {
+            plan_kind: PlanKind::Plan,
+            body: RoleBody::named("the plan\n", "acme-v2-plan.md"),
+        },
+    )
+    .await
+    .expect("plan publish answered ok");
+
+    let leaf = recorded_leaf(&dir, "plan.published");
+    assert!(
+        leaf.ends_with("-acme-v2-plan.md"),
+        "the source name and its .md survive: {leaf}"
+    );
+    assert!(
+        !leaf.contains("backlot-req-"),
+        "not the staged name: {leaf}"
+    );
+}
+
+/// A token role's `deliver --report` records the report leaf with its `.md`.
+#[tokio::test]
+async fn a_token_deliver_report_records_the_source_name_with_its_extension() {
+    let root = tmp("deliver-name");
+    let dir = crate::store::studio_dir(&root, "acme");
+    seed(&dir);
+    let core = FakeHcCore::spawn(root.join("hc.sock"), "core-a");
+    let stage = stage_for(&core, &root, &dir, "actor-t1-c1").await;
+    let mut docs = RoleDocs::load(&dir);
+    let (rid, _t) = docs
+        .issue("acme", "actor-t1-c1", "bl-acme-actor-t1-c1", 1)
+        .unwrap();
+
+    post_drain_answer(
+        &core,
+        &stage,
+        &dir,
+        &mut docs,
+        &rid,
+        RoleAction::Deliver {
+            task: Some("t1".into()),
+            commits: Some("a..b".into()),
+            report: RoleBody::named("# delivery\n", "acme-fix-report.md"),
+            checks: Vec::new(),
+            usage: None,
+        },
+    )
+    .await
+    .expect("deliver answered ok");
+
+    let leaf = recorded_leaf(&dir, "task.delivered");
+    assert!(
+        leaf.ends_with("-acme-fix-report.md"),
+        "the report name and its .md survive: {leaf}"
+    );
+    assert!(
+        !leaf.contains("backlot-req-"),
+        "not the staged name: {leaf}"
+    );
+}
+
+/// A hand-built request naming `../x` is refused on the hub before anything is
+/// staged. The role side checks the name too; this proves the hub does not
+/// trust the request body.
+#[tokio::test]
+async fn the_hub_refuses_a_crafted_body_name() {
+    let root = tmp("crafted-name");
+    let dir = crate::store::studio_dir(&root, "acme");
+    seed(&dir);
+    let core = FakeHcCore::spawn(root.join("hc.sock"), "core-a");
+    let stage = stage_for(&core, &root, &dir, "writer").await;
+    let mut docs = RoleDocs::load(&dir);
+    let (rid, _t) = docs.issue("acme", "writer", "bl-acme-writer", 1).unwrap();
+
+    // Post the request by hand, bypassing the role-side name check, as a
+    // crafted envelope would carry it.
+    let link = crate::role_docs_tests::link(&core, &rid).await;
+    let action = RoleAction::PlanPublish {
+        plan_kind: PlanKind::Plan,
+        body: RoleBody::named("evil\n", "../x"),
+    };
+    let envelope =
+        backlot_model::role_wire::RoleEnvelope::new("crafted-1", crate::live::now_ms(), &action)
+            .unwrap();
+    link.append(&envelope).await.unwrap();
+    crate::role_consume::drain_studio(&stage, &mut docs, &dir, "acme", crate::live::now_ms())
+        .await
+        .unwrap();
+
+    // The request is answered with an error, and nothing was appended or
+    // written outside the studio.
+    let (events, _) = crate::store::load_events(&dir).unwrap();
+    assert!(
+        !events
+            .iter()
+            .any(|e| matches!(e.kind, EventKind::PlanPublished { .. })),
+        "a crafted name appends nothing"
+    );
+    assert!(!dir.join("..").join("x").exists(), "nothing escapes");
 }
 
 #[test]

@@ -14,8 +14,8 @@ use std::path::{Path, PathBuf};
 use backlot_model::event::{ActorIdentity, EventKind};
 use backlot_model::req_wire::validate_timestamp;
 use backlot_model::role_wire::{
-    MAX_ROLE_BODY_BYTES, ROLE_REQ_SCHEMA, RoleAckDoc, RoleAction, RoleEnvelope, RoleReqDoc,
-    role_ack_doc, role_req_doc,
+    MAX_ROLE_BODY_BYTES, ROLE_REQ_SCHEMA, RoleAckDoc, RoleAction, RoleBody, RoleEnvelope,
+    RoleReqDoc, role_ack_doc, role_req_doc,
 };
 use hc_proto::client::Client;
 use hc_proto::endpoint::{Endpoint, Local};
@@ -311,7 +311,7 @@ async fn progress_tell_ask_and_status_json_round_trip() {
         &rid,
         RoleAction::Tell {
             role: "director".into(),
-            text: "here is my note".into(),
+            text: RoleBody::unnamed("here is my note"),
             ask: false,
             note: false,
             answer: None,
@@ -328,7 +328,7 @@ async fn progress_tell_ask_and_status_json_round_trip() {
         &mut docs,
         &rid,
         RoleAction::Ask {
-            text: "may I proceed?".into(),
+            text: RoleBody::named("may I proceed?", "question.md"),
         },
     )
     .await
@@ -1000,7 +1000,7 @@ async fn an_actor_cannot_move_its_task() {
     let action = RoleAction::Deliver {
         task: Some("t2".into()),
         commits: Some("a..b".into()),
-        report: "# done\n".into(),
+        report: RoleBody::named("# done\n", "report.md"),
         checks: Vec::new(),
         usage: None,
     };
