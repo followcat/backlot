@@ -1857,3 +1857,188 @@ async fn sample_work_turn_ended_between_polls_counts_working_progress_for_nudge(
         "idle Waiting -> Waiting bare progress must not clear owed"
     );
 }
+
+#[tokio::test]
+async fn shared_cwd_agy_writer_reads_working_after_producer_rewrites_hooks_while_core_is_idle() {
+    use backlot_model::event::ActorIdentity;
+    use backlot_model::summary::Work;
+    use hc_proto::terminal::Status;
+
+    let root = tmp();
+    let repo = root.join("repo");
+    fs::create_dir_all(&repo).unwrap();
+    let repo_str = repo.to_string_lossy().into_owned();
+    let dir = store::studio_dir(root.path(), "acme-shop");
+    let agy_actor = |profile: &str| ActorIdentity {
+        runner: "agy".into(),
+        runner_version: None,
+        model: "gemini-4-neon-high".into(),
+        effort: Some("high".into()),
+        permission_profile: profile.into(),
+    };
+    let created = EventKind::StudioCreated {
+        studio_kind: None,
+        title: "acme-shop".into(),
+        repo: repo_str.clone(),
+        members: Vec::new(),
+        no_git: true,
+        mode: backlot_model::event::StudioMode::Standard,
+        roles: Box::new(backlot_model::event::RoleConfigs {
+            producer: agy_actor("standard"),
+            director: agy_actor("standard"),
+            writer: agy_actor("readonly"),
+            supervisor: None,
+        }),
+        candidates: Vec::new(),
+        rework_cap: 2,
+        stall_limit_s: 600,
+        nudge_after_s: 180,
+        escalate_after_s: 600,
+        check_env: Vec::new(),
+        checks: Vec::new(),
+        task_budget_s: None,
+        limits: Default::default(),
+        max_actors: backlot_model::event::default_max_actors(),
+        push: Default::default(),
+        design_gate: backlot_model::event::DesignGate::Off,
+        machine: None,
+    };
+    for (by, kind) in [
+        ("user", created),
+        (
+            "stage",
+            EventKind::RoleStarted {
+                role: "writer".into(),
+                terminal: Some("bl-acme-shop-writer".into()),
+                actor: Some(agy_actor("readonly")),
+                session_id: Some("conv-writer".into()),
+                reason: None,
+                prompt_hash: None,
+            },
+        ),
+        (
+            "stage",
+            EventKind::RoleStarted {
+                role: "producer".into(),
+                terminal: Some("bl-acme-shop-producer".into()),
+                actor: Some(agy_actor("standard")),
+                session_id: Some("conv-producer".into()),
+                reason: None,
+                prompt_hash: None,
+            },
+        ),
+    ] {
+        store::append(&dir, |_, _| {
+            Ok::<_, std::convert::Infallible>(Pending {
+                event: NewEvent::new(EventBy::role(by), kind),
+                files: Vec::new(),
+            })
+        })
+        .unwrap();
+    }
+
+    let dir_str = dir.to_string_lossy().into_owned();
+    let stage_env = BTreeMap::new();
+    let plan_role = |role: &str, profile: &str, terminal: &str| {
+        crate::runners::agy::plan(
+            &agy_actor(profile),
+            &crate::runners::LaunchCtx {
+                terminal,
+                cwd: &repo_str,
+                prompt: Some("go"),
+                resume: None,
+                studio_dir: &dir_str,
+                stage_env: &stage_env,
+                role,
+                checks: &[],
+                answer_trust: true,
+                machine: false,
+            },
+        )
+        .unwrap()
+    };
+
+    // Writer launches first, then producer restarts and writes in the same cwd.
+    let writer_launch = plan_role("writer", "readonly", "bl-acme-shop-writer");
+    let prod_launch = plan_role("producer", "standard", "bl-acme-shop-producer");
+    let Some(crate::runners::Prep::Agy(writer_prep)) = &writer_launch.prep else {
+        panic!("writer agy prep");
+    };
+    let Some(crate::runners::Prep::Agy(prod_prep)) = &prod_launch.prep else {
+        panic!("producer agy prep");
+    };
+    crate::runners::agy::prepare(writer_prep).unwrap();
+    crate::runners::agy::prepare(prod_prep).unwrap();
+
+    // Execute the PreInvocation hook command from the shared `.agents/hooks.json`
+    // in writer's launch env.
+    let hooks_val: Value =
+        serde_json::from_slice(&fs::read(repo.join(".agents/hooks.json")).unwrap()).unwrap();
+    let cmd_str = hooks_val["backlot"]["PreInvocation"][0]["command"]
+        .as_str()
+        .unwrap();
+    let tokens = crate::docs_tests::shell_words(cmd_str);
+    let hook_at = tokens.iter().position(|t| t == "hook").unwrap();
+    let hook_args: Vec<String> = tokens[hook_at + 1..].to_vec();
+
+    let writer_start = crate::reconcile::Start {
+        role: "writer".into(),
+        kind: crate::reconcile::RoleKind::Writer,
+        task: None,
+        terminal: "bl-acme-shop-writer".into(),
+        actor: agy_actor("readonly"),
+        repo: repo_str.clone(),
+        members: Vec::new(),
+        no_git: true,
+        resume: None,
+    };
+    let hook_env = crate::cli::Env {
+        vars: crate::act::role_env_with_token(
+            "acme-shop",
+            &writer_start,
+            &root.path().to_string_lossy(),
+            "/exe",
+            "/usr/bin",
+            writer_launch.env.clone(),
+            BTreeMap::new(),
+            None,
+        ),
+    };
+    let payload = json!({
+        "conversationId": "conv-writer",
+        "hookEventName": "PreInvocation",
+        "cwd": repo_str,
+    })
+    .to_string();
+    let mut out = Vec::new();
+    let code = crate::hook::run_io_env(
+        &hook_args,
+        &hook_env,
+        &repo,
+        std::time::Duration::from_millis(1500),
+        &mut std::io::Cursor::new(payload.as_bytes()),
+        &mut out,
+    );
+    assert_eq!(code, std::process::ExitCode::SUCCESS);
+
+    let (stage, fake) = stage().await;
+    fake.lock().unwrap().screen = String::new();
+    let mut writer_term = term();
+    writer_term.name = "bl-acme-shop-writer".into();
+    writer_term.cwd = repo.to_string_lossy().into_owned();
+    writer_term.status = Some(Status {
+        state: "idle".into(),
+        ..Default::default()
+    });
+    let t0 = now_ms();
+    sample_runner(&stage, &dir, &writer_term, "writer", "agy", t0).await;
+    assert_eq!(
+        stage
+            .work
+            .borrow()
+            .get(&("acme-shop".into(), "writer".into()))
+            .copied(),
+        Some(Work::Working),
+        "writer with fresh PreInvocation signal must read Working even when core OSC 7501 says idle"
+    );
+}

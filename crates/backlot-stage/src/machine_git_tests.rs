@@ -142,7 +142,7 @@ fn nothing_blocked() -> std::collections::BTreeSet<(String, String)> {
 /// and task worktree calls succeeding, and the various probes reporting a
 /// git work tree.
 fn script_machine(core: &FakeHcCore, state_dir: &str) {
-    core.script_state_dir(state_dir);
+    core.script_backlot_match(state_dir);
     // The clone target's pre-clone probe (`--no-optional-locks rev-parse
     // --is-inside-work-tree`) reports "no repository yet", so the clone
     // runs; it is scripted first and matched before the general answer.

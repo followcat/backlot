@@ -244,6 +244,13 @@ pub(crate) struct Stage {
     /// (B4 slice 4), kept so a timed-out or truncated `machine.exec`
     /// reuses it instead of reading as a fresh empty file.
     pub(crate) machine_tail: std::cell::RefCell<BTreeMap<(String, String), String>>,
+    /// `machine` → cached `backlot --version` handshake outcome paired
+    /// with `<state>/machines/<machine>.stamp` (B4 slice 8).
+    pub(crate) machine_handshakes:
+        std::cell::RefCell<BTreeMap<String, crate::machine_backlot::CachedHandshake>>,
+    /// `machine` → `<machine state dir>` discovered during handshake so
+    /// `ensure_machine_area` does not repeat `state_dir_sh()`.
+    pub(crate) machine_state_dirs: std::cell::RefCell<BTreeMap<String, String>>,
     /// `(studio, role)` → screen interrupt marker tracker so leftover
     /// scrollback markers from an earlier interrupted turn never cancel
     /// a newer turn's fresh working signal.
@@ -1244,6 +1251,8 @@ impl Stage {
             working_progress: std::cell::RefCell::new(BTreeMap::new()),
             last_signal: std::cell::RefCell::new(BTreeMap::new()),
             machine_tail: std::cell::RefCell::new(BTreeMap::new()),
+            machine_handshakes: std::cell::RefCell::new(BTreeMap::new()),
+            machine_state_dirs: std::cell::RefCell::new(BTreeMap::new()),
             interrupt_track: std::cell::RefCell::new(BTreeMap::new()),
             liveness: std::cell::RefCell::new(BTreeMap::new()),
             proc_read: Box::new(crate::liveness_probe::real_proc_tree),
@@ -1407,6 +1416,8 @@ async fn run_impl(
         working_progress: std::cell::RefCell::new(BTreeMap::new()),
         last_signal: std::cell::RefCell::new(BTreeMap::new()),
         machine_tail: std::cell::RefCell::new(BTreeMap::new()),
+        machine_handshakes: std::cell::RefCell::new(BTreeMap::new()),
+        machine_state_dirs: std::cell::RefCell::new(BTreeMap::new()),
         interrupt_track: std::cell::RefCell::new(BTreeMap::new()),
         liveness: std::cell::RefCell::new(BTreeMap::new()),
         proc_read: Box::new(crate::liveness_probe::real_proc_tree),

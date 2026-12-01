@@ -28,6 +28,20 @@ pub(crate) struct Call {
     pub params: Value,
 }
 
+pub(crate) type ExecHook =
+    Arc<dyn Fn(&ExecParams) -> Option<Result<hc_proto::exec::ExecResult, RpcError>> + Send + Sync>;
+
+#[derive(Clone)]
+pub(crate) struct ExecErrorScript {
+    pub on: Option<String>,
+    pub argv_prefix: Option<Vec<String>>,
+    pub line: Option<String>,
+    pub require_input: bool,
+    pub kind: String,
+    pub message: String,
+    pub once: bool,
+}
+
 #[derive(Default)]
 struct State {
     core_id: String,
@@ -44,6 +58,10 @@ struct State {
     /// by a `sh -c` line. A call with no match answers exit 0 and empty
     /// output, so a test scripts only what it inspects.
     exec_table: Vec<ExecScript>,
+    /// Scripted RPC errors for `machine.exec` (checked before `exec_table`).
+    exec_errors: Vec<ExecErrorScript>,
+    /// Optional dynamic handler for `machine.exec` (tested filesystem remotes).
+    exec_hook: Option<ExecHook>,
     /// Every recorded `machine.exec`, in order.
     execs: Vec<ExecParams>,
     /// Scripted `file.read` answers, matched by `(on, path)`. A call with
@@ -246,6 +264,43 @@ impl FakeHcCore {
         });
     }
 
+    /// Script the shared `<state>/backlot/remote/bin/backlot --version` answer
+    /// to match this build's `version_text()`, plus the `state_dir` probe.
+    pub(crate) fn script_backlot_match(&self, state_dir: &str) {
+        self.script_state_dir(state_dir);
+        self.script_backlot_match_bin(crate::workareas::machine_bin_path(state_dir.trim()));
+    }
+
+    /// Script `<machine base>/../bin/backlot --version` to match this build's `version_text()`.
+    pub(crate) fn script_backlot_match_for_base(&self, base: &str) {
+        self.script_backlot_match_bin(crate::workareas::machine_bin_for_base(base));
+    }
+
+    fn script_backlot_match_bin(&self, bin: String) {
+        self.script_exec(ExecScript {
+            on: None,
+            argv_prefix: Some(vec![bin, "--version".into()]),
+            line: None,
+            stdout: format!("{}\n", crate::version::version_text()),
+            stderr: String::new(),
+            code: 0,
+            timed_out: false,
+            truncated: false,
+            once: false,
+        });
+    }
+
+    /// Script an RPC error answer for `machine.exec` (for example `spawn_failed`,
+    /// `invalid_params` on `input`, or `unavailable` for a down machine).
+    pub(crate) fn script_exec_error(&self, script: ExecErrorScript) {
+        self.state.lock().unwrap().exec_errors.push(script);
+    }
+
+    /// Install a dynamic `machine.exec` handler used after `exec_errors`.
+    pub(crate) fn set_exec_handler(&self, handler: ExecHook) {
+        self.state.lock().unwrap().exec_hook = Some(handler);
+    }
+
     /// Every recorded `machine.exec`, in order.
     pub(crate) fn execs(&self) -> Vec<ExecParams> {
         self.state.lock().unwrap().execs.clone()
@@ -292,8 +347,31 @@ impl FakeHcCore {
 
 /// The fake's answer for one `machine.exec`: encode the scripted stdout
 /// and stderr, or a clean empty success when nothing matched.
-fn exec_answer(st: &mut State, params: &ExecParams) -> Value {
+fn exec_answer(st: &mut State, params: &ExecParams) -> Result<Value, RpcError> {
     st.execs.push(params.clone());
+    if let Some(i) = st.exec_errors.iter().position(|e| {
+        e.on.as_deref()
+            .is_none_or(|on| params.on.as_deref() == Some(on))
+            && e.line
+                .as_deref()
+                .is_none_or(|line| params.line.as_deref() == Some(line))
+            && e.argv_prefix.as_ref().is_none_or(|prefix| {
+                params.argv.len() >= prefix.len() && params.argv[..prefix.len()] == prefix[..]
+            })
+            && (!e.require_input || params.input.is_some())
+    }) {
+        let e = if st.exec_errors[i].once {
+            st.exec_errors.remove(i)
+        } else {
+            st.exec_errors[i].clone()
+        };
+        return Err(RpcError::new(-32000, &e.kind, e.message, ""));
+    }
+    if let Some(hook) = st.exec_hook.as_ref().cloned()
+        && let Some(out) = hook(params)
+    {
+        return out.map(|res| serde_json::to_value(res).expect("json serialize"));
+    }
     let matched = st.exec_table.iter().position(|s| {
         s.on.as_deref()
             .is_none_or(|on| params.on.as_deref() == Some(on))
@@ -317,7 +395,7 @@ fn exec_answer(st: &mut State, params: &ExecParams) -> Value {
         Some(s) => (s.stdout, s.stderr, s.code, s.timed_out, s.truncated),
         None => (String::new(), String::new(), 0, false, false),
     };
-    serde_json::json!({
+    Ok(serde_json::json!({
         "stdout": hc_proto::base64::encode(stdout.as_bytes()),
         "stderr": hc_proto::base64::encode(stderr.as_bytes()),
         "code": code,
@@ -325,7 +403,7 @@ fn exec_answer(st: &mut State, params: &ExecParams) -> Value {
         "timed_out": timed_out,
         "truncated": truncated,
         "ms": 1,
-    })
+    }))
 }
 
 /// The fake's answer for one `file.read`: the scripted text for `(on,
@@ -675,7 +753,7 @@ fn dispatch_request(req: &Request, state: &Arc<Mutex<State>>) -> Result<Value, R
         }),
         method::MACHINE_EXEC => {
             let p: ExecParams = parse_params(req)?;
-            Ok(exec_answer(&mut st, &p))
+            return exec_answer(&mut st, &p);
         }
         method::FILE_READ => {
             let p: FileReadParams = parse_params(req)?;

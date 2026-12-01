@@ -2,8 +2,9 @@
 //! stage finds it after launch and records `role.session`. agy
 //! 1.5.14 keeps `~/.gemini/antigravity-cli/cache/last_conversations.json`,
 //! mapping an absolute cwd to the id of the last conversation
-//! started there; the role's own cwd names its conversation
-//! directly. Older agy has no map, and the role's workspace URI
+//! started there; `session_at` skips any id another role already
+//! claims (`taken`) so roles sharing a cwd never steal one another's
+//! session. Older agy has no map, and the role's workspace URI
 //! may not survive in the db at all, so the fallback stays: each
 //! `<uuid>.db` under `conversations/` is a sqlite file whose bytes
 //! embed the workspace's `file://` URIs verbatim, and a byte scan
@@ -17,8 +18,8 @@
 //!
 //! Isolation reality: `~/.gemini/antigravity-cli` hangs off `HOME`
 //! only — no per-role tree exists. The boundary is the workdir's
-//! own `.agy-settings.json`, written before every start and resume
-//! with `toolPermission = "always-proceed"`, policy-aware
+//! per-role `.agy-settings.<role>.json`, written before every start
+//! and resume with `toolPermission = "always-proceed"`, policy-aware
 //! `permissions.deny`, and (when `[stage] answer_trust` is on)
 //! `trustedWorkspaces` containing the canonical absolute work-area
 //! path: `--settings` is session-only and never saved, so the role's
@@ -71,11 +72,11 @@ pub const MODELS: &[&str] = &[
     "gpt-oss-120b-medium",
 ];
 
-/// The per-launch filesystem work: the workdir's session-scoped
-/// settings file.
+/// The per-launch filesystem work: the workdir's role-scoped
+/// settings file and shared hook file.
 #[derive(Debug, Clone, PartialEq)]
 pub struct AgyPrep {
-    /// `<cwd>/.agy-settings.json`.
+    /// `<cwd>/.agy-settings.<role>.json`.
     pub settings: PathBuf,
     /// `<cwd>/.agents/hooks.json`.
     pub hooks: PathBuf,
@@ -87,11 +88,11 @@ pub struct AgyPrep {
     /// Remembered shell command stems to write as `command(<stem>)`
     /// entries in `permissions.allow`.
     pub allow: Vec<String>,
-    /// When true, deny git write commands in `.agy-settings.json`.
+    /// When true, deny git write commands in `.agy-settings.<role>.json`.
     pub readonly: bool,
 }
 
-/// Command prefixes denied by agy's session `.agy-settings.json`
+/// Command prefixes denied by agy's session `.agy-settings.<role>.json`
 /// (`command(<prefix>)`, no trailing ` *` — measured in agy 1.5.16) as
 /// defence in depth ahead of the outward-action shims (D3).
 pub(crate) const DENY_PREFIXES: &[&str] = &[
@@ -290,7 +291,7 @@ fn settings_content_for(
     }
 }
 
-/// Write `<cwd>/.agy-settings.json` before the launch — agy reads
+/// Write `<cwd>/.agy-settings.<role>.json` before the launch — agy reads
 /// it once at startup, so the value must be in place before
 /// `terminal.run` and a failure is an attention, never a
 /// half-allowed role. Canonicalizes `p.trusted_workspaces` after
@@ -305,7 +306,7 @@ pub fn prepare(p: &AgyPrep) -> Result<Option<super::PrepNote>, String> {
 
 /// [`prepare`] through a driver, so a machine role's settings, hooks and
 /// exclude edit land on the machine (B4 slice 4). `backlot` overrides the
-/// hook command's program — the machine's `<studio_dir>/bin/backlot`.
+/// hook command's program — the machine's shared `.../remote/bin/backlot`.
 pub fn prepare_with(
     driver: &dyn crate::driver::MachineDriver,
     p: &AgyPrep,
@@ -343,16 +344,27 @@ pub fn prepare_with(
     driver
         .write_file_mode(&p.settings, &bytes, 0o600)
         .map_err(|e| format!("{}: {e}", p.settings.display()))?;
-    // `.agy-settings.json` is backlot's own per-launch file. Left out of
-    // the exclude, every agy work area reads dirty: a readonly audit
+    // `.agy-settings.<role>.json` is backlot's own per-launch file. Left
+    // out of the exclude, every agy work area reads dirty: a readonly audit
     // stops on it and a role asks the person to fix git. Unlike the
     // hooks file it is excluded even when it already exists, since
     // earlier launches wrote it without the exclude.
-    const SETTINGS_REL: &str = ".agy-settings.json";
-    if !super::hook_files::is_tracked_with(driver, dir, SETTINGS_REL)
+    let settings_rel = p
+        .settings
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or(".agy-settings.json");
+    const SETTINGS_EXCLUDE: &str = ".agy-settings*.json";
+    let exclude_entry =
+        if settings_rel.starts_with(".agy-settings") && settings_rel.ends_with(".json") {
+            SETTINGS_EXCLUDE
+        } else {
+            settings_rel
+        };
+    if !super::hook_files::is_tracked_with(driver, dir, settings_rel)
         && let Some(ex) = super::hook_files::exclude_path_with(driver, dir)
     {
-        super::hook_files::exclude_add_with(driver, &ex, SETTINGS_REL)?;
+        super::hook_files::exclude_add_with(driver, &ex, exclude_entry)?;
     }
 
     const REL: &str = ".agents/hooks.json";
@@ -369,10 +381,9 @@ pub fn prepare_with(
     let hook_bytes = match backlot {
         Some(b) => super::hook_files::agy_hooks_content_bin(
             existing_hooks.as_deref(),
-            &p.signals,
-            &super::hook_files::hook_command_bin(b, "agy", &p.signals),
+            &super::hook_files::agy_hook_command_bin(b),
         ),
-        None => super::hook_files::agy_hooks_content(existing_hooks.as_deref(), &p.signals),
+        None => super::hook_files::agy_hooks_content(existing_hooks.as_deref()),
     };
     driver
         .write_file_mode(&p.hooks, &hook_bytes, 0o600)
@@ -503,7 +514,7 @@ pub fn plan(identity: &ActorIdentity, ctx: &LaunchCtx) -> Result<Launch, PlanErr
         "readonly" => true,
         other => return Err(PlanError::profile(other)),
     };
-    let settings = Path::new(ctx.cwd).join(".agy-settings.json");
+    let settings = Path::new(ctx.cwd).join(format!(".agy-settings.{}.json", ctx.role));
     let mut argv = vec!["agy".to_string()];
     if let Some(id) = ctx.resume {
         argv.extend(["--conversation".into(), id.to_string()]);
@@ -546,18 +557,23 @@ pub fn plan(identity: &ActorIdentity, ctx: &LaunchCtx) -> Result<Launch, PlanErr
     } else {
         Vec::new()
     };
+    let signals = Path::new(ctx.studio_dir)
+        .join("roles")
+        .join(ctx.role)
+        .join("signals.jsonl");
+    let env = BTreeMap::from([(
+        "BACKLOT_SIGNALS_FILE".into(),
+        signals.to_string_lossy().into_owned(),
+    )]);
     Ok(Launch {
         argv,
-        env: BTreeMap::new(),
+        env,
         session: Session::PostLaunch,
         hooks: None,
         prep: Some(Prep::Agy(AgyPrep {
             settings,
             hooks: Path::new(ctx.cwd).join(".agents").join("hooks.json"),
-            signals: Path::new(ctx.studio_dir)
-                .join("roles")
-                .join(ctx.role)
-                .join("signals.jsonl"),
+            signals,
             trusted_workspaces,
             allow,
             readonly,

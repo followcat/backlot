@@ -22,6 +22,7 @@ pub(crate) fn studio_new(common: &mut Common, it: &mut It) -> Result<(Common, Cm
     let mut machine = None;
     let mut members = Vec::new();
     let mut new_repos = Vec::new();
+    let mut install = false;
     // `--ask <text>` / `--ask-file <f>` — the wizard's first message
     // to the producer; one source only.
     let mut ask_text = None;
@@ -74,6 +75,7 @@ pub(crate) fn studio_new(common: &mut Common, it: &mut It) -> Result<(Common, Cm
                 let raw = eq(&arg, "--new-repo").unwrap_or_default();
                 new_repos.push(crate::members::parse_new_repo_spec(raw)?);
             }
+            "--install" => install = true,
             "--machine" => machine = Some(machine_name(it.value("--machine", U_STUDIO)?)?),
             _ if eq(&arg, "--machine").is_some() => {
                 machine = Some(machine_name(
@@ -98,6 +100,15 @@ pub(crate) fn studio_new(common: &mut Common, it: &mut It) -> Result<(Common, Cm
         (None, Some(file)) => Some(TextSource::File(file)),
         _ => None,
     };
+    if install && machine.is_none() {
+        return Err(usage("--install requires --machine", U_STUDIO));
+    }
+    if install && dry_run {
+        return Err(usage(
+            "--dry-run cannot be combined with --install",
+            U_STUDIO,
+        ));
+    }
     let has_members = !members.is_empty() || !new_repos.is_empty();
     if has_members {
         if repo.is_some() {
@@ -153,6 +164,7 @@ pub(crate) fn studio_new(common: &mut Common, it: &mut It) -> Result<(Common, Cm
             new_repos,
             ask,
             machine,
+            install,
         },
         false => {
             let repo = if has_members {
@@ -177,6 +189,7 @@ pub(crate) fn studio_new(common: &mut Common, it: &mut It) -> Result<(Common, Cm
                 new_repos,
                 ask,
                 machine,
+                install,
             }
         }
     };
@@ -1365,4 +1378,30 @@ fn machine_name(name: String) -> Result<String, Fail> {
             U_STUDIO,
         ))
     }
+}
+
+pub(crate) fn machine_install(common: &mut Common, it: &mut It) -> Result<(Common, Cmd), Fail> {
+    let mut machine = None;
+    while let Some(arg) = it.next() {
+        if arg == "-h" || arg == "--help" {
+            return Ok((std::mem::take(common), Cmd::Help(U_MACHINE)));
+        }
+        if common_flag(it, common, &arg, U_MACHINE)? {
+            continue;
+        }
+        if arg.starts_with('-') || machine.is_some() {
+            return Err(usage(format!("unexpected argument '{arg}'"), U_MACHINE));
+        }
+        machine = Some(arg);
+    }
+    let raw = machine.ok_or_else(|| usage("missing <machine>", U_MACHINE))?;
+    if !crate::cli::valid_machine_name(&raw) {
+        return Err(usage(
+            format!(
+                "bad machine name '{raw}': want [A-Za-z0-9._-]{{1,64}} starting with a letter or digit"
+            ),
+            U_MACHINE,
+        ));
+    }
+    Ok((std::mem::take(common), Cmd::MachineInstall { machine: raw }))
 }

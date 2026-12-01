@@ -431,16 +431,16 @@ re-raise one `stall_limit_s` later.
   suppress `role.refused`/`outward action` in favor of a `stage.log` counter, while
   `git hooksPath tampered` and `unknown git global option` still record. It is not a determined-escape sandbox: invoking an absolute binary path (for example
   `/usr/bin/git` or `/usr/bin/gh`) or clearing `PATH` / `GIT_CONFIG_*` bypasses the shims and
-  hook directory; `runners::agy` leaves `ssh`/`scp`/`rsync` out of `.agy-settings.json`
+  hook directory; `runners::agy` leaves `ssh`/`scp`/`rsync` out of `.agy-settings.<role>.json`
   `permissions.deny` so per-host grants work dynamically, and when `agy`'s `.agents/hooks.json` is active inside a role env (`BACKLOT_*`), its
   `PreToolUse` hook (and likewise `cmd`/`claude` and `cline` `PreToolUse` hooks) intercepts commands (including `bash -c` and chained commands) before
-  `.agy-settings.json` `permissions.deny`, records `role.refused` (with `hosts` on ungranted remote targets, and `outward action` except on
+  `.agy-settings.<role>.json` `permissions.deny`, records `role.refused` (with `hosts` on ungranted remote targets, and `outward action` except on
   suppressed read-only git probe refusals or `RemoteCard` proposals), and returns
   `refused by backlot: …` (outside a role env, `PreToolUse` always answers allow, and the
   `PreToolUse` shell fallback answers `{"decision":"allow"}` if the recorded `backlot` binary is
   missing or exits nonzero). In a not-yet-trusted work area, `agy` loads the work-area hooks only
   after the trust dialog is answered, so the turn that started before it runs without the hook guard;
-  the shims (`roles/<role>/bin` and `GIT_CONFIG_*` git hook) and `.agy-settings.json`
+  the shims (`roles/<role>/bin` and `GIT_CONFIG_*` git hook) and `.agy-settings.<role>.json`
   `permissions.deny` (keeping `command(gh api)` plus write-specific `gh repo`/`gh release`/`gh issue`
   prefixes so reads pass while writes stay statically denied) still apply on that turn (direct prefix denials stop inside `agy` without
   reaching a shim or appending `role.refused`, as do skipped/tracked `hooks unavailable` cases);

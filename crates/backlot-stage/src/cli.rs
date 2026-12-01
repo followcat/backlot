@@ -65,6 +65,7 @@ const COMMANDS: &[&str] = &[
     "guide",
     "skill",
     "server",
+    "machine",
 ];
 
 /// Failure with its exit code: `Usage` → 2, `Refused`/`Core` → 1.
@@ -594,6 +595,26 @@ pub(crate) fn exec_event(
         resolved = resolve_base(env, &common, base, &caller.studio)?;
         &resolved
     };
+    if let Cmd::StudioNew {
+        machine: Some(ref machine),
+        install,
+        dry_run: false,
+        interactive: false,
+        ..
+    } = cmd
+    {
+        if caller.studio == backlot_model::hollywood::HOLLYWOOD {
+            return Err(Fail::refused(
+                "the name 'hollywood' is reserved for the overseer",
+            ));
+        }
+        if caller.studio == crate::workareas::RESERVED_MACHINE_STUDIO {
+            return Err(Fail::refused(
+                "studio name 'bin' is reserved for machine studios (shared binary dir .../remote/bin)",
+            ));
+        }
+        crate::machine_backlot::preflight_studio_new(&common, env, base, machine, install)?;
+    }
     let dir = store::studio_dir(base, &caller.studio);
     // `deliver` checks the caller's right to record before git runs
     // — a refused role hears "cannot do this", not a git error — then

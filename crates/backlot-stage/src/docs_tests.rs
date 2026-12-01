@@ -137,6 +137,7 @@ pub(crate) fn substitute(token: &str) -> String {
         "core-id" => "core",
         "dur" => "24h",
         "md|json" => "md",
+        "machine" => "host-b",
         _ => "x",
     };
     format!("{}{}{}", &token[..start], value, &token[end..])
@@ -232,6 +233,7 @@ fn guide_cast_file_parses_through_studio_new() {
             new_repos: Vec::new(),
             ask: None,
             machine: None,
+            install: false,
         },
         &env,
         dir.as_ref(),

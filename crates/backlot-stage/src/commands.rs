@@ -534,6 +534,7 @@ pub(crate) fn build_studio_new(
         new_repos,
         ask: _,
         machine,
+        install: _,
     } = cmd
     else {
         unreachable!("build_studio_new only handles Cmd::StudioNew");
@@ -545,6 +546,11 @@ pub(crate) fn build_studio_new(
     if caller.studio == backlot_model::hollywood::HOLLYWOOD {
         return Err(Fail::refused(
             "the name 'hollywood' is reserved for the overseer",
+        ));
+    }
+    if machine.is_some() && caller.studio == crate::workareas::RESERVED_MACHINE_STUDIO {
+        return Err(Fail::refused(
+            "studio name 'bin' is reserved for machine studios (shared binary dir .../remote/bin)",
         ));
     }
     let has_members = !members.is_empty() || !new_repos.is_empty();
@@ -673,6 +679,7 @@ pub fn build(caller: &Caller, cmd: Cmd, env: &Env, base: &Path) -> Result<Pendin
         | Cmd::StageRun
         | Cmd::StageWatch { .. }
         | Cmd::StageService { .. }
+        | Cmd::MachineInstall { .. }
         | Cmd::Runners { .. }
         | Cmd::Guide { .. }
         | Cmd::Skill(_)

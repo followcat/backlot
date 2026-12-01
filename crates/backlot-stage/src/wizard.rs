@@ -28,6 +28,8 @@ pub(crate) struct WizardArgs {
     pub kind: Option<backlot_model::event::StudioKind>,
     /// `--machine <name>` (B4): the machine the studio's roles run on.
     pub machine: Option<String>,
+    /// `--install` (B4 slice 8): install matching `backlot` before creation.
+    pub install: bool,
 }
 
 /// The `$VISUAL`/`$EDITOR` seam — the edited file stays where it is.
@@ -207,6 +209,15 @@ pub(crate) fn run_io(
              the wizard already runs every check before it writes",
         ));
     }
+    if let Some(ref machine) = args.machine {
+        if common.studio.as_deref() == Some(crate::workareas::RESERVED_MACHINE_STUDIO) {
+            return Err(Fail::refused(
+                "studio name 'bin' is reserved for machine studios (shared binary dir .../remote/bin)",
+            ));
+        }
+        let base = crate::cli::base(env, &common)?;
+        crate::machine_backlot::preflight_studio_new(&common, env, &base, machine, args.install)?;
+    }
     // The repository first — the studio id's default is its name.
     let repo = match args.repo {
         Some(repo) => repo,
@@ -321,6 +332,7 @@ pub(crate) fn run_io(
                 new_repos: Vec::new(),
                 ask: None,
                 machine: args.machine.clone(),
+                install: false,
             },
             env,
             &base,

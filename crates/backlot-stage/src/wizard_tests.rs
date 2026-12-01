@@ -67,6 +67,7 @@ fn args() -> WizardArgs {
         mode: None,
         kind: None,
         machine: None,
+        install: false,
     }
 }
 
@@ -149,6 +150,7 @@ fn flags_answer_their_own_questions() {
         mode: None,
         kind: None,
         machine: None,
+        install: false,
     };
     let common = Common {
         studio: Some("flag-shop".into()),

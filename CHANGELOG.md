@@ -14,6 +14,23 @@ v0.1.20), see [hc-tui's changelog](https://github.com/followcat/hc-tui/blob/main
 
 - **A role connecting to a new server asks once with a card.** Instead of refusing `ssh`, `scp`, or remote `rsync` outright, the first connection to an unapproved host (or `backlot ask --remote <host>`) raises a one-time connection card for that role and host. Approving it remembers the host grant for that role and later actors cast to the same candidate; SSH tunnels, port forwarding, `ProxyCommand`, alternate `-F` configs, background control masters, and `rsync -e` stay refused, and recorded or displayed commands mask passwords, tokens, secret env vars, and URL credentials with `***`.
 
+## 0.5.7 — 2026-12-01
+
+### Added
+
+- **Machine studios, in progress (B4 slice 8).** The `backlot` on a machine is now the hub's own build, checked and installed by the person:
+  - One binary per machine, at `<machine state>/backlot/remote/bin/backlot`. A machine studio cannot be named `bin`.
+  - `studio new --machine` (also `--dry-run` and `--interactive`) refuses when that binary is missing or its `backlot --version` line differs from the hub's, naming both versions and the fix.
+  - `backlot machine install <machine>`, or `studio new --machine <m> --install`, installs it. A machine with the hub's OS and architecture gets the hub's own executable, checked by hash and version before it replaces the old one. A different machine gets the matching release, which needs a release build on the hub. Installing is the person's command; roles and Hollywood cannot run it.
+  - The stage launches no role on a machine whose binary does not match. The studio shows one attention naming the versions and `backlot machine install <machine>`, and it clears on the next match.
+  See [docs/studio/server.md](docs/studio/server.md).
+
+### Fixed
+
+- **Two agy roles in one folder no longer swap status, permissions or conversations.** A studio's producer and writer share the bound repository folder, so launching one used to overwrite `.agents/hooks.json` with its own `--file` (routing the other role's hook signals into the wrong file until it appeared `idle` mid-turn) and overwrite `.agy-settings.json` (clobbering a readonly writer's deny rules with a standard producer's, or vice versa). Each agy launch now passes `BACKLOT_SIGNALS_FILE` in its environment while writing a role-independent `.agents/hooks.json` with no `--file` (falling back to `--file` when the env is unset), writes per-role `.agy-settings.<role>.json` excluded under `.agy-settings*.json`, and ensures shared-folder session discovery skips any conversation already recorded by another role.
+
+## 0.5.6 — 2026-12-01
+
 ### Added
 
 - **Hollywood's questions stand out, and every compose line wraps.** When Hollywood needs your decision or action, its report is a question (`hollywood report --ask`): the Call Sheet leads its waiting list with `? ASKS hollywood`, the talk line carries a `?` chip and the reader says `QUESTION`, until you reply. The Call Sheet's tell line, the Lot's `tell producer` line and the reader's compose line now wrap over up to five rows instead of scrolling sideways, never splitting a wide character; Alt+Enter, Ctrl+J or Shift+Enter (where the terminal reports it) insert a newline, and Enter sends the message with its line breaks.
@@ -24,7 +41,6 @@ v0.1.20), see [hc-tui's changelog](https://github.com/followcat/hc-tui/blob/main
   - Refusals are recorded on the hub without the command ever waiting for it.
   - The role uses the machine's own `PATH`, tools and `[runner_env]`, not the hub's.
   - `ask --run` works from a machine role: the card is recorded on the hub, and the approved command runs on the machine, in the role's work area.
-
   See [docs/studio/server.md](docs/studio/server.md).
 
 ### Fixed

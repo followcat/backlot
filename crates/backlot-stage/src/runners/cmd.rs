@@ -283,7 +283,7 @@ pub fn prepare(p: &CmdPrep) -> Result<Option<super::PrepNote>, String> {
 
 /// [`prepare`] through a driver, so a machine role's settings, hooks and
 /// exclude edit land on the machine (B4 slice 4). `backlot` overrides the
-/// hook command's program — the machine's `<studio_dir>/bin/backlot`.
+/// hook command's program — the machine's shared `.../remote/bin/backlot`.
 pub fn prepare_with(
     driver: &dyn crate::driver::MachineDriver,
     p: &CmdPrep,

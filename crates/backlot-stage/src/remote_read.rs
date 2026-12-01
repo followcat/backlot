@@ -56,6 +56,7 @@ fn has_own_remote_meaning(cmd: &Cmd) -> bool {
             | Cmd::StageStart
             | Cmd::StageStop
             | Cmd::Server(_)
+            | Cmd::MachineInstall { .. }
             | Cmd::Guide { .. }
             | Cmd::Skill(_)
             | Cmd::Runners { .. }

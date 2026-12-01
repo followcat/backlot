@@ -137,7 +137,8 @@ fn person_only(cmd: &Cmd) -> Option<Fail> {
         | Cmd::StageStop
         | Cmd::StageRun
         | Cmd::StageWatch { .. }
-        | Cmd::StageService { .. } => {
+        | Cmd::StageService { .. }
+        | Cmd::MachineInstall { .. } => {
             Some(Fail::refused("this command is the person's, not a role's"))
         }
         _ => None,

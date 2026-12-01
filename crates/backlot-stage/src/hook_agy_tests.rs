@@ -504,3 +504,119 @@ fn agy_pre_tool_remote_card_before_and_allow_after_grant() {
     let tunnel = run_cmd("ssh -D 1080 host-a uptime");
     assert_eq!(tunnel["decision"], "deny");
 }
+
+#[test]
+fn agy_hook_routes_to_env_signals_file_and_falls_back_to_file_arg() {
+    let (s, base_env) = scratch();
+    let cast = fixture(&s, "cast.toml", CAST_TOML);
+    ok(
+        &base_env,
+        &format!("studio new --title Shop --repo /home/user/acme-shop --cast {cast}"),
+    );
+
+    let sdir = studio_dir(&s.dir, "acme-shop");
+    let prod_sig = sdir.join("roles/producer/signals.jsonl");
+    let writer_sig = sdir.join("roles/writer/signals.jsonl");
+    let legacy_sig = sdir.join("roles/director/signals.jsonl");
+
+    // 1. Even when hooks.json still names producer's --file (e.g. written by
+    //    an older version or the other role), BACKLOT_SIGNALS_FILE wins.
+    let stale_args = vec![
+        "--runner".into(),
+        "agy".into(),
+        "--file".into(),
+        prod_sig.to_string_lossy().into_owned(),
+    ];
+    let mut writer_env = Env {
+        vars: base_env.vars.clone(),
+    };
+    writer_env
+        .vars
+        .insert("BACKLOT_ROLE".into(), "writer".into());
+    writer_env.vars.insert(
+        "BACKLOT_SIGNALS_FILE".into(),
+        writer_sig.to_string_lossy().into_owned(),
+    );
+
+    let out = run_agy(
+        &stale_args,
+        &writer_env,
+        &s.files,
+        r#"{"conversationId":"conv-writer","hookEventName":"PreInvocation","cwd":"/home/user/acme-shop"}"#,
+    );
+    assert!(out.is_empty());
+    assert_eq!(
+        last_work(&writer_sig, "conv-writer").and_then(|w| w.work()),
+        Some(Work::Working),
+        "BACKLOT_SIGNALS_FILE must route writer signals to writer's file"
+    );
+    assert!(
+        !prod_sig.exists(),
+        "producer's signals file must not receive writer's event"
+    );
+
+    // 2. Role-independent args without --file route via BACKLOT_SIGNALS_FILE.
+    let env_only_args = vec!["--runner".into(), "agy".into()];
+    let out = run_agy(
+        &env_only_args,
+        &writer_env,
+        &s.files,
+        r#"{"conversationId":"conv-writer","hookEventName":"PreToolUse","toolCall":{"name":"run_command","args":{"CommandLine":"git status"}}}"#,
+    );
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(out.trim()).unwrap()["decision"],
+        "allow"
+    );
+    assert_eq!(
+        last_work(&writer_sig, "conv-writer")
+            .map(|s| s.event)
+            .as_deref(),
+        Some("PreToolUse")
+    );
+
+    // 3. Guard uses BACKLOT_ROLE from env, never --file from hooks.json.
+    let guard_out = run_agy(
+        &stale_args,
+        &writer_env,
+        &s.files,
+        r#"{"conversationId":"conv-writer","hookEventName":"PreToolUse","toolCall":{"name":"run_command","args":{"CommandLine":"git push origin HEAD"}}}"#,
+    );
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(guard_out.trim()).unwrap()["decision"],
+        "deny"
+    );
+    let (events, _) = load_events(&sdir).unwrap();
+    assert!(
+        events.iter().any(|e| matches!(
+            &e.kind,
+            EventKind::RoleRefused { role, .. } if role == "writer"
+        )),
+        "guard must record refusal under writer"
+    );
+    assert!(
+        !events.iter().any(|e| matches!(
+            &e.kind,
+            EventKind::RoleRefused { role, .. } if role == "producer"
+        )),
+        "guard must never infer producer from --file"
+    );
+
+    // 4. Without BACKLOT_SIGNALS_FILE, --file still works (backwards compat).
+    let legacy_args = vec![
+        "--runner".into(),
+        "agy".into(),
+        "--file".into(),
+        legacy_sig.to_string_lossy().into_owned(),
+    ];
+    let out = run_agy(
+        &legacy_args,
+        &base_env,
+        &s.files,
+        r#"{"conversationId":"conv-dir","hookEventName":"PreInvocation","cwd":"/home/user/acme-shop"}"#,
+    );
+    assert!(out.is_empty());
+    assert_eq!(
+        last_work(&legacy_sig, "conv-dir").and_then(|w| w.work()),
+        Some(Work::Working)
+    );
+}

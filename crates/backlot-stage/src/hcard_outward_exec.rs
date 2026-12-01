@@ -71,6 +71,7 @@ impl RemoteOutwardChild {
                     env: BTreeMap::from([("GIT_TERMINAL_PROMPT".into(), "0".into())]),
                     timeout: Some((OUTWARD_TIMEOUT_MS / 1000) as f64),
                     line: None,
+                    input: None,
                 });
                 let poll_out = match res {
                     Ok(exec_res) => {

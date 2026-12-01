@@ -202,6 +202,7 @@ pub(crate) fn role_env_with_token(
     runner_env: BTreeMap<String, String>,
     token: Option<&str>,
 ) -> BTreeMap<String, String> {
+    let signals_file = adapter_env.get("BACKLOT_SIGNALS_FILE").cloned();
     let mut env = adapter_env;
     let configured_path = runner_env.get("PATH").cloned();
     env.extend(runner_env);
@@ -215,6 +216,9 @@ pub(crate) fn role_env_with_token(
         env.insert("BACKLOT_TASK".into(), task.clone());
     }
     env.insert("BACKLOT_STATE_DIR".into(), state_dir.into());
+    if let Some(sf) = signals_file {
+        env.insert("BACKLOT_SIGNALS_FILE".into(), sf);
+    }
     if let Some(token) = token {
         env.insert("BACKLOT_ROLE_TOKEN".into(), token.into());
     }
@@ -532,6 +536,106 @@ pub(crate) fn role_tab(state: &StudioState, role: &str, task: Option<&str>) -> S
 }
 
 impl Stage {
+    /// Enforce the hub↔machine `backlot --version` handshake before any
+    /// role launches on `machine` (B4 slice 8). Returns `true` when launches
+    /// may proceed (`Match` or `Unreachable`) and `false` when the machine's
+    /// binary is missing or mismatches the hub (`Missing`/`Mismatch`).
+    async fn ensure_machine_handshake(
+        &self,
+        dir: &Path,
+        state: &StudioState,
+        machine: &str,
+    ) -> Result<bool, Fail> {
+        use crate::machine_backlot::{
+            CachedHandshake, Handshake, format_mismatch_line, handshake, read_install_stamp,
+        };
+
+        let stamp = read_install_stamp(&self.base, machine);
+        let cached = self
+            .machine_handshakes
+            .borrow()
+            .get(machine)
+            .filter(|c| c.stamp == stamp)
+            .map(|c| c.outcome.clone());
+
+        let outcome = match cached {
+            Some(outcome) => outcome,
+            None => {
+                let expected = crate::version::version_text();
+                let known_state_dir = self.machine_state_dirs.borrow().get(machine).cloned();
+                let known_worker_dir = state.studio.as_ref().and_then(|s| s.worker_dir.as_deref());
+                let (outcome, resolved_state_dir) = handshake(
+                    &self.client,
+                    machine,
+                    &expected,
+                    known_state_dir.as_deref(),
+                    known_worker_dir,
+                )
+                .await?;
+                if let Some(sd) = resolved_state_dir {
+                    self.machine_state_dirs
+                        .borrow_mut()
+                        .insert(machine.to_string(), sd);
+                }
+                if !matches!(outcome, Handshake::Unreachable { .. }) {
+                    self.machine_handshakes.borrow_mut().insert(
+                        machine.to_string(),
+                        CachedHandshake {
+                            outcome: outcome.clone(),
+                            stamp,
+                        },
+                    );
+                }
+                outcome
+            }
+        };
+
+        // Reload the ledger here because `studio_pass` reuses one `&state`
+        // snapshot across multiple `Action::Start`s in a single tick.
+        let disk_state = store::load_state(dir).ok();
+        let cur = disk_state.as_ref().unwrap_or(state);
+
+        match &outcome {
+            Handshake::Match { .. } => {
+                for a in cur
+                    .open_attention()
+                    .filter(|a| a.reason == reasons::MACHINE_BACKLOT_VERSION)
+                {
+                    record(
+                        dir,
+                        EventKind::AttentionCleared {
+                            target: a.seq,
+                            reason: Some("machine backlot matches".into()),
+                        },
+                    )?;
+                }
+                Ok(true)
+            }
+            Handshake::Missing { .. } | Handshake::Mismatch { .. } => {
+                if !cur
+                    .open_attention()
+                    .any(|a| a.reason == reasons::MACHINE_BACKLOT_VERSION)
+                {
+                    let detail = format_mismatch_line(machine, &outcome, false)
+                        .unwrap_or_else(|| reasons::MACHINE_BACKLOT_VERSION.into());
+                    record(
+                        dir,
+                        EventKind::AttentionRaised {
+                            role: "stage".into(),
+                            reason: reasons::MACHINE_BACKLOT_VERSION.into(),
+                            detail,
+                            needs_user: true,
+                            account: None,
+                            reset_at_ms: None,
+                        },
+                    )?;
+                }
+                Ok(false)
+            }
+            Handshake::Unreachable { .. } => Ok(true),
+        }
+    }
+
     /// The work area of a role in a machine studio (B4 slice 3): find the
     /// machine base once (recording `studio.worker`), make the clean clone
     /// of the bound repo there, then lay the worktrees under the base. Git
@@ -555,25 +659,30 @@ impl Stage {
         let base = match state.studio.as_ref().and_then(|s| s.worker_dir.clone()) {
             Some(base) => base,
             None => {
-                // One blocking `machine.exec` finds the state dir; run it
-                // off the current-thread runtime so the core's pump can
-                // deliver the reply.
-                let exec = self.exec_bridge.clone();
-                let machine_name = machine.to_string();
-                let found = tokio::task::spawn_blocking(move || {
-                    crate::remote_git::exec_line(
-                        &exec,
-                        &machine_name,
-                        workareas::state_dir_sh(),
-                        crate::remote_git::git_timeout_secs(),
-                    )
-                })
-                .await
-                .map_err(|e| Fail::refused(format!("machine exec task: {e}")))?;
-                let state_dir = match found {
-                    Ok(out) if out.code == 0 => out.stdout,
-                    Ok(out) => return Ok(Err(AreaFail::Git(workareas::err_line(&out)))),
-                    Err(e) => return Ok(Err(AreaFail::Git(e.line()))),
+                let cached_state_dir = self.machine_state_dirs.borrow().get(machine).cloned();
+                let state_dir = if let Some(state_dir) = cached_state_dir {
+                    state_dir
+                } else {
+                    // One blocking `machine.exec` finds the state dir; run it
+                    // off the current-thread runtime so the core's pump can
+                    // deliver the reply.
+                    let exec = self.exec_bridge.clone();
+                    let machine_name = machine.to_string();
+                    let found = tokio::task::spawn_blocking(move || {
+                        crate::remote_git::exec_line(
+                            &exec,
+                            &machine_name,
+                            workareas::state_dir_sh(),
+                            crate::remote_git::git_timeout_secs(),
+                        )
+                    })
+                    .await
+                    .map_err(|e| Fail::refused(format!("machine exec task: {e}")))?;
+                    match found {
+                        Ok(out) if out.code == 0 => out.stdout,
+                        Ok(out) => return Ok(Err(AreaFail::Git(workareas::err_line(&out)))),
+                        Err(e) => return Ok(Err(AreaFail::Git(e.line()))),
+                    }
                 };
                 let base = match workareas::machine_base_from(&state_dir, studio) {
                     Ok(base) => base,
@@ -680,13 +789,10 @@ impl Stage {
             }
             None => &*self.driver,
         };
-        // The `backlot` a machine role's shims and hooks name: the
-        // machine's `<base>/bin/backlot` until slice 8 installs one; a hub
-        // role's is this exe's directory (unchanged).
-        // B4 slice 8: install the hub's own `backlot` at `<base>/bin/backlot`.
-        let machine_backlot = base
-            .as_deref()
-            .map(|b| format!("{}/bin/backlot", b.trim_end_matches('/')));
+        // The `backlot` a machine role's shims and hooks name: one shared
+        // executable per machine at `<machine state>/backlot/remote/bin/backlot`,
+        // beside `…/remote/<studio>/` (B4 slice 8).
+        let machine_backlot = base.as_deref().map(workareas::machine_bin_for_base);
         // The role's files — runner prep, hook settings/signals, guard
         // shims — are written before `terminal.run`. A hub role writes
         // them on the hub through `self.driver`; a machine role writes
@@ -1097,6 +1203,11 @@ impl Stage {
                 // a hub studio's is exactly as before.
                 let area = workareas::area_of(start);
                 let machine = state.studio.as_ref().and_then(|s| s.machine.clone());
+                if let Some(name) = machine.as_deref()
+                    && !self.ensure_machine_handshake(dir, state, name).await?
+                {
+                    return Ok(());
+                }
                 let ensured = match &machine {
                     Some(name) => {
                         self.ensure_machine_area(dir, state, studio, name, start, &area)

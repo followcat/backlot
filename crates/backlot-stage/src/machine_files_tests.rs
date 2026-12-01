@@ -222,6 +222,7 @@ fn nothing_blocked() -> std::collections::BTreeSet<(String, String)> {
 }
 
 async fn stage_on(core: &FakeHcCore, base: &Path) -> Stage {
+    core.script_backlot_match("/home/user/.local/state\n");
     let endpoint = Endpoint::Local(Local {
         session: "fake".into(),
         socket: core.socket.clone(),
@@ -385,8 +386,8 @@ async fn a_machine_start_writes_its_files_on_the_machine_not_the_hub() {
 }
 
 // ---------------------------------------------------------------------
-// The shims name `<base>/bin/backlot` (until slice 8 installs one), and
-// each executable gets a `chmod` (file.write carries no mode).
+// The shims name `<state>/backlot/remote/bin/backlot`, and each
+// executable gets a `chmod` (file.write carries no mode).
 // ---------------------------------------------------------------------
 
 #[tokio::test]
@@ -408,8 +409,12 @@ async fn the_shims_name_the_machine_backlot_and_executables_are_chmodded() {
         .expect("a shim was written");
     let body = String::from_utf8_lossy(&shim.body);
     assert!(
-        body.contains("/home/user/.local/state/backlot/remote/acme/bin/backlot"),
-        "the shim names the machine backlot: {body}"
+        body.contains("/home/user/.local/state/backlot/remote/bin/backlot"),
+        "the shim names the shared machine backlot: {body}"
+    );
+    assert!(
+        !body.contains("/home/user/.local/state/backlot/remote/acme/bin/backlot"),
+        "the shim uses the shared machine binary rather than a per-studio path: {body}"
     );
     assert!(
         !body.contains("/exe/backlot"),

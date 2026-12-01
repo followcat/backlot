@@ -132,6 +132,7 @@ fn seed_machine(dir: &Path, bare: &str, worker: &str) {
 }
 
 fn script_repo_area(core: &FakeHcCore, base: &str) {
+    core.script_backlot_match_for_base(base);
     core.script_exec(ExecScript {
         on: Some("host-b".into()),
         argv_prefix: Some(vec![
@@ -490,7 +491,7 @@ fn machine_cli_new_and_cast_skip_hub_runner_checks() {
 
 fn setup_local_machine_fs(root: &Path) -> (PathBuf, PathBuf, PathBuf, PathBuf, Env) {
     let bare = root.join("bare.git");
-    let mbase = root.join("mbase");
+    let mbase = root.join("remote/acme");
     let repo = mbase.join("repo");
     let work = mbase.join("work/t1");
     let outside = root.join("outside");
@@ -516,7 +517,7 @@ fn setup_local_machine_fs(root: &Path) -> (PathBuf, PathBuf, PathBuf, PathBuf, E
     prepare_role_bin(
         &crate::driver::LocalDriver::new(),
         &role_dir,
-        &format!("{}/bin/backlot", mbase.display()),
+        &crate::workareas::machine_bin_for_base(&mbase.to_string_lossy()),
     )
     .unwrap();
     let sys_path = std::env::var("PATH").unwrap_or_default();
@@ -746,7 +747,7 @@ fn machine_guard_enforces_snapshot_records_refusals_and_handles_line_down() {
     prepare_role_bin(
         &crate::driver::LocalDriver::new(),
         &ro_role_dir,
-        &format!("{}/bin/backlot", mbase.display()),
+        &crate::workareas::machine_bin_for_base(&mbase.to_string_lossy()),
     )
     .unwrap();
     let mut ro_env = Env {

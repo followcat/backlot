@@ -250,6 +250,7 @@ fn person_only_actions_sync_with_code_guards_and_render_into_prompts() {
         CliVerb::CardMutate,
         CliVerb::PermsRevoke,
         CliVerb::ServerControl,
+        CliVerb::MachineInstall,
         CliVerb::HollywoodControl,
         CliVerb::DesignSign,
         CliVerb::StudioCheck,
@@ -294,6 +295,7 @@ fn person_only_actions_sync_with_code_guards_and_render_into_prompts() {
                     .replace("<r>", "1")
                     .replace("<host>", "host-a")
                     .replace("<file>", "/tmp/f")
+                    .replace("<machine>", "host-b")
             })
             .collect();
         assert!(
@@ -370,6 +372,7 @@ fn person_only_actions_sync_with_code_guards_and_render_into_prompts() {
         "approve --person hollywood --decision allow",
         "perms revoke 1",
         "server start",
+        "machine install host-b",
         "repo-note show",
         "repo-note remove --id r1",
         "ask acknowledged --person producer --target 1",

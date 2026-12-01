@@ -115,6 +115,8 @@ mod liveness_progress;
 #[cfg(test)]
 mod liveness_progress_tests;
 mod liveness_work;
+mod machine_backlot;
+mod machine_install;
 mod members;
 mod members_ops;
 mod metrics_cli;
@@ -212,6 +214,7 @@ mod verbs_fmt;
 mod verbs_hwood;
 mod verdict_horizon;
 mod verdict_notice;
+pub mod version;
 mod watch;
 mod watchdog;
 mod wizard;
@@ -352,6 +355,8 @@ mod guard_remote_tests;
 mod guard_tests;
 #[cfg(test)]
 mod guide_tests;
+#[cfg(test)]
+mod machine_backlot_tests;
 #[cfg(test)]
 mod machine_files_tests;
 #[cfg(test)]

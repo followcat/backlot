@@ -401,6 +401,7 @@ hole3_blocked() {
     case "$sub1:$sub2" in
         card:apply|card:cancel|perms:revoke|permit:revoke) return 0 ;;
         server:run|server:start|server:stop|server:adopt|server:service) return 0 ;;
+        machine:install) return 0 ;;
         approve:*)
             case "$role" in
                 producer|director) ;;
