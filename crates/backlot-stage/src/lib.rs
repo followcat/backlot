@@ -156,6 +156,12 @@ pub mod render;
 mod repo_note;
 mod repos;
 mod restore;
+mod role_client;
+mod role_consume;
+mod role_dispatch;
+mod role_docs;
+mod role_exec;
+mod role_map;
 mod route;
 mod runners;
 mod sample;
@@ -466,6 +472,9 @@ mod remote_test_core;
 
 #[cfg(test)]
 mod remote_reads_tests;
+
+#[cfg(test)]
+mod role_docs_tests;
 
 #[cfg(test)]
 mod server_fake_core;

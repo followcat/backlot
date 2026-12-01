@@ -47,6 +47,7 @@ pub mod repo_notes;
 pub mod req_catalog;
 pub mod req_results;
 pub mod req_wire;
+pub mod role_wire;
 pub mod roles;
 pub mod skill_summary;
 pub mod state;
