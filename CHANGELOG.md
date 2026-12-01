@@ -10,6 +10,8 @@ v0.1.20), see [hc-tui's changelog](https://github.com/followcat/hc-tui/blob/main
 
 ## Unreleased
 
+## 0.5.7 — 2026-12-01
+
 ### Added
 
 - **Machine studios, in progress (B4 slice 8).** The `backlot` on a machine is now the hub's own build, checked and installed by the person:
