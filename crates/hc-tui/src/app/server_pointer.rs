@@ -158,6 +158,9 @@ impl App {
     /// Probe stopped online machines for `server-pointer.json` and sync
     /// `Panel` / `Hollywood` view sets.
     pub(crate) fn sync_server_pointers(&mut self) {
+        if self.plain {
+            return;
+        }
         let mut targets: Vec<(Option<String>, String, bool)> = Vec::new();
         if let Some(core) = self.view.core.as_ref() {
             targets.push((
@@ -197,12 +200,11 @@ impl App {
             if cached_for_core {
                 continue;
             }
-            if machine.is_none()
-                && self.local_direct_endpoint()
-                && !self.server_pointers.env.is_empty()
-            {
-                let ptr = check_retired_core(&self.server_pointers.env, Some(&core_id));
-                self.server_pointers.cache.insert(machine, (core_id, ptr));
+            if machine.is_none() && self.local_direct_endpoint() {
+                if !self.server_pointers.env.is_empty() {
+                    let ptr = check_retired_core(&self.server_pointers.env, Some(&core_id));
+                    self.server_pointers.cache.insert(machine, (core_id, ptr));
+                }
                 continue;
             }
             if let Some(open) = self.rpc_opener.clone()
