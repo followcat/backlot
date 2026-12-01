@@ -1855,4 +1855,8 @@ fn hollywood_allow_list_contains_withdraw_and_cast_dry_run_for_every_runner() {
         crate::hwcli::generate().contains("backlot hollywood withdraw"),
         "hwcli reference misses withdraw"
     );
+    assert!(
+        HOLLYWOOD.contains("backlot hollywood report \"<headline>\" --ask"),
+        "hollywood.md misses --ask guidance"
+    );
 }

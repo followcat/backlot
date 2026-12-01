@@ -153,3 +153,4 @@ what stands, ignore what moved on.
 - Omit `--body` on short reports; when writing a `--body` file, create a fresh path rather than reusing an old file.
 - Use `backlot progress "<what>"` only before multi-step or long work, not for quick answers.
 - Every answer to a person's message ends with `backlot hollywood report "<headline>"`, even when the answer is "you need to run X".
+- Pass `--ask` (`backlot hollywood report "<headline>" --ask`) only when you need the person to answer or choose before continuing — it raises a Call Sheet waiting item until they reply. Use a plain `backlot hollywood report "<headline>"` for status updates or complete answers that do not wait on a reply.

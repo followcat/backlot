@@ -41,8 +41,8 @@ only for a command it does not list. Read-only anywhere: `backlot help`,
   examples: `propose restart --studio <s> --person <key> [--fresh] --why "stuck"`,
   `propose cast --studio <s> --file drafts/<studio>/cast.toml --why "cheaper actors"`
 
-- `backlot hollywood report "<headline>" [--body <f>] [--answers <seqs>]`
-  flags: --body --answers
+- `backlot hollywood report "<headline>" [--ask] [--body <f>] [--answers <seqs>]`
+  flags: --ask --body --answers
 
 - `backlot hollywood withdraw <card> --reason <text>`
   flags: --reason
