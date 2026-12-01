@@ -438,8 +438,10 @@ impl Stage {
                     record(dir, runners::cursor::dir_open_event(key))?;
                 }
                 // Claimed ids come from every studio, not just this
-                // one, plus anything found earlier in this pass.
-                let taken = taken_ids(&self.cached, &self.found_sessions.borrow());
+                // one, plus anything recorded on `state` or found
+                // earlier in this pass.
+                let mut taken = taken_ids(&self.cached, &self.found_sessions.borrow());
+                taken.extend(state.roles.values().filter_map(|r| r.session_id.clone()));
                 let look = discover::Look {
                     home: &home,
                     role_dir: &dir.join("roles").join(key),

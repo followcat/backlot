@@ -2,8 +2,9 @@
 //! stage finds it after launch and records `role.session`. agy
 //! 1.5.14 keeps `~/.gemini/antigravity-cli/cache/last_conversations.json`,
 //! mapping an absolute cwd to the id of the last conversation
-//! started there; the role's own cwd names its conversation
-//! directly. Older agy has no map, and the role's workspace URI
+//! started there; `session_at` skips any id another role already
+//! claims (`taken`) so roles sharing a cwd never steal one another's
+//! session. Older agy has no map, and the role's workspace URI
 //! may not survive in the db at all, so the fallback stays: each
 //! `<uuid>.db` under `conversations/` is a sqlite file whose bytes
 //! embed the workspace's `file://` URIs verbatim, and a byte scan
