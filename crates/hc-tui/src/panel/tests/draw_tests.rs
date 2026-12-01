@@ -1411,3 +1411,27 @@ fn the_lot_block_header_names_each_kind_and_none_for_kindless() {
         );
     }
 }
+
+#[test]
+fn paused_machine_role_renders_with_waiting_style_and_down_reason() {
+    let mut summary = summary();
+    let role = &mut summary.studios[0].roles[0];
+    role.state = "paused".into();
+    role.work = Some(backlot_model::summary::Work::Blocked);
+    role.doing = Some("line to host-b down since 2m".into());
+    role.since_ms = 0;
+
+    let area = Rect::new(0, 0, 56, 20);
+    let (buf, _) = draw(
+        area,
+        Some(&summary),
+        &panel(PanelMode::Expanded),
+        Some("acme-shop"),
+    );
+    let text = lines(&buf, area).join("\n");
+    assert_eq!(Person::of(&summary.studios[0].roles[0]), Person::Slot);
+    assert!(
+        text.contains("◌") && text.contains("line to host-b down since 2m"),
+        "Lot should render paused role using waiting/slot style and down reason:\n{text}"
+    );
+}

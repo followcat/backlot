@@ -743,3 +743,23 @@ fn a_studio_needing_upgrade_emits_a_single_line_wait_in_call_sheet() {
         .collect();
     assert_eq!(wait_rows.len(), 1);
 }
+
+#[test]
+fn paused_machine_role_uses_slot_style_on_call_sheet() {
+    let mut value = summary_json();
+    value["studios"][0]["roles"][0]["state"] = serde_json::json!("paused");
+    value["studios"][0]["roles"][0]["work"] = serde_json::json!("blocked");
+    value["studios"][0]["roles"][0]["doing"] = serde_json::json!("line to host-b down since 2m");
+    let summary: Summary = serde_json::from_value(value).unwrap();
+
+    let paused_role = &summary.studios[0].roles[0];
+    assert_eq!(Person::of(paused_role), Person::Slot);
+    let list = machines(Some(&summary));
+    let (waits, _) = band_rows(&list, &all_live, true);
+    assert!(
+        !waits
+            .iter()
+            .any(|w| matches!(w, Wait::Role(r) if r.role.role == paused_role.role)),
+        "paused machine role must not be promoted to active Wait::Role"
+    );
+}

@@ -292,9 +292,14 @@ impl Person {
             }
             Person::Standby | Person::Resumable | Person::Closed => (None, None),
         };
+        let word = if mark == Person::Slot && role.state == "paused" {
+            "paused"
+        } else {
+            mark.word()
+        };
         InlineState {
             mark,
-            word: mark.word(),
+            word,
             age,
             detail,
         }
