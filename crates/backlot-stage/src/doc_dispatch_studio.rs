@@ -436,3 +436,141 @@ impl Drop for TempFile {
         let _ = std::fs::remove_file(&self.0);
     }
 }
+
+/// A carried body written under a chosen leaf in a fresh private temp
+/// directory, so `commands::copy_to` records the same leaf the local verb
+/// records. The whole directory is removed on drop.
+pub(crate) struct NamedBody {
+    dir: PathBuf,
+    path: PathBuf,
+}
+
+impl NamedBody {
+    pub(crate) fn path(&self) -> &Path {
+        &self.path
+    }
+}
+
+impl Drop for NamedBody {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+
+static NAMED_NEXT: AtomicU64 = AtomicU64::new(0);
+
+fn named_seq() -> u64 {
+    NAMED_NEXT.fetch_add(1, Ordering::Relaxed)
+}
+
+/// Stage a carried body under `name` in a fresh mode-0700 temp directory, so
+/// the verb's builder copies it under that exact leaf. `name` is the source
+/// file's basename (already checked with `valid_body_name` on the role side);
+/// `None` stages it under the local `--text`/`--stdin` name. A name with a
+/// directory part, `..` or a control character — a hand-built request — is
+/// refused before anything is written.
+pub(crate) fn stage_named(kind: &str, body: &str, name: Option<&str>) -> Result<NamedBody, Fail> {
+    let leaf = match name {
+        Some(n) => {
+            if !backlot_model::role_wire::valid_body_name(n) {
+                return Err(Fail::refused(format!(
+                    "refused a body name '{n}': no folder, no '..', no control characters, at most {} characters",
+                    backlot_model::role_wire::MAX_BODY_NAME_CHARS
+                )));
+            }
+            n.to_string()
+        }
+        // No source name (`--text`/`--stdin`): the local CLI stages these to
+        // `backlot-body-<pid>-<n>.txt` before the builder copies them.
+        None => format!("backlot-body-{}-{}.txt", std::process::id(), named_seq()),
+    };
+    let dir = claim_dir(kind)?;
+    let path = dir.join(&leaf);
+    std::fs::write(&path, body)
+        .map_err(|e| Fail::refused(format!("cannot stage the {kind}: {e}")))?;
+    Ok(NamedBody { dir, path })
+}
+
+/// Claim a fresh mode-0700 directory under the system temp dir, retrying on a
+/// planted name.
+fn claim_dir(kind: &str) -> Result<PathBuf, Fail> {
+    for _ in 0..8 {
+        let dir = std::env::temp_dir().join(format!(
+            "backlot-req-{kind}-{}-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0),
+            named_seq(),
+        ));
+        let mut builder = std::fs::DirBuilder::new();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::DirBuilderExt;
+            builder.mode(0o700);
+        }
+        match builder.create(&dir) {
+            Ok(()) => return Ok(dir),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(Fail::refused(format!("cannot stage the {kind}: {e}"))),
+        }
+    }
+    Err(Fail::refused(format!(
+        "cannot stage the {kind}: no free temporary directory"
+    )))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_named_body_lands_under_its_own_leaf() {
+        let staged = stage_named("plan", "the plan\n", Some("acme-v2-plan.md")).unwrap();
+        assert_eq!(
+            staged.path().file_name().unwrap().to_str().unwrap(),
+            "acme-v2-plan.md"
+        );
+        assert_eq!(
+            std::fs::read_to_string(staged.path()).unwrap(),
+            "the plan\n"
+        );
+    }
+
+    #[test]
+    fn a_no_name_body_lands_under_the_local_staged_name() {
+        let staged = stage_named("message", "hi\n", None).unwrap();
+        let leaf = staged.path().file_name().unwrap().to_str().unwrap();
+        assert!(
+            leaf.starts_with("backlot-body-") && leaf.ends_with(".txt"),
+            "{leaf}"
+        );
+    }
+
+    #[test]
+    fn a_crafted_name_is_refused_before_anything_is_written() {
+        for bad in ["../x", "a/b", "..", ".hidden", "nul\u{0}"] {
+            match stage_named("plan", "evil", Some(bad)) {
+                Err(e) => assert!(e.message().contains("refused a body name"), "{bad:?}"),
+                Ok(_) => panic!("{bad:?} should be refused"),
+            }
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_staged_directory_is_private_and_removed_on_drop() {
+        use std::os::unix::fs::PermissionsExt;
+        let path = {
+            let staged = stage_named("plan", "x", Some("f.md")).unwrap();
+            let p = staged.path().to_path_buf();
+            assert!(p.is_file());
+            let dir = p.parent().unwrap();
+            let mode = std::fs::metadata(dir).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode, 0o700, "the staging dir is private");
+            p
+        };
+        assert!(!path.exists(), "the staging dir is removed on drop");
+    }
+}

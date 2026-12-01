@@ -480,6 +480,9 @@ mod remote_reads_tests;
 mod role_docs_tests;
 
 #[cfg(test)]
+mod role_verbs_tests;
+
+#[cfg(test)]
 mod server_fake_core;
 
 #[cfg(test)]
