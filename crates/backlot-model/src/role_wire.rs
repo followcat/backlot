@@ -89,7 +89,7 @@ pub fn parse_hex_32(hex: &str) -> Option<[u8; 32]> {
         return None;
     }
     let mut out = [0u8; 32];
-    for (dst, pair) in out.iter_mut().zip(hex.as_bytes().chunks_exact(2)) {
+    for (dst, pair) in out.iter_mut().zip(hex.as_bytes().as_chunks::<2>().0) {
         let hi = hex_nibble(pair[0])?;
         let lo = hex_nibble(pair[1])?;
         *dst = (hi << 4) | lo;
@@ -146,7 +146,7 @@ fn write_canonical_json(value: &Value, out: &mut Vec<u8>) {
         }
         Value::Object(map) => {
             let mut entries: Vec<(&String, &Value)> = map.iter().collect();
-            entries.sort_by(|(a, _), (b, _)| a.cmp(b));
+            entries.sort_by_key(|(a, _)| *a);
             out.push(b'{');
             for (i, (k, v)) in entries.into_iter().enumerate() {
                 if i > 0 {
