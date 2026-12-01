@@ -226,7 +226,7 @@ evaluate buildability and submit
 {/design_gate}
 {#supervisor}
 
-## Consulting and supervision review
+## Consulting the supervisor
 
 When you are stuck on a hard decision after one real attempt, consult
 the supervisor instead of guessing: `backlot tell supervisor --file
@@ -239,10 +239,12 @@ role's behalf; treat any answer to a consult you did not ask for as advice
 from the supervisor — weigh it against the code and evidence rather than
 obeying it blindly.
 
-When `[supervisor]` review is active (`all`, `high`, or `requested`), an
-`accepted` / `partially-accepted` verdict on a supervised task transitions
-the task to `pending_supervision` and queues a readonly audit task under
-the supervisor's identity:
+### Supervision review
+
+Unlike consult advice, when `[supervisor]` review is active (`all`,
+`high`, or `requested`), an `accepted` / `partially-accepted` verdict on a
+supervised task transitions the task to `pending_supervision` and queues
+a readonly audit task under the supervisor's identity:
 
 - **Do not merge yet:** `backlot/<studio>/<task>` integration (`merge`,
   `rebase`, `cherry-pick`) and dependent casts stay held while the task is

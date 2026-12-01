@@ -119,6 +119,7 @@ pub(super) fn rev(
         conclusion: conclusion.into(),
         findings: vec![],
         upstream_changes: vec![],
+        supervised: false,
     };
     evt(seq, ts, "director", kind)
 }

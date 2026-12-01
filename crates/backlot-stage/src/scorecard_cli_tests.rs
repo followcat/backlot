@@ -117,6 +117,7 @@ fn ledger() -> Vec<backlot_model::Event> {
                 conclusion: "ok".into(),
                 findings: vec![],
                 upstream_changes: vec![],
+                supervised: false,
             },
         ),
         evt(

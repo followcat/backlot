@@ -1069,3 +1069,126 @@ fn abandoned_or_twice_failed_audit_completes_with_supervision_skipped() {
         );
     }
 }
+
+#[test]
+fn legacy_ledger_without_supervised_stays_accepted_and_upgrade_supervises_new_accept() {
+    let (scratch, env) = scratch();
+    setup_studio_with_repo(&scratch, &env, SUPERVISED_CAST);
+    let integ = shared_area(&scratch, "integration");
+    let sdir = store::studio_dir(&scratch.dir, "acme-shop");
+
+    let acc1 = fixture(&scratch, "acc1.md", "# T1\nDone before upgrade\n");
+    ok(
+        &env,
+        &format!(
+            "task new --title LegacyTask --kind feature --acceptance-file {acc1} --as director"
+        ),
+    );
+    ok(&env, "cast --task t1 --actor actor-a --as director");
+    let w1 = shared_area(&scratch, "t1");
+    let c1 = commit_in(&w1, "legacy");
+    let rep1 = fixture(&scratch, "rep1.md", "legacy impl\n");
+    ok(
+        &env,
+        &format!("deliver --commits {c1}^..{c1} --report {rep1} --as actor-t1-c1 --task t1"),
+    );
+
+    // Simulate a pre-Phase-2 `task.reviewed` written to the ledger with no `review`
+    // in `studio.created` and no `supervised` field in `task.reviewed`.
+    let events_path = sdir.join("events.jsonl");
+    let before_lines = fs::read_to_string(&events_path).unwrap();
+    let next_seq = before_lines.lines().count() as u64 + 1;
+    let first_line = before_lines.lines().next().unwrap();
+    assert!(
+        !first_line.contains("\"review\""),
+        "default `[supervisor]` cast must not emit `review`: {first_line}"
+    );
+    let legacy_review_line = format!(
+        "{{\"seq\":{next_seq},\"ts_ms\":5000,\"by\":{{\"role\":\"director\"}},\"kind\":\"task.reviewed\",\"task\":\"t1\",\"delivery\":1,\"reviewer\":\"director\",\"verdict\":\"accepted\",\"conclusion\":\"legacy ok\"}}\n"
+    );
+    fs::write(&events_path, format!("{before_lines}{legacy_review_line}")).unwrap();
+
+    // 1) Replay stays `Accepted`, `pending_supervision == None`, `ready_to_finish == true`,
+    //    `guard_git` allows integration, and stage pass appends nothing.
+    let loaded = store::load_state(&sdir).unwrap();
+    assert_eq!(loaded.tasks["t1"].status, TaskStatus::Accepted);
+    assert!(loaded.tasks["t1"].pending_supervision.is_none());
+    let summary = backlot_model::summary::summary_with_bodies(
+        &[("acme-shop".into(), loaded)],
+        &Default::default(),
+        &Default::default(),
+        &Default::default(),
+        &Default::default(),
+        &Default::default(),
+        &Default::default(),
+        &Default::default(),
+        9_000,
+    );
+    assert!(summary.studios[0].ready_to_finish);
+
+    let changed_before = crate::supervisor_review::pass(&sdir, 10_000).unwrap();
+    assert!(
+        !changed_before,
+        "legacy accepted task must not trigger new supervision audit"
+    );
+    let after_pass_lines = fs::read_to_string(&events_path).unwrap();
+    assert_eq!(after_pass_lines.lines().count(), next_seq as usize);
+
+    let mut guard_vars = env.vars.clone();
+    guard_vars.insert("BACKLOT_ROLE".into(), "director".into());
+    guard_vars.insert("PATH".into(), std::env::var("PATH").unwrap_or_default());
+    let (g_code, g_msg) = run_in(
+        &[
+            "git".into(),
+            "merge".into(),
+            "backlot/acme-shop/t1".into(),
+            "--no-edit".into(),
+        ],
+        &Env { vars: guard_vars },
+        &integ,
+        false,
+    );
+    assert_eq!(
+        g_code,
+        std::process::ExitCode::SUCCESS,
+        "legacy accepted branch must stay mergeable: {g_msg:?}"
+    );
+
+    // 2) On that same studio after the upgrade, a NEW accept through `backlot review`
+    //    records `supervised: true`, holds in `pending_supervision`, and spawns an audit.
+    let acc2 = fixture(&scratch, "acc2.md", "# T2\nNew post-upgrade task\n");
+    ok(
+        &env,
+        &format!("task new --title NewTask --kind feature --acceptance-file {acc2} --as director"),
+    );
+    ok(&env, "cast --task t2 --actor actor-a --as director");
+    let w2 = shared_area(&scratch, "t2");
+    let c2 = commit_in(&w2, "post-upgrade");
+    let rep2 = fixture(&scratch, "rep2.md", "post-upgrade impl\n");
+    ok(
+        &env,
+        &format!("deliver --commits {c2}^..{c2} --report {rep2} --as actor-t2-c1 --task t2"),
+    );
+    ok(
+        &env,
+        "review --task t2 --delivery 1 --verdict accepted --conclusion post-upgrade-ok --as director",
+    );
+
+    let after_rev = store::load_state(&sdir).unwrap();
+    assert_eq!(after_rev.tasks["t1"].status, TaskStatus::Accepted);
+    assert_eq!(after_rev.tasks["t2"].status, TaskStatus::PendingSupervision);
+    assert!(after_rev.tasks["t2"].reviews[0].supervised);
+    let log_after = fs::read_to_string(&events_path).unwrap();
+    let last_line = log_after.lines().last().unwrap();
+    assert!(
+        last_line.contains("\"supervised\":true"),
+        "new post-upgrade accept must persist `supervised: true`: {last_line}"
+    );
+
+    let changed_after = crate::supervisor_review::pass(&sdir, 20_000).unwrap();
+    assert!(changed_after, "new accept must start supervision audit");
+    let audited = store::load_state(&sdir).unwrap();
+    assert!(audited.tasks.contains_key("t3"), "expected audit task t3");
+    assert_eq!(audited.tasks["t3"].task_kind, "audit");
+    assert_eq!(audited.tasks["t1"].status, TaskStatus::Accepted);
+}

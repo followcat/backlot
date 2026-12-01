@@ -1313,7 +1313,7 @@ pub fn build(caller: &Caller, cmd: Cmd, env: &Env, base: &Path) -> Result<Pendin
             };
             let task = caller.task.clone().unwrap_or_default();
             let reviewer = caller.role.clone();
-            Ok(Box::new(move |_, seq| {
+            Ok(Box::new(move |state, seq| {
                 let mut files = Vec::new();
                 if let Some(f) = findings {
                     files.push(copy_to("reports", seq, &f, Some("findings")));
@@ -1321,6 +1321,8 @@ pub fn build(caller: &Caller, cmd: Cmd, env: &Env, base: &Path) -> Result<Pendin
                 if let Some(f) = upstream_changes {
                     files.push(copy_to("reports", seq, &f, Some("upstream")));
                 }
+                let supervised =
+                    backlot_model::supervise::review_should_supervise(state, &task, delivery, verdict);
                 Ok(pending(
                     EventKind::TaskReviewed {
                         task,
@@ -1330,6 +1332,7 @@ pub fn build(caller: &Caller, cmd: Cmd, env: &Env, base: &Path) -> Result<Pendin
                         conclusion,
                         findings: findings_data,
                         upstream_changes: upstream_data,
+                        supervised,
                     },
                     by,
                     files,
