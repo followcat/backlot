@@ -77,7 +77,7 @@ The hub-local CLI keeps writing the ledger directly, with no token. Remote studi
 ## Machine studios (B4, in progress)
 
 The end goal of B4 (0.6.0) is a studio whose repository and roles live on another machine while
-its ledger stays on the hub. Slices 2–7 are the first visible steps; slices 8–9 are still to come.
+its ledger stays on the hub. Slices 2–8 are implemented; slice 9 is still to come.
 
 What works after this slice:
 
@@ -106,8 +106,8 @@ What works after this slice:
   (`agy`, `cmd`, `cline`, `devin`, `cursor`), the hook settings/signals file, and the guard shims
   and git hooks. `create_dir_all` is a `machine.exec mkdir -p`, and an executable is `file.write`
   then `machine.exec chmod 0755` (a `file.write` carries no mode). The shims and hook commands name
-  the machine's `<base>/bin/backlot` — until slice 8 installs one, that path does not exist, so a
-  guarded command fails there; the slice-8 install makes it real. The prompt file is rendered on the
+  the machine's shared `<state>/backlot/remote/bin/backlot` (beside `…/remote/<studio>/`,
+  installed in slice 8). The prompt file is rendered on the
   hub and written to the machine role dir, its first line naming the machine path.
 - **The studio mirror (slice 4).** A small read-only mirror at `<base>/studio/` holds only the
   studio files a machine role is pointed at: whenever the stage gives the role a path under the hub
@@ -233,11 +233,40 @@ What works after this slice:
   machine (`machine.exec{on}`), spawn the approved `git`/`gh` command remotely with clean
   machine env (120 s timeout), write hub `outward/c<n>.log`, record `outward.completed` +
   `card.done`/`card.failed`, and queue the role `"outward"` notice.
+- **Install and version-lock `backlot` on the machine (slice 8).**
+  - **One shared binary per machine:** lives at `<machine state>/backlot/remote/bin/backlot`,
+    beside `…/remote/<studio>/`. Studio id `bin` is refused when `--machine` is set so studio
+    folders never collide with `remote/bin`.
+  - **Exact version handshake:** compares the full trimmed `backlot --version` output verbatim
+    (`backlot <version> (<commit>)`, including `-dirty` or bare `backlot <version>`), returning
+    `Match`, `Missing`, `Mismatch`, or `Unreachable`.
+  - **`studio new --machine <m>` (`--dry-run`, `--interactive`, or create):** runs the handshake
+    when the core and machine are reachable and refuses `Missing` / `Mismatch` with one line naming
+    both versions and `add --install, or run: backlot machine install <machine>`. An unreachable
+    machine still proceeds unless `--install` was passed.
+  - **`backlot machine install <machine>` (and `studio new --machine <m> --install`):**
+    - On the **same OS/arch** (`uname -sm`), streams the hub's own `current_exe()` in 4 MB chunks
+      through `machine.exec{on}` stdin (`input`, probing `"ok"` first so pre-`0.1.22` cores fail
+      fast) into `<dir>/backlot.new`, verifies remote SHA-256 (`sha256sum` / `shasum -a 256`),
+      `chmod 755`, `--version == hub_version`, and moves `backlot.new` onto `backlot`; any
+      verification failure removes `backlot.new` and keeps the existing binary.
+    - On a **different OS/arch**, refuses dev/dirty hub builds and installs a matching clean release
+      (`backlot <version> (<12-hex>)`) via `install.sh` (`BACKLOT_INSTALL_DIR`,
+      `BACKLOT_VERSION=v<version>`, `BACKLOT_SKIP_CORE=1`), removing the binary if `--version` does
+      not match the hub.
+    - Re-running when already matching is a no-op. Every successful install touches
+      `<hub state>/machines/<machine>.stamp` so a running stage re-checks on its next tick.
+    - Person-only: denied across the role token gate, CLI gate, shell/exec guards, runner hooks, and
+      skill (and omitted from Hollywood's CLI reference).
+  - **Stage launch lock:** before launching any role on a machine, the stage checks and caches the
+    handshake per machine (re-checking only on a new stage launch/reconnect or when the install stamp
+    changes). On `Missing`/`Mismatch`, all launches on that machine wait and one studio attention
+    (`machine backlot mismatch`, `needs you`) is raised naming both versions and
+    `backlot machine install <machine>`, clearing as soon as the next handshake matches. An
+    unreachable machine behaves as before.
 
-What does **not** work yet (B4 slices 8–9):
+What does **not** work yet (B4 slice 9):
 
-- **Installing the matching `backlot` on the machine (slice 8).** Until slice 8, a machine role's
-  guard shims and hooks name a `<base>/bin/backlot` that is not auto-installed yet.
 - **A dropped hub↔machine line (slice 9).** It is not yet handled as "paused" rather than "lost"; a
   role's request times out with the line-down message meanwhile (and guard refusal events are not
   buffered on the machine across outages yet).
