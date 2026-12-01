@@ -836,6 +836,11 @@ pub enum EventKind {
         /// Additive: ledgers written before this field replay unchanged.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         about: Option<String>,
+        /// The studio role a stage-initiated `consult` is for (`"for"` in
+        /// JSON). Additive: ledgers written before this field replay
+        /// unchanged.
+        #[serde(default, rename = "for", skip_serializing_if = "Option::is_none")]
+        for_role: Option<String>,
     },
     /// `target` is the seq of the `message.queued` event.
     #[serde(rename = "message.delivered")]

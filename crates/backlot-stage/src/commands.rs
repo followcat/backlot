@@ -366,10 +366,10 @@ pub(crate) fn tell_cmd(
                         && m.purpose.as_deref() == Some("consult")
                 })
                 .ok_or_else(|| Fail::usage(format!("no unanswered consult #{target}")))?;
-            if consult.from != to {
+            let expected = backlot_model::wanted::consult_target(consult);
+            if expected != to {
                 return Err(Fail::usage(format!(
-                    "consult #{target} belongs to {}; answer {} instead",
-                    consult.from, consult.from
+                    "consult #{target} belongs to {expected}; answer {expected} instead",
                 )));
             }
             if backlot_model::wanted::consult_answered(state, target) {
@@ -385,6 +385,7 @@ pub(crate) fn tell_cmd(
                     purpose: Some("consult-answer".into()),
                     source_seq: Some(target),
                     about: None,
+                    for_role: None,
                 },
                 by,
                 vec![pf],
@@ -442,6 +443,7 @@ pub(crate) fn tell_cmd(
                     purpose: Some("consult".into()),
                     source_seq: None,
                     about: None,
+                    for_role: None,
                 },
                 by,
                 vec![pf],
@@ -479,6 +481,7 @@ fn message_cmd(
                 purpose: purpose.map(String::from),
                 source_seq: None,
                 about: None,
+                for_role: None,
             },
             by,
             vec![pf],
@@ -501,6 +504,7 @@ pub(crate) fn ask_cmd(by: EventBy, file: PathBuf) -> Result<PendingBuilder, Fail
                 purpose: None,
                 source_seq: None,
                 about: None,
+                for_role: None,
             },
             by,
             vec![pf],
@@ -789,6 +793,7 @@ pub fn build(caller: &Caller, cmd: Cmd, env: &Env, base: &Path) -> Result<Pendin
                     purpose: Some("plan".into()),
                     source_seq: None,
                                     about: None,
+                                    for_role: None,
 },
                 by,
                 Vec::new(),

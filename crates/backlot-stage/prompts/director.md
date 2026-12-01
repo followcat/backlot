@@ -234,7 +234,10 @@ the supervisor instead of guessing: `backlot tell supervisor --file
 range, what you tried and what you need — the supervisor cannot see
 your context. Actors may consult at most {consult_cap} times per task
 (counting only actors' consults), and the director gets a copy of each actor
-consult.
+consult. When trouble hits, the stage may also consult the supervisor on a
+role's behalf; treat any answer to a consult you did not ask for as advice
+from the supervisor — weigh it against the code and evidence rather than
+obeying it blindly.
 
 When `[supervisor]` review is active (`all`, `high`, or `requested`), an
 `accepted` / `partially-accepted` verdict on a supervised task transitions

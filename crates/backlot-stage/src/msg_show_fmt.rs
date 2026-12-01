@@ -225,10 +225,17 @@ pub(crate) fn format_findings(task: &str, delivery: u32, findings: &[Finding]) -
 
 /// Render one studio message in plain text for humans and role terminals.
 pub(crate) fn render_text(view: &MsgView) -> String {
+    let from_label = match &view.for_role {
+        Some(target) => format!("from {} for {}", view.from, target),
+        None => view.from.clone(),
+    };
     let mut out = format!(
         "#{} · {} · {} -> {} · {}\n",
-        view.seq, view.kind, view.from, view.to, view.when
+        view.seq, view.kind, from_label, view.to, view.when
     );
+    if let Some(target) = &view.for_role {
+        let _ = writeln!(out, "For: {target}");
+    }
     if let Some(rb) = &view.recorded_by {
         let _ = writeln!(out, "Recorded by: {rb}");
     }

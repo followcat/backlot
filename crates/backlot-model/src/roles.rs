@@ -133,9 +133,13 @@ pub fn check(state: &StudioState, new: &NewEvent) -> Result<(), Refusal> {
             {
                 Ok(())
             }
-            EventKind::MessageQueued { to, purpose, .. }
-                if purpose.as_deref().is_none_or(|p| p == "ask")
-                    || (purpose.as_deref() == Some("consult") && to == "supervisor") =>
+            EventKind::MessageQueued {
+                to,
+                purpose,
+                for_role: None,
+                ..
+            } if purpose.as_deref().is_none_or(|p| p == "ask")
+                || (purpose.as_deref() == Some("consult") && to == "supervisor") =>
             {
                 Ok(())
             }
@@ -150,7 +154,12 @@ pub fn check(state: &StudioState, new: &NewEvent) -> Result<(), Refusal> {
     }
     if role == "supervisor" {
         let ok = match &new.kind {
-            EventKind::MessageQueued { to, purpose, .. } => {
+            EventKind::MessageQueued {
+                to,
+                purpose,
+                for_role: None,
+                ..
+            } => {
                 (purpose.as_deref() == Some("consult-answer"))
                     || (to == "user" && matches!(purpose.as_deref(), None | Some("ask")))
             }
@@ -179,9 +188,11 @@ pub fn check(state: &StudioState, new: &NewEvent) -> Result<(), Refusal> {
                 slot: DesignSlot::Proposal | DesignSlot::Supplement,
                 ..
             } => true,
-            EventKind::MessageQueued { purpose, .. } => {
-                purpose.as_deref().is_none_or(|p| p == "ask")
-            }
+            EventKind::MessageQueued {
+                purpose,
+                for_role: None,
+                ..
+            } => purpose.as_deref().is_none_or(|p| p == "ask"),
             EventKind::RoleProgress {
                 role: target,
                 task: None,
@@ -344,6 +355,11 @@ pub fn check(state: &StudioState, new: &NewEvent) -> Result<(), Refusal> {
         } if purpose == "coach" => {
             return Err(cannot(role, who_can(&new.kind)));
         }
+        EventKind::MessageQueued {
+            for_role: Some(_), ..
+        } if role != "stage" => {
+            return Err(cannot(role, who_can(&new.kind)));
+        }
         _ => {}
     }
     Ok(())
@@ -403,8 +419,12 @@ fn who_can(kind: &EventKind) -> &'static str {
         | EventKind::Correction { .. } => "the user, the producer or the director",
         EventKind::DisputeDecided { .. } => "the user",
         EventKind::Unknown { .. } => "nobody (read-only unknown record)",
-        EventKind::MessageQueued { purpose, .. } => {
-            if purpose.is_none() {
+        EventKind::MessageQueued {
+            purpose, for_role, ..
+        } => {
+            if for_role.is_some() {
+                "the stage"
+            } else if purpose.is_none() {
                 "a person"
             } else if matches!(purpose.as_deref(), Some("decision") | Some("repo_note")) {
                 "the user, the producer or the director"

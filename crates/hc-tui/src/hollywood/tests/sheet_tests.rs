@@ -193,6 +193,7 @@ fn ask_answered_drops_asks_and_waiting_count_while_exchange_keeps_question() {
             purpose: Some("ask".into()),
             source_seq: None,
             about: None,
+            for_role: None,
         },
     ));
     let mut snippets = BTreeMap::new();

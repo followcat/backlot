@@ -93,6 +93,7 @@ fn dispatch_ev() -> EventKind {
         purpose: Some("dispatch".into()),
         source_seq: None,
         about: None,
+        for_role: None,
     }
 }
 
@@ -291,6 +292,7 @@ fn intra_round_order_and_user_input_and_supplement_refs_enforced() {
             purpose: None,
             source_seq: None,
             about: None,
+            for_role: None,
         },
     ));
     let waiting_user = replay(&events);

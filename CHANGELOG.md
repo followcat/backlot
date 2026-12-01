@@ -13,11 +13,17 @@ v0.1.20), see [hc-tui's changelog](https://github.com/followcat/hc-tui/blob/main
 ### Added
 
 - **The supervisor now reviews every accepted delivery by default.** When a studio casts `[supervisor]`, accepting a delivery sends it to a read-only supervisor audit (`review = "all"` by default, or `"high"`, `"requested"` with `--supervised` / `backlot task supervise`, or `"off"`) before the work can reach integration or close the studio. The supervisor needs concrete evidence (a failing command, reproduction, or acceptance mismatch) to send work back with `changes-requested`, and a director, producer, or you can `backlot dispute` a rejection once so you decide on a Call Sheet card whether to overrule it or uphold rework; if an audit is abandoned, fails twice, or `[supervisor]` is removed, the accept completes with a low-noise `supervision skipped` notice.
+- **The supervisor now steps in when a task is in trouble.** In a studio with a supervisor, when the director sends a delivery back for rework, or an actor or the director gets stuck (stalled, looping or making no progress), backlot asks the supervisor automatically. It writes down the task, the commits, the review or the stuck screen, and the supervisor's advice goes to the role doing the work; for an actor, the director gets a copy. backlot asks at most once per round or stall, never twice while an answer is still owed, and at most three times per task (or for the director). The question closes by itself if the task finishes first.
+
+### Fixed
+
+- **The "Agent skill out of date" notice no longer comes back after you install.** On a machine that runs `backlot server`, a new version did not refresh the agent skill copies when it started, as a stage does, so every agent read out of date after an upgrade. The notice's install did work, but the server re-checked only every ten minutes, so the notice kept returning. The server now refreshes the copies when it starts and re-checks as soon as an install changes them.
+
+## 0.6.2 — 2026-12-01
 
 ### Fixed
 
 - **An agy role waiting on its own background task reads working, not idle.** agy ends a turn while a command it started in the background (its footer shows `1 task(s)`) keeps running. The Lot and the Call Sheet now show the role as working, as hc-tui does, instead of idle, and it is not nudged while it waits. Devin is treated the same way.
-
 - **`server adopt` brings your approved repository notes along.** It moved the studios, Hollywood, the archive and the config, but left `repo-notes/` behind, so the server would have started without the notes you approved. It also left the account quota stalls (`accounts.json`), the machine version stamps (`machines/`) and the live role states (`live.json`) behind; without the last one, Hollywood and the roles would have stopped seeing who is working. All four now move with the rest.
 
 ## 0.6.1 — 2026-12-01

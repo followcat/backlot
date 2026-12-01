@@ -33,6 +33,7 @@ fn dispatch() -> EventKind {
         purpose: Some("dispatch".into()),
         source_seq: None,
         about: None,
+        for_role: None,
     }
 }
 
@@ -173,6 +174,7 @@ fn ledger(usage: Option<Usage>) -> Vec<Event> {
                 purpose: Some("ask".into()),
                 source_seq: None,
                 about: None,
+                for_role: None,
             },
         ),
         evt(

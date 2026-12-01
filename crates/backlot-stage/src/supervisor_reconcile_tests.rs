@@ -29,6 +29,7 @@ fn consult(seq: u64) -> Event {
             purpose: Some("consult".into()),
             source_seq: None,
             about: None,
+            for_role: None,
         },
     )
 }

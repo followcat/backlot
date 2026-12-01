@@ -475,6 +475,7 @@ fn record_resume(
                 purpose: Some("prompt".into()),
                 source_seq: None,
                 about: None,
+                for_role: None,
             })
         }
         None => None,

@@ -49,6 +49,11 @@ fn change_at(state: &StudioState, seq: u64) -> Option<&Task> {
 /// label or a missing source record is left alone: the table
 /// drops only what it can prove.
 pub(crate) fn stale_reason(state: &StudioState, m: &Message) -> Option<&'static str> {
+    if m.purpose.as_deref() == Some("consult")
+        && backlot_model::wanted::consult_answered(state, m.seq)
+    {
+        return Some("no longer wanted");
+    }
     let seq = m.source_seq?;
     if m.purpose.as_deref() == Some("coach") {
         if state.finished.is_some() {

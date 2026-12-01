@@ -114,6 +114,7 @@ fn unstarted_recast_writer_is_standby_until_plan_and_start() {
             purpose: Some("plan".into()),
             source_seq: None,
             about: None,
+            for_role: None,
         },
     ));
     events.push(live_role(

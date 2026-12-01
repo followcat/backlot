@@ -210,6 +210,8 @@ mod tell_guard;
 mod transcript;
 mod transcript_ext;
 mod transcript_runners;
+mod trouble;
+mod trouble_body;
 mod verbs;
 mod verbs_card_show;
 mod verbs_decide;
@@ -554,6 +556,10 @@ mod supervisor_review_tests;
 mod supervisor_tests;
 #[cfg(test)]
 mod tell_guard_tests;
+#[cfg(test)]
+mod trouble_routing_tests;
+#[cfg(test)]
+mod trouble_tests;
 #[cfg(test)]
 mod trust_tests;
 #[cfg(test)]

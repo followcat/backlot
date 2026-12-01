@@ -153,6 +153,7 @@ async fn a_delivery_send_issues_one_terminal_send() {
                     // second item; without one this is the only send.
                     source_seq: None,
                     about: None,
+                    for_role: None,
                 },
             ),
             files: Vec::new(),

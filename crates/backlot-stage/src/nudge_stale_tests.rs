@@ -203,6 +203,7 @@ async fn an_outward_refusal_also_clears_once_its_role_gets_new_work() {
             purpose: None,
             source_seq: None,
             about: None,
+            for_role: None,
         },
     );
     record(

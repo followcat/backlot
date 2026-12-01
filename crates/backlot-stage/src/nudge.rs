@@ -484,6 +484,7 @@ impl Stage {
                             purpose: Some("nudge".into()),
                             source_seq: Some(step.key),
                             about: None,
+                            for_role: None,
                         },
                     )?;
                     eprintln!(
@@ -508,6 +509,7 @@ impl Stage {
                             purpose: Some("nudge".into()),
                             source_seq: Some(step.key),
                             about: None,
+                            for_role: None,
                         },
                     )?;
                     eprintln!(

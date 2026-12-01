@@ -123,6 +123,32 @@ pub fn validate(state: &StudioState, new: &NewEvent) -> Result<(), Refusal> {
             }
             Ok(())
         }
+        EventKind::MessageQueued {
+            to,
+            purpose,
+            for_role,
+            ..
+        } if for_role.is_some()
+            || (new.by.role == "stage" && purpose.as_deref() == Some("consult")) =>
+        {
+            require_studio(state)?;
+            let Some(target) = for_role.as_deref() else {
+                return Err(Refusal::InvalidOutward(
+                    "a stage consult requires `for` naming the role".into(),
+                ));
+            };
+            if new.by.role != "stage"
+                || to != "supervisor"
+                || purpose.as_deref() != Some("consult")
+                || target.trim().is_empty()
+                || matches!(target, "stage" | "supervisor" | "user" | "hollywood")
+            {
+                return Err(Refusal::InvalidOutward(
+                    "`for` may only name a studio role on a stage consult to supervisor".into(),
+                ));
+            }
+            Ok(())
+        }
         // A plain `tell` wakes a closed fixed role (the wanted set
         // reads it), but an actor whose task is already terminal is
         // never woken: the message would sit undelivered forever.

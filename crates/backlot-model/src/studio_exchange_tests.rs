@@ -27,6 +27,7 @@ fn msg(
         file: file.map(String::from),
         purpose: purpose.map(String::from),
         source_seq,
+        for_role: None,
         delivered: false,
         dropped: false,
         dropped_reason: None,
@@ -358,6 +359,7 @@ fn role_asks_clears_when_the_role_acts_after_it() {
             purpose: Some("ask".into()),
             source_seq: None,
             about: None,
+            for_role: None,
         },
     ));
     events.push(ev(
@@ -402,6 +404,7 @@ fn a_stage_written_event_does_not_answer_the_role() {
             purpose: Some("ask".into()),
             source_seq: None,
             about: None,
+            for_role: None,
         },
     ));
     events.push(ev(
@@ -450,6 +453,7 @@ fn finishing_clears_the_open_question() {
             purpose: Some("ask".into()),
             source_seq: None,
             about: None,
+            for_role: None,
         },
     ));
     // The requirement and the task land before the question, so the
@@ -560,6 +564,7 @@ fn ask_answered_clears_asks_without_hiding_the_exchange_question() {
             purpose: Some("ask".into()),
             source_seq: None,
             about: None,
+            for_role: None,
         },
     ));
     let mut snippets = BTreeMap::new();
@@ -629,6 +634,7 @@ fn restart_recast_resume_and_progress_after_ask_do_not_clear_it() {
             purpose: Some("ask".into()),
             source_seq: None,
             about: None,
+            for_role: None,
         },
     ));
     events.push(ev(
@@ -715,6 +721,7 @@ fn role_stage_touch_seq_tracks_terminal_writes_and_lifecycle_since_ask() {
             purpose: Some("ask".into()),
             source_seq: None,
             about: None,
+            for_role: None,
         },
     ));
     events.push(ev(
@@ -726,6 +733,7 @@ fn role_stage_touch_seq_tracks_terminal_writes_and_lifecycle_since_ask() {
             purpose: Some("ask".into()),
             source_seq: None,
             about: None,
+            for_role: None,
         },
     ));
     events.push(ev(12, "stage", EventKind::MessageDelivered { target: 5 }));
