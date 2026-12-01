@@ -929,6 +929,40 @@ fn the_director_prompt_teaches_parallel_actors() {
     );
 }
 
+/// The producer never asks whether to start a plan: it briefs the plan
+/// as it dispatches, for an investigation and for a large feature plan
+/// alike. The kind is its own choice too.
+#[test]
+fn the_producer_dispatches_with_a_briefing_not_an_ask() {
+    use backlot_model::event::StudioKind;
+    let producer = template(RoleKind::Producer);
+    assert!(!producer.contains("dispatch once they agree"), "{producer}");
+    assert!(!producer.contains("ask whether to start in this direction"));
+    for kind in [
+        StudioKind::Investigate,
+        StudioKind::Feature,
+        StudioKind::Fix,
+        StudioKind::Review,
+    ] {
+        for role in [RoleKind::Producer, RoleKind::Writer, RoleKind::Director] {
+            let body = crate::playbook::body(Some(kind), role);
+            assert!(
+                !body.contains("ask whether to proceed"),
+                "{kind:?} {role:?}: {body}"
+            );
+            assert!(
+                !body.contains("direction check"),
+                "{kind:?} {role:?}: {body}"
+            );
+        }
+    }
+    let none = crate::playbook::body(None, RoleKind::Producer);
+    assert!(
+        none.contains("Don't ask the person to confirm it."),
+        "{none}"
+    );
+}
+
 /// The producer reports the studio ready and never finishes it: the
 /// person finishes from the lot.
 /// The person steers from what the producer tells them: milestone
@@ -945,7 +979,7 @@ fn person_facing_messages_carry_findings_and_a_recommendation() {
         "Correction: …",
         "what needs the\n  person, with your recommendation",
         "is one closing line at most",
-        "brief the\n  plan and ask whether to start in this direction",
+        "don't ask whether to start: brief the plan as you\n  dispatch",
         "the question and your recommendation",
         "Never offer bare options",
     ] {
@@ -1517,7 +1551,7 @@ fn design_gate_off_omits_design_section_byte_identically() {
         (
             RoleKind::Producer,
             "producer",
-            9474usize,
+            9750usize,
             "`--false-positive` when the stop was a false alarm).\n",
         ),
         (

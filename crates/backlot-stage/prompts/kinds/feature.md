@@ -2,7 +2,7 @@
 
 ### Building a feature
 
-- Direction check before dispatch: always for a plan of three tasks or more.
+- For a plan of three tasks or more, brief the direction as you dispatch. Ask first only when the plan chooses between scopes the requirement left open, with your recommendation.
 - Every UX choice you put to the person comes with a recommendation and its cost.
 - A UI change attaches screen evidence to its delivery: a capture file or terminal capture text, taken in a scratch environment.
 - At ready, write `pr.md` and ask for the push and PR card with `backlot ask --run --why <reason> -- git push origin <branch>`; the screenshots travel with it.
@@ -21,7 +21,7 @@
 ### Planning a feature
 
 - Write the plan and acceptance list so each task can be delivered and reviewed alone.
-- For a plan of three tasks or more, mark it as needing the person's direction check before dispatch.
+- For a plan of three tasks or more, name any scope choice the requirement left open, so the producer can put it to the person.
 - Every UX decision in the acceptance list carries a recommendation and the alternative it costs.
 - A UI acceptance item requires screen evidence captured in a scratch environment.
 

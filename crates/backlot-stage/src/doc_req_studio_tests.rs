@@ -359,10 +359,9 @@ fn remote_studio_new_records_the_kind() {
     }
 }
 
-/// `--server … studio kind` records `studio.kind`. The person may
-/// record it; the producer may write down what the person agreed,
-/// citing `Binding: #<seq>`; without that citation the producer is
-/// refused over the server exactly as on the host.
+/// `--server … studio kind` records `studio.kind`. The person and the
+/// producer may record it (the producer chooses it without asking);
+/// another role is refused over the server exactly as on the host.
 #[test]
 fn remote_studio_kind_records_the_event_and_applies_the_role_rules() {
     use backlot_model::event::StudioKind;
@@ -412,10 +411,12 @@ fn remote_studio_kind_records_the_event_and_applies_the_role_rules() {
         None,
     );
 
-    // Without the citation the producer is refused over the server.
-    let refused_line =
-        err_line(&server.send(&set(StudioKind::Fix, "agreed", Some("producer")), None));
-    assert!(refused_line.contains("Binding"), "{refused_line}");
+    // The producer chooses the kind itself, with no citation, over the
+    // server as on the host.
+    server.typed::<StudioKindResult>(
+        &set(StudioKind::Fix, "the ask is a bug", Some("producer")),
+        None,
+    );
 
     // A writer may not record the kind at all.
     let writer = err_line(&server.send(&set(StudioKind::Review, "agreed", Some("writer")), None));
@@ -436,10 +437,17 @@ fn remote_studio_kind_records_the_event_and_applies_the_role_rules() {
             ..
         }
     )));
+    assert!(events.iter().any(|e| matches!(
+        e.kind,
+        backlot_model::EventKind::StudioKindSet {
+            studio_kind: StudioKind::Fix,
+            ..
+        }
+    )));
     assert!(!events.iter().any(|e| matches!(
         e.kind,
         backlot_model::EventKind::StudioKindSet {
-            studio_kind: StudioKind::Fix | StudioKind::Review,
+            studio_kind: StudioKind::Review,
             ..
         }
     )));

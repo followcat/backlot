@@ -1,23 +1,23 @@
 # Working a studio by kind
 
-A studio starts from one sentence. The producer proposes a **kind** — `fix`, `feature`,
-`investigate` or `review` — and you confirm it or change it. The kind sets the flow, the
-templates, the evidence and the questions you are asked, so the same cast does the right work
-instead of a generic rush to code. A studio without a kind still runs; its producer proposes one
-in its first briefing, and records it once you agree.
+A studio starts from one sentence. The producer chooses a **kind** — `fix`, `feature`,
+`investigate` or `review` — records it and names it in its briefing; it never stops to ask you.
+You can change it any time. The kind sets the flow, the templates, the evidence and the questions
+you are asked, so the same cast does the right work instead of a generic rush to code. A studio
+without a kind still runs until its producer records one.
 
 ```sh
 backlot studio new --title "Owed loop" --repo /home/user/acme-shop --cast cast.toml --kind fix
-backlot studio kind --kind feature --reason "Binding: #12 the person chose feature"
+backlot studio kind --kind feature --reason "the ask adds a new screen"
 ```
 
 `studio new --kind` writes `studio.created` with the kind. `studio kind` records a later
-`studio.kind` change: you may run it, and the producer may run it to write down what you agreed
-(citing the message in `reason`). `backlot status` and the summary document both show the current
+`studio.kind` change: the producer chooses the kind and records it with a one-line reason, without
+asking you, and names it in its next briefing; you may change it any time the same way. `backlot status` and the summary document both show the current
 kind.
 
 From hc-tui's New Studio dialog the kind is the **Kind** field on step 2, beside the title and the
-build brief: `let the producer propose` (the default, no `--kind`), `fix`, `feature`, `investigate`
+build brief: `let the producer choose` (the default, no `--kind`), `fix`, `feature`, `investigate`
 or `review`. `space` opens the list, `←`/`→` cycle it, and a click opens it. The choice rides
 `--kind <k>` on the `studio new` run — locally and over a server alike — and is never remembered:
 every studio starts at the default. A studio with a kind shows a short tag beside its title — `fix`,
@@ -38,19 +38,22 @@ kindless studio shows none, and at a narrow width the tag drops before the title
 
 ## feature — a new behaviour
 
-- **Flow.** Plan, then a direction check before dispatch — always for a plan of three tasks or
-  more. Independent tasks run in parallel. Every UX choice reaches you with a recommendation.
+- **Flow.** Plan, then dispatch with a direction briefing; you are asked first only when the plan
+  chooses between scopes the requirement left open. Independent tasks run in parallel. Every UX
+  choice reaches you with a recommendation.
 - **Example.** Saved carts for acme-shop: a plan with the storage, the API and the cart page; a
-  direction check; parallel tasks; a review; and a screen capture of the page in place.
+  direction briefing; parallel tasks; a review; and a screen capture of the page in place.
 - **Deliverable.** A branch, a PR draft, and the screenshots.
-- **You decide.** The direction, and each UX choice with its recommendation.
+- **You decide.** A scope the requirement left open, and each UX choice with its recommendation.
+  You can redirect the plan at any time with a tell.
 
 ## investigate — a question, answered with evidence
 
 - **Flow.** The plan states the question, a hypotheses table and an evidence plan. Every data
   source and access need comes to you in one ask, up front, with a recommendation. Findings carry a
   confidence level; measurements carry numbers; options carry their costs. Product code does not
-  change unless you approve an option.
+  change unless you approve an option. The producer briefs the evidence plan as it dispatches,
+  without asking whether to start; redirect it any time with a tell.
 - **Example.** Why did acme-shop's search get slower last week: the index or the new ranking?
   Measurements with numbers, two options with costs, no code change.
 - **Deliverable.** A findings report under `reports/`.

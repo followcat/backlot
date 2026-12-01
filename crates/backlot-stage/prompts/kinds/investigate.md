@@ -4,7 +4,7 @@
 
 - Open the plan with the question, a hypotheses table and an evidence plan; no product code is written.
 - Ask the person for every data source and access need in one ask, up front, with `backlot tell user --file <file> --ask` and your recommendation.
-- Direction check always: brief the evidence plan and ask whether to proceed before dispatch.
+- Brief the evidence plan as you dispatch, without asking first. The work is read-only, so the person redirects with a tell.
 - Findings carry a confidence level, measurements carry numbers, and options carry their costs.
 - Do not change product code unless the person approves an option; the deliverable is a report under `reports/`.
 

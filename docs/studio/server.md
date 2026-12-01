@@ -52,9 +52,8 @@ A client on another machine (`--server host-a[/backlot]`, `BACKLOT_SERVER`, or `
   `--kind <k>` travels on the same request, so `--server … studio new --kind fix` records the
   kind on `studio.created` exactly as it would run on the host.
 - `studio kind --kind <k> --reason <r>` travels the same way: the request carries the declared
-  caller, and the hub applies the host's own role and reason rules — you may record it, and the
-  producer may write down what you agreed citing `Binding: #<seq>`; a producer without that
-  citation, or another role, is refused over the server just as on the host.
+  caller, and the hub applies the host's own role and reason rules — you and the producer may
+  record it; another role is refused over the server just as on the host.
 - `studio finish` is the person's verb; the queue's caller is `user`.
 - `studio delete` and `studio prune` are reviewed. Their dry run (also over the queue)
   returns `{ report, confirm_token }` where `confirm_token = sha256(canonical JSON of the

@@ -872,11 +872,6 @@ pub fn validate(state: &StudioState, new: &NewEvent) -> Result<(), Refusal> {
             if reason.trim().is_empty() {
                 return Err(Refusal::EmptyKindReason);
             }
-            // The producer records a kind only to write down what the
-            // person agreed, and cites it.
-            if new.by.role == "producer" && !reason.contains("Binding: #") {
-                return Err(Refusal::KindNeedsBinding);
-            }
             Ok(())
         }
         // The stage records the machine base once, on the first

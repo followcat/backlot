@@ -334,8 +334,8 @@ pub enum ReqAction {
         dry_run: bool,
     },
     /// `studio kind --kind <k> --reason <r>`: the person records or
-    /// changes the studio's kind, or the producer writes down what the
-    /// person agreed (citing `Binding: #<seq>`). `as_role` is the
+    /// changes the studio's kind, or the producer records the kind it
+    /// chose. `as_role` is the
     /// caller the local CLI would resolve from `--as`/`BACKLOT_ROLE`;
     /// the stage applies the same role gate and reason rule.
     #[serde(rename = "studio-kind")]
