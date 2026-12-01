@@ -118,6 +118,7 @@ pub(super) fn new_studio(seq: Option<u64>) -> Value {
         title: "Acme shop".into(),
         repo: "/home/user/acme-shop".into(),
         dry_run: seq.is_none(),
+        members_plan: Vec::new(),
         seq,
         ask_seq: seq.map(|_| 2),
         first_message: seq.is_none().then(|| "Build the shop".into()),

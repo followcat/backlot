@@ -10,6 +10,16 @@ v0.1.20), see [hc-tui's changelog](https://github.com/followcat/hc-tui/blob/main
 
 ## Unreleased
 
+### Added
+
+- **A studio over repositories in several places, built from one card.** `studio new` and Hollywood's `studio-new` card take `--member [<name>=]<path>[#<ref>]` (an existing repository at a branch, commit or freshly fetched `origin/<branch>`) and `--new-repo <name>[#<branch>]` (a new empty repository), repeatable. Applying the card builds the workspace under the studio's own directory: each member is a detached worktree, so your checkouts and branches stay as they were, and any failure undoes everything it built. `--dry-run` and the card show one plan line per member. Hollywood no longer asks you to run shell commands to prepare repositories. `studio delete` removes clean member worktrees and keeps (and names) dirty ones. Not yet with `--machine`. See [docs/studio/guide.md](docs/studio/guide.md#what-you-need).
+
+## 0.5.5 — 2026-12-01
+
+### Fixed
+
+- **An agy role's work area no longer reads dirty.** backlot writes `.agy-settings.json` into every agy work area at launch but never excluded it from git, so `git status` showed it as untracked: a readonly audit stopped on the "dirty" tree and a role asked the person to edit `.git/info/exclude` by hand. The file is now added to the repository's exclude on every launch and resume, including work areas an earlier launch already wrote, unless the repository tracks it.
+
 ## 0.5.4 — 2026-12-01
 
 ### Added

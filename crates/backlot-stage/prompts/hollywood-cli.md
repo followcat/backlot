@@ -28,14 +28,14 @@ only for a command it does not list. Read-only anywhere: `backlot help`,
 - `backlot progress [--kind finding|decision|milestone] (<line> | --file <f> | --text <msg> | --stdin)`
   flags: --kind --file --text --stdin
 
-- `backlot studio new --title <t> --repo <path> --cast <file.toml> [--ask <text> | --ask-file <f>] [--mode standard|experimental] [--kind fix|feature|investigate|review] [--machine <name>] [--dry-run]`
-  flags: --title --repo --cast --ask --ask-file --mode --kind --machine --dry-run
+- `backlot studio new --title <t> (--repo <path> | --member [<name>=]<path>[#<ref>]... | --new-repo <name>[#<branch>]...) --cast <file.toml> [--ask <text> | --ask-file <f>] [--mode standard|experimental] [--kind fix|feature|investigate|review] [--machine <name>] [--dry-run]`
+  flags: --title --repo --member --new-repo --cast --ask --ask-file --mode --kind --machine --dry-run
 
 - `backlot studio cast set --file <file.toml> [--dry-run] [--json]`
   flags: --file --dry-run --json
 
-- `backlot hollywood propose <action> [--studio <s>] [--task <t>] [--person <role>] [--level low|normal|high] [--runner <r>] [--model <m>] [--effort <e>] [--title <t>] [--repo <path>] [--id <slug>] [--text <text>] [--cast <f>] [--brief <f>] [--fresh] [--file <f>] [--answers <seqs>] --why <line>`
-  flags: --studio --task --person --level --runner --model --effort --title --repo --id --text --cast --brief --fresh --file --answers --why
+- `backlot hollywood propose <action> [--studio <s>] [--task <t>] [--person <role>] [--level low|normal|high] [--runner <r>] [--model <m>] [--effort <e>] [--title <t>] [--repo <path>] [--member [<name>=]<path>[#<ref>]] [--new-repo <name>[#<branch>]] [--id <slug>] [--text <text>] [--cast <f>] [--brief <f>] [--fresh] [--file <f>] [--answers <seqs>] --why <line>`
+  flags: --studio --task --person --level --runner --model --effort --title --repo --member --new-repo --id --text --cast --brief --fresh --file --answers --why
   actions: studio-new | close | reopen | reopen-studio | priority | pause | resume | abandon | recast | restart | cast | setup | repo-note
   example (`propose setup`): `backlot hollywood propose setup --runner claude --model claude-opus-5-5 --effort xhigh --why "switch agent"`
   examples: `propose restart --studio <s> --person <key> [--fresh] --why "stuck"`,

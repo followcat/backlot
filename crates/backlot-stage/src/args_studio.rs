@@ -20,6 +20,8 @@ pub(crate) fn studio_new(common: &mut Common, it: &mut It) -> Result<(Common, Cm
     let mut init = false;
     let mut no_git = false;
     let mut machine = None;
+    let mut members = Vec::new();
+    let mut new_repos = Vec::new();
     // `--ask <text>` / `--ask-file <f>` — the wizard's first message
     // to the producer; one source only.
     let mut ask_text = None;
@@ -56,6 +58,22 @@ pub(crate) fn studio_new(common: &mut Common, it: &mut It) -> Result<(Common, Cm
             "--interactive" => interactive = true,
             "--init" => init = true,
             "--no-git" => no_git = true,
+            "--member" => {
+                let raw = it.value("--member", U_STUDIO)?;
+                members.push(crate::members::parse_member_spec(&raw)?);
+            }
+            _ if eq(&arg, "--member").is_some() => {
+                let raw = eq(&arg, "--member").unwrap_or_default();
+                members.push(crate::members::parse_member_spec(raw)?);
+            }
+            "--new-repo" => {
+                let raw = it.value("--new-repo", U_STUDIO)?;
+                new_repos.push(crate::members::parse_new_repo_spec(&raw)?);
+            }
+            _ if eq(&arg, "--new-repo").is_some() => {
+                let raw = eq(&arg, "--new-repo").unwrap_or_default();
+                new_repos.push(crate::members::parse_new_repo_spec(raw)?);
+            }
             "--machine" => machine = Some(machine_name(it.value("--machine", U_STUDIO)?)?),
             _ if eq(&arg, "--machine").is_some() => {
                 machine = Some(machine_name(
@@ -80,6 +98,33 @@ pub(crate) fn studio_new(common: &mut Common, it: &mut It) -> Result<(Common, Cm
         (None, Some(file)) => Some(TextSource::File(file)),
         _ => None,
     };
+    let has_members = !members.is_empty() || !new_repos.is_empty();
+    if has_members {
+        if repo.is_some() {
+            return Err(usage(
+                "--member/--new-repo cannot be combined with --repo",
+                U_STUDIO,
+            ));
+        }
+        if init || no_git {
+            return Err(usage(
+                "--member/--new-repo cannot be combined with --init or --no-git",
+                U_STUDIO,
+            ));
+        }
+        if interactive {
+            return Err(usage(
+                "--member/--new-repo cannot be combined with --interactive",
+                U_STUDIO,
+            ));
+        }
+        if machine.is_some() {
+            return Err(Fail::refused(
+                "--member/--new-repo cannot be combined with --machine; run without --machine",
+            ));
+        }
+        crate::members::check_unique_names(&members, &new_repos)?;
+    }
     if common.remote.is_some() {
         return Err(Fail::refused(
             "remote studio placement is Phase 2; create studios on the server host",
@@ -104,15 +149,23 @@ pub(crate) fn studio_new(common: &mut Common, it: &mut It) -> Result<(Common, Cm
             kind,
             init,
             no_git,
+            members,
+            new_repos,
             ask,
             machine,
         },
         false => {
-            let repo = repo.ok_or_else(|| usage("missing --repo", U_STUDIO))?;
-            check_repo_absolute(&repo)?;
+            let repo = if has_members {
+                None
+            } else {
+                let r = repo
+                    .ok_or_else(|| usage("missing --repo (or --member / --new-repo)", U_STUDIO))?;
+                check_repo_absolute(&r)?;
+                Some(r)
+            };
             Cmd::StudioNew {
                 title: Some(title.ok_or_else(|| usage("missing --title", U_STUDIO))?),
-                repo: Some(repo),
+                repo,
                 cast_file: Some(cast_file.ok_or_else(|| usage("missing --cast", U_STUDIO))?),
                 dry_run,
                 interactive: false,
@@ -120,6 +173,8 @@ pub(crate) fn studio_new(common: &mut Common, it: &mut It) -> Result<(Common, Cm
                 kind,
                 init,
                 no_git,
+                members,
+                new_repos,
                 ask,
                 machine,
             }

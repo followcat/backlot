@@ -10,23 +10,14 @@
 
 use std::path::Path;
 
+use backlot_model::members::{MemberSpec, NewRepoSpec};
+
 use crate::cli::{Env, Fail, check_studio_name};
 use crate::commands::read_cast;
 pub use crate::paths::Binding;
 use crate::store;
 
-/// The draft, checked end to end. `base` is the state directory the
-/// studio would live under; `init`/`no_git` are the `--init`/`--no-git`
-/// flags, which only a plain directory may use.
-pub fn check(
-    base: &Path,
-    name: &str,
-    repo: &str,
-    cast_path: &Path,
-    env: &Env,
-    init: bool,
-    no_git: bool,
-) -> Result<Binding, Fail> {
+fn check_name_free(base: &Path, name: &str) -> Result<(), Fail> {
     check_studio_name(name)
         .map_err(|_| Fail::usage(format!("bad studio name '{name}': want [a-z0-9_-]{{1,16}}")))?;
     // `hollywood` names the overseer's ledger beside `studios/` —
@@ -41,17 +32,22 @@ pub fn check(
             "a studio named '{name}' already exists"
         )));
     }
-    // The check runs where the repository lives; a remote draft never
-    // canonicalizes a hub path against the client.
-    let repo = crate::args_studio::canonical_repo(repo);
-    let binding = crate::paths::check(&repo, init, no_git)?;
+    Ok(())
+}
+
+fn check_cast_and_runners(
+    base: &Path,
+    cast_path: &Path,
+    env: &Env,
+    disallow_checks: bool,
+) -> Result<(), Fail> {
     let cast = read_cast(cast_path)?;
     // The check declarations compile here too — a broken `run` would
     // be the stage's first attention otherwise. Declared checks need
     // one repository (D10) — a workspace or a no-git studio has none
     // to detach a check worktree from.
     crate::checks::declarations(&cast.check_env, &cast.checks)?;
-    if !cast.checks.is_empty() && (binding.no_git || !binding.members.is_empty()) {
+    if !cast.checks.is_empty() && disallow_checks {
         return Err(Fail::refused(
             "[[checks]] need a single git repository — a workspace or no-git studio cannot run them",
         ));
@@ -60,7 +56,51 @@ pub fn check(
     // file that resolves under the PATH a launch gets.
     let named = crate::commands::cast_runners(&cast);
     check_runners(base, &named, env)?;
+    Ok(())
+}
+
+/// The draft, checked end to end. `base` is the state directory the
+/// studio would live under; `init`/`no_git` are the `--init`/`--no-git`
+/// flags, which only a plain directory may use.
+pub fn check(
+    base: &Path,
+    name: &str,
+    repo: &str,
+    cast_path: &Path,
+    env: &Env,
+    init: bool,
+    no_git: bool,
+) -> Result<Binding, Fail> {
+    check_name_free(base, name)?;
+    // The check runs where the repository lives; a remote draft never
+    // canonicalizes a hub path against the client.
+    let repo = crate::args_studio::canonical_repo(repo);
+    let binding = crate::paths::check(&repo, init, no_git)?;
+    check_cast_and_runners(
+        base,
+        cast_path,
+        env,
+        binding.no_git || !binding.members.is_empty(),
+    )?;
     Ok(binding)
+}
+
+/// Check a `--member` / `--new-repo` draft without touching disk or fetching,
+/// returning formatted plan lines.
+pub(crate) fn check_plan(
+    base: &Path,
+    name: &str,
+    members: &[MemberSpec],
+    new_repos: &[NewRepoSpec],
+    cast_path: &Path,
+    env: &Env,
+) -> Result<Vec<String>, Fail> {
+    check_name_free(base, name)?;
+    crate::members::check_target_absent(base, name)?;
+    let mut git = crate::gitcmd::real_git;
+    let plan = crate::members::inspect_plan(&mut git, members, new_repos)?;
+    check_cast_and_runners(base, cast_path, env, true)?;
+    Ok(plan)
 }
 
 /// The runner half of the `studio new --dry-run` check, shared with
