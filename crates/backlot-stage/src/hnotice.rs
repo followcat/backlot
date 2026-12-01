@@ -1,9 +1,10 @@
 //! The notices Hollywood is owed (R23): each once, with the
 //! studio's name — an attention opened, a prompt only the user may
-//! answer, a studio finished or failed, a delivery accepted, a
-//! stall the stage could not route — plus every card outcome and
-//! the recovered-terminal word. The same rules as the studios'
-//! notice path: a notice whose source moved on is dropped, a
+//! answer, a studio finished or failed, a stall the stage could not
+//! route — plus non-done card outcomes (`failed`/`stale`/`cancelled`)
+//! and the recovered-terminal word (`card.done` and accepted deliveries
+//! ride along as passive context, not wake-ups). The same rules as the
+//! studios' notice path: a notice whose source moved on is dropped, a
 //! dropped one counts as told, and the source seq dedups across
 //! restarts.
 //!

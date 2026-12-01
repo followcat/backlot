@@ -18,6 +18,7 @@ v0.1.20), see [hc-tui's changelog](https://github.com/followcat/hc-tui/blob/main
 
 ### Fixed
 
+- **Hollywood can read studio artifacts across runners and is pinned on `agy`.** Hollywood's shared pre-allow list now includes `backlot msg show`, `backlot report show`, `backlot scorecard`, and `backlot design show` across `claude`, `cmd`, `cursor`, `cline`, `devin`, and `agy`; `claude` adds `Read(//<base>/studios/**)`, `cursor` and `agy` pass `--add-dir <base>/studios`, `agy` trusts `<base>/studios` under `answer_trust`, seeds `permissions.allow` from the overseer list, and sets `readonly = true` for `READONLY_DENY_PREFIXES`; `hwcli.rs` and `prompts/hollywood-cli.md` include the four read commands and drop the refused `--ask | --note` flags from `backlot tell producer`.
 - **The Call Sheet's STUDIOS strip shows every studio it has room for.** A stale scroll could hide the first studios off the left edge behind `‹` while the strip had room to spare on the right; the strip now pulls back left whenever the chips fit. Cycling the Hollywood compose target with ←/→ reveals the targeted studio's chip, opening the dock reveals it too, and clicking `‹` or `›` scrolls one chip.
 
 ## 0.5.2 — 2026-12-01
