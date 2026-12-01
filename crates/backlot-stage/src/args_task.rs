@@ -15,6 +15,7 @@ pub(crate) fn task_new(common: &mut Common, it: &mut It) -> Result<(Common, Cmd)
     let mut task_kind = None;
     let mut acceptance = None;
     let mut deps = Vec::new();
+    let mut supervised = false;
     while let Some(arg) = it.next() {
         if arg == "-h" || arg == "--help" {
             return Ok((std::mem::take(common), Cmd::Help(U_TASK)));
@@ -37,6 +38,7 @@ pub(crate) fn task_new(common: &mut Common, it: &mut It) -> Result<(Common, Cmd)
             _ if eq(&arg, "--depends-on").is_some() => {
                 deps.push(eq(&arg, "--depends-on").unwrap().to_string())
             }
+            "--supervised" => supervised = true,
             "--readonly" => {
                 return Err(usage(
                     "--readonly is set when casting: backlot cast … --readonly (task new --kind audit makes the audit task)",
@@ -60,8 +62,23 @@ pub(crate) fn task_new(common: &mut Common, it: &mut It) -> Result<(Common, Cmd)
             acceptance_file: acceptance
                 .ok_or_else(|| usage("missing --acceptance-file", U_TASK))?,
             depends_on: deps,
+            supervised,
         },
     ))
+}
+
+/// `task supervise --task <id>`: flag a task for post-accept supervision.
+pub(crate) fn task_supervise(common: &mut Common, it: &mut It) -> Result<(Common, Cmd), Fail> {
+    while let Some(arg) = it.next() {
+        if arg == "-h" || arg == "--help" {
+            return Ok((std::mem::take(common), Cmd::Help(U_TASK)));
+        }
+        if common_flag(it, common, &arg, U_TASK)? {
+            continue;
+        }
+        return Err(usage(format!("unexpected argument '{arg}'"), U_TASK));
+    }
+    Ok((std::mem::take(common), Cmd::TaskSupervise))
 }
 
 /// `task pause|resume|abandon|takeover`: one `--reason` on top of the
@@ -976,5 +993,88 @@ pub(crate) fn permit_revoke(common: &mut Common, it: &mut It) -> Result<(Common,
         Cmd::Permit(crate::args::PermitCmd::Revoke {
             id: id.ok_or_else(|| usage("missing --id", crate::args_usage::U_PERMIT))?,
         }),
+    ))
+}
+
+/// `verdict [--task <id>] --verdict pass|changes-requested --report <f|-> [--findings <file.json>]`.
+pub(crate) fn verdict(common: &mut Common, it: &mut It) -> Result<(Common, Cmd), Fail> {
+    let mut verdict = None;
+    let mut report = None;
+    let mut findings = None;
+    let mut use_report = backlot_model::event::Usage::default();
+    while let Some(arg) = it.next() {
+        if arg == "-h" || arg == "--help" {
+            return Ok((std::mem::take(common), Cmd::Help(U_VERDICT)));
+        }
+        if common_flag(it, common, &arg, U_VERDICT)? {
+            continue;
+        }
+        match arg.as_str() {
+            "--verdict" => {
+                let v = it.value("--verdict", U_VERDICT)?;
+                verdict = Some(
+                    backlot_model::supervise::AuditVerdict::parse_cli(&v)
+                        .ok_or_else(|| usage(format!("bad --verdict '{v}'"), U_VERDICT))?,
+                );
+            }
+            _ if eq(&arg, "--verdict").is_some() => {
+                let v = eq(&arg, "--verdict").unwrap();
+                verdict = Some(
+                    backlot_model::supervise::AuditVerdict::parse_cli(v)
+                        .ok_or_else(|| usage(format!("bad --verdict '{v}'"), U_VERDICT))?,
+                );
+            }
+            "--report" => report = Some(PathBuf::from(it.value("--report", U_VERDICT)?)),
+            _ if eq(&arg, "--report").is_some() => report = eq(&arg, "--report").map(PathBuf::from),
+            "--findings" => findings = Some(PathBuf::from(it.value("--findings", U_VERDICT)?)),
+            _ if eq(&arg, "--findings").is_some() => {
+                findings = eq(&arg, "--findings").map(PathBuf::from)
+            }
+            _ if usage_flag(it, &arg, "--tokens-in", &mut use_report.input_tokens)? => {}
+            _ if usage_flag(it, &arg, "--tokens-out", &mut use_report.output_tokens)? => {}
+            _ if usage_flag(
+                it,
+                &arg,
+                "--cache-read-tokens",
+                &mut use_report.cache_read_tokens,
+            )? => {}
+            _ if usage_flag(it, &arg, "--cost-usd", &mut use_report.cost_micros_usd)? => {}
+            _ => return Err(usage(format!("unexpected argument '{arg}'"), U_VERDICT)),
+        }
+    }
+    Ok((
+        std::mem::take(common),
+        Cmd::Verdict {
+            verdict: verdict.ok_or_else(|| usage("missing --verdict", U_VERDICT))?,
+            report: report.ok_or_else(|| usage("missing --report", U_VERDICT))?,
+            findings,
+            usage: (!use_report.is_empty()).then_some(use_report),
+        },
+    ))
+}
+
+/// `dispute --task <id> --reason <r>`: challenge a `changes-requested` supervision audit once.
+pub(crate) fn dispute(common: &mut Common, it: &mut It) -> Result<(Common, Cmd), Fail> {
+    let mut reason = None;
+    while let Some(arg) = it.next() {
+        if arg == "-h" || arg == "--help" {
+            return Ok((std::mem::take(common), Cmd::Help(U_DISPUTE)));
+        }
+        if common_flag(it, common, &arg, U_DISPUTE)? {
+            continue;
+        }
+        match arg.as_str() {
+            "--reason" => reason = Some(it.value("--reason", U_DISPUTE)?),
+            _ if eq(&arg, "--reason").is_some() => {
+                reason = eq(&arg, "--reason").map(String::from);
+            }
+            _ => return Err(usage(format!("unexpected argument '{arg}'"), U_DISPUTE)),
+        }
+    }
+    Ok((
+        std::mem::take(common),
+        Cmd::Dispute {
+            reason: reason.ok_or_else(|| usage("missing --reason", U_DISPUTE))?,
+        },
     ))
 }

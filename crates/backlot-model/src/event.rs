@@ -107,8 +107,10 @@ pub const fn default_consult_cap() -> u32 {
     2
 }
 
+pub use crate::supervise::{AuditVerdict, DisputeDecision, Evidence, ReviewMode};
+
 /// The optional supervisor's configuration: the fixed-role identity
-/// plus `consult_cap`, the number of consults one task may carry.
+/// plus `consult_cap` and `review`, the Phase 2 review mode.
 /// Duplicated rather than flattened so the cast file can keep strict
 /// unknown-key handling on this table.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -117,6 +119,8 @@ pub struct SupervisorConfig {
     pub actor: ActorIdentity,
     #[serde(default = "default_consult_cap")]
     pub consult_cap: u32,
+    #[serde(default, skip_serializing_if = "ReviewMode::is_default")]
+    pub review: ReviewMode,
 }
 
 impl SupervisorConfig {
@@ -126,11 +130,12 @@ impl SupervisorConfig {
     }
 
     /// This configuration with its identity half replaced (a recast),
-    /// keeping `consult_cap` — the cap is cast policy, not identity.
+    /// keeping `consult_cap` and `review` — policy, not identity.
     pub fn with_actor(&self, actor: &ActorIdentity) -> Self {
         SupervisorConfig {
             actor: actor.clone(),
             consult_cap: self.consult_cap,
+            review: self.review,
         }
     }
 }
@@ -277,6 +282,10 @@ pub const OUTWARD_ACTION: &str = "outward action";
 /// The `attention` reason a looping role raises (Rule A): the same
 /// role hit `>= 5` matching `role.refused` events within 10 minutes.
 pub const LOOPING: &str = "looping";
+
+/// The informational `attention` reason raised when an audit task is
+/// abandoned or fails twice so accept completes without blocking.
+pub const SUPERVISION_SKIPPED: &str = "supervision skipped";
 
 /// The `attention` reason a coding actor raises after `2 * stall_limit_s`
 /// of active `Running` time with no work-area file or commit change (Rule B).
@@ -453,6 +462,15 @@ pub struct Finding {
     pub severity: Severity,
     #[serde(default)]
     pub cause: Cause,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub evidence: Option<Evidence>,
+}
+
+impl Finding {
+    /// Whether this finding carries non-empty concrete evidence.
+    pub fn has_valid_evidence(&self) -> bool {
+        self.evidence.as_ref().is_some_and(Evidence::is_valid)
+    }
 }
 
 /// A fix the director made itself on a delivery. `defect` links it to
@@ -759,6 +777,8 @@ pub enum EventKind {
         findings: Vec<Finding>,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         upstream_changes: Vec<UpstreamChange>,
+        #[serde(default, skip_serializing_if = "is_false")]
+        supervised: bool,
     },
     /// `task.checked`: the stage's own run of one declared check on
     /// one delivery — never the actor's say-so (S9b part 2).
@@ -1070,6 +1090,63 @@ pub enum EventKind {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         reason: Option<String>,
     },
+    /// `task.supervised`: explicitly marks a task for supervision under `review = "requested"`.
+    #[serde(rename = "task.supervised")]
+    TaskSupervised { task: String },
+    /// `supervision.started`: stage created and cast the audit task for a pending accept.
+    #[serde(rename = "supervision.started")]
+    SupervisionStarted {
+        task: String,
+        delivery: u32,
+        review_seq: u64,
+        audit_task: String,
+    },
+    /// `supervision.retry`: stage retried a failed supervision audit attempt.
+    #[serde(rename = "supervision.retry")]
+    SupervisionRetry {
+        task: String,
+        delivery: u32,
+        audit_task: String,
+        reason: String,
+    },
+    /// `supervision.verdict`: audit actor delivers `pass` or `changes_requested` on an audit task.
+    #[serde(rename = "supervision.verdict")]
+    SupervisionVerdict {
+        task: String,
+        verdict: AuditVerdict,
+        report: String,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        findings: Vec<Finding>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        usage: Option<Usage>,
+    },
+    /// `supervision.skipped`: stage completes the pending accept after audit abandon/twice-failure.
+    #[serde(rename = "supervision.skipped")]
+    SupervisionSkipped {
+        task: String,
+        delivery: u32,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        audit_task: Option<String>,
+        reason: String,
+    },
+    /// `task.disputed`: director disputes a `changes-requested` audit verdict once per audit.
+    #[serde(rename = "task.disputed")]
+    TaskDisputed {
+        task: String,
+        delivery: u32,
+        audit_task: String,
+        reason: String,
+    },
+    /// `dispute.decided`: person upholds (rework) or overrules (accept completes) a dispute.
+    #[serde(rename = "dispute.decided")]
+    DisputeDecided {
+        task: String,
+        delivery: u32,
+        audit_task: String,
+        decision: DisputeDecision,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reason: Option<String>,
+    },
     /// `studio.held`: hold a studio's READY-to-finish needs-you row until
     /// new work arrives (`task.created`, `req.version`, `studio.reopened`),
     /// `studio.unheld`, or `studio.finished`. User or Hollywood only.
@@ -1183,6 +1260,13 @@ impl EventKind {
             EventKind::StudioHalted { .. } => "studio.halted",
             EventKind::StudioResumed { .. } => "studio.resumed",
             EventKind::StudioCoach { .. } => "studio.coach",
+            EventKind::TaskSupervised { .. } => "task.supervised",
+            EventKind::SupervisionStarted { .. } => "supervision.started",
+            EventKind::SupervisionRetry { .. } => "supervision.retry",
+            EventKind::SupervisionVerdict { .. } => "supervision.verdict",
+            EventKind::SupervisionSkipped { .. } => "supervision.skipped",
+            EventKind::TaskDisputed { .. } => "task.disputed",
+            EventKind::DisputeDecided { .. } => "dispute.decided",
             EventKind::StudioHeld { .. } => "studio.held",
             EventKind::StudioUnheld { .. } => "studio.unheld",
             EventKind::Correction { .. } => "correction",

@@ -223,8 +223,9 @@ skips decorative lines and block bottoms, and stays honest about focus (hidden w
   the director, then the writer, then all actors together; an empty group draws no rule,
   and a folded or stacked block follows the same grouping.
 - A **person** row is always **one line** in the Lot dock, sharing Cast row 1's unified
-  `InlineState` formatter (`RoleBadge` `Ⓟ`/`Ⓓ`/`Ⓦ`/`Ⓐ` + priority flag + name/task + aligned semantic
-  mark, state word, optional age, and CJK-safe truncated `· <detail>` tail). Runner and model
+  `InlineState` formatter (`RoleBadge` `Ⓟ`/`Ⓓ`/`Ⓦ`/`Ⓢ`/`Ⓐ` + priority flag + name/task + aligned semantic
+  mark, state word, optional age, and CJK-safe truncated `· <detail>` tail; supervisor-cast audit
+  actors render `Ⓢ <task>` instead of `Ⓐ`). Runner and model
   metadata (`runner · model · effort`) shows in the center studio header (`HeaderKind::Role`) and on an
   indented sub-line under each open role in the left Cast (dropped only in the Lot dock), and working
   roles keep all details inline without a separate `working <dur>` subline. When narrowed or CJK-heavy,
@@ -241,7 +242,8 @@ skips decorative lines and block bottoms, and stays honest about focus (hidden w
   finding, `■` decision, `▣` milestone) and age. The expansion is studio mode only, takes rows
   from the block, and an unfocused Lot changes no height.
 - **Task rows** list work no live actor carries — uncast, dependency-gated (`waits t0`),
-  paused (`=`), blocked or at rework cap, and accepted (`✓`) — each as `· <task> <title>`.
+  paused (`=`), blocked or at rework cap, pending supervision (`◈` in rose / `pending supervision`),
+  and accepted (`✓`) — each as `· <task> <title>` (`◈ <task> <title>` while awaiting audit).
   Two or more accepted unrepresented tasks fold into `✓ <n> done · <ids>` (ids fitted to the width
   with `…`) and toggle open/closed with `Space` or `Enter` on the fold line.
 - **Closed seats fold:** when closed roles exist in a full block, they fold by default behind one
@@ -329,6 +331,7 @@ escalation flag. The class decides what a person row shows; the raw reason never
 | `hooks unavailable` | info | the role's details only, dimmed |
 | `no progress` | info | low-noise note (`2 × stall_limit_s` active coding time without work-area changes; routed to director, never counts toward needs-you or stops the studio) |
 | `machine line down` | info | raised after 60 s disconnect (`paused` on machine studios until reconnect; cleared with outage length) |
+| `supervision skipped` | info | raised when a supervised delivery skips audit after abandonment, double failure, or removing `[supervisor]` (`needs_user: false`) |
 
 A `stuck` episode that escalates — a director-handled `permission prompt` when the director is
 blocked, not live, or unanswered past ten minutes (`default_stall_limit_s`), `rate limited` or
@@ -386,7 +389,8 @@ upgraded-ledger / explicitly halted studio rows (`! HALTED`, red single-row bloc
 roles with a `needs you` attention or an unanswered question; Hollywood with a user-owned prompt
 (`HOLLYWOOD asks: <attention_detail>`, taking the same `y` allow once / `d` deny / `p` peek /
 Enter actions as its live row) or a blocked screen with no prompt (`HOLLYWOOD blocked`); studios
-with no requirement; stopped stages and unreachable machines with live studios; open cards;
+with no requirement; stopped stages and unreachable machines with live studios; open cards
+(including `Dispute` cards where apply overrules a `changes-requested` audit and cancel upholds rework);
 studios ready to finish (omitting studios with `held: true` while keeping their prompts, cards,
 stopped stages and asks visible). The Call Sheet's waiting rows, the lot pill's urgent count and the band's
 calm row all read this one list. `✓ nothing waiting on you` shows only while it is empty; there is

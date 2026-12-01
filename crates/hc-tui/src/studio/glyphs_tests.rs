@@ -344,6 +344,7 @@ fn task_glyphs_cover_every_status() {
         (TaskStatus::Created, "·", palette.overlay0),
         (TaskStatus::Running, "◐", palette.yellow),
         (TaskStatus::Delivered, "◈", palette.blue),
+        (TaskStatus::PendingSupervision, "◈", palette.rose),
         (TaskStatus::Accepted, "✓", palette.green),
         (TaskStatus::PartiallyAccepted, "✓", palette.teal),
         (TaskStatus::Paused, "=", palette.overlay1),

@@ -794,6 +794,38 @@ pub fn confirm(event: &backlot_model::Event) -> String {
         } => format!(" {task} d{delivery} {verdict:?}"),
         EventKind::TaskFinding { task, delivery, .. } => format!(" {task} d{delivery}"),
         EventKind::TaskState { task, state, .. } => format!(" {task} {state:?}"),
+        EventKind::TaskSupervised { task } => format!(" {task}"),
+        EventKind::SupervisionStarted {
+            task,
+            delivery,
+            audit_task,
+            ..
+        } => format!(" {task} d{delivery} -> {audit_task}"),
+        EventKind::SupervisionRetry {
+            task, audit_task, ..
+        } => format!(" {task} {audit_task}"),
+        EventKind::SupervisionVerdict { task, verdict, .. } => format!(" {task} {verdict}"),
+        EventKind::SupervisionSkipped {
+            task,
+            delivery,
+            audit_task,
+            ..
+        } => format!(
+            " {task} d{delivery} ({})",
+            audit_task.as_deref().unwrap_or("none")
+        ),
+        EventKind::TaskDisputed {
+            task,
+            delivery,
+            audit_task,
+            ..
+        } => format!(" {task} d{delivery} ({audit_task})"),
+        EventKind::DisputeDecided {
+            task,
+            delivery,
+            decision,
+            ..
+        } => format!(" {task} d{delivery} {decision}"),
         EventKind::MessageQueued { to, for_role, .. } => match for_role.as_deref() {
             Some(role) => format!(" from {} for {role} → {to}", event.by.role),
             None => format!(" → {to}"),

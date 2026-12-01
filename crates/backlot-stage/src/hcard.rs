@@ -108,6 +108,13 @@ fn already_done(card: &Card, s: &StudioState) -> bool {
         CardAction::Outward { .. } => s.has_outward_completion(card.seq),
         CardAction::RemoteAccess { .. } => s.has_outward_completion(card.seq),
         CardAction::RepoNote { .. } => false,
+        CardAction::Dispute {
+            task, audit_task, ..
+        } => s
+            .tasks
+            .get(task)
+            .and_then(|t| t.latest_supervision.as_ref())
+            .is_some_and(|o| o.audit_task == *audit_task && o.dispute_decision.is_some()),
     }
 }
 
@@ -141,6 +148,7 @@ impl Stage {
             self.hcard(hdir, &card, now_ms)?;
         }
         self.reconcile_cancelled_outward();
+        self.reconcile_cancelled_disputes();
         Ok(())
     }
 
@@ -178,6 +186,7 @@ impl Stage {
             }
         }
         self.reconcile_cancelled_outward();
+        self.reconcile_cancelled_disputes();
         Ok(())
     }
 
@@ -606,6 +615,18 @@ fn action_kind(card: &Card) -> Result<EventKind, String> {
         CardAction::Outward { .. } => Err("outward is handled apart".into()),
         CardAction::RemoteAccess { .. } => Err("remote-access is handled apart".into()),
         CardAction::RepoNote { .. } => Err("repo-note is handled apart".into()),
+        CardAction::Dispute {
+            task,
+            audit_task,
+            delivery,
+            ..
+        } => Ok(EventKind::DisputeDecided {
+            task: task.clone(),
+            audit_task: audit_task.clone(),
+            delivery: *delivery,
+            decision: backlot_model::supervise::DisputeDecision::Overrule,
+            reason: Some(format!("c{} overruled by user", card.seq)),
+        }),
     }
 }
 

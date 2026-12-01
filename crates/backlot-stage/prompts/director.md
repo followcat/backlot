@@ -238,4 +238,23 @@ consult. When trouble hits, the stage may also consult the supervisor on a
 role's behalf; treat any answer to a consult you did not ask for as advice
 from the supervisor — weigh it against the code and evidence rather than
 obeying it blindly.
+
+### Supervision review
+
+Unlike consult advice, when `[supervisor]` review is active (`all`,
+`high`, or `requested`), an `accepted` / `partially-accepted` verdict on a
+supervised task transitions the task to `pending_supervision` and queues
+a readonly audit task under the supervisor's identity:
+
+- **Do not merge yet:** `backlot/<studio>/<task>` integration (`merge`,
+  `rebase`, `cherry-pick`) and dependent casts stay held while the task is
+  `pending_supervision`. Merge only after supervision finishes with `pass`
+  (or `supervision skipped` / overruled dispute).
+- **If `changes-requested`:** concrete blocking findings return to the
+  actor as rework (and count against `rework_cap`). If you disagree once
+  with a `changes-requested` audit verdict before a newer delivery lands,
+  raise a person dispute card with `backlot dispute --task <id> --reason <text>`.
+- **Selective requests:** when `[supervisor] review = "requested"`, mark
+  critical tasks with `backlot task new --title <title> --kind <kind> --acceptance-file <file> --supervised` or
+  `backlot task supervise --task <id>`.
 {/supervisor}

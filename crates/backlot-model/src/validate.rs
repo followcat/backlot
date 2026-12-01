@@ -693,17 +693,34 @@ pub fn validate(state: &StudioState, new: &NewEvent) -> Result<(), Refusal> {
                     deps: open.iter().map(|d| d.to_string()).collect(),
                 });
             }
-            let found = studio.candidates.iter().find(|c| c.name == *candidate);
-            match found {
-                None => Err(Refusal::UnknownCandidate(candidate.clone())),
-                Some(c) if !matches_cast(c, actor) => Err(Refusal::CandidateMismatch {
-                    candidate: candidate.clone(),
-                }),
-                Some(_) => {
-                    if t.task_kind == "audit" && actor.permission_profile != "readonly" {
-                        return Err(Refusal::AuditRequiresReadonly { task: task.clone() });
+            if candidate == "supervisor" {
+                let Some(sup) = &studio.roles.supervisor else {
+                    return Err(Refusal::UnknownCandidate(candidate.clone()));
+                };
+                if t.task_kind != "audit" || actor.permission_profile != "readonly" {
+                    return Err(Refusal::SupervisionRefused(
+                        "candidate 'supervisor' requires an audit task with --readonly".into(),
+                    ));
+                }
+                if !crate::supervise::matches_supervisor_readonly(sup, actor) {
+                    return Err(Refusal::CandidateMismatch {
+                        candidate: candidate.clone(),
+                    });
+                }
+                Ok(())
+            } else {
+                let found = studio.candidates.iter().find(|c| c.name == *candidate);
+                match found {
+                    None => Err(Refusal::UnknownCandidate(candidate.clone())),
+                    Some(c) if !matches_cast(c, actor) => Err(Refusal::CandidateMismatch {
+                        candidate: candidate.clone(),
+                    }),
+                    Some(_) => {
+                        if t.task_kind == "audit" && actor.permission_profile != "readonly" {
+                            return Err(Refusal::AuditRequiresReadonly { task: task.clone() });
+                        }
+                        Ok(())
                     }
-                    Ok(())
                 }
             }
         }
@@ -723,6 +740,11 @@ pub fn validate(state: &StudioState, new: &NewEvent) -> Result<(), Refusal> {
         } => {
             require_studio(state)?;
             let t = require_task(state, task)?;
+            if t.audit_for.is_some() {
+                return Err(Refusal::SupervisionRefused(format!(
+                    "supervision audit '{task}' closes via `backlot verdict`, not `deliver`"
+                )));
+            }
             if t.status != TaskStatus::Running {
                 return Err(Refusal::NotRunning {
                     task: task.clone(),
@@ -792,6 +814,7 @@ pub fn validate(state: &StudioState, new: &NewEvent) -> Result<(), Refusal> {
             verdict,
             conclusion,
             upstream_changes,
+            supervised,
             ..
         } => {
             let studio = require_studio(state)?;
@@ -827,7 +850,15 @@ pub fn validate(state: &StudioState, new: &NewEvent) -> Result<(), Refusal> {
                     got: *delivery,
                 });
             }
-            check_acceptance(studio, t, *delivery, *verdict, conclusion, &new.by.role)
+            check_acceptance(studio, t, *delivery, *verdict, conclusion, &new.by.role)?;
+            let expected =
+                crate::supervise::review_should_supervise(state, task, *delivery, *verdict);
+            if *supervised != expected {
+                return Err(Refusal::SupervisionRefused(format!(
+                    "task '{task}' review must record supervised={expected}, got {supervised}"
+                )));
+            }
+            Ok(())
         }
         // A finding may be recorded on any task that has that
         // delivery, including closed tasks; it never changes status.
@@ -971,6 +1002,180 @@ pub fn validate(state: &StudioState, new: &NewEvent) -> Result<(), Refusal> {
         }
         EventKind::StudioCoach { .. } => {
             require_studio(state)?;
+            Ok(())
+        }
+        EventKind::TaskSupervised { task } => {
+            require_studio(state)?;
+            let t = require_task(state, task)?;
+            if t.is_readonly_or_audit() {
+                return Err(Refusal::SupervisionRefused(format!(
+                    "audit/readonly task '{task}' cannot be supervised"
+                )));
+            }
+            if t.status.is_terminal() || t.status == TaskStatus::PendingSupervision {
+                return Err(Refusal::Terminal {
+                    task: task.clone(),
+                    status: t.status,
+                });
+            }
+            Ok(())
+        }
+        EventKind::SupervisionStarted {
+            task, audit_task, ..
+        } => {
+            require_studio(state)?;
+            let bt = require_task(state, task)?;
+            if bt.status != TaskStatus::PendingSupervision {
+                return Err(Refusal::SupervisionRefused(format!(
+                    "task '{task}' is not pending supervision"
+                )));
+            }
+            if bt
+                .pending_supervision
+                .as_ref()
+                .and_then(|p| p.audit_task.as_ref())
+                .is_some()
+            {
+                return Err(Refusal::SupervisionRefused(format!(
+                    "task '{task}' already has an active audit task"
+                )));
+            }
+            let at = require_task(state, audit_task)?;
+            if at.task_kind != "audit" {
+                return Err(Refusal::SupervisionRefused(format!(
+                    "supervision task '{audit_task}' must have kind 'audit'"
+                )));
+            }
+            Ok(())
+        }
+        EventKind::SupervisionRetry {
+            task, audit_task, ..
+        } => {
+            require_studio(state)?;
+            let bt = require_task(state, task)?;
+            if bt.status != TaskStatus::PendingSupervision {
+                return Err(Refusal::SupervisionRefused(format!(
+                    "task '{task}' is not pending supervision"
+                )));
+            }
+            if bt
+                .pending_supervision
+                .as_ref()
+                .and_then(|p| p.audit_task.as_deref())
+                != Some(audit_task.as_str())
+            {
+                return Err(Refusal::SupervisionRefused(format!(
+                    "task '{task}' is not currently audited by '{audit_task}'"
+                )));
+            }
+            Ok(())
+        }
+        EventKind::SupervisionVerdict {
+            task,
+            verdict,
+            report,
+            findings,
+            ..
+        } => {
+            require_studio(state)?;
+            let at = require_task(state, task)?;
+            if at.audit_for.is_none() {
+                return Err(Refusal::SupervisionRefused(format!(
+                    "task '{task}' is not a supervision audit"
+                )));
+            }
+            if at.status != TaskStatus::Running {
+                return Err(Refusal::NotRunning {
+                    task: task.clone(),
+                    status: at.status,
+                });
+            }
+            if report.trim().is_empty() {
+                return Err(Refusal::SupervisionRefused(
+                    "audit verdict report is empty".into(),
+                ));
+            }
+            if *verdict == crate::event::AuditVerdict::ChangesRequested
+                && !findings.iter().any(|f| f.has_valid_evidence())
+            {
+                return Err(Refusal::AuditVerdictNeedsEvidence { task: task.clone() });
+            }
+            Ok(())
+        }
+        EventKind::SupervisionSkipped { task, .. } => {
+            require_studio(state)?;
+            let bt = require_task(state, task)?;
+            if bt.status != TaskStatus::PendingSupervision {
+                return Err(Refusal::SupervisionRefused(format!(
+                    "task '{task}' is not pending supervision"
+                )));
+            }
+            Ok(())
+        }
+        EventKind::TaskDisputed {
+            task,
+            delivery,
+            audit_task,
+            reason,
+        } => {
+            require_studio(state)?;
+            let bt = require_task(state, task)?;
+            if reason.trim().is_empty() {
+                return Err(Refusal::SupervisionRefused(
+                    "dispute requires a non-empty --reason".into(),
+                ));
+            }
+            if bt.disputed_audits.contains(audit_task) {
+                return Err(Refusal::SupervisionRefused(format!(
+                    "audit '{audit_task}' for task '{task}' has already been disputed (once per audit)"
+                )));
+            }
+            if bt.status.is_terminal() || bt.status == TaskStatus::PendingSupervision {
+                return Err(Refusal::SupervisionRefused(format!(
+                    "task '{task}' cannot be disputed while {}",
+                    crate::hollywood::status_str(bt.status)
+                )));
+            }
+            let Some(out) = &bt.latest_supervision else {
+                return Err(Refusal::SupervisionRefused(format!(
+                    "task '{task}' has no supervisor audit to dispute"
+                )));
+            };
+            if out.audit_task != *audit_task
+                || out.delivery != *delivery
+                || out.verdict != crate::event::AuditVerdict::ChangesRequested
+                || bt.deliveries.last().map(|d| d.n) != Some(*delivery)
+            {
+                return Err(Refusal::SupervisionRefused(format!(
+                    "task '{task}' latest delivery does not match a changes-requested audit"
+                )));
+            }
+            Ok(())
+        }
+        EventKind::DisputeDecided {
+            task,
+            delivery,
+            audit_task,
+            ..
+        } => {
+            require_studio(state)?;
+            let bt = require_task(state, task)?;
+            if bt.status != TaskStatus::PendingSupervision {
+                return Err(Refusal::SupervisionRefused(format!(
+                    "task '{task}' has no pending dispute"
+                )));
+            }
+            let valid = bt.latest_supervision.as_ref().is_some_and(|o| {
+                o.disputed
+                    && o.dispute_decision.is_none()
+                    && o.audit_task == *audit_task
+                    && o.delivery == *delivery
+            });
+            if !valid {
+                return Err(Refusal::SupervisionRefused(format!(
+                    "task '{task}' has no open dispute for audit '{audit_task}'"
+                )));
+            }
             Ok(())
         }
         EventKind::StudioHeld { .. } | EventKind::StudioUnheld { .. } => {

@@ -95,6 +95,7 @@ fn task_word(task: &TaskSummary) -> &'static str {
         TaskStatus::Created => "uncast",
         TaskStatus::Running => "run",
         TaskStatus::Delivered => "review",
+        TaskStatus::PendingSupervision => "pending supervision",
         TaskStatus::Paused => "paused",
         TaskStatus::Blocked => "blocked",
         TaskStatus::AtCap => "cap",

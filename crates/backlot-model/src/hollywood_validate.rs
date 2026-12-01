@@ -206,6 +206,33 @@ fn base_fits(action: &CardAction, base: &CardBase) -> Result<(), HRefusal> {
                 Ok(())
             }
         }
+        (
+            CardAction::Dispute {
+                studio,
+                task,
+                delivery,
+                audit_task,
+                reason,
+                ..
+            },
+            CardBase::DisputePending {
+                studio: bstudio,
+                task: btask,
+                delivery: bdel,
+                audit_task: baudit,
+            },
+        ) => {
+            if studio.trim().is_empty()
+                || task.trim().is_empty()
+                || audit_task.trim().is_empty()
+                || reason.trim().is_empty()
+                || (studio, task, delivery, audit_task) != (bstudio, btask, bdel, baudit)
+            {
+                Err(HRefusal::BadCard("invalid dispute card base".into()))
+            } else {
+                Ok(())
+            }
+        }
         _ => Err(bad()),
     }
 }
@@ -226,6 +253,7 @@ fn base_kind(base: &CardBase) -> &'static str {
         CardBase::GitHead { .. } => "git_head",
         CardBase::RepoNoteEntry { .. } => "repo_note_entry",
         CardBase::MissingRemoteGrants => "missing_remote_grants",
+        CardBase::DisputePending { .. } => "dispute_pending",
     }
 }
 
@@ -247,6 +275,7 @@ fn action_kind(action: &CardAction) -> &'static str {
         CardAction::Outward { .. } => "outward",
         CardAction::RepoNote { .. } => "repo_note",
         CardAction::RemoteAccess { .. } => "remote_access",
+        CardAction::Dispute { .. } => "dispute",
     }
 }
 
@@ -262,6 +291,7 @@ pub fn validate(state: &HollywoodState, new: &NewHollywoodEvent) -> Result<(), H
                 CardAction::Outward { .. }
                     | CardAction::RepoNote { .. }
                     | CardAction::RemoteAccess { .. }
+                    | CardAction::Dispute { .. }
             ) {
                 role == HOLLYWOOD || role == "stage"
             } else {
@@ -275,6 +305,7 @@ pub fn validate(state: &HollywoodState, new: &NewHollywoodEvent) -> Result<(), H
                         CardAction::Outward { .. }
                             | CardAction::RepoNote { .. }
                             | CardAction::RemoteAccess { .. }
+                            | CardAction::Dispute { .. }
                     ) {
                         "hollywood or the stage"
                     } else {

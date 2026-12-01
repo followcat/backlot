@@ -15,6 +15,7 @@ fn studio_created_with_supervisor() -> crate::event::Event {
     roles.supervisor = Some(SupervisorConfig {
         actor: tk::actor("sup"),
         consult_cap: 2,
+        review: Default::default(),
     });
     tk::ev(1, "user", kind)
 }
@@ -71,6 +72,7 @@ fn consult_makes_supervisor_wanted_after_writer_before_actors() {
         roles.supervisor = Some(SupervisorConfig {
             actor: tk::actor("sup"),
             consult_cap: 2,
+            review: Default::default(),
         });
         kind
     })];
@@ -97,6 +99,7 @@ fn consult_answer_releases_the_seat_and_clears_the_step() {
         roles.supervisor = Some(SupervisorConfig {
             actor: tk::actor("sup"),
             consult_cap: 2,
+            review: Default::default(),
         });
         kind
     })];
@@ -121,6 +124,7 @@ fn unanswered_consult_owes_the_named_answer_step() {
         roles.supervisor = Some(SupervisorConfig {
             actor: tk::actor("sup"),
             consult_cap: 2,
+            review: Default::default(),
         });
         kind
     })];
@@ -173,6 +177,657 @@ fn fixed_role_helper_names_supervisor_last() {
     );
     assert!(roles::is_fixed("supervisor"));
     assert!(!roles::is_fixed("actor-t1-c1"));
+}
+
+#[test]
+fn review_mode_defaults_to_all_and_preserves_old_ledger_round_trip() {
+    use crate::supervise::ReviewMode;
+
+    let json = r#"{"producer":{"runner":"r","model":"m","permission_profile":"standard"},"director":{"runner":"r","model":"m","permission_profile":"standard"},"writer":{"runner":"r","model":"m","permission_profile":"standard"},"supervisor":{"runner":"sup-r","model":"sup-m","permission_profile":"standard","consult_cap":2}}"#;
+    let parsed: crate::event::RoleConfigs = serde_json::from_str(json).unwrap();
+    assert_eq!(parsed.supervisor.as_ref().unwrap().review, ReviewMode::All);
+    assert_eq!(serde_json::to_string(&parsed).unwrap(), json);
+
+    for (mode, wire) in [
+        (ReviewMode::High, "high"),
+        (ReviewMode::Requested, "requested"),
+        (ReviewMode::Off, "off"),
+    ] {
+        let mut cfg = parsed.clone();
+        cfg.supervisor.as_mut().unwrap().review = mode;
+        let out = serde_json::to_string(&cfg).unwrap();
+        assert!(out.contains(&format!(r#""review":"{wire}""#)), "{out}");
+        let again: crate::event::RoleConfigs = serde_json::from_str(&out).unwrap();
+        assert_eq!(again.supervisor.unwrap().review, mode);
+    }
+}
+
+#[test]
+fn finding_evidence_accepts_concrete_shapes_and_rejects_empty() {
+    use crate::event::{Cause, Finding, Severity};
+    use crate::supervise::Evidence;
+
+    let make = |ev: Option<Evidence>| Finding {
+        id: "S1".into(),
+        summary: "issue".into(),
+        severity: Severity::High,
+        cause: Cause::DeliveryDefect,
+        evidence: ev,
+    };
+
+    assert!(!make(None).has_valid_evidence());
+    assert!(!make(Some(Evidence::Text("   ".into()))).has_valid_evidence());
+    assert!(make(Some(Evidence::Text("cargo test failed".into()))).has_valid_evidence());
+    assert!(
+        !make(Some(Evidence::Command {
+            command: "".into(),
+            output: "err".into(),
+        }))
+        .has_valid_evidence()
+    );
+    assert!(
+        make(Some(Evidence::Command {
+            command: "cargo test".into(),
+            output: "FAILED".into(),
+        }))
+        .has_valid_evidence()
+    );
+    assert!(
+        make(Some(Evidence::Check {
+            check: "lint".into(),
+            output: "warning unused".into(),
+        }))
+        .has_valid_evidence()
+    );
+    assert!(
+        !make(Some(Evidence::Reproduction {
+            reproduction: "".into(),
+        }))
+        .has_valid_evidence()
+    );
+    assert!(
+        make(Some(Evidence::Reproduction {
+            reproduction: "send empty body -> 500".into(),
+        }))
+        .has_valid_evidence()
+    );
+    assert!(
+        !make(Some(Evidence::Acceptance {
+            acceptance: "reject negative".into(),
+            code: "".into(),
+        }))
+        .has_valid_evidence()
+    );
+    assert!(
+        make(Some(Evidence::Acceptance {
+            acceptance: "reject negative".into(),
+            code: "src/lib.rs:12".into(),
+        }))
+        .has_valid_evidence()
+    );
+}
+
+#[test]
+fn should_supervise_honors_mode_priority_readonly_and_identity() {
+    use crate::event::Priority;
+    use crate::state::DeliveryRecord;
+    use crate::supervise::{ReviewMode, should_supervise};
+
+    let mut state = replay(&[
+        tk::ev(1, "user", {
+            let mut kind = tk::studio_kind();
+            let EventKind::StudioCreated { roles, .. } = &mut kind else {
+                panic!()
+            };
+            roles.supervisor = Some(SupervisorConfig {
+                actor: tk::actor("sup"),
+                consult_cap: 2,
+                review: ReviewMode::All,
+            });
+            kind
+        }),
+        tk::ev(2, "director", tk::task_created("t1", "feature", 1)),
+        tk::ev(3, "director", tk::cast("t1", "actor-a", "a")),
+        tk::ev(4, "actor-t1-c1", tk::delivered("t1", 1, "a", 1)),
+    ]);
+    assert!(should_supervise(
+        &state,
+        &state.tasks["t1"],
+        &state.tasks["t1"].deliveries[0]
+    ));
+
+    // High mode skips normal priority, includes High.
+    state
+        .studio
+        .as_mut()
+        .unwrap()
+        .roles
+        .supervisor
+        .as_mut()
+        .unwrap()
+        .review = ReviewMode::High;
+    assert!(!should_supervise(
+        &state,
+        &state.tasks["t1"],
+        &state.tasks["t1"].deliveries[0]
+    ));
+    state.tasks.get_mut("t1").unwrap().priority = Priority::High;
+    assert!(should_supervise(
+        &state,
+        &state.tasks["t1"],
+        &state.tasks["t1"].deliveries[0]
+    ));
+
+    // Requested mode skips unflagged, includes supervised = true.
+    state
+        .studio
+        .as_mut()
+        .unwrap()
+        .roles
+        .supervisor
+        .as_mut()
+        .unwrap()
+        .review = ReviewMode::Requested;
+    assert!(!should_supervise(
+        &state,
+        &state.tasks["t1"],
+        &state.tasks["t1"].deliveries[0]
+    ));
+    state.tasks.get_mut("t1").unwrap().supervised = true;
+    assert!(should_supervise(
+        &state,
+        &state.tasks["t1"],
+        &state.tasks["t1"].deliveries[0]
+    ));
+
+    // Off mode skips even requested high-priority tasks.
+    state
+        .studio
+        .as_mut()
+        .unwrap()
+        .roles
+        .supervisor
+        .as_mut()
+        .unwrap()
+        .review = ReviewMode::Off;
+    assert!(!should_supervise(
+        &state,
+        &state.tasks["t1"],
+        &state.tasks["t1"].deliveries[0]
+    ));
+
+    // Readonly / audit / supervisor-delivered exclusions under ReviewMode::All.
+    state
+        .studio
+        .as_mut()
+        .unwrap()
+        .roles
+        .supervisor
+        .as_mut()
+        .unwrap()
+        .review = ReviewMode::All;
+    let mut ro = state.tasks["t1"].clone();
+    ro.cast.as_mut().unwrap().actor.permission_profile = "readonly".into();
+    assert!(!should_supervise(&state, &ro, &ro.deliveries[0]));
+
+    let mut audit = state.tasks["t1"].clone();
+    audit.task_kind = "audit".into();
+    assert!(!should_supervise(&state, &audit, &audit.deliveries[0]));
+
+    let sup_del: DeliveryRecord = DeliveryRecord {
+        actor: tk::actor("sup"),
+        ..state.tasks["t1"].deliveries[0].clone()
+    };
+    assert!(!should_supervise(&state, &state.tasks["t1"], &sup_del));
+
+    // Studio without [supervisor] never supervises.
+    state.studio.as_mut().unwrap().roles.supervisor = None;
+    assert!(!should_supervise(
+        &state,
+        &state.tasks["t1"],
+        &state.tasks["t1"].deliveries[0]
+    ));
+}
+
+#[test]
+fn supervised_accept_audit_verdict_and_dispute_lifecycle() {
+    use crate::event::{Cause, EventBy, Finding, NewEvent, Severity, Verdict};
+    use crate::state::TaskStatus;
+    use crate::supervise::{AuditVerdict, DisputeDecision, Evidence};
+
+    let mut evs = vec![
+        tk::ev(1, "user", {
+            let mut kind = tk::studio_kind();
+            let EventKind::StudioCreated { roles, .. } = &mut kind else {
+                panic!()
+            };
+            roles.supervisor = Some(SupervisorConfig {
+                actor: tk::actor("sup"),
+                consult_cap: 2,
+                review: crate::supervise::ReviewMode::All,
+            });
+            kind
+        }),
+        tk::ev(2, "director", tk::task_created("t1", "feature", 1)),
+        tk::ev(3, "director", tk::cast("t1", "actor-a", "a")),
+        tk::ev(4, "actor-t1-c1", tk::delivered("t1", 1, "a", 1)),
+        tk::ev(
+            5,
+            "director",
+            tk::reviewed_supervised("t1", 1, Verdict::Accepted, Vec::new()),
+        ),
+    ];
+    let state = replay(&evs);
+    assert_eq!(state.tasks["t1"].status, TaskStatus::PendingSupervision);
+    assert!(state.tasks["t1"].pending_supervision.is_some());
+    // Original build actor yields its seat while pending supervision.
+    assert!(!wanted_roles(&state).iter().any(|w| w.role == "actor-t1-c1"));
+
+    // Stage creates t2 audit + starts supervision.
+    let mut sup_actor = tk::actor("sup");
+    sup_actor.permission_profile = "readonly".into();
+    evs.push(tk::ev(
+        6,
+        "stage",
+        EventKind::TaskCreated {
+            task: "t2".into(),
+            title: "Supervise t1 delivery 1".into(),
+            task_kind: "audit".into(),
+            requirement_version: 1,
+            acceptance: "plan/6-t2-acceptance.md".into(),
+            dependencies: Vec::new(),
+        },
+    ));
+    evs.push(tk::ev(
+        7,
+        "stage",
+        EventKind::TaskCast {
+            task: "t2".into(),
+            candidate: "supervisor".into(),
+            actor: sup_actor,
+            reason: "supervisor audit of t1 delivery 1".into(),
+            priority: None,
+        },
+    ));
+    evs.push(tk::ev(
+        8,
+        "stage",
+        EventKind::SupervisionStarted {
+            task: "t1".into(),
+            delivery: 1,
+            audit_task: "t2".into(),
+            review_seq: 5,
+        },
+    ));
+    let state = replay(&evs);
+    assert_eq!(
+        state.tasks["t2"]
+            .audit_for
+            .as_ref()
+            .map(|a| (a.task.as_str(), a.delivery)),
+        Some(("t1", 1))
+    );
+    assert!(wanted_roles(&state).iter().any(|w| w.role == "actor-t2-c1"));
+
+    // `deliver` is refused on a supervision audit task; `verdict` is used instead.
+    let err = crate::validate::validate(
+        &state,
+        &NewEvent::new(
+            EventBy::role("actor-t2-c1"),
+            tk::delivered("t2", 1, "sup", 1),
+        ),
+    )
+    .unwrap_err()
+    .to_string();
+    assert!(err.contains("verdict"), "{err}");
+
+    // `changes-requested` without evidence is refused.
+    let bad_verdict = NewEvent::new(
+        EventBy::role("actor-t2-c1"),
+        EventKind::SupervisionVerdict {
+            task: "t2".into(),
+            verdict: AuditVerdict::ChangesRequested,
+            report: "reports/t2-verdict.md".into(),
+            findings: vec![Finding {
+                id: "S1".into(),
+                summary: "broken".into(),
+                severity: Severity::High,
+                cause: Cause::DeliveryDefect,
+                evidence: None,
+            }],
+            usage: None,
+        },
+    );
+    assert!(crate::validate::validate(&state, &bad_verdict).is_err());
+
+    // Valid `changes-requested` transitions t1 back to Running with rework_rounds == 1.
+    let good_verdict = EventKind::SupervisionVerdict {
+        task: "t2".into(),
+        verdict: AuditVerdict::ChangesRequested,
+        report: "reports/t2-verdict.md".into(),
+        findings: vec![Finding {
+            id: "S1".into(),
+            summary: "broken".into(),
+            severity: Severity::High,
+            cause: Cause::DeliveryDefect,
+            evidence: Some(Evidence::Command {
+                command: "cargo test".into(),
+                output: "1 failed".into(),
+            }),
+        }],
+        usage: None,
+    };
+    assert!(
+        crate::validate::validate(
+            &state,
+            &NewEvent::new(EventBy::role("actor-t2-c1"), good_verdict.clone())
+        )
+        .is_ok()
+    );
+    evs.push(tk::ev(9, "actor-t2-c1", good_verdict));
+    let state = replay(&evs);
+    assert_eq!(state.tasks["t1"].status, TaskStatus::Running);
+    assert_eq!(state.tasks["t1"].rework_rounds, 1);
+    assert_eq!(state.tasks["t2"].status, TaskStatus::Accepted);
+
+    // Director disputes once: returns t1 to PendingSupervision; second dispute fails.
+    let dispute = EventKind::TaskDisputed {
+        task: "t1".into(),
+        audit_task: "t2".into(),
+        delivery: 1,
+        reason: "tests pass cleanly".into(),
+    };
+    assert!(
+        crate::validate::validate(
+            &state,
+            &NewEvent::new(EventBy::role("director"), dispute.clone())
+        )
+        .is_ok()
+    );
+    evs.push(tk::ev(10, "director", dispute.clone()));
+    let state = replay(&evs);
+    assert_eq!(state.tasks["t1"].status, TaskStatus::PendingSupervision);
+    assert!(
+        crate::validate::validate(&state, &NewEvent::new(EventBy::role("director"), dispute))
+            .is_err()
+    );
+
+    // Non-user cannot decide dispute.
+    let overrule = EventKind::DisputeDecided {
+        task: "t1".into(),
+        audit_task: "t2".into(),
+        delivery: 1,
+        decision: DisputeDecision::Overrule,
+        reason: Some("confirmed false positive".into()),
+    };
+    assert!(
+        crate::validate::validate(
+            &state,
+            &NewEvent::new(EventBy::role("director"), overrule.clone())
+        )
+        .is_err()
+    );
+    assert!(
+        crate::validate::validate(
+            &state,
+            &NewEvent::new(EventBy::role("user"), overrule.clone())
+        )
+        .is_ok()
+    );
+
+    // Overrule completes with Accepted and reverts rework count increment.
+    let mut overrule_evs = evs.clone();
+    overrule_evs.push(tk::ev(11, "user", overrule));
+    let overruled = replay(&overrule_evs);
+    assert_eq!(overruled.tasks["t1"].status, TaskStatus::Accepted);
+    assert_eq!(overruled.tasks["t1"].rework_rounds, 0);
+
+    // Uphold returns t1 to Running with rework_rounds == 1 and triggers rework step.
+    let mut uphold_evs = evs;
+    uphold_evs.push(tk::ev(
+        11,
+        "user",
+        EventKind::DisputeDecided {
+            task: "t1".into(),
+            audit_task: "t2".into(),
+            delivery: 1,
+            decision: DisputeDecision::Uphold,
+            reason: Some("audit is right".into()),
+        },
+    ));
+    let upheld = replay(&uphold_evs);
+    assert_eq!(upheld.tasks["t1"].status, TaskStatus::Running);
+    assert_eq!(upheld.tasks["t1"].rework_rounds, 1);
+    assert!(
+        crate::steps::next_steps(&upheld)
+            .iter()
+            .any(|s| s.owner == "actor-t1-c1" && s.key == 11 && s.label == "deliver t1")
+    );
+}
+
+#[test]
+fn dispute_card_validation_and_staleness_rules() {
+    use crate::event::{Cause, Finding, Severity, Verdict};
+    use crate::hollywood::{CardAction, CardBase, HollywoodKind, HollywoodState, stale};
+    use crate::hollywood_validate::validate as hvalidate;
+    use crate::state::TaskStatus;
+    use crate::supervise::{AuditVerdict, DisputeDecision, Evidence};
+
+    let mut studio = replay(&[
+        tk::ev(1, "user", {
+            let mut kind = tk::studio_kind();
+            let EventKind::StudioCreated { roles, .. } = &mut kind else {
+                panic!()
+            };
+            roles.supervisor = Some(SupervisorConfig {
+                actor: tk::actor("sup"),
+                consult_cap: 2,
+                review: crate::supervise::ReviewMode::All,
+            });
+            kind
+        }),
+        tk::ev(2, "director", tk::task_created("t1", "feature", 1)),
+        tk::ev(3, "director", tk::cast("t1", "actor-a", "a")),
+        tk::ev(4, "actor-t1-c1", tk::delivered("t1", 1, "a", 1)),
+        tk::ev(
+            5,
+            "director",
+            tk::reviewed_supervised("t1", 1, Verdict::Accepted, Vec::new()),
+        ),
+        tk::ev(
+            6,
+            "stage",
+            EventKind::TaskCreated {
+                task: "t2".into(),
+                title: "Supervise t1 delivery 1".into(),
+                task_kind: "audit".into(),
+                requirement_version: 1,
+                acceptance: "plan/6-t2-acceptance.md".into(),
+                dependencies: Vec::new(),
+            },
+        ),
+        tk::ev(
+            7,
+            "stage",
+            EventKind::SupervisionStarted {
+                task: "t1".into(),
+                delivery: 1,
+                audit_task: "t2".into(),
+                review_seq: 5,
+            },
+        ),
+        tk::ev(
+            8,
+            "actor-t2-c1",
+            EventKind::SupervisionVerdict {
+                task: "t2".into(),
+                verdict: AuditVerdict::ChangesRequested,
+                report: "reports/t2-verdict.md".into(),
+                findings: vec![Finding {
+                    id: "S1".into(),
+                    summary: "missing edge check".into(),
+                    severity: Severity::High,
+                    cause: Cause::DeliveryDefect,
+                    evidence: Some(Evidence::Text("reproduced locally".into())),
+                }],
+                usage: None,
+            },
+        ),
+        tk::ev(
+            9,
+            "director",
+            EventKind::TaskDisputed {
+                task: "t1".into(),
+                audit_task: "t2".into(),
+                delivery: 1,
+                reason: "already handled upstream".into(),
+            },
+        ),
+    ]);
+    assert_eq!(studio.tasks["t1"].status, TaskStatus::PendingSupervision);
+
+    let action = CardAction::Dispute {
+        studio: "acme-shop".into(),
+        task: "t1".into(),
+        delivery: 1,
+        audit_task: "t2".into(),
+        range: "a..b".into(),
+        reason: "already handled upstream".into(),
+        findings: vec![Finding {
+            id: "S1".into(),
+            summary: "missing edge check".into(),
+            severity: Severity::High,
+            cause: Cause::DeliveryDefect,
+            evidence: Some(Evidence::Text("reproduced locally".into())),
+        }],
+        source_seq: 9,
+    };
+    let base = CardBase::DisputePending {
+        studio: "acme-shop".into(),
+        task: "t1".into(),
+        delivery: 1,
+        audit_task: "t2".into(),
+    };
+
+    // Proposed by stage/hollywood validates cleanly against open Hollywood state.
+    let hstate = HollywoodState::default();
+    let prop = HollywoodKind::CardProposed {
+        action: action.clone(),
+        why: "dispute raised on t1 d1".into(),
+        base: base.clone(),
+    };
+    assert!(hvalidate(&hstate, &tk::nhw("stage", prop.clone())).is_ok());
+
+    // Live pending-supervision dispute is not stale.
+    assert_eq!(stale(&action, &base, Some(&studio)), None);
+    assert!(stale(&action, &base, None).is_some());
+
+    // Once user decides Uphold, status leaves PendingSupervision -> stale.
+    crate::state::apply(
+        &mut studio,
+        &tk::ev(
+            10,
+            "user",
+            EventKind::DisputeDecided {
+                task: "t1".into(),
+                audit_task: "t2".into(),
+                delivery: 1,
+                decision: DisputeDecision::Uphold,
+                reason: None,
+            },
+        ),
+    );
+    assert!(stale(&action, &base, Some(&studio)).is_some());
+}
+
+#[test]
+fn at_cap_partially_accepted_override_does_not_retrigger_supervision() {
+    use crate::event::{Cause, Finding, Severity, Verdict};
+    use crate::state::TaskStatus;
+    use crate::supervise::{AuditVerdict, Evidence};
+
+    let evs = vec![
+        tk::ev(1, "user", {
+            let mut kind = tk::studio_kind();
+            let EventKind::StudioCreated {
+                rework_cap, roles, ..
+            } = &mut kind
+            else {
+                panic!()
+            };
+            *rework_cap = 1;
+            roles.supervisor = Some(SupervisorConfig {
+                actor: tk::actor("sup"),
+                consult_cap: 2,
+                review: crate::supervise::ReviewMode::All,
+            });
+            kind
+        }),
+        tk::ev(2, "director", tk::task_created("t1", "feature", 1)),
+        tk::ev(3, "director", tk::cast("t1", "actor-a", "a")),
+        tk::ev(4, "actor-t1-c1", tk::delivered("t1", 1, "a", 1)),
+        tk::ev(
+            5,
+            "director",
+            tk::reviewed_supervised("t1", 1, Verdict::Accepted, Vec::new()),
+        ),
+        tk::ev(
+            6,
+            "stage",
+            EventKind::TaskCreated {
+                task: "t2".into(),
+                title: "Supervise t1 delivery 1".into(),
+                task_kind: "audit".into(),
+                requirement_version: 1,
+                acceptance: "plan/6-t2-acceptance.md".into(),
+                dependencies: Vec::new(),
+            },
+        ),
+        tk::ev(
+            7,
+            "stage",
+            EventKind::SupervisionStarted {
+                task: "t1".into(),
+                delivery: 1,
+                audit_task: "t2".into(),
+                review_seq: 5,
+            },
+        ),
+        tk::ev(
+            8,
+            "actor-t2-c1",
+            EventKind::SupervisionVerdict {
+                task: "t2".into(),
+                verdict: AuditVerdict::ChangesRequested,
+                report: "reports/t2-verdict.md".into(),
+                findings: vec![Finding {
+                    id: "S1".into(),
+                    summary: "missing check".into(),
+                    severity: Severity::High,
+                    cause: Cause::DeliveryDefect,
+                    evidence: Some(Evidence::Text("cargo test failed".into())),
+                }],
+                usage: None,
+            },
+        ),
+        tk::ev(
+            9,
+            "producer",
+            EventKind::TaskReviewed {
+                task: "t1".into(),
+                delivery: 1,
+                reviewer: "producer".into(),
+                verdict: Verdict::PartiallyAccepted,
+                conclusion: "accept at cap".into(),
+                findings: Vec::new(),
+                upstream_changes: Vec::new(),
+                supervised: false,
+            },
+        ),
+    ];
+    let state = replay(&evs);
+    assert_eq!(state.tasks["t1"].status, TaskStatus::PartiallyAccepted);
+    assert!(state.tasks["t1"].pending_supervision.is_none());
 }
 
 fn stage_consult(seq: u64, for_role: &str, source_seq: u64) -> crate::event::Event {
@@ -338,4 +993,203 @@ fn stage_closure_answer_closes_consult_without_waking_closed_role() {
         .map(|w| w.role)
         .collect();
     assert!(sup_wanted.contains(&"writer".to_string()), "{sup_wanted:?}");
+}
+
+#[test]
+fn legacy_task_reviewed_without_supervised_replays_accepted_ready_and_clean() {
+    use crate::TaskStatus;
+    use crate::summary::summary_with_bodies;
+    use crate::supervise::ReviewMode;
+
+    // Raw JSONL lines predating Phase 2: `[supervisor]` without `review`, and
+    // `task.reviewed` (`accepted`) without `supervised`.
+    let raw_studio = r#"{"seq":1,"ts_ms":1,"by":{"role":"user"},"kind":"studio.created","title":"Shop","repo":"/home/user/acme-shop","mode":"standard","candidates":[{"name":"a","runner":"fake","model":"m","effort":"high","permission_profile":"worktree"}],"roles":{"producer":{"runner":"fake","model":"m","effort":"high","permission_profile":"standard"},"director":{"runner":"fake","model":"m","effort":"high","permission_profile":"standard"},"writer":{"runner":"fake","model":"m","effort":"high","permission_profile":"standard"},"supervisor":{"runner":"fake","model":"s","effort":"high","permission_profile":"standard","consult_cap":2}}}"#;
+    let raw_review = r#"{"seq":6,"ts_ms":6,"by":{"role":"director"},"kind":"task.reviewed","task":"t1","delivery":1,"reviewer":"director","verdict":"accepted","conclusion":"legacy accept"}"#;
+
+    let studio_ev: crate::event::Event = serde_json::from_str(raw_studio).unwrap();
+    let rev_ev: crate::event::Event = serde_json::from_str(raw_review).unwrap();
+    assert!(
+        matches!(
+            rev_ev.kind,
+            EventKind::TaskReviewed {
+                supervised: false,
+                ..
+            }
+        ),
+        "missing `supervised` must deserialize as false: {:?}",
+        rev_ev.kind
+    );
+    assert!(
+        !serde_json::to_string(&rev_ev)
+            .unwrap()
+            .contains("supervised"),
+        "false `supervised` must omit wire field"
+    );
+
+    let events = vec![
+        studio_ev,
+        tk::ev(
+            2,
+            "producer",
+            EventKind::ReqVersion {
+                version: 1,
+                file: "req/v1.md".into(),
+                summary: "v1".into(),
+            },
+        ),
+        tk::ev(3, "director", tk::task_created("t1", "feature", 1)),
+        tk::ev(4, "director", tk::cast("t1", "a", "a")),
+        tk::ev(5, "actor-t1-c1", tk::delivered("t1", 1, "a", 1)),
+        rev_ev,
+    ];
+    let state = replay(&events);
+    assert_eq!(
+        state
+            .studio
+            .as_ref()
+            .unwrap()
+            .roles
+            .supervisor
+            .as_ref()
+            .unwrap()
+            .review,
+        ReviewMode::All
+    );
+    let t1 = &state.tasks["t1"];
+    assert_eq!(t1.status, TaskStatus::Accepted);
+    assert!(t1.pending_supervision.is_none());
+    assert!(!t1.reviews[0].supervised);
+
+    let sum = summary_with_bodies(
+        &[("acme-shop".into(), state)],
+        &Default::default(),
+        &Default::default(),
+        &Default::default(),
+        &Default::default(),
+        &Default::default(),
+        &Default::default(),
+        &Default::default(),
+        10,
+    );
+    assert!(
+        sum.studios[0].ready_to_finish,
+        "legacy accepted task must remain ready_to_finish: {:?}",
+        sum.studios[0]
+    );
+}
+
+#[test]
+fn validate_refuses_mismatched_task_reviewed_supervised_flag() {
+    use crate::event::Verdict;
+    use crate::supervise::ReviewMode;
+
+    // 1) `[supervisor]` review = all: accepting review must record supervised=true.
+    let base_all = replay(&[
+        studio_created_with_supervisor(),
+        tk::ev(
+            2,
+            "producer",
+            EventKind::ReqVersion {
+                version: 1,
+                file: "req/v1.md".into(),
+                summary: "v1".into(),
+            },
+        ),
+        tk::ev(3, "director", tk::task_created("t1", "feature", 1)),
+        tk::ev(4, "director", tk::cast("t1", "actor-a", "a")),
+        tk::ev(5, "actor-t1-c1", tk::delivered("t1", 1, "a", 1)),
+    ]);
+
+    let forged_false = crate::event::NewEvent::new(
+        crate::event::EventBy::role("director"),
+        EventKind::TaskReviewed {
+            task: "t1".into(),
+            delivery: 1,
+            reviewer: "director".into(),
+            verdict: Verdict::Accepted,
+            conclusion: "skip sup".into(),
+            findings: Vec::new(),
+            upstream_changes: Vec::new(),
+            supervised: false,
+        },
+    );
+    let err_false = crate::validate::validate(&base_all, &forged_false)
+        .unwrap_err()
+        .to_string();
+    assert!(err_false.contains("supervised=true"), "{err_false}");
+
+    let legitimate_true = crate::event::NewEvent::new(
+        crate::event::EventBy::role("director"),
+        EventKind::TaskReviewed {
+            task: "t1".into(),
+            delivery: 1,
+            reviewer: "director".into(),
+            verdict: Verdict::Accepted,
+            conclusion: "supervised ok".into(),
+            findings: Vec::new(),
+            upstream_changes: Vec::new(),
+            supervised: true,
+        },
+    );
+    assert!(crate::validate::validate(&base_all, &legitimate_true).is_ok());
+
+    // Non-accepting verdict must never invent supervised=true.
+    let forged_cr_true = crate::event::NewEvent::new(
+        crate::event::EventBy::role("director"),
+        EventKind::TaskReviewed {
+            task: "t1".into(),
+            delivery: 1,
+            reviewer: "director".into(),
+            verdict: Verdict::ChangesRequested,
+            conclusion: "fix".into(),
+            findings: Vec::new(),
+            upstream_changes: Vec::new(),
+            supervised: true,
+        },
+    );
+    assert!(
+        crate::validate::validate(&base_all, &forged_cr_true)
+            .unwrap_err()
+            .to_string()
+            .contains("supervised=false")
+    );
+
+    // 2) `[supervisor]` review = off: accepting review must record supervised=false.
+    let mut off_studio = studio_created_with_supervisor();
+    if let EventKind::StudioCreated { roles, .. } = &mut off_studio.kind {
+        roles.supervisor.as_mut().unwrap().review = ReviewMode::Off;
+    }
+    let base_off = replay(&[
+        off_studio,
+        tk::ev(
+            2,
+            "producer",
+            EventKind::ReqVersion {
+                version: 1,
+                file: "req/v1.md".into(),
+                summary: "v1".into(),
+            },
+        ),
+        tk::ev(3, "director", tk::task_created("t1", "feature", 1)),
+        tk::ev(4, "director", tk::cast("t1", "actor-a", "a")),
+        tk::ev(5, "actor-t1-c1", tk::delivered("t1", 1, "a", 1)),
+    ]);
+
+    let forged_true = crate::event::NewEvent::new(
+        crate::event::EventBy::role("director"),
+        EventKind::TaskReviewed {
+            task: "t1".into(),
+            delivery: 1,
+            reviewer: "director".into(),
+            verdict: Verdict::Accepted,
+            conclusion: "invent sup".into(),
+            findings: Vec::new(),
+            upstream_changes: Vec::new(),
+            supervised: true,
+        },
+    );
+    let err_true = crate::validate::validate(&base_off, &forged_true)
+        .unwrap_err()
+        .to_string();
+    assert!(err_true.contains("supervised=false"), "{err_true}");
 }

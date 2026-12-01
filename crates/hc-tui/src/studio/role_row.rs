@@ -103,6 +103,15 @@ impl RoleBadge {
             .map(|s| s.badge)
     }
 
+    /// The badge for a `RoleSummary`: actors cast under candidate `supervisor`
+    /// (supervision audits) wear `RoleBadge::Supervisor` (`Ⓢ`).
+    pub(crate) fn of_summary(role: &RoleSummary) -> Option<RoleBadge> {
+        if role.role.starts_with("actor-") && role.name == "supervisor" {
+            return Some(RoleBadge::Supervisor);
+        }
+        Self::of_role(&role.role)
+    }
+
     /// The badge a glyph stands for — the drawing helper reads a label
     /// back to the role it colours.
     pub(crate) fn of_glyph(glyph: char) -> Option<RoleBadge> {
@@ -169,13 +178,20 @@ mod badge_table_tests {
     }
 }
 
-/// A role's compact label: `Ⓟ`/`Ⓓ`/`Ⓦ` for fixed roles, `Ⓐ <task>`
-/// (or `Ⓐ <name>` when uncast/closed without task) for actors, and the
+/// A role's compact label: `Ⓟ`/`Ⓓ`/`Ⓦ` for fixed roles, `Ⓢ` for supervisor
+/// (title for the fixed seat, `Ⓢ <task>` for a supervisor-cast audit actor),
+/// `Ⓐ <task>` (or `Ⓐ <name>` when uncast/closed without task) for actors, and the
 /// role's own name otherwise.
 pub(crate) fn role_label(role: &RoleSummary) -> String {
-    let Some(badge) = RoleBadge::of_role(&role.role) else {
+    let Some(badge) = RoleBadge::of_summary(role) else {
         return role.name.clone();
     };
+    if role.role.starts_with("actor-") && role.name == "supervisor" {
+        return match role.task.as_deref() {
+            Some(task) => format!("{} {task}", badge.glyph()),
+            None => format!("{} {}", badge.glyph(), role.name),
+        };
+    }
     match (badge, role.task.as_deref()) {
         (RoleBadge::Actor, Some(task)) => format!("{} {task}", badge.glyph()),
         (RoleBadge::Actor, None) => format!("{} {}", badge.glyph(), role.name),

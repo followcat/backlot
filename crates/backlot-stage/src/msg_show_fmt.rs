@@ -216,6 +216,9 @@ pub(crate) fn format_findings(task: &str, delivery: u32, findings: &[Finding]) -
             Cause::Unattributed => "unattributed",
         };
         let _ = writeln!(out, "- [{}] ({sev}, {cause}): {}", f.id, f.summary);
+        if let Some(ev) = &f.evidence {
+            let _ = writeln!(out, "  evidence: {}", ev.display_line());
+        }
     }
     out
 }

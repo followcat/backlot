@@ -187,7 +187,7 @@ timeout_s = 120
 | `[producer]` | Identity of the producer: the role you talk to. Required. |
 | `[director]` | Identity of the director: splits the plan into tasks, casts actors, reviews. Required. |
 | `[writer]` | Identity of the writer: drafts the plan and acceptance list with the producer. Required. |
-| `[supervisor]` | Optional Supervising Producer (监制). Same identity keys as the other fixed roles plus `consult_cap` (integer at least 1, default 2): the number of actor consults one task may carry (stage trouble consults are capped separately at 3 per task). Unknown keys refuse; `review` is not part of this phase. |
+| `[supervisor]` | Optional Supervising Producer (监制). Same identity keys as the other fixed roles plus `consult_cap` (integer at least 1, default 2): the number of actor consults one task may carry (stage trouble consults are capped separately at 3 per task), and `review` (`all`, `high`, `requested`, or `off`; defaults to `all` when `[supervisor]` is set, or `off` when absent), which controls automatic supervisor review (审片) after accepting director reviews. Unknown keys refuse. |
 | `[[candidates]]` | One table per actor the director may cast. `name` is what `backlot cast --actor` takes, plus `runner`, `model`, `effort`, `permission_profile`, and optional `long_job = true` (default `false`; multiplies `stall_limit_s`, `nudge_after_s`, and `escalate_after_s` by 10 for actors cast from this candidate). Optional — but with none, `cast` refuses everyone and no task can run; only the fixed roles start. |
 | `rework_cap` | Rework rounds the director may ask for per task before the call goes to you via the producer. Optional; default 2. |
 | `stall_limit_s` | Seconds a live role's screen may stay unchanged while it counts as working before a `stalled` attention raises (and 2x this limit for `no progress`; scaled 10x for actors cast from a `long_job = true` candidate). Optional; default 600. Must be at least 1. |
@@ -1150,6 +1150,7 @@ stage can raise:
 | `connection error` | A non-working screen — or an `error` status's message — shows `Connection error`, as Devin does when it stops until someone writes to it. A rate limit on the same sample takes precedence. | Usually nothing: the stage sends `continue` after 15 seconds, up to three times, then re-raises `needs the user`. The banner disappearing clears it `resumed`. |
 | `agent error` | The role's terminal reports `error` with no limit text in its message or the screen's fresh tail and no connection-error line — a plain agent error, not a limit. | The stage sends nothing: an actor's is the director's to retry, reword or recast; anyone else's is yours. It clears `status recovered` when the status leaves `error`, `rate limit text observed` if a limit banner shows, or `connection error observed` if the connection-error pass claimed it. |
 | `auth error` | An `agy` terminal stayed on its startup `Signing in...` screen past `handoff::DEFAULT_TIMEOUT_MS` (90 seconds), or a Hollywood handoff candidate failed sign-in / authentication. | Always `needs you`: check login or run `agy` interactively so sign-in can complete. Transient startup `Signing in...` screens stay silent as `working` until the timeout, and clear `signed in` once sign-in finishes. |
+| `supervision skipped` | A supervised delivery's supervisor audit could not finish — the audit task was abandoned/taken over, failed/blocked twice on retry, or `[supervisor]` was removed from the cast. | Informational only (`needs_user: false`): the pending accept completes (`supervision.skipped`) so downstream dependencies and studio completion are not stuck. |
 
 A stale open attention — one whose condition no longer holds, such as a stage-restart leftover —
 closes by hand:
@@ -1584,4 +1585,25 @@ backlot tell <role> --answer <seq> --file a.md --as supervisor
 ```
 
 Only the supervisor may use `--answer`; the seq must be an unanswered consult and the recipient its original asker (or the `for` role on a stage consult). The answer records `purpose = "consult-answer"` with `source_seq` naming the consult. While it is owed, `backlot status` shows `supervisor owes an answer to consult <seq>` in the next-step list; `backlot msg show <seq>` prints consult and answer together (labeling stage consults as `from stage for <role>`). When no consult is owed the stage releases the seat; when another arrives it resumes the supervisor's recorded session where the runner supports resume, unless a recast changed the identity. Removing the supervisor from the cast, closing the task, or releasing the target role closes owed consults with a stage answer naming each consult seq.
+
+## Supervising reviews (审片)
+
+When `[supervisor]` is set, its `review` setting controls automatic independent audit after the director records an `accepted` or `partially-accepted` review:
+
+- `all` (default when `[supervisor]` is set): audits every accepted task (except `--kind audit` tasks).
+- `high`: audits tasks flagged `priority = high` or explicitly marked supervised.
+- `requested`: audits only tasks marked with `--supervised` at `task new` or with `backlot task supervise`.
+- `off` (default when `[supervisor]` is absent): no automatic audit runs.
+
+The director, producer, or user can mark work upfront or post-accept, and a delivery in `pending_supervision` blocks dependent casts, `guard` merges/rebases/cherry-picks onto integration, and studio completion while the stage spawns a read-only `--kind audit` task worn by the supervisor (`Ⓢ <task>`):
+
+```sh
+backlot task new --title "Add auth middleware" --kind feature --acceptance-file <file> --supervised --as director
+backlot task supervise --task <id> --as director
+backlot verdict --task <id> --verdict pass --report - --as supervisor
+backlot verdict --task <id> --verdict changes-requested --report <file> --findings <file> --as supervisor
+backlot dispute --task <id> --reason "scope outside acceptance" --as director
+```
+
+`changes-requested` audits require concrete evidence in the findings or report, move the original task back to rework (or to `disputed` if challenged once via `backlot dispute`), and raise a Call Sheet `Dispute` card (`card apply` overrules the audit and completes acceptance; `card cancel` upholds rework). If an audit fails or blocks once, the stage retries once; if it is abandoned, taken over, fails twice, or `[supervisor]` is removed from the cast, the pending accept completes with `supervision.skipped` and an informational `supervision skipped` attention.
 

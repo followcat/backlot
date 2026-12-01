@@ -99,8 +99,10 @@ fn s1_log() -> Vec<Event> {
                 summary: "tooling missing".into(),
                 severity: Severity::High,
                 cause: Cause::Unattributed,
+                evidence: None,
             }],
             upstream_changes: Vec::new(),
+            supervised: false,
         },
     );
     log
@@ -315,6 +317,7 @@ fn upstream_changes_and_takeovers_are_counted() {
                     defect: Some("D0".into()),
                 },
             ],
+            supervised: false,
         },
     );
     push(

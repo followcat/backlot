@@ -298,6 +298,9 @@ pub(crate) fn card_base(base: &Path, action: &CardAction, env: &Env) -> Result<C
         CardAction::RemoteAccess { .. } => Err(Fail::refused(
             "remote-access cards are proposed by the stage",
         )),
+        CardAction::Dispute { .. } => Err(Fail::refused(
+            "dispute cards are created by 'backlot dispute'",
+        )),
         CardAction::RepoNote { repo, entry_id, .. } => {
             let canon = crate::args_studio::canonical_repo(repo);
             Ok(CardBase::RepoNoteEntry {

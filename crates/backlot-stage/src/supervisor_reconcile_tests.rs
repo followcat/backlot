@@ -14,6 +14,7 @@ fn studio_with_supervisor() -> EventKind {
     roles.supervisor = Some(SupervisorConfig {
         actor: actor("sup"),
         consult_cap: 2,
+        review: Default::default(),
     });
     kind
 }

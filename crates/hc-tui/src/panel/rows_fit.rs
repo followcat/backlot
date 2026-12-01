@@ -146,6 +146,9 @@ pub(super) fn closed_roles(studio: &StudioSummary) -> impl Iterator<Item = &Role
 
 /// Whether a live (non-closed) role's row already represents `task`.
 pub(super) fn represented(studio: &StudioSummary, task: &TaskSummary) -> bool {
+    if task.status == TaskStatus::PendingSupervision {
+        return false;
+    }
     studio
         .roles
         .iter()

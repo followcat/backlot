@@ -405,6 +405,13 @@ fn task(id: &str) -> Task {
         closed_ts_ms: None,
         closed_seq: None,
         actor_started_ms: None,
+        supervised: false,
+        audit_for: None,
+        pending_supervision: None,
+        latest_supervision: None,
+        supervision_events: Vec::new(),
+        disputed_audits: Default::default(),
+        audit_verdicts: Vec::new(),
     }
 }
 
@@ -437,6 +444,8 @@ fn notices_are_owed_once_per_source_event() {
             passed: true,
         }],
         usage: None,
+        by: "actor-t1-c1".into(),
+        candidate: Some("alice".into()),
         seq: 9,
         ts_ms: 0,
     });
@@ -450,8 +459,10 @@ fn notices_are_owed_once_per_source_event() {
             summary: "nav overlaps".into(),
             severity: Severity::High,
             cause: backlot_model::event::Cause::DeliveryDefect,
+            evidence: None,
         }],
         upstream_changes: Vec::new(),
+        supervised: false,
         seq: 11,
         ts_ms: 0,
     });
@@ -547,6 +558,8 @@ fn a_producer_cast_routes_the_delivery_notice() {
         requirement_version: 1,
         checks: Vec::new(),
         usage: None,
+        by: "actor-t1-c1".into(),
+        candidate: Some("alice".into()),
         seq: 9,
         ts_ms: 0,
     });

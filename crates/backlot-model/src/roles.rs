@@ -126,7 +126,9 @@ pub fn check(state: &StudioState, new: &NewEvent) -> Result<(), Refusal> {
     }
     if let Some(own) = actor_task(role) {
         return match &new.kind {
-            EventKind::TaskDelivered { task, .. } => may_deliver(state, role, task),
+            EventKind::TaskDelivered { task, .. } | EventKind::SupervisionVerdict { task, .. } => {
+                may_deliver(state, role, task)
+            }
             EventKind::TaskState { task, state, .. }
                 if *state == TaskStateChange::Blocked && task == own =>
             {
@@ -214,11 +216,30 @@ pub fn check(state: &StudioState, new: &NewEvent) -> Result<(), Refusal> {
             Err(cannot(role, "the stage"))
         };
     }
-    if let EventKind::AskAnswered { .. } | EventKind::OutwardCompleted { .. } = &new.kind {
+    if let EventKind::AskAnswered { .. }
+    | EventKind::OutwardCompleted { .. }
+    | EventKind::SupervisionStarted { .. }
+    | EventKind::SupervisionRetry { .. }
+    | EventKind::SupervisionSkipped { .. } = &new.kind
+    {
         return if role == "stage" {
             Ok(())
         } else {
             Err(cannot(role, "the stage"))
+        };
+    }
+    if let EventKind::DisputeDecided { .. } = &new.kind {
+        return if role == "user" {
+            Ok(())
+        } else {
+            Err(cannot(role, "the user"))
+        };
+    }
+    if let EventKind::TaskSupervised { .. } | EventKind::TaskDisputed { .. } = &new.kind {
+        return if matches!(role, "user" | "producer" | "director") {
+            Ok(())
+        } else {
+            Err(cannot(role, who_can(&new.kind)))
         };
     }
     if let EventKind::AskAcknowledged { .. } = &new.kind {
@@ -228,7 +249,9 @@ pub fn check(state: &StudioState, new: &NewEvent) -> Result<(), Refusal> {
             Err(cannot(role, "the user"))
         };
     }
-    if let EventKind::TaskDelivered { task, .. } = &new.kind {
+    if let EventKind::TaskDelivered { task, .. } | EventKind::SupervisionVerdict { task, .. } =
+        &new.kind
+    {
         return may_deliver(state, role, task);
     }
     if let EventKind::RoleProgress {
@@ -375,7 +398,10 @@ fn who_can(kind: &EventKind) -> &'static str {
         | EventKind::AttentionCleared { .. }
         | EventKind::TaskChecked { .. }
         | EventKind::StudioWorker { .. }
-        | EventKind::OutwardCompleted { .. } => "the stage",
+        | EventKind::OutwardCompleted { .. }
+        | EventKind::SupervisionStarted { .. }
+        | EventKind::SupervisionRetry { .. }
+        | EventKind::SupervisionSkipped { .. } => "the stage",
         EventKind::AskAcknowledged { .. } => "the user",
         EventKind::PermitGranted { .. } | EventKind::PermitRevoked { .. } => "the user",
         EventKind::PermitUsed { .. } => "the stage",
@@ -387,7 +413,9 @@ fn who_can(kind: &EventKind) -> &'static str {
         EventKind::RoleRecast { .. } => "the user",
         EventKind::ReqVersion { .. } => "the producer or the user",
         EventKind::PlanPublished { .. } => "the writer",
-        EventKind::TaskDelivered { .. } => "the task's current actor or the user",
+        EventKind::TaskDelivered { .. } | EventKind::SupervisionVerdict { .. } => {
+            "the task's current actor or the user"
+        }
         EventKind::TaskState {
             state: TaskStateChange::Blocked,
             ..
@@ -397,7 +425,10 @@ fn who_can(kind: &EventKind) -> &'static str {
         | EventKind::TaskState { .. }
         | EventKind::TaskReviewed { .. }
         | EventKind::TaskFinding { .. }
+        | EventKind::TaskSupervised { .. }
+        | EventKind::TaskDisputed { .. }
         | EventKind::Correction { .. } => "the user, the producer or the director",
+        EventKind::DisputeDecided { .. } => "the user",
         EventKind::Unknown { .. } => "nobody (read-only unknown record)",
         EventKind::MessageQueued {
             purpose, for_role, ..

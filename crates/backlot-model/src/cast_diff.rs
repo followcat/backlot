@@ -224,6 +224,25 @@ pub fn diff(old: &CastSettings, new: &CastSettings) -> CastDiff {
                 .unwrap_or_else(|| "none".into()),
         });
     }
+    if old.roles.supervisor.as_ref().map(|s| s.review)
+        != new.roles.supervisor.as_ref().map(|s| s.review)
+    {
+        d.fields.push(ValueRow {
+            field: "supervisor.review".into(),
+            was: old
+                .roles
+                .supervisor
+                .as_ref()
+                .map(|s| s.review.to_string())
+                .unwrap_or_else(|| "none".into()),
+            now: new
+                .roles
+                .supervisor
+                .as_ref()
+                .map(|s| s.review.to_string())
+                .unwrap_or_else(|| "none".into()),
+        });
+    }
     d.candidates = candidates(old, new);
     d.limits = limits(old, new);
     d.checks = checks(old, new);

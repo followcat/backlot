@@ -148,6 +148,25 @@ pub fn reviewed(task: &str, n: u32, verdict: Verdict, findings: Vec<Finding>) ->
         conclusion: format!("conclusion on {task} d{n}"),
         findings,
         upstream_changes: Vec::new(),
+        supervised: false,
+    }
+}
+
+pub fn reviewed_supervised(
+    task: &str,
+    n: u32,
+    verdict: Verdict,
+    findings: Vec<Finding>,
+) -> EventKind {
+    EventKind::TaskReviewed {
+        task: task.into(),
+        delivery: n,
+        reviewer: "director".into(),
+        verdict,
+        conclusion: format!("conclusion on {task} d{n}"),
+        findings,
+        upstream_changes: Vec::new(),
+        supervised: true,
     }
 }
 
@@ -175,6 +194,7 @@ pub fn finding(id: &str, cause: Cause) -> Finding {
         summary: format!("defect {id}"),
         severity: Severity::Medium,
         cause,
+        evidence: None,
     }
 }
 

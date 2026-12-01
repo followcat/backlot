@@ -204,6 +204,7 @@ fn validate_refuses_integrating_audit_task() {
             reason: "fix".into(),
             defect: None,
         }],
+        supervised: false,
     };
     assert!(
         validate(&state, &new_ev("director", upstream)).is_err(),
@@ -219,6 +220,7 @@ fn validate_refuses_integrating_audit_task() {
         conclusion: "clean audit".into(),
         findings: Vec::new(),
         upstream_changes: Vec::new(),
+        supervised: false,
     };
     assert_eq!(validate(&state, &new_ev("director", accept)), Ok(()));
 }

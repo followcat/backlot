@@ -42,6 +42,9 @@ pub fn to_toml(s: &CastSettings) -> String {
         out.push_str("\n[supervisor]\n");
         actor(&mut out, sup.actor());
         let _ = writeln!(out, "consult_cap = {}", sup.consult_cap);
+        if !sup.review.is_default() {
+            let _ = writeln!(out, "review = \"{}\"", sup.review);
+        }
     }
     for c in &s.candidates {
         out.push_str("\n[[candidates]]\n");

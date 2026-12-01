@@ -28,7 +28,8 @@ use std::collections::BTreeSet;
 use std::path::Path;
 
 use backlot_model::event::{ApprovalDecision, TaskStateChange, Verdict};
-use backlot_model::state::{Message, StudioState, TaskStatus};
+use backlot_model::state::{Message, ReviewRecord, StudioState, SupervisionStep, Task, TaskStatus};
+use backlot_model::supervise::AuditVerdict;
 
 /// A notice the ledger owes: a generated body file and the queued
 /// message that names it.
@@ -95,18 +96,71 @@ fn cannot_resume_body(a: &backlot_model::state::Attention) -> String {
 /// The changes-requested round `r` was for the task's latest cast —
 /// the producer's cap budget counts from the latest cast, so a
 /// count past `cap` marks the review that took the task `at_cap`.
-fn cap_round(t: &backlot_model::state::Task, r: &backlot_model::state::ReviewRecord) -> u32 {
+fn cap_round(t: &Task, r: &ReviewRecord) -> u32 {
+    cap_round_at(t, r.seq)
+}
+
+fn cap_round_at(t: &Task, seq: u64) -> u32 {
     let last_cast = t
         .casts
         .iter()
-        .filter(|c| c.seq < r.seq)
+        .filter(|c| c.seq < seq)
         .map(|c| c.seq)
         .max()
         .unwrap_or(0);
-    t.reviews
+    let review_cr = t
+        .reviews
         .iter()
-        .filter(|o| o.verdict == Verdict::ChangesRequested && o.seq > last_cast && o.seq <= r.seq)
-        .count() as u32
+        .filter(|o| o.verdict == Verdict::ChangesRequested && o.seq > last_cast && o.seq <= seq)
+        .count() as u32;
+    let sup_cr = t
+        .supervision_events
+        .iter()
+        .filter(|o| {
+            o.step == SupervisionStep::ChangesRequested && o.seq > last_cast && o.seq <= seq
+        })
+        .count() as u32;
+    let overruled = t
+        .supervision_events
+        .iter()
+        .filter(|o| o.step == SupervisionStep::DisputeOverrule && o.seq > last_cast && o.seq <= seq)
+        .count() as u32;
+    (review_cr + sup_cr).saturating_sub(overruled)
+}
+
+fn review_ready_for_verdict_notice(t: &Task, r: &ReviewRecord) -> bool {
+    if !r.supervised {
+        return true;
+    }
+    t.supervision_events.iter().any(|s| {
+        s.seq > r.seq
+            && matches!(
+                s.step,
+                SupervisionStep::Passed
+                    | SupervisionStep::Skipped
+                    | SupervisionStep::DisputeOverrule
+            )
+            && !t.deliveries.iter().any(|d| d.seq > r.seq && d.seq < s.seq)
+            && !t.reviews.iter().any(|o| o.seq > r.seq && o.seq < s.seq)
+    })
+}
+
+fn format_findings_with_evidence(findings: &[backlot_model::event::Finding]) -> String {
+    if findings.is_empty() {
+        return "none".to_string();
+    }
+    findings
+        .iter()
+        .map(|f| {
+            let ev = f
+                .evidence
+                .as_ref()
+                .map(|e| format!(" [evidence: {}]", e.display_line()))
+                .unwrap_or_default();
+            format!("- [{:?}] {}: {}{ev}", f.severity, f.id, f.summary)
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 /// How one `task.checked` reads in the delivery notice.
@@ -150,7 +204,7 @@ pub fn owed(state: &StudioState, dir: &Path) -> Vec<Notice> {
         .iter()
         .filter(|m| m.purpose.is_none())
         .filter_map(|m| m.source_seq.and_then(|seq| label(m).map(|l| (seq, l))))
-        .filter(|(_, l)| matches!(*l, "rework" | "at-cap" | "verdict"))
+        .filter(|(_, l)| matches!(*l, "rework" | "at-cap" | "verdict" | "supervision"))
         .collect();
     let horizon = crate::verdict_horizon::horizon(state, dir);
     let cap = state.rework_cap();
@@ -279,6 +333,7 @@ pub fn owed(state: &StudioState, dir: &Path) -> Vec<Notice> {
                 // review gets the factual `verdict` sheet.
                 if r.reviewer != "producer"
                     && !cap_crossed
+                    && review_ready_for_verdict_notice(t, r)
                     && r.seq > horizon
                     && !review_sent.contains(&(r.seq, "verdict"))
                 {
@@ -344,6 +399,110 @@ pub fn owed(state: &StudioState, dir: &Path) -> Vec<Notice> {
                 ),
             });
             verdict_notice(&mut out);
+        }
+        for s in &t.supervision_events {
+            if !matches!(
+                s.step,
+                SupervisionStep::ChangesRequested | SupervisionStep::DisputeUphold
+            ) {
+                continue;
+            }
+            if t.deliveries.iter().any(|d| d.seq > s.seq)
+                || t.reviews.iter().any(|r| r.seq > s.seq)
+                || t.supervision_events.iter().any(|o| {
+                    o.seq > s.seq
+                        && matches!(
+                            o.step,
+                            SupervisionStep::Disputed
+                                | SupervisionStep::DisputeUphold
+                                | SupervisionStep::DisputeOverrule
+                                | SupervisionStep::Passed
+                                | SupervisionStep::Skipped
+                        )
+                })
+            {
+                continue;
+            }
+            let Some(report) = state
+                .tasks
+                .values()
+                .filter(|at| {
+                    at.audit_for.as_ref().is_some_and(|af| af.task == t.id) || at.id == t.id
+                })
+                .flat_map(|at| at.audit_verdicts.iter())
+                .filter(|v| v.seq <= s.seq && v.verdict == AuditVerdict::ChangesRequested)
+                .max_by_key(|v| v.seq)
+            else {
+                continue;
+            };
+            let delivery_n = t
+                .latest_supervision
+                .as_ref()
+                .map(|o| o.delivery)
+                .or_else(|| t.deliveries.last().map(|d| d.n))
+                .unwrap_or(1);
+            let findings = format_findings_with_evidence(&report.findings);
+            let report_abs = dir.join(&report.report);
+            let cap_crossed = cap_round_at(t, s.seq) > cap;
+
+            if cap_crossed {
+                if !review_sent.contains(&(s.seq, "at-cap")) {
+                    out.push(Notice {
+                        source_seq: s.seq,
+                        to: "producer".into(),
+                        label: "at-cap",
+                        body: format!(
+                            "# {} at the rework cap (supervision)\n\nSupervision audit of delivery {} asked for changes — round {} past the rework cap of {}, so the task is `at_cap`. The producer decides this with the user.\n\nAudit report: {}\n\nFindings:\n{}\n\nWays on:\n\n- accept it with the gaps documented: `backlot review --task {} --delivery {} --verdict partially-accepted --conclusion <text>`\n- dispute once (if audit was mistaken): `backlot dispute --task {} --reason <reason>`\n- rescope it: `backlot task abandon --task {} --reason <reason>` and a new task\n- recast it: `backlot cast --task {} --actor <name> --reason <reason>`\n",
+                            t.id,
+                            delivery_n,
+                            cap + 1,
+                            cap,
+                            report_abs.display(),
+                            findings,
+                            t.id,
+                            delivery_n,
+                            t.id,
+                            t.id,
+                            t.id,
+                        ),
+                    });
+                }
+            } else if !review_sent.contains(&(s.seq, "rework")) && t.cast.is_some() {
+                out.push(Notice {
+                    source_seq: s.seq,
+                    to: actor_key(t),
+                    label: "rework",
+                    body: format!(
+                        "# rework for {} delivery {} (supervision)\n\nSupervision audit of delivery {} requested changes.\n\nAudit report: {}\n\nFindings:\n{}\n\nFix what it names and deliver again with `backlot deliver`.\n",
+                        t.id,
+                        delivery_n,
+                        delivery_n,
+                        report_abs.display(),
+                        findings,
+                    ),
+                });
+            }
+
+            if s.step == SupervisionStep::ChangesRequested
+                && !review_sent.contains(&(s.seq, "supervision"))
+            {
+                out.push(Notice {
+                    source_seq: s.seq,
+                    to: reviewer_for(t),
+                    label: "supervision",
+                    body: format!(
+                        "# supervision changes-requested: {} delivery {}\n\nTask `{}` ({}) returned to `{}` after supervisor audit.\n\nAudit report: {}\n\nFindings:\n{}\n\nIf you disagree with this blocking finding once, run: `backlot dispute --task {} --reason <reason>`\n",
+                        t.id,
+                        delivery_n,
+                        t.id,
+                        t.title,
+                        backlot_model::hollywood::status_str(t.status),
+                        report_abs.display(),
+                        findings,
+                        t.id,
+                    ),
+                });
+            }
         }
         for ch in &t.state_changes {
             if sent.contains(&ch.seq) {

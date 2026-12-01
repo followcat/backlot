@@ -140,6 +140,7 @@ fn seed_tasks(scratch: &Scratch, kind: &str, n: usize, start: usize) {
                 conclusion: "ok".into(),
                 findings: Vec::new(),
                 upstream_changes: Vec::new(),
+                supervised: false,
             },
         ] {
             seed(&dir, kind_ev);
@@ -299,6 +300,7 @@ fn cast_suggest_matches_across_runner_versions() {
             conclusion: "ok".into(),
             findings: Vec::new(),
             upstream_changes: Vec::new(),
+            supervised: false,
         },
     ] {
         seed(&dir, kind_ev);

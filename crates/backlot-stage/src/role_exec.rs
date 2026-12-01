@@ -187,26 +187,65 @@ pub async fn execute_action(
                 },
             )
         }
-        RoleAction::TaskNew {
-            title,
-            task_kind,
-            acceptance,
-            depends_on,
+        RoleAction::Verdict {
+            task,
+            verdict,
+            report,
+            findings,
+            usage,
         } => {
-            caller.task = None;
-            let (_keep, acceptance_file) = staged("acceptance", &acceptance)?;
+            caller.task = request_task(role, task, env);
+            let (_keep_report, report_path) = staged("report", &report)?;
+            let (_keep_findings, findings_path) = match &findings {
+                Some(f) => {
+                    let (k, p) = staged("findings", f)?;
+                    (Some(k), Some(p))
+                }
+                None => (None, None),
+            };
             run_build(
                 stage,
                 env,
                 dir,
                 caller,
-                Cmd::TaskNew {
-                    title,
-                    task_kind,
-                    acceptance_file,
-                    depends_on,
+                Cmd::Verdict {
+                    verdict,
+                    report: report_path,
+                    findings: findings_path,
+                    usage,
                 },
             )
+        }
+        RoleAction::Dispute { task, reason } => {
+            caller.task = request_task(role, task, env);
+            let out = run_build(stage, env, dir, caller, Cmd::Dispute { reason })?;
+            let _ = crate::supervisor_review::propose_disputes_for_studio(&stage.base, studio);
+            Ok(out)
+        }
+        RoleAction::TaskSupervise { task } => {
+            caller.task = request_task(role, Some(task), env);
+            run_build(stage, env, dir, caller, Cmd::TaskSupervise)
+        }
+        RoleAction::TaskNew {
+            title,
+            task_kind,
+            acceptance,
+            depends_on,
+            supervised,
+        } => {
+            caller.task = None;
+            let (_keep, acceptance_file) = staged("acceptance", &acceptance)?;
+            let events = commands::append_task_new(
+                dir,
+                &caller,
+                title,
+                task_kind,
+                acceptance_file,
+                depends_on,
+                supervised,
+            )?;
+            let lines: Vec<String> = events.iter().map(crate::render::confirm).collect();
+            Ok(lines.join("\n"))
         }
         RoleAction::TaskState {
             task,
@@ -589,7 +628,11 @@ fn deliver(
     );
     let wroot = crate::remote_git::work_base(state.studio.as_ref(), dir)
         .unwrap_or_else(|| dir.to_path_buf());
-    let resolved = if t.is_readonly_or_audit() {
+    let resolved = if t.audit_for.is_some() {
+        return Err(Fail::refused(format!(
+            "task '{task}' is a supervision audit task: use 'backlot verdict --verdict pass|changes-requested --report ...' instead"
+        )));
+    } else if t.is_readonly_or_audit() {
         if commits.is_some() {
             return Err(Fail::refused(format!(
                 "task '{task}' is readonly: omit --commits and pass --report only"

@@ -207,6 +207,7 @@ pub fn wanted_roles(state: &StudioState) -> Vec<Wanted> {
             // rework all keep their person until the task closes.
             if let Some(cast) = &t.cast
                 && !t.status.is_terminal()
+                && t.status != crate::state::TaskStatus::PendingSupervision
             {
                 out.push(Wanted {
                     role: format!("actor-{}-c{}", t.id, t.casts.len()),

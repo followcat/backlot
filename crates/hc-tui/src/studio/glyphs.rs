@@ -241,6 +241,8 @@ pub(crate) enum Task {
     Running,
     /// `delivered`, awaiting check/review — `◈` `blue`.
     Review,
+    /// `pending_supervision`, awaiting supervisor audit — `◈` `rose`.
+    PendingSupervision,
     /// `accepted` clean — `✓` `green`.
     Accepted,
     /// `partially_accepted` — `✓` `teal`.
@@ -263,6 +265,7 @@ impl Task {
             TaskStatus::Created => Task::Open,
             TaskStatus::Running => Task::Running,
             TaskStatus::Delivered => Task::Review,
+            TaskStatus::PendingSupervision => Task::PendingSupervision,
             TaskStatus::Accepted => Task::Accepted,
             TaskStatus::PartiallyAccepted => Task::Partial,
             TaskStatus::Paused => Task::Paused,
@@ -277,7 +280,7 @@ impl Task {
         match self {
             Task::Open => "·",
             Task::Running => "◐",
-            Task::Review => "◈",
+            Task::Review | Task::PendingSupervision => "◈",
             Task::Accepted | Task::Partial => "✓",
             Task::Paused => "=",
             Task::Blocked | Task::AtCap => "×",
@@ -291,6 +294,7 @@ impl Task {
             Task::Open | Task::Abandoned => palette.overlay0,
             Task::Running => palette.yellow,
             Task::Review => palette.blue,
+            Task::PendingSupervision => palette.rose,
             Task::Accepted => palette.green,
             Task::Partial => palette.teal,
             Task::Paused => palette.overlay1,

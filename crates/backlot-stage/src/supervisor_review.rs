@@ -1,0 +1,265 @@
+//! Supervisor Phase 2 (审片): stage pass starting audits on accepted
+//! supervised deliveries and dispatching retries/skips.
+
+use std::fs::{self, OpenOptions};
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use backlot_model::EventBy;
+use backlot_model::event::{ActorIdentity, EventKind, NewEvent};
+use backlot_model::state::{PendingSupervision, StudioState, Task, TaskStatus};
+
+use crate::cli::Fail;
+use crate::store::{self, Pending, PendingFile};
+pub(crate) use crate::supervisor_dispute::propose_disputes_for_studio;
+use crate::supervisor_review_outcome::{
+    handle_audit_failure, skip_abandoned_audit, skip_removed_supervisor,
+};
+
+static NEXT_TEMP_ID: AtomicU64 = AtomicU64::new(1);
+
+struct TempAcceptanceFile {
+    path: PathBuf,
+}
+
+impl TempAcceptanceFile {
+    fn write(body: &str) -> Result<Self, Fail> {
+        let pid = std::process::id();
+        let dir = std::env::temp_dir();
+        for _ in 0..64 {
+            let n = NEXT_TEMP_ID.fetch_add(1, Ordering::Relaxed);
+            let path = dir.join(format!("backlot-audit-acc-{pid}-{n}.md"));
+            match OpenOptions::new().write(true).create_new(true).open(&path) {
+                Ok(mut f) => {
+                    f.write_all(body.as_bytes()).map_err(|e| {
+                        let _ = fs::remove_file(&path);
+                        Fail::refused(format!("write audit acceptance: {e}"))
+                    })?;
+                    return Ok(Self { path });
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                Err(e) => return Err(Fail::refused(format!("create audit acceptance: {e}"))),
+            }
+        }
+        Err(Fail::refused(
+            "could not allocate temporary acceptance file",
+        ))
+    }
+}
+
+impl Drop for TempAcceptanceFile {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.path);
+    }
+}
+
+fn format_audit_acceptance(
+    dir: &Path,
+    target: &Task,
+    pending: &PendingSupervision,
+    audit_id: &str,
+) -> String {
+    let delivery = target.deliveries.iter().find(|d| d.n == pending.delivery);
+    let commits = delivery
+        .map(|d| d.commits.as_str())
+        .filter(|c| !c.is_empty())
+        .unwrap_or("(none — readonly)");
+    let report_rel = delivery.map(|d| d.report.as_str()).unwrap_or("");
+    let acc_body = fs::read_to_string(dir.join(&target.acceptance)).unwrap_or_default();
+    let rep_body = if report_rel.is_empty() {
+        String::new()
+    } else {
+        fs::read_to_string(dir.join(report_rel)).unwrap_or_default()
+    };
+
+    let mut out = format!(
+        "# Supervision audit {audit_id}: {} delivery {}\n\n\
+         Target task: `{}` — {}\n\
+         Delivery: {}\n\
+         Commit range: `{}`\n\
+         Director verdict: `{:?}` ({})\n",
+        target.id,
+        pending.delivery,
+        target.id,
+        target.title,
+        pending.delivery,
+        commits,
+        pending.verdict,
+        pending.conclusion.trim(),
+    );
+    if !report_rel.is_empty() {
+        out.push_str(&format!("Build report file: `{report_rel}`\n"));
+    }
+    if !acc_body.trim().is_empty() {
+        out.push_str("\n## Target acceptance criteria\n\n");
+        out.push_str(acc_body.trim_end());
+        out.push('\n');
+    }
+    if !rep_body.trim().is_empty() {
+        out.push_str("\n## Build delivery report\n\n");
+        out.push_str(rep_body.trim_end());
+        out.push('\n');
+    }
+    out.push_str(
+        "\n## Verdict command and evidence rule\n\n\
+         Record your verdict ONLY with `backlot verdict` (never `backlot deliver`):\n\
+         - Pass: `backlot verdict --verdict pass --report <file|->`\n\
+         - Changes requested: `backlot verdict --verdict changes-requested --report <file|-> --findings <findings.json>`\n\n\
+         Every blocking `changes-requested` verdict requires at least one finding in `--findings` carrying concrete `evidence` (`{command, output}`, `{check, output}`, `{reproduction}`, or `{acceptance, code}`). Advisory observations belong in `--report`.\n",
+    );
+    out
+}
+
+fn start_audit(
+    dir: &Path,
+    state: &StudioState,
+    target_id: &str,
+    pending: &PendingSupervision,
+    audit_id_hint: usize,
+) -> Result<bool, Fail> {
+    let Some(target) = state.tasks.get(target_id) else {
+        return Ok(false);
+    };
+    let audit_id_preview = format!("t{}", audit_id_hint + 1);
+    let body = format_audit_acceptance(dir, target, pending, &audit_id_preview);
+    let temp = TempAcceptanceFile::write(&body)?;
+
+    let target_owned = target_id.to_string();
+    let events = store::append_many(dir, |live, first_seq| {
+        let Some(sup) = live
+            .studio
+            .as_ref()
+            .and_then(|s| s.roles.supervisor.as_ref())
+        else {
+            return Ok(Vec::new());
+        };
+        let Some(bt) = live.tasks.get(&target_owned) else {
+            return Ok(Vec::new());
+        };
+        let Some(live_pending) = bt.pending_supervision.as_ref() else {
+            return Ok(Vec::new());
+        };
+        if bt.status != TaskStatus::PendingSupervision || live_pending.audit_task.is_some() {
+            return Ok(Vec::new());
+        }
+        let audit_id = format!("t{}", live.tasks.len() + 1);
+        let dest = format!("plan/{first_seq}-{audit_id}-acceptance.md");
+        let pf = PendingFile {
+            src: temp.path.clone(),
+            dest: dest.clone(),
+            append: None,
+        };
+        let mut sup_actor: ActorIdentity = sup.actor().clone();
+        sup_actor.permission_profile = "readonly".into();
+
+        Ok(vec![
+            Pending {
+                event: NewEvent::new(
+                    EventBy::role("stage"),
+                    EventKind::TaskCreated {
+                        task: audit_id.clone(),
+                        title: format!("Supervise {} d{}", bt.id, live_pending.delivery),
+                        task_kind: "audit".into(),
+                        requirement_version: bt.requirement_version,
+                        acceptance: dest,
+                        dependencies: Vec::new(),
+                    },
+                ),
+                files: vec![pf],
+            },
+            Pending {
+                event: NewEvent::new(
+                    EventBy::role("stage"),
+                    EventKind::TaskCast {
+                        task: audit_id.clone(),
+                        candidate: "supervisor".into(),
+                        actor: sup_actor,
+                        reason: format!("supervise {} delivery {}", bt.id, live_pending.delivery),
+                        priority: Some(bt.priority),
+                    },
+                ),
+                files: Vec::new(),
+            },
+            Pending {
+                event: NewEvent::new(
+                    EventBy::role("stage"),
+                    EventKind::SupervisionStarted {
+                        task: bt.id.clone(),
+                        delivery: live_pending.delivery,
+                        review_seq: live_pending.review_seq,
+                        audit_task: audit_id,
+                    },
+                ),
+                files: Vec::new(),
+            },
+        ])
+    })
+    .map_err(Fail::from)?;
+
+    Ok(!events.is_empty())
+}
+
+/// Advance supervision audits for one studio: start audits for newly accepted
+/// deliveries, retry once on audit failure with a fresh cast, and complete with
+/// `supervision skipped` on abandon, removal, or second failure.
+pub(crate) fn pass(dir: &Path, _now_ms: u64) -> Result<bool, Fail> {
+    let state = match store::load_state(dir) {
+        Ok(s) => s,
+        Err(_) => return Ok(false),
+    };
+    if state.studio.is_none() || state.finished.is_some() {
+        return Ok(false);
+    }
+    let has_supervisor = state
+        .studio
+        .as_ref()
+        .and_then(|s| s.roles.supervisor.as_ref())
+        .is_some();
+    let task_count = state.tasks.len();
+    let pending_tasks: Vec<(String, PendingSupervision)> = state
+        .tasks
+        .iter()
+        .filter(|(_, t)| t.status == TaskStatus::PendingSupervision)
+        .filter_map(|(id, t)| {
+            t.pending_supervision
+                .as_ref()
+                .map(|p| (id.clone(), p.clone()))
+        })
+        .collect();
+
+    let mut changed = false;
+    for (target_id, pending) in pending_tasks {
+        if !has_supervisor {
+            if skip_removed_supervisor(dir, &target_id)? {
+                changed = true;
+            }
+            continue;
+        }
+        match &pending.audit_task {
+            None => {
+                // Reload latest task count if earlier iterations created tasks.
+                let cur_state = if changed {
+                    store::load_state(dir).unwrap_or_else(|_| state.clone())
+                } else {
+                    state.clone()
+                };
+                if start_audit(dir, &cur_state, &target_id, &pending, task_count)? {
+                    changed = true;
+                }
+            }
+            Some(audit_id) => {
+                if let Some(at) = state.tasks.get(audit_id) {
+                    if matches!(at.status, TaskStatus::Abandoned | TaskStatus::TakenOver) {
+                        if skip_abandoned_audit(dir, &target_id, audit_id)? {
+                            changed = true;
+                        }
+                    } else if handle_audit_failure(dir, &target_id, audit_id)? {
+                        changed = true;
+                    }
+                }
+            }
+        }
+    }
+    Ok(changed)
+}

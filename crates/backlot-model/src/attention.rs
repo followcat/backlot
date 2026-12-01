@@ -84,7 +84,8 @@ impl AttentionClass {
             | "cursor dir was open"
             | "hooks unavailable"
             | "machine line down"
-            | crate::event::NO_PROGRESS => AttentionClass::Info,
+            | crate::event::NO_PROGRESS
+            | crate::event::SUPERVISION_SKIPPED => AttentionClass::Info,
             r if r.ends_with(" prep failed") => AttentionClass::NeedsYou,
             _ => AttentionClass::NeedsYou,
         }

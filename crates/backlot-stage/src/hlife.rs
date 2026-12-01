@@ -82,6 +82,9 @@ impl Stage {
         if let Err(e) = self.propose_repo_notes(&hdir) {
             self.hlog(&format!("repo-note: {}", e.message()));
         }
+        if let Err(e) = self.propose_disputes(&hdir) {
+            self.hlog(&format!("dispute: {}", e.message()));
+        }
         if let Err(e) = self.hcards_async(&hdir).await {
             self.hlog(&format!("cards: {}", e.message()));
         }

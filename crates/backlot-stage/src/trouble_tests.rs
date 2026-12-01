@@ -85,6 +85,7 @@ fn studio_with_sup_kind(consult_cap: u32, rework_cap: u32) -> EventKind {
     roles.supervisor = Some(SupervisorConfig {
         actor: actor("sup"),
         consult_cap,
+        review: Default::default(),
     });
     kind
 }

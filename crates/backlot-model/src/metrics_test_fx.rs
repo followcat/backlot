@@ -81,6 +81,7 @@ fn rev_ev(seq: u64, ts_ms: u64, id: &str, n: u32, verdict: Verdict, note: &str) 
         conclusion: note.into(),
         findings: vec![],
         upstream_changes: vec![],
+        supervised: false,
     };
     evt(seq, ts_ms, "director", kind)
 }
@@ -169,12 +170,14 @@ pub(crate) fn acme_events() -> Vec<Event> {
             summary: "null check".into(),
             severity: Severity::High,
             cause: Cause::DeliveryDefect,
+            evidence: None,
         },
         Finding {
             id: "F2".into(),
             summary: "rename".into(),
             severity: Severity::Low,
             cause: Cause::DeliveryDefect,
+            evidence: None,
         },
     ];
     vec![
