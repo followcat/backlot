@@ -290,6 +290,40 @@ fn the_actor_cap_travels_in_the_cast() {
     assert!(msg.contains("max_actors must be at least 1"), "{msg}");
 }
 
+/// A supervisor added to, retuned in or removed from a running studio's
+/// cast is a change: the dry run names it, `set` records it, and `show`
+/// prints it back.
+#[test]
+fn the_supervisor_seat_can_be_added_tuned_and_removed() {
+    let (scratch, env) = scratch();
+    studio(&scratch, &env);
+    let seat = "\n[supervisor]\nrunner = \"fake\"\nmodel = \"model-s\"\neffort = \"high\"\npermission_profile = \"standard\"\n";
+    let with = fixture(
+        &scratch,
+        "with-supervisor.toml",
+        &format!("{REAL_CAST}{seat}"),
+    );
+    let dry = ok(&env, &format!("studio cast set --file {with} --dry-run"));
+    assert!(dry.contains("supervisor none → fake"), "{dry}");
+    assert!(dry.contains("supervisor.consult_cap none → 2"), "{dry}");
+    ok(&env, &format!("studio cast set --file {with}"));
+    let shown = ok(&env, "studio cast show");
+    assert!(shown.contains("[supervisor]"), "{shown}");
+    assert!(shown.contains("model = \"model-s\""), "{shown}");
+    let tuned = fixture(
+        &scratch,
+        "tuned-supervisor.toml",
+        &format!("{REAL_CAST}{seat}consult_cap = 3\n"),
+    );
+    let out = ok(&env, &format!("studio cast set --file {tuned}"));
+    assert!(out.contains("supervisor.consult_cap 2 → 3"), "{out}");
+    let without = fixture(&scratch, "without-supervisor.toml", REAL_CAST);
+    let out = ok(&env, &format!("studio cast set --file {without}"));
+    assert!(out.contains("supervisor fake"), "{out}");
+    let shown = ok(&env, "studio cast show");
+    assert!(!shown.contains("[supervisor]"), "{shown}");
+}
+
 #[test]
 fn design_gate_parses_validates_and_diffs_in_cast_toml() {
     let (scratch, env) = scratch();

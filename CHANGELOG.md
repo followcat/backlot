@@ -20,6 +20,10 @@ v0.1.20), see [hc-tui's changelog](https://github.com/followcat/hc-tui/blob/main
 
   **Slice 4.** A machine role's files now live on its machine. Its dir is `<base>/roles/<role>/`, and its prompt (first line naming the machine path), hook settings, `signals.jsonl`, runner prep (`agy`, `cmd`, `cline`, `devin`, `cursor`) and guard shims/hooks are all written there through `file.write{on}`; `create_dir_all` is `machine.exec mkdir -p` and an executable is `file.write` then `machine.exec chmod 0755`. The shims and hook commands name the machine's `<base>/bin/backlot` (installed in slice 8). A read-only studio mirror at `<base>/studio/` holds only the studio files a machine role is pointed at — the prompt's requirement/design/acceptance fields, a delivered message or report, the digest, the prompt-changed notice — copied before the role is told to read them; the hub stays the source of truth. A machine role's `signals.jsonl` is read with `machine.exec tail -c 16384`, keeping the hub's byte window (missing is empty; a timed-out read keeps the last tail). The clone source is now resolved on the hub — a URL as given, a hub repo's `remote.origin.url`, a repo without an origin refused — and an existing clone is reused only when it is a repository's own top level (`rev-parse --show-toplevel`). The client gains typed `file.read`/`file.write`. The role CLI and guards on the machine, and installing `backlot` there, are still to come (B4 slices 5–9) ([docs/studio/server.md](docs/studio/server.md)).
 
+### Fixed
+
+- **`studio cast set` can seat, tune and remove a supervisor.** Adding a `[supervisor]` section to a running studio's cast was refused with "nothing changes", and so were removing it and changing its `consult_cap`: the diff dropped its own supervisor rows. The dry run now names the change (`supervisor none → devin · …`, `supervisor.consult_cap none → 2`) and `set` records it ([docs/studio/guide.md](docs/studio/guide.md#changing-a-studio-after-it-starts)).
+
 ## 0.5.1 — 2026-11-30
 
 ### Fixed
