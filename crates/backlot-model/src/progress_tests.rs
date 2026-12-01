@@ -711,3 +711,67 @@ fn summary_carries_recent_progress_and_round_trips() {
     let back: Summary = serde_json::from_str(&wire).unwrap();
     assert_eq!(back.studios[0].roles[0].recent_progress, *trail);
 }
+
+#[test]
+fn job_progress_counts_for_last_act_by_role_while_bare_does_not() {
+    let mut events = base_events();
+    events.extend([
+        ev(4, "director", cast("t1", "actor-a", "a")),
+        ev(5, "stage", role_started("actor-t1-c1")),
+        ev(
+            6,
+            "actor-t1-c1",
+            EventKind::RoleProgress {
+                role: "actor-t1-c1".into(),
+                task: Some("t1".into()),
+                text: "checking test output".into(),
+                progress_kind: ProgressKind::Finding,
+            },
+        ),
+        ev(
+            7,
+            "actor-t1-c1",
+            EventKind::RoleProgress {
+                role: "actor-t1-c1".into(),
+                task: Some("t1".into()),
+                text: "running job: mid-string does not count".into(),
+                progress_kind: Default::default(),
+            },
+        ),
+    ]);
+    let s1 = replay(&events);
+    assert_eq!(s1.last_by_role["actor-t1-c1"].seq, 7);
+    assert_eq!(
+        s1.last_act_by_role.get("actor-t1-c1"),
+        None,
+        "bare progress never counts as activity"
+    );
+
+    events.push(ev(
+        8,
+        "actor-t1-c1",
+        EventKind::RoleProgress {
+            role: "actor-t1-c1".into(),
+            task: Some("t1".into()),
+            text: "job: cargo test running, 120/400".into(),
+            progress_kind: Default::default(),
+        },
+    ));
+    events.push(ev(
+        9,
+        "actor-t1-c1",
+        EventKind::RoleProgress {
+            role: "actor-t1-c1".into(),
+            task: Some("t1".into()),
+            text: "reading remaining output".into(),
+            progress_kind: Default::default(),
+        },
+    ));
+    let s2 = replay(&events);
+    assert_eq!(s2.last_by_role["actor-t1-c1"].seq, 9);
+    assert_eq!(
+        s2.last_act_by_role.get("actor-t1-c1").map(|e| e.seq),
+        Some(8),
+        "job: progress counts for activity while later bare progress stays ignored"
+    );
+}

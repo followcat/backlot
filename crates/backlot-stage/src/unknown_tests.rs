@@ -45,6 +45,7 @@ fn seed_studio(dir: &Path, title: &str) {
             model: "plain".into(),
             effort: Some("high".into()),
             permission_profile: "standard".into(),
+            long_job: false,
         }],
         rework_cap: 2,
         stall_limit_s: 600,

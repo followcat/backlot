@@ -108,6 +108,7 @@ fn setup_studio(dir: &std::path::Path, limit_s: u32) {
         model: "sonnet".into(),
         effort: Some("high".into()),
         permission_profile: "auto".into(),
+        long_job: false,
     };
     for kind in [
         EventKind::StudioCreated {
@@ -711,4 +712,64 @@ async fn hooked_agy_relies_on_descendant_work_area_or_signals() {
         }
         _ => unreachable!(),
     }
+}
+
+#[tokio::test]
+async fn job_progress_keeps_quiet_actor_from_stalling_and_clears_stall() {
+    let dir = tmp();
+    setup_studio(&dir, 30);
+    let (stage, fake) = make_stage().await;
+    fake.lock().unwrap().screen = "still running cargo test\n".into();
+    let t = term(None);
+
+    // Quiet screen raises a stall at 31s.
+    tick(&stage, &dir, &t, "agy", 1_000).await;
+    tick(&stage, &dir, &t, "agy", 31_000).await;
+    assert_eq!(events(&dir, "attention.raised").len(), 1);
+
+    // A `job:` progress line counts as ledger movement: clears the stall
+    // and resets the quiet clock.
+    store::append(&dir, |_, _| {
+        Ok::<_, std::convert::Infallible>(Pending {
+            event: NewEvent::new(
+                EventBy::role("actor-t1-c1"),
+                EventKind::RoleProgress {
+                    role: "actor-t1-c1".into(),
+                    task: Some("t1".into()),
+                    text: "job: integration suite 120/400".into(),
+                    progress_kind: Default::default(),
+                },
+            ),
+            files: Vec::new(),
+        })
+    })
+    .unwrap();
+    tick(&stage, &dir, &t, "agy", 32_000).await;
+    let cleared = events(&dir, "attention.cleared");
+    assert_eq!(cleared.len(), 1);
+    match &cleared[0].kind {
+        EventKind::AttentionCleared { reason, .. } => {
+            assert_eq!(reason.as_deref(), Some("ledger event"));
+        }
+        _ => unreachable!(),
+    }
+
+    // Another `job:` write at 55s resets the 30s stall window past 65s.
+    store::append(&dir, |_, _| {
+        Ok::<_, std::convert::Infallible>(Pending {
+            event: NewEvent::new(
+                EventBy::role("actor-t1-c1"),
+                EventKind::RoleProgress {
+                    role: "actor-t1-c1".into(),
+                    task: Some("t1".into()),
+                    text: "job: integration suite 310/400".into(),
+                    progress_kind: Default::default(),
+                },
+            ),
+            files: Vec::new(),
+        })
+    })
+    .unwrap();
+    tick(&stage, &dir, &t, "agy", 65_000).await;
+    assert_eq!(events(&dir, "attention.raised").len(), 1);
 }

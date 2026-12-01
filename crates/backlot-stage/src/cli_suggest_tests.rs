@@ -46,6 +46,7 @@ fn studio_created(repo: &str) -> EventKind {
             model: "model-a".into(),
             effort: Some("high".into()),
             permission_profile: "worktree".into(),
+            long_job: false,
         }],
         rework_cap: 2,
         stall_limit_s: 600,

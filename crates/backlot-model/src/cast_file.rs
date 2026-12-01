@@ -47,6 +47,9 @@ pub fn to_toml(s: &CastSettings) -> String {
         out.push_str("\n[[candidates]]\n");
         let _ = writeln!(out, "name = {}", string(&c.name));
         actor(&mut out, &c.actor());
+        if c.long_job {
+            let _ = writeln!(out, "long_job = true");
+        }
     }
     for c in &s.checks {
         out.push_str("\n[[checks]]\n");

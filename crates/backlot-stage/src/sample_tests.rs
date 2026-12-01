@@ -218,6 +218,7 @@ fn studio_with_limit(dir: &Path, stall_limit_s: u32) {
                         model: "plain".into(),
                         effort: Some("high".into()),
                         permission_profile: "standard".into(),
+                        long_job: false,
                     }],
                     rework_cap: 2,
                     stall_limit_s,

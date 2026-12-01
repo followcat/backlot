@@ -289,3 +289,88 @@ fn an_old_ledger_without_a_cast_change_loads() {
     assert_eq!(state.cast_seq, None);
     assert_eq!(state.studio.as_ref().unwrap().rework_cap, 2);
 }
+
+#[test]
+fn long_job_candidate_floors_diff_and_toml() {
+    let base_s = base();
+    assert!(!base_s.candidates[0].long_job);
+    let base_toml = cast::to_toml(&base_s);
+    assert!(!base_toml.contains("long_job"), "{base_toml}");
+
+    let mut next = base_s.clone();
+    next.candidates[0].long_job = true;
+    assert!(!base_s.same_cast(&next));
+
+    let diff_lines = cast::diff(&base_s, &next).lines();
+    assert!(
+        diff_lines
+            .iter()
+            .any(|l| l.contains("actor-a:") && l.contains("long_job")),
+        "{diff_lines:?}"
+    );
+    let next_toml = cast::to_toml(&next);
+    assert_eq!(
+        next_toml.matches("long_job = true").count(),
+        1,
+        "{next_toml}"
+    );
+
+    // Old candidate JSON without `long_job` still deserializes as `false`.
+    let old_cand: Candidate = serde_json::from_str(
+        r#"{"name":"legacy","runner":"fake","model":"m","permission_profile":"standard"}"#,
+    )
+    .unwrap();
+    assert!(!old_cand.long_job);
+
+    // Per-role floors apply 10x only to tasks cast from a `long_job = true`
+    // candidate, and follow `studio.cast` changes dynamically.
+    let mut events = base_events();
+    let mut c_long = candidate("actor-long", "a");
+    c_long.long_job = true;
+    let c_short = candidate("actor-short", "b");
+    if let EventKind::StudioCreated { candidates, .. } = &mut events[0].kind {
+        *candidates = vec![c_long.clone(), c_short.clone()];
+    }
+    events.push(ev(4, "director", task_created("t1", "feature", 1)));
+    events.push(ev(5, "director", cast("t1", "actor-long", "a")));
+    events.push(ev(6, "director", task_created("t2", "feature", 1)));
+    events.push(ev(7, "director", cast("t2", "actor-short", "b")));
+
+    let state = replay(&events);
+    let s_base = u64::from(state.stall_limit_s()) * 1000;
+    let n_base = u64::from(state.nudge_after_s()) * 1000;
+    let e_base = u64::from(state.escalate_after_s()) * 1000;
+
+    assert!(state.is_long_job_role("actor-t1-c1"));
+    assert!(!state.is_long_job_role("actor-t2-c1"));
+    assert!(!state.is_long_job_role("producer"));
+
+    assert_eq!(state.stall_limit_ms("actor-t1-c1"), s_base * 10);
+    assert_eq!(state.nudge_after_ms("actor-t1-c1"), n_base * 10);
+    assert_eq!(state.escalate_after_ms("actor-t1-c1"), e_base * 10);
+    assert_eq!(state.stall_limit_ms("actor-t2-c1"), s_base);
+    assert_eq!(state.nudge_after_ms("actor-t2-c1"), n_base);
+    assert_eq!(state.escalate_after_ms("actor-t2-c1"), e_base);
+    assert_eq!(state.stall_limit_ms("producer"), s_base);
+
+    // Recasting keeps the candidate's `long_job` flag; `studio.cast`
+    // toggling `long_job` off updates live floors back to 1x.
+    events.push(ev(
+        8,
+        "director",
+        EventKind::RoleRecast {
+            role: "actor-t1-c1".into(),
+            actor: actor("x"),
+            reason: Some("swap".into()),
+            card: None,
+        },
+    ));
+    assert!(replay(&events).is_long_job_role("actor-t1-c1"));
+
+    let mut toggled = CastSettings::of(&state).unwrap();
+    toggled.candidates[0].long_job = false;
+    events.push(ev(9, "user", toggled.event_kind(None)));
+    let after = replay(&events);
+    assert!(!after.is_long_job_role("actor-t1-c1"));
+    assert_eq!(after.stall_limit_ms("actor-t1-c1"), s_base);
+}
