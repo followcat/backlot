@@ -173,6 +173,7 @@ fn setup_two_studios(scratch: &Scratch, now: u64) {
                 purpose: Some("dispatch".into()),
                 source_seq: None,
                 about: None,
+                for_role: None,
             },
         ),
         evt(
@@ -197,6 +198,7 @@ fn setup_two_studios(scratch: &Scratch, now: u64) {
                 purpose: None,
                 source_seq: None,
                 about: None,
+                for_role: None,
             },
         ),
         deliv(7, recent + 10_000, "t1", 1, "abc123..def456"),

@@ -398,6 +398,7 @@ fn ask_acknowledge_validates_target_and_caller() {
         purpose: Some("ask".into()),
         source_seq: None,
         about: None,
+        for_role: None,
     };
     let state = replay(&[ev(1, "user", studio_kind()), ev(4, "producer", ask)]);
     let ack = EventKind::AskAcknowledged {
@@ -413,6 +414,7 @@ fn ask_acknowledge_validates_target_and_caller() {
         purpose: None,
         source_seq: None,
         about: None,
+        for_role: None,
     };
     let report_state = replay(&[ev(1, "user", studio_kind()), ev(4, "producer", report)]);
     assert!(matches!(

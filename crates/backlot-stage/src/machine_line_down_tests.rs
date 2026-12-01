@@ -99,6 +99,7 @@ fn append_message_at(
                     purpose: purpose.map(String::from),
                     source_seq,
                     about: None,
+                    for_role: None,
                 },
             ),
             files: Vec::new(),

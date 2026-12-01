@@ -131,6 +131,7 @@ mod tests {
             file: Some(format!("messages/{seq}-tell.md")),
             purpose: None,
             source_seq: None,
+            for_role: None,
             delivered: false,
             dropped: false,
             dropped_reason: None,

@@ -1727,6 +1727,7 @@ async fn sample_work_turn_ended_between_polls_counts_working_progress_for_nudge(
                     purpose: Some("nudge".into()),
                     source_seq: Some(cast_seq),
                     about: None,
+                    for_role: None,
                 },
             ),
             files: Vec::new(),

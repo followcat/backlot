@@ -198,6 +198,7 @@ fn stalled_notice_routes_per_role() {
         file: Some("messages/20-stalled.md".into()),
         purpose: None,
         source_seq: Some(20),
+        for_role: None,
         delivered: false,
         dropped: false,
         dropped_reason: None,

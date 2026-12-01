@@ -30,6 +30,7 @@ fn msg(
         purpose: purpose.map(str::to_string),
         source_seq: src,
         about: None,
+        for_role: None,
     };
     evt(seq, ts_ms, from, kind)
 }

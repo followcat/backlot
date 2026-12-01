@@ -603,6 +603,7 @@ pub fn apply(state: &mut StudioState, event: &Event) {
             file,
             purpose,
             source_seq,
+            for_role,
             ..
         } => {
             state.messages.push(Message {
@@ -612,6 +613,7 @@ pub fn apply(state: &mut StudioState, event: &Event) {
                 file: file.clone(),
                 purpose: purpose.clone(),
                 source_seq: *source_seq,
+                for_role: for_role.clone(),
                 delivered: false,
                 dropped: false,
                 dropped_reason: None,

@@ -107,6 +107,7 @@ fn question_notice_body_and_staleness() {
         file: Some("messages/21-question.md".into()),
         purpose: None,
         source_seq: Some(21),
+        for_role: None,
         delivered: false,
         dropped: false,
         dropped_reason: None,

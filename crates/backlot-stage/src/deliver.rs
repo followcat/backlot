@@ -586,6 +586,7 @@ impl Stage {
                     purpose: None,
                     source_seq: Some(n.source_seq),
                     about: None,
+                    for_role: None,
                 },
             )?;
             grew = true;

@@ -27,6 +27,15 @@ fn rank(role: &str) -> u8 {
     }
 }
 
+/// Maximum number of stage-initiated trouble consults per task.
+pub const STAGE_CONSULT_CAP: u32 = 3;
+
+/// The role a consult seeks an answer for: `for_role` when the stage
+/// opened it, otherwise the original asker (`from`).
+pub fn consult_target(m: &crate::state::Message) -> &str {
+    m.for_role.as_deref().unwrap_or(m.from.as_str())
+}
+
 /// Whether the consult with `seq` has its `consult-answer` yet.
 pub fn consult_answered(state: &StudioState, seq: u64) -> bool {
     state
@@ -51,6 +60,34 @@ pub fn owed_consults(state: &StudioState) -> Vec<&crate::state::Message> {
         .collect();
     out.sort_by_key(|m| m.seq);
     out
+}
+
+/// Whether an unanswered stage-initiated consult already exists for
+/// `role` or (when `task` is `Some`) for any role on that `task`.
+pub fn stage_consult_open_for(state: &StudioState, task: Option<&str>, role: &str) -> bool {
+    owed_consults(state).into_iter().any(|m| {
+        if m.from != "stage" {
+            return false;
+        }
+        let target = consult_target(m);
+        target == role || task.is_some_and(|t| crate::state::actor_task(target) == Some(t))
+    })
+}
+
+/// Total number of stage-initiated consults already queued for `task`.
+/// Counts all stage consults for roles on `task` and never includes
+/// actor-asked consults.
+pub fn stage_consults_for_task(state: &StudioState, task: &str) -> u32 {
+    state
+        .messages
+        .iter()
+        .filter(|m| {
+            m.to == "supervisor"
+                && m.purpose.as_deref() == Some("consult")
+                && m.from == "stage"
+                && crate::state::actor_task(consult_target(m)) == Some(task)
+        })
+        .count() as u32
 }
 
 /// An actor's slot order: task priority high first, then the task's
@@ -90,7 +127,7 @@ fn tell_holds(state: &StudioState, role: &str) -> bool {
     let Some(m) = state.messages.iter().rev().find(|m| {
         m.to == role
             && (m.purpose.is_none() && m.source_seq.is_none()
-                || m.purpose.as_deref() == Some("consult-answer"))
+                || (m.purpose.as_deref() == Some("consult-answer") && m.from != "stage"))
             && !m.dropped
     }) else {
         return false;

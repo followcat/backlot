@@ -18,6 +18,7 @@ fn plan_request(seq: u64) -> Event {
             purpose: Some("plan".into()),
             source_seq: None,
             about: None,
+            for_role: None,
         },
     )
 }
@@ -32,6 +33,7 @@ fn dispatch(seq: u64) -> Event {
             purpose: Some("dispatch".into()),
             source_seq: None,
             about: None,
+            for_role: None,
         },
     )
 }

@@ -293,6 +293,7 @@ fn hollywood_only_tells_the_producer() {
                     purpose: None,
                     source_seq: None,
                     about: None,
+                    for_role: None,
                 },
             )
         ),
@@ -308,6 +309,7 @@ fn hollywood_only_tells_the_producer() {
             purpose: Some("plan".into()),
             source_seq: None,
             about: None,
+            for_role: None,
         },
         EventKind::MessageQueued {
             to: "director".into(),
@@ -315,6 +317,7 @@ fn hollywood_only_tells_the_producer() {
             purpose: None,
             source_seq: None,
             about: None,
+            for_role: None,
         },
         // Reports are the director's and producer's — never Hollywood's,
         // not even to the producer.

@@ -21,6 +21,7 @@ fn notice(seq: u64, source_seq: u64, label: &str) -> Message {
             None
         },
         source_seq: Some(source_seq),
+        for_role: None,
         delivered: false,
         dropped: false,
         dropped_reason: None,

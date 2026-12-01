@@ -258,6 +258,7 @@ fn open_producer_ask_respects_bootstrap_exemption_and_timeout() {
                 purpose: Some("ask".into()),
                 source_seq: None,
                 about: None,
+                for_role: None,
             },
         ),
     ]);
@@ -285,6 +286,7 @@ fn open_producer_ask_respects_bootstrap_exemption_and_timeout() {
                 purpose: None,
                 source_seq: None,
                 about: None,
+                for_role: None,
             },
         ),
     );
@@ -300,6 +302,7 @@ fn open_producer_ask_respects_bootstrap_exemption_and_timeout() {
                 purpose: Some("ask".into()),
                 source_seq: None,
                 about: None,
+                for_role: None,
             },
         ),
     );
@@ -328,6 +331,7 @@ fn open_producer_ask_respects_bootstrap_exemption_and_timeout() {
                 purpose: None,
                 source_seq: None,
                 about: None,
+                for_role: None,
             },
         ),
     );
