@@ -14,19 +14,18 @@ use super::claude::{live_exe, sh_quote};
 use super::splice::splice_member;
 use crate::driver::MachineDriver;
 
+fn default_backlot_exe() -> String {
+    let raw = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("backlot"));
+    live_exe(raw, |p| p.exists()).to_string_lossy().into_owned()
+}
+
 /// Build `<quoted backlot> hook --runner <runner> --file <quoted signals>`.
 pub(crate) fn hook_command(runner: &str, signals: &Path) -> String {
     debug_assert!(
         !runner.is_empty() && runner.bytes().all(|b| b.is_ascii_alphanumeric()),
         "runner name must be alphanumeric: {runner}"
     );
-    let raw = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("backlot"));
-    let exe = live_exe(raw, |p| p.exists());
-    format!(
-        "{} hook --runner {runner} --file {}",
-        sh_quote(&exe.to_string_lossy()),
-        sh_quote(&signals.to_string_lossy()),
-    )
+    hook_command_bin(&default_backlot_exe(), runner, signals)
 }
 
 /// [`hook_command`] with an explicit `backlot` program — the machine's
@@ -37,6 +36,20 @@ pub(crate) fn hook_command_bin(backlot: &str, runner: &str, signals: &Path) -> S
         sh_quote(backlot),
         sh_quote(&signals.to_string_lossy()),
     )
+}
+
+/// Build `<quoted backlot> hook --runner agy` with no `--file`, so a
+/// shared `.agents/hooks.json` is role-independent and each agy role
+/// routes signals via `BACKLOT_SIGNALS_FILE`.
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) fn agy_hook_command() -> String {
+    agy_hook_command_bin(&default_backlot_exe())
+}
+
+/// [`agy_hook_command`] with an explicit `backlot` program — the
+/// machine's for a machine role, the hub's as before.
+pub(crate) fn agy_hook_command_bin(backlot: &str) -> String {
+    format!("{} hook --runner agy", sh_quote(backlot))
 }
 
 /// Derive `<cwd>` when `file` lives two levels beneath it
@@ -173,17 +186,13 @@ pub(crate) fn maybe_exclude_new_with(
 
 /// Build or byte-preservingly splice `<cwd>/.agents/hooks.json`.
 #[cfg_attr(not(test), allow(dead_code))]
-pub(crate) fn agy_hooks_content(existing: Option<&[u8]>, signals: &Path) -> Vec<u8> {
-    agy_hooks_content_bin(existing, signals, &hook_command("agy", signals))
+pub(crate) fn agy_hooks_content(existing: Option<&[u8]>) -> Vec<u8> {
+    agy_hooks_content_bin(existing, &agy_hook_command())
 }
 
 /// [`agy_hooks_content`] with an explicit hook command — the machine's
 /// `backlot` for a machine role (B4 slice 4).
-pub(crate) fn agy_hooks_content_bin(
-    existing: Option<&[u8]>,
-    _signals: &Path,
-    cmd: &str,
-) -> Vec<u8> {
+pub(crate) fn agy_hooks_content_bin(existing: Option<&[u8]>, cmd: &str) -> Vec<u8> {
     let cmd = cmd.to_string();
     let pre_tool_cmd = format!(r#"{cmd} || printf '{{"decision":"allow"}}\n'"#);
     let hook = serde_json::json!({

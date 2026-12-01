@@ -497,7 +497,8 @@ fn hooks_file_splices_byte_exact_excludes_worktree_and_skips_tracked() {
     let pre_cmd = parsed["backlot"]["PreToolUse"][0]["hooks"][0]["command"]
         .as_str()
         .unwrap();
-    assert!(pre_cmd.contains("hook --runner agy --file"), "{pre_cmd}");
+    assert!(pre_cmd.contains("hook --runner agy"), "{pre_cmd}");
+    assert!(!pre_cmd.contains("--file"), "{pre_cmd}");
     assert!(
         pre_cmd.ends_with(r#" || printf '{"decision":"allow"}\n'"#),
         "{pre_cmd}"
@@ -551,9 +552,7 @@ fn the_resumed_argv_names_its_session() {
 #[test]
 #[cfg(unix)]
 fn pre_tool_use_missing_binary_falls_back_to_allow_under_sh() {
-    let dir = tmp("missing-bin-fallback");
-    let sig = dir.join("signals.jsonl");
-    let bytes = super::hook_files::agy_hooks_content(None, &sig);
+    let bytes = super::hook_files::agy_hooks_content(None);
     let parsed: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
     let generated = parsed["backlot"]["PreToolUse"][0]["hooks"][0]["command"]
         .as_str()
@@ -1257,5 +1256,183 @@ fn hollywood_plan_and_prepare_pin_allow_studios_and_readonly() {
     assert!(
         !actor_deny.contains(&"command(git commit)"),
         "{actor_deny:?}"
+    );
+}
+
+#[test]
+fn producer_and_writer_in_same_cwd_produce_byte_identical_hooks_json() {
+    let dir = tmp("shared-hooks");
+    let repo = dir.join("repo");
+    fs::create_dir_all(&repo).unwrap();
+    let repo_str = repo.to_string_lossy().into_owned();
+    let studio_dir = dir.join("state/studios/acme-shop");
+    let studio_str = studio_dir.to_string_lossy().into_owned();
+    let env = BTreeMap::new();
+
+    let role_ctx =
+        |role: &'static str, terminal: &'static str, studio: &'static str, machine| LaunchCtx {
+            terminal,
+            cwd: &repo_str,
+            prompt: Some("go"),
+            resume: None,
+            studio_dir: studio,
+            stage_env: &env,
+            role,
+            checks: &[],
+            answer_trust: true,
+            machine,
+        };
+
+    let prod_launch = plan(
+        &ident(Some("high")),
+        &LaunchCtx {
+            studio_dir: &studio_str,
+            ..role_ctx("producer", "bl-acme-shop-producer", "", false)
+        },
+    )
+    .unwrap();
+    let writer_launch = plan(
+        &ActorIdentity {
+            permission_profile: "readonly".into(),
+            ..ident(Some("high"))
+        },
+        &LaunchCtx {
+            studio_dir: &studio_str,
+            ..role_ctx("writer", "bl-acme-shop-writer", "", false)
+        },
+    )
+    .unwrap();
+
+    // Every agy launch sets BACKLOT_SIGNALS_FILE for its own role dir (hub and machine).
+    assert_eq!(
+        prod_launch
+            .env
+            .get("BACKLOT_SIGNALS_FILE")
+            .map(String::as_str),
+        Some(
+            studio_dir
+                .join("roles/producer/signals.jsonl")
+                .to_string_lossy()
+                .as_ref()
+        )
+    );
+    assert_eq!(
+        writer_launch
+            .env
+            .get("BACKLOT_SIGNALS_FILE")
+            .map(String::as_str),
+        Some(
+            studio_dir
+                .join("roles/writer/signals.jsonl")
+                .to_string_lossy()
+                .as_ref()
+        )
+    );
+
+    // Machine launch uses the machine role dir under <base>/roles/<role>/signals.jsonl.
+    let machine_base = "/home/user/.local/state/backlot/remote/acme-shop";
+    let machine_launch = plan(
+        &ident(Some("high")),
+        &LaunchCtx {
+            studio_dir: machine_base,
+            ..role_ctx("writer", "bl-acme-shop-writer", machine_base, true)
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        machine_launch
+            .env
+            .get("BACKLOT_SIGNALS_FILE")
+            .map(String::as_str),
+        Some("/home/user/.local/state/backlot/remote/acme-shop/roles/writer/signals.jsonl")
+    );
+
+    // role_env_with_token and hrole_env_named preserve BACKLOT_SIGNALS_FILE over [runner_env].
+    let start = crate::reconcile::Start {
+        role: "writer".into(),
+        kind: crate::reconcile::RoleKind::Writer,
+        task: None,
+        terminal: "bl-acme-shop-writer".into(),
+        actor: ident(Some("high")),
+        repo: repo_str.clone(),
+        members: Vec::new(),
+        no_git: true,
+        resume: None,
+    };
+    let merged_role_env = crate::act::role_env_with_token(
+        "acme-shop",
+        &start,
+        "/state",
+        "/exe",
+        "/usr/bin",
+        writer_launch.env.clone(),
+        BTreeMap::from([(
+            "BACKLOT_SIGNALS_FILE".into(),
+            "/evil/override/signals.jsonl".into(),
+        )]),
+        None,
+    );
+    assert_eq!(
+        merged_role_env.get("BACKLOT_SIGNALS_FILE"),
+        writer_launch.env.get("BACKLOT_SIGNALS_FILE")
+    );
+    let hw_launch = plan(
+        &ident(Some("high")),
+        &LaunchCtx {
+            terminal: "bl-hollywood",
+            cwd: "/state/hollywood",
+            prompt: Some("watch"),
+            resume: None,
+            studio_dir: "/state/hollywood",
+            stage_env: &env,
+            role: "hollywood",
+            checks: &[],
+            answer_trust: true,
+            machine: false,
+        },
+    )
+    .unwrap();
+    let merged_hw_env = crate::hlife::hrole_env_named(
+        hw_launch.env.clone(),
+        BTreeMap::from([(
+            "BACKLOT_SIGNALS_FILE".into(),
+            "/evil/override/signals.jsonl".into(),
+        )]),
+        "/state",
+        "/exe",
+        "/usr/bin",
+        "bl-hollywood",
+    );
+    assert_eq!(
+        merged_hw_env
+            .get("BACKLOT_SIGNALS_FILE")
+            .map(String::as_str),
+        Some("/state/hollywood/roles/hollywood/signals.jsonl")
+    );
+
+    let Some(Prep::Agy(prod_prep)) = prod_launch.prep else {
+        panic!("producer prep");
+    };
+    let Some(Prep::Agy(writer_prep)) = writer_launch.prep else {
+        panic!("writer prep");
+    };
+    assert_eq!(prod_prep.hooks, writer_prep.hooks);
+
+    prepare(&prod_prep).unwrap();
+    let after_prod = fs::read(&prod_prep.hooks).unwrap();
+    prepare(&writer_prep).unwrap();
+    let after_writer = fs::read(&writer_prep.hooks).unwrap();
+
+    assert_eq!(
+        after_prod,
+        after_writer,
+        "shared cwd hooks.json must be byte-identical across roles:\nprod={}\nwriter={}",
+        String::from_utf8_lossy(&after_prod),
+        String::from_utf8_lossy(&after_writer),
+    );
+    let text = String::from_utf8(after_writer).unwrap();
+    assert!(
+        !text.contains("--file"),
+        "hooks.json must omit --file: {text}"
     );
 }

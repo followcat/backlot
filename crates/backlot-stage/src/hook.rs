@@ -388,7 +388,14 @@ fn run_io_inner(
     let _ = test_done;
     let runner = runner_arg(args);
     let is_agy = runner == Some("agy");
-    let file = file_arg(args);
+    let file = if is_agy {
+        env.get("BACKLOT_SIGNALS_FILE")
+            .filter(|s| !s.is_empty())
+            .map(PathBuf::from)
+            .or_else(|| file_arg(args))
+    } else {
+        file_arg(args)
+    };
     if !is_agy && file.is_none() && env.get("BACKLOT_ROLE") != Some("producer") {
         return ExitCode::SUCCESS;
     }

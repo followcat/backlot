@@ -372,10 +372,9 @@ pub fn prepare_with(
     let hook_bytes = match backlot {
         Some(b) => super::hook_files::agy_hooks_content_bin(
             existing_hooks.as_deref(),
-            &p.signals,
-            &super::hook_files::hook_command_bin(b, "agy", &p.signals),
+            &super::hook_files::agy_hook_command_bin(b),
         ),
-        None => super::hook_files::agy_hooks_content(existing_hooks.as_deref(), &p.signals),
+        None => super::hook_files::agy_hooks_content(existing_hooks.as_deref()),
     };
     driver
         .write_file_mode(&p.hooks, &hook_bytes, 0o600)
@@ -549,18 +548,23 @@ pub fn plan(identity: &ActorIdentity, ctx: &LaunchCtx) -> Result<Launch, PlanErr
     } else {
         Vec::new()
     };
+    let signals = Path::new(ctx.studio_dir)
+        .join("roles")
+        .join(ctx.role)
+        .join("signals.jsonl");
+    let env = BTreeMap::from([(
+        "BACKLOT_SIGNALS_FILE".into(),
+        signals.to_string_lossy().into_owned(),
+    )]);
     Ok(Launch {
         argv,
-        env: BTreeMap::new(),
+        env,
         session: Session::PostLaunch,
         hooks: None,
         prep: Some(Prep::Agy(AgyPrep {
             settings,
             hooks: Path::new(ctx.cwd).join(".agents").join("hooks.json"),
-            signals: Path::new(ctx.studio_dir)
-                .join("roles")
-                .join(ctx.role)
-                .join("signals.jsonl"),
+            signals,
             trusted_workspaces,
             allow,
             readonly,
