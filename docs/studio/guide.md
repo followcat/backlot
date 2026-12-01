@@ -1307,6 +1307,8 @@ archived studio, `studio restore` brings it back finished and it reopens the sam
 |---|---|---|
 | `studio finish [--force]` | Ends the studio; producer and director close, only a reopened person comes back. Refuses while a task is open, and on an empty studio unless `--force`. | Kept where it is; `studio.finished` appended. |
 | `studio reopen <s>` | Brings a finished studio back; recast, `cast set`, new tasks and permission answers work again. Only `--as user`. | `studio.reopened` appended. |
+| `studio hold [--reason <r>]` | Mutes a ready studio out of the needs-you list until new work arrives (`task.created`, `req.version`, `studio.reopened`) or `unhold`. User (`--as user`) or Hollywood (`--as hollywood`). | `studio.held` appended. |
+| `studio unhold` | Brings a held studio back into needs-you right away. User or Hollywood. | `studio.unheld` appended. |
 | `studio prune <s> \| --all-finished` | Reaps a finished studio's `work/` worktrees and `backlot/<studio>/*` branches git considers merged. | Kept; nothing appended. |
 | `studio delete <s>` | Finishes if needed, closes the studio's terminals, prunes safely, records `studio.deleted`, and moves the ledger under `archive/<s>-<stamp>`. | Archived to `archive/`, gone from `studios/`. |
 | `studio list --archived` | Lists what is under `archive/`: name, stamp, repo and last requirement title. | Read-only. |

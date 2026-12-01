@@ -134,8 +134,10 @@ boundaries (`Waiting ↔ Hollywood ↔ Studios`) smoothly with focus following s
 on a **stage** row `s` runs `backlot stage start` on that machine, and an offline machine's
 `Enter` reports the watcher's last read; on a **card** row `a` applies, `x` cancels and `s`
 shows the card (`backlot card show` in a read-only view); on a **ready** row `f` asks
-`finish studio? y/n` inline, and `y` runs `backlot studio finish` on the studio's own
-machine; on a **decision** row `o` opens `design/v<N>.md` in the `Design` Reader (`backlot report show --file …`), `r`
+`finish studio? y/n` inline (and `y` runs `backlot studio finish` on the studio's own
+machine), while `q` runs `backlot studio hold` immediately on that studio's machine with no
+confirm and shows a notice saying `READY` comes back when the studio gets new work (on a held
+studio's frame/chip, ready teal turns muted `held`, while `f` on the frame still arms finish); on a **decision** row `o` opens `design/v<N>.md` in the `Design` Reader (`backlot report show --file …`), `r`
 focuses producer reply (or runs `backlot design open` on `SuggestSkip`), and `a` opens the shared confirm
 dialog naming mode (`sign off` vs `skip`) + frozen file (`design/v<N>-final.md` / `design/v<N>.md`)
 before running `backlot design sign [--skip]`. `i` opens the `tell hollywood` line, `n` opens the new-studio wizard (the bar
@@ -349,6 +351,7 @@ backlot hollywood propose recast --studio acme-shop --person actor-t1-c1 --runne
 backlot hollywood propose restart --studio acme-shop --person director --why "stuck at a prompt" --as hollywood
 backlot hollywood propose cast --studio acme-shop --file drafts/acme-shop/cast.toml --why "cheaper actors for the second pass" --as hollywood
 backlot hollywood propose reopen-studio --studio acme-shop --why "more work on the cart" --as hollywood
+backlot hollywood propose finish-studio --studio acme-shop --why "all tasks accepted" --as hollywood
 backlot hollywood propose setup --runner claude --model claude-opus-5-5 --effort xhigh --why "person asked to switch agent" --as hollywood
 backlot hollywood propose repo-note --repo /home/user/shop --id build-cmd --text "Run scripts/farm-test.sh before review." --why "seen failing without farm script" --as hollywood
 backlot hollywood withdraw c1 --reason "the quota came back" --as hollywood
@@ -383,7 +386,7 @@ outward card — and not one already applied, cancelled or stale.
 
 A **newer card replaces an older conflicting one**. When a new card targets the same single fact an
 open card already targets — a role's identity (`recast`), a person's terminal (`restart`), a
-studio's cast (`cast`), a studio's finished state (`reopen-studio`), a studio name (`studio-new`),
+studio's cast (`cast`), a studio's finished or open state (`reopen-studio` or `finish-studio`), a studio name (`studio-new`),
 a repo note `(repo, entry_id)` (`repo-note`),
 or Hollywood's own identity (`setup`) — the older card is recorded `superseded by c<n>` in the same
 append. A batch apply can therefore never run both. Cards with a sequence rather than one target
@@ -409,7 +412,7 @@ an effect already in the ledger records `card.done` without re-appending, so a r
 action and its record repeats nothing. Cards execute whether or not `[hollywood]` is configured:
 the config gates the agent, never the gate.
 
-Card actions (D18): `studio-new`, `close`, `reopen`, `reopen-studio`, `priority`, `pause`, `resume`,
+Card actions (D18): `studio-new`, `close`, `reopen`, `reopen-studio`, `finish-studio`, `priority`, `pause`, `resume`,
 `abandon`, `recast`, `restart`, `cast`, `setup`, `outward`, `repo-note`. Nothing else — in particular, no card answers a
 permission prompt; those stay yours, answered in the studio.
 
@@ -443,6 +446,13 @@ A `reopen-studio` card brings a finished studio back. Reopening is the person's 
 the studio is finished now, so a studio that is already running refuses the card at propose. Applied,
 the stage records `studio.reopened` `by: user` with the card's marker (a restart between the append
 and `card.done` repeats nothing), and recasts, cast changes and new tasks work again.
+
+A `finish-studio` card finishes an open studio. Finishing stays the person's own command
+(`backlot studio finish`); this card is how Hollywood proposes it when you ask. It bases on
+`studio_not_finished { tasks }`: the studio must not be finished at propose time, and goes stale
+if it finishes or gets a new task after the proposal. Applied, the stage runs the same path as
+`backlot studio finish` `by: user` with the card's `why` as the reason — writing `studio.finished`
+and the scorecard, or refusing the same empty/open-task cases as `studio finish`.
 
 A `setup` card changes Hollywood's own identity (`Hollywood: <old> → <new>`) against a
 `hollywood_identity` base. `propose setup` validates the runner, model and effort rule up front

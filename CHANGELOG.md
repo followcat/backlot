@@ -10,6 +10,10 @@ v0.1.20), see [hc-tui's changelog](https://github.com/followcat/hc-tui/blob/main
 
 ## Unreleased
 
+### Added
+
+- **Keep a ready studio out of the dock, or ask Hollywood to finish one.** A studio you keep open no longer fills the Hollywood dock: tell Hollywood to keep it (`backlot studio hold`), or press `q` on its `READY` row; its frame and chip stay visible as muted `held`, and it comes back when the studio gets new work (`studio unhold` returns it right away). Telling Hollywood to finish a studio now gives you a `finish-studio` card to apply (`docs/studio/hollywood.md`, `docs/studio/panel.md`, `docs/studio/ledger.md`, `docs/studio/guide.md`).
+
 ### Fixed
 
 - **The "Agent skill out of date" notice no longer comes back after you install.** On a machine that runs `backlot server`, a new version did not refresh the agent skill copies when it started, as a stage does, so every agent read out of date after an upgrade. The notice's install did work, but the server re-checked only every ten minutes, so the notice kept returning. The server now refreshes the copies when it starts and re-checks as soon as an install changes them.

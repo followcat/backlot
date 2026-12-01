@@ -80,6 +80,8 @@ prints `already at ledger v1`.
 | `studio.reopened` | reason, optional `card` — `user` only; clears the finished marker so recasts, cast changes and new tasks work again |
 | `studio.halted` | `reason` — any studio role (`producer`, `director`, `writer`, `supervisor`, `actor-<task>-c<n>`) or `user`; freezes new `task.cast` / `dispatch` without killing or pausing running tasks |
 | `studio.resumed` | optional `note`, optional `false_positive` (`bool`, omitted when false) — `director`, `producer`, or `user` only; clears the active halt |
+| `studio.held` | optional `reason` — `user` or `hollywood` only (every studio role is refused); sets `held: true` to quiet `READY` prompts until new work arrives (`task.created`, `req.version`, `studio.reopened`), `studio.unheld`, or `studio.finished` |
+| `studio.unheld` | `user` or `hollywood` only; clears `held` immediately |
 | `req.version` | version, file, summary |
 | `plan.published` | kind (plan, acceptance), file, requirement version |
 | `task.created` | id, title, requirement version, acceptance, dependencies |
@@ -318,6 +320,12 @@ accidental finish of a just-made studio is caught before the event lands. The fi
 every open `tell user`: a role's `asks` projection reads a `studio.finished` after the question as
 the answering event, so a finished studio shows no open question (L6).
 
+`studio.held` (and its inverse `studio.unheld`) records only `by` in `user` or `hollywood` (every
+studio role is refused naming who can) and reduces into `StudioState.held` / `StudioSummary.held`
+(`bool`, omitted when false so older snapshots deserialize as `false`). It leaves `ready_to_finish`
+unchanged, and clears automatically on `task.created`, `req.version`, `studio.reopened`, or
+`studio.finished` as well as on `studio.unheld`. Old ledgers without these events replay unchanged.
+
 `design.opened`, `design.entry`, and `design.signed` record the opening design discussion per
 requirement version when `design_gate` is `required` (`required` by default for new studios;
 existing studios without `design_gate` on `studio.created` stay `off`, and `design_gate = "off"`
@@ -376,7 +384,7 @@ message to the producer (R26).
 A card's **base** is the fact it was proposed against — `studio_absent` for `studio-new`,
 `person_held`/`person_closed` for `close`/`reopen`, `task_priority { was }` for `priority`,
 `task_status { was }` for `pause`/`resume`/`abandon`, `cast_seq { was }` for `cast`,
-`studio_finished` for `reopen-studio`, and `repo_note_entry { repo, entry_id, prev_sha256 }` for
+`studio_finished` for `reopen-studio`, `studio_not_finished { tasks }` for `finish-studio`, and `repo_note_entry { repo, entry_id, prev_sha256 }` for
 `repo-note` (keyed per `(repo, entry_id)` so distinct notes applied together do not stale each
 other while same-entry updates supersede open cards). The reducer holds cards by seq; staleness is a
 pure read of the card against the studio's state, checked at apply time (a moved base records
