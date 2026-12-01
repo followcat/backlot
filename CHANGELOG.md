@@ -10,6 +10,8 @@ v0.1.20), see [hc-tui's changelog](https://github.com/followcat/hc-tui/blob/main
 
 ## Unreleased
 
+## 0.5.2 — 2026-12-01
+
 ### Added
 
 - **Learning at finish (0.5.x D1).** A studio now keeps what it learned. Before reporting ready the producer writes a short retro — what went well, what cost time, and repo notes worth keeping — recorded with `backlot report --node retro --file <file>`; each proposed repo note (`backlot repo-note propose --id … --text … --why …`) reaches the person through the existing accept/reject flow and accepted notes feed the next studio on the repo. A ready studio with no retro gets the producer one gentle reminder through the ordinary nudge machinery, and it never blocks `studio finish`. `studio finish` also writes a **capability scorecard** computed from the ledger — `scorecard.json` and `scorecard.md` in the studio directory, named in the finish output and kept in the archive — and `backlot scorecard [--studio <id>] [--json]` prints it any time: first-pass accept rate and rework rounds, person interventions (asks, approvals, takeovers, person-only commands), median time to first evidence, guard refusals and permission prompts, tokens/cost per accepted task, and defects found after accept ([docs/studio/metrics.md](docs/studio/metrics.md), [docs/studio/guide.md](docs/studio/guide.md)).
