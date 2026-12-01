@@ -1236,15 +1236,30 @@ async fn open_fake_subscription(
     .await
 }
 
-async fn spawn_burst_fake_sub(
+struct BurstFakeSub {
     stuck: std::time::Duration,
     step_started: std::sync::Arc<tokio::sync::Notify>,
     req_wake_seen: std::sync::Arc<tokio::sync::Notify>,
     close_rpc: std::sync::Arc<tokio::sync::Notify>,
+    finish_sub: std::sync::Arc<tokio::sync::Notify>,
     stuck_timed_out: std::sync::Arc<std::sync::atomic::AtomicBool>,
     release: Option<std::sync::Arc<tokio::sync::Notify>>,
     join_out: std::sync::Arc<std::sync::Mutex<Option<std::thread::JoinHandle<()>>>>,
+}
+
+async fn spawn_burst_fake_sub(
+    cfg: BurstFakeSub,
 ) -> Result<hc_proto::subscribe::Subscription, hc_proto::subscribe::SubscribeError> {
+    let BurstFakeSub {
+        stuck,
+        step_started,
+        req_wake_seen,
+        close_rpc,
+        finish_sub,
+        stuck_timed_out,
+        release,
+        join_out,
+    } = cfg;
     // Small 1 KB duplex buffer forces backpressure if nobody drains `sub.recv()`.
     let (core_side, client_side) = tokio::io::duplex(1024);
     // Run the fake core half on its own OS thread (matching real `hc-core`) so a
@@ -1321,6 +1336,9 @@ async fn spawn_burst_fake_sub(
                 let _ = tokio::time::timeout(stuck, write.write_all(&ev)).await;
                 tokio::time::sleep(std::time::Duration::from_millis(50)).await;
                 close_rpc.notify_one();
+                // Keep the subscription stream open until the daemon exits on `Fail::Core`
+                // and drops `SubHandle`, avoiding a shutdown race with `backlot-events`.
+                finish_sub.notified().await;
             });
         })
         .unwrap();
@@ -1921,6 +1939,7 @@ async fn slow_step_drains_subscription_coalesces_wake_and_logs_duration() {
     let step_started = Arc::new(Notify::new());
     let burst_done = Arc::new(Notify::new());
     let req_wake_seen = Arc::new(Notify::new());
+    let finish_sub = Arc::new(Notify::new());
     let stuck_timed_out = Arc::new(AtomicBool::new(false));
     let sub_thread_join = Arc::new(Mutex::new(None));
 
@@ -1949,6 +1968,7 @@ async fn slow_step_drains_subscription_coalesces_wake_and_logs_duration() {
     let connects = Arc::new(AtomicUsize::new(0));
     let connects_cb = connects.clone();
     let close_rpc = rpc.close.clone();
+    let finish_cb = finish_sub.clone();
     let stuck_cb = stuck_timed_out.clone();
     let join_cb = sub_thread_join.clone();
 
@@ -1964,20 +1984,22 @@ async fn slow_step_drains_subscription_coalesces_wake_and_logs_duration() {
             move || {
                 let idx = connects_cb.fetch_add(1, Ordering::SeqCst);
                 assert_eq!(idx, 0, "slow step must never drop or reconnect the stream");
-                spawn_burst_fake_sub(
-                    Duration::from_millis(700),
-                    step_started.clone(),
-                    req_wake_seen.clone(),
-                    close_rpc.clone(),
-                    stuck_cb.clone(),
-                    Some(burst_done.clone()),
-                    join_cb.clone(),
-                )
+                spawn_burst_fake_sub(BurstFakeSub {
+                    stuck: Duration::from_millis(700),
+                    step_started: step_started.clone(),
+                    req_wake_seen: req_wake_seen.clone(),
+                    close_rpc: close_rpc.clone(),
+                    finish_sub: finish_cb.clone(),
+                    stuck_timed_out: stuck_cb.clone(),
+                    release: Some(burst_done.clone()),
+                    join_out: join_cb.clone(),
+                })
             },
         )
     })
     .await;
 
+    finish_sub.notify_one();
     if let Some(h) = sub_thread_join.lock().unwrap().take() {
         let _ = h.join();
     }
@@ -2025,6 +2047,7 @@ async fn sync_slow_step_drains_subscription_on_os_thread_while_main_thread_block
     let env = isolated_resub_env(dir.path());
     let step_started = Arc::new(Notify::new());
     let req_wake_seen = Arc::new(Notify::new());
+    let finish_sub = Arc::new(Notify::new());
     let stuck_timed_out = Arc::new(AtomicBool::new(false));
     let sub_thread_join = Arc::new(Mutex::new(None));
 
@@ -2048,6 +2071,7 @@ async fn sync_slow_step_drains_subscription_on_os_thread_while_main_thread_block
     let connects = Arc::new(AtomicUsize::new(0));
     let connects_cb = connects.clone();
     let close_rpc = rpc.close.clone();
+    let finish_cb = finish_sub.clone();
     let stuck_cb = stuck_timed_out.clone();
     let join_cb = sub_thread_join.clone();
 
@@ -2070,20 +2094,22 @@ async fn sync_slow_step_drains_subscription_on_os_thread_while_main_thread_block
                 assert_eq!(std::thread::current().name(), Some("backlot-events"));
                 let idx = connects_cb.fetch_add(1, Ordering::SeqCst);
                 assert_eq!(idx, 0, "sync step must never drop or reconnect the stream");
-                spawn_burst_fake_sub(
-                    Duration::from_millis(700),
-                    step_started.clone(),
-                    req_wake_seen.clone(),
-                    close_rpc.clone(),
-                    stuck_cb.clone(),
-                    None,
-                    join_cb.clone(),
-                )
+                spawn_burst_fake_sub(BurstFakeSub {
+                    stuck: Duration::from_millis(700),
+                    step_started: step_started.clone(),
+                    req_wake_seen: req_wake_seen.clone(),
+                    close_rpc: close_rpc.clone(),
+                    finish_sub: finish_cb.clone(),
+                    stuck_timed_out: stuck_cb.clone(),
+                    release: None,
+                    join_out: join_cb.clone(),
+                })
             },
         )
     })
     .await;
 
+    finish_sub.notify_one();
     if let Some(h) = sub_thread_join.lock().unwrap().take() {
         let _ = h.join();
     }
