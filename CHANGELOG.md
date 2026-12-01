@@ -10,6 +10,15 @@ v0.1.20), see [hc-tui's changelog](https://github.com/followcat/hc-tui/blob/main
 
 ## Unreleased
 
+### Added
+
+- **Machine studios: a dropped line pauses instead of failing (B4 slice 9).** When the line between the hub and a machine drops, that machine's studios pause:
+  - Their roles show `paused` and how long the line has been down. None is marked lost, restarted, nudged or reported stalled, and their idle clocks start again from the reconnect.
+  - Messages to them wait and are delivered once, in order, after the reconnect and the version check.
+  - A role command made during the outage exits with code 75 and is recorded once when the line returns.
+  - After 60 s the studio shows one informational `machine line down` notice, cleared on reconnect.
+  With this slice, machine studios (B4) are complete. See [docs/studio/server.md](docs/studio/server.md).
+
 ## 0.5.8 — 2026-12-01
 
 ### Changed
@@ -20,7 +29,6 @@ v0.1.20), see [hc-tui's changelog](https://github.com/followcat/hc-tui/blob/main
 
 ### Added
 
-- **Machine studios: a dropped line pauses instead of failing (B4 slice 9).** A disconnected hub↔machine line now pauses all non-finished studios on that machine instead of declaring roles lost, advancing stall/nudge/owed clocks, or tripping `work area failed` / `launch refused`. Queued messages stay queued and deliver once in order after reconnect (with the slice 8 binary handshake running before sampling and delivery), role calls via `bl.r.<rid>` fail fast with exit code `75` (`hub unreachable; the action will be recorded when the line returns`) and have outage duration subtracted from the request TTL check on delivery, summary/UI render affected roles as `paused` while keeping their last known work state, and one non-stacking informational `machine line down` attention is raised after 60 seconds and cleared with outage duration on reconnect. See [docs/studio/server.md](docs/studio/server.md).
 - **Machine studios, in progress (B4 slice 8).** The `backlot` on a machine is now the hub's own build, checked and installed by the person:
   - One binary per machine, at `<machine state>/backlot/remote/bin/backlot`. A machine studio cannot be named `bin`.
   - `studio new --machine` (also `--dry-run` and `--interactive`) refuses when that binary is missing or its `backlot --version` line differs from the hub's, naming both versions and the fix.
