@@ -77,6 +77,8 @@ pub struct StudioNewDraft {
     pub repo: String,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub no_git: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub members_plan: Vec<String>,
     pub cast_path: String,
     pub brief_path: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -209,6 +211,8 @@ pub struct StudioNewResult {
     pub repo: String,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub dry_run: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub members_plan: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub seq: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

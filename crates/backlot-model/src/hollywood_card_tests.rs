@@ -256,6 +256,8 @@ fn studio_new_goes_stale_when_the_name_is_taken() {
         cast: "drafts/acme-shop/cast.toml".into(),
         brief: "drafts/acme-shop/brief.md".into(),
         no_git: false,
+        members: vec![],
+        new_repos: vec![],
         snapshot: None,
     };
     assert_eq!(stale(&action, &CardBase::StudioAbsent, None), None);
@@ -268,4 +270,78 @@ fn studio_new_goes_stale_when_the_name_is_taken() {
         stale(&hpause("t1"), &CardBase::StudioAbsent, Some(&base_state())),
         Some("studio 'acme-shop' exists now".into())
     );
+}
+
+#[test]
+fn studio_new_card_wire_compatibility() {
+    use crate::members::{MemberSpec, NewRepoSpec};
+
+    // Older log JSON lacking `members` and `new_repos` still deserializes.
+    let legacy = serde_json::json!({
+        "action": "studio_new",
+        "studio": "acme-shop",
+        "title": "Shop",
+        "repo": "/home/user/acme-shop",
+        "cast": "drafts/acme-shop/cast.toml",
+        "brief": "drafts/acme-shop/brief.md",
+    });
+    let parsed: CardAction = serde_json::from_value(legacy).expect("legacy deserializes");
+    match &parsed {
+        CardAction::StudioNew {
+            members, new_repos, ..
+        } => {
+            assert!(members.is_empty());
+            assert!(new_repos.is_empty());
+        }
+        other => panic!("unexpected action: {other:?}"),
+    }
+    // Empty `members` / `new_repos` omit fields on the wire.
+    let encoded_legacy = serde_json::to_value(&parsed).expect("legacy serializes");
+    assert!(encoded_legacy.get("members").is_none());
+    assert!(encoded_legacy.get("new_repos").is_none());
+
+    // Newer cards with members still carry `repo`, cast, and brief for older clients.
+    let with_members = CardAction::StudioNew {
+        studio: "acme-shop".into(),
+        title: "Shop".into(),
+        repo: "/home/user/backlot/studios/acme-shop/workspace".into(),
+        cast: "drafts/acme-shop/cast.toml".into(),
+        brief: "drafts/acme-shop/brief.md".into(),
+        no_git: false,
+        members: vec![MemberSpec {
+            name: "web".into(),
+            path: "/home/user/acme-web".into(),
+            git_ref: Some("main".into()),
+        }],
+        new_repos: vec![NewRepoSpec {
+            name: "proto".into(),
+            branch: "main".into(),
+        }],
+        snapshot: None,
+    };
+    let wire = serde_json::to_value(&with_members).expect("new card serializes");
+
+    #[derive(serde::Deserialize)]
+    struct OldStudioNew {
+        action: String,
+        studio: String,
+        title: String,
+        repo: String,
+        cast: String,
+        brief: String,
+        #[serde(default)]
+        no_git: bool,
+    }
+    let old_client: OldStudioNew =
+        serde_json::from_value(wire).expect("older client deserializes newer card");
+    assert_eq!(old_client.action, "studio_new");
+    assert_eq!(old_client.studio, "acme-shop");
+    assert_eq!(old_client.title, "Shop");
+    assert_eq!(
+        old_client.repo,
+        "/home/user/backlot/studios/acme-shop/workspace"
+    );
+    assert_eq!(old_client.cast, "drafts/acme-shop/cast.toml");
+    assert_eq!(old_client.brief, "drafts/acme-shop/brief.md");
+    assert!(!old_client.no_git);
 }

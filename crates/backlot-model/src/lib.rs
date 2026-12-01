@@ -36,6 +36,7 @@ mod hollywood_summary;
 pub mod hollywood_switch;
 mod hollywood_validate;
 pub mod limits;
+pub mod members;
 pub mod metrics;
 pub mod permit;
 pub mod progress;
