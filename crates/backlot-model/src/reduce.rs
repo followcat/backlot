@@ -543,24 +543,9 @@ pub fn apply(state: &mut StudioState, event: &Event) {
             conclusion,
             findings,
             upstream_changes,
+            supervised,
         } => {
-            let supervised = matches!(verdict, Verdict::Accepted | Verdict::PartiallyAccepted)
-                && state
-                    .tasks
-                    .get(task)
-                    .filter(|t| {
-                        t.status != TaskStatus::AtCap
-                            && t.latest_supervision
-                                .as_ref()
-                                .is_none_or(|o| o.delivery != *delivery)
-                    })
-                    .and_then(|t| {
-                        t.deliveries
-                            .iter()
-                            .find(|d| d.n == *delivery)
-                            .map(|d| crate::supervise::should_supervise(state, t, d))
-                    })
-                    .unwrap_or(false);
+            let supervised = *supervised;
             if let Some(t) = state.tasks.get_mut(task) {
                 let d_seq = t
                     .deliveries

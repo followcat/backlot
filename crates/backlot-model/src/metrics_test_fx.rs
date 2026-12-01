@@ -81,6 +81,7 @@ fn rev_ev(seq: u64, ts_ms: u64, id: &str, n: u32, verdict: Verdict, note: &str) 
         conclusion: note.into(),
         findings: vec![],
         upstream_changes: vec![],
+        supervised: false,
     };
     evt(seq, ts_ms, "director", kind)
 }

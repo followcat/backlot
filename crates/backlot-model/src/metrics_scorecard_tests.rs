@@ -80,6 +80,7 @@ fn reviewed(id: &str, n: u32, verdict: Verdict) -> EventKind {
         conclusion: format!("{id} d{n}"),
         findings: vec![],
         upstream_changes: vec![],
+        supervised: false,
     }
 }
 

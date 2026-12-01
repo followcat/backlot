@@ -203,3 +203,32 @@ pub fn should_supervise(state: &StudioState, task: &Task, delivery: &DeliveryRec
         ReviewMode::Off => false,
     }
 }
+
+/// Whether a newly recorded `task.reviewed` on `(task, delivery)` with `verdict`
+/// must carry `supervised = true` under the pre-event `StudioState`.
+pub fn review_should_supervise(
+    state: &StudioState,
+    task: &str,
+    delivery: u32,
+    verdict: crate::event::Verdict,
+) -> bool {
+    matches!(
+        verdict,
+        crate::event::Verdict::Accepted | crate::event::Verdict::PartiallyAccepted
+    ) && state
+        .tasks
+        .get(task)
+        .filter(|t| {
+            t.status != crate::state::TaskStatus::AtCap
+                && t.latest_supervision
+                    .as_ref()
+                    .is_none_or(|o| o.delivery != delivery)
+        })
+        .and_then(|t| {
+            t.deliveries
+                .iter()
+                .find(|d| d.n == delivery)
+                .map(|d| should_supervise(state, t, d))
+        })
+        .unwrap_or(false)
+}

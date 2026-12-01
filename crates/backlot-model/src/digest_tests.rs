@@ -122,6 +122,7 @@ fn digest_studio_events() -> Vec<Event> {
                 conclusion: "accepted cleanly".into(),
                 findings: vec![],
                 upstream_changes: vec![],
+                supervised: false,
             },
         ),
         evt(

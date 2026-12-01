@@ -777,6 +777,8 @@ pub enum EventKind {
         findings: Vec<Finding>,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         upstream_changes: Vec<UpstreamChange>,
+        #[serde(default, skip_serializing_if = "is_false")]
+        supervised: bool,
     },
     /// `task.checked`: the stage's own run of one declared check on
     /// one delivery — never the actor's say-so (S9b part 2).

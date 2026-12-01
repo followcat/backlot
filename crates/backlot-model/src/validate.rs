@@ -814,6 +814,7 @@ pub fn validate(state: &StudioState, new: &NewEvent) -> Result<(), Refusal> {
             verdict,
             conclusion,
             upstream_changes,
+            supervised,
             ..
         } => {
             let studio = require_studio(state)?;
@@ -849,7 +850,15 @@ pub fn validate(state: &StudioState, new: &NewEvent) -> Result<(), Refusal> {
                     got: *delivery,
                 });
             }
-            check_acceptance(studio, t, *delivery, *verdict, conclusion, &new.by.role)
+            check_acceptance(studio, t, *delivery, *verdict, conclusion, &new.by.role)?;
+            let expected =
+                crate::supervise::review_should_supervise(state, task, *delivery, *verdict);
+            if *supervised != expected {
+                return Err(Refusal::SupervisionRefused(format!(
+                    "task '{task}' review must record supervised={expected}, got {supervised}"
+                )));
+            }
+            Ok(())
         }
         // A finding may be recorded on any task that has that
         // delivery, including closed tasks; it never changes status.
