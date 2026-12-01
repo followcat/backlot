@@ -311,6 +311,7 @@ fn is_person_only_kind(kind: &EventKind) -> bool {
         kind,
         EventKind::StudioCast { .. }
             | EventKind::StudioKindSet { .. }
+            | EventKind::StudioCoach { .. }
             | EventKind::StudioReopened { .. }
             | EventKind::RoleRecast { .. }
             | EventKind::PermitRevoked { .. }

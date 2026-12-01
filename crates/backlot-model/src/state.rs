@@ -759,6 +759,13 @@ pub struct StudioState {
     /// `attention.seq` -> clear timestamp (`ts_ms`) rebuilt on replay.
     #[serde(skip)]
     pub attention_cleared_ms: BTreeMap<u64, u64>,
+    /// Whether Hollywood coaching is muted on this studio (`studio.coach`).
+    /// Default is unmuted (`false`).
+    #[serde(default, skip_serializing_if = "crate::event::is_false")]
+    pub coach_muted: bool,
+    /// Every known event `seq` seen in this ledger, rebuilt on replay.
+    #[serde(skip)]
+    pub event_seqs: std::collections::BTreeSet<u64>,
     pub last_seq: u64,
 }
 

@@ -47,6 +47,9 @@ only for a command it does not list. Read-only anywhere: `backlot help`,
 - `backlot hollywood withdraw <card> --reason <text>`
   flags: --reason
 
+- `backlot hollywood coach --studio <s> --to producer|director|writer --about <seq> --signal <name> (--text <t> | --file <f> | --stdin)`
+  flags: --studio --to --about --signal --text --file --stdin
+
 - `backlot guide [<topic>] [--grep <word>] — backlot's own docs, compiled into the binary (no studio, no disk search)`
   flags: --grep
 

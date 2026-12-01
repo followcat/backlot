@@ -93,6 +93,9 @@ impl RawTurn<'_> {
 /// timeline: excludes dropped notices, stage-relayed notices
 /// (`source_seq.is_some()`), and workflow envelopes (`purpose.is_some()`).
 fn is_user_facing_message(m: &Message) -> bool {
+    if m.from == "hollywood" && m.purpose.as_deref() == Some("coach") {
+        return true;
+    }
     m.source_seq.is_none()
         && (m.purpose.is_none() || matches!(m.purpose.as_deref(), Some("ask") | Some("decision")))
         && (m.from == "user" || m.to == "user" || m.from == "hollywood")
@@ -184,7 +187,14 @@ pub fn studio_exchange_with_bodies(
                     who: cap(&m.from),
                     via: agent_of(m.via.as_deref()),
                     to: Some(cap(&m.to)),
-                    kind: Some("tell".into()),
+                    kind: Some(
+                        if m.purpose.as_deref() == Some("coach") {
+                            "coach"
+                        } else {
+                            "tell"
+                        }
+                        .into(),
+                    ),
                     ask: m.purpose.as_deref() == Some("ask"),
                     task,
                     ts_ms: (m.ts_ms > 0).then_some(m.ts_ms),

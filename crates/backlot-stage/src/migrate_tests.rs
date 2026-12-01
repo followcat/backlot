@@ -117,6 +117,8 @@ fn all_migrates_every_ledger_including_hollywood() {
                     file: None,
                     source_seq: None,
                     about: None,
+                    purpose: None,
+                    signal: None,
                 },
             ),
             files: Vec::new(),

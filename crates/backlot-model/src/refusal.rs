@@ -269,6 +269,10 @@ pub enum Refusal {
         by: String,
         reason: String,
     },
+    /// Coaching is muted on this studio (`studio.coach`).
+    CoachMuted,
+    /// Invalid coach message payload or target.
+    InvalidCoach(String),
 }
 
 /// Format the upgrade error shown whenever a ledger contains unknown kinds.
@@ -528,7 +532,8 @@ impl fmt::Display for Refusal {
             | Refusal::InvalidOutward(msg)
             | Refusal::InvalidDesign(msg)
             | Refusal::InvalidDecision(msg)
-            | Refusal::InvalidPermit(msg) => f.write_str(msg),
+            | Refusal::InvalidPermit(msg)
+            | Refusal::InvalidCoach(msg) => f.write_str(msg),
             Refusal::DesignWrongVersion { current, got } => write!(
                 f,
                 "current requirement version is v{current}, got design event for v{got}"
@@ -571,6 +576,7 @@ impl fmt::Display for Refusal {
             Refusal::StudioHalted { by, reason } => {
                 write!(f, "studio is halted by {by}: {reason}")
             }
+            Refusal::CoachMuted => write!(f, "coaching is muted on this studio"),
         }
     }
 }

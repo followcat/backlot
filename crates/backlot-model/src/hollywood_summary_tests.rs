@@ -90,6 +90,8 @@ fn hollywood_section_caps() {
                     file: None,
                     source_seq: None,
                     about: None,
+                    purpose: None,
+                    signal: None,
                 },
             ),
         );
@@ -160,6 +162,8 @@ fn the_document_stays_under_64kib_at_the_hollywood_caps() {
                     file: None,
                     source_seq: None,
                     about: None,
+                    purpose: None,
+                    signal: None,
                 },
             ),
         );
@@ -199,6 +203,8 @@ fn the_exchange_is_the_conversation_newest_last() {
         file: None,
         source_seq: None,
         about: None,
+        purpose: None,
+        signal: None,
     };
     apply(&mut state, &hev(2, "user", tell("first".into())));
     apply(
@@ -229,6 +235,8 @@ fn the_exchange_is_the_conversation_newest_last() {
                 file: Some("messages/5.txt".into()),
                 source_seq: Some(9),
                 about: None,
+                purpose: None,
+                signal: None,
             },
         ),
     );
@@ -300,6 +308,8 @@ fn exchange_preserves_up_to_200_chars_and_truncates_cleanly_above() {
         file: None,
         source_seq: None,
         about: None,
+        purpose: None,
+        signal: None,
     };
     apply(&mut state, &hev(1, "user", tell(tell_97.clone())));
     apply(
@@ -389,6 +399,8 @@ fn hollywood_work_and_pending_project_cleanly_and_compare_in_same_as() {
         file: None,
         source_seq: None,
         about: None,
+        purpose: None,
+        signal: None,
     };
     apply(&mut state, &hev(1, "user", tell));
 
@@ -481,6 +493,8 @@ fn hollywood_work_and_pending_project_cleanly_and_compare_in_same_as() {
                 file: None,
                 source_seq: None,
                 about: None,
+                purpose: None,
+                signal: None,
             },
         ),
     );
@@ -526,6 +540,8 @@ fn hollywood_section_populates_exchange_and_card_metadata() {
                 file: None,
                 source_seq: None,
                 about: None,
+                purpose: None,
+                signal: None,
             },
         ),
     );
@@ -550,6 +566,8 @@ fn hollywood_section_populates_exchange_and_card_metadata() {
             file: None,
             source_seq: None,
             about: None,
+            purpose: None,
+            signal: None,
         },
     }
     .stamp(4, 0);
@@ -609,6 +627,8 @@ fn the_exchange_carries_hollywood_s_own_cards_only() {
                 file: None,
                 source_seq: None,
                 about: None,
+                purpose: None,
+                signal: None,
             },
         ),
     );

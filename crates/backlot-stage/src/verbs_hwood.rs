@@ -86,6 +86,8 @@ pub(crate) fn tell_hollywood(
                     file: None,
                     source_seq: None,
                     about,
+                    purpose: None,
+                    signal: None,
                 },
             ),
             files: Vec::new(),

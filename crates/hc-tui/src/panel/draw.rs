@@ -551,10 +551,7 @@ pub(crate) fn render(
                         && r.state == "live"
                         && r.work == Some(backlot_model::summary::Work::Working)
                 });
-                let awaiting_reply = studio
-                    .studio
-                    .exchange
-                    .last()
+                let awaiting_reply = super::rows::last_reply_line(&studio.studio.exchange)
                     .is_some_and(|e| e.who == "user");
                 let cue = if studio.studio.pending_tell
                     || studio

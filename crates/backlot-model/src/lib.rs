@@ -20,6 +20,7 @@ pub mod cast;
 mod cast_diff;
 mod cast_file;
 pub mod casting;
+pub mod coach;
 pub mod correct;
 pub mod decisions;
 pub mod design;
@@ -87,6 +88,8 @@ mod cast_tests;
 mod casting_tests;
 #[cfg(test)]
 mod checks_tests;
+#[cfg(test)]
+mod coach_tests;
 #[cfg(test)]
 mod decision_tests;
 #[cfg(test)]

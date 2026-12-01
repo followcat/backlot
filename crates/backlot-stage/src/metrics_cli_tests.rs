@@ -306,6 +306,8 @@ fn setup_two_studios(scratch: &Scratch, now: u64) {
                 file: Some("h1.md".into()),
                 source_seq: Some(12),
                 about: None,
+                purpose: None,
+                signal: None,
             },
         }
         .stamp(1, recent + 30_000),
