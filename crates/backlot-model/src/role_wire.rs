@@ -11,10 +11,13 @@
 //! never a wedged queue. Bodies (`--report`, `--file`, `--text`) travel as
 //! text inside the envelope; one body is capped at [`MAX_ROLE_BODY_BYTES`].
 
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::event::{Check, Priority, TaskStateChange, Verdict};
+use crate::design::DesignSlot;
+use crate::event::{Check, PlanKind, Priority, TaskStateChange, Verdict};
 use crate::usage::Usage;
 
 /// The request document name prefix: `bl.r.<rid>`.
@@ -271,6 +274,101 @@ pub enum RoleAction {
     MsgShow { seq: u64, json: bool },
     /// `card show <id>` — a read the hub serves from its own ledger.
     CardShow { id: u64 },
+
+    // -- B4 slice 5b: the rest of a role's verbs. -----------------------
+    /// `design open [--req <n>] [--suggest-skip --reason <r>]`.
+    DesignOpen {
+        req: Option<u32>,
+        suggest_skip: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reason: Option<String>,
+    },
+    /// `design write --slot <slot> --file <f> [--refs <seqs>]
+    /// [--question <json>] [--questions-file <f>] [--checks-file <f>]`.
+    ///
+    /// The `--file` body, and a `--questions-file`/`--checks-file` body,
+    /// travel as text inside `files`; the runner reads them on the machine
+    /// and stages them on the hub. `questions` carries the inline
+    /// `--question` JSON strings verbatim.
+    DesignWrite {
+        slot: DesignSlot,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        refs: Vec<u64>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        questions: Vec<String>,
+        body: String,
+        #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+        files: BTreeMap<String, String>,
+    },
+    /// `design supplement --file <f> --refs <seqs>`.
+    DesignSupplement { body: String, refs: Vec<u64> },
+    /// `design note --from user --file <f>`.
+    DesignNote { body: String },
+    /// `design next`.
+    DesignNext,
+    /// `design show [--version <n>] [--round <n>] [--json]` — a read.
+    DesignShow {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        version: Option<u32>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        round: Option<u32>,
+        json: bool,
+    },
+
+    /// `decide --id <id> --file <f> [--supersedes <id>] [--notify <roles>]`.
+    Decide {
+        id: String,
+        body: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        supersedes: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        notify: Option<String>,
+    },
+
+    /// `req revise --file <f> --summary <s>`.
+    ReqRevise { body: String, summary: String },
+    /// `plan request`.
+    PlanRequest,
+    /// `plan publish --kind <k> --file <f>`.
+    PlanPublish { plan_kind: PlanKind, body: String },
+    /// `dispatch --file <f>`.
+    Dispatch { body: String },
+
+    /// `halt --reason <r>`.
+    Halt { reason: String },
+    /// `resume [--note <n>] [--false-positive]`.
+    Resume {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        note: Option<String>,
+        false_positive: bool,
+    },
+
+    /// `repo-note propose --id <id> --text <t> --why <w>`.
+    RepoNotePropose {
+        id: String,
+        text: String,
+        why: String,
+    },
+    /// `priority --task <t> --level <l>`.
+    Priority {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        task: Option<String>,
+        level: Priority,
+    },
+    /// `correct --event <seq> --reason <r> --set <k=v>…`.
+    Correct {
+        event: u64,
+        reason: String,
+        set: BTreeMap<String, String>,
+    },
+    /// `close --person <p>`.
+    Close { person: String },
+    /// `reopen --person <p>`.
+    Reopen { person: String },
+    /// `attention clear <seq>`.
+    AttentionClear { target: u64 },
+    /// `report show --file <relpath>` — a read the hub answers verbatim.
+    ReportShow { file: String },
 }
 
 impl RoleAction {
@@ -282,6 +380,8 @@ impl RoleAction {
                 | RoleAction::Records { .. }
                 | RoleAction::MsgShow { .. }
                 | RoleAction::CardShow { .. }
+                | RoleAction::DesignShow { .. }
+                | RoleAction::ReportShow { .. }
         )
     }
 }
@@ -326,5 +426,117 @@ mod tests {
         };
         let env = RoleEnvelope::new("req-1", 5, &action).unwrap();
         assert_eq!(env.parse_action().unwrap(), action);
+    }
+
+    #[test]
+    fn the_slice_5b_actions_round_trip_through_the_envelope() {
+        let mut files = BTreeMap::new();
+        files.insert("questions".to_string(), "[]".to_string());
+        let actions = vec![
+            RoleAction::DesignOpen {
+                req: Some(2),
+                suggest_skip: true,
+                reason: Some("tiny fix".into()),
+            },
+            RoleAction::DesignWrite {
+                slot: DesignSlot::Summary,
+                refs: vec![3, 4],
+                questions: vec![r#"{"id":"Q1"}"#.into()],
+                body: "summary".into(),
+                files,
+            },
+            RoleAction::DesignSupplement {
+                body: "supp".into(),
+                refs: vec![7],
+            },
+            RoleAction::DesignNote {
+                body: "note".into(),
+            },
+            RoleAction::DesignNext,
+            RoleAction::DesignShow {
+                version: Some(1),
+                round: None,
+                json: true,
+            },
+            RoleAction::Decide {
+                id: "AD-1".into(),
+                body: "decided".into(),
+                supersedes: Some("AD-0".into()),
+                notify: Some("writer,director".into()),
+            },
+            RoleAction::ReqRevise {
+                body: "req".into(),
+                summary: "first".into(),
+            },
+            RoleAction::PlanRequest,
+            RoleAction::PlanPublish {
+                plan_kind: PlanKind::Plan,
+                body: "plan".into(),
+            },
+            RoleAction::Dispatch {
+                body: "dispatch".into(),
+            },
+            RoleAction::Halt {
+                reason: "wrong base".into(),
+            },
+            RoleAction::Resume {
+                note: Some("rebased".into()),
+                false_positive: true,
+            },
+            RoleAction::RepoNotePropose {
+                id: "build-cmd".into(),
+                text: "run the farm first".into(),
+                why: "seen failing".into(),
+            },
+            RoleAction::Priority {
+                task: Some("t1".into()),
+                level: Priority::High,
+            },
+            RoleAction::Correct {
+                event: 9,
+                reason: "typo".into(),
+                set: BTreeMap::from([("title".to_string(), "new".to_string())]),
+            },
+            RoleAction::Close {
+                person: "actor-t1-c1".into(),
+            },
+            RoleAction::Reopen {
+                person: "actor-t1-c1".into(),
+            },
+            RoleAction::AttentionClear { target: 5 },
+            RoleAction::ReportShow {
+                file: "reports/1-report.md".into(),
+            },
+        ];
+        for action in actions {
+            let env = RoleEnvelope::new("req-1", 5, &action).unwrap();
+            assert_eq!(env.parse_action().unwrap(), action, "{action:?}");
+        }
+    }
+
+    #[test]
+    fn the_read_actions_are_reads() {
+        assert!(
+            RoleAction::DesignShow {
+                version: None,
+                round: None,
+                json: false,
+            }
+            .is_read()
+        );
+        assert!(
+            RoleAction::ReportShow {
+                file: "reports/x.md".into(),
+            }
+            .is_read()
+        );
+        assert!(
+            !RoleAction::DesignOpen {
+                req: None,
+                suggest_skip: false,
+                reason: None,
+            }
+            .is_read()
+        );
     }
 }
