@@ -590,9 +590,10 @@ pub(super) fn draw_talk(
     if text_w == 0 {
         return;
     }
+    let base_text = coach_text(line);
     let display = match line.dropped_reason.as_deref() {
-        Some(reason) => format!("{} (dropped: {reason})", line.text),
-        None => line.text.clone(),
+        Some(reason) => format!("{base_text} (dropped: {reason})"),
+        None => base_text,
     };
     // The resting row carries the body's first clause after ` — ` when
     // the snippet is only a title or bookkeeping.
@@ -631,6 +632,17 @@ pub(super) fn draw_talk(
             &truncate_end(&clause, cw as usize),
             dim,
         );
+    }
+}
+
+/// A talk line's text: a coach turn names its recipient first, the
+/// way the person reads it (`coach → director: …`).
+fn coach_text(line: &backlot_model::summary::StudioExchange) -> String {
+    if line.kind.as_deref() == Some("coach") {
+        let target = line.to.as_deref().unwrap_or("studio");
+        format!("coach → {target}: {}", line.text)
+    } else {
+        line.text.clone()
     }
 }
 
@@ -673,12 +685,7 @@ fn draw_talk_plain(
         if selected {
             style = style.add_modifier(Modifier::BOLD);
         }
-        let base_text = if line.kind.as_deref() == Some("coach") {
-            let target = line.to.as_deref().unwrap_or("studio");
-            format!("coach → {target}: {}", line.text)
-        } else {
-            line.text.clone()
-        };
+        let base_text = coach_text(line);
         let display = match line.dropped_reason.as_deref() {
             Some(reason) => format!("{base_text} (dropped: {reason})"),
             None => base_text,
