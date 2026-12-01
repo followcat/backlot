@@ -10,6 +10,8 @@
 //! Additive-only: an unknown action tag yields a single error answer ack,
 //! never a wedged queue. Bodies (`--report`, `--file`, `--text`) travel as
 //! text inside the envelope; one body is capped at [`MAX_ROLE_BODY_BYTES`].
+//! A body read from a file also carries that file's basename ([`RoleBody`]),
+//! so the hub stages it under the same name the local verb records.
 
 use std::collections::BTreeMap;
 
@@ -174,6 +176,64 @@ impl RoleAck {
     }
 }
 
+/// A body read from a file, carried with its basename so the hub stages it
+/// under the same name the local verb records (`commands::copy_to` takes the
+/// recorded leaf from the source file name). A `--text`/`--stdin` body has no
+/// name: `name` is `None` and the hub stages it under the same name the local
+/// CLI does for those sources.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct RoleBody {
+    pub text: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+}
+
+impl RoleBody {
+    /// A body read from a file, carrying its basename.
+    pub fn named(text: impl Into<String>, name: impl Into<String>) -> Self {
+        RoleBody {
+            text: text.into(),
+            name: Some(name.into()),
+        }
+    }
+
+    /// A body with no source file (`--text`, `--stdin`).
+    pub fn unnamed(text: impl Into<String>) -> Self {
+        RoleBody {
+            text: text.into(),
+            name: None,
+        }
+    }
+
+    /// The body text.
+    pub fn text(&self) -> &str {
+        &self.text
+    }
+
+    /// The carried basename, if the body came from a file.
+    pub fn name(&self) -> Option<&str> {
+        self.name.as_deref()
+    }
+}
+
+/// Whether `name` is a usable body basename: a bare leaf with no directory
+/// part, no `..`, no control character, and at most [`MAX_BODY_NAME_CHARS`]
+/// characters. A hand-built request naming anything else is refused before
+/// the hub stages a file under it.
+pub fn valid_body_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.chars().count() <= MAX_BODY_NAME_CHARS
+        && name != "."
+        && name != ".."
+        && !name
+            .chars()
+            .any(|c| c == '/' || c == '\\' || c.is_control())
+        && !name.starts_with('.')
+}
+
+/// The most characters a carried body basename may have.
+pub const MAX_BODY_NAME_CHARS: usize = 200;
+
 /// One ledger verb a role may run through its own document pair. These are
 /// the verbs the role CLI executes locally today, carried as content.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -185,7 +245,7 @@ pub enum RoleAction {
         task: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         commits: Option<String>,
-        report: String,
+        report: RoleBody,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         checks: Vec<Check>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -196,7 +256,7 @@ pub enum RoleAction {
     /// `tell <role> --file <file> [--ask] [--note] [--answer <seq>]`.
     Tell {
         role: String,
-        text: String,
+        text: RoleBody,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         ask: bool,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -205,7 +265,7 @@ pub enum RoleAction {
         answer: Option<u64>,
     },
     /// `ask --file <file>`.
-    Ask { text: String },
+    Ask { text: RoleBody },
     /// `block --reason <r>`.
     Block {
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -221,22 +281,22 @@ pub enum RoleAction {
         verdict: Verdict,
         conclusion: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        findings: Option<String>,
+        findings: Option<RoleBody>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        upstream_changes: Option<String>,
+        upstream_changes: Option<RoleBody>,
     },
     /// `finding --task <t> --delivery <n> --findings <json>`.
     Finding {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         task: Option<String>,
         delivery: u32,
-        findings: String,
+        findings: RoleBody,
     },
     /// `task new --title <t> --kind <k> --acceptance-file <file>`.
     TaskNew {
         title: String,
         task_kind: String,
-        acceptance: String,
+        acceptance: RoleBody,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         depends_on: Vec<String>,
     },
@@ -260,7 +320,7 @@ pub enum RoleAction {
         readonly: bool,
     },
     /// `report --node <n> --file <file>`.
-    Report { node: String, text: String },
+    Report { node: String, text: RoleBody },
     /// `status [--json] [--all]` — a read answered by the hub verbatim.
     Status { json: bool, all: bool },
     /// `records [--json] [--all] [--kind <k>]` — a read.
@@ -284,26 +344,26 @@ pub enum RoleAction {
         reason: Option<String>,
     },
     /// `design write --slot <slot> --file <f> [--refs <seqs>]
-    /// [--question <json>] [--questions-file <f>] [--checks-file <f>]`.
+    /// [--question <json>] [--questions-file <f>] [--checks-file <f>].
     ///
     /// The `--file` body, and a `--questions-file`/`--checks-file` body,
-    /// travel as text inside `files`; the runner reads them on the machine
-    /// and stages them on the hub. `questions` carries the inline
-    /// `--question` JSON strings verbatim.
+    /// travel as [`RoleBody`] inside `files`; the runner reads them on the
+    /// machine and stages them on the hub under their own names. `questions`
+    /// carries the inline `--question` JSON strings verbatim.
     DesignWrite {
         slot: DesignSlot,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         refs: Vec<u64>,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         questions: Vec<String>,
-        body: String,
+        body: RoleBody,
         #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-        files: BTreeMap<String, String>,
+        files: BTreeMap<String, RoleBody>,
     },
     /// `design supplement --file <f> --refs <seqs>`.
-    DesignSupplement { body: String, refs: Vec<u64> },
+    DesignSupplement { body: RoleBody, refs: Vec<u64> },
     /// `design note --from user --file <f>`.
-    DesignNote { body: String },
+    DesignNote { body: RoleBody },
     /// `design next`.
     DesignNext,
     /// `design show [--version <n>] [--round <n>] [--json]` — a read.
@@ -330,9 +390,9 @@ pub enum RoleAction {
     /// `plan request`.
     PlanRequest,
     /// `plan publish --kind <k> --file <f>`.
-    PlanPublish { plan_kind: PlanKind, body: String },
+    PlanPublish { plan_kind: PlanKind, body: RoleBody },
     /// `dispatch --file <f>`.
-    Dispatch { body: String },
+    Dispatch { body: RoleBody },
 
     /// `halt --reason <r>`.
     Halt { reason: String },
@@ -420,7 +480,7 @@ mod tests {
         let action = RoleAction::Deliver {
             task: Some("t1".into()),
             commits: Some("a..b".into()),
-            report: "body".into(),
+            report: RoleBody::named("body", "report.md"),
             checks: Vec::new(),
             usage: None,
         };
@@ -428,10 +488,15 @@ mod tests {
         assert_eq!(env.parse_action().unwrap(), action);
     }
 
+    /// A small body for the round-trip cases below.
+    fn body(text: &str) -> RoleBody {
+        RoleBody::named(text, "f.md")
+    }
+
     #[test]
     fn the_slice_5b_actions_round_trip_through_the_envelope() {
         let mut files = BTreeMap::new();
-        files.insert("questions".to_string(), "[]".to_string());
+        files.insert("questions".to_string(), body("[]"));
         let actions = vec![
             RoleAction::DesignOpen {
                 req: Some(2),
@@ -442,15 +507,15 @@ mod tests {
                 slot: DesignSlot::Summary,
                 refs: vec![3, 4],
                 questions: vec![r#"{"id":"Q1"}"#.into()],
-                body: "summary".into(),
+                body: body("summary"),
                 files,
             },
             RoleAction::DesignSupplement {
-                body: "supp".into(),
+                body: body("supp"),
                 refs: vec![7],
             },
             RoleAction::DesignNote {
-                body: "note".into(),
+                body: RoleBody::unnamed("note"),
             },
             RoleAction::DesignNext,
             RoleAction::DesignShow {
@@ -471,10 +536,10 @@ mod tests {
             RoleAction::PlanRequest,
             RoleAction::PlanPublish {
                 plan_kind: PlanKind::Plan,
-                body: "plan".into(),
+                body: body("plan"),
             },
             RoleAction::Dispatch {
-                body: "dispatch".into(),
+                body: body("dispatch"),
             },
             RoleAction::Halt {
                 reason: "wrong base".into(),
@@ -512,6 +577,39 @@ mod tests {
             let env = RoleEnvelope::new("req-1", 5, &action).unwrap();
             assert_eq!(env.parse_action().unwrap(), action, "{action:?}");
         }
+    }
+
+    #[test]
+    fn a_body_name_must_be_a_bare_leaf() {
+        for good in ["report.md", "acme-v2-plan.md", "f", "a b.txt", "x_1-2.md"] {
+            assert!(valid_body_name(good), "{good:?} should be valid");
+        }
+        for bad in [
+            "",
+            ".",
+            "..",
+            "a/b",
+            "..\\x",
+            "../x",
+            "a\\b",
+            "bad\nname",
+            "nul\u{0}byte",
+            ".hidden",
+        ] {
+            assert!(!valid_body_name(bad), "{bad:?} should be refused");
+        }
+        assert!(!valid_body_name(&"x".repeat(MAX_BODY_NAME_CHARS + 1)));
+        assert!(valid_body_name(&"x".repeat(MAX_BODY_NAME_CHARS)));
+    }
+
+    #[test]
+    fn a_named_body_carries_its_name_and_an_unnamed_one_does_not() {
+        let named = RoleBody::named("body", "acme-v2-plan.md");
+        assert_eq!(named.name(), Some("acme-v2-plan.md"));
+        assert_eq!(named.text(), "body");
+        let unnamed = RoleBody::unnamed("typed");
+        assert_eq!(unnamed.name(), None);
+        assert_eq!(unnamed.text(), "typed");
     }
 
     #[test]
