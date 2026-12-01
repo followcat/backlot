@@ -461,6 +461,7 @@ pub async fn execute_action(
             rule,
             disposition,
             session,
+            hosts,
         } => {
             let task = request_task(role, task, env);
             crate::guard::record_verdict_to_dir(
@@ -474,6 +475,7 @@ pub async fn execute_action(
                 &argv,
                 rule.as_deref(),
                 disposition,
+                &hosts,
             )
             .map_err(Fail::refused)?;
             Ok("recorded".into())
@@ -527,6 +529,12 @@ pub async fn execute_action(
                     command: Some(cmd_text),
                 },
             )
+        }
+        RoleAction::AskRemote { hosts, why } => {
+            caller.task = request_task(role, None, env);
+            let state = crate::cli::load(dir)?;
+            commands::validate_ask_remote(&state, &caller, &hosts)?;
+            run_build(stage, env, dir, caller, Cmd::AskRemote { hosts, why })
         }
     }
 }

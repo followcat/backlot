@@ -468,6 +468,7 @@ fn role_refused_and_outward_action_validate_and_roundtrip() {
         argv: Vec::new(),
         rule: None,
         disposition: RefusalDisposition::Refused,
+        hosts: Vec::new(),
     };
     assert_eq!(refused.name(), "role.refused");
     assert_eq!(OUTWARD_ACTION, "outward action");

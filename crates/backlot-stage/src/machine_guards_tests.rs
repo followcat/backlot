@@ -770,12 +770,22 @@ fn machine_guard_enforces_snapshot_records_refusals_and_handles_line_down() {
     let ro_msg = ro_m.unwrap_or_default();
     assert!(ro_msg.contains("readonly"), "{ro_msg}");
 
-    // Outward push + non-git outward `ssh` refuse locally AND record on hub via bl.r.<rid>.
+    // Outward push + ungranted `ssh` card-refuse locally + hard-refused `-L` raises outward attention on hub via bl.r.<rid>.
     let (push_c, push_m) = guard_run(&["git", "--", "push", "origin", "HEAD:main"], &env, &work);
     assert_ne!(push_c, ExitCode::SUCCESS);
     assert!(push_m.unwrap_or_default().contains("protected branch"));
-    let (ssh_c, _) = guard_run(&["ssh", "--", "example.test", "id"], &env, &work);
+    let (ssh_c, ssh_m) = guard_run(&["ssh", "--", "example.test", "id"], &env, &work);
     assert_ne!(ssh_c, ExitCode::SUCCESS);
+    assert!(
+        ssh_m.unwrap_or_default().contains("example.test"),
+        "expected remote card message for example.test"
+    );
+    let (tun_c, _) = guard_run(
+        &["ssh", "--", "-L", "8080:localhost:80", "example.test", "id"],
+        &env,
+        &work,
+    );
+    assert_ne!(tun_c, ExitCode::SUCCESS);
 
     let rt = tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -805,17 +815,54 @@ fn machine_guard_enforces_snapshot_records_refusals_and_handles_line_down() {
             crate::live::now_ms(),
         ))
         .unwrap();
-    assert!(drained >= 2, "both Card and Refused drained onto hub");
-    let (events, _) = load_events(&sdir).unwrap();
     assert!(
-        events
-            .iter()
-            .any(|e| matches!(e.kind, EventKind::RoleRefused { .. }))
+        drained >= 3,
+        "Card, RemoteCard and Refused drained onto hub"
     );
+    let (events, _) = load_events(&sdir).unwrap();
+    assert!(events.iter().any(|e| matches!(
+        &e.kind,
+        EventKind::RoleRefused { hosts, .. } if hosts == &vec!["example.test".to_string()]
+    )));
     assert!(events.iter().any(|e| matches!(
         &e.kind,
         EventKind::AttentionRaised { reason, .. } if reason == OUTWARD_ACTION
     )));
+
+    // Grant remote access for candidate `actor-a` on `example.test`, refresh snapshot, and allow `ssh`.
+    append(&sdir, |_, _| {
+        Ok::<_, std::convert::Infallible>(Pending {
+            event: NewEvent::new(
+                EventBy::role("user"),
+                EventKind::PermitGranted {
+                    id: "p-rem-m1".into(),
+                    scope: PermitScope::Role,
+                    role: Some("actor-a".into()),
+                    permit_kind: PermitKind::Remote,
+                    rule: "example.test".into(),
+                    outward: true,
+                    from: 1,
+                    runner: "stage".into(),
+                },
+            ),
+            files: Vec::new(),
+        })
+    })
+    .unwrap();
+    let granted_state = load_state(&sdir).unwrap();
+    let granted_snap = GuardSnapshot::from_state("acme", &granted_state).unwrap();
+    assert!(
+        granted_snap
+            .remote_hosts_for("actor-a")
+            .contains("example.test")
+    );
+    std::fs::write(
+        mbase.join("guard.json"),
+        serde_json::to_vec(&granted_snap).unwrap(),
+    )
+    .unwrap();
+    let (ssh_ok, ssh_ok_msg) = guard_run(&["ssh", "--", "example.test", "id"], &env, &work);
+    assert_eq!(ssh_ok, ExitCode::SUCCESS, "{ssh_ok_msg:?}");
 
     // Line down (dead HC_SOCKET): local refusal & agy PreToolUse STILL deny promptly!
     let mut down_env = env;

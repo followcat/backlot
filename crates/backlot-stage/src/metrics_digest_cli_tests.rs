@@ -63,6 +63,7 @@ fn digest_handles_cjk_acceptance_titles_and_formats_reset_human_readable() {
                 argv: vec!["echo".into(), "中文".into()],
                 rule: Some("中文规则限制名称".repeat(8)),
                 disposition: RefusalDisposition::Refused,
+                hosts: Vec::new(),
             },
         ),
     ];

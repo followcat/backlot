@@ -195,4 +195,32 @@ fn snapshot_inputs_eq_ignores_seq_and_detects_policy_or_permit_or_role_changes()
     let snap3 = GuardSnapshot::from_state("acme", &s1).unwrap();
     assert!(!snap2.inputs_eq(&snap3));
     assert!(snap3.permit_roots_for("actor-t1-c1").is_empty());
+
+    // Remote grants populate remote_permits, change inputs_eq, and resolve per role key.
+    apply(
+        &mut s1,
+        &ev(
+            10,
+            "user",
+            EventKind::PermitGranted {
+                id: "p2".into(),
+                scope: PermitScope::Role,
+                role: Some("actor-a".into()),
+                permit_kind: PermitKind::Remote,
+                rule: "host-a".into(),
+                outward: true,
+                from: 9,
+                runner: "stage".into(),
+            },
+        ),
+    );
+    let snap4 = GuardSnapshot::from_state("acme", &s1).unwrap();
+    assert!(!snap3.inputs_eq(&snap4));
+    assert_eq!(
+        snap4.remote_role_key("actor-t1-c1").as_deref(),
+        Some("actor-a")
+    );
+    assert_eq!(snap4.remote_role_key("actor-t99-c1"), None);
+    assert!(snap4.remote_hosts_for("actor-a").contains("host-a"));
+    assert!(snap4.remote_hosts_for("director").is_empty());
 }

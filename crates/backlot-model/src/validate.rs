@@ -110,9 +110,17 @@ pub fn validate(state: &StudioState, new: &NewEvent) -> Result<(), Refusal> {
         | EventKind::RoleClosed { .. }
         | EventKind::ReportSent { .. }
         | EventKind::AttentionRaised { .. }
-        | EventKind::RoleRefused { .. }
         | EventKind::OutwardCompleted { .. } => {
             require_studio(state)?;
+            Ok(())
+        }
+        EventKind::RoleRefused { hosts, .. } => {
+            require_studio(state)?;
+            if hosts.iter().any(|h| !valid_normalized_host(h)) {
+                return Err(Refusal::InvalidOutward(
+                    "role.refused requires valid normalized remote hosts".into(),
+                ));
+            }
             Ok(())
         }
         // A plain `tell` wakes a closed fixed role (the wanted set
@@ -213,11 +221,16 @@ pub fn validate(state: &StudioState, new: &NewEvent) -> Result<(), Refusal> {
             require_studio(state)?;
             Ok(())
         }
-        EventKind::OutwardRequested { argv, .. } => {
+        EventKind::OutwardRequested { argv, hosts, .. } => {
             require_studio(state)?;
-            if argv.is_empty() {
+            if hosts.is_empty() && argv.is_empty() {
                 return Err(Refusal::InvalidOutward(
                     "outward.requested requires a non-empty command".into(),
+                ));
+            }
+            if hosts.iter().any(|h| !valid_normalized_host(h)) {
+                return Err(Refusal::InvalidOutward(
+                    "outward.requested requires valid normalized remote hosts".into(),
                 ));
             }
             Ok(())
@@ -431,6 +444,23 @@ pub fn validate(state: &StudioState, new: &NewEvent) -> Result<(), Refusal> {
                 return Err(Refusal::InvalidPermit(format!(
                     "permit '{id}' already exists"
                 )));
+            }
+            if *permit_kind == crate::event::PermitKind::Remote {
+                if *scope == crate::event::PermitScope::Studio {
+                    return Err(Refusal::InvalidPermit(
+                        "a remote permit can be remembered only for its role".into(),
+                    ));
+                }
+                if !*outward {
+                    return Err(Refusal::InvalidPermit(
+                        "a remote permit must be outward".into(),
+                    ));
+                }
+                if !valid_normalized_host(rule) {
+                    return Err(Refusal::InvalidPermit(
+                        "a remote permit requires a valid normalized host".into(),
+                    ));
+                }
             }
             if *permit_kind == crate::event::PermitKind::Path {
                 let path = std::path::Path::new(rule);
@@ -1011,4 +1041,14 @@ fn user_owned_why(attn: &crate::state::Attention) -> String {
             attn.role
         )
     }
+}
+
+/// Whether `host` is already normalized: non-empty, lowercase, no whitespace,
+/// brackets, slashes, or `@`.
+pub(crate) fn valid_normalized_host(host: &str) -> bool {
+    !host.is_empty()
+        && !host.starts_with('-')
+        && !host.chars().any(|c| {
+            c.is_whitespace() || matches!(c, '/' | '@' | '[' | ']') || c.is_ascii_uppercase()
+        })
 }

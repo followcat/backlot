@@ -424,6 +424,9 @@ pub struct RoleState {
     /// ledgers written before resumes carried one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub prompt_hash: Option<String>,
+    /// Ledger `seq` when the role's current runner session began (`role.started` / `role.resumed`).
+    #[serde(default)]
+    pub session_seq: u64,
     /// When the stage last answered a dialog on this role's screen
     /// (`stage.answered`) — the drawer's `trust answered by stage`
     /// line. Bookkeeping only: no attention, nothing to clear.
@@ -807,6 +810,7 @@ pub struct RoleRefusalRecord {
     pub rule: Option<String>,
     pub disposition: RefusalDisposition,
     pub is_probe: bool,
+    pub hosts: Vec<String>,
 }
 
 /// One carded outward command request (`role.refused` with `Card` or `outward.requested`).
@@ -825,6 +829,10 @@ pub struct OutwardRequestRecord {
     pub why: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rule: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub hosts: Vec<String>,
+    #[serde(default, skip_serializing_if = "crate::event::is_false")]
+    pub explicit: bool,
 }
 
 /// One `outward.completed` record in the studio ledger.
@@ -922,6 +930,58 @@ impl StudioState {
         self.outward_completions
             .iter()
             .any(|c| c.source_seq == source_seq)
+    }
+
+    /// True if `(role, role_key, host)` had a declined (`OutwardOutcome::Denied`)
+    /// remote-access card during `role`'s current session strictly before `before_seq`,
+    /// without a later explicit `ask --remote` (`explicit == true`) or active remote grant.
+    pub fn remote_host_declined_before(
+        &self,
+        role: &str,
+        role_key: &str,
+        host: &str,
+        before_seq: u64,
+    ) -> bool {
+        let session_start = self.roles.get(role).map_or(0, |r| r.session_seq);
+        let denied_seq = self
+            .outward_completions
+            .iter()
+            .filter(|c| {
+                c.outcome == OutwardOutcome::Denied && c.seq >= session_start && c.seq < before_seq
+            })
+            .filter(|c| {
+                self.outward_requests.iter().any(|r| {
+                    r.seq == c.source_seq
+                        && r.role == role
+                        && crate::permit::role_key(self, &r.role) == role_key
+                        && r.hosts.iter().any(|h| h == host)
+                })
+            })
+            .map(|c| c.seq)
+            .max();
+        let Some(denied_at) = denied_seq else {
+            return false;
+        };
+        let explicit_reset = self
+            .outward_requests
+            .iter()
+            .filter(|r| {
+                r.explicit
+                    && r.seq > denied_at
+                    && r.seq < before_seq
+                    && r.role == role
+                    && crate::permit::role_key(self, &r.role) == role_key
+                    && r.hosts.iter().any(|h| h == host)
+            })
+            .any(|_| true);
+        let permit_reset = self.permits.values().any(|p| {
+            p.kind == PermitKind::Remote
+                && p.reaches(role_key)
+                && p.rule == host
+                && p.seq > denied_at
+                && p.seq < before_seq
+        });
+        !(explicit_reset || permit_reset)
     }
 
     /// Current opening design phase for [`Self::requirement_version`].

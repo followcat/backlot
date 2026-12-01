@@ -293,6 +293,7 @@ fn person_only_actions_sync_with_code_guards_and_render_into_prompts() {
                 t.replace("<seq>", "1")
                     .replace("<n>", "1")
                     .replace("<r>", "1")
+                    .replace("<host>", "host-a")
                     .replace("<file>", "/tmp/f")
                     .replace("<machine>", "host-b")
             })
@@ -378,5 +379,42 @@ fn person_only_actions_sync_with_code_guards_and_render_into_prompts() {
     ] {
         let err = refused(&prod_env, cmd_line);
         assert!(!err.is_empty(), "expected refusal on `{cmd_line}`");
+    }
+
+    // 6. Person-only + role prompts describe per-role connection cards cleanly.
+    let outward_entry = ENTRIES
+        .iter()
+        .find(|e| e.kind == GuardKind::OutwardCardAndRefused)
+        .unwrap();
+    assert!(
+        !outward_entry.bullet.contains("remote `ssh`/`scp`/`rsync`"),
+        "{}",
+        outward_entry.bullet
+    );
+    assert!(
+        outward_entry.bullet.contains("one-time connection card")
+            && outward_entry.bullet.contains("tunnels, port forwarding")
+            && outward_entry
+                .bullet
+                .contains("background masters stay refused"),
+        "{}",
+        outward_entry.bullet
+    );
+    for role_kind in [
+        crate::reconcile::RoleKind::Actor,
+        crate::reconcile::RoleKind::Director,
+        crate::reconcile::RoleKind::Producer,
+    ] {
+        let norm: String = crate::prompts::template(role_kind)
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ");
+        assert!(
+            norm.contains("`ssh`/`scp`/`rsync`")
+                && norm.contains("connection card")
+                && norm
+                    .contains("never ask the person to run commands for you or print credentials"),
+            "{role_kind:?} missing remote connection guidance"
+        );
     }
 }

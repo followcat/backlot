@@ -413,8 +413,12 @@ re-raise one `stall_limit_s` later.
   the variable inside shows only `bash x.sh` on the prompt screen.
 - **The outward-action guard stops agent mistakes; it is not a sandbox.** Shims and
   `GIT_CONFIG_*` hooks catch accidental outward writes (`git push`, `gh` writes, `hc`
-  updates/machine/server-stop, `scp`, remote `rsync`, `ssh <host> <cmd>`, `npm publish`,
-  `cargo publish`), while allowing read-only `gh` (`pr`/`repo`/`issue`/`release`/`gist` reads,
+  updates/machine/server-stop, `npm publish`, `cargo publish`, plus SSH tunnels `-L`/`-R`/`-D`/`-W`,
+  `ProxyCommand`, `LocalCommand`, `-f`, alternate `-F` configs, background control masters, and
+  `rsync -e`), while allowing ungranted local `scp`/`rsync` or `ssh -V`/`-G` (no connection) and
+  raising a one-time per-`(role key, host)` `RemoteAccess` connection card (`PermitKind::Remote`) on
+  the first `ssh`/`scp`/remote `rsync` to an unapproved host (`hollywood` and unreadable machine
+  snapshots fail closed with a hard refusal), alongside read-only `gh` (`pr`/`repo`/`issue`/`release`/`gist` reads,
   `--help`), `git` metadata (`--version`/`--help`), layout-only `git rev-parse`, and studio-wide
   read-only `git` queries (`work/*`, bound repo, members; with `GIT_OPTIONAL_LOCKS=0` outside a
   role's own worktree so status probes never contend for index locks); evidence-backed noisy
@@ -427,10 +431,11 @@ re-raise one `stall_limit_s` later.
   suppress `role.refused`/`outward action` in favor of a `stage.log` counter, while
   `git hooksPath tampered` and `unknown git global option` still record. It is not a determined-escape sandbox: invoking an absolute binary path (for example
   `/usr/bin/git` or `/usr/bin/gh`) or clearing `PATH` / `GIT_CONFIG_*` bypasses the shims and
-  hook directory; when `agy`'s `.agents/hooks.json` is active inside a role env (`BACKLOT_*`), its
-  `PreToolUse` hook intercepts `run_command` (including `bash -c` and chained commands) before
-  `.agy-settings.<role>.json` `permissions.deny`, records `role.refused` and `outward action` (except on
-  suppressed read-only git probe refusals), and returns
+  hook directory; `runners::agy` leaves `ssh`/`scp`/`rsync` out of `.agy-settings.<role>.json`
+  `permissions.deny` so per-host grants work dynamically, and when `agy`'s `.agents/hooks.json` is active inside a role env (`BACKLOT_*`), its
+  `PreToolUse` hook (and likewise `cmd`/`claude` and `cline` `PreToolUse` hooks) intercepts commands (including `bash -c` and chained commands) before
+  `.agy-settings.<role>.json` `permissions.deny`, records `role.refused` (with `hosts` on ungranted remote targets, and `outward action` except on
+  suppressed read-only git probe refusals or `RemoteCard` proposals), and returns
   `refused by backlot: …` (outside a role env, `PreToolUse` always answers allow, and the
   `PreToolUse` shell fallback answers `{"decision":"allow"}` if the recorded `backlot` binary is
   missing or exits nonzero). In a not-yet-trusted work area, `agy` loads the work-area hooks only

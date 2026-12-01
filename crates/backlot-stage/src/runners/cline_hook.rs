@@ -130,6 +130,107 @@ deny() {
     exit 0
 }
 
+# Whether an unruled segment invokes a remote transport (through wrappers)
+# and should defer to `backlot hook --runner cline`.
+is_remote_seg() {
+    words=$(printf '%s' "$1" | tr '\t' ' ' | tr -d '"' | tr -d "'")
+    old_ifs=$IFS
+    IFS=' '
+    set -- $words
+    IFS=$old_ifs
+    while [ "$#" -gt 0 ]; do
+        w=$1
+        case "$w" in
+            *=*) shift; continue ;;
+        esac
+        base=${w##*/}
+        case "$base" in
+            env)
+                shift
+                while [ "$#" -gt 0 ]; do
+                    case "$1" in
+                        --) shift; break ;;
+                        *=*) shift ;;
+                        -u|--unset|-C|--chdir|-S|--split-string|--argv0)
+                            shift
+                            [ "$#" -gt 0 ] && shift
+                            ;;
+                        -*) shift ;;
+                        *) break ;;
+                    esac
+                done
+                ;;
+            sshpass)
+                shift
+                while [ "$#" -gt 0 ]; do
+                    case "$1" in
+                        --) shift; break ;;
+                        -p|-f|-d|-P)
+                            shift
+                            [ "$#" -gt 0 ] && shift
+                            ;;
+                        -*) shift ;;
+                        *) break ;;
+                    esac
+                done
+                ;;
+            timeout)
+                shift
+                while [ "$#" -gt 0 ]; do
+                    case "$1" in
+                        --) shift; break ;;
+                        -k|--kill-after|-s|--signal)
+                            shift
+                            [ "$#" -gt 0 ] && shift
+                            ;;
+                        -*) shift ;;
+                        *) break ;;
+                    esac
+                done
+                [ "$#" -gt 0 ] && shift
+                ;;
+            nice)
+                shift
+                while [ "$#" -gt 0 ]; do
+                    case "$1" in
+                        --) shift; break ;;
+                        -n|--adjustment)
+                            shift
+                            [ "$#" -gt 0 ] && shift
+                            ;;
+                        -*) shift ;;
+                        *) break ;;
+                    esac
+                done
+                ;;
+            command)
+                shift
+                while [ "$#" -gt 0 ]; do
+                    case "$1" in
+                        --) shift; break ;;
+                        -*v*|*-V*) return 1 ;;
+                        -*) shift ;;
+                        *) break ;;
+                    esac
+                done
+                ;;
+            nohup|exec|time)
+                shift
+                while [ "$#" -gt 0 ]; do
+                    case "$1" in
+                        --) shift; break ;;
+                        -p) shift ;;
+                        *) break ;;
+                    esac
+                done
+                ;;
+            ssh|scp|rsync) return 0 ;;
+            *) return 1 ;;
+        esac
+    done
+    return 1
+}
+
 # Whether the bare command is one the role may run.
 rule_allowed() {
     while IFS= read -r rule; do
@@ -374,6 +475,7 @@ if [ "$name" = run_commands ]; then
     list=$(pick '(^|\.)commands\[[0-9]+\]$')
     [ -n "$list" ] || deny "$name" tool ""
     bad=
+    need_remote=0
     old=$IFS
     # No globbing: a `*` in a command must reach the rule test as a
     # character, not expand against the worktree.
@@ -391,14 +493,38 @@ if [ "$name" = run_commands ]; then
             seg=$(printf '%s' "$seg" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')
             [ -n "$seg" ] || continue
             hole3_blocked "$seg" && { bad=$seg; continue; }
-            rule_allowed "$seg" || { bad=$seg; continue; }
-            args_leak "$seg" && bad=$seg
+            args_leak "$seg" && { bad=$seg; continue; }
+            if rule_allowed "$seg"; then
+                continue
+            fi
+            if is_remote_seg "$seg"; then
+                need_remote=1
+                continue
+            fi
+            bad=$seg
         done
     done
     set +f
     IFS=$old
     [ -z "$bad" ] || deny "$name" command "$bad"
     first=$(printf '%s' "$list" | tr '\037' '\n' | head -n 1)
+    if [ "$need_remote" = 1 ]; then
+        if bl=$(command -v backlot 2>/dev/null); then
+            out=$(printf '%s' "$input" | "$bl" hook --runner cline 2>/dev/null)
+            case "$out" in
+                *'"cancel":false'*) allow "$name" command "$first" ;;
+                *'"cancel":true'*)
+                    err=$(printf '%s' "$out" | sed -n 's/.*"errorMessage":"\([^"]*\)".*/\1/p')
+                    [ -n "$err" ] || err=$message
+                    record cancel "$name" command "$first"
+                    printf '{"cancel":true,"errorMessage":"%s"}\n' "$(json_str "$err")"
+                    exit 0
+                    ;;
+                *) deny "$name" command "$first" ;;
+            esac
+        fi
+        deny "$name" command "$first"
+    fi
     allow "$name" command "$first"
 fi
 

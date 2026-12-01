@@ -154,6 +154,9 @@ same way.
   branches, tags, other remotes, and `gh pr create` stop at a user card
   or explicit request via `backlot ask --run --why <reason> -- <command>`.
   Push the branch before asking to open a PR.
+- A first `ssh`/`scp`/`rsync` to a host raises a connection card (or
+  `backlot ask --remote <host> --why <reason>`); wait for the `outward`
+  notice; never ask the person to run commands for you or print credentials.
 
 {person_only_actions}
 

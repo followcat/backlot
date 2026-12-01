@@ -33,6 +33,8 @@ pub(crate) struct GitContext<'a> {
     pub audit_tasks: Option<&'a std::collections::BTreeSet<String>>,
     pub permit_roots: &'a [PathBuf],
     pub snapshot_error: Option<&'a str>,
+    pub remote_role_key: Option<&'a str>,
+    pub remote_hosts: std::collections::BTreeSet<String>,
 }
 
 impl<'a> GitContext<'a> {
@@ -50,6 +52,8 @@ impl<'a> GitContext<'a> {
             audit_tasks: None,
             permit_roots: &[],
             snapshot_error: None,
+            remote_role_key: None,
+            remote_hosts: std::collections::BTreeSet::new(),
         }
     }
 
@@ -72,6 +76,8 @@ impl<'a> GitContext<'a> {
             audit_tasks: Some(&info.audit_tasks),
             permit_roots: &info.permit_roots,
             snapshot_error: info.snapshot_error.as_deref(),
+            remote_role_key: info.remote_role_key.as_deref(),
+            remote_hosts: info.remote_hosts.clone(),
         }
     }
 }
@@ -808,6 +814,10 @@ fn classify_shell_alias(
         GuardVerdict::Card { rule, .. } => GuardVerdict::Card {
             command: raw_cmd.to_string(),
             rule: with_alias(rule, Some(alias_name)),
+        },
+        GuardVerdict::RemoteCard { hosts, .. } => GuardVerdict::RemoteCard {
+            hosts,
+            command: raw_cmd.to_string(),
         },
         GuardVerdict::Refuse { rule, .. } => GuardVerdict::Refuse {
             command: raw_cmd.to_string(),

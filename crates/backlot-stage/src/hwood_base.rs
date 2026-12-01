@@ -284,6 +284,9 @@ pub(crate) fn card_base(base: &Path, action: &CardAction, env: &Env) -> Result<C
             Ok(CardBase::StudioFinished)
         }
         CardAction::Outward { .. } => Err(Fail::refused("outward cards are proposed by the stage")),
+        CardAction::RemoteAccess { .. } => Err(Fail::refused(
+            "remote-access cards are proposed by the stage",
+        )),
         CardAction::RepoNote { repo, entry_id, .. } => {
             let canon = crate::args_studio::canonical_repo(repo);
             Ok(CardBase::RepoNoteEntry {

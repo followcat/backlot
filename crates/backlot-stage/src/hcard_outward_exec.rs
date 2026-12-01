@@ -234,6 +234,11 @@ fn prepare_outward_exec(
     let matched = classify_with_context(bin_name, &argv[1..], "", &ctx);
     match &matched.verdict {
         GuardVerdict::Card { .. } => {}
+        GuardVerdict::RemoteCard { .. } => {
+            return Err(PrepErr::Fail(
+                "remote connection uses a remote access card".into(),
+            ));
+        }
         GuardVerdict::Allow => {
             return Err(PrepErr::Fail(
                 "outward command no longer needs a card".into(),
@@ -560,6 +565,9 @@ impl Stage {
             .filter(|c| c.state == CardState::Cancelled)
             .filter_map(|c| match &c.action {
                 CardAction::Outward {
+                    studio, source_seq, ..
+                }
+                | CardAction::RemoteAccess {
                     studio, source_seq, ..
                 } => Some((c.seq, studio.clone(), *source_seq, c.detail.clone())),
                 _ => None,

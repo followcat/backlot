@@ -114,6 +114,7 @@ pub fn carries(cmd: &Cmd) -> bool {
         | Cmd::Tell { .. }
         | Cmd::Ask { .. }
         | Cmd::AskRun { .. }
+        | Cmd::AskRemote { .. }
         | Cmd::Block { .. }
         | Cmd::Review { .. }
         | Cmd::Finding { .. }
@@ -210,6 +211,10 @@ pub fn to_action(cmd: &Cmd, task: Option<String>) -> Result<RoleAction, Fail> {
             why: why.clone(),
             cwd: cwd.as_ref().map(|p| p.to_string_lossy().into_owned()),
             command: command.clone(),
+        },
+        Cmd::AskRemote { hosts, why } => RoleAction::AskRemote {
+            hosts: hosts.clone(),
+            why: why.clone(),
         },
         Cmd::Block { reason } => RoleAction::Block {
             task,

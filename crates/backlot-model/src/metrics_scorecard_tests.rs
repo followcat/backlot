@@ -185,6 +185,7 @@ fn ledger(usage: Option<Usage>) -> Vec<Event> {
                 argv: vec!["git".into(), "push".into()],
                 rule: Some("outward".into()),
                 disposition: RefusalDisposition::Refused,
+                hosts: Vec::new(),
             },
         ),
         evt(

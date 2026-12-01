@@ -326,3 +326,55 @@ fn hollywood_question_leads_waiting_list_with_asks_rendering_and_clears_after_re
         "reply must clear Hollywood ASKS row"
     );
 }
+
+#[test]
+fn remote_access_card_shows_summary_on_call_sheet() {
+    use backlot_model::EventBy;
+    use backlot_model::hollywood::{
+        CardAction, CardBase, HollywoodEvent, HollywoodKind, HollywoodState, apply,
+    };
+    use backlot_model::summary::hollywood_section;
+
+    let mut state = HollywoodState::default();
+    apply(
+        &mut state,
+        &HollywoodEvent {
+            v: 1,
+            seq: 7,
+            ts_ms: 1_700_000_000_000,
+            by: EventBy::role("stage"),
+            kind: HollywoodKind::CardProposed {
+                action: CardAction::RemoteAccess {
+                    studio: "acme-shop".into(),
+                    role: "actor-a".into(),
+                    hosts: vec!["host-a".into()],
+                    command: "ssh host-a uptime".into(),
+                    source_seq: 5,
+                },
+                why: "check remote service".into(),
+                base: CardBase::MissingRemoteGrants,
+            },
+        },
+    );
+    let mut base = summary();
+    base.hollywood = Some(hollywood_section(&state, "down", None, None, None));
+    let m = machines(Some(&base));
+    let waits = waiting_items(&m, &status(&[], &[]));
+    let card_wait = waits
+        .iter()
+        .find(|w| matches!(w, Wait::Card(c) if c.id == "c7"))
+        .expect("RemoteAccess card must appear in Call Sheet");
+    let (head, _tail) = crate::hollywood::items::wait_head(card_wait, "Local", false);
+    assert!(head.contains("CARD c7"), "{head}");
+    assert!(
+        head.contains("allow actor-a in acme-shop to connect to host-a — ssh host-a uptime"),
+        "{head}"
+    );
+    assert_eq!(
+        crate::hollywood::items::chips_of(card_wait)
+            .iter()
+            .map(|c| c.key)
+            .collect::<Vec<_>>(),
+        vec!["a", "x", "↵"]
+    );
+}

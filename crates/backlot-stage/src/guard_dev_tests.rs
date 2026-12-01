@@ -215,18 +215,11 @@ fn reflog_reads_are_reads_for_a_readonly_role() {
     let gs = setup_git_studio(CAST_TOML);
     let policy = studio_policy(&gs.sdir);
     let ctx = GitContext {
-        policy: &policy,
-        cwd: &gs.work,
         role_dir: Some(&gs.role_dir),
         work_area: Some(&gs.work),
         repo_root: Some(&gs.repo),
-        members: &[],
-        env: &gs.env,
         readonly: true,
-        studio: None,
-        audit_tasks: None,
-        permit_roots: &[],
-        snapshot_error: None,
+        ..GitContext::bare(&policy, &gs.work, &gs.env)
     };
     for args in [
         argv(&["reflog"]),

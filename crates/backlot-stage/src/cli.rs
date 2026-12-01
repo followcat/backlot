@@ -680,6 +680,10 @@ pub(crate) fn exec_event(
         *cwd = Some(eff_cwd);
         *command = Some(cmd_text);
     }
+    if let Cmd::AskRemote { hosts, .. } = &cmd {
+        let state = load(&dir)?;
+        commands::validate_ask_remote(&state, &caller, hosts)?;
+    }
     // `cast` checks each accepted dependency's delivery already sits
     // on the integration branch — a cast before the merge would cut
     // the task's work area without its dependency's code. A working
