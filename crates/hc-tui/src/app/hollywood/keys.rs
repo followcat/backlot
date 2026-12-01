@@ -106,6 +106,10 @@ impl App {
                 return;
             }
             if code == KeyCode::Up && modifiers.is_empty() {
+                let w = self.hollywood.input.render_width();
+                if self.hollywood.input.move_vertical(-1, w) {
+                    return;
+                }
                 self.sync_hollywood_history();
                 let current = self.hollywood.input.as_str().to_owned();
                 if let Some(entry) = self.hollywood.history.step_up(&current) {
@@ -115,6 +119,10 @@ impl App {
                 return;
             }
             if code == KeyCode::Down && modifiers.is_empty() {
+                let w = self.hollywood.input.render_width();
+                if self.hollywood.input.move_vertical(1, w) {
+                    return;
+                }
                 self.sync_hollywood_history();
                 if let Some(entry) = self.hollywood.history.step_down() {
                     self.hollywood.input.clear();

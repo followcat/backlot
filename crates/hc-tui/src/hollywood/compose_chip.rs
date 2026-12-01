@@ -80,6 +80,24 @@ pub(crate) fn compose_chip(
     }
 }
 
+/// Display width offset from chip `x` to the draft text's left edge.
+pub(super) fn chip_text_offset(
+    reply_to: Option<&(crate::studio::StudioKey, String)>,
+    target: Option<(&crate::studio::StudioKey, Option<&str>, bool)>,
+    span: u16,
+) -> u16 {
+    if span == 0 {
+        return 0;
+    }
+    let chip = compose_chip(reply_to, target, span);
+    let chip_w = (display_width(&chip.text) as u16).min(span);
+    if chip_w + 2 < span {
+        (chip_w + 3).min(span)
+    } else {
+        chip_w.min(span)
+    }
+}
+
 /// Draw chip + separator, returning the text field's left edge. The
 /// separator reads as part of the chip; both use gilt for Hollywood and
 /// teal for a reply.

@@ -215,9 +215,12 @@ pub(super) fn stamp_block_sides(
         .fg(palette.accent)
         .bg(palette.elevation().surface);
     let sym = weight.side_sym();
-    put_text(buf, rect.x, rect.y, 1, sym, style);
-    if rect.width > 1 {
-        put_text(buf, rect.x + rect.width - 1, rect.y, 1, sym, style);
+    for dy in 0..rect.height {
+        let y = rect.y + dy;
+        put_text(buf, rect.x, y, 1, sym, style);
+        if rect.width > 1 {
+            put_text(buf, rect.x + rect.width - 1, y, 1, sym, style);
+        }
     }
 }
 

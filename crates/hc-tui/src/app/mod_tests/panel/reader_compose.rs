@@ -482,3 +482,75 @@ async fn slice5_visual_shots() {
         std::fs::write(format!("{dir}/{name}"), lines.join("\n")).unwrap();
     }
 }
+
+#[tokio::test]
+async fn reader_compose_multiline_wraps_pastes_ime_caps_and_sends_newlines() {
+    let mut app = compose_fixture_app();
+    let _calls = mock_runner(&mut app);
+    app.area = (120, 36);
+    open_panel(&mut app);
+    app.panel.selected = Some(Target::Talk("acme-shop".into(), 10));
+    key(&mut app, hc_vt::Key::Enter);
+    drain_actions(&mut app).await;
+
+    key(&mut app, hc_vt::Key::Char('t'));
+    // Wide Reader footer shows alt+⏎ newline; narrow drops it first.
+    let wide_r = screen_lines(&draw_to(&mut app, 120, 36)).join("\n");
+    assert!(
+        wide_r.contains("alt+⏎") && wide_r.contains("newline"),
+        "wide Reader footer must name newline key:\n{wide_r}"
+    );
+    app.area = (54, 24);
+    let narrow_r = screen_lines(&draw_to(&mut app, 54, 24)).join("\n");
+    assert!(
+        narrow_r.contains("⏎ send") && !narrow_r.contains("newline"),
+        "narrow Reader footer must drop newline hint first:\n{narrow_r}"
+    );
+    app.area = (120, 36);
+
+    // Paste & IME text land in Reader's active compose buffer, keeping newlines.
+    app.on_input(UiEvent::Paste(b"alpha\nbeta".to_vec()), 120);
+    key_mods(&mut app, hc_vt::Key::Enter, hc_vt::Mods::ALT);
+    app.on_input(UiEvent::Text("中文字符".repeat(25)), 120);
+    key_mods(&mut app, hc_vt::Key::Char('j'), hc_vt::Mods::CTRL);
+    type_str(&mut app, "tail");
+
+    let screen = screen_lines(&draw_to(&mut app, 120, 36));
+    let hits = app.hollywood_hits.view.as_ref().unwrap();
+    let rect = hits.compose_rect.expect("compose rect");
+    assert!(
+        (2..=5).contains(&rect.height),
+        "Reader compose must grow downward up to cap 5, got {rect:?}\n{}",
+        screen.join("\n")
+    );
+    let cursor = app.want_cursor.pos.expect("Reader compose cursor");
+    assert!(
+        cursor.1 >= rect.y && cursor.1 < rect.bottom(),
+        "cursor {cursor:?} must stay inside {rect:?}"
+    );
+
+    type SentCalls = std::sync::Arc<std::sync::Mutex<Vec<(Vec<String>, Option<String>)>>>;
+    let sent_calls = SentCalls::default();
+    let sink = sent_calls.clone();
+    app.set_ns_run(Arc::new(move |_m, argv, stdin| {
+        sink.lock().unwrap().push((argv, stdin));
+        Box::pin(async { Ok("sent ok".to_string()) })
+    }));
+    key(&mut app, hc_vt::Key::Enter);
+    let (argv, stdin) = sent_calls.lock().unwrap().last().cloned().expect("sent");
+    assert_eq!(
+        argv,
+        vec![
+            "tell",
+            "producer",
+            "--stdin",
+            "--studio",
+            "acme-shop",
+            "--as",
+            "user",
+        ]
+    );
+    let body = stdin.expect("multiline tell sends over stdin");
+    assert!(body.starts_with("alpha\nbeta\n"), "{body:?}");
+    assert!(body.ends_with("\ntail"), "{body:?}");
+}

@@ -18,11 +18,14 @@ use crate::chrome::render::put_text;
 use crate::chrome::text::{display_width, truncate_end};
 use crate::studio::glyphs::{self, Health, Person};
 
-/// The `│` edges of a block's interior row.
+/// The `│` edges of a block's interior row(s).
 pub(super) fn draw_inner(buf: &mut Buffer, rect: Rect, edge: Style) {
-    put_text(buf, rect.x, rect.y, 1, "│", edge);
-    if rect.width > 1 {
-        put_text(buf, rect.x + rect.width - 1, rect.y, 1, "│", edge);
+    for dy in 0..rect.height {
+        let y = rect.y + dy;
+        put_text(buf, rect.x, y, 1, "│", edge);
+        if rect.width > 1 {
+            put_text(buf, rect.x + rect.width - 1, y, 1, "│", edge);
+        }
     }
 }
 
@@ -347,6 +350,15 @@ pub(super) fn draw_person(
 /// only then. Resting draws the placeholder — or the parked draft —
 /// dim, so the line reads as an affordance, not a cursor.
 #[allow(clippy::too_many_arguments)]
+/// Available display width for draft text on the Lot block's `›` input line.
+pub(super) fn input_text_width(rect_width: u16, badge_w: Option<u16>) -> u16 {
+    match badge_w {
+        Some(bw) if bw > 0 => rect_width.saturating_sub(5 + bw + 1),
+        _ => rect_width.saturating_sub(5),
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
 pub(super) fn draw_input(
     buf: &mut Buffer,
     rect: Rect,
@@ -373,21 +385,28 @@ pub(super) fn draw_input(
     };
     draw_inner(buf, rect, frame);
     if rect.width > 2 {
-        let inner = Rect::new(rect.x + 1, rect.y, rect.width.saturating_sub(2), 1);
+        let inner = Rect::new(
+            rect.x + 1,
+            rect.y,
+            rect.width.saturating_sub(2),
+            rect.height.max(1),
+        );
         buf.set_style(inner, Style::default().bg(field_bg));
         let (bar, bar_fg) = if selected || composing {
             (glyphs::SELECTION_BAR, palette.accent)
         } else {
             ("▎", elev.border_muted)
         };
-        put_text(
-            buf,
-            rect.x + 1,
-            rect.y,
-            1,
-            bar,
-            Style::default().fg(bar_fg).bg(field_bg),
-        );
+        for dy in 0..rect.height.max(1) {
+            put_text(
+                buf,
+                rect.x + 1,
+                rect.y + dy,
+                1,
+                bar,
+                Style::default().fg(bar_fg).bg(field_bg),
+            );
+        }
     }
     let mark = if composing {
         Style::default()
@@ -404,18 +423,15 @@ pub(super) fn draw_input(
         .filter(|_| rect.width >= 20)
         .map(|(word, fg)| (format!("{} {word}", Person::Working.glyph(spin)), fg));
     let badge_w = badge.as_ref().map_or(0, |(b, _)| display_width(b) as u16);
-    let width = if badge_w > 0 {
-        rect.width.saturating_sub(5 + badge_w + 1)
-    } else {
-        rect.width.saturating_sub(5)
-    };
-    let text = Rect::new(rect.x + 4, rect.y, width, 1);
+    let width = input_text_width(rect.width, (badge_w > 0).then_some(badge_w));
+    let text = Rect::new(rect.x + 4, rect.y, width, rect.height.max(1));
     let cursor = if composing {
-        let cursor = crate::chrome::text_editor::render(
+        let cursor = crate::chrome::text_editor_wrap::render_multiline(
             buf,
             text,
             draft,
             Style::default().fg(palette.text).bg(field_bg),
+            true,
         );
         if draft.as_str().is_empty() && width > 0 {
             let ph = format!("tell {target_label} · / actions");
@@ -447,17 +463,23 @@ pub(super) fn draw_input(
         );
         None
     } else {
-        put_text(
-            buf,
-            text.x,
-            text.y,
-            width,
-            &truncate_end(draft.as_str(), width as usize),
-            Style::default()
-                .fg(if selected { palette.subtext0 } else { ph_fg })
-                .bg(field_bg),
-        );
-        None
+        let style = Style::default()
+            .fg(if selected { palette.subtext0 } else { ph_fg })
+            .bg(field_bg);
+        if text.height > 1 {
+            crate::chrome::text_editor_wrap::render_multiline(buf, text, draft, style, false)
+        } else {
+            let flat = draft.as_str().replace(['\r', '\n'], " ");
+            put_text(
+                buf,
+                text.x,
+                text.y,
+                width,
+                &truncate_end(&flat, width as usize),
+                style,
+            );
+            None
+        }
     };
     if let Some((badge, fg)) = badge {
         put_text(
@@ -638,11 +660,12 @@ pub(super) fn draw_talk(
 /// A talk line's text: a coach turn names its recipient first, the
 /// way the person reads it (`coach → director: …`).
 fn coach_text(line: &backlot_model::summary::StudioExchange) -> String {
+    let flat = line.text.replace(['\r', '\n'], " ");
     if line.kind.as_deref() == Some("coach") {
         let target = line.to.as_deref().unwrap_or("studio");
-        format!("coach → {target}: {}", line.text)
+        format!("coach → {target}: {flat}")
     } else {
-        line.text.clone()
+        flat
     }
 }
 

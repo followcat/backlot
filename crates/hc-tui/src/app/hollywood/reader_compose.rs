@@ -141,6 +141,46 @@ impl App {
         }
     }
 
+    fn reader_move_vertical(&mut self, target: &ComposeTarget, delta: isize) -> bool {
+        match target {
+            ComposeTarget::Studio(key, _, _) => {
+                let w = self.panel.draft(key).map_or(0, |d| d.render_width());
+                self.panel.draft_mut(key).move_vertical(delta, w)
+            }
+            ComposeTarget::Hollywood => {
+                let w = self.hollywood.input.render_width();
+                self.hollywood.input.move_vertical(delta, w)
+            }
+        }
+    }
+
+    /// Forward paste or IME committed text to an open Reader's active composer,
+    /// returning `true` whenever a Reader modal owns the focus (even if not composing).
+    pub(in crate::app) fn insert_reader_text(&mut self, text: &str) -> bool {
+        let from_sheet = if self.sheet.as_ref().is_some_and(|s| s.view.is_some()) {
+            true
+        } else if self.hollywood.view.is_some() {
+            false
+        } else {
+            return false;
+        };
+        if matches!(
+            self.reader_tell_state(from_sheet),
+            Some(InlineTellState::Composing)
+        ) && let Some(target) = self.reader_compose_target_of(from_sheet)
+        {
+            match &target {
+                ComposeTarget::Studio(key, _, _) => {
+                    let _ = self.panel.draft_mut(key).insert(text);
+                }
+                ComposeTarget::Hollywood => {
+                    let _ = self.hollywood.input.insert(text);
+                }
+            }
+        }
+        true
+    }
+
     fn reader_history_step(&mut self, target: &ComposeTarget, up: bool) {
         match target {
             ComposeTarget::Studio(key, _, _) => {
@@ -214,8 +254,16 @@ impl App {
                             self.panel_input_complete_for(studio_key);
                         }
                     }
-                    KeyCode::Up if plain => self.reader_history_step(&target, true),
-                    KeyCode::Down if plain => self.reader_history_step(&target, false),
+                    KeyCode::Up if plain => {
+                        if !self.reader_move_vertical(&target, -1) {
+                            self.reader_history_step(&target, true);
+                        }
+                    }
+                    KeyCode::Down if plain => {
+                        if !self.reader_move_vertical(&target, 1) {
+                            self.reader_history_step(&target, false);
+                        }
+                    }
                     KeyCode::Esc | KeyCode::Enter | KeyCode::Tab if plain => {}
                     _ => match &target {
                         ComposeTarget::Studio(studio_key, _, _) => {

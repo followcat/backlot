@@ -95,6 +95,45 @@ pub(super) fn draw_live(
 /// The rail-joined `tell hollywood` compose crossbar:
 /// `╟─┤ › tell hollywood… ├─╢` resting / `╠═╡ › … ╞═╣` while editing.
 #[allow(clippy::too_many_arguments)]
+fn input_badge_info(
+    activity: HollywoodActivity,
+    field_w: u16,
+    spin: usize,
+) -> Option<(String, bool)> {
+    let glyph = crate::studio::glyphs::Person::Working.glyph(spin);
+    match activity {
+        HollywoodActivity::Working if field_w >= 46 => Some((format!(" {glyph} thinking… "), true)),
+        HollywoodActivity::Working if field_w >= 30 => Some((format!(" {glyph} thinking "), true)),
+        HollywoodActivity::Queued if field_w >= 46 => Some((format!(" {glyph} queued… "), false)),
+        HollywoodActivity::Queued if field_w >= 30 => Some((format!(" {glyph} queued "), false)),
+        _ => None,
+    }
+}
+
+/// Available display width for draft text on the Call Sheet `tell` line.
+pub(super) fn input_text_width(
+    band_width: u16,
+    hollywood: &Hollywood,
+    activity: HollywoodActivity,
+    local: Option<&str>,
+    multi: bool,
+) -> u16 {
+    let field_w = band_width.saturating_sub(MARGIN * 2);
+    if field_w < 6 {
+        return 0;
+    }
+    let span = field_w.saturating_sub(5);
+    let target = match &hollywood.compose_target {
+        crate::hollywood::ComposeTarget::Hollywood => None,
+        crate::hollywood::ComposeTarget::Studio(key) => Some((key, local, multi)),
+    };
+    let chip_off = super::compose_chip::chip_text_offset(hollywood.reply_to.as_ref(), target, span);
+    let badge_w = input_badge_info(activity, field_w, hollywood.spin)
+        .map_or(0, |(b, _)| display_width(&b) as u16);
+    span.saturating_sub(chip_off).saturating_sub(badge_w)
+}
+
+#[allow(clippy::too_many_arguments)]
 pub(super) fn draw_input(
     buf: &mut Buffer,
     rect: Rect,
@@ -113,7 +152,7 @@ pub(super) fn draw_input(
         rect.x + MARGIN,
         rect.y,
         rect.width.saturating_sub(MARGIN * 2),
-        1,
+        rect.height.max(1),
     );
     if field.width < 6 {
         return;
@@ -167,23 +206,29 @@ pub(super) fn draw_input(
         right_frame,
         gilt_frame,
     );
+    for dy in 1..field.height {
+        let y = field.y + dy;
+        let rail = if editing {
+            ("▌", Style::default().fg(palette.accent).bg(elev.surface))
+        } else {
+            ("║", gilt_frame)
+        };
+        put_text(buf, rect.x, y, 1, rail.0, rail.1);
+        put_text(buf, field.x, y, 1, "│", left_clasp_style);
+        put_text(buf, field.x + field.width - 1, y, 1, "│", gilt_field);
+        put_text(buf, rect.x + rect.width - 1, y, 1, "║", gilt_frame);
+    }
     hits.input = field;
-    let glyph = crate::studio::glyphs::Person::Working.glyph(hollywood.spin);
-    let badge = match activity {
-        HollywoodActivity::Working if field.width >= 46 => {
-            Some((format!(" {glyph} thinking… "), palette.accent))
-        }
-        HollywoodActivity::Working if field.width >= 30 => {
-            Some((format!(" {glyph} thinking "), palette.accent))
-        }
-        HollywoodActivity::Queued if field.width >= 46 => {
-            Some((format!(" {glyph} queued… "), palette.peach))
-        }
-        HollywoodActivity::Queued if field.width >= 30 => {
-            Some((format!(" {glyph} queued "), palette.peach))
-        }
-        _ => None,
-    };
+    let badge = input_badge_info(activity, field.width, hollywood.spin).map(|(b, working)| {
+        (
+            b,
+            if working {
+                palette.accent
+            } else {
+                palette.peach
+            },
+        )
+    });
     let right_clasp_x = field.x + field.width - 1;
     let chip_x = field.x + 4;
     let text_x = super::compose_chip::draw_compose_chip(
@@ -203,7 +248,7 @@ pub(super) fn draw_input(
         text_x,
         field.y,
         right_clasp_x.saturating_sub(text_x).saturating_sub(badge_w),
-        1,
+        field.height,
     );
     let placeholder = match hollywood.reply_to.as_ref() {
         Some((_, role)) => format!("reply to {role}…"),
@@ -216,11 +261,12 @@ pub(super) fn draw_input(
         },
     };
     if editing {
-        hits.cursor = crate::chrome::text_editor::render(
+        hits.cursor = crate::chrome::text_editor_wrap::render_multiline(
             buf,
             text,
             &hollywood.input,
             Style::default().fg(palette.text).bg(field_bg),
+            true,
         );
         if hollywood.input.as_str().is_empty() && text.width > 0 {
             put_text(
@@ -248,20 +294,30 @@ pub(super) fn draw_input(
                 .add_modifier(Modifier::ITALIC),
         );
     } else {
-        put_text(
-            buf,
-            text.x,
-            text.y,
-            text.width,
-            &truncate_end(hollywood.input.as_str(), text.width as usize),
-            Style::default()
-                .fg(if suppress_highlights {
-                    elev.muted_raised
-                } else {
-                    palette.text
-                })
-                .bg(field_bg),
-        );
+        let fg = if suppress_highlights {
+            elev.muted_raised
+        } else {
+            palette.text
+        };
+        if text.height > 1 {
+            let _ = crate::chrome::text_editor_wrap::render_multiline(
+                buf,
+                text,
+                &hollywood.input,
+                Style::default().fg(fg).bg(field_bg),
+                false,
+            );
+        } else {
+            let flat = hollywood.input.as_str().replace(['\r', '\n'], " ");
+            put_text(
+                buf,
+                text.x,
+                text.y,
+                text.width,
+                &truncate_end(&flat, text.width as usize),
+                Style::default().fg(fg).bg(field_bg),
+            );
+        }
     }
     if let Some((badge, fg)) = badge {
         put_text(

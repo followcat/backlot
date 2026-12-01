@@ -214,9 +214,9 @@ impl Panel {
         &mut self,
         key: &crate::studio::StudioKey,
     ) -> &mut crate::chrome::text_editor::TextEditor {
-        self.drafts
-            .entry(key.clone())
-            .or_insert_with(|| crate::chrome::text_editor::TextEditor::new("", false))
+        self.drafts.entry(key.clone()).or_insert_with(|| {
+            crate::chrome::text_editor::TextEditor::new("", false).with_multiline(true)
+        })
     }
 
     /// Drop the studio's draft — a send already did its work.

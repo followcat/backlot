@@ -1,15 +1,35 @@
 // Derived from herdr src/client/shell/text_editor.rs (Apache-2.0).
+use std::cell::Cell;
+
 use crossterm::event::{KeyCode, KeyEventKind, KeyModifiers};
 use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+use super::text_editor_wrap;
+
+#[derive(Clone, Debug, Default)]
 pub(crate) struct TextEditor {
     text: String,
     cursor: usize,
     replace_on_type: bool,
     killed: String,
+    multiline: bool,
+    goal_col: Option<usize>,
+    wrap_width: Cell<u16>,
+    scroll_row: Cell<u16>,
 }
+
+impl PartialEq for TextEditor {
+    fn eq(&self, other: &Self) -> bool {
+        self.text == other.text
+            && self.cursor == other.cursor
+            && self.replace_on_type == other.replace_on_type
+            && self.killed == other.killed
+            && self.multiline == other.multiline
+    }
+}
+
+impl Eq for TextEditor {}
 
 impl std::ops::Deref for TextEditor {
     type Target = str;
@@ -38,6 +58,61 @@ impl TextEditor {
         editor
     }
 
+    pub fn with_multiline(mut self, multiline: bool) -> Self {
+        self.multiline = multiline;
+        self
+    }
+
+    pub(crate) fn cursor_pos(&self) -> usize {
+        self.cursor
+    }
+
+    pub(crate) fn render_width(&self) -> u16 {
+        self.wrap_width.get()
+    }
+
+    pub(crate) fn set_render_width(&self, width: u16) {
+        self.wrap_width.set(width);
+    }
+
+    pub(crate) fn scroll_row(&self) -> u16 {
+        self.scroll_row.get()
+    }
+
+    pub(crate) fn set_scroll_row(&self, row: u16) {
+        self.scroll_row.set(row);
+    }
+
+    fn effective_wrap_width(&self, width: u16) -> usize {
+        let w = if width > 0 {
+            width
+        } else {
+            self.wrap_width.get()
+        };
+        if w > 0 { usize::from(w) } else { usize::MAX }
+    }
+
+    pub fn wrapped_row_count(&self, width: u16, max_rows: u16) -> u16 {
+        let w = width.max(1) as usize;
+        (text_editor_wrap::wrap_lines(&self.text, w).len() as u16)
+            .max(1)
+            .min(max_rows.max(1))
+    }
+
+    pub fn move_vertical(&mut self, delta: isize, width: u16) -> bool {
+        let w = self.effective_wrap_width(width);
+        let rows = text_editor_wrap::wrap_lines(&self.text, w);
+        let (cur_row, cur_col) = text_editor_wrap::visual_pos(&self.text, self.cursor, &rows);
+        let next = cur_row as isize + delta;
+        if next < 0 || next as usize >= rows.len() {
+            return false;
+        }
+        let goal = *self.goal_col.get_or_insert(usize::from(cur_col));
+        self.cursor = text_editor_wrap::offset_at_col(&self.text, &rows, next as usize, goal);
+        self.replace_on_type = false;
+        true
+    }
+
     pub fn as_str(&self) -> &str {
         &self.text
     }
@@ -46,6 +121,8 @@ impl TextEditor {
         self.text.clear();
         self.cursor = 0;
         self.replace_on_type = false;
+        self.goal_col = None;
+        self.scroll_row.set(0);
     }
 
     fn repair_cursor(&mut self) {
@@ -59,18 +136,34 @@ impl TextEditor {
             .unwrap_or(self.text.len());
     }
 
+    fn visual_row_bound(&self, to_end: bool) -> usize {
+        if !self.multiline {
+            return if to_end { self.text.len() } else { 0 };
+        }
+        let w = self.effective_wrap_width(0);
+        let rows = text_editor_wrap::wrap_lines(&self.text, w);
+        let (row, _) = text_editor_wrap::visual_pos(&self.text, self.cursor, &rows);
+        if to_end {
+            text_editor_wrap::row_end_offset(&self.text, &rows, row)
+        } else {
+            text_editor_wrap::row_home_offset(&rows, row)
+        }
+    }
+
     pub fn insert(&mut self, text: &str) -> bool {
         let mut normalized = String::new();
         let mut chars = text.chars().peekable();
+        let newline = if self.multiline { '\n' } else { ' ' };
         while let Some(ch) = chars.next() {
             match ch {
                 '\r' => {
                     if chars.peek() == Some(&'\n') {
                         chars.next();
                     }
-                    normalized.push(' ');
+                    normalized.push(newline);
                 }
-                '\n' | '\t' => normalized.push(' '),
+                '\n' => normalized.push(newline),
+                '\t' => normalized.push(' '),
                 ch if !ch.is_control() => normalized.push(ch),
                 _ => {}
             }
@@ -84,6 +177,7 @@ impl TextEditor {
         }
         self.text.insert_str(self.cursor, &normalized);
         self.cursor += normalized.len();
+        self.goal_col = None;
         self.repair_cursor();
         content_changed
     }
@@ -142,6 +236,7 @@ impl TextEditor {
 
     fn remove(&mut self, start: usize, end: usize, kill: bool) {
         self.replace_on_type = false;
+        self.goal_col = None;
         if start == end {
             return;
         }
@@ -155,15 +250,18 @@ impl TextEditor {
 
     pub fn handle_key(&mut self, key: &crate::app::input::TerminalKey) -> Option<bool> {
         let combo = crate::input::terminal_key_of(key);
-        if combo.kind == KeyEventKind::Release {
+        if combo.kind == KeyEventKind::Release || combo.code == KeyCode::Esc {
             return None;
         }
-        if matches!(combo.code, KeyCode::Enter | KeyCode::Esc) {
+        let (code, modifiers) = crate::config::normalize_key_combo((combo.code, combo.modifiers));
+        if code == KeyCode::Enter
+            && !(self.multiline
+                && (modifiers == KeyModifiers::ALT || modifiers == KeyModifiers::SHIFT))
+        {
             return None;
         }
         let previous_len = self.text.len();
         let mut content_changed = false;
-        let (code, modifiers) = crate::config::normalize_key_combo((combo.code, combo.modifiers));
         // Explicit text from the host is authoritative, including AltGr/composition.
         if let Some(text) = key.text_commit.as_deref().filter(|text| !text.is_empty()) {
             content_changed = self.insert(text);
@@ -176,10 +274,10 @@ impl TextEditor {
                 KeyCode::Char('b') if ctrl => Some(self.previous()),
                 KeyCode::Right if plain => Some(self.next()),
                 KeyCode::Char('f') if ctrl => Some(self.next()),
-                KeyCode::Home if plain => Some(0),
-                KeyCode::Char('a') if ctrl => Some(0),
-                KeyCode::End if plain => Some(self.text.len()),
-                KeyCode::Char('e') if ctrl => Some(self.text.len()),
+                KeyCode::Home if plain => Some(self.visual_row_bound(false)),
+                KeyCode::Char('a') if ctrl => Some(self.visual_row_bound(false)),
+                KeyCode::End if plain => Some(self.visual_row_bound(true)),
+                KeyCode::Char('e') if ctrl => Some(self.visual_row_bound(true)),
                 KeyCode::Char('b') if alt => Some(self.word_boundary(true)),
                 KeyCode::Char('f') if alt => Some(self.word_boundary(false)),
                 _ => None,
@@ -187,8 +285,17 @@ impl TextEditor {
             if let Some(position) = movement {
                 self.cursor = position;
                 self.replace_on_type = false;
+                self.goal_col = None;
             } else {
                 match code {
+                    KeyCode::Enter
+                        if self.multiline && (alt || modifiers == KeyModifiers::SHIFT) =>
+                    {
+                        content_changed = self.insert("\n");
+                    }
+                    KeyCode::Char('j' | 'J') if self.multiline && ctrl => {
+                        content_changed = self.insert("\n");
+                    }
                     KeyCode::Backspace | KeyCode::Char('h')
                         if code == KeyCode::Backspace && plain
                             || code == KeyCode::Char('h') && ctrl =>

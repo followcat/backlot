@@ -532,7 +532,7 @@ pub(crate) fn render(
                 let rule = Style::default().fg(elev.border_muted).bg(elev.surface);
                 draw_divider(buf, rect, weight_of(&key), frame_of(&key), Some(rule));
             }
-            Row::Input { studio } => {
+            Row::Input { studio, .. } => {
                 let target_label = if paints {
                     panel.tell_target.as_str()
                 } else {

@@ -271,7 +271,7 @@ impl Hollywood {
             frame_scroll: 0,
             scroll: 0,
             compose_target: ComposeTarget::Hollywood,
-            input: TextEditor::new("", false),
+            input: TextEditor::new("", false).with_multiline(true),
             editing: false,
             reply_to: None,
             reply_kind: None,

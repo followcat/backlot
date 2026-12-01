@@ -185,12 +185,17 @@ pub(crate) fn draw_talk(
     let body = talk_body(line);
     let height = rect.height.clamp(1, 2);
     if height == 1 {
+        let flat = if body.contains(['\r', '\n']) {
+            std::borrow::Cow::Owned(body.replace(['\r', '\n'], " "))
+        } else {
+            body
+        };
         put_text(
             buf,
             body_x,
             rect.y,
             body_w,
-            &truncate_end(&body, body_w as usize),
+            &truncate_end(&flat, body_w as usize),
             text_style,
         );
         return;

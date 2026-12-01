@@ -138,12 +138,19 @@ impl App {
     /// (Task Sheet, menu, resting dock) still eats the text so it
     /// never leaks to the terminal behind it (R3-B2).
     pub(super) fn insert_editors_text(&mut self, text: &str) -> bool {
-        // Modals own their text first — the Task Sheet has no field;
-        // a context menu's press is never an editor's.
-        if self.sheet.is_some() || self.menu.is_some() {
+        // Modals own their text first — the Reader composer takes paste/IME
+        // when active; other sheets and menus eat text so it never leaks
+        // to the terminal behind them (R3-B2).
+        if self.menu.is_some() {
             return true;
         }
-        if self.hollywood.expanded() || self.hollywood.view.is_some() {
+        if self.insert_reader_text(text) {
+            return true;
+        }
+        if self.sheet.is_some() {
+            return true;
+        }
+        if self.hollywood.expanded() {
             if self.hollywood.editing {
                 let _ = self.hollywood.input.insert(text);
             }
@@ -154,6 +161,7 @@ impl App {
                 && let Some(crate::panel::Target::Input(key)) = self.panel.selected.clone()
             {
                 let _ = self.panel.draft_mut(&key).insert(text);
+                self.panel_reveal_selected();
             }
             return true;
         }
