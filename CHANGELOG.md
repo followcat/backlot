@@ -12,6 +12,7 @@ v0.1.20), see [hc-tui's changelog](https://github.com/followcat/hc-tui/blob/main
 
 ### Fixed
 
+- **The server stays connected to the core while it starts agents.** Starting several roles at once kept the server too busy to listen, and the core cut it off; the server now listens on its own thread, so a batch of role starts no longer drops the connection.
 - **The server no longer stops every few minutes on a busy machine.** With many agents running, the server fell behind on the core's event stream and the core cut it off, stopping every studio on the machine until someone started it again. The server now keeps reading the stream while it works and reconnects by itself if the stream drops.
 - **When a machine's server is stopped, `s` now starts it.** The row reads `SERVER STOPPED` instead of `STAGE STOPPED`, and `s` no longer fails with "managed by backlot-server".
 
