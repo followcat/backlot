@@ -159,6 +159,108 @@ fn base_of(mirror_root: &Path) -> std::path::PathBuf {
         .unwrap_or_else(|| mirror_root.to_path_buf())
 }
 
+/// Mirror every hub file a machine role's notice body names (`attention/…`,
+/// `checks/…`, a report/requirement), returning the `(hub, mirror)` pairs
+/// that were copied so the body's spellings can be rewritten. Runs on a
+/// blocking thread — the file calls block on the bridge.
+async fn mirror_named_files(
+    machine: &str,
+    exec: &crate::remote_git::ExecBridge,
+    files: &crate::remote_git::FileBridge,
+    hub_dir: &Path,
+    mirror_root: &Path,
+    body: &str,
+) -> Result<Vec<(String, String)>, Fail> {
+    let hub_name = hub_dir.to_string_lossy().into_owned();
+    let mirror_name = mirror_root.to_string_lossy().into_owned();
+    let rels: Vec<String> = named_rel_paths(body, &hub_name);
+    if rels.is_empty() {
+        return Ok(Vec::new());
+    }
+    let hub = hub_dir.to_path_buf();
+    let mirror_root = mirror_root.to_path_buf();
+    let machine = machine.to_string();
+    let exec = exec.clone();
+    let files = files.clone();
+    let pairs = tokio::task::spawn_blocking(move || {
+        let remote = crate::driver::HcRemoteDriver::with_bridges(
+            machine,
+            crate::driver::shared_git(),
+            exec,
+            files,
+        );
+        let mirror = crate::studio_mirror::StudioMirror::new(&remote, &base_of(&mirror_root));
+        let mut pairs = Vec::new();
+        for rel in rels {
+            match mirror.copy_if_present(&hub.join(&rel), &rel) {
+                Ok(Some(_)) => {
+                    pairs.push((format!("{hub_name}/{rel}"), format!("{mirror_name}/{rel}")))
+                }
+                Ok(None) => {}
+                Err(e) => crate::stagelog::stage_log!("notice mirror {rel}: {e}"),
+            }
+        }
+        pairs
+    })
+    .await
+    .map_err(|e| Fail::refused(format!("mirror task: {e}")))?;
+    Ok(pairs)
+}
+
+/// The studio-relative paths a notice body names as `<hub>/<rel>`, keeping
+/// only mirrorable ones (a notice may name a log under `checks/`, a screen
+/// under `attention/`, a report under `reports/`).
+fn named_rel_paths(body: &str, hub_name: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    let prefix = format!("{}/", hub_name.trim_end_matches('/'));
+    for token in body.split(|c: char| c.is_whitespace() || matches!(c, '`' | '(' | ')' | '"')) {
+        if let Some(rel) = token.strip_prefix(&prefix)
+            && crate::studio_mirror::mirrorable(rel)
+            && !out.iter().any(|r| r == rel)
+        {
+            out.push(rel.to_string());
+        }
+    }
+    out
+}
+
+/// Test hook: mirror a notice body's named files and answer the pairs copied.
+#[cfg(test)]
+pub(crate) async fn mirror_named_files_for_test(
+    machine: &str,
+    stage: &Stage,
+    hub_dir: &Path,
+    mirror_root: &Path,
+    body: &str,
+) -> Result<Vec<(String, String)>, Fail> {
+    mirror_named_files(
+        machine,
+        &stage.exec_bridge,
+        &stage.files_bridge,
+        hub_dir,
+        mirror_root,
+        body,
+    )
+    .await
+}
+
+/// Test hook for [`rewrite_notice_paths`].
+#[cfg(test)]
+pub(crate) fn rewrite_notice_paths_for_test(body: &str, pairs: &[(String, String)]) -> String {
+    rewrite_notice_paths(body, pairs)
+}
+
+/// Rewrite a notice body's hub spellings to the mirror for the `(hub, mirror)`
+/// pairs mirrored first. A hub path the mirror did not get (an absent file)
+/// keeps its spelling — it is named as missing, exactly as before.
+fn rewrite_notice_paths(body: &str, pairs: &[(String, String)]) -> String {
+    let mut out = body.to_string();
+    for (hub, mirror) in pairs {
+        out = out.replace(hub.as_str(), mirror.as_str());
+    }
+    out
+}
+
 /// Every role's pending items, one `Outbound` each. Messages and
 /// reports share the queue; a `to: user` message or report is never
 /// sent to a terminal. One pending item keeps its own line; two or
@@ -394,7 +496,32 @@ impl Stage {
         // rewritable file, and `source_seq` dedups across restarts.
         let mut grew = false;
 
-        for n in notices::owed(state, dir) {
+        // A machine role's notice names files it cannot read on the hub
+        // (`attention/<seq>.txt`, `checks/<n>.log`, a report): those are
+        // mirrored to the studio mirror and the body's hub paths rewritten to
+        // the mirror first (B4 slice 5). A hub role's body is unchanged.
+        let machine = state.studio.as_ref().and_then(|s| s.machine.clone());
+        let base = state.studio.as_ref().and_then(|s| s.worker_dir.clone());
+        let mirror_root = match (&machine, &base) {
+            (Some(_), Some(base)) => Some(std::path::PathBuf::from(base).join("studio")),
+            _ => None,
+        };
+
+        for mut n in notices::owed(state, dir) {
+            if let (Some(machine_name), Some(mirror)) = (&machine, &mirror_root) {
+                // Collect the mirror-relative files the body names, mirror
+                // them, then rewrite the hub path spellings to the mirror.
+                let named = mirror_named_files(
+                    machine_name,
+                    &self.exec_bridge,
+                    &self.files_bridge,
+                    dir,
+                    mirror,
+                    &n.body,
+                )
+                .await?;
+                n.body = rewrite_notice_paths(&n.body, &named);
+            }
             let dest = format!("messages/{}-{}.md", n.source_seq, n.label);
             let path = dir.join(&dest);
             if let Some(parent) = path.parent() {
