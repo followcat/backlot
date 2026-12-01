@@ -119,6 +119,7 @@ pub(crate) struct FakeHcCore {
 
 impl FakeHcCore {
     pub(crate) fn spawn(socket: PathBuf, core_id: &str) -> Self {
+        let socket = short_socket(socket);
         let _ = std::fs::remove_file(&socket);
         if let Some(parent) = socket.parent() {
             std::fs::create_dir_all(parent).unwrap();
@@ -356,6 +357,24 @@ fn file_read_answer(st: &mut State, params: &FileReadParams) -> Result<Value, Rp
         })
         .expect("json serialize")),
     }
+}
+
+/// A Unix socket path short enough to bind everywhere. macOS caps
+/// `sun_path` at 104 bytes and its temp dir alone is ~49, so a test dir
+/// name plus a pid and counter can cross it. A path that is too long is
+/// swapped for a short unique one in the temp dir; callers read the bound
+/// path back from [`FakeHcCore::socket`], and `Drop` removes it.
+fn short_socket(socket: PathBuf) -> PathBuf {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    if socket.as_os_str().len() < 100 {
+        return socket;
+    }
+    std::env::temp_dir().join(format!(
+        "bfc-{}-{}.sock",
+        std::process::id(),
+        NEXT.fetch_add(1, Ordering::Relaxed)
+    ))
 }
 
 impl Drop for FakeHcCore {
