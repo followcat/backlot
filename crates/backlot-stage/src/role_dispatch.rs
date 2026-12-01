@@ -131,6 +131,7 @@ fn person_only(cmd: &Cmd) -> Option<Fail> {
             Some(Fail::refused("changing the studio cast is the user's"))
         }
         Cmd::StudioCheck(_) => Some(Fail::refused("changing studio checks is the user's call")),
+        Cmd::StudioCoach { .. } => Some(Fail::refused("muting coaching is the user's call")),
         Cmd::StudioFinish { .. } | Cmd::StudioReopen { .. } => Some(Fail::refused(
             "finishing or reopening the studio is the user's call",
         )),

@@ -372,9 +372,17 @@ pub(crate) fn write_events_file(events_path: &Path, buf: &[u8]) -> io::Result<()
     f.sync_data()
 }
 
+fn now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
+
 fn append_locked<Ev, New, S, E, V, R, St, C, A, Pre, W, Post>(
     dir: &Path,
-    build: impl FnOnce(&S, u64) -> Result<Vec<(New, Vec<PendingFile>)>, E>,
+    now_override: Option<u64>,
+    build: impl FnOnce(&S, u64, u64) -> Result<Vec<(New, Vec<PendingFile>)>, E>,
     mut ops: AppendOps<R, St, C, A, Pre, W, Post>,
 ) -> Result<Vec<Ev>, StoreError<E, V>>
 where
@@ -417,15 +425,12 @@ where
     let mut state = (ops.reduce)(&events);
     state.guard_state().map_err(StoreError::Refused)?;
     let next_seq = events.iter().map(|e| e.seq()).max().unwrap_or(0) + 1;
-    let built = build(&state, next_seq).map_err(StoreError::Build)?;
+    let now = now_override.unwrap_or_else(now_ms);
+    let built = build(&state, next_seq, now).map_err(StoreError::Build)?;
 
     // Validate and stamp in order; each event sees the state the ones
     // before it leave, so a proposal and its supersede can be checked
     // together. Files copy after everything is valid.
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis() as u64)
-        .unwrap_or(0);
     let mut stamped = Vec::with_capacity(built.len());
     let mut copies: Vec<PendingFile> = Vec::new();
     for (offset, (new, files)) in built.into_iter().enumerate() {
@@ -466,6 +471,39 @@ where
     Ok(events.remove(0))
 }
 
+/// Like [`append`], passing the resolved append timestamp (`now_ms`) to
+/// `build` (or using `now_override` in deterministic tests).
+pub fn append_at<E, F>(
+    dir: &Path,
+    now_override: Option<u64>,
+    build: F,
+) -> Result<Event, StoreError<E>>
+where
+    F: FnOnce(&StudioState, u64, u64) -> Result<Pending, E>,
+{
+    let mut events = append_locked(
+        dir,
+        now_override,
+        |state, seq, now| build(state, seq, now).map(|p| vec![(p.event, p.files)]),
+        AppendOps {
+            reduce: replay,
+            stamp: |new: NewEvent, seq, ts| new.stamp(seq, ts),
+            check: validate,
+            apply: backlot_model::state::apply,
+            pre_copy: |stamped: &[Event], copies: &[PendingFile]| {
+                crate::design_doc::verify_pending_entries(stamped, copies)
+            },
+            write_log: write_events_file,
+            post_copy: |state: &StudioState, stamped: &[Event]| {
+                crate::design_doc::sync_on_append(dir, state, stamped);
+                crate::decision_doc::sync_on_append(dir, state, stamped);
+            },
+            migrate: backlot_model::migrate::migrate_event_value,
+        },
+    )?;
+    Ok(events.remove(0))
+}
+
 /// Several studio events into `dir`'s `events.jsonl` under one lock —
 /// e.g. `message.queued` paired atomically with `design.entry`.
 pub fn append_many<E, F>(dir: &Path, build: F) -> Result<Vec<Event>, StoreError<E>>
@@ -474,7 +512,8 @@ where
 {
     append_locked(
         dir,
-        |state, seq| {
+        None,
+        |state, seq, _| {
             build(state, seq).map(|v| {
                 v.into_iter()
                     .map(|p| (p.event, p.files))
@@ -513,7 +552,8 @@ where
 {
     let mut events = append_locked(
         dir,
-        |state, seq| build(state, seq).map(|p| vec![(p.event, p.files)]),
+        None,
+        |state, seq, _| build(state, seq).map(|p| vec![(p.event, p.files)]),
         AppendOps {
             reduce: replay,
             stamp: |new: NewEvent, seq, ts| new.stamp(seq, ts),
@@ -557,7 +597,8 @@ where
 {
     append_locked(
         dir,
-        |state, seq| {
+        None,
+        |state, seq, _| {
             build(state, seq).map(|v| {
                 v.into_iter()
                     .map(|p| (p.event, p.files))

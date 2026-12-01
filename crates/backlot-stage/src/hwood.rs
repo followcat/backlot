@@ -502,6 +502,15 @@ pub fn run(common: Common, cmd: Cmd, env: &Env) -> Result<String, Fail> {
         Cmd::Hollywood(HollywoodCmd::SwitchStatus { json }) => {
             crate::hswitch_verbs::status_local(&common, env, json)
         }
+        Cmd::Hollywood(HollywoodCmd::Coach {
+            to,
+            about,
+            signal,
+            source,
+        }) => {
+            let base = base_of(&common, env)?;
+            crate::hcoach_cmd::run(&base, &common, env, to, about, signal, source)
+        }
         Cmd::Card(CardCmd::List) => crate::hwood_read::card_list(&common, env),
         Cmd::Card(CardCmd::Show { id }) => crate::hwood_read::card_show(&common, env, id),
         Cmd::Card(CardCmd::Apply { id }) => card_apply(&common, env, id),

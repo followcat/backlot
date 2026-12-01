@@ -69,6 +69,11 @@ fn stdin_uses(cmd: &Cmd) -> Vec<&'static str> {
             }
         }
         Cmd::StudioCast(CastCmd::Set { file, .. }) if is_dash(file) => uses.push("--file -"),
+        Cmd::Hollywood(HollywoodCmd::Coach { source, .. }) => match source {
+            TextSource::Stdin => uses.push("--stdin"),
+            TextSource::File(path) if is_dash(path) => uses.push("--file -"),
+            _ => {}
+        },
         Cmd::Hollywood(HollywoodCmd::Propose { action, .. }) => match action {
             backlot_model::hollywood::CardAction::StudioNew { cast, .. } if cast == "-" => {
                 uses.push("--cast -")
@@ -136,6 +141,14 @@ pub(crate) fn materialize(cmd: &mut Cmd, stdin: Option<&str>) -> Result<StagedIn
             let path = stage_body("cast", body.as_deref().unwrap_or_default(), false)?;
             *file = path.clone();
             staged.push(path);
+        }
+        Cmd::Hollywood(HollywoodCmd::Coach { source, .. }) => {
+            materialize_text_source(
+                source,
+                body.as_deref(),
+                &mut staged,
+                "coach message must not be empty",
+            )?;
         }
         Cmd::Hollywood(HollywoodCmd::Propose { action, .. }) => match action {
             backlot_model::hollywood::CardAction::StudioNew { cast, .. } if cast == "-" => {

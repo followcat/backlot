@@ -257,6 +257,10 @@ pub enum Cmd {
     /// `studio check add|remove`: user-only addition or removal of a
     /// single stage check on `studio.cast`.
     StudioCheck(crate::args_studio_check::CheckCmd),
+    StudioCoach {
+        muted: bool,
+        reason: Option<String>,
+    },
     StudioFinish {
         reason: String,
         /// `--force`: finish a studio with no requirement and no
@@ -632,6 +636,7 @@ pub fn parse(args: &[String]) -> Result<(Common, Cmd), Fail> {
                 "kind" => args_studio::studio_kind(&mut common, &mut it),
                 "cast" => args_studio::studio_cast(&mut common, &mut it),
                 "check" => crate::args_studio_check::studio_check(&mut common, &mut it),
+                "coach" => args_studio::studio_coach(&mut common, &mut it),
                 "finish" => args_studio::studio_finish(&mut common, &mut it),
                 "reopen" => args_studio::studio_reopen(&mut common, &mut it),
                 "prune" => args_studio::studio_prune(&mut common, &mut it),

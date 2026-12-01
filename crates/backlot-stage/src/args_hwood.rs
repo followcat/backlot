@@ -59,6 +59,13 @@ pub enum HollywoodCmd {
     SwitchCancel { json: bool },
     /// `hollywood switch --status`.
     SwitchStatus { json: bool },
+    /// `hollywood coach --studio <s> --to <role> --about <seq> --signal <sig>`.
+    Coach {
+        to: String,
+        about: u64,
+        signal: String,
+        source: TextSource,
+    },
 }
 
 pub(crate) const U_HOLLYWOOD: &str = "usage:
@@ -74,9 +81,10 @@ pub(crate) const U_HOLLYWOOD: &str = "usage:
   backlot hollywood switch --runner <r> --model <m> [--effort <e>] [--timeout <secs>] [--force] [--no-wait] [--json]
   backlot hollywood switch --cancel [--json]
   backlot hollywood switch --status [--json]
+  backlot hollywood coach --studio <s> --to producer|director|writer --about <seq> --signal <name> (--text <t> | --file <f> | --stdin)
   a studio-new draft's --studio needs a name matching [a-z0-9_-]{1,16}";
 
-/// `backlot hollywood propose|report|show|withdraw|setup|switch`.
+/// `backlot hollywood propose|report|show|withdraw|setup|switch|coach`.
 pub(crate) fn hollywood(common: &mut Common, it: &mut It) -> Result<(Common, Cmd), Fail> {
     let Some(sub) = it.next() else {
         return Err(usage("missing hollywood subcommand", U_HOLLYWOOD));
@@ -88,6 +96,7 @@ pub(crate) fn hollywood(common: &mut Common, it: &mut It) -> Result<(Common, Cmd
         "withdraw" => hwithdraw(common, it),
         "setup" => hsetup_args(common, it),
         "switch" => hswitch_args(common, it),
+        "coach" => coach(common, it),
         "-h" | "--help" => Ok((std::mem::take(common), Cmd::Help(U_HOLLYWOOD))),
         _ => Err(usage(
             format!("unknown hollywood subcommand '{sub}'"),
@@ -459,6 +468,70 @@ fn hsetup_args(common: &mut Common, it: &mut It) -> Result<(Common, Cmd), Fail> 
                 default_cast,
             },
             force_offline,
+        }),
+    ))
+}
+
+/// `backlot hollywood coach --studio <s> --to producer|director|writer --about <seq> --signal <name> (--text <t> | --file <f> | --stdin)`.
+fn coach(common: &mut Common, it: &mut It) -> Result<(Common, Cmd), Fail> {
+    let mut to: Option<String> = None;
+    let mut about: Option<u64> = None;
+    let mut signal: Option<String> = None;
+    let mut src = Source::default();
+    let parse_seq = |raw: &str| {
+        raw.strip_prefix('#')
+            .unwrap_or(raw)
+            .parse::<u64>()
+            .map_err(|_| usage(format!("bad --about seq '{raw}', want <seq>"), U_HOLLYWOOD))
+    };
+    while let Some(arg) = it.next() {
+        if arg == "-h" || arg == "--help" {
+            return Ok((std::mem::take(common), Cmd::Help(U_HOLLYWOOD)));
+        }
+        if common_flag(it, common, &arg, U_HOLLYWOOD)? {
+            continue;
+        }
+        if src.flag(it, &arg, U_HOLLYWOOD)? {
+            continue;
+        }
+        match arg.as_str() {
+            "--to" => to = Some(it.value("--to", U_HOLLYWOOD)?),
+            _ if eq(&arg, "--to").is_some() => to = eq(&arg, "--to").map(String::from),
+            "--about" => {
+                let raw = it.value("--about", U_HOLLYWOOD)?;
+                about = Some(parse_seq(&raw)?);
+            }
+            _ if eq(&arg, "--about").is_some() => {
+                let raw = eq(&arg, "--about").expect("checked is_some");
+                about = Some(parse_seq(raw)?);
+            }
+            "--signal" => signal = Some(it.value("--signal", U_HOLLYWOOD)?),
+            _ if eq(&arg, "--signal").is_some() => {
+                signal = eq(&arg, "--signal").map(String::from);
+            }
+            _ => return Err(usage(format!("unexpected argument '{arg}'"), U_HOLLYWOOD)),
+        }
+    }
+    let to = to.ok_or_else(|| usage("missing --to", U_HOLLYWOOD))?;
+    let about = about.ok_or_else(|| usage("missing --about", U_HOLLYWOOD))?;
+    let signal = signal.ok_or_else(|| usage("missing --signal", U_HOLLYWOOD))?;
+    if !backlot_model::coach::is_valid_coach_signal(&signal) {
+        return Err(usage(
+            format!(
+                "invalid --signal '{signal}'; expected one of: {}",
+                backlot_model::coach::COACH_SIGNALS.join(", ")
+            ),
+            U_HOLLYWOOD,
+        ));
+    }
+    let source = src.one(U_HOLLYWOOD)?;
+    Ok((
+        std::mem::take(common),
+        Cmd::Hollywood(HollywoodCmd::Coach {
+            to,
+            about,
+            signal,
+            source,
         }),
     ))
 }

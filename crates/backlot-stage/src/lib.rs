@@ -79,6 +79,7 @@ mod hcard_outward_env;
 mod hcard_outward_exec;
 mod hcard_outward_git;
 mod hcard_snapshot;
+mod hcoach_cmd;
 mod hdeliver;
 mod hdeliver_fmt;
 mod hfinished;
@@ -529,6 +530,8 @@ mod handoff_pkg_tests;
 mod handoff_tests;
 #[cfg(test)]
 mod hcard_setup_tests;
+#[cfg(test)]
+mod hcoach_cmd_tests;
 #[cfg(test)]
 mod hswitch_cli_tests;
 #[cfg(test)]
