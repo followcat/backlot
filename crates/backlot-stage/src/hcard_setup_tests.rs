@@ -380,6 +380,8 @@ fn applied_setup_card_updates_config_records_done_and_restarts_once() {
             text: Some("hello".into()),
             file: None,
             source_seq: None,
+            purpose: None,
+            signal: None,
             delivered: false,
             dropped: false,
             seen: false,

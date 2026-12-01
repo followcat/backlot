@@ -301,6 +301,8 @@ pub(crate) fn seed_full_world(base: &Path, env: &Env) -> (u64, u64, u64, u64) {
                     file: None,
                     source_seq: None,
                     about: None,
+                    purpose: None,
+                    signal: None,
                 },
             ),
             files: Vec::new(),

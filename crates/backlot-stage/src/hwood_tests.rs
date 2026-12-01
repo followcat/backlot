@@ -514,6 +514,8 @@ fn answers_flag_marks_user_tells_seen_and_rejects_bad_seqs() {
                     file: Some(format!("messages/{seq}-prompt.md")),
                     source_seq: Some(9),
                     about: None,
+                    purpose: None,
+                    signal: None,
                 },
             ),
             files: Vec::new(),

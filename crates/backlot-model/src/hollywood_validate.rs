@@ -348,13 +348,63 @@ pub fn validate(state: &HollywoodState, new: &NewHollywoodEvent) -> Result<(), H
             to,
             studio,
             file,
+            source_seq,
             about,
+            purpose,
+            signal,
             ..
         } => {
             if role != "user" && about.is_some() {
                 return Err(HRefusal::BadMessage(format!(
                     "'{role}' may not scope a message with about"
                 )));
+            }
+            if purpose.as_deref() == Some("coach") {
+                if role != HOLLYWOOD {
+                    return Err(HRefusal::BadMessage(format!(
+                        "'{role}' may not send a coach message"
+                    )));
+                }
+                if !matches!(to.as_str(), "producer" | "director" | "writer") {
+                    return Err(HRefusal::BadMessage(format!(
+                        "coach message cannot target '{to}'"
+                    )));
+                }
+                if studio.is_none() || source_seq.is_none() || file.is_none() {
+                    return Err(HRefusal::BadMessage(
+                        "a coach message requires studio, source_seq and file".into(),
+                    ));
+                }
+                if let Some(sig) = signal.as_deref()
+                    && !crate::coach::is_valid_coach_signal(sig)
+                {
+                    return Err(HRefusal::BadMessage(format!(
+                        "unknown coach signal '{sig}'"
+                    )));
+                }
+                return Ok(());
+            }
+            if purpose.is_some() {
+                return Err(HRefusal::BadMessage(
+                    "only coach messages carry purpose".into(),
+                ));
+            }
+            if let Some(sig) = signal.as_deref() {
+                if role != "stage"
+                    || to != HOLLYWOOD
+                    || studio.is_none()
+                    || source_seq.is_none()
+                    || file.as_deref().is_none_or(|f| !f.starts_with("messages/"))
+                {
+                    return Err(HRefusal::BadMessage(
+                        "only coach messages or stage coach notices carry signal".into(),
+                    ));
+                }
+                if !crate::coach::is_valid_coach_signal(sig) {
+                    return Err(HRefusal::BadMessage(format!(
+                        "unknown coach signal '{sig}'"
+                    )));
+                }
             }
             match (role, to.as_str()) {
                 ("user", HOLLYWOOD) if studio.is_none() => Ok(()),

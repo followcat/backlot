@@ -7,10 +7,12 @@
 //! `dispatch`, the `plan` request) and reports are never checked —
 //! a person wrote them and the words stand.
 
+use backlot_model::correct::SeqTarget;
 use backlot_model::design::{DesignGate, DesignPhase, DesignSlot, SignMode};
 use backlot_model::design_steps::{has_version_plan, last_call_after};
 use backlot_model::state::{DeliveryRecord, Message, StudioState, Task, TaskStatus};
 use backlot_model::steps::next_steps;
+use backlot_model::summary::is_ask_answered;
 
 use crate::notices;
 
@@ -49,6 +51,19 @@ fn change_at(state: &StudioState, seq: u64) -> Option<&Task> {
 /// drops only what it can prove.
 pub(crate) fn stale_reason(state: &StudioState, m: &Message) -> Option<&'static str> {
     let seq = m.source_seq?;
+    if m.purpose.as_deref() == Some("coach") {
+        if state.finished.is_some() {
+            return Some("studio finished");
+        }
+        if m.to != "user"
+            && !backlot_model::wanted::wanted_roles(state)
+                .iter()
+                .any(|r| r.role == m.to)
+        {
+            return Some("no longer wanted");
+        }
+        return coach_stale_reason(state, seq);
+    }
     if m.to != "user"
         && !backlot_model::wanted::wanted_roles(state)
             .iter()
@@ -184,6 +199,69 @@ pub(crate) fn stale_reason(state: &StudioState, m: &Message) -> Option<&'static 
         // `recovered`, `denied`, `req`, `verdict` and unlabelled sources keep.
         _ => None,
     }
+}
+
+/// Coach-specific staleness rules (`purpose == "coach"`): drops once
+/// the cited delivery is reviewed/superseded, the cited review has a
+/// newer delivery, the cited ask is answered/dropped, or the cited task
+/// reaches a terminal state. A studio mute never drops already-queued
+/// coach messages.
+fn coach_stale_reason(state: &StudioState, seq: u64) -> Option<&'static str> {
+    if let Some((t, d)) = delivery_at(state, seq) {
+        if t.status.is_terminal() {
+            return Some("task closed");
+        }
+        if t.review_of(d.n).is_some() {
+            return Some("delivery reviewed");
+        }
+        if t.deliveries.iter().any(|o| o.seq > seq) {
+            return Some("newer delivery landed");
+        }
+        return None;
+    }
+    if let Some(t) = state
+        .tasks
+        .values()
+        .find(|t| t.reviews.iter().any(|r| r.seq == seq))
+    {
+        if t.status.is_terminal() {
+            return Some("task closed");
+        }
+        if t.deliveries.iter().any(|d| d.seq > seq) {
+            return Some("newer delivery landed");
+        }
+        return None;
+    }
+    if let Some(ask) = state
+        .messages
+        .iter()
+        .find(|msg| msg.seq == seq && msg.purpose.as_deref() == Some("ask"))
+    {
+        if is_ask_answered(state, &ask.from, seq) {
+            return Some("ask answered");
+        }
+        if ask.dropped {
+            return Some("ask dropped");
+        }
+        return None;
+    }
+    let target_task = match state.targets.get(&seq) {
+        Some(
+            SeqTarget::TaskCreated(task)
+            | SeqTarget::TaskCast { task, .. }
+            | SeqTarget::TaskDelivered { task, .. }
+            | SeqTarget::TaskReviewed { task, .. }
+            | SeqTarget::TaskState { task, .. },
+        ) => Some(task.as_str()),
+        _ => None,
+    };
+    if let Some(task_id) = target_task
+        && let Some(t) = state.tasks.get(task_id)
+        && t.status.is_terminal()
+    {
+        return Some("task closed");
+    }
+    None
 }
 
 /// Whether a queued message should be dropped before delivery — either

@@ -78,6 +78,7 @@ fn allowed_commands_per_role() {
     assert!(h.contains(&"backlot report show".to_string()));
     assert!(h.contains(&"backlot scorecard".to_string()));
     assert!(h.contains(&"backlot design show".to_string()));
+    assert!(h.contains(&"backlot hollywood coach".to_string()));
     assert!(!h.contains(&"backlot".to_string()));
 }
 

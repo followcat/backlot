@@ -191,7 +191,9 @@ async fn an_outward_refusal_also_clears_once_its_role_gets_new_work() {
     let live = vec![term("acme-shop", "writer")];
 
     // The stage hands the idle writer a new message: the turn that
-    // hit the refusal is over.
+    // hit the refusal is over. The clear compares delivery and refusal
+    // times strictly, so keep them out of the same millisecond.
+    std::thread::sleep(std::time::Duration::from_millis(2));
     let msg = record(
         &dir,
         "producer",

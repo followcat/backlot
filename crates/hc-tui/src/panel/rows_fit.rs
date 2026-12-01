@@ -302,7 +302,8 @@ pub(super) fn talk_budgets(
     };
     plan.selected = Some(sel_key.clone());
     let ex = &target.studio.exchange;
-    let show_status = ex.last().is_some_and(|l| l.who == "user");
+    // A trailing coach turn never settles the reply cue.
+    let show_status = super::rows::last_reply_line(ex).is_some_and(|l| l.who == "user");
     let desired = ex.len() + usize::from(show_status);
     if body_height == 0 {
         plan.budgets.insert(sel_key, desired);

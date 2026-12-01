@@ -167,6 +167,8 @@ async fn stage_hsample_reads_signals_and_summary_publishes_work_and_pending() {
                     file: None,
                     source_seq: None,
                     about: None,
+                    purpose: None,
+                    signal: None,
                 },
             ),
             files: Vec::new(),
