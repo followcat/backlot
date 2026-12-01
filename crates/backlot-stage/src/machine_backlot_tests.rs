@@ -923,6 +923,7 @@ fn seed_stage_studio(dir: &Path, machine: Option<&str>) {
             model: actor.model.clone(),
             effort: actor.effort.clone(),
             permission_profile: actor.permission_profile.clone(),
+            long_job: false,
         }],
         rework_cap: 2,
         stall_limit_s: 600,
