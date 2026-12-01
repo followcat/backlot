@@ -40,6 +40,35 @@ While `backlot-server` is running on a machine:
   `backlot-server` and its session:
   - `"backlot-server is already running (--session backlot); cannot start backlot-stage"`
 
+### Event-stream drain and resilience
+
+Both `backlot-server` and `backlot-stage` continuously drain `events.subscribe` in a dedicated
+reader task (`spawn_sub_reader`) that coalesces wake flags instead of only calling `sub.recv()`
+between supervisor ticks. Because the `hc` core drops a plain event subscriber whose socket write
+stalls for 30 s, draining on its own task prevents long supervisor steps (> 30 s, such as synchronous
+batch role starts or remote workspace prep) from overflowing the stream and disconnecting.
+
+- Any single supervisor step exceeding 10 s logs one `"slow step: <N.N>s"` diagnostic line in the
+  stage log.
+- If the core event stream drops anyway, the daemon logs once, keeps polling every tick while
+  backing off (`1 s`, `2 s`, `4 s`, `8 s`, `16 s`, capped at `30 s`) to reopen `events.subscribe`,
+  and exits cleanly only if the core itself dies.
+
+### Client start of a stopped server
+
+When `hc-tui` connects to a local or remote machine (`--remote`) whose `backlot-server` /
+`backlot-stage` terminal is down, it checks that core's state directory for `server-pointer.json`
+(locally on disk, and over `machine.exec` for connected remote machines). On a server-managed core:
+
+- The Call Sheet, Lot, Strip, Opening Card, menus, notifications, and stopped toast label the
+  outage as server-stopped (`SERVER STOPPED <machine>`, `server down [s]`,
+  `server stopped · s start`, `Start the server` / `Start server`, `[s] start server`).
+- Pressing `s` (or choosing the menu/toast action) runs
+  `backlot server start --session <session>` using the `session` recorded in
+  `server-pointer.json` (forwarding `--remote <target>` for a remote machine), instead of
+  `backlot stage start`, even when `backlot-cat` is present (`server_mode`). Plain cores without
+  `server-pointer.json` keep `STAGE STOPPED` / `stage start`.
+
 ## Studio operations from a client
 
 A client on another machine (`--server host-a[/backlot]`, `BACKLOT_SERVER`, or `[client]` in

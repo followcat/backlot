@@ -10,6 +10,11 @@ v0.1.20), see [hc-tui's changelog](https://github.com/followcat/hc-tui/blob/main
 
 ## Unreleased
 
+### Fixed
+
+- **A busy moment that dropped the core's event stream no longer stops every studio on the machine.** A slow batch of role starts could stall the supervisor past the core's 30 s event-stream write timeout, closing the subscription and bringing down `backlot-stage` / `backlot-server`. A dedicated reader task now drains core events continuously while slow steps (> 10 s) log diagnostics, and if the event stream drops anyway the daemon keeps running on its tick timer and resubscribes with backoff, exiting only when the core itself dies.
+- **When a machine's server is stopped, `s` now starts it, instead of failing with "managed by backlot-server".** `hc-tui` detects `server-pointer.json` on local and connected remote cores, renders `SERVER STOPPED <machine>`, `server down [s]`, `server stopped · s start`, and `[s] start server`, and starts `backlot server start --session <session>` on that machine instead of `backlot stage start`.
+
 ## 0.6.3 — 2026-12-02
 
 ### Added
