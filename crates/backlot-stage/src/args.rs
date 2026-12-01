@@ -107,6 +107,12 @@ pub enum Cmd {
         /// `--no-git`: a plain directory binds with no git at all —
         /// reduced isolation, every role shares it (D4).
         no_git: bool,
+        /// `--member [<name>=]<path>[#<ref>]`: existing member repositories
+        /// linked as detached worktrees into `<studio>/workspace/`.
+        members: Vec<backlot_model::members::MemberSpec>,
+        /// `--new-repo <name>[#<branch>]`: new empty repositories
+        /// initialized into `<studio>/workspace/`.
+        new_repos: Vec<backlot_model::members::NewRepoSpec>,
         /// `--ask <text>` / `--ask-file <f>`: the person's first
         /// message to the new producer, queued as a `tell` after
         /// `studio.created`. `None` starts the studio with no

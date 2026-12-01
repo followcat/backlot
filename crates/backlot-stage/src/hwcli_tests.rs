@@ -92,3 +92,17 @@ fn reference_includes_four_reads_and_omits_ask_note_on_tell_producer() {
     assert!(!tell_flags.contains("--ask"), "{tell_flags}");
     assert!(!tell_flags.contains("--note"), "{tell_flags}");
 }
+
+#[test]
+fn studio_new_and_hollywood_propose_list_member_and_new_repo_flags() {
+    let generated = generate();
+    for prefix in ["backlot studio new", "backlot hollywood propose"] {
+        let mut lines = generated.lines().skip_while(|l| !l.contains(prefix));
+        let usage_line = lines.next().expect("missing usage line");
+        let flags_line = lines.next().expect("missing flags line");
+        assert!(usage_line.contains("--member"), "{usage_line}");
+        assert!(usage_line.contains("--new-repo"), "{usage_line}");
+        assert!(flags_line.contains("--member"), "{flags_line}");
+        assert!(flags_line.contains("--new-repo"), "{flags_line}");
+    }
+}

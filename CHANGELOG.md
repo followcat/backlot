@@ -12,6 +12,7 @@ v0.1.20), see [hc-tui's changelog](https://github.com/followcat/hc-tui/blob/main
 
 ### Added
 
+- **A studio over repositories in several places, built from one card.** `studio new` and Hollywood's `studio-new` card take `--member [<name>=]<path>[#<ref>]` (an existing repository at a branch, commit or freshly fetched `origin/<branch>`) and `--new-repo <name>[#<branch>]` (a new empty repository), repeatable. Applying the card builds the workspace under the studio's own directory: each member is a detached worktree, so your checkouts and branches stay as they were, and any failure undoes everything it built. `--dry-run` and the card show one plan line per member. Hollywood no longer asks you to run shell commands to prepare repositories. `studio delete` removes clean member worktrees and keeps (and names) dirty ones. Not yet with `--machine`. See [docs/studio/guide.md](docs/studio/guide.md#what-you-need).
 - **Machine studios, in progress (B4 slice 7).** A role running on another machine is now guarded like a local one:
   - The hub writes the studio's guard policy (push rules, members, permits, read-only and audit tasks, the work area) to the machine at launch and whenever it changes. It holds no tokens or message text.
   - Without a readable policy, the machine role's outward and policy-gated commands are refused with a clear line; reading and local work still run.
@@ -20,6 +21,24 @@ v0.1.20), see [hc-tui's changelog](https://github.com/followcat/hc-tui/blob/main
   - `ask --run` works from a machine role: the card is recorded on the hub, and the approved command runs on the machine, in the role's work area.
 
   See [docs/studio/server.md](docs/studio/server.md).
+
+## 0.5.5 — 2026-12-01
+
+### Fixed
+
+- **An agy role's work area no longer reads dirty.** backlot writes `.agy-settings.json` into every agy work area at launch but never excluded it from git, so `git status` showed it as untracked: a readonly audit stopped on the "dirty" tree and a role asked the person to edit `.git/info/exclude` by hand. The file is now added to the repository's exclude on every launch and resume, including work areas an earlier launch already wrote, unless the repository tracks it.
+
+## 0.5.4 — 2026-12-01
+
+### Added
+
+- **Hollywood studio coaching (Slice 1 + 1b).** The stage now raises `coach` wakeup notices for Hollywood on unverified deliveries (`unverified_delivery`), current-cast rework spirals (`rework_spiral`), and long-open producer asks (`open_producer_ask`, defaulting to 5 minutes and configurable via `[hollywood].open_producer_ask_timeout_s` in the core config, skipping initial `requirement_version == 0` bootstrap asks with no user message yet). Hollywood coaches `producer`, `director`, or `writer` (never actors or the supervisor, refusing closed targets) via `backlot hollywood coach --studio <s> --to <role> --about <seq> --signal <name>`, subject to a 10-minute per-(studio, seat) cooldown, `(to, source_seq)` dedup, Hollywood ledger mirroring, and automatic stale drops in `stale.rs`/`hnotice_stale.rs`. Coaching turns appear in `studio_exchange` (`kind: "coach"`) and Lot talk (`✦ coach → <role>`) without settling awaiting-reply cues, and users can mute or unmute coaching per studio via person-only `backlot studio coach --mute | --unmute [--reason <r>]` ([docs/studio/hollywood.md](docs/studio/hollywood.md#coaching)).
+- **Machine studios, in progress (B4 slice 6).** The hub now trusts only role document requests that prove they hold the role's launch token. At launch and resume the stage derives `k = HMAC-SHA256(token, "backlot-role-v1")` and stores only `k` (never the token) in `role-docs.json` (enforced mode `0600`); the role derives `k` from `BACKLOT_ROLE_TOKEN` and signs each `RoleEnvelope` with `HMAC-SHA256(k, canonical(req_id, ts_ms, rid, action_bytes))` over a domain-separated, length-prefixed encoding of `req_id`, `ts_ms`, `rid`, and canonical sorted-key action JSON (via `hmac` and `sha2`). The hub verifies the MAC in constant time before parsing or executing the action, refusing missing or invalid MACs with a uniform ack error and no ledger append without revealing whether the `rid` exists or letting untrusted traffic evict legitimate replay entries. Replay protection retains the 60 s `validate_timestamp` window, bounds handled entries per rid in insertion order (`64` newest stored acks, pruned after 24 h, plus a bounded 120 s active-window id guard), and drops old `rid`s on relaunch. Because `hc-proto` does not expose a document's writer, the per-launch MAC is the proof; pre-slice-6 `role-docs.json` records without `k` are treated as retired until the role is relaunched or resumed through the normal path ([docs/studio/server.md](docs/studio/server.md)).
+
+### Fixed
+
+- **The reader footer says `esc close`.** A read-only view such as a studio's HALTED notice ended its footer with a bare `esc`, which left it unclear how to close it. The footer now reads `esc close` (or `←/→ · esc close` with siblings to step through) whenever the row has room, and falls back to the bare key before dropping any chip.
+- **An actor running a long job no longer shows as owing its delivery.** While an actor worked on a long job and reported progress every few minutes, its undelivered task still escalated to `owed` and a NEEDS YOU row, because a progress line never counted for the delivery step. A progress line now counts when the actor was working as it wrote it, or when the note starts with `job:`; a bare line from an actor sitting at its prompt still doesn't. A candidate can also set `long_job = true` in the cast file to wait ten times longer before it is nudged, escalated or marked stalled ([docs/studio/guide.md](docs/studio/guide.md)).
 
 ## 0.5.3 — 2026-12-01
 

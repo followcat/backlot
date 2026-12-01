@@ -97,16 +97,16 @@ impl CastDiff {
         for c in &self.candidates {
             match (&c.was, &c.now) {
                 (None, Some(n)) => {
-                    out.push(format!("candidate + {} ({})", n.name, label(&n.actor())))
+                    out.push(format!("candidate + {} ({})", n.name, candidate_label(n)))
                 }
                 (Some(o), None) => {
-                    out.push(format!("candidate - {} ({})", o.name, label(&o.actor())))
+                    out.push(format!("candidate - {} ({})", o.name, candidate_label(o)))
                 }
                 (Some(o), Some(n)) => out.push(format!(
                     "candidate ~ {}: {} → {}",
                     o.name,
-                    label(&o.actor()),
-                    label(&n.actor())
+                    candidate_label(o),
+                    candidate_label(n)
                 )),
                 (None, None) => {}
             }
@@ -143,6 +143,15 @@ pub fn label(actor: &ActorIdentity) -> String {
         crate::recast::identity_text(actor),
         actor.permission_profile
     )
+}
+
+fn candidate_label(c: &Candidate) -> String {
+    let base = label(&c.actor());
+    if c.long_job {
+        format!("{base}, long_job")
+    } else {
+        base
+    }
 }
 
 fn check_label(c: &CheckDecl) -> String {

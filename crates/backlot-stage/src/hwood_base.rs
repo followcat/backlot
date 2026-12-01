@@ -88,6 +88,37 @@ pub(crate) fn resolve_action(
             backlot_model::repo_notes::check_text_safe(text).map_err(Fail::refused)?;
             Ok(action.clone())
         }
+        CardAction::StudioNew {
+            studio,
+            title,
+            repo: _,
+            cast,
+            brief,
+            no_git,
+            members,
+            new_repos,
+            snapshot,
+        } => {
+            if members.is_empty() && new_repos.is_empty() {
+                Ok(action.clone())
+            } else {
+                let members = crate::members::canonicalize_members(members)?;
+                let repo = crate::members::workspace_dir(base, studio)
+                    .to_string_lossy()
+                    .into_owned();
+                Ok(CardAction::StudioNew {
+                    studio: studio.clone(),
+                    title: title.clone(),
+                    repo,
+                    cast: cast.clone(),
+                    brief: brief.clone(),
+                    no_git: *no_git,
+                    members,
+                    new_repos: new_repos.clone(),
+                    snapshot: snapshot.clone(),
+                })
+            }
+        }
         _ => Ok(action.clone()),
     }
 }
@@ -102,10 +133,16 @@ pub(crate) fn card_base(base: &Path, action: &CardAction, env: &Env) -> Result<C
             cast,
             brief,
             no_git,
+            members,
+            new_repos,
             ..
         } => {
             // The same validation `studio new --dry-run` runs (D19).
-            crate::draft::check(base, studio, repo, Path::new(cast), env, false, *no_git)?;
+            if members.is_empty() && new_repos.is_empty() {
+                crate::draft::check(base, studio, repo, Path::new(cast), env, false, *no_git)?;
+            } else {
+                crate::draft::check_plan(base, studio, members, new_repos, Path::new(cast), env)?;
+            }
             commands::must_exist(Path::new(brief), "--brief")?;
             Ok(CardBase::StudioAbsent)
         }

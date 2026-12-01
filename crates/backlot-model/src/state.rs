@@ -711,10 +711,10 @@ pub struct StudioState {
     /// `by.role` → the newest event written by that role.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub last_by_role: BTreeMap<String, RoleLastEvent>,
-    /// `by.role` → the newest event by that role that is not a bare
-    /// `role.progress` note. The nudge pass reads it for an actor's
-    /// delivery step, where progress is not activity. Skipped on
-    /// serialization: replay rebuilds it.
+    /// `by.role` → the newest event by that role that counts as work on
+    /// an actor's delivery step (everything except bare `role.progress`;
+    /// `job:` progress counts). Skipped on serialization: replay
+    /// rebuilds it.
     #[serde(default, skip_serializing)]
     pub last_act_by_role: BTreeMap<String, RoleLastEvent>,
     /// Role key → latest `role.progress` note (even before `role.started`);
@@ -872,6 +872,42 @@ impl StudioState {
             .unwrap_or_else(default_escalate_after_s)
     }
 
+    /// Whether `role` is currently cast from a candidate with `long_job = true`.
+    pub fn is_long_job_role(&self, role: &str) -> bool {
+        let Some(cast) = self.role_cast_record(role) else {
+            return false;
+        };
+        self.studio.as_ref().is_some_and(|s| {
+            s.candidates
+                .iter()
+                .any(|c| c.name == cast.candidate && c.long_job)
+        })
+    }
+
+    fn role_floor_ms(&self, role: &str, base_s: u32) -> u64 {
+        let base_ms = u64::from(base_s).saturating_mul(1000);
+        if self.is_long_job_role(role) {
+            base_ms.saturating_mul(LONG_JOB_MULTIPLIER)
+        } else {
+            base_ms
+        }
+    }
+
+    /// Effective stall limit for `role` in milliseconds (`long_job` gets 10x).
+    pub fn stall_limit_ms(&self, role: &str) -> u64 {
+        self.role_floor_ms(role, self.stall_limit_s())
+    }
+
+    /// Effective nudge floor for `role` in milliseconds (`long_job` gets 10x).
+    pub fn nudge_after_ms(&self, role: &str) -> u64 {
+        self.role_floor_ms(role, self.nudge_after_s())
+    }
+
+    /// Effective escalation floor for `role` in milliseconds (`long_job` gets 10x).
+    pub fn escalate_after_ms(&self, role: &str) -> u64 {
+        self.role_floor_ms(role, self.escalate_after_s())
+    }
+
     pub fn open_attention(&self) -> impl Iterator<Item = &Attention> {
         self.attention.iter().filter(|a| a.open)
     }
@@ -920,30 +956,36 @@ impl StudioState {
             })
     }
 
+    fn role_cast_record(&self, role: &str) -> Option<&CastRecord> {
+        let task_id = actor_task(role)?;
+        let task = self.tasks.get(task_id)?;
+        let (_, num) = role.rsplit_once("-c")?;
+        let n = num.parse::<usize>().ok().filter(|&n| n >= 1)?;
+        if task.casts.len() == n
+            && let Some(c) = &task.cast
+        {
+            return Some(c);
+        }
+        task.casts.get(n - 1)
+    }
+
     /// Current effective identity of any studio role (`producer`, `director`,
     /// `writer`, or `actor-<task>-c<n>`).
     pub fn role_actor(&self, role: &str) -> Option<ActorIdentity> {
         if crate::roles::is_fixed(role) {
             return self.fixed_identity(role).cloned();
         }
-        if let Some(task_id) = actor_task(role)
-            && let Some(task) = self.tasks.get(task_id)
-            && let Some((_, num)) = role.rsplit_once("-c")
-            && let Ok(n) = num.parse::<usize>()
-            && n >= 1
-        {
-            if task.casts.len() == n
-                && let Some(c) = &task.cast
-            {
-                return Some(c.actor.clone());
-            }
-            if let Some(c) = task.casts.get(n - 1) {
-                return Some(c.actor.clone());
-            }
+        if let Some(c) = self.role_cast_record(role) {
+            return Some(c.actor.clone());
         }
         self.roles.get(role).and_then(|r| r.actor.clone())
     }
 }
+
+/// Multiplier applied to `stall_limit_s`, `nudge_after_s` and
+/// `escalate_after_s` for an actor cast from a `long_job = true`
+/// candidate.
+pub const LONG_JOB_MULTIPLIER: u64 = 10;
 
 /// The task an actor role key works on: `actor-<task>-c<n>` →
 /// `<task>`, `None` for any other key.

@@ -10,10 +10,55 @@
 
 use std::path::Path;
 
+use backlot_model::members::{MemberSpec, NewRepoSpec};
+
 use crate::cli::{Env, Fail, check_studio_name};
 use crate::commands::read_cast;
 pub use crate::paths::Binding;
 use crate::store;
+
+fn check_name_free(base: &Path, name: &str) -> Result<(), Fail> {
+    check_studio_name(name)
+        .map_err(|_| Fail::usage(format!("bad studio name '{name}': want [a-z0-9_-]{{1,16}}")))?;
+    // `hollywood` names the overseer's ledger beside `studios/` —
+    // a studio can never take it (D13).
+    if name == "hollywood" {
+        return Err(Fail::refused(
+            "the name 'hollywood' is reserved for the overseer",
+        ));
+    }
+    if store::studio_dir(base, name).join("events.jsonl").is_file() {
+        return Err(Fail::refused(format!(
+            "a studio named '{name}' already exists"
+        )));
+    }
+    Ok(())
+}
+
+fn check_cast_and_runners(
+    base: &Path,
+    cast_path: &Path,
+    env: &Env,
+    disallow_checks: bool,
+    machine: bool,
+) -> Result<(), Fail> {
+    let cast = read_cast(cast_path)?;
+    // The check declarations compile here too — a broken `run` would
+    // be the stage's first attention otherwise. Declared checks need
+    // one repository (D10) — a workspace or a no-git studio has none
+    // to detach a check worktree from.
+    crate::checks::declarations(&cast.check_env, &cast.checks)?;
+    if !cast.checks.is_empty() && disallow_checks {
+        return Err(Fail::refused(
+            "[[checks]] need a single git repository — a workspace or no-git studio cannot run them",
+        ));
+    }
+    // Every runner the draft names must have an adapter and (for hub studios)
+    // a launch file that resolves under the PATH a launch gets.
+    let named = crate::commands::cast_runners(&cast);
+    check_runners_for(base, &named, env, machine)?;
+    Ok(())
+}
 
 /// The draft, checked end to end. `base` is the state directory the
 /// studio would live under; `init`/`no_git` are the `--init`/`--no-git`
@@ -44,20 +89,7 @@ pub(crate) fn check_for_machine(
     no_git: bool,
     machine: bool,
 ) -> Result<Binding, Fail> {
-    check_studio_name(name)
-        .map_err(|_| Fail::usage(format!("bad studio name '{name}': want [a-z0-9_-]{{1,16}}")))?;
-    // `hollywood` names the overseer's ledger beside `studios/` —
-    // a studio can never take it (D13).
-    if name == "hollywood" {
-        return Err(Fail::refused(
-            "the name 'hollywood' is reserved for the overseer",
-        ));
-    }
-    if store::studio_dir(base, name).join("events.jsonl").is_file() {
-        return Err(Fail::refused(format!(
-            "a studio named '{name}' already exists"
-        )));
-    }
+    check_name_free(base, name)?;
     // The check runs where the repository lives; a remote draft never
     // canonicalizes a hub path against the client.
     let repo = crate::args_studio::canonical_repo(repo);
@@ -66,29 +98,42 @@ pub(crate) fn check_for_machine(
     } else {
         crate::paths::check(&repo, init, no_git)?
     };
-    let cast = read_cast(cast_path)?;
-    // The check declarations compile here too — a broken `run` would
-    // be the stage's first attention otherwise. Declared checks need
-    // one repository (D10) — a workspace or a no-git studio has none
-    // to detach a check worktree from.
-    crate::checks::declarations(&cast.check_env, &cast.checks)?;
-    if !cast.checks.is_empty() && (binding.no_git || !binding.members.is_empty()) {
-        return Err(Fail::refused(
-            "[[checks]] need a single git repository — a workspace or no-git studio cannot run them",
-        ));
-    }
-    // Every runner the draft names must have an adapter and (for hub studios)
-    // a launch file that resolves under the PATH a launch gets.
-    let named = crate::commands::cast_runners(&cast);
-    check_runners_for(base, &named, env, machine)?;
+    check_cast_and_runners(
+        base,
+        cast_path,
+        env,
+        binding.no_git || !binding.members.is_empty(),
+        machine,
+    )?;
     Ok(binding)
 }
 
+/// Check a `--member` / `--new-repo` draft without touching disk or fetching,
+/// returning formatted plan lines.
+pub(crate) fn check_plan(
+    base: &Path,
+    name: &str,
+    members: &[MemberSpec],
+    new_repos: &[NewRepoSpec],
+    cast_path: &Path,
+    env: &Env,
+) -> Result<Vec<String>, Fail> {
+    check_name_free(base, name)?;
+    crate::members::check_target_absent(base, name)?;
+    let mut git = crate::gitcmd::real_git;
+    let plan = crate::members::inspect_plan(&mut git, members, new_repos)?;
+    // `--member`/`--new-repo` never combine with `--machine`.
+    check_cast_and_runners(base, cast_path, env, true, false)?;
+    Ok(plan)
+}
+
 /// The runner half of the `studio new --dry-run` check, shared with
-/// Check each named runner for `backlot studio new`, `backlot recast`, and
-/// a recast card's proposal. Skips hub-local runner PATH probing and
-/// `[runner_env]` writes when the studio runs on a remote machine
-/// (`machine == true`).
+/// `backlot recast` and a recast card's proposal: every named runner
+/// has an adapter, seated ones detection reached only outside the
+/// inherited PATH earn their `[runner_env]` write, and the launch PATH
+/// resolves each one. An existing PATH is never rewritten. A studio
+/// on a remote machine (`machine == true`) skips the hub-local PATH
+/// probing and `[runner_env]` writes: its runners live on the machine.
 pub(crate) fn check_runners_for(
     base: &Path,
     named: &std::collections::BTreeSet<String>,

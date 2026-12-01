@@ -112,8 +112,9 @@ fn wanted_set(state: &StudioState) -> BTreeSet<String> {
 
 #[test]
 fn waiting_user_and_suggest_skip_are_never_nudged_while_role_slots_nudge() {
-    let moves_at =
-        |s: &StudioState, ms: u64| nudge::plan(s, &wanted_set(s), |_| Some(0), |_| None, ms);
+    let moves_at = |s: &StudioState, ms: u64| {
+        nudge::plan(s, &wanted_set(s), |_| Some(0), |_| None, |_| None, ms)
+    };
     let mut events = vec![
         ev(1, "user", studio_required()),
         req(2, 1),

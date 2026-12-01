@@ -1538,7 +1538,8 @@ fn state_with_gate(design_gate: backlot_model::event::DesignGate) -> StudioState
 #[test]
 fn actor_template_and_render_stay_byte_identical_across_design_gates() {
     let raw = template(RoleKind::Actor);
-    assert_eq!(raw.len(), 4773, "actor.md size drifted");
+    assert_eq!(raw.len(), 4872, "actor.md size drifted");
+    assert!(raw.contains("job: <what is running, how far>"));
     assert!(raw.contains("asking to open a PR.\n{/writable}"));
     assert!(!raw.contains("design_gate"));
     assert!(!raw.contains("backlot design"));
@@ -1853,5 +1854,11 @@ fn hollywood_allow_list_contains_withdraw_and_cast_dry_run_for_every_runner() {
     assert!(
         crate::hwcli::generate().contains("backlot hollywood withdraw"),
         "hwcli reference misses withdraw"
+    );
+    assert!(
+        HOLLYWOOD.contains("## Drafting a studio")
+            && HOLLYWOOD.contains("--member")
+            && HOLLYWOOD.contains("--new-repo"),
+        "hollywood.md misses --member/--new-repo drafting guidance"
     );
 }

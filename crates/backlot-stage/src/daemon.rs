@@ -14,7 +14,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use backlot_model::state::StudioState;
+use backlot_model::state::{RoleLastEvent, StudioState};
 use backlot_model::summary::{self, Summary, Work};
 use hc_proto::client::{CallError, Client};
 use hc_proto::events::SubscribeParams;
@@ -231,6 +231,11 @@ pub(crate) struct Stage {
     /// `(studio, role)` → when the current idle stretch began — the
     /// nudge pass's clock. In-memory: a restart starts it over.
     pub(crate) idle_since: std::cell::RefCell<BTreeMap<(String, String), u64>>,
+    /// `(studio, role)` → newest `role.progress` seq inspected against
+    /// `work`, so idle progress is never promoted retroactively.
+    pub(crate) seen_progress_seq: std::cell::RefCell<BTreeMap<(String, String), u64>>,
+    /// `(studio, role)` → newest `role.progress` written while `Working`.
+    pub(crate) working_progress: std::cell::RefCell<BTreeMap<(String, String), RoleLastEvent>>,
     /// `(studio, role)` → the last hook signal from the role's own
     /// session (S9f) — the first work source, the signal stall's
     /// clock and the approval bind's request identity.
@@ -522,6 +527,12 @@ impl Stage {
             .retain(|(s, _), _| keep(s));
         self.signin_since.borrow_mut().retain(|(s, _), _| keep(s));
         self.idle_since.borrow_mut().retain(|(s, _), _| keep(s));
+        self.seen_progress_seq
+            .borrow_mut()
+            .retain(|(s, _), _| keep(s));
+        self.working_progress
+            .borrow_mut()
+            .retain(|(s, _), _| keep(s));
         self.last_signal.borrow_mut().retain(|(s, _), _| keep(s));
         self.interrupt_track
             .borrow_mut()
@@ -577,6 +588,12 @@ impl Stage {
             .retain(|(s, _), _| s != name);
         self.signin_since.borrow_mut().retain(|(s, _), _| s != name);
         self.idle_since.borrow_mut().retain(|(s, _), _| s != name);
+        self.seen_progress_seq
+            .borrow_mut()
+            .retain(|(s, _), _| s != name);
+        self.working_progress
+            .borrow_mut()
+            .retain(|(s, _), _| s != name);
         self.last_signal.borrow_mut().retain(|(s, _), _| s != name);
         self.interrupt_track
             .borrow_mut()
@@ -1223,6 +1240,8 @@ impl Stage {
             q_unblocked_since: std::cell::RefCell::new(BTreeMap::new()),
             signin_since: std::cell::RefCell::new(BTreeMap::new()),
             idle_since: std::cell::RefCell::new(BTreeMap::new()),
+            seen_progress_seq: std::cell::RefCell::new(BTreeMap::new()),
+            working_progress: std::cell::RefCell::new(BTreeMap::new()),
             last_signal: std::cell::RefCell::new(BTreeMap::new()),
             machine_tail: std::cell::RefCell::new(BTreeMap::new()),
             interrupt_track: std::cell::RefCell::new(BTreeMap::new()),
@@ -1384,6 +1403,8 @@ async fn run_impl(
         q_unblocked_since: std::cell::RefCell::new(BTreeMap::new()),
         signin_since: std::cell::RefCell::new(BTreeMap::new()),
         idle_since: std::cell::RefCell::new(BTreeMap::new()),
+        seen_progress_seq: std::cell::RefCell::new(BTreeMap::new()),
+        working_progress: std::cell::RefCell::new(BTreeMap::new()),
         last_signal: std::cell::RefCell::new(BTreeMap::new()),
         machine_tail: std::cell::RefCell::new(BTreeMap::new()),
         interrupt_track: std::cell::RefCell::new(BTreeMap::new()),

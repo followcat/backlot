@@ -41,6 +41,8 @@ impl Stage {
             cast,
             brief,
             no_git,
+            members,
+            new_repos,
             ..
         } = &card.action
         else {
@@ -81,21 +83,56 @@ impl Stage {
         let env = crate::cli::Env {
             vars: self.env_vars.clone(),
         };
-        let binding =
-            match crate::draft::check(&self.base, studio, repo, &cast_path, &env, false, *no_git) {
+        let has_members = !members.is_empty() || !new_repos.is_empty();
+        let (binding, effective_repo, mut guard) = if has_members {
+            let members = match crate::members::canonicalize_members(members) {
+                Ok(m) => m,
+                Err(e) => return Step::Fail(e.message().to_string()),
+            };
+            if let Err(e) =
+                crate::draft::check_plan(&self.base, studio, &members, new_repos, &cast_path, &env)
+            {
+                return Step::Fail(e.message().to_string());
+            }
+            let g = match crate::members_ops::materialize(
+                &self.base,
+                studio,
+                &members,
+                new_repos,
+                &mut crate::gitcmd::real_git,
+            ) {
+                Ok(g) => g,
+                Err(e) => return Step::Fail(e.message().to_string()),
+            };
+            let ws = crate::args_studio::canonical_repo(repo);
+            let binding = match crate::paths::check(&ws, false, false) {
                 Ok(b) => b,
                 Err(e) => return Step::Fail(e.message().to_string()),
             };
-        // The launch-time init the draft check promised: the card's
-        // repo or member repositories may still hold no commit (D4).
-        if let Err(e) = crate::paths::initialize(repo, &binding.members, binding.no_git, false) {
-            return Step::Fail(e.message().to_string());
-        }
+            if let Err(e) = crate::paths::initialize(&ws, &binding.members, false, false) {
+                return Step::Fail(e.message().to_string());
+            }
+            (binding, ws, Some(g))
+        } else {
+            let binding = match crate::draft::check(
+                &self.base, studio, repo, &cast_path, &env, false, *no_git,
+            ) {
+                Ok(b) => b,
+                Err(e) => return Step::Fail(e.message().to_string()),
+            };
+            // The launch-time init the draft check promised: the card's
+            // repo or member repositories may still hold no commit (D4).
+            if let Err(e) = crate::paths::initialize(repo, &binding.members, binding.no_git, false)
+            {
+                return Step::Fail(e.message().to_string());
+            }
+            (binding, repo.clone(), None)
+        };
         let cast_data = match commands::read_cast(&cast_path) {
             Ok(c) => c,
             Err(e) => return Step::Fail(e.message().to_string()),
         };
-        let kind = match studio_created_kind(&cast_data, title, repo, &binding) {
+        let kind = match studio_created_kind(&cast_data, title, &effective_repo, &binding) {
             Ok(k) => k,
             Err(e) => return Step::Fail(e),
         };
@@ -109,10 +146,15 @@ impl Stage {
             }],
         ) {
             Err(e) => Step::Fail(e),
-            Ok(()) => match queue_brief(sdir, &brief_path, card.seq) {
-                Ok(()) => Step::Done,
-                Err(e) => Step::Fail(e),
-            },
+            Ok(()) => {
+                if let Some(g) = guard.as_mut() {
+                    g.commit();
+                }
+                match queue_brief(sdir, &brief_path, card.seq) {
+                    Ok(()) => Step::Done,
+                    Err(e) => Step::Fail(e),
+                }
+            }
         }
     }
 }

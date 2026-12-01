@@ -218,6 +218,8 @@ pub(super) fn map(
             kind,
             init,
             no_git,
+            members,
+            new_repos,
             ask,
             machine,
         } => {
@@ -234,7 +236,14 @@ pub(super) fn map(
             }
             let id = crate::cli::studio_name(common, env)?;
             let title = title.clone().unwrap_or_default();
-            let repo = repo.clone().ok_or_else(|| Fail::usage("missing --repo"))?;
+            let repo = if members.is_empty() && new_repos.is_empty() {
+                repo.clone().ok_or_else(|| Fail::usage("missing --repo"))?
+            } else {
+                for m in members {
+                    crate::args_studio::check_repo_absolute(&m.path)?;
+                }
+                repo.clone().unwrap_or_default()
+            };
             let cast_file = cast_file
                 .clone()
                 .ok_or_else(|| Fail::usage("missing --cast"))?;
@@ -257,6 +266,8 @@ pub(super) fn map(
                 studio_kind: *kind,
                 init: *init,
                 no_git: *no_git,
+                members: members.clone(),
+                new_repos: new_repos.clone(),
                 ask,
                 dry_run: *dry_run,
             })

@@ -8,7 +8,7 @@ use std::fs;
 use std::path::Path;
 
 use backlot_model::event::*;
-use backlot_model::state::{apply, replay};
+use backlot_model::state::{RoleLastEvent, apply, replay};
 use backlot_model::summary::Work;
 use backlot_model::testkit::*;
 use backlot_model::{EventBy, NewEvent};
@@ -144,6 +144,14 @@ fn queued(dir: &Path, purpose: &str) -> Vec<backlot_model::Event> {
 
 fn attentions(dir: &Path) -> Vec<backlot_model::state::Attention> {
     store::load_state(dir).unwrap().attention
+}
+
+fn open_attentions(dir: &Path) -> Vec<backlot_model::state::Attention> {
+    store::load_state(dir)
+        .unwrap()
+        .open_attention()
+        .cloned()
+        .collect()
 }
 
 /// The ts `plan` sees for "now": the ledger's latest event time —
@@ -648,7 +656,7 @@ fn a_nudge_and_a_notice_share_a_source_seq() {
         ),
     );
     let wanted = BTreeSet::new();
-    let moves = nudge::plan(&state, &wanted, |_| Some(0), |_| None, 10_000_000);
+    let moves = nudge::plan(&state, &wanted, |_| Some(0), |_| None, |_| None, 10_000_000);
     assert!(
         matches!(moves.as_slice(), [Move::Nudge { step }] if step.key == 5),
         "{moves:?}"
@@ -720,7 +728,7 @@ fn the_users_step_is_never_pushed() {
     ]);
     let state = replay(&events);
     let wanted = BTreeSet::new();
-    let moves = nudge::plan(&state, &wanted, |_| Some(0), |_| None, 10_000_000);
+    let moves = nudge::plan(&state, &wanted, |_| Some(0), |_| None, |_| None, 10_000_000);
     assert!(moves.is_empty(), "{moves:?}");
 }
 
@@ -775,10 +783,25 @@ fn a_progress_only_reply_earns_the_second_nudge_and_no_delay() {
     // The first nudge lands once the idle limit passes (idle from
     // 5 000, the role's start).
     assert!(
-        nudge::plan(&state, &wanted, |_| Some(5_000), |_| None, 184_999).is_empty(),
+        nudge::plan(
+            &state,
+            &wanted,
+            |_| Some(5_000),
+            |_| None,
+            |_| None,
+            184_999
+        )
+        .is_empty(),
         "inside the limit"
     );
-    let moves = nudge::plan(&state, &wanted, |_| Some(5_000), |_| None, 185_000);
+    let moves = nudge::plan(
+        &state,
+        &wanted,
+        |_| Some(5_000),
+        |_| None,
+        |_| None,
+        185_000,
+    );
     let Move::Nudge { step } = &moves[0] else {
         panic!("{moves:?}")
     };
@@ -812,11 +835,26 @@ fn a_progress_only_reply_earns_the_second_nudge_and_no_delay() {
     );
     // No second nudge while the fresh idle stretch is under the limit.
     assert!(
-        nudge::plan(&state, &wanted, |_| Some(8_000), |_| None, 187_999).is_empty(),
+        nudge::plan(
+            &state,
+            &wanted,
+            |_| Some(8_000),
+            |_| None,
+            |_| None,
+            187_999
+        )
+        .is_empty(),
         "inside the second limit"
     );
     // Past it: the firmer second nudge for the same step.
-    let moves = nudge::plan(&state, &wanted, |_| Some(8_000), |_| None, 188_000);
+    let moves = nudge::plan(
+        &state,
+        &wanted,
+        |_| Some(8_000),
+        |_| None,
+        |_| None,
+        188_000,
+    );
     let Move::NudgeAgain { step } = &moves[0] else {
         panic!("{moves:?}")
     };
@@ -833,14 +871,28 @@ fn a_progress_only_reply_earns_the_second_nudge_and_no_delay() {
         &ev(10, "stage", EventKind::MessageDelivered { target: second }),
     );
     assert!(
-        !nudge::plan(&state, &wanted, |_| Some(8_000), |_| None, 5_000_000)
-            .iter()
-            .any(|m| matches!(m, Move::NudgeAgain { .. })),
+        !nudge::plan(
+            &state,
+            &wanted,
+            |_| Some(8_000),
+            |_| None,
+            |_| None,
+            5_000_000
+        )
+        .iter()
+        .any(|m| matches!(m, Move::NudgeAgain { .. })),
         "no third nudge"
     );
     // And a progress write alone never postponed `owed`: a full
     // escalation window past the last delivery still escalates.
-    let raised = nudge::plan(&state, &wanted, |_| Some(8_000), |_| None, 600_000 + 10_000);
+    let raised = nudge::plan(
+        &state,
+        &wanted,
+        |_| Some(8_000),
+        |_| None,
+        |_| None,
+        600_000 + 10_000,
+    );
     assert!(
         raised.iter().any(|m| matches!(m, Move::Raise { .. })),
         "{raised:?}"
@@ -877,7 +929,7 @@ fn a_commit_or_a_work_area_move_is_activity() {
         let moved =
             |role: &str| (activity == "work-area" && role == "actor-t1-c1").then_some(7_500);
         // Idle a long stretch: no second nudge, because work landed.
-        let moves = nudge::plan(&state, &wanted, |_| Some(8_000), moved, 900_000);
+        let moves = nudge::plan(&state, &wanted, |_| Some(8_000), moved, |_| None, 900_000);
         assert!(
             !moves.iter().any(|m| matches!(m, Move::NudgeAgain { .. })),
             "{activity}: {moves:?}"
@@ -885,7 +937,7 @@ fn a_commit_or_a_work_area_move_is_activity() {
         // And a full escalation window past the first delivery finds
         // the actor active, so no raise: for the ledger write the clock
         // runs from it, for the work-area move from the probe.
-        let moves = nudge::plan(&state, &wanted, |_| Some(8_000), moved, 607_000);
+        let moves = nudge::plan(&state, &wanted, |_| Some(8_000), moved, |_| None, 607_000);
         assert!(
             !moves.iter().any(|m| matches!(m, Move::Raise { .. })),
             "{activity}: {moves:?}"
@@ -906,7 +958,14 @@ fn a_non_actor_step_still_gets_one_nudge() {
     let mut state = replay(&events);
     let wanted: BTreeSet<String> = BTreeSet::from(["producer".to_string()]);
     // The dispatch step, keyed on the closing publish at seq 5.
-    let moves = nudge::plan(&state, &wanted, |_| Some(5_000), |_| None, 200_000);
+    let moves = nudge::plan(
+        &state,
+        &wanted,
+        |_| Some(5_000),
+        |_| None,
+        |_| None,
+        200_000,
+    );
     assert!(
         moves.iter().any(
             |m| matches!(m, Move::Nudge { step } if step.owner == "producer" && step.key == 5)
@@ -919,9 +978,16 @@ fn a_non_actor_step_still_gets_one_nudge() {
         &ev(7, "stage", EventKind::MessageDelivered { target: nudge }),
     );
     assert!(
-        !nudge::plan(&state, &wanted, |_| Some(6_000), |_| None, 10_000_000)
-            .iter()
-            .any(|m| matches!(m, Move::NudgeAgain { .. })),
+        !nudge::plan(
+            &state,
+            &wanted,
+            |_| Some(6_000),
+            |_| None,
+            |_| None,
+            10_000_000
+        )
+        .iter()
+        .any(|m| matches!(m, Move::NudgeAgain { .. })),
         "one nudge ever for a non-actor step"
     );
 }
@@ -976,7 +1042,14 @@ fn a_producers_open_ask_holds_the_directors_owed_step() {
     events.push(ask_user(7, "producer"));
     let state = replay(&events);
     let wanted = BTreeSet::from(["director".to_string()]);
-    let moves = nudge::plan(&state, &wanted, |_| Some(6_000), |_| None, 1_000_000);
+    let moves = nudge::plan(
+        &state,
+        &wanted,
+        |_| Some(6_000),
+        |_| None,
+        |_| None,
+        1_000_000,
+    );
     assert!(push_moves(&moves).is_empty(), "{moves:?}");
 }
 
@@ -987,7 +1060,14 @@ fn the_directors_own_open_ask_holds_its_owed_step() {
     events.push(ask_user(7, "director"));
     let state = replay(&events);
     let wanted = BTreeSet::from(["director".to_string()]);
-    let moves = nudge::plan(&state, &wanted, |_| Some(6_000), |_| None, 1_000_000);
+    let moves = nudge::plan(
+        &state,
+        &wanted,
+        |_| Some(6_000),
+        |_| None,
+        |_| None,
+        1_000_000,
+    );
     assert!(push_moves(&moves).is_empty(), "{moves:?}");
 }
 
@@ -1004,7 +1084,14 @@ fn an_older_open_ask_does_not_hold_a_step_owed_later() {
     ]);
     let state = replay(&events);
     let wanted = BTreeSet::from(["director".to_string()]);
-    let moves = nudge::plan(&state, &wanted, |_| Some(6_000), |_| None, 1_000_000);
+    let moves = nudge::plan(
+        &state,
+        &wanted,
+        |_| Some(6_000),
+        |_| None,
+        |_| None,
+        1_000_000,
+    );
     assert!(
         moves.iter().any(
             |m| matches!(m, Move::Nudge { step } if step.owner == "director" && step.key == 6)
@@ -1040,7 +1127,14 @@ fn an_open_owed_attention_clears_when_the_producers_ask_opens() {
     );
     apply(&mut state, &ask_user(10, "producer"));
     let wanted = BTreeSet::from(["director".to_string()]);
-    let moves = nudge::plan(&state, &wanted, |_| Some(6_000), |_| None, 1_000_000);
+    let moves = nudge::plan(
+        &state,
+        &wanted,
+        |_| Some(6_000),
+        |_| None,
+        |_| None,
+        1_000_000,
+    );
     assert!(
         moves.iter().any(
             |m| matches!(m, Move::Clear { seq: 9, reason } if *reason == "waiting on the user")
@@ -1069,9 +1163,9 @@ fn the_first_nudge_after_an_answer_waits_nudge_after_from_the_answer() {
     ));
     let state = replay(&events);
     let wanted = BTreeSet::from(["director".to_string()]);
-    let before = nudge::plan(&state, &wanted, |_| Some(0), |_| None, 187_999);
+    let before = nudge::plan(&state, &wanted, |_| Some(0), |_| None, |_| None, 187_999);
     assert!(push_moves(&before).is_empty(), "before: {before:?}");
-    let at = nudge::plan(&state, &wanted, |_| Some(0), |_| None, 188_000);
+    let at = nudge::plan(&state, &wanted, |_| Some(0), |_| None, |_| None, 188_000);
     assert!(
         at.iter()
             .any(|m| matches!(m, Move::Nudge { step } if step.label == "unblock t1")),
@@ -1085,7 +1179,14 @@ fn the_first_nudge_after_an_answer_waits_nudge_after_from_the_answer() {
 fn without_an_ask_the_owed_step_still_nudges_and_escalates() {
     let mut state = replay(&blocked_unblock_events());
     let wanted = BTreeSet::from(["director".to_string()]);
-    let first = nudge::plan(&state, &wanted, |_| Some(6_000), |_| None, 186_000);
+    let first = nudge::plan(
+        &state,
+        &wanted,
+        |_| Some(6_000),
+        |_| None,
+        |_| None,
+        186_000,
+    );
     assert!(
         first
             .iter()
@@ -1097,7 +1198,14 @@ fn without_an_ask_the_owed_step_still_nudges_and_escalates() {
         &mut state,
         &ev(8, "stage", EventKind::MessageDelivered { target: nudge }),
     );
-    let later = nudge::plan(&state, &wanted, |_| Some(6_000), |_| None, 608_000);
+    let later = nudge::plan(
+        &state,
+        &wanted,
+        |_| Some(6_000),
+        |_| None,
+        |_| None,
+        608_000,
+    );
     assert!(
         later
             .iter()
@@ -1226,4 +1334,625 @@ async fn a_retro_report_silences_the_reminder() {
         .nudge("acme-shop", &dir, &state, &live, t0 + 190_000)
         .unwrap();
     assert!(queued(&dir, "nudge").is_empty());
+}
+
+fn ev_at(seq: u64, ts_ms: u64, role: &str, kind: EventKind) -> backlot_model::Event {
+    let mut e = ev(seq, role, kind);
+    e.ts_ms = ts_ms;
+    e
+}
+
+#[tokio::test]
+async fn job_progress_clears_owed_and_delays_delivery_nudge_and_raise() {
+    let dir = tmp();
+    record(&dir, "user", studio_kind());
+    record(&dir, "producer", req_v1());
+    record(&dir, "director", task_created("t1", "feature", 1));
+    let cast_ev = record(&dir, "director", cast("t1", "actor-a", "a"));
+    record(
+        &dir,
+        "stage",
+        role_started("actor-t1-c1", "bl-acme-shop-t1"),
+    );
+    let nq = record(
+        &dir,
+        "stage",
+        EventKind::MessageQueued {
+            to: "actor-t1-c1".into(),
+            file: Some("messages/4-nudge.md".into()),
+            purpose: Some("nudge".into()),
+            source_seq: Some(cast_ev.seq),
+            about: None,
+        },
+    );
+    record(
+        &dir,
+        "stage",
+        EventKind::MessageDelivered { target: nq.seq },
+    );
+    record(
+        &dir,
+        "stage",
+        EventKind::AttentionRaised {
+            role: "actor-t1-c1".into(),
+            reason: reasons::OWED.into(),
+            detail: "deliver task t1 (feature)".into(),
+            needs_user: true,
+            account: None,
+            reset_at_ms: None,
+        },
+    );
+
+    let stage = new_stage().await;
+    let live = vec![term("acme-shop", "actor-t1-c1")];
+    work(&stage, "acme-shop", "actor-t1-c1", Work::Waiting);
+
+    // Bare progress from an idle actor does not clear `owed`.
+    record(
+        &dir,
+        "actor-t1-c1",
+        EventKind::RoleProgress {
+            role: "actor-t1-c1".into(),
+            task: Some("t1".into()),
+            text: "waiting on runner".into(),
+            progress_kind: Default::default(),
+        },
+    );
+    let state = store::load_state(&dir).unwrap();
+    stage
+        .nudge("acme-shop", &dir, &state, &live, now(&dir) + 1_000)
+        .unwrap();
+    assert_eq!(open_attentions(&dir).len(), 1);
+
+    // A `job:` progress line clears `owed` with `ROLE_ACTIVE`.
+    record(
+        &dir,
+        "actor-t1-c1",
+        EventKind::RoleProgress {
+            role: "actor-t1-c1".into(),
+            task: Some("t1".into()),
+            text: "job: full parity suite, 120/400".into(),
+            progress_kind: Default::default(),
+        },
+    );
+    let state = store::load_state(&dir).unwrap();
+    stage
+        .nudge("acme-shop", &dir, &state, &live, now(&dir) + 2_000)
+        .unwrap();
+    assert!(
+        open_attentions(&dir).is_empty(),
+        "job: progress clears owed attention"
+    );
+    let cleared = store::load_events(&dir)
+        .unwrap()
+        .0
+        .into_iter()
+        .filter_map(|e| match e.kind {
+            EventKind::AttentionCleared { reason, .. } => reason,
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(cleared.last().map(String::as_str), Some(nudge::ROLE_ACTIVE));
+
+    // `job:` progress resets first `Nudge`, cancels `NudgeAgain`,
+    // and delays `Raise` until a full escalation window of silence.
+    let (mut state, key) = running_delivery();
+    let wanted: BTreeSet<String> = BTreeSet::from(["actor-t1-c1".to_string()]);
+    apply(
+        &mut state,
+        &ev_at(
+            6,
+            100_000,
+            "actor-t1-c1",
+            EventKind::RoleProgress {
+                role: "actor-t1-c1".into(),
+                task: Some("t1".into()),
+                text: "job: running test suite".into(),
+                progress_kind: Default::default(),
+            },
+        ),
+    );
+    assert!(
+        nudge::plan(
+            &state,
+            &wanted,
+            |_| Some(5_000),
+            |_| None,
+            |_| None,
+            185_000
+        )
+        .is_empty(),
+        "job: at 100s delays first nudge past 185s"
+    );
+    assert!(
+        matches!(
+            nudge::plan(
+                &state,
+                &wanted,
+                |_| Some(5_000),
+                |_| None,
+                |_| None,
+                280_000
+            )
+            .as_slice(),
+            [Move::Nudge { .. }]
+        ),
+        "nudge fires once 180s pass after job:"
+    );
+
+    let n_seq = state.last_seq + 1;
+    apply(
+        &mut state,
+        &ev_at(
+            n_seq,
+            280_000,
+            "stage",
+            EventKind::MessageQueued {
+                to: "actor-t1-c1".into(),
+                file: Some("messages/4-nudge.md".into()),
+                purpose: Some("nudge".into()),
+                source_seq: Some(key),
+                about: None,
+            },
+        ),
+    );
+    apply(
+        &mut state,
+        &ev_at(
+            n_seq + 1,
+            280_000,
+            "stage",
+            EventKind::MessageDelivered { target: n_seq },
+        ),
+    );
+    apply(
+        &mut state,
+        &ev_at(
+            n_seq + 2,
+            400_000,
+            "actor-t1-c1",
+            EventKind::RoleProgress {
+                role: "actor-t1-c1".into(),
+                task: Some("t1".into()),
+                text: "job: suite 200/400".into(),
+                progress_kind: Default::default(),
+            },
+        ),
+    );
+    assert!(
+        nudge::plan(
+            &state,
+            &wanted,
+            |_| Some(281_000),
+            |_| None,
+            |_| None,
+            999_999
+        )
+        .is_empty(),
+        "job: at 400s cancels NudgeAgain and delays Raise until 1_000_000"
+    );
+    assert!(
+        matches!(
+            nudge::plan(
+                &state,
+                &wanted,
+                |_| Some(281_000),
+                |_| None,
+                |_| None,
+                1_000_000
+            )
+            .as_slice(),
+            [Move::Raise { role, .. }] if role == "actor-t1-c1"
+        ),
+        "escalates once job: goes silent for escalate_after_s"
+    );
+}
+
+#[tokio::test]
+async fn working_progress_clears_owed_while_idle_progress_does_not() {
+    let dir = tmp();
+    record(&dir, "user", studio_kind());
+    record(&dir, "producer", req_v1());
+    record(&dir, "director", task_created("t1", "feature", 1));
+    let cast_ev = record(&dir, "director", cast("t1", "actor-a", "a"));
+    record(
+        &dir,
+        "stage",
+        role_started("actor-t1-c1", "bl-acme-shop-t1"),
+    );
+    let nq = record(
+        &dir,
+        "stage",
+        EventKind::MessageQueued {
+            to: "actor-t1-c1".into(),
+            file: Some("messages/4-nudge.md".into()),
+            purpose: Some("nudge".into()),
+            source_seq: Some(cast_ev.seq),
+            about: None,
+        },
+    );
+    record(
+        &dir,
+        "stage",
+        EventKind::MessageDelivered { target: nq.seq },
+    );
+    record(
+        &dir,
+        "stage",
+        EventKind::AttentionRaised {
+            role: "actor-t1-c1".into(),
+            reason: reasons::OWED.into(),
+            detail: "deliver task t1 (feature)".into(),
+            needs_user: true,
+            account: None,
+            reset_at_ms: None,
+        },
+    );
+
+    let stage = new_stage().await;
+    let live = vec![term("acme-shop", "actor-t1-c1")];
+
+    work(&stage, "acme-shop", "actor-t1-c1", Work::Waiting);
+    record(
+        &dir,
+        "actor-t1-c1",
+        EventKind::RoleProgress {
+            role: "actor-t1-c1".into(),
+            task: Some("t1".into()),
+            text: "still waiting".into(),
+            progress_kind: Default::default(),
+        },
+    );
+    let state = store::load_state(&dir).unwrap();
+    stage
+        .nudge("acme-shop", &dir, &state, &live, now(&dir) + 1_000)
+        .unwrap();
+    assert_eq!(open_attentions(&dir).len(), 1);
+
+    // Transitioning to `Working` without writing a new line must not
+    // promote the stale idle progress line either.
+    work(&stage, "acme-shop", "actor-t1-c1", Work::Working);
+    stage
+        .nudge("acme-shop", &dir, &state, &live, now(&dir) + 2_000)
+        .unwrap();
+    assert_eq!(open_attentions(&dir).len(), 1);
+
+    // Writing a new bare progress line while `Working` clears `owed`.
+    record(
+        &dir,
+        "actor-t1-c1",
+        EventKind::RoleProgress {
+            role: "actor-t1-c1".into(),
+            task: Some("t1".into()),
+            text: "running integration tests".into(),
+            progress_kind: Default::default(),
+        },
+    );
+    let state = store::load_state(&dir).unwrap();
+    stage
+        .nudge("acme-shop", &dir, &state, &live, now(&dir) + 3_000)
+        .unwrap();
+    assert!(
+        open_attentions(&dir).is_empty(),
+        "progress written while Working clears owed"
+    );
+}
+
+#[test]
+fn working_progress_closure_controls_nudge_raise_and_clear() {
+    let (mut state, key) = running_delivery();
+    let wanted: BTreeSet<String> = BTreeSet::from(["actor-t1-c1".to_string()]);
+    let wp = |seq: u64, ts_ms: u64| {
+        move |role: &str| {
+            (role == "actor-t1-c1").then(|| RoleLastEvent {
+                seq,
+                ts_ms,
+                kind: "role.progress".into(),
+            })
+        }
+    };
+
+    // A progress line written while `Working` at 100s postpones first nudge.
+    assert!(
+        nudge::plan(
+            &state,
+            &wanted,
+            |_| Some(5_000),
+            |_| None,
+            wp(6, 100_000),
+            185_000
+        )
+        .is_empty()
+    );
+    assert!(matches!(
+        nudge::plan(
+            &state,
+            &wanted,
+            |_| Some(5_000),
+            |_| None,
+            wp(6, 100_000),
+            280_000
+        )
+        .as_slice(),
+        [Move::Nudge { .. }]
+    ));
+
+    // After nudge delivered at 280s, a Working progress at 350s cancels
+    // `NudgeAgain` and postpones `Raise` until 950s.
+    let n_seq = state.last_seq + 1;
+    apply(
+        &mut state,
+        &ev_at(
+            n_seq,
+            280_000,
+            "stage",
+            EventKind::MessageQueued {
+                to: "actor-t1-c1".into(),
+                file: Some("messages/4-nudge.md".into()),
+                purpose: Some("nudge".into()),
+                source_seq: Some(key),
+                about: None,
+            },
+        ),
+    );
+    apply(
+        &mut state,
+        &ev_at(
+            n_seq + 1,
+            280_000,
+            "stage",
+            EventKind::MessageDelivered { target: n_seq },
+        ),
+    );
+    assert!(
+        nudge::plan(
+            &state,
+            &wanted,
+            |_| Some(281_000),
+            |_| None,
+            wp(8, 350_000),
+            949_999
+        )
+        .is_empty()
+    );
+
+    // Raise `owed` at seq 9; an older `working_progress` (seq <= 9) does
+    // not clear, while a newer one (seq 10) clears `ROLE_ACTIVE`.
+    let raise_seq = state.last_seq + 1;
+    apply(
+        &mut state,
+        &ev_at(
+            raise_seq,
+            950_000,
+            "stage",
+            EventKind::AttentionRaised {
+                role: "actor-t1-c1".into(),
+                reason: reasons::OWED.into(),
+                detail: "deliver task t1 (feature)".into(),
+                needs_user: true,
+                account: None,
+                reset_at_ms: None,
+            },
+        ),
+    );
+    assert!(
+        nudge::plan(
+            &state,
+            &wanted,
+            |_| Some(281_000),
+            |_| None,
+            wp(raise_seq, 350_000),
+            960_000
+        )
+        .is_empty()
+    );
+    let cleared = nudge::plan(
+        &state,
+        &wanted,
+        |_| Some(955_000),
+        |_| None,
+        wp(raise_seq + 1, 955_000),
+        960_000,
+    );
+    assert!(
+        matches!(
+            cleared.as_slice(),
+            [Move::Clear { seq, reason }] if *seq == raise_seq && *reason == nudge::ROLE_ACTIVE
+        ),
+        "{cleared:?}"
+    );
+}
+
+#[test]
+fn long_job_candidate_nudges_and_escalates_at_10x_floors() {
+    let mut events = base_events();
+    let mut c_long = candidate("actor-long", "a");
+    c_long.long_job = true;
+    let c_short = candidate("actor-short", "b");
+    if let EventKind::StudioCreated { candidates, .. } = &mut events[0].kind {
+        *candidates = vec![c_long, c_short];
+    }
+    events.extend([
+        ev(4, "director", cast("t1", "actor-long", "a")),
+        ev(5, "stage", role_started("actor-t1-c1", "bl-acme-shop-t1")),
+        ev(6, "director", task_created("t2", "feature", 1)),
+        ev(7, "director", cast("t2", "actor-short", "b")),
+        ev(8, "stage", role_started("actor-t2-c1", "bl-acme-shop-t2")),
+    ]);
+    let mut state = replay(&events);
+    let wanted = BTreeSet::from(["actor-t1-c1".to_string(), "actor-t2-c1".to_string()]);
+
+    // Base defaults: `nudge_after_s = 180`, `escalate_after_s = 600`.
+    // At 185s: only `actor-t2-c1` (`long_job = false`) gets `Nudge`.
+    let m1 = nudge::plan(
+        &state,
+        &wanted,
+        |_| Some(8_000),
+        |_| None,
+        |_| None,
+        188_000,
+    );
+    assert!(
+        matches!(
+            m1.as_slice(),
+            [Move::Nudge { step }] if step.owner == "actor-t2-c1"
+        ),
+        "{m1:?}"
+    );
+
+    // Deliver nudges to both at 1_800_000ms for clean 10x comparison:
+    // before delivery, verify `actor-t1-c1` nudges at 1_808_000ms (10 * 180s),
+    // never at 1_807_999ms.
+    let q2 = queue_nudge(&mut state, "actor-t2-c1", 7, "messages/7-nudge.md");
+    let seq = state.last_seq + 1;
+    apply(
+        &mut state,
+        &ev_at(
+            seq,
+            188_000,
+            "stage",
+            EventKind::MessageDelivered { target: q2 },
+        ),
+    );
+    assert!(
+        nudge::plan(
+            &state,
+            &wanted,
+            |r| Some(if r == "actor-t1-c1" { 5_000 } else { 190_000 }),
+            |_| None,
+            |_| None,
+            1_804_999
+        )
+        .iter()
+        .all(|m| match m {
+            Move::Nudge { step } => step.owner != "actor-t1-c1",
+            _ => true,
+        })
+    );
+    // At 370s: `actor-t2-c1` gets `NudgeAgain` (`190s + 180s`), while
+    // `actor-t1-c1` has not even reached first `Nudge`.
+    let m2 = nudge::plan(
+        &state,
+        &wanted,
+        |r| Some(if r == "actor-t1-c1" { 5_000 } else { 190_000 }),
+        |_| None,
+        |_| None,
+        370_000,
+    );
+    assert!(
+        matches!(
+            m2.as_slice(),
+            [Move::NudgeAgain { step }] if step.owner == "actor-t2-c1"
+        ),
+        "{m2:?}"
+    );
+    // Mark NudgeAgain sent and raise at 788s (`188s + 600s`) for `actor-t2-c1`.
+    let q2_again = queue_nudge(&mut state, "actor-t2-c1", 7, "messages/7-again.md");
+    let seq = state.last_seq + 1;
+    apply(
+        &mut state,
+        &ev_at(
+            seq,
+            370_000,
+            "stage",
+            EventKind::MessageDelivered { target: q2_again },
+        ),
+    );
+    // Deliver first nudge for `actor-t1-c1` at 1_805_000ms (10 * 180s past 5s):
+    // first verify `Move::Nudge` fires at 1_805_000ms.
+    let m_long_nudge = nudge::plan(
+        &state,
+        &wanted,
+        |r| Some(if r == "actor-t1-c1" { 5_000 } else { 190_000 }),
+        |_| None,
+        |_| None,
+        1_805_000,
+    );
+    assert!(
+        m_long_nudge
+            .iter()
+            .any(|m| matches!(m, Move::Nudge { step } if step.owner == "actor-t1-c1")),
+        "{m_long_nudge:?}"
+    );
+    assert!(
+        m_long_nudge
+            .iter()
+            .any(|m| matches!(m, Move::Raise { role, .. } if role == "actor-t2-c1")),
+        "{m_long_nudge:?}"
+    );
+    let q1 = queue_nudge(&mut state, "actor-t1-c1", 4, "messages/4-nudge.md");
+    let seq = state.last_seq + 1;
+    apply(
+        &mut state,
+        &ev_at(
+            seq,
+            1_805_000,
+            "stage",
+            EventKind::MessageDelivered { target: q1 },
+        ),
+    );
+
+    // No `NudgeAgain` for `actor-t1-c1` at +180s or +1_799s; fires at +1_800s (`3_605_000ms`).
+    assert!(
+        !nudge::plan(
+            &state,
+            &wanted,
+            |_| Some(1_805_000),
+            |_| None,
+            |_| None,
+            3_604_999
+        )
+        .iter()
+        .any(|m| matches!(m, Move::NudgeAgain { step } if step.owner == "actor-t1-c1"))
+    );
+    assert!(
+        nudge::plan(
+            &state,
+            &wanted,
+            |_| Some(1_805_000),
+            |_| None,
+            |_| None,
+            3_605_000
+        )
+        .iter()
+        .any(|m| matches!(m, Move::NudgeAgain { step } if step.owner == "actor-t1-c1"))
+    );
+    let q1_again = queue_nudge(&mut state, "actor-t1-c1", 4, "messages/4-again.md");
+    let seq = state.last_seq + 1;
+    apply(
+        &mut state,
+        &ev_at(
+            seq,
+            3_605_000,
+            "stage",
+            EventKind::MessageDelivered { target: q1_again },
+        ),
+    );
+
+    // Escalation (`Raise`) for `actor-t1-c1` waits 10 * 600s = 6_000s past
+    // the second nudge delivery (`3_605_000 + 6_000_000 = 9_605_000ms`).
+    assert!(
+        !nudge::plan(
+            &state,
+            &wanted,
+            |_| Some(3_605_000),
+            |_| None,
+            |_| None,
+            9_604_999
+        )
+        .iter()
+        .any(|m| matches!(m, Move::Raise { role, .. } if role == "actor-t1-c1"))
+    );
+    assert!(
+        nudge::plan(
+            &state,
+            &wanted,
+            |_| Some(3_605_000),
+            |_| None,
+            |_| None,
+            9_605_000
+        )
+        .iter()
+        .any(|m| matches!(m, Move::Raise { role, .. } if role == "actor-t1-c1"))
+    );
 }

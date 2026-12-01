@@ -1504,6 +1504,26 @@ fn a_read_only_card_view_draws_the_scroll_footer_without_card_keys() {
 }
 
 #[test]
+fn the_reader_footer_says_esc_close_when_it_has_room() {
+    // A bare `esc` in the reader footer left people unsure how to
+    // close a read-only view such as a studio's HALTED notice.
+    let view = CardView {
+        card: None,
+        title: "acme-shop · HALTED".into(),
+        lines: vec!["Studio `acme-shop` is halted.".into()],
+        scroll: 0,
+        ..CardView::default()
+    };
+    let area = Rect::new(0, 0, 80, 24);
+    let mut buf = Buffer::empty(area);
+    let drawn = crate::hollywood::render_view(&mut buf, area, &view, None, &palettes()[0]);
+    let b = border_of(&buf, drawn.area);
+    let strip = row_of(&buf, area, b.bottom() - 2);
+    assert!(strip.contains("esc close"), "wide footer: {strip}");
+    assert!(strip.contains(" y copy "), "chips kept: {strip}");
+}
+
+#[test]
 fn the_stage_and_ready_rows_compact_like_the_others() {
     // At mobile widths every waiting row draws `[k]` chips — the
     // stage and ready rows cannot keep their full labels while the

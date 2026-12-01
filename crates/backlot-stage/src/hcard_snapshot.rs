@@ -82,6 +82,8 @@ pub(crate) fn with_absolute(action: &CardAction, files: Option<&ResolvedFiles>) 
             title,
             repo,
             no_git,
+            members,
+            new_repos,
             ..
         } => CardAction::StudioNew {
             studio: studio.clone(),
@@ -94,6 +96,8 @@ pub(crate) fn with_absolute(action: &CardAction, files: Option<&ResolvedFiles>) 
                 .map(|p| p.to_string_lossy().into_owned())
                 .unwrap_or_default(),
             no_git: *no_git,
+            members: members.clone(),
+            new_repos: new_repos.clone(),
             snapshot: None,
         },
         CardAction::Cast { studio, .. } => CardAction::Cast {
@@ -123,6 +127,8 @@ pub(crate) fn to_card_local(
             title,
             repo,
             no_git,
+            members,
+            new_repos,
             ..
         } => {
             let brief = files
@@ -142,6 +148,8 @@ pub(crate) fn to_card_local(
                 cast: cast_rel.clone(),
                 brief: brief_rel.clone(),
                 no_git: *no_git,
+                members: members.clone(),
+                new_repos: new_repos.clone(),
                 snapshot: Some(snapshot),
             };
             let copies = vec![

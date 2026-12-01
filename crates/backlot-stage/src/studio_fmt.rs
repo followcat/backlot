@@ -21,6 +21,9 @@ pub(crate) fn studio_new(r: &StudioNewResult) -> String {
             "dry run: studio '{}' ('{}', repo {}) is valid — nothing recorded",
             r.studio, r.title, r.repo
         );
+        for line in &r.members_plan {
+            out.push_str(&format!("\n{line}"));
+        }
         if let Some(line) = &r.first_message {
             out.push_str(&format!("\nfirst message to the producer: {line}"));
         }

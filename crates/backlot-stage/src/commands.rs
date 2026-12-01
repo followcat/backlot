@@ -506,6 +506,155 @@ pub(crate) fn ask_cmd(by: EventBy, file: PathBuf) -> Result<PendingBuilder, Fail
     }))
 }
 
+/// Validate `Cmd::StudioNew` and, when `--member` or `--new-repo` are present,
+/// materialize `studios/<studio>/workspace/` under an uncommitted rollback guard.
+pub(crate) fn build_studio_new(
+    caller: &Caller,
+    cmd: Cmd,
+    env: &Env,
+    base: &Path,
+) -> Result<
+    (
+        PendingBuilder,
+        Option<crate::members_ops::MaterializedWorkspace>,
+    ),
+    Fail,
+> {
+    let Cmd::StudioNew {
+        title,
+        repo,
+        cast_file,
+        dry_run,
+        interactive,
+        mode,
+        kind,
+        init,
+        no_git,
+        members,
+        new_repos,
+        ask: _,
+        machine,
+    } = cmd
+    else {
+        unreachable!("build_studio_new only handles Cmd::StudioNew");
+    };
+    debug_assert!(!dry_run, "dry-run is answered in cli::run");
+    debug_assert!(!interactive, "--interactive is answered by the wizard");
+    // `hollywood` names the overseer's ledger beside `studios/` —
+    // a studio can never take it (D13).
+    if caller.studio == backlot_model::hollywood::HOLLYWOOD {
+        return Err(Fail::refused(
+            "the name 'hollywood' is reserved for the overseer",
+        ));
+    }
+    let has_members = !members.is_empty() || !new_repos.is_empty();
+    let cast = read_cast(&cast_file.expect("non-interactive parses require --cast"))?;
+    let (check_env, checks) = crate::checks::declarations(&cast.check_env, &cast.checks)?;
+    if has_members && !checks.is_empty() {
+        return Err(Fail::refused(
+            "[[checks]] need a single git repository — a workspace or no-git studio cannot run them",
+        ));
+    }
+    if has_members
+        && crate::store::studio_dir(base, &caller.studio)
+            .join("events.jsonl")
+            .is_file()
+    {
+        return Err(Fail::refused(format!(
+            "a studio named '{}' already exists",
+            caller.studio
+        )));
+    }
+    let check_runners_fn = || -> Result<(), Fail> {
+        // A machine studio runs on that machine, never on the hub, so
+        // skip hub runner probing and `[runner_env]` writes.
+        if machine.is_some() {
+            return Ok(());
+        }
+        let scope = crate::runners::detect::scope(env);
+        let mut stderr = std::io::stderr();
+        crate::wizard_paths::ensure_runner_paths(
+            base,
+            &cast_runners(&cast),
+            env,
+            &mut |runner| crate::runners::detect::find(runner, &scope),
+            &mut stderr,
+        )
+    };
+    let mut guard = None;
+    let (repo, binding) = if has_members {
+        check_runners_fn()?;
+        let canon_members = crate::members::canonicalize_members(&members)?;
+        let g = crate::members_ops::materialize(
+            base,
+            &caller.studio,
+            &canon_members,
+            &new_repos,
+            &mut crate::gitcmd::real_git,
+        )?;
+        let ws = crate::args_studio::canonical_repo(
+            &crate::members::workspace_dir(base, &caller.studio).to_string_lossy(),
+        );
+        guard = Some(g);
+        let binding = crate::paths::check(&ws, false, false)?;
+        (ws, binding)
+    } else {
+        let repo = crate::args_studio::canonical_repo(
+            &repo.expect("non-interactive parses require --repo"),
+        );
+        let binding = match std::path::Path::new(&repo).is_dir() {
+            true => crate::paths::check(&repo, init, no_git)?,
+            false => crate::paths::Binding::default(),
+        };
+        check_runners_fn()?;
+        (repo, binding)
+    };
+    crate::paths::initialize(&repo, &binding.members, binding.no_git, init)?;
+    let members = binding.members.clone();
+    let push = build_push_policy(&cast.push, &repo, &members, binding.no_git);
+    let by = caller.by();
+    let builder: PendingBuilder = Box::new(move |_, _| {
+        Ok(pending(
+            EventKind::StudioCreated {
+                title: title.expect("non-interactive parses require --title"),
+                repo,
+                members,
+                no_git: binding.no_git,
+                // `--mode` on the command line wins over the cast file's
+                // `mode`; both default to standard.
+                mode: mode.or(cast.mode).unwrap_or_default(),
+                studio_kind: kind,
+                roles: Box::new(RoleConfigs {
+                    producer: cast.producer,
+                    director: cast.director,
+                    writer: cast.writer,
+                    supervisor: cast.supervisor,
+                }),
+                candidates: cast.candidates,
+                rework_cap: cast.rework_cap.unwrap_or_else(default_rework_cap),
+                stall_limit_s: cast.stall_limit_s.unwrap_or_else(default_stall_limit_s),
+                nudge_after_s: cast.nudge_after_s.unwrap_or_else(default_nudge_after_s),
+                escalate_after_s: cast
+                    .escalate_after_s
+                    .unwrap_or_else(default_escalate_after_s),
+                check_env,
+                checks,
+                task_budget_s: cast.task_budget_s,
+                limits: cast.limits,
+                max_actors: cast.max_actors.unwrap_or_else(default_max_actors),
+                push,
+                design_gate: cast
+                    .design_gate
+                    .unwrap_or_else(DesignGate::default_for_new_studio),
+                machine,
+            },
+            by,
+            Vec::new(),
+        ))
+    });
+    Ok((builder, guard))
+}
+
 /// Parse and pre-check the command; the returned closure runs under
 /// the append lock with the replayed state and the seq it will get.
 /// `env` and `base` serve `studio new`'s `[runner_env]` PATH write.
@@ -550,107 +699,13 @@ pub fn build(caller: &Caller, cmd: Cmd, env: &Env, base: &Path) -> Result<Pendin
         | Cmd::RepoNote(..) => {
             unreachable!("Hollywood's, design's, decide's and repo-note's own handlers append outside commands::build")
         }
-        Cmd::StudioNew {
-            title,
-            repo,
-            cast_file,
-            dry_run,
-            interactive,
-            mode,
-            kind,
-            init,
-            no_git,
-            // The first message is `exec_event`'s own second append —
-            // `build` records only `studio.created`.
-            ask: _,
-            machine,
-        } => {
-            debug_assert!(!dry_run, "dry-run is answered in cli::run");
-            debug_assert!(!interactive, "--interactive is answered by the wizard");
-            // `hollywood` names the overseer's ledger beside
-            // `studios/` — a studio can never take it (D13).
-            if caller.studio == backlot_model::hollywood::HOLLYWOOD {
-                return Err(Fail::refused(
-                    "the name 'hollywood' is reserved for the overseer",
-                ));
-            }
-            let cast = read_cast(&cast_file.expect("non-interactive parses require --cast"))?;
-            let (check_env, checks) = crate::checks::declarations(&cast.check_env, &cast.checks)?;
-            // The shape check runs again at launch on this machine
-            // (D4) — the ledger records what is, not what the pick
-            // saw. Member repositories are the event's `members`;
-            // `--init`'s `git init` and every empty repository's
-            // initial commit run before the record lands. A path
-            // that does not exist yet binds nothing today, as
-            // before: the stage's `not a git repository` attention
-            // names it at the first role start.
-            let repo = crate::args_studio::canonical_repo(
-                &repo.expect("non-interactive parses require --repo"),
+        cmd @ Cmd::StudioNew { .. } => {
+            let (builder, guard) = build_studio_new(caller, cmd, env, base)?;
+            debug_assert!(
+                guard.is_none(),
+                "multi-member StudioNew must run via build_studio_new to hold rollback guard"
             );
-            let binding = match std::path::Path::new(&repo).is_dir() {
-                true => crate::paths::check(&repo, init, no_git)?,
-                false => crate::paths::Binding::default(),
-            };
-            // The picker's offer must launch: a cast that did not
-            // come through the wizard gets the same `[runner_env]`
-            // PATH write — a runner only the login shell or a
-            // well-known dir reaches launches on its own directory.
-            // Before the repo's own writes, so a failed write leaves
-            // nothing behind. A machine studio runs on that machine,
-            // never on the hub, so skip hub runner probing/config writes.
-            if machine.is_none() {
-                let scope = crate::runners::detect::scope(env);
-                let mut stderr = std::io::stderr();
-                crate::wizard_paths::ensure_runner_paths(
-                    base,
-                    &cast_runners(&cast),
-                    env,
-                    &mut |runner| crate::runners::detect::find(runner, &scope),
-                    &mut stderr,
-                )?;
-            }
-            crate::paths::initialize(&repo, &binding.members, binding.no_git, init)?;
-            let members = binding.members.clone();
-            let push = build_push_policy(&cast.push, &repo, &members, binding.no_git);
-            Ok(Box::new(move |_, _| {
-                Ok(pending(
-                    EventKind::StudioCreated {
-                        title: title.expect("non-interactive parses require --title"),
-                        repo,
-                        members,
-                        no_git: binding.no_git,
-                        // `--mode` on the command line wins over the
-                        // cast file's `mode`; both default to standard.
-                        mode: mode.or(cast.mode).unwrap_or_default(),
-                        studio_kind: kind,
-                        roles: Box::new(RoleConfigs {
-                            producer: cast.producer,
-                            director: cast.director,
-                            writer: cast.writer,
-                            supervisor: cast.supervisor,
-                        }),
-                        candidates: cast.candidates,
-                        rework_cap: cast.rework_cap.unwrap_or_else(default_rework_cap),
-                        stall_limit_s: cast.stall_limit_s.unwrap_or_else(default_stall_limit_s),
-                        nudge_after_s: cast.nudge_after_s.unwrap_or_else(default_nudge_after_s),
-                        escalate_after_s: cast
-                            .escalate_after_s
-                            .unwrap_or_else(default_escalate_after_s),
-                        check_env,
-                        checks,
-                        task_budget_s: cast.task_budget_s,
-                        limits: cast.limits,
-                        max_actors: cast.max_actors.unwrap_or_else(default_max_actors),
-                        push,
-                        design_gate: cast
-                            .design_gate
-                            .unwrap_or_else(DesignGate::default_for_new_studio),
-                        machine,
-                    },
-                    by,
-                    Vec::new(),
-                ))
-            }))
+            Ok(builder)
         }
         Cmd::ReqRevise { source, summary } => {
             let file = source_file(&source)?;

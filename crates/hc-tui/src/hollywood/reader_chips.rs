@@ -237,14 +237,26 @@ pub(super) fn draw_action_strip(
         chips_w + tail_gap + display_width(t)
     };
 
-    let (chosen, short, gap, tail_gap, suffix) = if measure_tier(&tier0, false, 2, 4, tail) <= avail
-    {
-        (tier0, false, 2usize, 4usize, tail)
-    } else if measure_tier(&tier1, false, 1, 2, tail) <= avail {
-        (tier1, false, 1usize, 2usize, tail)
+    // A bare `esc` doesn't say what it does: spell out `esc close`
+    // whenever the full row has room for it, and fall back to the bare
+    // key before dropping any chip.
+    let tail_close = format!("{tail} close");
+    let tail_full = if tail.ends_with("esc") {
+        tail_close.as_str()
     } else {
-        (tier2, true, 1usize, 2usize, "? keys")
+        tail
     };
+
+    let (chosen, short, gap, tail_gap, suffix) =
+        if measure_tier(&tier0, false, 2, 4, tail_full) <= avail {
+            (tier0, false, 2usize, 4usize, tail_full)
+        } else if measure_tier(&tier0, false, 2, 4, tail) <= avail {
+            (tier0, false, 2usize, 4usize, tail)
+        } else if measure_tier(&tier1, false, 1, 2, tail) <= avail {
+            (tier1, false, 1usize, 2usize, tail)
+        } else {
+            (tier2, true, 1usize, 2usize, "? keys")
+        };
 
     let mut cx = base_x;
     let right_limit = base_x + avail as u16;

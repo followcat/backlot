@@ -317,6 +317,8 @@ pub(crate) fn run_io(
                 kind: args.kind,
                 init,
                 no_git: false,
+                members: Vec::new(),
+                new_repos: Vec::new(),
                 ask: None,
                 machine: args.machine.clone(),
             },

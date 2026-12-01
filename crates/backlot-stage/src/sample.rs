@@ -44,6 +44,34 @@ pub(crate) struct Raise<'a> {
 }
 
 impl Stage {
+    /// Classify any newly observed `role.progress` line once against
+    /// whether `role`'s live runner state was `Working` when written.
+    pub(crate) fn observe_progress(
+        &self,
+        studio: &str,
+        state: &backlot_model::state::StudioState,
+        role: &str,
+        was_working: bool,
+    ) {
+        let Some(last) = state.last_by_role.get(role) else {
+            return;
+        };
+        if last.kind != "role.progress" {
+            return;
+        }
+        let pair = (studio.to_string(), role.to_string());
+        let mut seen = self.seen_progress_seq.borrow_mut();
+        if seen.get(&pair).is_some_and(|&s| last.seq <= s) {
+            return;
+        }
+        seen.insert(pair.clone(), last.seq);
+        if was_working {
+            self.working_progress
+                .borrow_mut()
+                .insert(pair, last.clone());
+        }
+    }
+
     /// Read one live role's visible screen into the `work` map, at
     /// most once a second per role. A refused read — the terminal
     /// raced away — keeps the last value. The same text feeds the
@@ -153,6 +181,10 @@ impl Stage {
             screen: screen_work,
             now_ms,
         });
+        let prev_work = self.work.borrow().get(&pair).copied();
+        let was_working = prev_work == Some(backlot_model::summary::Work::Working)
+            || work == backlot_model::summary::Work::Working;
+        self.observe_progress(studio, w.state, w.role, was_working);
         self.work.borrow_mut().insert(pair.clone(), work);
         // The send gate's screen-stability track — same screen, same
         // `same_since`; a new screen resets the window.

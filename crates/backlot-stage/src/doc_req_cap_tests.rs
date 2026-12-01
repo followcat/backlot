@@ -387,6 +387,8 @@ async fn ack_and_result_size_caps_hold_under_large_payloads() {
                         cast: "drafts/huge/cast.toml".into(),
                         brief: "drafts/huge/brief.md".into(),
                         no_git: true,
+                        members: Vec::new(),
+                        new_repos: Vec::new(),
                         snapshot: None,
                     },
                     why: "size test".into(),

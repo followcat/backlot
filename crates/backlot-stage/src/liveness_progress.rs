@@ -268,7 +268,7 @@ pub(crate) fn evaluate_no_progress(
     let active_ms = now_ms
         .saturating_sub(stretch_start_ms)
         .saturating_sub(excluded_ms);
-    let threshold_ms = u64::from(state.stall_limit_s()).saturating_mul(2_000);
+    let threshold_ms = state.stall_limit_ms(role).saturating_mul(2);
     if active_ms < threshold_ms {
         return None;
     }

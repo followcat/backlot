@@ -84,6 +84,10 @@ impl NewHollywoodEvent {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[expect(
+    clippy::large_enum_variant,
+    reason = "CardProposed embeds CardAction inline for flat ledger JSON"
+)]
 #[serde(tag = "kind")]
 pub enum HollywoodKind {
     /// A proposed change; `action`, `why` and `base` are the card.
@@ -322,6 +326,13 @@ pub enum CardAction {
         /// that predate the field and on every other shape.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         no_git: bool,
+        /// Existing member repositories materialized as linked
+        /// worktrees inside `<studio>/workspace/`.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        members: Vec<crate::members::MemberSpec>,
+        /// New repositories initialized inside `<studio>/workspace/`.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        new_repos: Vec<crate::members::NewRepoSpec>,
         /// The proposer's own files and their hashes — the staleness
         /// check for what `cast` and `brief` were copied from.
         #[serde(default, skip_serializing_if = "Option::is_none")]

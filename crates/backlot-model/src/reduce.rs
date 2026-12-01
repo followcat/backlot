@@ -31,7 +31,11 @@ pub fn apply(state: &mut StudioState, event: &Event) {
             ts_ms: ts,
             kind: event.kind.name().into(),
         };
-        if !matches!(event.kind, EventKind::RoleProgress { .. }) {
+        let counts_as_act = match &event.kind {
+            EventKind::RoleProgress { text, .. } => crate::progress::is_job_progress(text),
+            _ => true,
+        };
+        if counts_as_act {
             state
                 .last_act_by_role
                 .insert(event.by.role.clone(), last.clone());

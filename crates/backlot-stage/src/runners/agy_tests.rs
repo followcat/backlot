@@ -362,6 +362,87 @@ fn git(dir: &std::path::Path, args: &[&str]) {
 }
 
 #[test]
+fn settings_file_is_excluded_even_when_an_earlier_launch_wrote_it() {
+    // An earlier launch left `.agy-settings.json` in the work area
+    // without an exclude, so a readonly audit saw a dirty tree.
+    let dir = tmp("settings-exclude");
+    let repo = dir.join("repo");
+    fs::create_dir_all(&repo).unwrap();
+    git(&repo, &["init", "-b", "main"]);
+    fs::write(repo.join("f"), "base\n").unwrap();
+    git(&repo, &["add", "."]);
+    git(&repo, &["commit", "-m", "base"]);
+    let wt = dir.join("wt");
+    git(
+        &repo,
+        &["worktree", "add", "-b", "wt", wt.to_str().unwrap()],
+    );
+    fs::write(wt.join(".agy-settings.json"), "{}\n").unwrap();
+    let prep = AgyPrep {
+        settings: wt.join(".agy-settings.json"),
+        hooks: wt.join(".agents/hooks.json"),
+        signals: dir.join("signals.jsonl"),
+        trusted_workspaces: vec![wt.clone()],
+        allow: Vec::new(),
+        readonly: true,
+    };
+    assert_eq!(prepare(&prep).unwrap(), None);
+    let exclude = fs::read_to_string(repo.join(".git/info/exclude")).unwrap();
+    assert!(
+        exclude.lines().any(|l| l.trim() == ".agy-settings.json"),
+        "{exclude}"
+    );
+    let status = std::process::Command::new("git")
+        .arg("-C")
+        .arg(&wt)
+        .args(["status", "--porcelain", "--untracked-files=all"])
+        .output()
+        .unwrap();
+    let status_out = String::from_utf8_lossy(&status.stdout);
+    assert!(
+        status_out.trim().is_empty(),
+        "work area stays clean: {status_out}"
+    );
+
+    // A second launch adds no duplicate line.
+    assert_eq!(prepare(&prep).unwrap(), None);
+    let again = fs::read_to_string(repo.join(".git/info/exclude")).unwrap();
+    assert_eq!(
+        again
+            .lines()
+            .filter(|l| l.trim() == ".agy-settings.json")
+            .count(),
+        1,
+        "{again}"
+    );
+}
+
+#[test]
+fn a_tracked_settings_file_is_not_excluded() {
+    let dir = tmp("settings-tracked");
+    let repo = dir.join("repo");
+    fs::create_dir_all(&repo).unwrap();
+    git(&repo, &["init", "-b", "main"]);
+    fs::write(repo.join(".agy-settings.json"), "{}\n").unwrap();
+    git(&repo, &["add", "."]);
+    git(&repo, &["commit", "-m", "base"]);
+    let prep = AgyPrep {
+        settings: repo.join(".agy-settings.json"),
+        hooks: repo.join(".agents/hooks.json"),
+        signals: dir.join("signals.jsonl"),
+        trusted_workspaces: vec![repo.clone()],
+        allow: Vec::new(),
+        readonly: false,
+    };
+    prepare(&prep).unwrap();
+    let exclude = fs::read_to_string(repo.join(".git/info/exclude")).unwrap_or_default();
+    assert!(
+        !exclude.lines().any(|l| l.trim() == ".agy-settings.json"),
+        "{exclude}"
+    );
+}
+
+#[test]
 fn hooks_file_splices_byte_exact_excludes_worktree_and_skips_tracked() {
     let dir = tmp("hooks-git");
     let repo = dir.join("repo");
@@ -871,6 +952,7 @@ async fn stage_studio_launches_fresh_resume_and_recast_trust_work_area() {
             model: agy_actor.model.clone(),
             effort: agy_actor.effort.clone(),
             permission_profile: agy_actor.permission_profile.clone(),
+            long_job: false,
         }],
         rework_cap: 2,
         stall_limit_s: 600,

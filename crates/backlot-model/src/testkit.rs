@@ -43,6 +43,7 @@ pub fn candidate(name: &str, tag: &str) -> Candidate {
         model: a.model,
         effort: a.effort,
         permission_profile: a.permission_profile,
+        long_job: false,
     }
 }
 

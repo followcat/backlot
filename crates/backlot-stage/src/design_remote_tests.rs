@@ -53,6 +53,7 @@ fn seed_design_studio(base: &Path) {
                         model: "model-f".into(),
                         effort: Some("medium".into()),
                         permission_profile: "standard".into(),
+                        long_job: false,
                     }],
                     rework_cap: 3,
                     stall_limit_s: 300,
