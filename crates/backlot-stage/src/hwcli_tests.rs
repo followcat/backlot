@@ -64,3 +64,31 @@ fn every_listed_command_is_pre_allowed() {
         assert!(allowed, "`{prefix}` is not pre-allowed: {allow:?}");
     }
 }
+
+/// The generated CLI reference carries the four studio read commands and
+/// never advertises `--ask` or `--note` on `backlot tell producer`.
+#[test]
+fn reference_includes_four_reads_and_omits_ask_note_on_tell_producer() {
+    let generated = generate();
+    for cmd in [
+        "backlot msg show",
+        "backlot report show",
+        "backlot scorecard",
+        "backlot design show",
+    ] {
+        assert!(generated.contains(cmd), "missing `{cmd}`:\n{generated}");
+    }
+    let tell_line = generated
+        .lines()
+        .find(|l| l.contains("backlot tell producer"))
+        .expect("missing tell producer line");
+    assert!(!tell_line.contains("--ask"), "{tell_line}");
+    assert!(!tell_line.contains("--note"), "{tell_line}");
+    let tell_flags = generated
+        .lines()
+        .skip_while(|l| !l.contains("backlot tell producer"))
+        .nth(1)
+        .expect("missing tell producer flags line");
+    assert!(!tell_flags.contains("--ask"), "{tell_flags}");
+    assert!(!tell_flags.contains("--note"), "{tell_flags}");
+}

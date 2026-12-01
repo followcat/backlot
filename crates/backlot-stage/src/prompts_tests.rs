@@ -496,6 +496,7 @@ fn hollywood_prompt_commands_parse_and_stay_preallowed() {
         let inner = rule
             .strip_prefix("Bash(")
             .or_else(|| rule.strip_prefix("Shell("))
+            .or_else(|| rule.strip_prefix("Exec("))
             .unwrap_or(rule);
         inner
             .trim_end_matches(')')
@@ -522,6 +523,38 @@ fn hollywood_prompt_commands_parse_and_stay_preallowed() {
         .iter()
         .map(|r| rule_prefix(r).to_string())
         .collect();
+    let cline: Vec<String> = crate::runners::cline::allow_commands("hollywood", &[]);
+    let devin: Vec<String> = crate::runners::devin::hollywood_allow_rules()
+        .iter()
+        .map(|r| rule_prefix(r).to_string())
+        .collect();
+    let env = BTreeMap::new();
+    let agy_launch = crate::runners::agy::plan(
+        &backlot_model::ActorIdentity {
+            runner: "agy".into(),
+            runner_version: None,
+            model: "m".into(),
+            effort: Some("high".into()),
+            permission_profile: "standard".into(),
+        },
+        &crate::runners::LaunchCtx {
+            terminal: "bl-hollywood",
+            cwd: "/state/hollywood",
+            prompt: None,
+            resume: None,
+            studio_dir: "/state/hollywood",
+            stage_env: &env,
+            role: "hollywood",
+            checks: &[],
+            answer_trust: true,
+            machine: false,
+        },
+    )
+    .unwrap();
+    let agy = match agy_launch.prep {
+        Some(crate::runners::Prep::Agy(p)) => p.allow,
+        _ => panic!("expected agy prep"),
+    };
 
     // Every backticked `backlot` span parses — a renamed flag or
     // action fails here, not in front of an agent.
@@ -564,6 +597,10 @@ fn hollywood_prompt_commands_parse_and_stay_preallowed() {
         // and the Hollywood verbs need only their prefix; `tell` and
         // `studio new` are pinned to what the gate allows.
         let concrete = match prefix {
+            "backlot msg show" => "backlot msg show 1 --studio acme-shop",
+            "backlot report show" => "backlot report show --studio acme-shop --file reports/r1.md",
+            "backlot scorecard" => "backlot scorecard --studio acme-shop",
+            "backlot design show" => "backlot design show --studio acme-shop",
             "backlot tell" => "backlot tell producer --file m.md",
             "backlot progress" => "backlot progress \"working\"",
             "backlot studio new" => {
@@ -587,6 +624,10 @@ fn hollywood_prompt_commands_parse_and_stay_preallowed() {
         match cmd {
             args::Cmd::Status { .. }
             | args::Cmd::Records { .. }
+            | args::Cmd::MsgShow { .. }
+            | args::Cmd::ReportShow { .. }
+            | args::Cmd::Scorecard { .. }
+            | args::Cmd::Design(args::DesignCmd::Show { .. })
             | args::Cmd::Hollywood(_)
             | args::Cmd::Guide { .. }
             | args::Cmd::Progress { .. } => {}
@@ -603,6 +644,10 @@ fn hollywood_prompt_commands_parse_and_stay_preallowed() {
         // cast set` as their `--dry-run` form; `progress` as `backlot
         // progress`.
         let allowed_form = match prefix {
+            "backlot msg show"
+            | "backlot report show"
+            | "backlot scorecard"
+            | "backlot design show" => prefix,
             "backlot tell" => "backlot tell producer",
             "backlot progress" => "backlot progress",
             "backlot studio new" => "backlot studio new --dry-run",
@@ -615,6 +660,9 @@ fn hollywood_prompt_commands_parse_and_stay_preallowed() {
             ("claude", &claude),
             ("cursor", &cursor),
             ("cmd", &cmd_runner),
+            ("cline", &cline),
+            ("devin", &devin),
+            ("agy", &agy),
         ] {
             assert!(
                 covered(rules, allowed_form),
