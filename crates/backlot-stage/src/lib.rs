@@ -209,6 +209,7 @@ mod verbs_fmt;
 mod verbs_hwood;
 mod verdict_horizon;
 mod verdict_notice;
+pub mod version;
 mod watch;
 mod watchdog;
 mod wizard;

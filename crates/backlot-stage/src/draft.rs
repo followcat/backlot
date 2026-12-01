@@ -90,6 +90,11 @@ pub(crate) fn check_for_machine(
     machine: bool,
 ) -> Result<Binding, Fail> {
     check_name_free(base, name)?;
+    if machine && name == crate::workareas::RESERVED_MACHINE_STUDIO {
+        return Err(Fail::refused(
+            "studio name 'bin' is reserved for machine studios (shared binary dir .../remote/bin)",
+        ));
+    }
     // The check runs where the repository lives; a remote draft never
     // canonicalizes a hub path against the client.
     let repo = crate::args_studio::canonical_repo(repo);

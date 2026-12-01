@@ -473,3 +473,36 @@ fn studio_new_refuses_a_bad_machine_name() {
         );
     }
 }
+
+/// `bin` is a valid hub studio name, but is reserved when `--machine` is set
+/// because `<state>/backlot/remote/bin/backlot` holds the machine's binary.
+#[test]
+fn studio_new_refuses_bin_for_machine_studio() {
+    let (scratch, mut env) = scratch();
+    env.vars.remove("BACKLOT_STUDIO");
+    let cast = fixture(&scratch, "cast.toml", CAST_TOML);
+    for dry in [false, true] {
+        let mut args = vec![
+            "studio".into(),
+            "new".into(),
+            "--studio".into(),
+            "bin".into(),
+            "--title".into(),
+            "Bin".into(),
+            "--repo".into(),
+            "/home/user/acme-shop".into(),
+            "--cast".into(),
+            cast.clone(),
+            "--machine".into(),
+            "host-b".into(),
+        ];
+        if dry {
+            args.push("--dry-run".into());
+        }
+        let err = crate::cli::run(&args, &env).unwrap_err();
+        assert!(
+            matches!(err, crate::cli::Fail::Refused(ref m) if m.contains("reserved")),
+            "dry={dry}: {err:?}"
+        );
+    }
+}

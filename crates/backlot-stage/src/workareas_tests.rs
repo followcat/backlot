@@ -866,3 +866,24 @@ fn a_no_git_studio_shares_the_bound_path() {
         PathBuf::from("/plain")
     );
 }
+
+#[test]
+fn shared_machine_bin_lives_beside_studio_bases_and_refuses_bin_studio() {
+    assert_eq!(
+        machine_bin_dir("/home/user/.local/state/"),
+        "/home/user/.local/state/backlot/remote/bin"
+    );
+    assert_eq!(
+        machine_bin_path("/home/user/.local/state"),
+        "/home/user/.local/state/backlot/remote/bin/backlot"
+    );
+    assert_eq!(
+        machine_bin_for_base("/home/user/.local/state/backlot/remote/acme/"),
+        "/home/user/.local/state/backlot/remote/bin/backlot"
+    );
+    let err = machine_base_from("/home/user/.local/state", "bin").unwrap_err();
+    match err {
+        AreaFail::Git(msg) => assert!(msg.contains("reserved"), "{msg}"),
+        other => panic!("unexpected: {other:?}"),
+    }
+}

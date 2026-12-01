@@ -680,13 +680,10 @@ impl Stage {
             }
             None => &*self.driver,
         };
-        // The `backlot` a machine role's shims and hooks name: the
-        // machine's `<base>/bin/backlot` until slice 8 installs one; a hub
-        // role's is this exe's directory (unchanged).
-        // B4 slice 8: install the hub's own `backlot` at `<base>/bin/backlot`.
-        let machine_backlot = base
-            .as_deref()
-            .map(|b| format!("{}/bin/backlot", b.trim_end_matches('/')));
+        // The `backlot` a machine role's shims and hooks name: one shared
+        // executable per machine at `<machine state>/backlot/remote/bin/backlot`,
+        // beside `…/remote/<studio>/` (B4 slice 8).
+        let machine_backlot = base.as_deref().map(workareas::machine_bin_for_base);
         // The role's files — runner prep, hook settings/signals, guard
         // shims — are written before `terminal.run`. A hub role writes
         // them on the hub through `self.driver`; a machine role writes

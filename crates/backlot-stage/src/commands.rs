@@ -547,6 +547,11 @@ pub(crate) fn build_studio_new(
             "the name 'hollywood' is reserved for the overseer",
         ));
     }
+    if machine.is_some() && caller.studio == crate::workareas::RESERVED_MACHINE_STUDIO {
+        return Err(Fail::refused(
+            "studio name 'bin' is reserved for machine studios (shared binary dir .../remote/bin)",
+        ));
+    }
     let has_members = !members.is_empty() || !new_repos.is_empty();
     let cast = read_cast(&cast_file.expect("non-interactive parses require --cast"))?;
     let (check_env, checks) = crate::checks::declarations(&cast.check_env, &cast.checks)?;
