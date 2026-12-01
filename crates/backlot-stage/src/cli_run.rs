@@ -34,6 +34,9 @@ pub(crate) fn run_stdin_with_host(
     if matches!(cmd, Cmd::StudioCheck(_)) {
         crate::proc_guard::check_cli_gate(crate::proc_guard::CliVerb::StudioCheck, &common, env)?;
     }
+    if matches!(cmd, Cmd::StudioCoach { .. }) {
+        crate::proc_guard::check_cli_gate(crate::proc_guard::CliVerb::StudioCoach, &common, env)?;
+    }
     // `-` and `--stdin` are one stream: stage them before the server
     // route, the reads, the wizard or the write can ask for them again.
     let _staged = crate::stdin_stage::materialize(&mut cmd, stdin)?;

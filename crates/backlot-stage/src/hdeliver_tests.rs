@@ -186,6 +186,8 @@ async fn person_lane_delivers_inline_merged_before_notices_with_footer() {
             file: None,
             source_seq: None,
             about: None,
+            purpose: None,
+            signal: None,
         },
     );
     write_hev(
@@ -200,6 +202,8 @@ async fn person_lane_delivers_inline_merged_before_notices_with_footer() {
             file: None,
             source_seq: None,
             about: None,
+            purpose: None,
+            signal: None,
         },
     );
 
@@ -300,6 +304,8 @@ async fn answers_flag_marks_message_seen_and_skips_delivery() {
             file: None,
             source_seq: None,
             about: None,
+            purpose: None,
+            signal: None,
         },
     );
     write_hev(
@@ -347,6 +353,8 @@ async fn answers_flag_marks_message_seen_and_skips_delivery() {
                     file: None,
                     source_seq: None,
                     about: None,
+                    purpose: None,
+                    signal: None,
                 },
             ),
             files: Vec::new(),

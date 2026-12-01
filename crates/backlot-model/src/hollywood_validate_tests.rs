@@ -243,6 +243,8 @@ fn message_directions_are_fixed() {
         file: None,
         source_seq: None,
         about: None,
+        purpose: None,
+        signal: None,
     };
     assert!(validate(&state, &nhw("user", msg("hollywood", None))).is_ok());
     assert!(validate(&state, &nhw("hollywood", msg("user", None))).is_ok());
@@ -365,6 +367,8 @@ fn message_seen_validates_role_sender_and_status() {
         file: None,
         source_seq: None,
         about: None,
+        purpose: None,
+        signal: None,
     };
     apply(&mut state, &hev(1, "user", user_msg("queued")));
     apply(
@@ -379,6 +383,8 @@ fn message_seen_validates_role_sender_and_status() {
                 file: Some("messages/2-prompt.md".into()),
                 source_seq: Some(9),
                 about: None,
+                purpose: None,
+                signal: None,
             },
         ),
     );

@@ -308,6 +308,9 @@ pub(crate) struct Stage {
     /// `<state_dir>/config.toml` and user config (`hook_capture` on by
     /// default).
     pub(crate) design_cfg: std::cell::Cell<Option<config::DesignCfg>>,
+    /// The `[hollywood]` coach timing config layered across `<state_dir>/config.toml`
+    /// and user config (`open_producer_ask_timeout_s`, default 300s).
+    pub(crate) hcoach_cfg: std::cell::Cell<Option<config::HollywoodCoachCfg>>,
     /// Hollywood-pass error lines already printed — same once-per-
     /// message rule as `logged`, kept apart so `&self` passes can use it.
     pub(crate) hlogged: std::cell::RefCell<BTreeSet<String>>,
@@ -463,6 +466,14 @@ impl Stage {
         let state_dir = (!self.state_dir.is_empty()).then(|| Path::new(&self.state_dir));
         match config::design_layered(state_dir, &self.env_vars) {
             Ok(cfg) => self.design_cfg.set(Some(cfg)),
+            Err(e) => {
+                if self.hlogged.borrow_mut().insert(e.clone()) {
+                    crate::stagelog::stage_log!("{e}");
+                }
+            }
+        }
+        match config::hollywood_coach_layered(state_dir, &self.env_vars) {
+            Ok(cfg) => self.hcoach_cfg.set(Some(cfg)),
             Err(e) => {
                 if self.hlogged.borrow_mut().insert(e.clone()) {
                     crate::stagelog::stage_log!("{e}");
@@ -1223,6 +1234,7 @@ impl Stage {
             hcfg: std::cell::RefCell::new(None),
             stage_cfg: std::cell::Cell::new(config::StageCfg::default()),
             design_cfg: std::cell::Cell::new(None),
+            hcoach_cfg: std::cell::Cell::new(None),
             hlogged: std::cell::RefCell::new(BTreeSet::new()),
             hprompt: std::cell::RefCell::new(None),
             hprompt_is_question: std::cell::Cell::new(false),
@@ -1382,6 +1394,7 @@ async fn run_impl(
         hcfg: std::cell::RefCell::new(None),
         stage_cfg: std::cell::Cell::new(config::StageCfg::default()),
         design_cfg: std::cell::Cell::new(None),
+        hcoach_cfg: std::cell::Cell::new(None),
         hlogged: std::cell::RefCell::new(BTreeSet::new()),
         hprompt: std::cell::RefCell::new(None),
         hprompt_is_question: std::cell::Cell::new(false),

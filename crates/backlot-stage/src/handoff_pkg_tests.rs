@@ -57,6 +57,8 @@ fn builds_and_writes_0600_handoff_brief_with_cards_queued_unanswered_and_memory(
                 file: None,
                 source_seq: None,
                 about: None,
+                purpose: None,
+                signal: None,
             },
         ),
     );
@@ -77,6 +79,8 @@ fn builds_and_writes_0600_handoff_brief_with_cards_queued_unanswered_and_memory(
                 file: None,
                 source_seq: None,
                 about: None,
+                purpose: None,
+                signal: None,
             },
         ),
     );

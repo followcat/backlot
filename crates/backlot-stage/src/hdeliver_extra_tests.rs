@@ -200,6 +200,8 @@ async fn passive_context_never_wakes_and_rides_once_and_long_person_overflows_to
             file: None,
             source_seq: None,
             about: None,
+            purpose: None,
+            signal: None,
         },
     );
     write_hev(
@@ -214,6 +216,8 @@ async fn passive_context_never_wakes_and_rides_once_and_long_person_overflows_to
             file: None,
             source_seq: None,
             about: None,
+            purpose: None,
+            signal: None,
         },
     );
     open_stage_gate(&stage, 1_000, 15_000);
@@ -242,6 +246,8 @@ async fn passive_context_never_wakes_and_rides_once_and_long_person_overflows_to
             file: None,
             source_seq: None,
             about: None,
+            purpose: None,
+            signal: None,
         },
     );
     open_stage_gate(&stage, 1_000, 22_000);
@@ -323,6 +329,8 @@ fn scoped_person(seq: u64, about: Option<&str>, text: &str) -> backlot_model::ho
         text: Some(text.into()),
         file: None,
         source_seq: None,
+        purpose: None,
+        signal: None,
         delivered: false,
         dropped: false,
         seen: false,

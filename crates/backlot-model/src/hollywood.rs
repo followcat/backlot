@@ -170,6 +170,14 @@ pub enum HollywoodKind {
         /// mirror's owning studio.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         about: Option<String>,
+        /// `"coach"` when mirroring a `hollywood coach` send; absent
+        /// for user tells, producer tells and stage notices.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        purpose: Option<String>,
+        /// Coach signal name (`unverified_delivery`, `rework_spiral`,
+        /// `open_producer_ask`, `other`) when `purpose == "coach"`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        signal: Option<String>,
     },
     /// The stage's lifecycle word for Hollywood's own terminal (H3):
     /// `started` when the stage ran or adopted it, `resumed` after a

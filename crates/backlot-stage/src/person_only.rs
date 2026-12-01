@@ -18,6 +18,7 @@ pub(crate) enum GuardKind {
     HollywoodControl,
     DesignSign,
     StudioCheck,
+    StudioCoach,
     RepoNoteAdmin,
     Approve,
     StudioCastAndRecast,
@@ -39,6 +40,7 @@ impl GuardKind {
             CliVerb::HollywoodControl => Self::HollywoodControl,
             CliVerb::DesignSign => Self::DesignSign,
             CliVerb::StudioCheck => Self::StudioCheck,
+            CliVerb::StudioCoach => Self::StudioCoach,
             CliVerb::RepoNoteAdmin => Self::RepoNoteAdmin,
             CliVerb::Approve { .. } => Self::Approve,
         }
@@ -68,6 +70,10 @@ pub(crate) const ENTRIES: &[PersonOnlyEntry] = &[
     PersonOnlyEntry {
         kind: GuardKind::StudioCheck,
         bullet: "Add or remove studio checks (`backlot studio check add --name <n> --run <r>`, `backlot studio check remove --name <n>`).",
+    },
+    PersonOnlyEntry {
+        kind: GuardKind::StudioCoach,
+        bullet: "Mute or unmute Hollywood coaching on a studio (`backlot studio coach --mute --reason <r>`, `backlot studio coach --unmute`).",
     },
     PersonOnlyEntry {
         kind: GuardKind::DesignSign,

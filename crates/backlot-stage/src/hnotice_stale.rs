@@ -206,6 +206,29 @@ pub(crate) fn stale_reason(
             }
             None
         }
+        "coach" => {
+            let Some(s) = studio else {
+                return Some("studio gone".into());
+            };
+            let (Some(sig), Some(src)) = (m.signal.as_deref(), m.source_seq) else {
+                return Some("missing coach signal".into());
+            };
+            let dup_pending = h.messages.iter().any(|other| {
+                other.seq > m.seq
+                    && other.to == "hollywood"
+                    && other.from == "stage"
+                    && !other.delivered
+                    && !other.dropped
+                    && label(other) == Some("coach")
+                    && other.studio == m.studio
+                    && other.signal.as_deref() == Some(sig)
+                    && other.source_seq == Some(src)
+            });
+            if dup_pending {
+                return Some("superseded by newer notice".into());
+            }
+            crate::hcoach::stale_reason(s, sig, src)
+        }
         // `finished` stands once written.
         _ => None,
     }
