@@ -14,6 +14,10 @@ v0.1.20), see [hc-tui's changelog](https://github.com/followcat/hc-tui/blob/main
 
 - **A studio over repositories in several places, built from one card.** `studio new` and Hollywood's `studio-new` card take `--member [<name>=]<path>[#<ref>]` (an existing repository at a branch, commit or freshly fetched `origin/<branch>`) and `--new-repo <name>[#<branch>]` (a new empty repository), repeatable. Applying the card builds the workspace under the studio's own directory: each member is a detached worktree, so your checkouts and branches stay as they were, and any failure undoes everything it built. `--dry-run` and the card show one plan line per member. Hollywood no longer asks you to run shell commands to prepare repositories. `studio delete` removes clean member worktrees and keeps (and names) dirty ones. Not yet with `--machine`. See [docs/studio/guide.md](docs/studio/guide.md#what-you-need).
 
+### Fixed
+
+- **`deliver` works in a workspace studio again.** Delivering commits in a studio over several repositories, with `--commits <member>:A..B` or a bare `A..B`, crashed with `RefCell already borrowed` (since 0.5.2): resolving the range borrowed the git runner twice. It now resolves in the member's work area and records `member:sha..sha` as before.
+
 ## 0.5.5 — 2026-12-01
 
 ### Fixed
