@@ -8,7 +8,7 @@ use crate::cli_testkit::{commit_in, fixture, git, ok, refused, scratch, usage};
 use crate::doc_req_studio_seed::FAKE_CAST;
 use crate::gitcmd::real_git;
 use crate::store;
-use crate::test_support::same_path;
+use crate::test_support::{real_path, same_path};
 use crate::workareas::{self, Area};
 
 fn init_repo(dir: &Path, file: &str) -> String {
@@ -18,6 +18,28 @@ fn init_repo(dir: &Path, file: &str) -> String {
     git(dir, &["add", "."]);
     git(dir, &["commit", "-m", "init"]);
     git(dir, &["rev-parse", "HEAD"])
+}
+
+fn init_origin_with_dev(files: &Path, name: &str) -> (std::path::PathBuf, String) {
+    let origin = files.join(format!("{name}-origin.git"));
+    fs::create_dir_all(&origin).unwrap();
+    git(&origin, &["init", "--bare", "-b", "main"]);
+    let seed = files.join(format!("{name}-seed"));
+    init_repo(&seed, &format!("{name}.txt"));
+    git(
+        &seed,
+        &["remote", "add", "origin", origin.to_str().unwrap()],
+    );
+    git(&seed, &["push", "origin", "main"]);
+    let clone = files.join(name);
+    git(
+        files,
+        &["clone", origin.to_str().unwrap(), clone.to_str().unwrap()],
+    );
+    git(&seed, &["checkout", "-b", "dev"]);
+    let dev_sha = commit_in(&seed, "dev-from-origin");
+    git(&seed, &["push", "origin", "dev"]);
+    (clone, dev_sha)
 }
 
 fn worktree_count(repo: &Path) -> usize {
@@ -52,24 +74,7 @@ fn studio_new_three_members_and_new_repo_binds_and_leaves_sources_untouched() {
     let api_v2 = commit_in(&api, "v2");
 
     // 3) Configured remote ref (`worker#origin/dev`) whose new commit is only on bare origin.
-    let origin = scratch.files.join("worker-origin.git");
-    fs::create_dir_all(&origin).unwrap();
-    git(&origin, &["init", "--bare", "-b", "main"]);
-    let seed = scratch.files.join("worker-seed");
-    init_repo(&seed, "worker.txt");
-    git(
-        &seed,
-        &["remote", "add", "origin", origin.to_str().unwrap()],
-    );
-    git(&seed, &["push", "origin", "main"]);
-    let worker = scratch.files.join("worker");
-    git(
-        &scratch.files,
-        &["clone", origin.to_str().unwrap(), worker.to_str().unwrap()],
-    );
-    git(&seed, &["checkout", "-b", "dev"]);
-    let worker_dev = commit_in(&seed, "dev-from-origin");
-    git(&seed, &["push", "origin", "dev"]);
+    let (worker, worker_dev) = init_origin_with_dev(&scratch.files, "worker");
 
     let cmd = format!(
         "studio new --studio acme-shop --title Shop --member {}#feat-ui --member {}#{api_v1} --member {}#origin/dev --new-repo proto --cast {cast} --as user",
@@ -221,24 +226,7 @@ fn dry_run_validates_without_writes_and_prints_plan_lines() {
 
     let web = scratch.files.join("web");
     let web_head = init_repo(&web, "web.txt");
-    let origin = scratch.files.join("worker-origin.git");
-    fs::create_dir_all(&origin).unwrap();
-    git(&origin, &["init", "--bare", "-b", "main"]);
-    let seed = scratch.files.join("worker-seed");
-    init_repo(&seed, "worker.txt");
-    git(
-        &seed,
-        &["remote", "add", "origin", origin.to_str().unwrap()],
-    );
-    git(&seed, &["push", "origin", "main"]);
-    let worker = scratch.files.join("worker");
-    git(
-        &scratch.files,
-        &["clone", origin.to_str().unwrap(), worker.to_str().unwrap()],
-    );
-    git(&seed, &["checkout", "-b", "dev"]);
-    commit_in(&seed, "unfetched-dev");
-    git(&seed, &["push", "origin", "dev"]);
+    let (worker, _) = init_origin_with_dev(&scratch.files, "worker");
 
     let worker_main_short = git(&worker, &["rev-parse", "--short=7", "origin/main"]);
     let web_short = git(&web, &["rev-parse", "--short=7", &web_head]);
@@ -252,21 +240,25 @@ fn dry_run_validates_without_writes_and_prints_plan_lines() {
             worker.display(),
         ),
     );
+    let (web_real, worker_real) = (real_path(&web), real_path(&worker));
     assert!(
-        dry.contains(&format!("web ← {} @ main ({web_short})", web.display())),
+        dry.contains(&format!(
+            "web ← {} @ main ({web_short})",
+            web_real.display()
+        )),
         "{dry}"
     );
     assert!(
         dry.contains(&format!(
             "worker_m ← {} @ origin/main ({worker_main_short}, will fetch)",
-            worker.display()
+            worker_real.display()
         )),
         "{dry}"
     );
     assert!(
         dry.contains(&format!(
             "worker_d ← {} @ origin/dev (will fetch)",
-            worker.display()
+            worker_real.display()
         )),
         "{dry}"
     );

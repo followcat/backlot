@@ -112,14 +112,21 @@ fn hollywood_card_propose_show_and_apply_builds_and_rolls_back() {
         shown.contains(&format!("repo: {}", expected_ws.display())),
         "{shown}"
     );
+    let (web_real, api_real) = (
+        crate::test_support::real_path(&web),
+        crate::test_support::real_path(&api),
+    );
     assert!(
-        shown.contains(&format!("web ← {} @ HEAD ({web_short})", web.display())),
+        shown.contains(&format!(
+            "web ← {} @ HEAD ({web_short})",
+            web_real.display()
+        )),
         "{shown}"
     );
     assert!(
         shown.contains(&format!(
             "api ← {} @ origin/dev (will fetch)",
-            api.display()
+            api_real.display()
         )),
         "{shown}"
     );
@@ -322,10 +329,11 @@ fn remote_server_studio_new_with_members_and_new_repo() {
         None,
     );
     assert!(dry.dry_run);
+    let web_real = crate::test_support::real_path(&web);
     assert!(
         dry.members_plan
             .iter()
-            .any(|l| l.contains(&format!("web ← {} @ HEAD ({short})", web.display()))),
+            .any(|l| l.contains(&format!("web ← {} @ HEAD ({short})", web_real.display()))),
         "{:?}",
         dry.members_plan
     );
