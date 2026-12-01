@@ -259,6 +259,7 @@ fn setup_two_studios(scratch: &Scratch, now: u64) {
                 argv: vec!["git".into(), "--version".into()],
                 rule: Some("probe".into()),
                 disposition: RefusalDisposition::Refused,
+                hosts: Vec::new(),
             },
         ),
     ];

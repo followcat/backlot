@@ -182,6 +182,29 @@ fn base_fits(action: &CardAction, base: &CardBase) -> Result<(), HRefusal> {
             }
             crate::repo_notes::check_text_safe(text).map_err(HRefusal::BadCard)
         }
+        (
+            CardAction::RemoteAccess {
+                studio,
+                role,
+                hosts,
+                command,
+                ..
+            },
+            CardBase::MissingRemoteGrants,
+        ) => {
+            if studio.trim().is_empty()
+                || role.trim().is_empty()
+                || hosts.is_empty()
+                || hosts
+                    .iter()
+                    .any(|h| !crate::validate::valid_normalized_host(h))
+                || command.trim().is_empty()
+            {
+                Err(HRefusal::BadCard("invalid remote access card".into()))
+            } else {
+                Ok(())
+            }
+        }
         _ => Err(bad()),
     }
 }
@@ -200,6 +223,7 @@ fn base_kind(base: &CardBase) -> &'static str {
         CardBase::HollywoodIdentity { .. } => "hollywood_identity",
         CardBase::GitHead { .. } => "git_head",
         CardBase::RepoNoteEntry { .. } => "repo_note_entry",
+        CardBase::MissingRemoteGrants => "missing_remote_grants",
     }
 }
 
@@ -219,6 +243,7 @@ fn action_kind(action: &CardAction) -> &'static str {
         CardAction::Setup { .. } => "setup",
         CardAction::Outward { .. } => "outward",
         CardAction::RepoNote { .. } => "repo_note",
+        CardAction::RemoteAccess { .. } => "remote_access",
     }
 }
 
@@ -231,7 +256,9 @@ pub fn validate(state: &HollywoodState, new: &NewHollywoodEvent) -> Result<(), H
         HollywoodKind::CardProposed { action, why, base } => {
             let allowed = if matches!(
                 action,
-                CardAction::Outward { .. } | CardAction::RepoNote { .. }
+                CardAction::Outward { .. }
+                    | CardAction::RepoNote { .. }
+                    | CardAction::RemoteAccess { .. }
             ) {
                 role == HOLLYWOOD || role == "stage"
             } else {
@@ -242,7 +269,9 @@ pub fn validate(state: &HollywoodState, new: &NewHollywoodEvent) -> Result<(), H
                     role,
                     if matches!(
                         action,
-                        CardAction::Outward { .. } | CardAction::RepoNote { .. }
+                        CardAction::Outward { .. }
+                            | CardAction::RepoNote { .. }
+                            | CardAction::RemoteAccess { .. }
                     ) {
                         "hollywood or the stage"
                     } else {

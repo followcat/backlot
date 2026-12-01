@@ -675,6 +675,8 @@ pub enum RoleAction {
         disposition: RefusalDisposition,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         session: Option<String>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        hosts: Vec<String>,
     },
     /// `ask --run [--why <why>] [--cwd <dir>] -- <argv…>`.
     AskRun {
@@ -685,6 +687,12 @@ pub enum RoleAction {
         cwd: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         command: Option<String>,
+    },
+    /// `ask --remote <host>[,<host>] [--why <why>]`.
+    AskRemote {
+        hosts: Vec<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        why: Option<String>,
     },
 }
 
@@ -837,6 +845,7 @@ mod tests {
                 rule: Some("protected branch".into()),
                 disposition: RefusalDisposition::Refused,
                 session: Some("conv-1".into()),
+                hosts: Vec::new(),
             },
             RoleAction::AskRun {
                 argv: vec![
@@ -848,6 +857,10 @@ mod tests {
                 why: Some("ship feature".into()),
                 cwd: Some("/m/work/t1".into()),
                 command: Some("git push origin HEAD:main".into()),
+            },
+            RoleAction::AskRemote {
+                hosts: vec!["host-a".into(), "host-b".into()],
+                why: Some("check logs".into()),
             },
         ];
         for action in actions {

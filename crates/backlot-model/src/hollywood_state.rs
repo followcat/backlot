@@ -201,6 +201,28 @@ impl HollywoodState {
         })
     }
 
+    /// True if an open `RemoteAccess` card already exists for `(studio, role, hosts)`.
+    pub fn has_open_remote_access_card(&self, studio: &str, role: &str, hosts: &[String]) -> bool {
+        self.open_cards().any(|c| {
+            matches!(
+                &c.action,
+                CardAction::RemoteAccess { studio: st, role: r, hosts: ch, .. }
+                if st == studio && r == role && ch == hosts
+            )
+        })
+    }
+
+    /// True if any `RemoteAccess` card (open or closed) already recorded `source_seq` in `studio`.
+    pub fn has_remote_access_source(&self, studio: &str, source_seq: u64) -> bool {
+        self.cards.values().any(|c| {
+            matches!(
+                &c.action,
+                CardAction::RemoteAccess { studio: st, source_seq: s, .. }
+                if st == studio && *s == source_seq
+            )
+        })
+    }
+
     /// True if any card (open or closed) already bridged a studio `repo_note` message `(studio, source_seq)`.
     pub fn has_repo_note_card(&self, studio: &str, source_seq: u64) -> bool {
         self.cards.values().any(|c| {

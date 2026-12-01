@@ -805,6 +805,7 @@ pub fn build(caller: &Caller, cmd: Cmd, env: &Env, base: &Path) -> Result<Pendin
                         cwd: cwd_s,
                         argv,
                         why,
+                        hosts: Vec::new(),
                     },
                     by,
                     Vec::new(),

@@ -310,6 +310,7 @@ pub(crate) fn record_verdict_machine(
         rule: rule.map(String::from),
         disposition,
         session,
+        hosts: Vec::new(),
     };
     crate::role_map::post_fire_and_forget(env, action, REFUSAL_POST_TIMEOUT)
 }

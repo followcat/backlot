@@ -266,6 +266,7 @@ fn refusal_records_event_and_raises_outward_action_once_per_episode() {
             argv: vec!["gh".into(), "pr".into(), "merge".into(), "42".into()],
             rule: Some("gh write".into()),
             disposition: backlot_model::event::RefusalDisposition::Refused,
+            hosts: Vec::new(),
         }
     );
 

@@ -906,9 +906,12 @@ pub enum EventKind {
         rule: Option<String>,
         #[serde(default, skip_serializing_if = "RefusalDisposition::is_default")]
         disposition: RefusalDisposition,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        hosts: Vec<String>,
     },
     /// `outward.requested`: a role explicitly asked the person to run a
-    /// carded outward write via `backlot ask --run` (push-perms spec §2.2).
+    /// carded outward write via `backlot ask --run` (push-perms spec §2.2),
+    /// or asked for remote host access via `backlot ask --remote`.
     #[serde(rename = "outward.requested")]
     OutwardRequested {
         role: String,
@@ -916,9 +919,12 @@ pub enum EventKind {
         task: Option<String>,
         command: String,
         cwd: String,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
         argv: Vec<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         why: Option<String>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        hosts: Vec<String>,
     },
     /// `outward.completed`: the stage recorded completion, denial, or
     /// staleness of a carded outward action (`by: stage`).

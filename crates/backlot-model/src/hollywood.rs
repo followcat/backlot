@@ -426,6 +426,37 @@ pub enum CardAction {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         source_seq: Option<u64>,
     },
+    /// Grant one role permission to connect over `ssh`/`scp`/`rsync` to one
+    /// or more normalized remote hosts (`PermitKind::Remote`).
+    RemoteAccess {
+        studio: String,
+        role: String,
+        hosts: Vec<String>,
+        command: String,
+        source_seq: u64,
+    },
+}
+
+fn cap_remote_summary_cmd(raw: &str) -> String {
+    const CAP: usize = 80;
+    let single: String = raw
+        .chars()
+        .map(|c| {
+            if matches!(c, '\r' | '\n' | '\0') {
+                ' '
+            } else {
+                c
+            }
+        })
+        .collect();
+    let trimmed = single.trim();
+    if trimmed.chars().count() <= CAP {
+        trimmed.to_string()
+    } else {
+        let mut s: String = trimmed.chars().take(CAP - 1).collect();
+        s.push('…');
+        s
+    }
 }
 
 impl CardAction {
@@ -444,7 +475,8 @@ impl CardAction {
             | CardAction::Cast { studio, .. }
             | CardAction::ReopenStudio { studio }
             | CardAction::Outward { studio, .. }
-            | CardAction::RepoNote { studio, .. } => studio,
+            | CardAction::RepoNote { studio, .. }
+            | CardAction::RemoteAccess { studio, .. } => studio,
             CardAction::Setup { .. } => "hollywood",
         }
     }
@@ -481,6 +513,17 @@ impl CardAction {
             }
             CardAction::Outward { argv, .. } => argv.join(" "),
             CardAction::RepoNote { entry_id, .. } => format!("repo-note {entry_id}"),
+            CardAction::RemoteAccess {
+                studio,
+                role,
+                hosts,
+                command,
+                ..
+            } => format!(
+                "allow {role} in {studio} to connect to {} \u{2014} {}",
+                hosts.join(", "),
+                cap_remote_summary_cmd(command)
+            ),
         }
     }
 
@@ -582,6 +625,8 @@ pub enum CardBase {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         prev_sha256: Option<String>,
     },
+    /// The role key still lacks a `PermitKind::Remote` grant for those hosts.
+    MissingRemoteGrants,
 }
 
 // ── Staleness ──────────────────────────────────────────────────
@@ -592,6 +637,25 @@ pub enum CardBase {
 pub fn stale(action: &CardAction, base: &CardBase, studio: Option<&StudioState>) -> Option<String> {
     let name = action.studio();
     match base {
+        CardBase::MissingRemoteGrants => {
+            let CardAction::RemoteAccess { role, hosts, .. } = action else {
+                return Some("base does not match the action".into());
+            };
+            let Some(s) = studio else {
+                return Some(format!("no studio '{name}'"));
+            };
+            if s.finished.is_some() {
+                return Some(format!("studio '{name}' is finished"));
+            }
+            let granted = crate::permit::remote_hosts_for(s, role);
+            if hosts.iter().all(|h| granted.contains(h)) {
+                return Some(format!(
+                    "{role} already has remote access to {}",
+                    hosts.join(", ")
+                ));
+            }
+            None
+        }
         CardBase::RepoNoteEntry { .. } => match action {
             CardAction::RepoNote { .. } => None,
             _ => Some("base does not match the action".into()),

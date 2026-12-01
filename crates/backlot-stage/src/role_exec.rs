@@ -461,6 +461,7 @@ pub async fn execute_action(
             rule,
             disposition,
             session,
+            hosts: _,
         } => {
             let task = request_task(role, task, env);
             crate::guard::record_verdict_to_dir(
@@ -528,6 +529,7 @@ pub async fn execute_action(
                 },
             )
         }
+        RoleAction::AskRemote { .. } => Err(Fail::refused("ask --remote is not yet wired")),
     }
 }
 

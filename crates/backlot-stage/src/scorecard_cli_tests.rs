@@ -151,6 +151,7 @@ fn ledger() -> Vec<backlot_model::Event> {
                 argv: vec!["git".into(), "push".into()],
                 rule: Some("outward".into()),
                 disposition: RefusalDisposition::Refused,
+                hosts: Vec::new(),
             },
         ),
     ]

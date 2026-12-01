@@ -229,6 +229,7 @@ pub(crate) fn record_verdict_to_dir(
         argv: argv.to_vec(),
         rule: rule.map(String::from),
         disposition,
+        hosts: Vec::new(),
     };
     store::append(sdir, move |_, _| {
         Ok::<_, std::convert::Infallible>(Pending {

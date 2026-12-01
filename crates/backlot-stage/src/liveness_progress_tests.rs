@@ -28,6 +28,7 @@ fn refused_ev(
             argv: argv.iter().map(|s| s.to_string()).collect(),
             rule: rule.map(str::to_string),
             disposition: RefusalDisposition::Refused,
+            hosts: Vec::new(),
         },
     }
 }
