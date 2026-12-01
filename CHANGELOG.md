@@ -10,6 +10,10 @@ v0.1.20), see [hc-tui's changelog](https://github.com/followcat/hc-tui/blob/main
 
 ## Unreleased
 
+### Fixed
+
+- **The reader footer says `esc close`.** A read-only view such as a studio's HALTED notice ended its footer with a bare `esc`, which left it unclear how to close it. The footer now reads `esc close` (or `←/→ · esc close` with siblings to step through) whenever the row has room, and falls back to the bare key before dropping any chip.
+
 ## 0.5.3 — 2026-12-01
 
 ### Added
