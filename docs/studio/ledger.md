@@ -87,7 +87,7 @@ prints `already at ledger v1`.
 | `task.priority` | task, priority |
 | `task.supervised` | task — `director`, `producer`, or `user` flags an existing task for post-accept supervision |
 | `task.delivered` | task, delivery number, actor identity, resolved commit range (`sha..sha`, or empty `""` on `readonly`/`audit` tasks), report file, requirement version, actor-reported checks, optional `usage` |
-| `task.reviewed` | task, delivery number, reviewer, verdict, written conclusion, findings, upstream changes (`upstream_changes` refused on `readonly`/`audit` tasks); accepting a supervised delivery puts the task into `pending_supervision` until audit/dispute settles |
+| `task.reviewed` | task, delivery number, reviewer, verdict, written conclusion, findings, upstream changes (`upstream_changes` refused on `readonly`/`audit` tasks), optional `supervised` (`bool`, omitted when false, validated against `review_should_supervise` on pre-state); accepting with `supervised: true` puts the task into `pending_supervision` until audit/dispute settles |
 | `supervision.started` | task, delivery, `review_seq`, `audit_task` — `stage` only |
 | `supervision.retry` | task, delivery, `audit_task`, reason — `stage` only (at most one retry per delivery) |
 | `supervision.verdict` | task, verdict (`pass` or `changes_requested`), report, findings (evidence required on `changes_requested`), optional `usage` — audit actor only (`backlot verdict`) |
