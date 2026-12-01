@@ -12,6 +12,12 @@ on:
         default: "3"
         type: string
 
+# A newer push to the same pull request cancels its older run; runs on
+# main are never cancelled.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   checks:
     runs-on: ubuntu-latest
@@ -40,11 +46,40 @@ jobs:
         run: test "$(zig version)" = "0.16.0"
       - uses: ./.github/actions/zig-deps
       - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: cargo fmt --check
       - run: cargo clippy --locked --all-targets -- -D warnings
       - run: sh scripts/check-test-tmp.sh
       - run: cargo test -p hc-tui --example parity_cells
       - run: python3 -m unittest discover -s scripts/parity -p 'test_*.py'
+
+  # Packaging checks, in parallel with `checks`: the install script, the
+  # zig dependency fetcher and the static musl link.
+  dist:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: true
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-unknown-linux-musl
+      - uses: actions/cache@v4
+        id: zig-cache
+        with:
+          path: ${{ runner.temp }}/hc-tui-zig-0.16.0
+          key: zig-0.16.0-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/install-zig.sh') }}
+      - name: Install Zig 0.16.0
+        if: steps.zig-cache.outputs.cache-hit != 'true'
+        run: tools/install-zig.sh "${{ runner.temp }}/hc-tui-zig-0.16.0"
+      - name: Add Zig to PATH
+        run: echo "${{ runner.temp }}/hc-tui-zig-0.16.0" >> "$GITHUB_PATH"
+      - uses: ./.github/actions/zig-deps
+      - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: sh scripts/test-install.sh
       - run: sh tools/test-fetch-zig-deps.sh
       - name: Link static musl binary
@@ -76,6 +111,8 @@ jobs:
         run: test "$(zig version)" = "0.16.0"
       - uses: ./.github/actions/zig-deps
       - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: cargo build --all-targets
       # --no-fail-fast: report every failing test binary in one run.
       - run: cargo test --no-fail-fast
@@ -105,6 +142,8 @@ jobs:
         run: test "$(zig version)" = "0.16.0"
       - uses: ./.github/actions/zig-deps
       - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: cargo build --all-targets
       - name: Repeat macOS test suite
         run: |

@@ -63,6 +63,13 @@ fi
 GIT_CEILING_DIRECTORIES=$(cd "$OUT/.." && pwd)
 export GIT_CEILING_DIRECTORIES
 
+# A cached build of these exact pins is reused as is: cargo would rebuild
+# it anyway, since the restored registry sources carry fresh mtimes.
+if [ -x "$OUT/herdr-core" ] && [ "$(cat "$OUT/built" 2>/dev/null)" = "$CORE $GHOSTTY $ZIG_VERSION" ]; then
+    echo "HC_TUI_TEST_CORE=$PWD/$OUT/herdr-core"
+    exit 0
+fi
+
 # crates/ghostty-vt/build.rs builds libghostty-vt through $ZIG. Fetch
 # its zig-pkg first: one flaky download there used to fail the job.
 tools/fetch-zig-deps.sh "$PWD/$ZIG_DIR/zig" "$SRC/vendor/ghostty"
@@ -70,4 +77,5 @@ ZIG="$PWD/$ZIG_DIR/zig" \
     cargo build --locked --release -p herdr-core \
     --manifest-path "$SRC/Cargo.toml" --target-dir "$OUT/build"
 cp "$OUT/build/release/herdr-core" "$OUT/herdr-core"
+echo "$CORE $GHOSTTY $ZIG_VERSION" >"$OUT/built"
 echo "HC_TUI_TEST_CORE=$PWD/$OUT/herdr-core"
