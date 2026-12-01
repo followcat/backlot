@@ -225,6 +225,11 @@ impl FakeHcCore {
         self.state.lock().unwrap().exec_table.push(script);
     }
 
+    /// Script one `file.read` answer.
+    pub(crate) fn script_file_read(&self, script: FileReadScript) {
+        self.state.lock().unwrap().file_reads.push(script);
+    }
+
     /// Script the state-dir probe: any `sh -c` line answers `state_dir`
     /// and exit 0.
     pub(crate) fn script_state_dir(&self, state_dir: &str) {
@@ -678,6 +683,10 @@ fn dispatch_request(req: &Request, state: &Arc<Mutex<State>>) -> Result<Value, R
         }
         method::FILE_WRITE => {
             let p: FileWriteParams = parse_params(req)?;
+            st.calls.push(Call {
+                method: req.method.clone(),
+                params: params.clone(),
+            });
             let body = hc_proto::base64::decode(&p.data).unwrap_or_default();
             st.writes.push(FileWriteRecord {
                 on: p.on.clone(),

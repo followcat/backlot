@@ -350,6 +350,10 @@ mod machine_files_tests;
 #[cfg(test)]
 mod machine_git_tests;
 #[cfg(test)]
+mod machine_guards_tests;
+#[cfg(test)]
+mod machine_outward_tests;
+#[cfg(test)]
 mod machine_tests;
 
 #[cfg(test)]

@@ -1063,12 +1063,9 @@ async fn an_uncarried_verb_is_refused_and_touches_no_ledger() {
         e
     };
 
-    // Verbs no slice carries: `ask --run` (slice 7) and `cast --suggest`
+    // Verbs no slice carries: `metrics` and `cast --suggest`
     // (a read answered on the hub, not a ledger append the pair carries).
-    for args in [
-        vec!["ask", "--run", "--why", "why", "--", "true"],
-        vec!["cast", "--task", "t1", "--suggest"],
-    ] {
+    for args in [vec!["metrics"], vec!["cast", "--task", "t1", "--suggest"]] {
         let argv: Vec<String> = args.iter().map(|s| s.to_string()).collect();
         let code = crate::role_dispatch::maybe_role(&argv, &env).expect("handled");
         assert_ne!(

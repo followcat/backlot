@@ -330,14 +330,22 @@ async fn a_machine_start_writes_its_files_on_the_machine_not_the_hub() {
         state_of(&dir).attention,
         core.execs()
     );
-    // Every write went to host-b under the machine role dir.
+    // Every write went to host-b under the machine role dir or studio guard snapshot.
     let role_prefix = "/home/user/.local/state/backlot/remote/acme/roles/actor-t1-c1/";
+    let guard_path = "/home/user/.local/state/backlot/remote/acme/guard.json";
     assert!(
         writes.iter().all(|w| w.on.as_deref() == Some("host-b")),
         "every role file is written on the machine: {writes:?}"
     );
     assert!(
-        writes.iter().all(|w| w.path.starts_with(role_prefix)),
+        writes.iter().any(|w| w.path == guard_path),
+        "guard snapshot lands at <base>/guard.json: {writes:?}"
+    );
+    assert!(
+        writes
+            .iter()
+            .filter(|w| w.path != guard_path)
+            .all(|w| w.path.starts_with(role_prefix)),
         "every role file lands under <base>/roles/<role>/: {writes:?}"
     );
     // The prompt, the hook settings and the shims are all present.

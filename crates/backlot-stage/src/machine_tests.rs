@@ -131,6 +131,7 @@ fn live_terminal(name: &str, address: &str, dir: &Path) -> LiveTerminal {
 
 /// A stage whose `client` talks to `core`'s Unix socket.
 async fn stage_on(core: &FakeHcCore, base: &Path) -> Stage {
+    core.script_state_dir("/home/user/.local/state\n");
     let endpoint = Endpoint::Local(Local {
         session: "fake".into(),
         socket: core.socket.clone(),
