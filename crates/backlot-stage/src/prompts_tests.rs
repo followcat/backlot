@@ -1753,6 +1753,14 @@ fn hollywood_allow_list_contains_withdraw_and_cast_dry_run_for_every_runner() {
         "hollywood.md misses withdraw guidance"
     );
     assert!(
+        HOLLYWOOD.contains("## Coaching")
+            && HOLLYWOOD.contains("unverified_delivery")
+            && HOLLYWOOD.contains("rework_spiral")
+            && HOLLYWOOD.contains("open_producer_ask")
+            && HOLLYWOOD.contains("Never coach actors"),
+        "hollywood.md misses coaching guidance"
+    );
+    assert!(
         crate::hwcli::generate().contains("backlot hollywood withdraw"),
         "hwcli reference misses withdraw"
     );
