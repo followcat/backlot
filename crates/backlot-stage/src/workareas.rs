@@ -27,14 +27,12 @@ pub(crate) const RESERVED_MACHINE_STUDIO: &str = "bin";
 
 /// The shared bin dir for one machine's `backlot` binary:
 /// `<state>/backlot/remote/bin` beside the per-studio bases `…/remote/<studio>/`.
-#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn machine_bin_dir(state: &str) -> String {
     let state = state.trim_end_matches('/');
     format!("{state}/backlot/remote/bin")
 }
 
 /// The machine's shared `backlot` executable path (`…/remote/bin/backlot`).
-#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn machine_bin_path(state: &str) -> String {
     format!("{}/backlot", machine_bin_dir(state))
 }

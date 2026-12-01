@@ -395,6 +395,25 @@ impl HcRemoteDriver {
             Err(e) => Err(crate::remote_git::file_io(&e)),
         }
     }
+
+    /// Probe the machine's shared `backlot` binary (`.../remote/bin/backlot`)
+    /// against this build's exact `version_text()` over `machine.exec{on}`.
+    #[allow(dead_code)]
+    pub(crate) async fn probe_backlot(
+        &self,
+        core: &Client,
+        known_state_dir: Option<&str>,
+        known_worker_dir: Option<&str>,
+    ) -> Result<(crate::machine_backlot::Handshake, Option<String>), crate::cli::Fail> {
+        crate::machine_backlot::handshake(
+            core,
+            &self.machine,
+            &crate::version::version_text(),
+            known_state_dir,
+            known_worker_dir,
+        )
+        .await
+    }
 }
 
 /// Today's driver: every call on this host, exactly as before the seam.
