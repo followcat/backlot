@@ -10,6 +10,8 @@ v0.1.20), see [hc-tui's changelog](https://github.com/followcat/hc-tui/blob/main
 
 ## Unreleased
 
+## 0.6.0 — 2026-12-01
+
 ### Added
 
 - **Machine studios: a dropped line pauses instead of failing (B4 slice 9).** When the line between the hub and a machine drops, that machine's studios pause:
