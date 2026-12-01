@@ -333,3 +333,36 @@ fn session_at_refuses_a_mapped_id_that_is_a_path() {
         drop(dir);
     }
 }
+
+#[test]
+fn session_at_shared_cwd_skips_producers_mapped_id_until_writers_own_db_lands() {
+    let prod_id = "pppppppp-1111-2222-3333-444444444444";
+    let writer_id = "wwwwwwww-1111-2222-3333-444444444444";
+    let shared_cwd = "/home/user/acme-shop";
+
+    let (dir, conv) = tree(
+        "sessions-shared-cwd",
+        Some(&format!("{{\"{shared_cwd}\": \"{prod_id}\"}}")),
+    );
+    let prod_db = conversation_db(&conv, prod_id, &format!("blob file://{shared_cwd}/ blob"));
+    let writer_started = file_time(&prod_db);
+    let taken = BTreeSet::from([prod_id.to_string()]);
+
+    // While only the producer's db exists and last_conversations.json maps
+    // the shared cwd to it, writer discovery returns None (stage retries).
+    assert_eq!(session_at(&conv, shared_cwd, writer_started, &taken), None);
+
+    // Once writer's own conversation db lands after launch, discovery returns
+    // writer's id — never the producer's.
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    conversation_db(
+        &conv,
+        writer_id,
+        &format!("blob file://{shared_cwd}/ writer"),
+    );
+    assert_eq!(
+        session_at(&conv, shared_cwd, writer_started, &taken).as_deref(),
+        Some(writer_id)
+    );
+    drop(dir);
+}

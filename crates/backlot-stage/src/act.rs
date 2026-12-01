@@ -202,6 +202,7 @@ pub(crate) fn role_env_with_token(
     runner_env: BTreeMap<String, String>,
     token: Option<&str>,
 ) -> BTreeMap<String, String> {
+    let signals_file = adapter_env.get("BACKLOT_SIGNALS_FILE").cloned();
     let mut env = adapter_env;
     let configured_path = runner_env.get("PATH").cloned();
     env.extend(runner_env);
@@ -215,6 +216,9 @@ pub(crate) fn role_env_with_token(
         env.insert("BACKLOT_TASK".into(), task.clone());
     }
     env.insert("BACKLOT_STATE_DIR".into(), state_dir.into());
+    if let Some(sf) = signals_file {
+        env.insert("BACKLOT_SIGNALS_FILE".into(), sf);
+    }
     if let Some(token) = token {
         env.insert("BACKLOT_ROLE_TOKEN".into(), token.into());
     }

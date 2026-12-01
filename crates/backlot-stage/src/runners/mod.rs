@@ -185,7 +185,7 @@ pub enum Prep {
     Cmd(cmd::CmdPrep),
     /// cline's work-area hook, its MCP mask file and signals file.
     Cline(cline::ClinePrep),
-    /// agy's workdir `.agy-settings.json` and `.agents/hooks.json`.
+    /// agy's workdir `.agy-settings.<role>.json` and `.agents/hooks.json`.
     Agy(agy::AgyPrep),
     /// devin's workdir `.devin/config.local.json`.
     Devin(devin::DevinPrep),
