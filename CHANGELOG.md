@@ -13,6 +13,7 @@ v0.1.20), see [hc-tui's changelog](https://github.com/followcat/hc-tui/blob/main
 ### Added
 
 - **The supervisor now steps in when a task is in trouble.** In a studio with a supervisor, when the director sends a delivery back for rework, or an actor or the director gets stuck (stalled, looping or making no progress), backlot asks the supervisor automatically. It writes down the task, the commits, the review or the stuck screen, and the supervisor's advice goes to the role doing the work; for an actor, the director gets a copy. backlot asks at most once per round or stall, never twice while an answer is still owed, and at most three times per task (or for the director). The question closes by itself if the task finishes first.
+- **A studio you keep open no longer fills the Hollywood dock.** Tell Hollywood to keep it for now, or press `q` on its `READY` row: the row goes away, the studio stays in the studios list marked `held`, and `READY` comes back once the studio has new work and finishes it. Telling Hollywood to finish a studio now gives you a card to apply.
 
 ### Fixed
 

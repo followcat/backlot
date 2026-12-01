@@ -207,7 +207,7 @@ pub(crate) fn resolve_draft(hdir: &Path, p: &str) -> std::path::PathBuf {
 
 /// The `card.applied` event's ts — a `studio.created` at or after
 /// it belongs to this card's execution, not to anyone else.
-fn applied_ts(hdir: &Path, card: &Card) -> Option<u64> {
+pub(crate) fn applied_ts(hdir: &Path, card: &Card) -> Option<u64> {
     let applied = card.applied_seq?;
     store::load_hevents(hdir)
         .ok()?

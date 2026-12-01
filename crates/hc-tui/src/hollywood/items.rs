@@ -269,6 +269,11 @@ pub(crate) fn chips_of(wait: &Wait<'_>) -> Vec<Chip> {
                 primary: true,
             },
             Chip {
+                label: "hold",
+                key: "q",
+                primary: false,
+            },
+            Chip {
                 label: "open",
                 key: "↵",
                 primary: false,

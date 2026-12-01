@@ -1070,6 +1070,17 @@ pub enum EventKind {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         reason: Option<String>,
     },
+    /// `studio.held`: hold a studio's READY-to-finish needs-you row until
+    /// new work arrives (`task.created`, `req.version`, `studio.reopened`),
+    /// `studio.unheld`, or `studio.finished`. User or Hollywood only.
+    #[serde(rename = "studio.held")]
+    StudioHeld {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reason: Option<String>,
+    },
+    /// `studio.unheld`: clear `studio.held` immediately. User or Hollywood only.
+    #[serde(rename = "studio.unheld")]
+    StudioUnheld {},
     /// `target` is the seq of the event being corrected; `set` holds
     /// the changed fields. The earlier event stays in the log.
     #[serde(rename = "correction")]
@@ -1172,6 +1183,8 @@ impl EventKind {
             EventKind::StudioHalted { .. } => "studio.halted",
             EventKind::StudioResumed { .. } => "studio.resumed",
             EventKind::StudioCoach { .. } => "studio.coach",
+            EventKind::StudioHeld { .. } => "studio.held",
+            EventKind::StudioUnheld { .. } => "studio.unheld",
             EventKind::Correction { .. } => "correction",
             EventKind::Unknown { .. } => "unknown",
         }

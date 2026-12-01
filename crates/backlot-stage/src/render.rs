@@ -762,6 +762,7 @@ pub fn confirm(event: &backlot_model::Event) -> String {
                 " unmuted".into()
             }
         }
+        EventKind::StudioHeld { .. } | EventKind::StudioUnheld {} => String::new(),
         EventKind::ReqVersion { version, .. } => format!(" v{version}"),
         EventKind::PlanPublished { plan_kind, .. } => format!(" {plan_kind:?}"),
         EventKind::TaskCreated { task, title, .. } => format!(" {task} '{title}'"),

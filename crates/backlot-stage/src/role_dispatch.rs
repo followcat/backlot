@@ -30,7 +30,7 @@ pub fn maybe_role(args: &[String], env: &Env) -> Option<ExitCode> {
     if let Err(e) = crate::cli::check_identity(&common, env) {
         return Some(report(Err(e)));
     }
-    if let Some(refusal) = person_only(&cmd) {
+    if let Some(refusal) = person_only(env, &cmd) {
         return Some(report(Err(refusal)));
     }
     if !carries(&cmd) {
@@ -108,7 +108,7 @@ fn verb_name(cmd: &Cmd) -> &'static str {
 
 /// Person-only verbs: refused before any request is built, the same wording
 /// the hub's own gate uses. These are the actions a role may never take.
-fn person_only(cmd: &Cmd) -> Option<Fail> {
+fn person_only(env: &Env, cmd: &Cmd) -> Option<Fail> {
     match cmd {
         Cmd::Card(crate::args::CardCmd::Apply { .. })
         | Cmd::Card(crate::args::CardCmd::Cancel { .. }) => {
@@ -134,6 +134,12 @@ fn person_only(cmd: &Cmd) -> Option<Fail> {
         }
         Cmd::StudioCheck(_) => Some(Fail::refused("changing studio checks is the user's call")),
         Cmd::StudioCoach { .. } => Some(Fail::refused("muting coaching is the user's call")),
+        Cmd::StudioHold { .. } | Cmd::StudioUnhold => {
+            let role = env.get("BACKLOT_ROLE").unwrap_or("role");
+            Some(Fail::refused(format!(
+                "role '{role}' cannot do this; the user or hollywood can"
+            )))
+        }
         Cmd::StudioFinish { .. } | Cmd::StudioReopen { .. } => Some(Fail::refused(
             "finishing or reopening the studio is the user's call",
         )),

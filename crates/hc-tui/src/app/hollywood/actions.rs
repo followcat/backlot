@@ -163,6 +163,16 @@ impl App {
         self.run_action(studio_cmds::finish(key, None));
     }
 
+    /// `q` on a READY row: `backlot studio hold`, on the studio's own
+    /// machine, with no confirm — READY returns when new work arrives.
+    fn hollywood_hold(&mut self, key: &StudioKey) {
+        self.run_action(studio_cmds::hold(key));
+        self.show_notice(
+            &format!("Held {}", key.id),
+            "READY comes back when the studio gets new work.",
+        );
+    }
+
     fn card_machine(&self, id: &str) -> Option<String> {
         if let Some(crate::hollywood::Target::OutwardCard(key, cid)) =
             self.hollywood.selected.as_ref()
@@ -341,6 +351,9 @@ impl App {
             // `⏎`, so no card arm names `s` anymore.
             (Some(Target::Ready(key)), KeyCode::Char('f')) => {
                 self.hollywood.confirm = Some(Confirm::Finish(key));
+            }
+            (Some(Target::Ready(key)), KeyCode::Char('q')) => {
+                self.hollywood_hold(&key);
             }
             (Some(Target::Decision(key)), KeyCode::Char('o')) => {
                 self.design_read(&key);

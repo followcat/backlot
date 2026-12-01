@@ -247,6 +247,22 @@ pub struct StudioReopenResult {
     pub reason: String,
 }
 
+/// Result of `studio hold`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StudioHoldResult {
+    pub studio: String,
+    pub seq: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+}
+
+/// Result of `studio unhold`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StudioUnholdResult {
+    pub studio: String,
+    pub seq: u64,
+}
+
 /// Result of `studio cast show`: the effective cast as a cast file
 /// (`cast`), or the same settings structured (`settings`, when `--json`).
 /// `cast` is always the printable form — the CLI prints `cast` verbatim

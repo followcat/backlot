@@ -770,6 +770,11 @@ pub struct StudioState {
     /// Default is unmuted (`false`).
     #[serde(default, skip_serializing_if = "crate::event::is_false")]
     pub coach_muted: bool,
+    /// Whether this studio's READY row is held (`studio.held`); cleared when
+    /// new work arrives (`task.created`, `req.version`, `studio.reopened`),
+    /// by `studio.unheld`, or when the studio finishes.
+    #[serde(default, skip_serializing_if = "crate::event::is_false")]
+    pub held: bool,
     /// Every known event `seq` seen in this ledger, rebuilt on replay.
     #[serde(skip)]
     pub event_seqs: std::collections::BTreeSet<u64>,

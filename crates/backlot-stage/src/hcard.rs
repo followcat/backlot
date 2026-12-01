@@ -102,6 +102,7 @@ fn already_done(card: &Card, s: &StudioState) -> bool {
             let marker = format!("c{}", card.seq);
             s.reopened.as_ref().and_then(|r| r.card.as_deref()) == Some(marker.as_str())
         }
+        CardAction::FinishStudio { .. } => false,
         CardAction::StudioNew { .. } => studio_new_done(s, card.seq),
         CardAction::Setup { .. } => false,
         CardAction::Outward { .. } => s.has_outward_completion(card.seq),
@@ -257,6 +258,7 @@ impl Stage {
     ) -> Result<Step, Fail> {
         Ok(match &card.action {
             CardAction::StudioNew { .. } => self.studio_new_step(hdir, sdir, card, sstate),
+            CardAction::FinishStudio { .. } => self.finish_studio_step(hdir, card, sstate),
             CardAction::RepoNote { .. } | CardAction::Setup { .. } => unreachable!(),
             CardAction::Cast { .. } => self.cast_step(hdir, sdir, card, sstate),
             CardAction::RemoteAccess { .. } => self.remote_access_step(sdir, card, sstate),
@@ -297,6 +299,36 @@ impl Stage {
             return Step::Stale(reason);
         }
         match crate::repo_note::apply_card(&self.base, repo, entry_id, card.seq, text) {
+            Ok(_) => Step::Done,
+            Err(e) => Step::Fail(e.message().to_string()),
+        }
+    }
+
+    fn finish_studio_step(
+        &self,
+        hdir: &Path,
+        card: &Card,
+        sstate: Option<backlot_model::state::StudioState>,
+    ) -> Step {
+        let Some(s) = sstate.as_ref() else {
+            return Step::Fail(format!("no studio '{}'", card.action.studio()));
+        };
+        if let Some(fin) = &s.finished
+            && fin.reason == card.why
+            && crate::hcard_new::applied_ts(hdir, card).is_some_and(|app| fin.ts_ms >= app)
+        {
+            return Step::Done;
+        }
+        if let Some(reason) = hollywood::stale(&card.action, &card.base, Some(s)) {
+            return Step::Stale(reason);
+        }
+        match crate::commands::finish_studio(
+            &self.base,
+            card.action.studio(),
+            backlot_model::EventBy::role("user"),
+            card.why.clone(),
+            false,
+        ) {
             Ok(_) => Step::Done,
             Err(e) => Step::Fail(e.message().to_string()),
         }
@@ -566,6 +598,7 @@ fn action_kind(card: &Card) -> Result<EventKind, String> {
             reason: card.why.clone(),
             card: Some(format!("c{}", card.seq)),
         }),
+        CardAction::FinishStudio { .. } => Err("finish-studio is handled apart".into()),
         // The cast change reads its file in `cast_step`, not here.
         CardAction::Cast { .. } => Err("cast is handled apart".into()),
         CardAction::StudioNew { .. } => Err("studio-new is handled apart".into()),
