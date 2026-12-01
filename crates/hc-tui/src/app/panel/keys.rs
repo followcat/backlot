@@ -477,11 +477,11 @@ impl App {
             }
             Some(Target::Stage(machine)) => {
                 // The `s start` the row prints (U6c) — a click or
-                // Enter on `stage stopped` is the same call.
-                if self.can_start_stage(machine.as_deref())
-                    && !self.machine_stage_running(machine.as_deref())
+                // Enter on `stage stopped` / `server stopped` is the same call.
+                if !self.machine_stage_running(machine.as_deref())
+                    && let Some(action) = self.start_action_for(machine)
                 {
-                    self.run_action(studio_cmds::stage_start(machine));
+                    self.run_action(action);
                 }
             }
             // R22: the `hollywood setup` hint is the in-TUI dialog's

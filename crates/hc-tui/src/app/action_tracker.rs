@@ -65,7 +65,7 @@ impl App {
         // S1: remember where the keys were before the stage's terminals
         // publish — a stage start keeps the focus, and an opening-page
         // start lands on a studio or the lot, never the stage log.
-        if action.name == "start stage" {
+        if matches!(action.name.as_str(), "start stage" | "start server") {
             self.note_stage_start();
         }
         let hostile = action
@@ -157,10 +157,15 @@ impl App {
                     && mutates_ledger(&pending.action)
                     && !self.machine_stage_running(pending.action.machine.as_deref());
                 let (body, hold) = if stopped {
+                    let noun = if self.is_server_managed(pending.action.machine.as_deref()) {
+                        "server"
+                    } else {
+                        "stage"
+                    };
                     (
                         match &pending.action.machine {
-                            Some(m) => format!("recorded on disk · stage stopped on {m}"),
-                            None => "recorded on disk · stage stopped".to_owned(),
+                            Some(m) => format!("recorded on disk · {noun} stopped on {m}"),
+                            None => format!("recorded on disk · {noun} stopped"),
                         },
                         FAIL_HOLD,
                     )
@@ -279,11 +284,11 @@ impl App {
         else {
             return false;
         };
-        if !self.can_start_stage(machine.as_deref()) {
+        let Some(action) = self.start_action_for(machine) else {
             self.action_toast = None;
             return false;
-        }
-        self.run_action(crate::studio_cmds::stage_start(machine));
+        };
+        self.run_action(action);
         self.action_toast = None;
         true
     }

@@ -38,11 +38,13 @@ pub(super) fn draw_action_toast(
             Some(toast.body.as_str()),
             Some(crate::chrome::notice_render::ToastChip::CopyCmd),
         )
-    } else if toast.start_stage.is_some() {
-        (
-            Some(toast.body.as_str()),
-            Some(crate::chrome::notice_render::ToastChip::StartStage),
-        )
+    } else if let Some(machine) = toast.start_stage.as_ref() {
+        let chip = if app.is_server_managed(machine.as_deref()) {
+            crate::chrome::notice_render::ToastChip::StartServer
+        } else {
+            crate::chrome::notice_render::ToastChip::StartStage
+        };
+        (Some(toast.body.as_str()), Some(chip))
     } else {
         (None, None)
     };

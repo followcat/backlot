@@ -208,8 +208,8 @@ impl App {
             }
             StudioAct::StageStart => {
                 let machine = menu.machine().map(str::to_owned);
-                if self.can_start_stage(machine.as_deref()) {
-                    self.run_action(studio_cmds::stage_start(machine));
+                if let Some(action) = self.start_action_for(machine) {
+                    self.run_action(action);
                 }
             }
             StudioAct::StageLog => {

@@ -366,8 +366,8 @@ impl App {
                 // a live studio with no space still becomes current.
                 if !self.machine_stage_running(machine.as_deref()) {
                     self.tree_focus_leave();
-                    if self.can_start_stage(machine.as_deref()) {
-                        self.run_action(crate::studio_cmds::stage_start(machine));
+                    if let Some(action) = self.start_action_for(machine) {
+                        self.run_action(action);
                     }
                 } else {
                     let key = StudioKey { machine, id };

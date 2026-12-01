@@ -124,6 +124,7 @@ pub fn draw(app: &mut App, frame: &mut ratatui::Frame, _now: Instant) {
         });
         let server_down = app.server_stopped_command(None).is_some();
         view.server_stopped = view.studio.is_none() && !view.hint && server_down;
+        view.server_startable = app.is_server_managed(None);
         view.stopped = view.studio.is_none() && !view.hint && !stage_running && !server_down;
     }
     // W1: the extra studio rows under each machine, and the current
@@ -443,13 +444,14 @@ pub fn draw(app: &mut App, frame: &mut ratatui::Frame, _now: Instant) {
     if app.opening_visible() {
         let frame = app.opening_frame();
         let stopped_cmd = app.server_stopped_command(Some(layout.pane_surface.width as usize));
-        crate::opening::render_opening_server(
+        crate::opening::render_opening_server_managed(
             buf,
             layout.pane_surface,
             &app.shell.palette,
             app.opening_opts(),
             frame,
             stopped_cmd.as_deref(),
+            app.is_server_managed(None),
         );
         app.arm_opening_anim(_now);
     } else if app.opening.ready() {

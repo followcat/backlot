@@ -382,6 +382,8 @@ pub(crate) struct StudioMenu {
     pub finished_count: usize,
     /// That group is unfolded for the machine.
     pub finished_open: bool,
+    /// `true` when `machine`'s core dir carries `server-pointer.json`.
+    pub server_managed: bool,
 }
 
 impl StudioMenu {
@@ -438,6 +440,7 @@ impl StudioMenu {
             clamp_outside_dock: true,
             finished_count: 0,
             finished_open: false,
+            server_managed: false,
         }
     }
 
@@ -473,6 +476,7 @@ impl StudioMenu {
             clamp_outside_dock: true,
             finished_count: 0,
             finished_open: false,
+            server_managed: false,
         }
     }
 
@@ -498,6 +502,7 @@ impl StudioMenu {
             clamp_outside_dock: true,
             finished_count: 0,
             finished_open: false,
+            server_managed: false,
         }
     }
 
@@ -523,6 +528,7 @@ impl StudioMenu {
             clamp_outside_dock: true,
             finished_count: 0,
             finished_open: false,
+            server_managed: false,
         }
     }
 
@@ -554,6 +560,7 @@ impl StudioMenu {
             clamp_outside_dock: true,
             finished_count: 0,
             finished_open: false,
+            server_managed: false,
         }
     }
 
@@ -587,6 +594,7 @@ impl StudioMenu {
             clamp_outside_dock: true,
             finished_count: 0,
             finished_open: false,
+            server_managed: false,
         }
     }
 
@@ -595,6 +603,11 @@ impl StudioMenu {
     pub(crate) fn with_finished(mut self, count: usize, open: bool) -> StudioMenu {
         self.finished_count = count;
         self.finished_open = open;
+        self
+    }
+
+    pub(crate) fn with_server_managed(mut self, server_managed: bool) -> StudioMenu {
+        self.server_managed = server_managed;
         self
     }
 
@@ -638,6 +651,7 @@ impl StudioMenu {
             clamp_outside_dock: true,
             finished_count: 0,
             finished_open: false,
+            server_managed: false,
         }
     }
 
@@ -663,6 +677,7 @@ impl StudioMenu {
             clamp_outside_dock: true,
             finished_count: 0,
             finished_open: false,
+            server_managed: false,
         }
     }
 

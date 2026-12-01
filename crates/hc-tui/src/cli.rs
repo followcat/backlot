@@ -380,6 +380,7 @@ pub async fn run_with_server(
         .iter()
         .filter_map(|(k, v)| Some((k.to_str()?.to_string(), v.to_str()?.to_string())))
         .collect();
+    app.set_server_env(env_map.clone());
     let hwood_path = backlot_stage::config::config_path(&env_map);
     app.set_hollywood(backlot_stage::config::hollywood(&env_map), &hwood_path);
     // The settings tab's `<r>` — a PATH scan only, never a probe.

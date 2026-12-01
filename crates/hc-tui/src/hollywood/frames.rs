@@ -50,6 +50,8 @@ pub(crate) struct FramesView<'a> {
     pub multi: bool,
     /// Each frame's own machine line and stage — `machine` keyed.
     pub status: &'a Status<'a>,
+    /// Machines (`None` = local) carrying `server-pointer.json`.
+    pub server_managed: &'a std::collections::BTreeSet<Option<String>>,
     /// Suppress selection border/background while a modal covers it.
     pub suppress_highlights: bool,
     /// Compose's current target, marked while compose has focus.
@@ -198,6 +200,13 @@ pub(crate) fn render(
             Frame::Studio(studio) => {
                 let label = studio_label(&studio.studio.id, studio.machine, view.local, view.multi);
                 let is_active = view.active_studio == Some(&studio.key());
+                let server_managed = match studio.machine {
+                    None => view.server_managed.contains(&None),
+                    Some(m) => view
+                        .server_managed
+                        .iter()
+                        .any(|entry| entry.as_deref() == Some(m)),
+                };
                 draw_studio(
                     buf,
                     rect,
@@ -206,6 +215,7 @@ pub(crate) fn render(
                     selected,
                     is_active,
                     view.status,
+                    server_managed,
                     view.compose_focused
                         && matches!(view.compose_target, ComposeTarget::Studio(key) if key == &studio.key()),
                     palette,

@@ -185,9 +185,11 @@ impl App {
     /// `s`: `backlot stage start` on this core — U6a starts stages
     /// only locally; a stage on a chosen machine is U6b's.
     fn opening_start_stage(&mut self) {
-        if !self.can_start_stage(None) || crate::panel::stage_running(&self.view, None) {
+        if crate::panel::stage_running(&self.view, None) {
             return;
         }
-        self.run_action(crate::studio_cmds::stage_start(None));
+        if let Some(action) = self.start_action_for(None) {
+            self.run_action(action);
+        }
     }
 }

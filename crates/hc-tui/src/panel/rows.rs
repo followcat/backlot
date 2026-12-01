@@ -492,7 +492,9 @@ fn block_rows<'a>(
             format!("{} unreachable", studio.machine.unwrap_or("local")),
         ))
     } else if !stage {
-        if studio.machine.is_none()
+        if panel.is_server_managed(studio.machine) {
+            Some((Owed::StageDown, "server stopped · s start".to_string()))
+        } else if studio.machine.is_none()
             && let Some(cmd) = panel.server_stopped_cmd.as_deref()
         {
             Some((Owed::ServerStopped, cmd.to_owned()))

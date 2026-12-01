@@ -329,6 +329,13 @@ impl App {
                         kind = WakeKind::Panel;
                     }
                 },
+                reply = self.sp_rx.recv() => {
+                    if let Some(reply) = reply {
+                        self.on_sp_reply(reply);
+                        dirty = true;
+                        kind = WakeKind::Panel;
+                    }
+                },
                 reply = self.sheet_rx.recv() => {
                     if let Some(reply) = reply {
                         self.on_sheet_reply(reply);

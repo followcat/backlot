@@ -61,7 +61,7 @@ RowActions | Compose)`, or `CallSheet`):
   selected role without inserting `/tell <role> ` clutter into the input buffer (`Tab` on an empty buffer
   cycles `producer → cursor role → hollywood`, while `/…` keeps `/verb` completion). Under the newest
   `user` turn in `TALK`, a live status line renders `… sending…`, `… queued · <reason>` (`RoleSummary.queue`
-  and client-derived `stage stopped — [s] start`), `✓ delivered · <age>`, or `⠶ thinking…`, clearing once
+  and client-derived `stage stopped — [s] start`, or `server stopped — [s] start` on a server-managed machine), `✓ delivered · <age>`, or `⠶ thinking…`, clearing once
   a reply lands.
 
 ## Focused keys
@@ -83,7 +83,7 @@ RowActions | Compose)`, or `CallSheet`):
 | `y`/`d` | Answer a user-owned prompt; director-owned prompts carry the `dir` tag and no cue |
 | `+`/`=` | Raise the selected actor's or task's priority (`backlot priority … --as user`) |
 | `-`/`_` | Lower it |
-| `s`/`f` | Start the stage / finish the studio — the Call Sheet's own actions |
+| `s`/`f` | Start the stage (or `Start server` on a server-managed machine) / finish the studio — the Call Sheet's own actions |
 | `c` | Switch collapsed and expanded |
 | `q` | Close the dock |
 | `?` | Open `Ctrl+B ?` help |
@@ -97,9 +97,10 @@ focused.
 ### The studio row's menu
 
 The list follows the studio's own state. A live studio offers `Focus producer`, the sheet, the
-requirement, `Tell producer…`, `Finish studio…` and `Actor records` — `Start stage` joins it
-only while the stage is down, since that is the row which unblocks this studio; stopping the
-stage is machine-wide and lives on the machine row's own menu.
+requirement, `Tell producer…`, `Finish studio…` and `Actor records` — `Start stage` (or `Start server`
+when `server-pointer.json` marks the machine server-managed) joins it
+only while the stage/server is down, since that is the row which unblocks this studio; stopping the
+stage or server is machine-wide (`Start the server` / `Stop the stage…`) and lives on the machine row's own menu.
 `Finish` enters the confirm even while tasks are open, because the command's own refusal names
 them, and it draws teal when the studio is ready to finish.
 
@@ -110,7 +111,7 @@ row uses — a fixed seat reopens without a saved session — and it is the one 
 finished studio has, since the sidebar and the band show no person rows for it. Once the producer
 is live again the seat is already open, so the row reads `Focus producer` and lands on its
 terminal like the live menu's own item. The rest of the list stands: the sheet, the requirement
-and `Actor records` read the ledger, `Start stage` still stands while the stage is down, and
+and `Actor records` read the ledger, `Start stage` (or `Start server` on a server-managed machine) still stands while down, and
 `Tell producer…` queues mail for a person reopened later. Individual people's reopens stay on
 their own closed rows, never in this menu.
 
@@ -187,7 +188,7 @@ skips decorative lines and block bottoms, and stays honest about focus (hidden w
   selected studio draws in full (the studio holding the `▌` cursor, else the `▸` current studio,
   else the first studio). Any non-current **ready**, **calm**, **finished**, **stage-down**, or
   **offline** studio with no active/alert roles compresses to one borderless row (`✓ gamma-web 5/5 ready`,
-  `· calm-dev 1/2 calm`, `✓ omega 4/4 finished`, `◌ stage down`, `× offline`), while active non-current
+  `· calm-dev 1/2 calm`, `✓ omega 4/4 finished`, `◌ stage down` / `◌ server down [s]`, `× offline`), while active non-current
   studios draw a compact folded card (top border with health/`!n`, one 1-line row per active/alert
   role, bottom border). Inside every expanded studio block, all live, standby, lost, and waiting roles
   always render on their own rows in group order (`producer`, `director`, `writer`, actors) with thin
@@ -205,13 +206,13 @@ skips decorative lines and block bottoms, and stays honest about focus (hidden w
   when that block is also selected in a focused Lot, the `accent` selection chip wins without stacking
   two highlights. The top bar studio breadcrumb uses the same raised capsule, and the left Cast
   header (`<studio>  <n>/<total>`) draws in bold `palette.text`. The first row inside is the
-  **header**: a health glyph — `●` live, `◌` stage stopped, `×` offline or a
+  **header**: a health glyph — `●` live, `◌` stage/server stopped, `×` offline or a
   ledger error, `✓` finished — then `r<version>·<done>/<total>`, `· <live>/<cap>` only when live
   actors exceed zero (idle `0/4` is omitted), and `!<waiting>` in the blocked colour when above zero.
   When focused, selected rows on stacked, compact, and collapsed strip lines keep bold `accent`.
 - The **owed-step** line under it says where the next step is owed in role names —
-  `→ deliver t1 · actor-a` — never a raw `actor-t1-c1` ledger key; the stage-down and
-  machine-offline forms say so instead.
+  `→ deliver t1 · actor-a` — never a raw `actor-t1-c1` ledger key; the stage-down (`stage stopped · s start`),
+  server-down (`server stopped · s start`), and machine-offline forms say so instead.
 - The **next-step** line under that one comes from the studio's own state:
   `· next: tell the producer what to build` (no requirement recorded and no brief queued; Enter on the studio row or
   `t` opens the producer tell input), `· next: director reviewing` (tasks in review), or
@@ -423,16 +424,17 @@ is derived from the `backlot` documents (the same needs-you list above), keyed s
 | A new Hollywood reply | `hollywood replied: <headline>` |
 | An open card | `card waiting: <action>` |
 | A studio with every task done (and not held) | `acme-shop is ready to finish` |
-| A stage that stopped with live studios | `stage stopped on host-a` |
+| A stage or server that stopped with live studios | `stage stopped on host-a` (or `server stopped on host-a` on a server-managed machine) |
 
 - The **first document after start seeds silently**: what predates the client is not news, and a
   reconnect resets the same way, so a restart never replays old events.
 - A target the person is already looking at is **suppressed**, exactly as a watched pane is: a
   focused role terminal, `bl-hollywood`, the Call Sheet on that card, the current studio or its
-  focused person, or the dock on that stopped-stage row.
+  focused person, or the dock on that stopped-stage / stopped-server row.
 - The toast's **key (`prefix+o`) or a click opens the row's target** — the role's terminal,
-  `bl-hollywood`, the Call Sheet on that card, the studio, or the dock's `stage stopped` row. A
-  jump selects, it never acts: the stopped-stage row lands selected with the keys on the dock so
+  `bl-hollywood`, the Call Sheet on that card, the studio, or the dock's `stage stopped` / `server stopped` row
+  (and post-submit action toasts show `[s] start server` / `[s] start stage`). A
+  jump selects, it never acts: the stopped row lands selected with the keys on the dock so
   `s` is the person's own press.
 - A blocked Hollywood with no prompt, an unreachable machine and a studio with no requirement are
   not events — they have their own rows in the needs-you list.
@@ -559,10 +561,14 @@ resizes it for the session. herdr's own `config.toml` is read exactly as before,
   foreign-schema document renders an empty Lot plaque (`─── ✦ ───` / `no studios on the lot` /
   `n new studio · alt+y hollywood`, or compact `✦ no studios · n new` on short panels), never an
   error. Without a live `backlot-stage`
-  or `backlot-server` terminal the panel keeps the last document and shows `stage stopped`; when
-  `backlot-cat` is also present (server mode), it shows the read-only start command
+  or `backlot-server` terminal the panel keeps the last document: when `server-pointer.json` exists on
+  that core (read locally or probed via `machine.exec` on a connected remote), the UI shows
+  `SERVER STOPPED <machine>`, `server down [s]`, and `server stopped · s start`, and `s` runs
+  `backlot server start --session <session>` on that machine (even when `backlot-cat` is present);
+  when `backlot-cat` is present without a `server-pointer.json`, it shows the read-only start command
   (`systemctl --user start backlot-server.service` or `backlot server start --session backlot`)
-  instead of starting anything itself.
+  instead of starting anything itself; otherwise plain cores keep `STAGE STOPPED` / `stage down [s]` /
+  `stage stopped · s start` and run `backlot stage start`.
 - Each machine's version sub-line also carries a compact Agent Skill fact when studio chrome is
   on: `✓` current, `↻` stale, `!` missing in the warning colour, or `?` when no stage publishes
   the additive `agent_skill` summary field (the `?` keys legend explains the four). `!` covers a

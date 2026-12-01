@@ -442,7 +442,17 @@ pub(crate) fn glyph_colour(
 }
 
 /// Structured pieces of a waiting item's first line.
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn wait_parts(wait: &Wait<'_>, local: &str, multi: bool) -> WaitParts {
+    wait_parts_with_server(wait, local, multi, false)
+}
+
+pub(crate) fn wait_parts_with_server(
+    wait: &Wait<'_>,
+    local: &str,
+    multi: bool,
+    server_managed: bool,
+) -> WaitParts {
     match wait {
         Wait::HollywoodQuestion(question) => {
             let age = (question.ts_ms > 0)
@@ -637,7 +647,12 @@ pub(crate) fn wait_parts(wait: &Wait<'_>, local: &str, multi: bool) -> WaitParts
             } else {
                 WaitParts {
                     glyph: "◌",
-                    verb: "STAGE STOPPED".into(),
+                    verb: if server_managed {
+                        "SERVER STOPPED"
+                    } else {
+                        "STAGE STOPPED"
+                    }
+                    .into(),
                     gap: " ",
                     studio: machine,
                     rest: format!(

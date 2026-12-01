@@ -128,6 +128,8 @@ pub(crate) struct Panel {
     /// One-line start command when `backlot-cat` is present while the server
     /// terminal is gone.
     pub(crate) server_stopped_cmd: Option<String>,
+    /// Machines (`None` = local core) whose core dir carries `server-pointer.json`.
+    pub(crate) server_managed: std::collections::BTreeSet<Option<String>>,
     /// Studio currently entered via `FocusState` (`InsideStudio` / `RowActions` / `Compose`).
     pub entered_studio: Option<crate::studio::StudioKey>,
     /// Highlighted inline action chip index when `LotLevel::RowActions` is active.
@@ -175,6 +177,7 @@ impl Panel {
             update: None,
             stopped: None,
             server_stopped_cmd: None,
+            server_managed: Default::default(),
             entered_studio: None,
             active_chip: None,
             lot_studios_browse: false,
@@ -187,6 +190,16 @@ impl Panel {
     /// Drawn at all — beside the panes or full-screen.
     pub fn open(&self) -> bool {
         self.mode != PanelMode::Closed
+    }
+
+    pub(crate) fn is_server_managed(&self, machine: Option<&str>) -> bool {
+        match machine {
+            None => self.server_managed.contains(&None),
+            Some(m) => self
+                .server_managed
+                .iter()
+                .any(|entry| entry.as_deref() == Some(m)),
+        }
     }
 
     /// Whether `key`'s accepted fold is open — the accepted task

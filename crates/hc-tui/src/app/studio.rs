@@ -65,6 +65,7 @@ impl App {
             self.has_hollywood_cfg = cat.hollywood_cfg.configured;
             self.panel.hollywood_hint = !self.has_hollywood_cfg;
         }
+        self.sync_server_pointers();
         let panel_w = if self.panel.mode == crate::panel::PanelMode::Expanded {
             44
         } else {

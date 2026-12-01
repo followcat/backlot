@@ -331,6 +331,24 @@ pub(crate) fn stage_start(machine: Option<String>) -> Action {
         machine,
     )
 }
+pub(crate) fn server_start(machine: Option<String>, session: &str) -> Action {
+    let m = machine.as_deref().unwrap_or("Local");
+    Action {
+        label: format!("starting server {m}"),
+        done: format!("server started on {m}"),
+        name: "start server".into(),
+        mark: mark::stage(machine.as_deref()),
+        argv: vec![
+            "server".into(),
+            "start".into(),
+            "--session".into(),
+            session.to_owned(),
+        ],
+        machine,
+        stdin: None,
+        view: false,
+    }
+}
 pub(crate) fn stage_stop(machine: Option<String>) -> Action {
     let m = machine.as_deref().unwrap_or("Local");
     stage(

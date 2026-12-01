@@ -159,6 +159,7 @@ pub(super) fn draw_studios(
                 local: ctx.local,
                 multi: ctx.multi,
                 status: ctx.status,
+                server_managed: &ctx.hollywood.server_managed,
                 suppress_highlights: ctx.opts.suppress_highlights,
                 compose_target: &ctx.hollywood.compose_target,
                 compose_focused: ctx.hollywood.selected == Some(Target::Input),

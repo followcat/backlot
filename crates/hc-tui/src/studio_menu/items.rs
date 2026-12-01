@@ -92,11 +92,12 @@ impl StudioMenu {
         // machine row's menu; a studio only offers the start that
         // unblocks it.
         if self.stage_down {
-            out.push(item(
-                "Start stage".to_owned(),
-                Some('s'),
-                StudioAct::StageStart,
-            ));
+            let label = if self.server_managed {
+                "Start server"
+            } else {
+                "Start stage"
+            };
+            out.push(item(label.to_owned(), Some('s'), StudioAct::StageStart));
         }
         // A live studio keeps Finish even with tasks open: the command
         // supplies the refusal reason, so the row is never pre-dimmed.
@@ -170,11 +171,12 @@ impl StudioMenu {
             StudioAct::EditCast,
         ));
         if self.stage_down {
-            out.push(item(
-                "Start stage".to_owned(),
-                Some('s'),
-                StudioAct::StageStart,
-            ));
+            let label = if self.server_managed {
+                "Start server"
+            } else {
+                "Start stage"
+            };
+            out.push(item(label.to_owned(), Some('s'), StudioAct::StageStart));
         }
         out.push(item(
             "Actor records".to_owned(),
