@@ -1189,6 +1189,7 @@ fn parity_ask_run_matches_local_outward_requested() {
                 model: act.model.clone(),
                 effort: act.effort.clone(),
                 permission_profile: act.permission_profile.clone(),
+                long_job: false,
             }],
             rework_cap: 2,
             stall_limit_s: 600,
