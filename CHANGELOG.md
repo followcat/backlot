@@ -12,7 +12,7 @@ v0.1.20), see [hc-tui's changelog](https://github.com/followcat/hc-tui/blob/main
 
 ### Added
 
-- **Stage-initiated supervisor consults on task rework and stuck roles.** In studios seating `[supervisor]`, the stage automatically queues one self-contained `consult` (`from = "stage"`, `for = <role>`) when a below-cap `changes-requested` review sends a delivery back for rework or when a `stalled`, `looping`, or `no progress` attention opens on an actor or the director (bounded to one open stage consult per task or role, one per rework round or attention seq, and 3 stage consults per task, never counting against actors' `consult_cap`). Answers route to the named role via `backlot tell <role> --answer <seq>`, actor-targeted stage consults copy the director (`consult-copy`), unanswered consults close if the task closes or the role is released first, and `backlot msg show` and event confirmations label them as `from stage for <role>`.
+- **The supervisor now steps in when a task is in trouble.** In a studio with a supervisor, when the director sends a delivery back for rework, or an actor or the director gets stuck (stalled, looping or making no progress), backlot asks the supervisor automatically. It writes down the task, the commits, the review or the stuck screen, and the supervisor's advice goes to the role doing the work; for an actor, the director gets a copy. backlot asks at most once per round or stall, never twice while an answer is still owed, and at most three times per task (or for the director). The question closes by itself if the task finishes first.
 
 ### Fixed
 
