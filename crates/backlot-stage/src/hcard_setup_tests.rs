@@ -309,6 +309,7 @@ fn applied_setup_card_updates_config_records_done_and_restarts_once() {
             HollywoodKind::Reported {
                 headline: "Handoff ready — switched to claude/claude-opus-5-5".into(),
                 body: None,
+                ask: false,
             },
         )
         .unwrap();

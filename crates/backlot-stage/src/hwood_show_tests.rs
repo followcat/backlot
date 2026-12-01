@@ -151,6 +151,7 @@ fn hollywood_show_refuses_missing_non_entry_and_hostile_paths() {
                     HollywoodKind::Reported {
                         headline: "bad".into(),
                         body: Some(bad.into()),
+                        ask: false,
                     },
                 ),
                 files: vec![],
@@ -178,6 +179,7 @@ fn hollywood_show_refuses_missing_non_entry_and_hostile_paths() {
                     HollywoodKind::Reported {
                         headline: "symlink".into(),
                         body: Some("reports/link.md".into()),
+                        ask: false,
                     },
                 ),
                 files: vec![],

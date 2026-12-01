@@ -71,6 +71,7 @@ pub struct HReport {
     pub ts_ms: u64,
     pub headline: String,
     pub body: Option<String>,
+    pub ask: bool,
 }
 
 /// One `message.sent` to or from Hollywood.
@@ -165,6 +166,8 @@ pub struct HollywoodState {
     pub cards: BTreeMap<u64, Card>,
     /// The last [`HEADLINE_CAP`] headlines.
     pub reports: Vec<HReport>,
+    /// Newest `--ask` report with no later `user -> hollywood` message.
+    pub open_question: Option<HReport>,
     /// Every `message.sent`, in seq order.
     pub messages: Vec<HMessage>,
     /// Every `role.approval`, in seq order — the user's answers to
@@ -285,13 +288,22 @@ pub fn apply(state: &mut HollywoodState, e: &HollywoodEvent) {
         HollywoodKind::CardStale { card, reason } => {
             close(state, *card, CardState::Stale, reason, e.seq)
         }
-        HollywoodKind::Reported { headline, body } => {
-            state.reports.push(HReport {
+        HollywoodKind::Reported {
+            headline,
+            body,
+            ask,
+        } => {
+            let report = HReport {
                 seq: e.seq,
                 ts_ms: e.ts_ms,
                 headline: headline.clone(),
                 body: body.clone(),
-            });
+                ask: *ask,
+            };
+            if *ask {
+                state.open_question = Some(report.clone());
+            }
+            state.reports.push(report);
             if state.reports.len() > HEADLINE_CAP {
                 state.reports.drain(..state.reports.len() - HEADLINE_CAP);
             }
@@ -305,22 +317,27 @@ pub fn apply(state: &mut HollywoodState, e: &HollywoodEvent) {
             about,
             purpose,
             signal,
-        } => state.messages.push(HMessage {
-            seq: e.seq,
-            ts_ms: e.ts_ms,
-            from: e.by.role.clone(),
-            to: to.clone(),
-            studio: studio.clone(),
-            about: about.clone(),
-            text: text.clone(),
-            file: file.clone(),
-            source_seq: *source_seq,
-            purpose: purpose.clone(),
-            signal: signal.clone(),
-            delivered: false,
-            dropped: false,
-            seen: false,
-        }),
+        } => {
+            if e.by.role == "user" && to == "hollywood" {
+                state.open_question = None;
+            }
+            state.messages.push(HMessage {
+                seq: e.seq,
+                ts_ms: e.ts_ms,
+                from: e.by.role.clone(),
+                to: to.clone(),
+                studio: studio.clone(),
+                about: about.clone(),
+                text: text.clone(),
+                file: file.clone(),
+                source_seq: *source_seq,
+                purpose: purpose.clone(),
+                signal: signal.clone(),
+                delivered: false,
+                dropped: false,
+                seen: false,
+            });
+        }
         HollywoodKind::RoleState {
             state: motion,
             terminal,

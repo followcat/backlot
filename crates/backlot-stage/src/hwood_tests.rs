@@ -258,7 +258,7 @@ fn hollywood_report_records_a_headline() {
     assert!(out.contains("hollywood.reported"), "{out}");
     let events = hwood_events(&scratch);
     match &events[0].kind {
-        HollywoodKind::Reported { headline, body } => {
+        HollywoodKind::Reported { headline, body, .. } => {
             assert_eq!(headline, "all quiet on the lot");
             let dest = body.as_deref().unwrap();
             assert!(dest.starts_with("reports/"), "{dest}");
@@ -627,4 +627,107 @@ fn answers_flag_marks_user_tells_seen_and_rejects_bad_seqs() {
         );
     }
     assert_eq!(hwood_events(&scratch).len(), before);
+}
+
+#[test]
+fn hollywood_report_ask_opens_question_and_tell_clears_it() {
+    let (scratch, env) = scratch();
+    // Plain report keeps open_question empty while marking --answers seen.
+    let t_out = argv_ok(&env, &["tell", "hollywood", "status check"]);
+    assert!(t_out.contains("message.sent"), "{t_out}");
+    let u1_seq = hwood_events(&scratch).last().unwrap().seq;
+
+    argv_ok(
+        &env,
+        &[
+            "hollywood",
+            "report",
+            "all clear so far",
+            "--answers",
+            &u1_seq.to_string(),
+            "--as",
+            "hollywood",
+        ],
+    );
+    let hdir = store::hollywood_dir(&scratch.dir);
+    let st1 = store::load_hstate(&hdir).unwrap();
+    assert!(st1.messages[0].seen, "--answers keeps its meaning");
+    let v1 = serde_json::to_value(backlot_model::summary::hollywood_section(
+        &st1, "live", None, None, None,
+    ))
+    .unwrap();
+    assert!(v1.get("question").is_none(), "{v1}");
+
+    // Report with --ask opens the question; --answers can ride alongside it.
+    argv_ok(&env, &["tell", "hollywood", "follow up"]);
+    let u2_seq = hwood_events(&scratch).last().unwrap().seq;
+    let ask_out = argv_ok(
+        &env,
+        &[
+            "hollywood",
+            "report",
+            "Should we pause t1?",
+            "--ask",
+            "--answers",
+            &u2_seq.to_string(),
+            "--as",
+            "hollywood",
+        ],
+    );
+    assert!(ask_out.contains("hollywood.reported"), "{ask_out}");
+    let ask_seq = hwood_events(&scratch)
+        .iter()
+        .rev()
+        .find(|e| matches!(e.kind, HollywoodKind::Reported { ask: true, .. }))
+        .unwrap()
+        .seq;
+    let st2 = store::load_hstate(&hdir).unwrap();
+    assert!(st2.messages[1].seen);
+    let v2 = serde_json::to_value(backlot_model::summary::hollywood_section(
+        &st2, "live", None, None, None,
+    ))
+    .unwrap();
+    assert_eq!(v2["question"]["seq"], ask_seq, "{v2}");
+    assert_eq!(v2["question"]["headline"], "Should we pause t1?", "{v2}");
+
+    // Plain report afterward leaves the open question standing.
+    argv_ok(
+        &env,
+        &["hollywood", "report", "still waiting", "--as", "hollywood"],
+    );
+    let st3 = store::load_hstate(&hdir).unwrap();
+    let v3 = serde_json::to_value(backlot_model::summary::hollywood_section(
+        &st3, "live", None, None, None,
+    ))
+    .unwrap();
+    assert_eq!(v3["question"]["seq"], ask_seq, "{v3}");
+
+    // Second --ask replaces the first.
+    argv_ok(
+        &env,
+        &[
+            "hollywood",
+            "report",
+            "Or switch model instead?",
+            "--ask",
+            "--as",
+            "hollywood",
+        ],
+    );
+    let ask2_seq = hwood_events(&scratch).last().unwrap().seq;
+    let st4 = store::load_hstate(&hdir).unwrap();
+    let v4 = serde_json::to_value(backlot_model::summary::hollywood_section(
+        &st4, "live", None, None, None,
+    ))
+    .unwrap();
+    assert_eq!(v4["question"]["seq"], ask2_seq, "{v4}");
+
+    // User reply via tell hollywood clears it.
+    argv_ok(&env, &["tell", "hollywood", "pause t1 now"]);
+    let st5 = store::load_hstate(&hdir).unwrap();
+    let v5 = serde_json::to_value(backlot_model::summary::hollywood_section(
+        &st5, "live", None, None, None,
+    ))
+    .unwrap();
+    assert!(v5.get("question").is_none(), "{v5}");
 }

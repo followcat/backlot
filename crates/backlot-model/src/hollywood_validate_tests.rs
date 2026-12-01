@@ -211,6 +211,7 @@ fn only_hollywood_reports() {
     let ok = HollywoodKind::Reported {
         headline: "two studios quiet, one review waiting".into(),
         body: None,
+        ask: false,
     };
     assert!(validate(&state, &nhw("hollywood", ok.clone())).is_ok());
     for role in ["user", "producer", "stage"] {
@@ -223,6 +224,7 @@ fn only_hollywood_reports() {
         let bad = HollywoodKind::Reported {
             headline: headline.into(),
             body: None,
+            ask: false,
         };
         assert!(matches!(
             validate(&state, &nhw("hollywood", bad)),

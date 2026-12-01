@@ -25,7 +25,7 @@ pub fn show(common: &Common, env: &Env, seq: u64) -> Result<String, Fail> {
         .find(|e| e.seq == seq)
         .ok_or_else(|| Fail::refused(format!("no hollywood entry #{seq}")))?;
     match &event.kind {
-        HollywoodKind::Reported { headline, body } => {
+        HollywoodKind::Reported { headline, body, .. } => {
             let mut out = headline.clone();
             if let Some(rel) = body {
                 let text = read_hollywood_file(&hdir, rel, "reports")?;

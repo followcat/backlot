@@ -169,7 +169,7 @@ fn propose(
     ))
 }
 
-/// `hollywood report "<headline>" [--body <file>] [--answers <seqs>]` —
+/// `hollywood report "<headline>" [--ask] [--body <file>] [--answers <seqs>]` —
 /// the layer's headline lands in the ledger; the TUI reads it there (H4).
 fn hreport(
     common: &Common,
@@ -177,6 +177,7 @@ fn hreport(
     headline: &str,
     body: Option<PathBuf>,
     answers: &[u64],
+    ask: bool,
 ) -> Result<String, Fail> {
     let r = role(common, env);
     if r != "hollywood" {
@@ -206,6 +207,7 @@ fn hreport(
                 HollywoodKind::Reported {
                     headline,
                     body: body_path,
+                    ask,
                 },
             ),
             files,
@@ -465,7 +467,8 @@ pub fn run(common: Common, cmd: Cmd, env: &Env) -> Result<String, Fail> {
             ref headline,
             ref body,
             ref answers,
-        }) => hreport(&common, env, headline, body.clone(), answers),
+            ask,
+        }) => hreport(&common, env, headline, body.clone(), answers, ask),
         Cmd::Hollywood(HollywoodCmd::Show { seq }) => crate::hwood_show::show(&common, env, seq),
         Cmd::Hollywood(HollywoodCmd::Withdraw { id, ref reason }) => {
             let base = base_of(&common, env)?;
