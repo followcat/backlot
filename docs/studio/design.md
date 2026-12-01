@@ -360,10 +360,14 @@ purpose-free kinds — only a plain `tell` to the writer or director keeps it wa
 an actor's delivery on a running task, the first nudge body names the task, says keep working until
 `backlot deliver`, says not to end the turn with a progress line, and sends a block to the task's reviewer with
 `backlot tell <reviewer> --file <file>`. If the actor is idle again after that nudge was delivered and, since the
-delivery, the only ledger writes are `role.progress` (no deliver, no commit, the work area unchanged per the liveness
-probe), a second, firmer nudge joins the outbox once the idle stretch passes `nudge_after_s` again. Every other step
-keeps one nudge ever. For this step only, the `owed` clock and the `ROLE_ACTIVE` clear ignore a bare `role.progress`:
-any other ledger write, a commit, or a work-area change still counts as activity.
+delivery, the only ledger writes are bare `role.progress` lines written while `Waiting` (no deliver, no commit, no
+`job:` or `Working` progress, the work area unchanged per the liveness probe), a second, firmer nudge joins the outbox
+once the idle stretch passes `nudge_after_s` again. Every other step keeps one nudge ever. For this delivery step, a
+`backlot progress` line counts as activity for the nudge clock, `owed` clock, and `ROLE_ACTIVE` clear when either
+the role's live work sample was `Working` when the line was observed or the note starts with `job:` (the stall clock
+already counts every `role.progress` event); any other ledger write, a commit, or a work-area change still counts too,
+while a bare progress line written while `Waiting` does not. Candidates with `long_job = true` multiply
+`stall_limit_s`, `nudge_after_s`, and `escalate_after_s` by 10 for actors cast from them.
 
 `backlot status` prints one `next:` line per owed step — label, owner and age. The summary document carries the first
 as an optional capped `next` field (`"label — owner"`, deliberately free of clock text so `same_as` stays stable), and

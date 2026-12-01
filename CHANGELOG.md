@@ -10,6 +10,10 @@ v0.1.20), see [hc-tui's changelog](https://github.com/followcat/hc-tui/blob/main
 
 ## Unreleased
 
+### Fixed
+
+- **Long jobs no longer stall or escalate as idle.** `backlot progress` lines now count as delivery-step movement (`Nudge`, `NudgeAgain`, `owed`, and `role active again`, alongside the stall clock) whenever the role's live work sample was `Working` when the line was observed or the note starts with `job:` (bare progress from an idle `Waiting` actor still does not count). Candidates also accept an optional `long_job = true` field (default `false`) that multiplies `stall_limit_s`, `nudge_after_s`, and `escalate_after_s` by 10 for actors cast from them ([docs/studio/guide.md](docs/studio/guide.md)).
+
 ## 0.5.3 — 2026-12-01
 
 ### Added
