@@ -113,6 +113,7 @@ impl Stage {
     /// Every applied card, oldest first. Cards execute whether or
     /// not `[hollywood]` is configured — the config gates the agent,
     /// never the gate.
+    #[cfg(test)]
     pub(crate) fn hcards(&self, hdir: &Path) -> Result<(), Fail> {
         let now_ms = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -122,6 +123,7 @@ impl Stage {
     }
 
     /// Tick-driven card pass with explicit clock for deterministic timeout testing.
+    #[cfg(test)]
     pub(crate) fn hcards_at(&self, hdir: &Path, now_ms: u64) -> Result<(), Fail> {
         self.poll_outward_running(hdir, now_ms)?;
         self.hrefresh(hdir);
@@ -140,12 +142,80 @@ impl Stage {
         Ok(())
     }
 
+    /// Async card pass for [`Stage::hollywood`] / async tests: drives
+    /// machine-studio outward preflight over `spawn_blocking` cleanly.
+    pub(crate) async fn hcards_async(&self, hdir: &Path) -> Result<(), Fail> {
+        let now_ms = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_millis() as u64)
+            .unwrap_or(0);
+        self.hcards_at_async(hdir, now_ms).await
+    }
+
+    pub(crate) async fn hcards_at_async(&self, hdir: &Path, now_ms: u64) -> Result<(), Fail> {
+        self.poll_outward_running(hdir, now_ms)?;
+        self.hrefresh(hdir);
+        let applied: Vec<Card> = self
+            .hstate
+            .borrow()
+            .cards
+            .values()
+            .filter(|c| c.state == CardState::Applied)
+            .cloned()
+            .collect();
+        for card in applied {
+            self.hcard_async(hdir, &card, now_ms).await?;
+        }
+        self.reconcile_cancelled_outward();
+        Ok(())
+    }
+
     /// One applied card: already-done, stale-check, then the action
     /// — and its outcome in Hollywood's ledger.
+    #[cfg(test)]
     fn hcard(&self, hdir: &Path, card: &Card, now_ms: u64) -> Result<(), Fail> {
+        let Some((sdir, sstate)) = self.prepare_card(hdir, card)? else {
+            return Ok(());
+        };
+        let step = match &card.action {
+            CardAction::Outward { .. } => match &sstate {
+                None => Step::Fail(format!("no studio '{}'", card.action.studio())),
+                Some(s) => self.start_outward_card(&sdir, card, s, now_ms),
+            },
+            _ => self.non_outward_step(hdir, &sdir, card, sstate)?,
+        };
+        self.finish_card_step(hdir, Some(&sdir), card, step)
+    }
+
+    async fn hcard_async(&self, hdir: &Path, card: &Card, now_ms: u64) -> Result<(), Fail> {
+        let Some((sdir, sstate)) = self.prepare_card(hdir, card)? else {
+            return Ok(());
+        };
+        let step = match &card.action {
+            CardAction::Outward { .. } => match &sstate {
+                None => Step::Fail(format!("no studio '{}'", card.action.studio())),
+                Some(s) => self.start_outward_card_async(&sdir, card, s, now_ms).await,
+            },
+            _ => self.non_outward_step(hdir, &sdir, card, sstate)?,
+        };
+        self.finish_card_step(hdir, Some(&sdir), card, step)
+    }
+
+    fn prepare_card(
+        &self,
+        hdir: &Path,
+        card: &Card,
+    ) -> Result<
+        Option<(
+            std::path::PathBuf,
+            Option<backlot_model::state::StudioState>,
+        )>,
+        Fail,
+    > {
         if matches!(&card.action, CardAction::RepoNote { .. }) {
             let step = self.repo_note_step(card);
-            return self.finish_card_step(hdir, None, card, step);
+            self.finish_card_step(hdir, None, card, step)?;
+            return Ok(None);
         }
         // A card's identifiers came in over the ledger — refuse a
         // hostile studio name before it builds a path (D17a).
@@ -157,19 +227,29 @@ impl Stage {
                     reason: format!("bad studio name '{}'", card.action.studio()),
                 },
             )?;
-            return Ok(());
+            return Ok(None);
         }
         let sdir = store::studio_dir(&self.base, card.action.studio());
         let sstate = hwood_state(&sdir)?;
-        let step = match &card.action {
-            CardAction::StudioNew { .. } => self.studio_new_step(hdir, &sdir, card, sstate),
-            CardAction::Setup { .. } => return self.setup_step(hdir, card),
-            CardAction::RepoNote { .. } => unreachable!("repo-note handled above"),
-            CardAction::Cast { .. } => self.cast_step(hdir, &sdir, card, sstate),
-            CardAction::Outward { .. } => match &sstate {
-                None => Step::Fail(format!("no studio '{}'", card.action.studio())),
-                Some(s) => self.start_outward_card(&sdir, card, s, now_ms),
-            },
+        Ok(Some((sdir, sstate)))
+    }
+
+    fn non_outward_step(
+        &self,
+        hdir: &Path,
+        sdir: &Path,
+        card: &Card,
+        sstate: Option<backlot_model::state::StudioState>,
+    ) -> Result<Step, Fail> {
+        if matches!(&card.action, CardAction::Setup { .. }) {
+            self.setup_step(hdir, card)?;
+            // `setup_step` already recorded its outcome; finish_card_step is bypassed.
+            unreachable!("setup cards finish in setup_step");
+        }
+        Ok(match &card.action {
+            CardAction::StudioNew { .. } => self.studio_new_step(hdir, sdir, card, sstate),
+            CardAction::RepoNote { .. } | CardAction::Setup { .. } => unreachable!(),
+            CardAction::Cast { .. } => self.cast_step(hdir, sdir, card, sstate),
             _ => match &sstate {
                 None => Step::Fail(format!("no studio '{}'", card.action.studio())),
                 Some(s) if already_done(card, s) => Step::Done,
@@ -181,8 +261,7 @@ impl Stage {
                     },
                 },
             },
-        };
-        self.finish_card_step(hdir, Some(&sdir), card, step)
+        })
     }
 
     fn repo_note_step(&self, card: &Card) -> Step {

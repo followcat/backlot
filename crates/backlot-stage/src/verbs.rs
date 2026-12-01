@@ -255,7 +255,11 @@ pub(crate) fn recast(
     let dir = store::studio_dir(base, &caller.studio);
     require_studio_dir(&dir, &caller.studio)?;
     let named = std::collections::BTreeSet::from([runner.clone()]);
-    crate::draft::check_runners(base, &named, env)?;
+    let machine = store::load_state(&dir)
+        .ok()
+        .and_then(|s| s.studio)
+        .is_some_and(|s| s.machine.is_some());
+    crate::draft::check_runners_for(base, &named, env, machine)?;
 
     let by = caller.by();
     let old_holder: std::cell::RefCell<Option<ActorIdentity>> = std::cell::RefCell::new(None);

@@ -229,7 +229,7 @@ fn agy_classify_pre_tool(
     String,
 )> {
     let info = crate::guard::load_studio_guard_info(env);
-    if info.readonly
+    if (info.readonly || info.snapshot_error.is_some())
         && let Some(tool) = payload
             .get("toolCall")
             .and_then(|tc| tc.get("name"))
@@ -248,13 +248,18 @@ fn agy_classify_pre_tool(
                 | "NotebookEdit"
         )
     {
+        let reason = if let Some(err) = info.snapshot_error.as_deref() {
+            format!("refused by backlot ({err}): '{tool}' blocked until guard snapshot is valid")
+        } else {
+            format!("refused by backlot: readonly role cannot run '{tool}'")
+        };
         return Some((
             tool.to_string(),
             vec![tool.to_string()],
             "readonly file write".into(),
             backlot_model::event::RefusalDisposition::Refused,
             cwd.to_path_buf(),
-            format!("refused by backlot: readonly role cannot run '{tool}'"),
+            reason,
         ));
     }
     let line = agy_run_command_line(payload)?;
@@ -276,9 +281,15 @@ fn agy_classify_pre_tool(
             ))
         }
         crate::guard_rules::GuardVerdict::Refuse { command, rule } => {
-            let reason = format!(
-                "refused by backlot: {command} is the person's to run; ask with backlot ask ({rule})"
-            );
+            let reason = if let Some(err) = info.snapshot_error.as_deref() {
+                format!(
+                    "refused by backlot ({err}): {command} blocked until guard snapshot is valid"
+                )
+            } else {
+                format!(
+                    "refused by backlot: {command} is the person's to run; ask with backlot ask ({rule})"
+                )
+            };
             Some((
                 command,
                 m.argv,
@@ -366,8 +377,14 @@ impl Drop for DoneGuard {
 }
 
 fn in_role_env(env: &crate::cli::Env) -> bool {
+    let has_role = env.get("BACKLOT_ROLE").is_some_and(|s| !s.is_empty());
+    if !has_role {
+        return false;
+    }
+    if crate::guard_machine::is_machine_role(env) {
+        return true;
+    }
     env.get("BACKLOT_STATE_DIR").is_some_and(|s| !s.is_empty())
-        && env.get("BACKLOT_ROLE").is_some_and(|s| !s.is_empty())
         && crate::guard::role_dir_from_env(env).is_some()
 }
 
@@ -483,8 +500,15 @@ fn run_io_inner(
         return ExitCode::SUCCESS;
     }
 
+    let machine_role = crate::guard_machine::is_machine_role(env);
     match (refused, rx.recv_timeout(budget)) {
         (Some((_, _, _, _, _, reason)), Ok(Ok(()))) => {
+            let _ = writeln!(stdout, "{}", agy_deny_json(&reason));
+            let _ = stdout.flush();
+        }
+        (Some((_, _, _, _, _, reason)), _) if machine_role => {
+            // Machine guard refusals must fail closed locally even if the
+            // hub line or best-effort recording failed/timed out.
             let _ = writeln!(stdout, "{}", agy_deny_json(&reason));
             let _ = stdout.flush();
         }

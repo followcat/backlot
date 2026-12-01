@@ -453,6 +453,81 @@ pub async fn execute_action(
             )?;
             Ok(String::from_utf8_lossy(&out).into_owned())
         }
+        RoleAction::GuardRefused {
+            task,
+            command,
+            cwd,
+            argv,
+            rule,
+            disposition,
+            session,
+        } => {
+            let task = request_task(role, task, env);
+            crate::guard::record_verdict_to_dir(
+                dir,
+                role.to_string(),
+                task,
+                session,
+                Some("doc".into()),
+                Path::new(&cwd),
+                &command,
+                &argv,
+                rule.as_deref(),
+                disposition,
+            )
+            .map_err(Fail::refused)?;
+            Ok("recorded".into())
+        }
+        RoleAction::AskRun {
+            argv,
+            why,
+            cwd,
+            command: _,
+        } => {
+            caller.task = request_task(role, None, env);
+            let state = crate::cli::load(dir)?;
+            let machine = state.studio.as_ref().and_then(|s| s.machine.clone());
+            let (cmd_text, eff_cwd) = match machine {
+                Some(m) => {
+                    let dir_in = dir.to_path_buf();
+                    let role_in = role.to_string();
+                    let env_in = Env {
+                        vars: env.vars.clone(),
+                    };
+                    let argv_in = argv.clone();
+                    let cwd_in = cwd.clone();
+                    let exec = stage.exec_bridge.clone();
+                    tokio::task::spawn_blocking(move || {
+                        let runner = crate::guard_git_env::machine_git_override(exec, m);
+                        crate::guard_git_env::with_git_override(runner, || {
+                            crate::hcard_outward::validate_ask_run_hub_machine(
+                                &dir_in,
+                                &state,
+                                &role_in,
+                                &env_in,
+                                cwd_in.as_deref(),
+                                &argv_in,
+                            )
+                        })
+                    })
+                    .await
+                    .map_err(|e| Fail::refused(format!("ask --run check task: {e}")))??
+                }
+                None => commands::validate_ask_run(dir, &state, &caller, env, &argv)?,
+            };
+            run_build(
+                stage,
+                env,
+                dir,
+                caller,
+                Cmd::AskRun {
+                    argv,
+                    why,
+                    cwd: Some(eff_cwd),
+                    command: Some(cmd_text),
+                },
+            )
+        }
     }
 }
 

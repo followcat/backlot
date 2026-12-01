@@ -211,6 +211,11 @@ pub(crate) fn is_read_only_git_cmd(parsed: &GitParsed) -> bool {
 
 /// Resolve the studio directory from env or a role's `<studio>/roles/<role>` path.
 pub(crate) fn studio_dir_from(role_dir: Option<&Path>, env: &Env) -> Option<PathBuf> {
+    if crate::guard_machine::is_machine_role(env)
+        && let Some(mb) = crate::guard_machine::machine_base_from_env(env, role_dir)
+    {
+        return Some(mb);
+    }
     if let Some((sdir, _)) = studio_role_from_env(env) {
         return Some(sdir);
     }
@@ -289,15 +294,24 @@ pub(crate) fn should_disable_optional_locks(
         cwd,
         &crate::guard_git_env::effective_cwd(cwd, &parsed.c_dirs),
     );
-    match studio_role_from_env(env)
-        .and_then(|(sdir, role)| crate::guard::fast_work_area(&sdir, &role))
-    {
+    let own_area = if crate::guard_machine::is_machine_role(env) {
+        crate::guard_machine::machine_fast_work_area(
+            env,
+            crate::guard::role_dir_from_env(env).as_deref(),
+        )
+    } else {
+        studio_role_from_env(env)
+            .and_then(|(sdir, role)| crate::guard::fast_work_area(&sdir, &role))
+    };
+    match own_area {
         Some(own) => {
             let own_norm = crate::guard_git_env::normalize_resolve(cwd, &own);
             !crate::guard_git_env::path_inside(&eff, &[own_norm])
         }
         None => {
-            studio_role_from_env(env).is_some() || crate::guard::role_dir_from_env(env).is_some()
+            studio_role_from_env(env).is_some()
+                || crate::guard_machine::is_machine_role(env)
+                || crate::guard::role_dir_from_env(env).is_some()
         }
     }
 }

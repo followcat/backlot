@@ -122,7 +122,12 @@ pub(crate) fn check(
     next: &CastSettings,
 ) -> Result<(), Fail> {
     cast::check(state, next).map_err(|e| Fail::refused(e.to_string()))?;
-    check_runners(base, env, next)
+    check_runners(
+        base,
+        env,
+        next,
+        state.studio.as_ref().is_some_and(|s| s.machine.is_some()),
+    )
 }
 
 /// The same runnable rules without the "nothing changes" comparison —
@@ -136,12 +141,17 @@ fn check_runnable(
     next: &CastSettings,
 ) -> Result<(), Fail> {
     cast::check_runnable(state, next).map_err(|e| Fail::refused(e.to_string()))?;
-    check_runners(base, env, next)
+    check_runners(
+        base,
+        env,
+        next,
+        state.studio.as_ref().is_some_and(|s| s.machine.is_some()),
+    )
 }
 
-fn check_runners(base: &Path, env: &Env, next: &CastSettings) -> Result<(), Fail> {
+fn check_runners(base: &Path, env: &Env, next: &CastSettings, machine: bool) -> Result<(), Fail> {
     let named: std::collections::BTreeSet<String> = next.identities().map(|a| a.runner).collect();
-    crate::draft::check_runners(base, &named, env)
+    crate::draft::check_runners_for(base, &named, env, machine)
 }
 
 /// Append `next` as the studio's cast, `by: user`. The fixed roles the

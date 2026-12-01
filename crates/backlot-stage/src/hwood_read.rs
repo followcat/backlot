@@ -68,6 +68,7 @@ pub fn read(common: &Common, cmd: &Cmd, env: &Env, base: &Path) -> Option<Result
             init,
             no_git,
             ask,
+            machine,
             ..
         } => Some(dry_run(
             common,
@@ -76,7 +77,7 @@ pub fn read(common: &Common, cmd: &Cmd, env: &Env, base: &Path) -> Option<Result
             &title.clone().unwrap_or_default(),
             &repo.clone().unwrap_or_default(),
             &cast_file.clone().unwrap_or_default(),
-            (*init, *no_git),
+            (*init, *no_git, machine.is_some()),
             ask.as_ref(),
         )),
         _ => None,
@@ -444,12 +445,14 @@ fn dry_run(
     title: &str,
     repo: &str,
     cast_file: &Path,
-    flags: (bool, bool),
+    flags: (bool, bool, bool),
     ask: Option<&crate::args::TextSource>,
 ) -> Result<String, Fail> {
     let name = crate::cli::studio_name(common, env)?;
     let repo = crate::args_studio::canonical_repo(repo);
-    crate::draft::check(base, &name, &repo, cast_file, env, flags.0, flags.1)?;
+    crate::draft::check_for_machine(
+        base, &name, &repo, cast_file, env, flags.0, flags.1, flags.2,
+    )?;
     let mut first_message = None;
     if let Some(ask) = ask {
         // The dry run precedes `materialize`, so `--ask`'s text is

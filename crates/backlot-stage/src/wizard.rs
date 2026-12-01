@@ -269,8 +269,9 @@ pub(crate) fn run_io(
     let base = crate::cli::base(env, &common)?;
     // U5: the accepted draft's runners that only detection could
     // reach get their `[runner_env]` PATH before the draft check —
-    // the check counts it as installed like a launch would.
-    if drafted {
+    // the check counts it as installed like a launch would. Skip when
+    // targeting a remote machine whose PATH differs from the hub's.
+    if drafted && args.machine.is_none() {
         crate::wizard_paths::runner_paths(io, &base, &cast_file, env)?;
     }
     // D4: a plain directory defaults to `git init` in the
@@ -294,7 +295,16 @@ pub(crate) fn run_io(
         true
     };
     let written = (|| -> Result<String, Fail> {
-        crate::draft::check(&base, &id, &repo, &cast_file, env, init, false)?;
+        crate::draft::check_for_machine(
+            &base,
+            &id,
+            &repo,
+            &cast_file,
+            env,
+            init,
+            false,
+            args.machine.is_some(),
+        )?;
         crate::cli::exec_event(
             common.clone(),
             crate::args::Cmd::StudioNew {

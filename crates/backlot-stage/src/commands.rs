@@ -12,7 +12,7 @@ use serde::Deserialize;
 
 use crate::args::Cmd;
 use crate::cli::{Caller, Env, Fail};
-use crate::store::{Pending, PendingFile, sanitize};
+use crate::store::{self, Pending, PendingFile, sanitize};
 
 /// The closure `store::append` calls inside the lock.
 pub type PendingBuilder = Box<dyn FnOnce(&StudioState, u64) -> Result<Pending, Fail>>;
@@ -596,8 +596,9 @@ pub fn build(caller: &Caller, cmd: Cmd, env: &Env, base: &Path) -> Result<Pendin
             // PATH write — a runner only the login shell or a
             // well-known dir reaches launches on its own directory.
             // Before the repo's own writes, so a failed write leaves
-            // nothing behind.
-            {
+            // nothing behind. A machine studio runs on that machine,
+            // never on the hub, so skip hub runner probing/config writes.
+            if machine.is_none() {
                 let scope = crate::runners::detect::scope(env);
                 let mut stderr = std::io::stderr();
                 crate::wizard_paths::ensure_runner_paths(
@@ -915,9 +916,14 @@ pub fn build(caller: &Caller, cmd: Cmd, env: &Env, base: &Path) -> Result<Pendin
             // The new runner must launch here: the same supported and
             // installed check `studio new --dry-run` runs, including
             // the `[runner_env]` PATH write a runner past the
-            // inherited PATH needs.
+            // inherited PATH needs (skipped for machine studios whose
+            // runners live on the remote machine).
             let named = std::collections::BTreeSet::from([runner.clone()]);
-            crate::draft::check_runners(base, &named, env)?;
+            let machine = store::load_state(&store::studio_dir(base, &caller.studio))
+                .ok()
+                .and_then(|s| s.studio)
+                .is_some_and(|s| s.machine.is_some());
+            crate::draft::check_runners_for(base, &named, env, machine)?;
             Ok(Box::new(move |state, _| {
                 let current = backlot_model::recast::current_identity(state, &person)
                     .map_err(|e| Fail::refused(e.to_string()))?
