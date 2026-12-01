@@ -12,6 +12,7 @@ v0.1.20), see [hc-tui's changelog](https://github.com/followcat/hc-tui/blob/main
 
 ### Added
 
+- **Hollywood's questions stand out, and every compose line wraps.** When Hollywood needs your decision or action, its report is a question (`hollywood report --ask`): the Call Sheet leads its waiting list with `? ASKS hollywood`, the talk line carries a `?` chip and the reader says `QUESTION`, until you reply. The Call Sheet's tell line, the Lot's `tell producer` line and the reader's compose line now wrap over up to five rows instead of scrolling sideways, never splitting a wide character; Alt+Enter, Ctrl+J or Shift+Enter (where the terminal reports it) insert a newline, and Enter sends the message with its line breaks.
 - **A studio over repositories in several places, built from one card.** `studio new` and Hollywood's `studio-new` card take `--member [<name>=]<path>[#<ref>]` (an existing repository at a branch, commit or freshly fetched `origin/<branch>`) and `--new-repo <name>[#<branch>]` (a new empty repository), repeatable. Applying the card builds the workspace under the studio's own directory: each member is a detached worktree, so your checkouts and branches stay as they were, and any failure undoes everything it built. `--dry-run` and the card show one plan line per member. Hollywood no longer asks you to run shell commands to prepare repositories. `studio delete` removes clean member worktrees and keeps (and names) dirty ones. Not yet with `--machine`. See [docs/studio/guide.md](docs/studio/guide.md#what-you-need).
 
 ## 0.5.5 — 2026-12-01
