@@ -363,3 +363,46 @@ fn adopt_dry_run_without_stop_stages_still_shows_the_plan() {
     assert!(core.killed().is_empty());
     assert!(!root.join("server").exists());
 }
+
+/// Approved repository notes, account quota stalls, machine version stamps
+/// and the live facts are server state too: adopt moves them with the
+/// studios and the old core path still reaches them through the symlink.
+#[test]
+fn adopt_moves_repo_notes_accounts_and_machine_stamps() {
+    let dir = TestDir::new("bla-notes");
+    let root = dir.join("xdg-state/backlot");
+    let primary = root.join("core-a");
+    seed_studio(&primary, "acme", None);
+    fs::create_dir_all(primary.join("repo-notes")).unwrap();
+    fs::write(primary.join("repo-notes/0123456789abcdef.md"), "note\n").unwrap();
+    fs::write(primary.join("accounts.json"), "{}\n").unwrap();
+    fs::create_dir_all(primary.join("machines")).unwrap();
+    fs::write(primary.join("machines/host-a.stamp"), "0.0.0\n").unwrap();
+    fs::write(primary.join("live.json"), "{}\n").unwrap();
+
+    let env = Env {
+        vars: base_env(&dir),
+    };
+    let plan = cli::run(&args(&["server", "adopt", "--dry-run"]), &env).expect("dry run");
+    for item in ["repo-notes", "accounts.json", "machines", "live.json"] {
+        assert!(plan.contains(&format!("server/{item}")), "{item}: {plan}");
+    }
+    cli::run(&args(&["server", "adopt", "--core", "core-a"]), &env).expect("server adopt");
+    let server = root.join("server");
+    assert!(server.join("repo-notes/0123456789abcdef.md").is_file());
+    assert!(server.join("accounts.json").is_file());
+    assert!(server.join("machines/host-a.stamp").is_file());
+    // A pinned role reads the server's live facts through the symlink.
+    fs::write(server.join("live.json"), "{\"v\":2}\n").unwrap();
+    assert_eq!(
+        fs::read_to_string(primary.join("live.json")).unwrap(),
+        "{\"v\":2}\n"
+    );
+    assert!(primary.join("repo-notes/0123456789abcdef.md").is_file());
+    assert!(
+        fs::symlink_metadata(primary.join("repo-notes"))
+            .unwrap()
+            .file_type()
+            .is_symlink()
+    );
+}
