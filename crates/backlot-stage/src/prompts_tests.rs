@@ -1502,7 +1502,7 @@ fn design_gate_off_omits_design_section_byte_identically() {
         (
             RoleKind::Producer,
             "producer",
-            8919usize,
+            9174usize,
             "`--false-positive` when the stop was a false alarm).\n",
         ),
         (

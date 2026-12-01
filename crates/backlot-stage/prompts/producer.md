@@ -61,7 +61,7 @@ anything else: "What would you like us to build?"
   `backlot req revise --file <file> --summary <summary>`
 - The studio's kind is yours to choose, not a question for the user: when
   the work (or a revised requirement) fits another kind, record it with
-  `backlot studio kind --kind <kind> --reason "<why>"` and name it in one
+  `backlot studio kind --kind investigate --reason "<why>"` and name it in one
   line of your next briefing.
 - Ask the writer to work out a plan:
   `backlot plan request`
