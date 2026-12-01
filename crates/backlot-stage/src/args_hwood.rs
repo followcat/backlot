@@ -29,11 +29,12 @@ pub enum HollywoodCmd {
         why: String,
         answers: Vec<u64>,
     },
-    /// `hollywood report "<headline>" [--body <file>] [--answers <seqs>]`.
+    /// `hollywood report "<headline>" [--ask] [--body <file>] [--answers <seqs>]`.
     Report {
         headline: String,
         body: Option<PathBuf>,
         answers: Vec<u64>,
+        ask: bool,
     },
     /// `hollywood show <seq>` — full report body or message text.
     Show { seq: u64 },
@@ -75,7 +76,7 @@ pub(crate) const U_HOLLYWOOD: &str = "usage:
 [--id <slug>] [--text <text>] [--cast <f>] [--brief <f>] [--fresh] [--file <f>]
 [--answers <seqs>] --why <line>
        actions: studio-new | close | reopen | reopen-studio | priority | pause | resume | abandon | recast | restart | cast | setup | repo-note
-  backlot hollywood report \"<headline>\" [--body <f>] [--answers <seqs>]
+  backlot hollywood report \"<headline>\" [--ask] [--body <f>] [--answers <seqs>]
   backlot hollywood withdraw <card> --reason <text>
   backlot hollywood coach --studio <s> --to producer|director|writer --about <seq> --signal <name> (--text <t> | --file <f> | --stdin)
   backlot hollywood show <seq>
@@ -360,11 +361,12 @@ fn task(common: &Common) -> Result<String, Fail> {
         .ok_or_else(|| usage("missing --task", U_HOLLYWOOD))
 }
 
-/// `hollywood report "<headline>" [--body <file>] [--answers <seqs>]`.
+/// `hollywood report "<headline>" [--ask] [--body <file>] [--answers <seqs>]`.
 pub(crate) fn hreport(common: &mut Common, it: &mut It) -> Result<(Common, Cmd), Fail> {
     let mut headline = None;
     let mut body = None;
     let mut answers = Vec::new();
+    let mut ask = false;
     while let Some(arg) = it.next() {
         if arg == "-h" || arg == "--help" {
             return Ok((std::mem::take(common), Cmd::Help(U_HOLLYWOOD)));
@@ -373,6 +375,7 @@ pub(crate) fn hreport(common: &mut Common, it: &mut It) -> Result<(Common, Cmd),
             continue;
         }
         match arg.as_str() {
+            "--ask" => ask = true,
             "--body" => body = Some(PathBuf::from(it.value("--body", U_HOLLYWOOD)?)),
             _ if eq(&arg, "--body").is_some() => body = eq(&arg, "--body").map(PathBuf::from),
             "--answers" => parse_answers(
@@ -396,6 +399,7 @@ pub(crate) fn hreport(common: &mut Common, it: &mut It) -> Result<(Common, Cmd),
             headline: headline.ok_or_else(|| usage("missing <headline>", U_HOLLYWOOD))?,
             body,
             answers,
+            ask,
         }),
     ))
 }

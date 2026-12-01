@@ -33,7 +33,7 @@ pub(super) struct ChromePass<'a> {
 pub(super) struct LowerChrome<'a> {
     pub div_y: u16,
     pub bottom: u16,
-    pub has_compose: bool,
+    pub compose_h: u16,
     pub nav_total: usize,
     pub pending: Option<&'a str>,
     pub compose: Option<ReaderComposeOpts<'a>>,
@@ -114,12 +114,13 @@ pub(super) fn draw_lower_chrome(
         );
     }
 
-    if lower.has_compose && lower.div_y >= area.y + 3 {
-        let compose_div_y = lower.div_y - 2;
+    if lower.compose_h > 1 && lower.div_y > area.y + lower.compose_h {
+        let compose_div_y = lower.div_y - lower.compose_h;
         let (crect, cursor) = draw_compose_band(
             buf,
             area,
             compose_div_y,
+            lower.compose_h - 1,
             &pass.view.tell,
             lower.compose,
             (pass.edge, pass.palette, pass.plain),

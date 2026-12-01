@@ -63,6 +63,7 @@ pub mod tabs;
 pub mod text;
 pub(crate) mod text_draw;
 pub(crate) mod text_editor;
+pub(crate) mod text_editor_wrap;
 pub(crate) mod title_text;
 pub(crate) mod toast_deco;
 pub mod tokens;

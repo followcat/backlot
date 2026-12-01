@@ -220,7 +220,12 @@ pub(crate) fn apply_env(
         "PATH".into(),
         format!("{}:{base_path}", role_dir.join("bin").display()),
     );
+    apply_hooks_path(env, role_dir);
+}
 
+/// Set `core.hooksPath=<role_dir>/git-hooks` in `GIT_CONFIG_*` without
+/// clobbering existing entries.
+pub(crate) fn apply_hooks_path(env: &mut BTreeMap<String, String>, role_dir: &Path) {
     let hooks_dir = role_dir.join("git-hooks");
     let mut n = env
         .get("GIT_CONFIG_COUNT")

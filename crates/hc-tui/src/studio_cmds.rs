@@ -338,10 +338,15 @@ pub(crate) fn tell(key: &StudioKey, role: &str, text: &str) -> Action {
         key,
         mark::role(key, role),
     );
-    a.argv = studio_argv(
-        &["tell".into(), role.into(), "--text".into(), text.into()],
-        key,
-    );
+    if crate::action::unsafe_word(text) {
+        a.argv = studio_argv(&["tell".into(), role.into(), "--stdin".into()], key);
+        a.stdin = Some(text.to_owned());
+    } else {
+        a.argv = studio_argv(
+            &["tell".into(), role.into(), "--text".into(), text.into()],
+            key,
+        );
+    }
     a
 }
 
@@ -644,7 +649,13 @@ pub(crate) fn tell_hollywood(text: &str, about: Option<&StudioKey>) -> Action {
         };
         command.extend(["--about".into(), name]);
     }
-    command.push(text.into());
+    let stdin = if crate::action::unsafe_word(text) {
+        command.push("--stdin".into());
+        Some(text.to_owned())
+    } else {
+        command.push(text.into());
+        None
+    };
     Action {
         label: "telling hollywood".into(),
         done: "told hollywood".into(),
@@ -652,7 +663,7 @@ pub(crate) fn tell_hollywood(text: &str, about: Option<&StudioKey>) -> Action {
         mark: mark::hollywood(),
         argv: plain_argv(&command),
         machine: None,
-        stdin: None,
+        stdin,
         view: false,
     }
 }
@@ -900,5 +911,41 @@ mod tests {
                 "user"
             ]
         );
+    }
+
+    #[test]
+    fn multiline_tell_and_tell_hollywood_carry_text_over_stdin_without_unsafe_argv() {
+        let key = StudioKey::local("acme-shop");
+        let studio = tell(&key, "producer", "line one\nline two");
+        assert_eq!(
+            studio.argv,
+            vec![
+                "tell",
+                "producer",
+                "--stdin",
+                "--studio",
+                "acme-shop",
+                "--as",
+                "user"
+            ]
+        );
+        assert_eq!(studio.stdin.as_deref(), Some("line one\nline two"));
+        assert!(!studio.argv.iter().any(|w| crate::action::unsafe_word(w)));
+
+        let hw = tell_hollywood("row one\nrow two", Some(&key));
+        assert_eq!(
+            hw.argv,
+            vec![
+                "tell",
+                "hollywood",
+                "--about",
+                "acme-shop",
+                "--stdin",
+                "--as",
+                "user"
+            ]
+        );
+        assert_eq!(hw.stdin.as_deref(), Some("row one\nrow two"));
+        assert!(!hw.argv.iter().any(|w| crate::action::unsafe_word(w)));
     }
 }

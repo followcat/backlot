@@ -149,6 +149,8 @@ pub enum HollywoodKind {
         headline: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         body: Option<String>,
+        #[serde(default, skip_serializing_if = "crate::event::is_false")]
+        ask: bool,
     },
     /// A message to or from Hollywood. From the user it carries `text`;
     /// to a studio's producer it carries `studio` and a `file` under

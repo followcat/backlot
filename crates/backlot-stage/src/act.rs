@@ -142,6 +142,50 @@ pub(crate) fn role_env(
     )
 }
 
+/// Same as [`role_env_with_token`] for a machine studio (B4 slice 7): uses
+/// `<machine base>/roles/<role>/bin` and the machine's own `PATH` instead of
+/// hub `state_dir`/`exe_dir`/`path_env`, and sets `BACKLOT_MACHINE_BASE` so
+/// `guard` reads `<machine base>/guard.json`.
+pub(crate) fn role_env_machine(
+    studio: &str,
+    start: &Start,
+    machine_base: Option<&str>,
+    adapter_env: BTreeMap<String, String>,
+    machine_env: BTreeMap<String, String>,
+    token: Option<&str>,
+) -> BTreeMap<String, String> {
+    let mut env = adapter_env;
+    let machine_path = machine_env.get("PATH").cloned();
+    env.extend(machine_env);
+    env.insert("BACKLOT_STUDIO".into(), studio.into());
+    env.insert("BACKLOT_ROLE".into(), start.role.clone());
+    env.insert(
+        "BACKLOT_TERMINAL".into(),
+        format!("bl-{studio}-{}", start.role),
+    );
+    if let Some(task) = &start.task {
+        env.insert("BACKLOT_TASK".into(), task.clone());
+    }
+    if let Some(base) = machine_base {
+        let base = base.trim_end_matches('/');
+        env.insert("BACKLOT_MACHINE_BASE".into(), base.into());
+        let role_dir = Path::new(base).join("roles").join(&start.role);
+        let role_bin = role_dir.join("bin");
+        let path = match machine_path.filter(|p| !p.is_empty()) {
+            Some(p) => format!("{}:{p}", role_bin.display()),
+            None => role_bin.display().to_string(),
+        };
+        env.insert("PATH".into(), path);
+        crate::guard_prep::apply_hooks_path(&mut env, &role_dir);
+    } else if let Some(p) = machine_path.filter(|p| !p.is_empty()) {
+        env.insert("PATH".into(), p);
+    }
+    if let Some(token) = token {
+        env.insert("BACKLOT_ROLE_TOKEN".into(), token.into());
+    }
+    env
+}
+
 /// [`role_env`] plus a machine role's `BACKLOT_ROLE_TOKEN` (B4 slice 5): the
 /// per-launch token whose `sha256` derives the role's document pair. A hub
 /// role passes `None` and gets no token — its path is unchanged, the local
@@ -506,12 +550,9 @@ impl Stage {
         start: &Start,
         area: &workareas::Area,
     ) -> Result<Result<String, AreaFail>, Fail> {
-        // A no-git studio has no work areas and shares its bound path
-        // between every role, exactly like a hub studio; it needs neither
-        // the machine base nor a clone.
-        if start.no_git {
-            return Ok(Ok(start.repo.clone()));
-        }
+        // Resolve `<machine base>` (`worker_dir`) on the first start even for
+        // `no_git` studios so role files, shims and `guard.json` land on the
+        // machine rather than the hub (B4 slice 7).
         // The base: the recorded `worker_dir`, or one `machine.exec` that
         // finds the machine's state dir. A replay reads the recorded path
         // and never calls the machine again.
@@ -546,6 +587,9 @@ impl Stage {
                 base
             }
         };
+        if start.no_git {
+            return Ok(Ok(start.repo.clone()));
+        }
         // The clone source is resolved on the hub first (B4 slice 4,
         // decision 7): a URL is used as given, a hub repo becomes its
         // `remote.origin.url`, a hub repo with no origin is refused, and a
@@ -789,6 +833,34 @@ impl Stage {
             }
             None => (None, None),
         };
+        // Write the machine guard policy snapshot before `terminal.run` starts
+        // the role, and resolve the machine's own PATH (never the hub's).
+        let term_env = match &machine {
+            Some(machine_name) => {
+                self.sync_guard_snapshot(studio, dir, true).await;
+                let machine_env = self
+                    .machine_launch_env(machine_name, &start.actor.runner)
+                    .await;
+                role_env_machine(
+                    studio,
+                    start,
+                    base.as_deref(),
+                    launch.env.clone(),
+                    machine_env,
+                    token.as_deref(),
+                )
+            }
+            None => role_env_with_token(
+                studio,
+                start,
+                &self.state_dir,
+                &self.exe_dir,
+                &self.path_env,
+                launch.env.clone(),
+                runner_env,
+                token.as_deref(),
+            ),
+        };
         let run = driver
             .run(
                 &self.client,
@@ -796,16 +868,7 @@ impl Stage {
                     argv: launch.argv.clone(),
                     name: Some(start.terminal.clone()),
                     cwd: Some(cwd.to_string()),
-                    env: role_env_with_token(
-                        studio,
-                        start,
-                        &self.state_dir,
-                        &self.exe_dir,
-                        &self.path_env,
-                        launch.env.clone(),
-                        runner_env,
-                        token.as_deref(),
-                    ),
+                    env: term_env,
                     labels: labels(studio, state, start),
                     no_parent: true,
                     no_notify: true,
@@ -1085,6 +1148,16 @@ impl Stage {
                         return Ok(());
                     }
                 };
+                // Reload state when a machine area probe may have recorded
+                // `StudioWorker` so prompt mirroring, role shims and `guard.json`
+                // see `worker_dir` on the very first launch.
+                let fresh_state = state
+                    .studio
+                    .as_ref()
+                    .is_some_and(|s| s.machine.is_some() && s.worker_dir.is_none())
+                    .then(|| store::load_state(dir).ok())
+                    .flatten();
+                let state = fresh_state.as_ref().unwrap_or(state);
                 // A machine studio's role dir lives on the machine, under
                 // its base (B4 slice 4): `<base>/roles/<role>/`. Its
                 // prompt, hooks, shims and signals all land there, and the
@@ -1232,10 +1305,15 @@ impl Stage {
                     runners::apply_permits(&mut launch, &start.actor.runner, &grants);
                     launch
                 });
+                let launch_runner_env = if machine.is_some() {
+                    Ok(std::collections::BTreeMap::new())
+                } else {
+                    self.runner_env(&start.actor.runner)
+                };
                 match runners::decide_start(
                     planned,
                     &start.actor.runner,
-                    self.runner_env(&start.actor.runner),
+                    launch_runner_env,
                     real_slot_free,
                     blocked,
                     &cwd,

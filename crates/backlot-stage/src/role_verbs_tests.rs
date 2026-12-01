@@ -1097,7 +1097,7 @@ async fn a_role_refused_verb_uses_the_hub_wording_and_posts_nothing() {
 }
 
 #[test]
-fn a_role_refused_own_activity_posts_nothing_and_ask_run_keeps_the_b4_line() {
+fn a_role_refused_own_activity_or_unready_ask_run_posts_nothing() {
     let root = tmp("person-only");
     let dir = crate::store::studio_dir(&root, "acme");
     seed(&dir);
@@ -1110,11 +1110,22 @@ fn a_role_refused_own_activity_posts_nothing_and_ask_run_keeps_the_b4_line() {
     env.vars.insert("BACKLOT_ROLE".into(), "producer".into());
     env.vars.remove("BACKLOT_TASK");
 
-    // `design sign` is the person's: refused before any request posts.
+    // `design sign` and `studio finish` are the person's; `ask --run` without
+    // a guard snapshot fails closed on the role side before posting anything.
     for args in [
         vec!["design", "sign"],
         vec!["studio", "finish", "--reason", "done"],
-        vec!["ask", "--run", "--why", "why", "--", "true"],
+        vec![
+            "ask",
+            "--run",
+            "--why",
+            "why",
+            "--",
+            "git",
+            "push",
+            "origin",
+            "HEAD:feat",
+        ],
     ] {
         let argv: Vec<String> = args.iter().map(|s| s.to_string()).collect();
         let code = crate::role_dispatch::maybe_role(&argv, &env).expect("handled");
@@ -1128,6 +1139,290 @@ fn a_role_refused_own_activity_posts_nothing_and_ask_run_keeps_the_b4_line() {
             "{args:?} posts nothing"
         );
     }
+}
+
+#[test]
+fn parity_ask_run_matches_local_outward_requested() {
+    let setup = |label: &str, machine: Option<&str>, mbase: Option<PathBuf>| {
+        let root = tmp(label);
+        let dir = crate::store::studio_dir(&root, "acme");
+        let bare = root.join("bare.git");
+        let repo = mbase
+            .as_ref()
+            .map(|b| b.join("repo"))
+            .unwrap_or_else(|| root.join("repo"));
+        std::fs::create_dir_all(&bare).unwrap();
+        crate::cli_testkit::git(&bare, &["init", "--bare", "-b", "main"]);
+        std::fs::create_dir_all(&repo).unwrap();
+        crate::cli_testkit::git(&repo, &["init", "-b", "main"]);
+        std::fs::write(repo.join("f"), "base\n").unwrap();
+        crate::cli_testkit::git(&repo, &["add", "."]);
+        crate::cli_testkit::git(&repo, &["commit", "-m", "base"]);
+        crate::cli_testkit::git(&repo, &["remote", "add", "origin", bare.to_str().unwrap()]);
+        crate::cli_testkit::git(&repo, &["push", "-u", "origin", "main"]);
+
+        std::fs::create_dir_all(&dir).unwrap();
+        let act = backlot_model::event::ActorIdentity {
+            runner: "fake".into(),
+            runner_version: None,
+            model: "m".into(),
+            effort: Some("high".into()),
+            permission_profile: "standard".into(),
+        };
+        let created = EventKind::StudioCreated {
+            studio_kind: None,
+            title: "acme".into(),
+            repo: repo.to_string_lossy().into_owned(),
+            members: Vec::new(),
+            no_git: false,
+            mode: backlot_model::event::StudioMode::Standard,
+            roles: Box::new(backlot_model::event::RoleConfigs {
+                producer: act.clone(),
+                director: act.clone(),
+                writer: act.clone(),
+                supervisor: None,
+            }),
+            candidates: vec![backlot_model::event::Candidate {
+                name: "actor-a".into(),
+                runner: act.runner.clone(),
+                runner_version: None,
+                model: act.model.clone(),
+                effort: act.effort.clone(),
+                permission_profile: act.permission_profile.clone(),
+                long_job: false,
+            }],
+            rework_cap: 2,
+            stall_limit_s: 600,
+            nudge_after_s: 180,
+            escalate_after_s: 600,
+            check_env: Vec::new(),
+            checks: Vec::new(),
+            task_budget_s: None,
+            limits: Default::default(),
+            max_actors: backlot_model::event::default_max_actors(),
+            push: backlot_model::event::PushPolicy {
+                protected_branches: vec!["main".into()],
+                protect_tags: true,
+                protect_default_branch: true,
+                remotes: vec![backlot_model::push_policy::RecordedRemote {
+                    repo: None,
+                    name: "origin".into(),
+                    url: bare.to_string_lossy().into_owned(),
+                }],
+            },
+            design_gate: backlot_model::event::DesignGate::Off,
+            machine: machine.map(String::from),
+        };
+        let mut init_events = vec![("user", created)];
+        if let Some(ref b) = mbase {
+            init_events.push((
+                "stage",
+                EventKind::StudioWorker {
+                    path: b.to_string_lossy().into_owned(),
+                },
+            ));
+        }
+        init_events.extend([
+            (
+                "producer",
+                EventKind::ReqVersion {
+                    version: 1,
+                    file: "req/v1.md".into(),
+                    summary: "v1".into(),
+                },
+            ),
+            (
+                "director",
+                backlot_model::testkit::task_created("t1", "feature", 1),
+            ),
+            (
+                "director",
+                EventKind::TaskCast {
+                    task: "t1".into(),
+                    candidate: "actor-a".into(),
+                    actor: act,
+                    reason: "fit".into(),
+                    priority: None,
+                },
+            ),
+        ]);
+        for (by, kind) in init_events {
+            crate::store::append(&dir, |_, _| {
+                Ok::<_, std::convert::Infallible>(crate::store::Pending {
+                    event: backlot_model::NewEvent::new(backlot_model::EventBy::role(by), kind),
+                    files: Vec::new(),
+                })
+            })
+            .unwrap();
+        }
+        let work = mbase
+            .as_ref()
+            .map(|b| b.join("work/t1"))
+            .unwrap_or_else(|| dir.join("work/t1"));
+        std::fs::create_dir_all(work.parent().unwrap()).unwrap();
+        crate::cli_testkit::git(
+            &repo,
+            &["worktree", "add", "-b", "feat/x", work.to_str().unwrap()],
+        );
+        (root, dir, repo, work, bare)
+    };
+
+    let (local_root, local_dir, _, _local_work, _) = setup("askrun-local", None, None);
+    let local_env = Env {
+        vars: BTreeMap::from([
+            (
+                "BACKLOT_STATE_DIR".into(),
+                local_root.to_string_lossy().into_owned(),
+            ),
+            ("BACKLOT_STUDIO".into(), "acme".into()),
+            ("BACKLOT_ROLE".into(), "actor-t1-c1".into()),
+            ("BACKLOT_TASK".into(), "t1".into()),
+        ]),
+    };
+    let argv: Vec<String> = [
+        "ask",
+        "--run",
+        "--why",
+        "ship main",
+        "--",
+        "git",
+        "push",
+        "origin",
+        "HEAD:main",
+    ]
+    .iter()
+    .map(|s| s.to_string())
+    .collect();
+    crate::cli::run(&argv, &local_env).expect("local ask --run");
+
+    let mbase_tmp = tmp("askrun-tok-base");
+    let mbase = mbase_tmp.path().to_path_buf();
+    let (tok_root, tok_dir, tok_repo, tok_work, tok_bare) =
+        setup("askrun-tok", Some("host-b"), Some(mbase.clone()));
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let core = FakeHcCore::spawn(tok_root.join("hc.sock"), "core-a");
+    for (prefix, stdout, code) in [
+        (vec!["git", "config", "--local"], "", 1),
+        (vec!["git", "config", "--bool"], "", 1),
+        (vec!["git", "config", "--get-all"], "", 1),
+        (vec!["git", "config", "--get-regexp"], "", 1),
+        (vec!["git", "config", "--get"], "", 1),
+        (vec!["git", "show-ref"], "", 1),
+        (
+            vec!["git", "rev-parse", "--is-inside-work-tree"],
+            "true\n",
+            0,
+        ),
+        (
+            vec!["git", "rev-parse", "--show-toplevel"],
+            &format!("{}\n", tok_work.display()),
+            0,
+        ),
+        (
+            vec!["git", "rev-parse", "--git-common-dir"],
+            &format!("{}/.git\n", tok_repo.display()),
+            0,
+        ),
+        (
+            vec!["git", "symbolic-ref", "--quiet", "--short", "HEAD"],
+            "feat/x\n",
+            0,
+        ),
+        (
+            vec!["git", "remote", "get-url"],
+            &format!("{}\n", tok_bare.display()),
+            0,
+        ),
+    ] {
+        core.script_exec(crate::server_fake_core::ExecScript {
+            on: Some("host-b".into()),
+            argv_prefix: Some(prefix.into_iter().map(String::from).collect()),
+            line: None,
+            stdout: stdout.to_string(),
+            stderr: String::new(),
+            code,
+            timed_out: false,
+            truncated: false,
+            once: false,
+        });
+    }
+    let stage = rt.block_on(stage_for(&core, &tok_root, &tok_dir, "actor-t1-c1"));
+    let mut docs = RoleDocs::load(&tok_dir);
+    let (_rid, token) = docs
+        .issue("acme", "actor-t1-c1", "bl-acme-actor-t1-c1", 1)
+        .unwrap();
+    let state = crate::store::load_state(&tok_dir).unwrap();
+    let snap = backlot_model::guard_snapshot::GuardSnapshot::from_state("acme", &state).unwrap();
+    std::fs::write(mbase.join("guard.json"), serde_json::to_vec(&snap).unwrap()).unwrap();
+    let mut menv = role_env(&token, &core.socket);
+    menv.vars.insert(
+        "BACKLOT_MACHINE_BASE".into(),
+        mbase.to_string_lossy().into_owned(),
+    );
+    menv.vars
+        .insert("BACKLOT_ROLE".into(), "actor-t1-c1".into());
+    menv.vars.insert("BACKLOT_TASK".into(), "t1".into());
+
+    let role_code = std::thread::scope(|s| {
+        let handle = s.spawn(|| crate::role_dispatch::maybe_role(&argv, &menv).expect("handled"));
+        for _ in 0..80 {
+            std::thread::sleep(std::time::Duration::from_millis(15));
+            let _ = rt.block_on(crate::role_consume::drain_studio(
+                &stage,
+                &mut docs,
+                &tok_dir,
+                "acme",
+                crate::live::now_ms(),
+            ));
+            if crate::store::load_events(&tok_dir)
+                .unwrap()
+                .0
+                .iter()
+                .any(|e| matches!(e.kind, EventKind::OutwardRequested { .. }))
+            {
+                break;
+            }
+        }
+        handle.join().unwrap()
+    });
+    assert_eq!(format!("{role_code:?}"), "ExitCode(unix_exit_status(0))");
+
+    let local_out = crate::store::load_events(&local_dir)
+        .unwrap()
+        .0
+        .into_iter()
+        .find_map(|e| match e.kind {
+            EventKind::OutwardRequested {
+                role,
+                task,
+                command,
+                argv,
+                why,
+                ..
+            } => Some((role, task, command, argv, why)),
+            _ => None,
+        })
+        .expect("local outward.requested");
+    let tok_out = crate::store::load_events(&tok_dir)
+        .unwrap()
+        .0
+        .into_iter()
+        .find_map(|e| match e.kind {
+            EventKind::OutwardRequested {
+                role,
+                task,
+                command,
+                argv,
+                why,
+                ..
+            } => Some((role, task, command, argv, why)),
+            _ => None,
+        })
+        .expect("token outward.requested");
+    assert_eq!(tok_out, local_out);
 }
 
 // ---------------------------------------------------------------------

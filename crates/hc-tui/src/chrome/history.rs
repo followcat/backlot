@@ -7,8 +7,27 @@ use std::collections::VecDeque;
 
 const MAX_ENTRIES: usize = 64;
 
-/// Normalize a single-line history entry to match `TextEditor` storage.
+/// Normalize a history entry while preserving explicit newlines.
 fn normalize(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut chars = text.chars().peekable();
+    while let Some(ch) = chars.next() {
+        match ch {
+            '\r' => {
+                if chars.peek() == Some(&'\n') {
+                    chars.next();
+                }
+                out.push('\n');
+            }
+            '\n' => out.push('\n'),
+            '\t' => out.push(' '),
+            other => out.push(other),
+        }
+    }
+    out.trim().to_owned()
+}
+
+fn flatten_ws(text: &str) -> String {
     text.chars()
         .map(|c| match c {
             '\r' | '\n' | '\t' => ' ',
@@ -23,18 +42,20 @@ fn normalize(text: &str) -> String {
 /// Supports exact matches, 200-char `…`-truncated exchange snippets, and
 /// Studio Dock `/tell <role> <msg>` commands whose recorded exchange omits `/tell <role>`.
 fn matches_pending(local: &str, summary_text: &str) -> bool {
-    if local == summary_text {
+    let flat_local = flatten_ws(local);
+    let flat_summary = flatten_ws(summary_text);
+    if flat_local == flat_summary {
         return true;
     }
-    if let Some(rest) = local.strip_prefix("/tell ")
+    if let Some(rest) = flat_local.strip_prefix("/tell ")
         && let Some((_, msg)) = rest.trim_start().split_once(' ')
     {
         let msg = msg.trim();
-        if !msg.is_empty() && matches_truncated(msg, summary_text) {
+        if !msg.is_empty() && matches_truncated(msg, &flat_summary) {
             return true;
         }
     }
-    matches_truncated(local, summary_text)
+    matches_truncated(&flat_local, &flat_summary)
 }
 
 fn matches_truncated(full: &str, snippet: &str) -> bool {

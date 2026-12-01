@@ -226,6 +226,7 @@ fn reflog_reads_are_reads_for_a_readonly_role() {
         studio: None,
         audit_tasks: None,
         permit_roots: &[],
+        snapshot_error: None,
     };
     for args in [
         argv(&["reflog"]),

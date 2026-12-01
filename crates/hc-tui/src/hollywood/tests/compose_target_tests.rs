@@ -150,6 +150,7 @@ fn a_scoped_user_talk_row_carries_its_target_tag() {
         card_state: None,
         task: None,
         has_body: false,
+        ask: false,
     };
     assert_eq!(
         crate::hollywood::talk::talk_body(&scoped),

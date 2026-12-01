@@ -262,6 +262,9 @@ pub(crate) fn classify_pre_push(
         rule,
     };
 
+    if let Some(err) = ctx.snapshot_error {
+        return refuse(err.to_string());
+    }
     if remote_url.is_empty() || !url_matches_policy(remote_url, ctx.cwd, ctx) {
         return card(format!("unrecorded remote URL '{remote_url}'"));
     }

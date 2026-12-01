@@ -40,9 +40,6 @@ pub(crate) fn tell_hollywood(
     if text.trim().is_empty() {
         return Err(Fail::usage("an empty message says nothing"));
     }
-    if text.contains('\n') {
-        return Err(Fail::usage("tell hollywood sends one line"));
-    }
     let about = match about {
         Some(raw) => Some(crate::hwood_base::check_about_studio(base, raw)?),
         None => None,

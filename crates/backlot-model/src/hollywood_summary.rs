@@ -84,6 +84,9 @@ pub struct HollywoodSummary {
     /// Call Sheet's headline row can open its full report body.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub headline_seq: Option<u64>,
+    /// Newest `--ask` report that still awaits a `user -> hollywood` reply.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub question: Option<HollywoodQuestion>,
     /// Up to [`MAX_OPEN_CARDS`] open cards, each string capped.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub cards: Vec<CardSummary>,
@@ -103,6 +106,22 @@ pub struct HollywoodSummary {
 }
 
 pub use crate::hollywood_switch::{HandoffSummary, QueueReason, QueueStatus};
+
+/// Hollywood's single open `--ask` report waiting for the user's reply.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct HollywoodQuestion {
+    /// Ledger `seq` of the `hollywood.reported` event (`Enter` opens it).
+    pub seq: u64,
+    /// Report headline (≤ [`HEADLINE_CHARS`]).
+    pub headline: String,
+    /// Ledger timestamp in milliseconds, omitted when `0`.
+    #[serde(default, skip_serializing_if = "is_zero_u64")]
+    pub ts_ms: u64,
+}
+
+fn is_zero_u64(v: &u64) -> bool {
+    *v == 0
+}
 
 /// One line of the user's exchange with Hollywood: the user half is
 /// a `message.sent` `to` it (`who` is the sender), the Hollywood half
@@ -142,6 +161,9 @@ pub struct Exchange {
     /// report, or `messages/…` on a message).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub has_body: bool,
+    /// Whether this `report` turn opened a question (`hollywood report --ask`).
+    #[serde(default, skip_serializing_if = "crate::event::is_false")]
+    pub ask: bool,
 }
 
 /// One open card as the layer shows it.
@@ -296,6 +318,11 @@ pub fn hollywood_section_with_activity(
         headline: state.last_headline().map(cap_headline),
         restarted_ms: state.role.restarted_ms,
         headline_seq: state.reports.last().map(|r| r.seq),
+        question: state.open_question.as_ref().map(|q| HollywoodQuestion {
+            seq: q.seq,
+            headline: cap_headline(&q.headline),
+            ts_ms: q.ts_ms,
+        }),
         cards: state
             .open_cards()
             .take(MAX_OPEN_CARDS)
@@ -379,6 +406,7 @@ fn exchange(state: &HollywoodState) -> Vec<Exchange> {
                 ts_ms: (m.ts_ms > 0).then_some(m.ts_ms),
                 text: cap_headline(text),
                 has_body: m.file.is_some(),
+                ask: false,
             })
         })
         .chain(state.reports.iter().map(|r| Exchange {
@@ -392,6 +420,7 @@ fn exchange(state: &HollywoodState) -> Vec<Exchange> {
             ts_ms: (r.ts_ms > 0).then_some(r.ts_ms),
             text: cap_headline(&r.headline),
             has_body: r.body.is_some(),
+            ask: r.ask,
         }))
         .chain(
             state
@@ -409,6 +438,7 @@ fn exchange(state: &HollywoodState) -> Vec<Exchange> {
                     ts_ms: (c.ts_ms > 0).then_some(c.ts_ms),
                     text: cap_headline(&card_line(c)),
                     has_body: false,
+                    ask: false,
                 }),
         )
         .collect();

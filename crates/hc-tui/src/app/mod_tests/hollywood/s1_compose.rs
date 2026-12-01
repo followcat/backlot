@@ -381,3 +381,113 @@ async fn compose_footer_hints_adapt_with_waits_and_width() {
             && tight.contains("esc")
     );
 }
+
+#[tokio::test]
+async fn call_sheet_compose_multiline_wraps_cjk_caps_height_navigates_and_sends_newlines() {
+    let mut app = app_calm_with_exchange(true);
+    type SentCalls = std::sync::Arc<std::sync::Mutex<Vec<(Vec<String>, Option<String>)>>>;
+    let recorded = SentCalls::default();
+    let sink = recorded.clone();
+    app.set_ns_run(std::sync::Arc::new(move |_m, argv, stdin| {
+        sink.lock().unwrap().push((argv, stdin));
+        Box::pin(async { Ok(String::new()) })
+    }));
+    app.area = (80, 24);
+    alt_y(&mut app);
+    assert!(app.hollywood.editing);
+
+    // Hint names alt+⏎ newline when wide and drops it first when narrow.
+    let wide_hint = screen_lines(&draw_to(&mut app, 120, 24)).join("\n");
+    assert!(
+        wide_hint.contains("alt+⏎") && wide_hint.contains("newline"),
+        "wide Call Sheet footer must name newline key:\n{wide_hint}"
+    );
+    let narrow_hint = screen_lines(&draw_to(&mut app, 60, 24)).join("\n");
+    assert!(
+        narrow_hint.contains("⏎ send") && !narrow_hint.contains("newline"),
+        "narrow Call Sheet footer must drop newline hint first:\n{narrow_hint}"
+    );
+
+    // Alt+Enter, Ctrl+J, and Shift+Enter insert hard newlines; Enter sends keeping newlines.
+    type_str(&mut app, "line one");
+    key_mods(&mut app, hc_vt::Key::Enter, hc_vt::Mods::ALT);
+    type_str(&mut app, "line two");
+    key_mods(&mut app, hc_vt::Key::Char('j'), hc_vt::Mods::CTRL);
+    type_str(&mut app, "line three");
+    key_mods(&mut app, hc_vt::Key::Enter, hc_vt::Mods::SHIFT);
+    type_str(&mut app, "line four");
+    assert_eq!(
+        app.hollywood.input.as_str(),
+        "line one\nline two\nline three\nline four"
+    );
+
+    // Up/Down moves between wrapped rows when >1 row; Home/End act on visual row.
+    key(&mut app, hc_vt::Key::ArrowUp);
+    key(&mut app, hc_vt::Key::Home);
+    key(&mut app, hc_vt::Key::Char('X'));
+    key(&mut app, hc_vt::Key::End);
+    key(&mut app, hc_vt::Key::Char('Y'));
+    assert_eq!(
+        app.hollywood.input.as_str(),
+        "line one\nline two\nXline threeY\nline four"
+    );
+    // Navigate up to first row and once more for history recall, then down to restore draft.
+    key(&mut app, hc_vt::Key::ArrowUp);
+    key(&mut app, hc_vt::Key::ArrowUp);
+    key(&mut app, hc_vt::Key::ArrowUp);
+    assert_eq!(app.hollywood.input.as_str(), "first msg");
+    key(&mut app, hc_vt::Key::ArrowDown);
+    assert_eq!(
+        app.hollywood.input.as_str(),
+        "line one\nline two\nXline threeY\nline four"
+    );
+
+    key(&mut app, hc_vt::Key::Enter);
+    assert_eq!(
+        recorded.lock().unwrap().last().cloned().unwrap(),
+        (
+            vec![
+                "tell".into(),
+                "hollywood".into(),
+                "--stdin".into(),
+                "--as".into(),
+                "user".into(),
+            ],
+            Some("line one\nline two\nXline threeY\nline four".into()),
+        )
+    );
+    assert_eq!(app.hollywood.input.as_str(), "");
+
+    // CJK wrapping + growth cap (<=5 rows; smaller on short terminal) + vertical scroll.
+    app.area = (50, 28);
+    let _ = draw_to(&mut app, 50, 28);
+    app.on_input(UiEvent::Text("中".repeat(90)), 50);
+    let tall = screen_lines(&draw_to(&mut app, 50, 28));
+    let cursor = app.want_cursor.pos.expect("compose cursor visible");
+    assert!(
+        cursor.1 < 28 && cursor.0 < 48,
+        "cursor must stay inside field: {cursor:?}\n{}",
+        tall.join("\n")
+    );
+    // Field lines contain intact CJK characters (no U+FFFD or split half-cells) and never exceed cap.
+    let cjk_rows = tall.iter().filter(|l| l.contains('中')).count();
+    assert!(
+        (2..=5).contains(&cjk_rows),
+        "expected capped 2..=5 compose rows, got {cjk_rows}:\n{}",
+        tall.join("\n")
+    );
+    assert!(!tall.join("\n").contains('\u{fffd}'));
+
+    // Short terminal uses smaller height fraction cap and still keeps cursor visible.
+    app.area = (50, 12);
+    let short_buf = draw_to(&mut app, 50, 12);
+    let short = screen_lines(&short_buf);
+    let short_cjk_rows = short.iter().filter(|l| l.contains('中')).count();
+    assert!(
+        short_cjk_rows <= 4,
+        "short terminal must cap compose smaller ({short_cjk_rows}):\n{}",
+        short.join("\n")
+    );
+    let short_cursor = app.want_cursor.pos.expect("short compose cursor");
+    assert!(short_cursor.1 < 12, "{short_cursor:?}");
+}

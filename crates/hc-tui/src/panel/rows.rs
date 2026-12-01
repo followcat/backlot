@@ -11,7 +11,7 @@ use backlot_model::summary::{
 use super::data::{MachineSummary, StudioRef};
 use super::row_lines::{owed_text, person_drawer, task_drawer};
 use super::rows_fit::*;
-use super::rows_fold::{BlockState, CompactKind, block_states};
+use super::rows_fold::{BlockState, CompactKind};
 use super::{Panel, PanelMode};
 use crate::studio::StudioKey;
 
@@ -256,6 +256,7 @@ pub(crate) enum Row<'a> {
     /// surface inside its frame, before the bottom border.
     Input {
         studio: StudioRef<'a>,
+        height: u16,
     },
     /// A finished studio's `↺ reopen producer [o]` line where the
     /// `›` line would sit — selectable, its action is `o` (R3-N7).
@@ -343,7 +344,7 @@ impl Row<'_> {
             | Row::TalkExpansion { .. }
             | Row::TrailNote { .. }
             | Row::TrailMore { .. } => Target::None,
-            Row::Input { studio } => Target::Input(studio.key()),
+            Row::Input { studio, .. } => Target::Input(studio.key()),
             Row::ReopenProducer { studio } => Target::ReopenProducer(studio.key()),
             Row::Stacked(studio) => Target::Block(studio.key()),
             Row::Strip { studio, .. }
@@ -352,10 +353,12 @@ impl Row<'_> {
         }
     }
 
-    /// Rendered lines — every row is one line, so scroll metrics stay
-    /// in line steps.
+    /// Rendered height in screen rows (`1` for everything except wrapped `Row::Input`).
     pub fn height(&self) -> u16 {
-        1
+        match self {
+            Row::Input { height, .. } => (*height).max(1),
+            _ => 1,
+        }
     }
 
     /// Studio owning this rendered row (including chrome/divider/owed lines
@@ -383,7 +386,7 @@ impl Row<'_> {
             | Row::TrailNote { studio, .. }
             | Row::TrailMore { studio, .. }
             | Row::InputDivider { studio }
-            | Row::Input { studio }
+            | Row::Input { studio, .. }
             | Row::ReopenProducer { studio }
             | Row::Stacked(studio)
             | Row::Strip { studio, .. }
@@ -431,7 +434,7 @@ impl Row<'_> {
             | Row::AcceptedFold { studio, .. }
             | Row::ClosedFold { studio, .. } => Some((studio.key(), Section::Tasks)),
             Row::Talk { studio, .. } => Some((studio.key(), Section::Exchange)),
-            Row::Input { studio } | Row::ReopenProducer { studio } => {
+            Row::Input { studio, .. } | Row::ReopenProducer { studio } => {
                 Some((studio.key(), Section::Input))
             }
             Row::Title
@@ -478,6 +481,7 @@ fn block_rows<'a>(
     reachable: bool,
     talk_limit: usize,
     body_width: usize,
+    body_height: u16,
     expansion_cap: usize,
 ) {
     let health = health_of(studio.studio, stage, reachable);
@@ -670,7 +674,9 @@ fn block_rows<'a>(
         out.push(Row::ReopenProducer { studio });
     } else {
         out.push(Row::InputDivider { studio });
-        out.push(Row::Input { studio });
+        let height =
+            super::rows_fit::input_row_height(studio, panel, body_width as u16, body_height);
+        out.push(Row::Input { studio, height });
     }
     out.push(Row::BlockBottom(studio));
 }
@@ -782,7 +788,7 @@ pub(crate) fn rows<'a>(
 
 /// The wrap width the row model assumes when a caller has no drawn
 /// body (the narrowest expanded dock's inner width).
-const DEFAULT_BODY_WIDTH: u16 = 26;
+pub(super) const DEFAULT_BODY_WIDTH: u16 = 26;
 
 /// [`rows`] with the drawn body width, so a selected entry's expansion
 /// wraps and sizes exactly as it paints.
@@ -896,13 +902,22 @@ pub(crate) fn rows_with_width<'a>(
                     || studio.studio.next.is_some()
                     || studio.studio.ready_to_finish
             };
-            let states = block_states(&studios, panel, current, body_height, &compact_of, &owed);
-            let plan = talk_budgets(
+            let states = super::rows_fold::block_states_with_width(
+                &studios,
+                panel,
+                current,
+                body_height,
+                body_width,
+                &compact_of,
+                &owed,
+            );
+            let plan = super::rows_fit::talk_budgets_with_width(
                 &studios,
                 &states,
                 panel,
                 current,
                 body_height,
+                body_width,
                 header_rows,
                 &owed,
             );
@@ -945,6 +960,7 @@ pub(crate) fn rows_with_width<'a>(
                             reach,
                             talk_limit,
                             body_width as usize,
+                            body_height,
                             expansion_cap,
                         );
                     }
@@ -972,9 +988,9 @@ pub(crate) fn rows_with_width<'a>(
             }
             let tail_chrome =
                 usize::from(panel.hollywood_hint) + usize::from(panel.update.is_some());
+            let body_used: usize = body_blocks.iter().map(|r| usize::from(r.height())).sum();
             let include_spacers = body_height == 0
-                || header_rows + body_blocks.len() + tail_chrome + spacer_count
-                    <= usize::from(body_height);
+                || header_rows + body_used + tail_chrome + spacer_count <= usize::from(body_height);
             let mut start = 0usize;
             let mut iter = body_blocks.into_iter();
             for (i, end) in end_indices.into_iter().enumerate() {

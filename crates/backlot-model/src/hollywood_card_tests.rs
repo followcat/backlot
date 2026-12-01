@@ -47,6 +47,7 @@ fn headlines_are_capped() {
                 HollywoodKind::Reported {
                     headline: format!("headline {i}"),
                     body: None,
+                    ask: false,
                 },
             ),
         );

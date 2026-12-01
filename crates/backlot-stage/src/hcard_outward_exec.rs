@@ -4,25 +4,32 @@
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 
 use backlot_model::event::OutwardOutcome;
 use backlot_model::hollywood::{Card, CardAction, CardState, HollywoodKind};
 use backlot_model::state::StudioState;
+use hc_proto::exec::ExecParams;
 
-use crate::checkrun::{CheckChild, PollOut};
+use crate::checkrun::{CheckChild, LOG_CAP, PollOut};
 use crate::cli::Fail;
 use crate::daemon::Stage;
 use crate::guard_git::GitContext;
-use crate::guard_git_env::{normalize_resolve, path_inside};
+use crate::guard_git_env::{
+    has_git_override, machine_git_override, normalize_resolve, path_inside, run_real_git,
+    with_git_override,
+};
 use crate::guard_prep::{find_real_binary, studio_role_dir};
 use crate::guard_rules::{GuardVerdict, classify_with_context};
 use crate::hcard::Step;
-use crate::hcard_outward::outward_stale;
+use crate::hcard_outward::{outward_stale, outward_work_roots};
 use crate::hcard_outward_env::{
     cap_tail, finish_reason, person_exec_env, record_outward_completed, stage_probe_env,
     write_outward_log,
 };
 use crate::hcard_outward_git::verify_local_git_clean;
+use crate::remote_git::ExecBridge;
 use crate::store;
 
 pub(crate) const OUTWARD_TIMEOUT_MS: u64 = 120_000;
@@ -39,6 +46,99 @@ pub(crate) struct OutwardRunning {
     pub timeout_ms: u64,
     pub term_ms: Option<u64>,
     pub killed: bool,
+    pub timed_out_flag: Option<Arc<AtomicBool>>,
+}
+
+struct RemoteOutwardChild {
+    result: Arc<Mutex<Option<PollOut>>>,
+    timed_out_flag: Arc<AtomicBool>,
+    killed_by_stage: bool,
+}
+
+impl RemoteOutwardChild {
+    fn spawn(machine: String, argv: Vec<String>, cwd: String, exec: ExecBridge) -> Self {
+        let result = Arc::new(Mutex::new(None));
+        let timed_out_flag = Arc::new(AtomicBool::new(false));
+        let slot = Arc::clone(&result);
+        let to_flag = Arc::clone(&timed_out_flag);
+        std::thread::Builder::new()
+            .name("backlot-remote-outward".into())
+            .spawn(move || {
+                let res = (exec)(ExecParams {
+                    on: Some(machine),
+                    argv,
+                    cwd: Some(cwd),
+                    env: BTreeMap::from([("GIT_TERMINAL_PROMPT".into(), "0".into())]),
+                    timeout: Some((OUTWARD_TIMEOUT_MS / 1000) as f64),
+                    line: None,
+                });
+                let poll_out = match res {
+                    Ok(exec_res) => {
+                        if exec_res.timed_out {
+                            to_flag.store(true, Ordering::Relaxed);
+                        }
+                        let mut output = exec_res.stdout_bytes().unwrap_or_default();
+                        if let Some(err) = exec_res.stderr_bytes() {
+                            output.extend_from_slice(&err);
+                        }
+                        if exec_res.truncated {
+                            output.extend_from_slice(b"\n[output truncated by hc machine.exec]\n");
+                        }
+                        if output.len() > LOG_CAP {
+                            let drop = output.len() - LOG_CAP;
+                            output.drain(..drop);
+                        }
+                        PollOut {
+                            code: if exec_res.timed_out {
+                                None
+                            } else {
+                                exec_res.code
+                            },
+                            output,
+                        }
+                    }
+                    Err(e) => PollOut {
+                        code: None,
+                        output: format!("machine.exec: {}\n", e.line()).into_bytes(),
+                    },
+                };
+                let mut guard = slot.lock().unwrap();
+                if guard.is_none() {
+                    *guard = Some(poll_out);
+                }
+            })
+            .ok();
+        Self {
+            result,
+            timed_out_flag,
+            killed_by_stage: false,
+        }
+    }
+}
+
+impl CheckChild for RemoteOutwardChild {
+    fn poll(&mut self) -> Option<PollOut> {
+        let mut guard = self.result.lock().unwrap();
+        if let Some(out) = guard.take() {
+            return Some(out);
+        }
+        if self.killed_by_stage {
+            return Some(PollOut {
+                code: None,
+                output: b"timed out\n".to_vec(),
+            });
+        }
+        None
+    }
+
+    fn term(&mut self) {
+        self.timed_out_flag.store(true, Ordering::Relaxed);
+    }
+
+    fn kill(&mut self) {
+        self.timed_out_flag.store(true, Ordering::Relaxed);
+        self.killed_by_stage = true;
+    }
 }
 
 enum PrepErr {
@@ -54,6 +154,7 @@ struct PreparedExec {
     source_seq: u64,
     argv: Vec<String>,
     studio: String,
+    remote_machine: Option<String>,
 }
 
 fn prepare_outward_exec(
@@ -91,25 +192,41 @@ fn prepare_outward_exec(
         .studio
         .as_ref()
         .ok_or_else(|| PrepErr::Fail("no studio config".into()))?;
-    let work_area = crate::workareas::role_dir(sdir, &cfg.repo, role, cfg.no_git);
+    let (work_area, repo_root) = outward_work_roots(sdir, cfg, role).map_err(PrepErr::Fail)?;
     let cwd = Path::new(cwd_str);
-    if !cwd.is_dir() {
-        return Err(PrepErr::Fail(format!(
-            "outward cwd does not exist: {}",
-            cwd.display()
-        )));
+    let clean_probe = stage_probe_env();
+    if cfg.machine.is_none() {
+        if !cwd.is_dir() {
+            return Err(PrepErr::Fail(format!(
+                "outward cwd does not exist: {}",
+                cwd.display()
+            )));
+        }
+    } else {
+        if !has_git_override() {
+            return Err(PrepErr::Fail(
+                "machine outward check requires machine.exec git runner".into(),
+            ));
+        }
+        let ok = run_real_git(&["rev-parse", "--show-toplevel"], cwd, &clean_probe, None)
+            .is_some_and(|(c, _, _)| c == 0);
+        if !ok {
+            return Err(PrepErr::Fail(format!(
+                "outward cwd is not inside a git repository: {}",
+                cwd.display()
+            )));
+        }
     }
     let norm_work = normalize_resolve(cwd, &work_area);
     let norm_cwd = normalize_resolve(cwd, cwd);
     if !path_inside(&norm_cwd, std::slice::from_ref(&norm_work)) {
         return Err(PrepErr::Fail("outward cwd outside role work area".into()));
     }
-    let clean_probe = stage_probe_env();
     verify_local_git_clean(cwd, &clean_probe).map_err(PrepErr::Fail)?;
 
     let ctx = GitContext {
         work_area: Some(&work_area),
-        repo_root: Some(Path::new(&cfg.repo)),
+        repo_root: Some(&repo_root),
         members: &cfg.members,
         ..GitContext::bare(&cfg.push, cwd, &clean_probe)
     };
@@ -143,6 +260,21 @@ fn prepare_outward_exec(
         return Err(PrepErr::Stale(reason));
     }
 
+    if let Some(machine) = cfg.machine.clone() {
+        return Ok(PreparedExec {
+            bin: PathBuf::from(bin_name),
+            args: argv[1..].to_vec(),
+            cwd: cwd.to_path_buf(),
+            env: vec![("GIT_TERMINAL_PROMPT".into(), "0".into())],
+            source_seq: *source_seq,
+            argv: std::iter::once(bin_name.to_string())
+                .chain(argv[1..].iter().cloned())
+                .collect(),
+            studio: studio.clone(),
+            remote_machine: Some(machine),
+        });
+    }
+
     let role_bin = studio_role_dir(&base.to_string_lossy(), studio, role).join("bin");
     let clean_env = person_exec_env(stage_env, Some(&role_bin));
     let clean_path = clean_env
@@ -160,40 +292,37 @@ fn prepare_outward_exec(
         source_seq: *source_seq,
         argv: argv.clone(),
         studio: studio.clone(),
+        remote_machine: None,
     })
 }
 
 impl Stage {
-    /// Validate and spawn one applied `CardAction::Outward` asynchronously.
-    pub(crate) fn start_outward_card(
-        &self,
-        sdir: &Path,
-        card: &Card,
-        s: &StudioState,
-        now_ms: u64,
-    ) -> Step {
+    fn preflight_outward_done(&self, card: &Card, s: &StudioState) -> Option<Step> {
         if self.outward_running.borrow().contains_key(&card.seq) {
-            return Step::InFlight;
+            return Some(Step::InFlight);
         }
-        if let Some(prev) = s
-            .outward_completions
+        s.outward_completions
             .iter()
             .rev()
             .find(|c| c.card == card.seq)
-        {
-            return match prev.outcome {
+            .map(|prev| match prev.outcome {
                 OutwardOutcome::Succeeded => Step::Done,
                 OutwardOutcome::Stale => Step::Stale(prev.output_tail.clone()),
                 OutwardOutcome::Failed | OutwardOutcome::TimedOut | OutwardOutcome::Denied => {
                     Step::Fail(prev.output_tail.clone())
                 }
-            };
-        }
-        let source_seq = match &card.action {
-            CardAction::Outward { source_seq, .. } => *source_seq,
-            _ => return Step::Fail("not an outward card".into()),
-        };
-        let prep = match prepare_outward_exec(&self.base, &self.env_vars, sdir, card, s) {
+            })
+    }
+
+    fn finish_prepared_outward(
+        &self,
+        sdir: &Path,
+        card: &Card,
+        source_seq: u64,
+        prep_res: Result<PreparedExec, PrepErr>,
+        now_ms: u64,
+    ) -> Step {
+        let prep = match prep_res {
             Ok(p) => p,
             Err(PrepErr::Stale(reason)) => {
                 record_outward_completed(
@@ -220,6 +349,31 @@ impl Stage {
                 return Step::Fail(reason);
             }
         };
+        if let Some(machine) = prep.remote_machine {
+            let child = RemoteOutwardChild::spawn(
+                machine,
+                prep.argv.clone(),
+                prep.cwd.to_string_lossy().into_owned(),
+                self.exec_bridge.clone(),
+            );
+            let timed_out_flag = Some(Arc::clone(&child.timed_out_flag));
+            self.outward_running.borrow_mut().insert(
+                card.seq,
+                OutwardRunning {
+                    card: card.seq,
+                    studio: prep.studio,
+                    source_seq: prep.source_seq,
+                    argv: prep.argv,
+                    sdir: sdir.to_path_buf(),
+                    child: Box::new(child),
+                    timeout_ms: now_ms.saturating_add(OUTWARD_TIMEOUT_MS),
+                    term_ms: None,
+                    killed: false,
+                    timed_out_flag,
+                },
+            );
+            return Step::InFlight;
+        }
         match (self.spawn_outward)(&prep.bin, &prep.args, &prep.cwd, &prep.env) {
             Ok(child) => {
                 self.outward_running.borrow_mut().insert(
@@ -234,6 +388,7 @@ impl Stage {
                         timeout_ms: now_ms.saturating_add(OUTWARD_TIMEOUT_MS),
                         term_ms: None,
                         killed: false,
+                        timed_out_flag: None,
                     },
                 );
                 Step::InFlight
@@ -251,6 +406,77 @@ impl Stage {
                 Step::Fail(reason)
             }
         }
+    }
+
+    /// Validate and spawn one applied `CardAction::Outward` synchronously
+    /// (safe for hub studios and non-current-thread callers).
+    #[cfg(test)]
+    pub(crate) fn start_outward_card(
+        &self,
+        sdir: &Path,
+        card: &Card,
+        s: &StudioState,
+        now_ms: u64,
+    ) -> Step {
+        if let Some(step) = self.preflight_outward_done(card, s) {
+            return step;
+        }
+        let source_seq = match &card.action {
+            CardAction::Outward { source_seq, .. } => *source_seq,
+            _ => return Step::Fail("not an outward card".into()),
+        };
+        let prep_res = match s.studio.as_ref().and_then(|c| c.machine.clone()) {
+            Some(m) => {
+                let runner = machine_git_override(self.exec_bridge.clone(), m);
+                with_git_override(runner, || {
+                    prepare_outward_exec(&self.base, &self.env_vars, sdir, card, s)
+                })
+            }
+            None => prepare_outward_exec(&self.base, &self.env_vars, sdir, card, s),
+        };
+        self.finish_prepared_outward(sdir, card, source_seq, prep_res, now_ms)
+    }
+
+    /// Async outward card starter for [`Stage::hollywood`]: offloads machine
+    /// preflight checks onto `spawn_blocking` so `current_thread` pumps keep
+    /// driving `machine.exec{on}` replies.
+    pub(crate) async fn start_outward_card_async(
+        &self,
+        sdir: &Path,
+        card: &Card,
+        s: &StudioState,
+        now_ms: u64,
+    ) -> Step {
+        if let Some(step) = self.preflight_outward_done(card, s) {
+            return step;
+        }
+        let source_seq = match &card.action {
+            CardAction::Outward { source_seq, .. } => *source_seq,
+            _ => return Step::Fail("not an outward card".into()),
+        };
+        let prep_res = match s.studio.as_ref().and_then(|c| c.machine.clone()) {
+            Some(m) => {
+                let base_in = self.base.clone();
+                let env_in = self.env_vars.clone();
+                let sdir_in = sdir.to_path_buf();
+                let card_in = card.clone();
+                let s_in = s.clone();
+                let exec = self.exec_bridge.clone();
+                match tokio::task::spawn_blocking(move || {
+                    let runner = machine_git_override(exec, m);
+                    with_git_override(runner, || {
+                        prepare_outward_exec(&base_in, &env_in, &sdir_in, &card_in, &s_in)
+                    })
+                })
+                .await
+                {
+                    Ok(res) => res,
+                    Err(e) => Err(PrepErr::Fail(format!("outward prep task: {e}"))),
+                }
+            }
+            None => prepare_outward_exec(&self.base, &self.env_vars, sdir, card, s),
+        };
+        self.finish_prepared_outward(sdir, card, source_seq, prep_res, now_ms)
     }
 
     /// Non-blocking poll across all in-flight outward child processes;
@@ -283,7 +509,12 @@ impl Stage {
         *self.outward_running.borrow_mut() = still;
 
         for (run, out) in finished {
-            let outcome = if run.term_ms.is_some() {
+            let outcome = if run.term_ms.is_some()
+                || run
+                    .timed_out_flag
+                    .as_ref()
+                    .is_some_and(|f| f.load(Ordering::Relaxed))
+            {
                 OutwardOutcome::TimedOut
             } else if out.code == Some(0) {
                 OutwardOutcome::Succeeded

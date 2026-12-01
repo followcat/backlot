@@ -59,11 +59,13 @@ mod guard_git_parse;
 mod guard_git_probe;
 mod guard_git_push;
 mod guard_git_push_opts;
+mod guard_machine;
 mod guard_prep;
 mod guard_probes;
 mod guard_rules;
 mod guard_shell;
 mod guard_shell_lex;
+mod guard_snapshot_sync;
 mod guide;
 mod handoff;
 mod handoff_commit;
@@ -349,6 +351,10 @@ mod guide_tests;
 mod machine_files_tests;
 #[cfg(test)]
 mod machine_git_tests;
+#[cfg(test)]
+mod machine_guards_tests;
+#[cfg(test)]
+mod machine_outward_tests;
 #[cfg(test)]
 mod machine_tests;
 

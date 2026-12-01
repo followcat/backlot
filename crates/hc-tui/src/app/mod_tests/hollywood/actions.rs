@@ -922,3 +922,139 @@ async fn enter_on_halted_studio_row_opens_show_view_with_who_and_reason() {
     key(&mut app, hc_vt::Key::Escape);
     assert!(app.hollywood.view.is_none());
 }
+
+#[tokio::test]
+async fn hollywood_question_wait_opens_report_i_t_address_hollywood_and_reply_clears() {
+    let mut app = app_with_hollywood();
+    let doc_value = |open: bool| {
+        let mut h = serde_json::json!({
+            "state": "live",
+            "work": "waiting",
+            "runner": "agy",
+            "model": "pro",
+            "headline": "Pause t1? Second sentence.",
+            "headline_seq": 1708,
+            "cards": [
+                { "id": "c3", "studio": "acme-shop", "action": "pause t1", "why": "looping" }
+            ],
+            "exchange": [
+                {
+                    "seq": 1708,
+                    "who": "hollywood",
+                    "to": "user",
+                    "kind": "report",
+                    "ask": true,
+                    "ts_ms": 1_700_000_000_000u64,
+                    "text": "Pause t1? Second sentence."
+                }
+            ]
+        });
+        if open {
+            h["question"] = serde_json::json!({
+                "seq": 1708,
+                "headline": "Pause t1? Second sentence.",
+                "ts_ms": 1_700_000_000_000u64,
+            });
+        }
+        serde_json::json!({
+            "schema": "backlot/1",
+            "updated_ms": 2,
+            "studios": [{
+                "id": "acme-shop",
+                "title": "Acme",
+                "state": "live",
+                "requirement_version": 1,
+                "mode": "standard",
+                "open_reviews": 0,
+                "waiting": 0,
+                "roles": []
+            }],
+            "hollywood": h
+        })
+    };
+    app.view.documents_mut().insert(
+        doc_key(),
+        Document {
+            value: doc_value(true),
+            ..Document::default()
+        }
+        .into(),
+    );
+    app.reconcile_published_view();
+
+    let recorded = std::sync::Arc::new(std::sync::Mutex::new(Vec::<Vec<String>>::new()));
+    let sink = recorded.clone();
+    app.set_hollywood_runner(std::sync::Arc::new(move |argv| {
+        sink.lock().unwrap().push(argv.clone());
+        let body = if argv.iter().any(|a| a == "show") {
+            "Pause t1? Second sentence.\n\nActor looped 3 times."
+        } else {
+            "event 1709: message.sent → hollywood"
+        };
+        Box::pin(async move { Ok(body.to_owned()) })
+    }));
+    app.area = (120, 36);
+    alt_y(&mut app);
+
+    let sheet_screen = screen_lines(&draw_to(&mut app, 120, 36)).join("\n");
+    assert!(sheet_screen.contains("? ASKS hollywood"), "{sheet_screen}");
+    let q_target = {
+        let machines = app.panel_summaries();
+        let status = crate::hollywood::status_of(&app.view);
+        let waits = crate::hollywood::waiting_items(&machines, &status);
+        waits[0].target()
+    };
+
+    // Enter opens the report, and Reader header shows QUESTION (not REPORT).
+    app.hollywood_select(q_target.clone());
+    key(&mut app, hc_vt::Key::Enter);
+    let res = tokio::time::timeout(std::time::Duration::from_millis(100), app.action_rx.recv())
+        .await
+        .expect("hollywood show dispatched")
+        .unwrap();
+    app.on_action_reply(res);
+    let reader_screen = screen_lines(&draw_to(&mut app, 120, 36)).join("\n");
+    assert!(
+        reader_screen.contains("QUESTION #1708 · hollywood"),
+        "{reader_screen}"
+    );
+    assert!(!reader_screen.contains("REPORT #1708"), "{reader_screen}");
+    key(&mut app, hc_vt::Key::Escape);
+
+    // `i` and `t` on the question row both open the tell line addressed to Hollywood.
+    for trigger in [hc_vt::Key::Char('i'), hc_vt::Key::Char('t')] {
+        app.hollywood_select(q_target.clone());
+        app.hollywood.compose_target =
+            crate::hollywood::ComposeTarget::Studio(crate::studio::StudioKey::local("acme-shop"));
+        key(&mut app, trigger);
+        assert!(app.hollywood.editing);
+        assert_eq!(app.hollywood.selected, Some(Target::Input));
+        assert_eq!(
+            app.hollywood.compose_target,
+            crate::hollywood::ComposeTarget::Hollywood
+        );
+        key(&mut app, hc_vt::Key::Escape);
+    }
+
+    // Typing and submitting sends tell hollywood and cleared doc removes waiting row.
+    app.hollywood_select(q_target);
+    key(&mut app, hc_vt::Key::Char('t'));
+    for ch in "yes pause".chars() {
+        key(&mut app, hc_vt::Key::Char(ch));
+    }
+    key(&mut app, hc_vt::Key::Enter);
+    let sent = recorded.lock().unwrap().last().cloned().unwrap();
+    assert_eq!(sent, vec!["tell", "hollywood", "yes pause", "--as", "user"]);
+
+    app.view.documents_mut().insert(
+        doc_key(),
+        Document {
+            value: doc_value(false),
+            ..Document::default()
+        }
+        .into(),
+    );
+    app.reconcile_published_view();
+    let after = screen_lines(&draw_to(&mut app, 120, 36)).join("\n");
+    assert!(!after.contains("ASKS hollywood"), "{after}");
+}

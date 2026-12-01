@@ -29,6 +29,7 @@ pub mod design_steps;
 mod design_validate;
 pub mod event;
 mod event_unknown;
+pub mod guard_snapshot;
 pub mod hollywood;
 mod hollywood_snapshot;
 mod hollywood_state;
@@ -107,6 +108,8 @@ mod design_validate_tests;
 mod digest_tests;
 #[cfg(test)]
 mod expect_checks_tests;
+#[cfg(test)]
+mod guard_snapshot_tests;
 #[cfg(test)]
 mod halt_validate_tests;
 #[cfg(test)]

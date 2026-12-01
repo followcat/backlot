@@ -80,17 +80,52 @@ pub(crate) fn reader_tell_target(meta: &ReaderMeta) -> (String, Option<String>) 
     }
 }
 
-/// Render the divider (`divider_y`) and compose/status row (`divider_y + 1`),
-/// returning the clickable compose row rect and optional hardware cursor state.
+fn compose_prefix_and_field(inner_width: u16, target: &str) -> (String, u16, u16) {
+    let prefix = format!("› tell {target}: ");
+    let max_prefix = usize::from(inner_width.saturating_sub(4));
+    let fitted_prefix = truncate_end(&prefix, max_prefix);
+    let used = display_width(&fitted_prefix) as u16;
+    let field_w = inner_width.saturating_sub(used);
+    (fitted_prefix, used, field_w)
+}
+
+/// Height in rows needed by the Reader's compose/status row (0 when reading).
+pub(super) fn compose_rows(
+    area_width: u16,
+    avail_h: u16,
+    state: &InlineTellState,
+    compose: Option<ReaderComposeOpts<'_>>,
+) -> u16 {
+    if !state.has_band() {
+        return 0;
+    }
+    if !state.is_composing() || area_width <= 4 {
+        return 1;
+    }
+    let target = compose.map(|c| c.target).unwrap_or("producer");
+    let (_, _, field_w) = compose_prefix_and_field(area_width - 4, target);
+    if field_w == 0 {
+        return 1;
+    }
+    let max_rows = crate::chrome::text_editor_wrap::input_max_rows(avail_h);
+    compose
+        .and_then(|c| c.editor)
+        .map_or(1, |ed| ed.wrapped_row_count(field_w, max_rows))
+}
+
+/// Render the divider (`divider_y`) and compose/status rows (`divider_y + 1..`),
+/// returning the clickable compose rect and optional hardware cursor state.
 pub(super) fn draw_compose_band(
     buf: &mut Buffer,
     area: Rect,
     divider_y: u16,
+    rows: u16,
     state: &InlineTellState,
     compose: Option<ReaderComposeOpts<'_>>,
     theme: (Style, &Palette, bool),
 ) -> (Option<Rect>, Option<CursorState>) {
     let (edge, palette, plain) = theme;
+    let rows = rows.max(1);
     let row_y = divider_y + 1;
     let div_kind = if plain {
         DividerKind::Plain
@@ -101,19 +136,15 @@ pub(super) fn draw_compose_band(
     if area.width <= 4 {
         return (None, None);
     }
-    let inner = Rect::new(area.x + 2, row_y, area.width - 4, 1);
+    let inner = Rect::new(area.x + 2, row_y, area.width - 4, rows);
     let bg = Style::default().bg(crate::chrome::popup_frame::overlay_bg(palette));
-    buf.set_style(Rect::new(area.x + 1, row_y, area.width - 2, 1), bg);
+    buf.set_style(Rect::new(area.x + 1, row_y, area.width - 2, rows), bg);
 
     match state {
         InlineTellState::Reading => (None, None),
         InlineTellState::Composing => {
             let target = compose.map(|c| c.target).unwrap_or("producer");
-            let prefix = format!("› tell {target}: ");
-            let prefix_w = display_width(&prefix);
-            let max_prefix = usize::from(inner.width.saturating_sub(4));
-            let fitted_prefix = truncate_end(&prefix, max_prefix);
-            let used = display_width(&fitted_prefix) as u16;
+            let (fitted_prefix, used, field_w) = compose_prefix_and_field(inner.width, target);
             put_text(
                 buf,
                 inner.x,
@@ -122,19 +153,22 @@ pub(super) fn draw_compose_band(
                 &fitted_prefix,
                 bg.fg(palette.accent).add_modifier(Modifier::BOLD),
             );
-            let field_w = inner.width.saturating_sub(used);
-            let field = Rect::new(inner.x + used, row_y, field_w, 1);
+            let field = Rect::new(inner.x + used, row_y, field_w, rows);
             let empty_editor = TextEditor::default();
             let editor = compose.and_then(|c| c.editor).unwrap_or(&empty_editor);
             let cursor = if field_w > 0 {
-                crate::chrome::text_editor::render(buf, field, editor, bg.fg(palette.text)).map(
-                    |mut cs| {
-                        cs.visible = true;
-                        cs
-                    },
+                crate::chrome::text_editor_wrap::render_multiline(
+                    buf,
+                    field,
+                    editor,
+                    bg.fg(palette.text),
+                    true,
                 )
+                .map(|mut cs| {
+                    cs.visible = true;
+                    cs
+                })
             } else {
-                let _ = prefix_w;
                 None
             };
             (Some(inner), cursor)
@@ -216,6 +250,7 @@ pub(super) fn draw_composing_hints(
     }
     let tiers: &[&str] = if studio {
         &[
+            "⏎ send  alt+⏎ newline  ↑↓ hist  tab /verb  esc draft",
             "⏎ send  ↑↓ history  tab /verb  esc keep draft",
             "⏎ send  ↑↓ history  esc keep draft",
             "⏎ send  ↑↓ history  esc",
@@ -223,6 +258,7 @@ pub(super) fn draw_composing_hints(
         ]
     } else {
         &[
+            "⏎ send  alt+⏎ newline  ↑↓ history  esc keep draft",
             "⏎ send  ↑↓ history  esc keep draft",
             "⏎ send  ↑↓ history  esc",
             "⏎ send  esc",

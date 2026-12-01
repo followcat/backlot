@@ -41,8 +41,8 @@ pub(super) fn map(
                 text,
             })
         }
-        Cmd::TellHollywood { text, about } => MappedCmd::Action(ReqAction::TellHollywood {
-            text: text.clone(),
+        Cmd::TellHollywood { source, about } => MappedCmd::Action(ReqAction::TellHollywood {
+            text: read_text_source(source, stdin)?,
             about: about.clone(),
             answers: Vec::new(),
         }),

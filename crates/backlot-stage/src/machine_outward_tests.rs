@@ -1,0 +1,610 @@
+//! B4 slice 7 tests: `ask --run` from a machine role -> hub validation ->
+//! outward card proposal -> remote execution (`machine.exec{on}`) -> log & completion,
+//! plus `gh pr create` precondition, timeout, drift, and tampered config rejection.
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+use backlot_model::event::{ActorIdentity, EventKind, OutwardOutcome, PushPolicy};
+use backlot_model::guard_snapshot::GuardSnapshot;
+use backlot_model::hollywood::CardState;
+use backlot_model::push_policy::RecordedRemote;
+use backlot_model::{EventBy, NewEvent};
+use hc_proto::client::Client;
+use hc_proto::endpoint::{Endpoint, Local};
+
+use crate::cli::Env;
+use crate::cli_testkit::{git, ok};
+use crate::daemon::Stage;
+use crate::notices;
+use crate::role_dispatch::maybe_role;
+use crate::role_docs::RoleDocs;
+use crate::role_docs_tests::role_env;
+use crate::server_fake_core::{ExecScript, FakeHcCore};
+use crate::store::{Pending, append, hollywood_dir, load_hstate, load_state, studio_dir};
+use crate::test_support::TestDir;
+
+fn tmp(name: &str) -> TestDir {
+    TestDir::new(&format!("backlot-mout-{name}"))
+}
+
+fn actor() -> ActorIdentity {
+    ActorIdentity {
+        runner: "fake".into(),
+        runner_version: None,
+        model: "m".into(),
+        effort: Some("high".into()),
+        permission_profile: "standard".into(),
+    }
+}
+
+fn setup_machine_repo(root: &Path) -> (PathBuf, PathBuf, PathBuf, PathBuf, String, Env) {
+    let sdir = studio_dir(root, "acme");
+    let bare = root.join("bare.git");
+    let mbase = root.join("mbase");
+    let repo = mbase.join("repo");
+    let work = mbase.join("work/t1");
+    std::fs::create_dir_all(&bare).unwrap();
+    git(&bare, &["init", "--bare", "-b", "main"]);
+    std::fs::create_dir_all(&repo).unwrap();
+    git(&repo, &["init", "-b", "main"]);
+    std::fs::write(repo.join("f"), "base\n").unwrap();
+    git(&repo, &["add", "."]);
+    git(&repo, &["commit", "-m", "base"]);
+    git(&repo, &["remote", "add", "origin", bare.to_str().unwrap()]);
+    git(&repo, &["push", "-u", "origin", "main"]);
+    std::fs::create_dir_all(work.parent().unwrap()).unwrap();
+    git(
+        &repo,
+        &[
+            "worktree",
+            "add",
+            "-b",
+            "feat/login",
+            work.to_str().unwrap(),
+        ],
+    );
+    std::fs::write(work.join("g"), "feat\n").unwrap();
+    git(&work, &["add", "."]);
+    git(&work, &["commit", "-m", "feat work"]);
+    let head = git(&work, &["rev-parse", "HEAD"]);
+
+    std::fs::create_dir_all(&sdir).unwrap();
+    let created = EventKind::StudioCreated {
+        studio_kind: None,
+        title: "acme".into(),
+        repo: repo.to_string_lossy().into_owned(),
+        members: Vec::new(),
+        no_git: false,
+        mode: backlot_model::event::StudioMode::Standard,
+        roles: Box::new(backlot_model::event::RoleConfigs {
+            producer: actor(),
+            director: actor(),
+            writer: actor(),
+            supervisor: None,
+        }),
+        candidates: vec![backlot_model::event::Candidate {
+            name: "actor-a".into(),
+            runner: "fake".into(),
+            runner_version: None,
+            model: "m".into(),
+            effort: Some("high".into()),
+            permission_profile: "standard".into(),
+            long_job: false,
+        }],
+        rework_cap: 2,
+        stall_limit_s: 600,
+        nudge_after_s: 180,
+        escalate_after_s: 600,
+        check_env: Vec::new(),
+        checks: Vec::new(),
+        task_budget_s: None,
+        limits: Default::default(),
+        max_actors: backlot_model::event::default_max_actors(),
+        push: PushPolicy {
+            protected_branches: vec!["main".into()],
+            protect_tags: true,
+            protect_default_branch: true,
+            remotes: vec![RecordedRemote {
+                repo: None,
+                name: "origin".into(),
+                url: bare.to_string_lossy().into_owned(),
+            }],
+        },
+        design_gate: backlot_model::event::DesignGate::Off,
+        machine: Some("host-b".into()),
+    };
+    for (by, kind) in [
+        ("user", created),
+        (
+            "stage",
+            EventKind::StudioWorker {
+                path: mbase.to_string_lossy().into_owned(),
+            },
+        ),
+        (
+            "producer",
+            EventKind::ReqVersion {
+                version: 1,
+                file: "req/v1.md".into(),
+                summary: "v1".into(),
+            },
+        ),
+        (
+            "director",
+            backlot_model::testkit::task_created("t1", "feature", 1),
+        ),
+        (
+            "director",
+            EventKind::TaskCast {
+                task: "t1".into(),
+                candidate: "actor-a".into(),
+                actor: actor(),
+                reason: "fit".into(),
+                priority: None,
+            },
+        ),
+    ] {
+        append(&sdir, |_, _| {
+            Ok::<_, std::convert::Infallible>(Pending {
+                event: NewEvent::new(EventBy::role(by), kind),
+                files: Vec::new(),
+            })
+        })
+        .unwrap();
+    }
+
+    let snap = GuardSnapshot::from_state("acme", &load_state(&sdir).unwrap()).unwrap();
+    std::fs::write(mbase.join("guard.json"), serde_json::to_vec(&snap).unwrap()).unwrap();
+    let user_env = Env {
+        vars: BTreeMap::from([(
+            "BACKLOT_STATE_DIR".into(),
+            root.to_string_lossy().into_owned(),
+        )]),
+    };
+    (sdir, mbase, work, bare, head, user_env)
+}
+
+fn script_git_probes(core: &FakeHcCore, repo: &Path, work: &Path, bare: &Path, head: &str) {
+    for (prefix, stdout, code) in [
+        (vec!["git", "config", "--local"], "", 1),
+        (vec!["git", "config", "--bool"], "", 1),
+        (vec!["git", "config", "--get-all"], "", 1),
+        (vec!["git", "config", "--get-regexp"], "", 1),
+        (vec!["git", "config", "--get"], "", 1),
+        (vec!["git", "show-ref"], "", 1),
+        (
+            vec!["git", "rev-parse", "--is-inside-work-tree"],
+            "true\n",
+            0,
+        ),
+        (
+            vec!["git", "rev-parse", "--show-toplevel"],
+            &format!("{}\n", work.display()),
+            0,
+        ),
+        (
+            vec!["git", "rev-parse", "--git-common-dir"],
+            &format!("{}/.git\n", repo.display()),
+            0,
+        ),
+        (vec!["git", "rev-parse", "HEAD"], &format!("{head}\n"), 0),
+        (
+            vec!["git", "rev-parse", "--verify", "refs/remotes/"],
+            &format!("{head}\n"),
+            0,
+        ),
+        (vec!["git", "rev-parse", "--verify"], "", 1),
+        (
+            vec!["git", "symbolic-ref", "--quiet", "--short", "HEAD"],
+            "feat/login\n",
+            0,
+        ),
+        (vec!["git", "symbolic-ref"], "refs/remotes/origin/main\n", 0),
+        (
+            vec!["git", "remote", "get-url"],
+            &format!("{}\n", bare.display()),
+            0,
+        ),
+        (vec!["git", "remote"], "origin\n", 0),
+        (vec!["git", "rev-list", "--count"], "1\n", 0),
+        (
+            vec!["git", "log", "--oneline"],
+            &format!("{} feat work\n", &head[..7]),
+            0,
+        ),
+    ] {
+        core.script_exec(ExecScript {
+            on: Some("host-b".into()),
+            argv_prefix: Some(prefix.into_iter().map(String::from).collect()),
+            line: None,
+            stdout: stdout.to_string(),
+            stderr: String::new(),
+            code,
+            timed_out: false,
+            truncated: false,
+            once: false,
+        });
+    }
+}
+
+async fn stage_on(core: &FakeHcCore, base: &Path, sdir: &Path) -> Stage {
+    let ep = Endpoint::Local(Local {
+        session: "fake".into(),
+        socket: core.socket.clone(),
+        holder_socket: core.socket.with_extension("holder.sock"),
+        state: base.to_path_buf(),
+        config: base.join("config.toml"),
+    });
+    let client = Client::connect(&ep, None).await.unwrap();
+    let mut s = Stage::for_test(client);
+    s.base = base.to_path_buf();
+    s.state_dir = base.to_string_lossy().into_owned();
+    s.cached.insert("acme".into(), load_state(sdir).unwrap());
+    s
+}
+
+#[test]
+fn machine_ask_run_end_to_end_proposes_applies_and_executes_remotely() {
+    let root = tmp("e2e");
+    let (sdir, mbase, work, bare, head, user_env) = setup_machine_repo(&root);
+    let hdir = hollywood_dir(&root);
+    let core = FakeHcCore::spawn(root.join("hc.sock"), "core-a");
+    script_git_probes(&core, &mbase.join("repo"), &work, &bare, &head);
+    core.script_exec(ExecScript {
+        on: Some("host-b".into()),
+        argv_prefix: Some(vec!["git".into(), "push".into()]),
+        line: None,
+        stdout: "To bare.git\n * [new branch] HEAD -> main\n".into(),
+        stderr: String::new(),
+        code: 0,
+        timed_out: false,
+        truncated: false,
+        once: false,
+    });
+
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let mut stage = rt.block_on(stage_on(&core, &root, &sdir));
+    let mut docs = RoleDocs::load(&sdir);
+    let (_rid, token) = docs
+        .issue("acme", "actor-t1-c1", "bl-acme-actor-t1-c1", 1)
+        .unwrap();
+    let mut menv = role_env(&token, &core.socket);
+    menv.vars.insert(
+        "BACKLOT_MACHINE_BASE".into(),
+        mbase.to_string_lossy().into_owned(),
+    );
+    menv.vars
+        .insert("BACKLOT_ROLE".into(), "actor-t1-c1".into());
+    menv.vars.insert("BACKLOT_TASK".into(), "t1".into());
+
+    let argv: Vec<String> = [
+        "ask",
+        "--run",
+        "--why",
+        "release_main",
+        "--",
+        "git",
+        "push",
+        "origin",
+        "HEAD:main",
+    ]
+    .iter()
+    .map(|s| s.to_string())
+    .collect();
+
+    let exit = std::thread::scope(|s| {
+        let handle = s.spawn(|| maybe_role(&argv, &menv).expect("handled"));
+        for _ in 0..80 {
+            std::thread::sleep(Duration::from_millis(15));
+            let _ = rt.block_on(crate::role_consume::drain_studio(
+                &stage,
+                &mut docs,
+                &sdir,
+                "acme",
+                crate::live::now_ms(),
+            ));
+            if load_state(&sdir).unwrap().outward_requests.len() == 1 {
+                break;
+            }
+        }
+        handle.join().unwrap()
+    });
+    assert_eq!(format!("{exit:?}"), "ExitCode(unix_exit_status(0))");
+    assert_eq!(load_state(&sdir).unwrap().outward_requests.len(), 1);
+    stage
+        .cached
+        .insert("acme".into(), load_state(&sdir).unwrap());
+    rt.block_on(stage.propose_outward_async(&hdir)).unwrap();
+    assert_eq!(load_hstate(&hdir).unwrap().cards.len(), 1);
+
+    ok(&user_env, "card apply c1");
+
+    let start = Instant::now();
+    while start.elapsed() < Duration::from_secs(10) {
+        rt.block_on(stage.hcards_async(&hdir)).unwrap();
+        if load_hstate(&hdir).unwrap().cards[&1].state != CardState::Applied {
+            break;
+        }
+        rt.block_on(async {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        });
+    }
+
+    let hstate = load_hstate(&hdir).unwrap();
+    assert_eq!(
+        hstate.cards[&1].state,
+        CardState::Done,
+        "{:?}",
+        hstate.cards[&1]
+    );
+    assert!(sdir.join("outward/c1.log").is_file());
+    let log_text = std::fs::read_to_string(sdir.join("outward/c1.log")).unwrap();
+    assert!(log_text.contains("HEAD -> main"), "{log_text}");
+
+    let push_exec = core
+        .execs()
+        .into_iter()
+        .find(|e| e.argv.starts_with(&["git".into(), "push".into()]))
+        .expect("push executed via machine.exec");
+    assert_eq!(push_exec.on.as_deref(), Some("host-b"));
+    assert_eq!(
+        push_exec.cwd.as_deref(),
+        Some(work.to_string_lossy().as_ref())
+    );
+    assert_eq!(
+        push_exec.env.get("GIT_TERMINAL_PROMPT").map(String::as_str),
+        Some("0")
+    );
+    assert!(!push_exec.env.contains_key("BACKLOT_ROLE_TOKEN"));
+
+    let sstate = load_state(&sdir).unwrap();
+    assert!(sstate.outward_completions.iter().any(|c| {
+        c.card == 1
+            && c.outcome == OutwardOutcome::Succeeded
+            && c.exit_code == Some(0)
+            && c.log_file.as_deref() == Some("outward/c1.log")
+    }));
+    let owed = notices::owed(&sstate, &sdir);
+    assert!(
+        owed.iter().any(|n| {
+            n.to == "actor-t1-c1"
+                && n.label == "outward"
+                && n.body.contains("git push origin HEAD:main")
+        }),
+        "{owed:?}"
+    );
+}
+
+#[test]
+fn machine_ask_run_refuses_drift_planted_config_and_broken_snapshot() {
+    let root = tmp("neg");
+    let (sdir, mbase, work, bare, head, user_env) = setup_machine_repo(&root);
+    let hdir = hollywood_dir(&root);
+    let core = FakeHcCore::spawn(root.join("hc.sock"), "core-a");
+
+    // 1. Validate locally refuses planted git `-c` override & broken snapshot.
+    let menv = Env {
+        vars: BTreeMap::from([
+            ("BACKLOT_ROLE_TOKEN".into(), "bltok_neg_123456".into()),
+            (
+                "BACKLOT_MACHINE_BASE".into(),
+                mbase.to_string_lossy().into_owned(),
+            ),
+            ("BACKLOT_STUDIO".into(), "acme".into()),
+            ("BACKLOT_ROLE".into(), "actor-t1-c1".into()),
+            ("BACKLOT_TASK".into(), "t1".into()),
+        ]),
+    };
+    let planted: Vec<String> = [
+        "git",
+        "-c",
+        "core.sshCommand=evil",
+        "push",
+        "origin",
+        "HEAD:main",
+    ]
+    .iter()
+    .map(|s| s.to_string())
+    .collect();
+    assert!(crate::hcard_outward::validate_ask_run_machine(&menv, &planted).is_err());
+
+    let saved = std::fs::read(mbase.join("guard.json")).unwrap();
+    std::fs::remove_file(mbase.join("guard.json")).unwrap();
+    let ok_argv: Vec<String> = ["git", "push", "origin", "HEAD:main"]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+    let err = crate::hcard_outward::validate_ask_run_machine(&menv, &ok_argv).unwrap_err();
+    assert!(err.message().contains("guard policy snapshot"), "{err:?}");
+    std::fs::write(mbase.join("guard.json"), saved).unwrap();
+
+    // 2. Propose with current HEAD, then advance HEAD on machine before card starts -> Card::Stale!
+    append(&sdir, |_, _| {
+        Ok::<_, std::convert::Infallible>(Pending {
+            event: NewEvent::new(
+                EventBy::role("actor-t1-c1"),
+                EventKind::OutwardRequested {
+                    role: "actor-t1-c1".into(),
+                    task: Some("t1".into()),
+                    command: "git push origin HEAD:main".into(),
+                    cwd: work.to_string_lossy().into_owned(),
+                    argv: ok_argv,
+                    why: Some("release".into()),
+                },
+            ),
+            files: Vec::new(),
+        })
+    })
+    .unwrap();
+
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let stage = rt.block_on(stage_on(&core, &root, &sdir));
+    // Proposal sees `head`.
+    core.script_exec(ExecScript {
+        on: Some("host-b".into()),
+        argv_prefix: Some(vec!["git".into(), "rev-parse".into(), "HEAD".into()]),
+        line: None,
+        stdout: format!("{head}\n"),
+        stderr: String::new(),
+        code: 0,
+        timed_out: false,
+        truncated: false,
+        once: true,
+    });
+    script_git_probes(
+        &core,
+        &mbase.join("repo"),
+        &work,
+        &bare,
+        "deadbeef00000000000000000000000000000000",
+    );
+
+    rt.block_on(stage.propose_outward_async(&hdir)).unwrap();
+    ok(&user_env, "card apply c1");
+    rt.block_on(stage.hcards_async(&hdir)).unwrap();
+    let hstate = load_hstate(&hdir).unwrap();
+    assert_eq!(
+        hstate.cards[&1].state,
+        CardState::Stale,
+        "{:?}",
+        hstate.cards[&1]
+    );
+    assert!(
+        core.execs()
+            .into_iter()
+            .all(|e| !e.argv.starts_with(&["git".into(), "push".into()])),
+        "stale card must never execute git push"
+    );
+}
+
+#[test]
+fn machine_outward_timeout_and_gh_pr_unpushed_precondition() {
+    let root = tmp("timeout-gh");
+    let (sdir, mbase, work, bare, head, user_env) = setup_machine_repo(&root);
+    let hdir = hollywood_dir(&root);
+    let core = FakeHcCore::spawn(root.join("hc.sock"), "core-a");
+
+    // Empty ls-remote means `feat/login` is not pushed -> gh pr create proposal fails cleanly.
+    core.script_exec(ExecScript {
+        on: Some("host-b".into()),
+        argv_prefix: Some(vec!["git".into(), "ls-remote".into()]),
+        line: None,
+        stdout: String::new(),
+        stderr: String::new(),
+        code: 0,
+        timed_out: false,
+        truncated: false,
+        once: false,
+    });
+    script_git_probes(&core, &mbase.join("repo"), &work, &bare, &head);
+
+    append(&sdir, |_, _| {
+        Ok::<_, std::convert::Infallible>(Pending {
+            event: NewEvent::new(
+                EventBy::role("actor-t1-c1"),
+                EventKind::OutwardRequested {
+                    role: "actor-t1-c1".into(),
+                    task: Some("t1".into()),
+                    command: "gh pr create --title feat".into(),
+                    cwd: work.to_string_lossy().into_owned(),
+                    argv: vec![
+                        "gh".into(),
+                        "pr".into(),
+                        "create".into(),
+                        "--title".into(),
+                        "feat".into(),
+                    ],
+                    why: Some("open pr".into()),
+                },
+            ),
+            files: Vec::new(),
+        })
+    })
+    .unwrap();
+
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let mut stage = rt.block_on(stage_on(&core, &root, &sdir));
+    rt.block_on(stage.propose_outward_async(&hdir)).unwrap();
+    // Proposal refused -> card fails / no outward card stays pending for gh pr create.
+    assert!(
+        load_hstate(&hdir).unwrap().cards.is_empty(),
+        "unpushed branch must not open gh pr create outward card"
+    );
+
+    // Timed-out remote `git push` execution records TimedOut + CardFailed + log.
+    core.script_exec(ExecScript {
+        on: Some("host-b".into()),
+        argv_prefix: Some(vec!["git".into(), "push".into()]),
+        line: None,
+        stdout: "partial\n".into(),
+        stderr: String::new(),
+        code: -1,
+        timed_out: true,
+        truncated: false,
+        once: false,
+    });
+    append(&sdir, |_, _| {
+        Ok::<_, std::convert::Infallible>(Pending {
+            event: NewEvent::new(
+                EventBy::role("actor-t1-c1"),
+                EventKind::OutwardRequested {
+                    role: "actor-t1-c1".into(),
+                    task: Some("t1".into()),
+                    command: "git push origin HEAD:main".into(),
+                    cwd: work.to_string_lossy().into_owned(),
+                    argv: vec![
+                        "git".into(),
+                        "push".into(),
+                        "origin".into(),
+                        "HEAD:main".into(),
+                    ],
+                    why: Some("ship".into()),
+                },
+            ),
+            files: Vec::new(),
+        })
+    })
+    .unwrap();
+    stage
+        .cached
+        .insert("acme".into(), load_state(&sdir).unwrap());
+    rt.block_on(stage.propose_outward_async(&hdir)).unwrap();
+    ok(&user_env, "card apply c1");
+    let start = Instant::now();
+    while start.elapsed() < Duration::from_secs(10) {
+        rt.block_on(stage.hcards_async(&hdir)).unwrap();
+        if load_hstate(&hdir).unwrap().cards[&1].state != CardState::Applied {
+            break;
+        }
+        rt.block_on(async {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        });
+    }
+    let hstate = load_hstate(&hdir).unwrap();
+    assert_eq!(
+        hstate.cards[&1].state,
+        CardState::Failed,
+        "{:?}",
+        hstate.cards[&1]
+    );
+    let sstate = load_state(&sdir).unwrap();
+    assert!(
+        sstate
+            .outward_completions
+            .iter()
+            .any(|c| c.card == 1 && c.outcome == OutwardOutcome::TimedOut),
+        "{:?}",
+        sstate.outward_completions
+    );
+}

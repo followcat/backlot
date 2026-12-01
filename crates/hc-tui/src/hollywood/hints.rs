@@ -128,6 +128,14 @@ pub(crate) fn pairs_for_row(
 ) -> Vec<(&'static str, &'static str)> {
     if editing && matches!(selected, Some(Target::Input)) {
         if input_empty {
+            let wide_empty_nl: &[(&str, &str)] = &[
+                ("⏎", "send"),
+                ("alt+⏎", "newline"),
+                ("←→", "target"),
+                ("↑↓", "history"),
+                ("tab", "next zone"),
+                ("esc", "rows"),
+            ];
             let wide_empty: &[(&str, &str)] = &[
                 ("⏎", "send"),
                 ("←→", "target"),
@@ -142,12 +150,20 @@ pub(crate) fn pairs_for_row(
                 ("esc", "rows"),
             ];
             let bare_empty: &[(&str, &str)] = &[("⏎ ←→ ↑↓ esc", "")];
-            return [wide_empty, mid_empty, bare_empty]
+            return [wide_empty_nl, wide_empty, mid_empty, bare_empty]
                 .into_iter()
                 .find(|tier| pairs_width(tier) <= width)
                 .unwrap_or(&[])
                 .to_vec();
         }
+        let wide_nl: &[(&str, &str)] = &[
+            ("⏎", "send"),
+            ("alt+⏎", "newline"),
+            ("↑↓", "history"),
+            ("tab", "next zone"),
+            ("esc", "rows"),
+            ("alt+y", "close"),
+        ];
         let wide: &[(&str, &str)] = &[
             ("⏎", "send"),
             ("↑↓", "history"),
@@ -162,7 +178,7 @@ pub(crate) fn pairs_for_row(
             ("esc", "rows"),
         ];
         let bare: &[(&str, &str)] = &[("⏎ ↑↓ esc", "")];
-        return [wide, mid, bare]
+        return [wide_nl, wide, mid, bare]
             .into_iter()
             .find(|tier| pairs_width(tier) <= width)
             .unwrap_or(&[])

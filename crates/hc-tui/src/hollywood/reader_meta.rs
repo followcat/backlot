@@ -19,6 +19,7 @@ pub(crate) enum ReaderKind {
     None,
     Outcome,
     Report,
+    Question,
     Tell,
     Card,
     Check,
@@ -137,6 +138,7 @@ impl ReaderMeta {
             self.kind,
             ReaderKind::Outcome
                 | ReaderKind::Report
+                | ReaderKind::Question
                 | ReaderKind::Tell
                 | ReaderKind::Check
                 | ReaderKind::Delivery
@@ -346,10 +348,11 @@ impl HeaderLayout {
 fn format_row1_left(title: &str, card: Option<&str>, m: &ReaderMeta) -> String {
     match m.kind {
         ReaderKind::None => title.to_string(),
-        ReaderKind::Outcome | ReaderKind::Report | ReaderKind::Tell => {
+        ReaderKind::Outcome | ReaderKind::Report | ReaderKind::Question | ReaderKind::Tell => {
             let tag = match m.kind {
                 ReaderKind::Outcome => "OUTCOME",
                 ReaderKind::Report => "REPORT",
+                ReaderKind::Question => "QUESTION",
                 ReaderKind::Tell => "TELL",
                 _ => unreachable!(),
             };
@@ -385,7 +388,7 @@ fn build_row2(
 ) -> (String, Option<(String, &'static str, Color)>, String) {
     match m.kind {
         ReaderKind::None => (String::new(), None, String::new()),
-        ReaderKind::Outcome | ReaderKind::Report | ReaderKind::Tell => {
+        ReaderKind::Outcome | ReaderKind::Report | ReaderKind::Question | ReaderKind::Tell => {
             let route = match (m.from.as_deref(), m.to.as_deref()) {
                 (Some(f), Some(t)) => Some(format!("{} → {}", display_actor(f), display_actor(t))),
                 (Some(f), None) => Some(display_actor(f).to_string()),

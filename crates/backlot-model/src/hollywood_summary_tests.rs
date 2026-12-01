@@ -74,6 +74,7 @@ fn hollywood_section_caps() {
             HollywoodKind::Reported {
                 headline: "h".repeat(300),
                 body: Some("reports/20-body.md".into()),
+                ask: false,
             },
         ),
     );
@@ -146,6 +147,7 @@ fn the_document_stays_under_64kib_at_the_hollywood_caps() {
             HollywoodKind::Reported {
                 headline: "h".repeat(300),
                 body: Some("reports/20-body.md".into()),
+                ask: false,
             },
         ),
     );
@@ -215,6 +217,7 @@ fn the_exchange_is_the_conversation_newest_last() {
             HollywoodKind::Reported {
                 headline: "on it".into(),
                 body: None,
+                ask: false,
             },
         ),
     );
@@ -264,6 +267,7 @@ fn the_exchange_is_the_conversation_newest_last() {
                     HollywoodKind::Reported {
                         headline: "hi back".into(),
                         body: None,
+                        ask: false,
                     },
                 ),
             );
@@ -320,6 +324,7 @@ fn exchange_preserves_up_to_200_chars_and_truncates_cleanly_above() {
             HollywoodKind::Reported {
                 headline: report_150.clone(),
                 body: None,
+                ask: false,
             },
         ),
     );
@@ -332,6 +337,7 @@ fn exchange_preserves_up_to_200_chars_and_truncates_cleanly_above() {
             HollywoodKind::Reported {
                 headline: report_200.clone(),
                 body: Some("reports/4-detail.md".into()),
+                ask: false,
             },
         ),
     );
@@ -344,6 +350,7 @@ fn exchange_preserves_up_to_200_chars_and_truncates_cleanly_above() {
             HollywoodKind::Reported {
                 headline: report_over,
                 body: Some("reports/6-detail.md".into()),
+                ask: false,
             },
         ),
     );
@@ -553,6 +560,7 @@ fn hollywood_section_populates_exchange_and_card_metadata() {
             HollywoodKind::Reported {
                 headline: "all green".into(),
                 body: Some("reports/3.md".into()),
+                ask: false,
             },
         ),
     );
@@ -677,4 +685,81 @@ fn the_exchange_carries_hollywood_s_own_cards_only() {
     // The card line's text carries the same words the CARD row uses.
     assert_eq!(s.exchange[0].to.as_deref(), Some("user"));
     assert!(!s.exchange[0].has_body);
+}
+
+#[test]
+fn open_ask_report_surfaces_on_hollywood_summary_until_user_replies() {
+    use crate::hollywood::{HollywoodEvent, replay};
+
+    let parse_ev = |v: serde_json::Value| -> HollywoodEvent { serde_json::from_value(v).unwrap() };
+    let mut events = vec![
+        // Plain report never opens a question.
+        parse_ev(serde_json::json!({
+            "seq": 1, "ts_ms": 1000, "by": { "role": "hollywood" },
+            "kind": "hollywood.reported", "headline": "all green"
+        })),
+    ];
+    let s0 = hollywood_section(&replay(&events), "live", None, None, None);
+    let v0 = serde_json::to_value(&s0).unwrap();
+    assert!(
+        v0.get("question").is_none(),
+        "plain report opens nothing: {v0}"
+    );
+
+    // First --ask report opens the question.
+    events.push(parse_ev(serde_json::json!({
+        "seq": 2, "ts_ms": 2000, "by": { "role": "hollywood" },
+        "kind": "hollywood.reported", "headline": "First question?", "ask": true
+    })));
+    // Later plain report keeps seq 2 open (and does not open seq 3).
+    events.push(parse_ev(serde_json::json!({
+        "seq": 3, "ts_ms": 3000, "by": { "role": "hollywood" },
+        "kind": "hollywood.reported", "headline": "side note"
+    })));
+    let st1 = replay(&events);
+    let s1 = hollywood_section(&st1, "live", None, None, None);
+    let v1 = serde_json::to_value(&s1).unwrap();
+    assert_eq!(
+        v1.get("question"),
+        Some(&serde_json::json!({
+            "seq": 2,
+            "headline": "First question?",
+            "ts_ms": 2000,
+        })),
+        "open question must stay seq 2: {v1}"
+    );
+    assert_eq!(s1.exchange[1].text, "First question?");
+    assert_eq!(
+        serde_json::to_value(&s1.exchange[1]).unwrap().get("ask"),
+        Some(&serde_json::json!(true))
+    );
+
+    // Second --ask replaces the first (one open question: the newest).
+    events.push(parse_ev(serde_json::json!({
+        "seq": 4, "ts_ms": 4000, "by": { "role": "hollywood" },
+        "kind": "hollywood.reported", "headline": "Second question?", "ask": true
+    })));
+    // Message from hollywood to producer does NOT clear the question.
+    events.push(parse_ev(serde_json::json!({
+        "seq": 5, "ts_ms": 5000, "by": { "role": "hollywood" },
+        "kind": "message.sent", "to": "producer", "studio": "acme-shop", "file": "messages/5.md"
+    })));
+    let st2 = replay(&events);
+    let s2 = hollywood_section(&st2, "live", None, None, None);
+    let v2 = serde_json::to_value(&s2).unwrap();
+    assert_eq!(v2["question"]["seq"], 4, "{v2}");
+    assert_eq!(v2["question"]["headline"], "Second question?", "{v2}");
+
+    // A later message.sent from user to hollywood answers and clears it.
+    events.push(parse_ev(serde_json::json!({
+        "seq": 6, "ts_ms": 6000, "by": { "role": "user" },
+        "kind": "message.sent", "to": "hollywood", "text": "go ahead"
+    })));
+    let st3 = replay(&events);
+    let s3 = hollywood_section(&st3, "live", None, None, None);
+    let v3 = serde_json::to_value(&s3).unwrap();
+    assert!(
+        v3.get("question").is_none(),
+        "user reply clears question: {v3}"
+    );
 }

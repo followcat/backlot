@@ -97,26 +97,40 @@ impl App {
                 }
                 crossterm::event::KeyCode::Up if modifiers.is_empty() => {
                     if let Some(Target::Input(studio_key)) = self.panel.selected.clone() {
-                        self.panel_sync_history(&studio_key);
-                        let current = self
+                        let w = self
                             .panel
                             .draft(&studio_key)
-                            .map(|d| d.as_str().to_owned())
-                            .unwrap_or_default();
-                        if let Some(entry) = self.panel.history_mut(&studio_key).step_up(&current) {
-                            let draft = self.panel.draft_mut(&studio_key);
-                            draft.clear();
-                            let _ = draft.insert(&entry);
+                            .map_or(0, |d| d.render_width());
+                        if !self.panel.draft_mut(&studio_key).move_vertical(-1, w) {
+                            self.panel_sync_history(&studio_key);
+                            let current = self
+                                .panel
+                                .draft(&studio_key)
+                                .map(|d| d.as_str().to_owned())
+                                .unwrap_or_default();
+                            if let Some(entry) =
+                                self.panel.history_mut(&studio_key).step_up(&current)
+                            {
+                                let draft = self.panel.draft_mut(&studio_key);
+                                draft.clear();
+                                let _ = draft.insert(&entry);
+                            }
                         }
                     }
                 }
                 crossterm::event::KeyCode::Down if modifiers.is_empty() => {
                     if let Some(Target::Input(studio_key)) = self.panel.selected.clone() {
-                        self.panel_sync_history(&studio_key);
-                        if let Some(entry) = self.panel.history_mut(&studio_key).step_down() {
-                            let draft = self.panel.draft_mut(&studio_key);
-                            draft.clear();
-                            let _ = draft.insert(&entry);
+                        let w = self
+                            .panel
+                            .draft(&studio_key)
+                            .map_or(0, |d| d.render_width());
+                        if !self.panel.draft_mut(&studio_key).move_vertical(1, w) {
+                            self.panel_sync_history(&studio_key);
+                            if let Some(entry) = self.panel.history_mut(&studio_key).step_down() {
+                                let draft = self.panel.draft_mut(&studio_key);
+                                draft.clear();
+                                let _ = draft.insert(&entry);
+                            }
                         }
                     }
                 }
@@ -139,6 +153,7 @@ impl App {
                     }
                 }
             }
+            self.panel_reveal_selected();
             return;
         }
         if matches!(

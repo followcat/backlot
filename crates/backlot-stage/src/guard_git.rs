@@ -32,6 +32,7 @@ pub(crate) struct GitContext<'a> {
     pub studio: Option<&'a str>,
     pub audit_tasks: Option<&'a std::collections::BTreeSet<String>>,
     pub permit_roots: &'a [PathBuf],
+    pub snapshot_error: Option<&'a str>,
 }
 
 impl<'a> GitContext<'a> {
@@ -48,6 +49,7 @@ impl<'a> GitContext<'a> {
             studio: None,
             audit_tasks: None,
             permit_roots: &[],
+            snapshot_error: None,
         }
     }
 
@@ -69,6 +71,7 @@ impl<'a> GitContext<'a> {
             studio: info.studio.as_deref(),
             audit_tasks: Some(&info.audit_tasks),
             permit_roots: &info.permit_roots,
+            snapshot_error: info.snapshot_error.as_deref(),
         }
     }
 }
@@ -129,7 +132,11 @@ fn allowed_roots(
         git_roots.push(root);
     }
     let enforce_work = match ctx.work_area {
-        Some(wa) if wa.exists() || ctx.repo_root.is_some_and(|r| r.exists()) => {
+        Some(wa)
+            if crate::guard_git_env::has_git_override()
+                || wa.exists()
+                || ctx.repo_root.is_some_and(|r| r.exists()) =>
+        {
             let nwa = normalize_resolve(ctx.cwd, wa);
             work_roots.push(nwa.clone());
             git_roots.push(nwa.clone());
@@ -170,7 +177,7 @@ fn allowed_roots(
 }
 
 pub(crate) fn common_dir_of(dir: &Path, env: &Env, role_dir: Option<&Path>) -> Option<PathBuf> {
-    if !dir.is_dir() {
+    if !crate::guard_git_env::has_git_override() && !dir.is_dir() {
         return None;
     }
     let mut clean_env = Env {
@@ -324,16 +331,16 @@ fn temp_repo_exception(
     }
     // Backlot's own scratch/state tree is never throwaway merely because a
     // test or small system keeps that tree under TMPDIR.
-    let state_dir = ctx
-        .env
-        .get("BACKLOT_STATE_DIR")
-        .filter(|v| !v.is_empty())
-        .map(|raw| normalize_resolve(ctx.cwd, Path::new(raw)));
-    if state_dir
-        .as_ref()
-        .is_some_and(|dir| path_inside(&neff, std::slice::from_ref(dir)))
-    {
-        return None;
+    for var in ["BACKLOT_STATE_DIR", "BACKLOT_MACHINE_BASE"] {
+        if let Some(dir) = ctx
+            .env
+            .get(var)
+            .filter(|v| !v.is_empty())
+            .map(|raw| normalize_resolve(ctx.cwd, Path::new(raw)))
+            && path_inside(&neff, std::slice::from_ref(&dir))
+        {
+            return None;
+        }
     }
     let common = selected_common_dir(ctx, parsed, eff_cwd).or_else(|| {
         (parsed.subcmd.as_deref() == Some("init"))
@@ -342,9 +349,15 @@ fn temp_repo_exception(
     if !path_inside(&common, std::slice::from_ref(&temp)) {
         return None;
     }
-    if state_dir
-        .as_ref()
-        .is_some_and(|dir| path_inside(&common, std::slice::from_ref(dir)))
+    if ["BACKLOT_STATE_DIR", "BACKLOT_MACHINE_BASE"]
+        .into_iter()
+        .filter_map(|var| {
+            ctx.env
+                .get(var)
+                .filter(|v| !v.is_empty())
+                .map(|raw| normalize_resolve(ctx.cwd, Path::new(raw)))
+        })
+        .any(|dir| path_inside(&common, std::slice::from_ref(&dir)))
     {
         return None;
     }
@@ -425,6 +438,41 @@ fn check_containment(
     Ok(())
 }
 
+/// True when `snapshot_error` is set and the invocation redirects outside the
+/// role's known work area via `-C`, `--work-tree`, or `--git-dir` (fail-closed
+/// without trusting unknown repo/member/permit/temp roots).
+fn snapshot_error_blocks_redirect(
+    ctx: &GitContext<'_>,
+    parsed: &GitParsed,
+    eff_cwd: &Path,
+) -> Option<String> {
+    let err = ctx.snapshot_error?;
+    if !has_git_path_redirect(parsed) {
+        return None;
+    }
+    let Some(work) = ctx.work_area else {
+        return Some(err.to_string());
+    };
+    let work_roots = [normalize_resolve(ctx.cwd, work)];
+    let eff_norm = normalize_resolve(ctx.cwd, eff_cwd);
+    if !path_inside(&eff_norm, &work_roots) {
+        return Some(err.to_string());
+    }
+    for flag in parsed.work_tree_flags.iter().chain(&parsed.git_dir_flags) {
+        let np = normalize_resolve(eff_cwd, Path::new(flag));
+        if !path_inside(&np, &work_roots) {
+            return Some(err.to_string());
+        }
+    }
+    None
+}
+
+fn has_git_path_redirect(parsed: &GitParsed) -> bool {
+    !parsed.c_dirs.is_empty()
+        || !parsed.work_tree_flags.is_empty()
+        || !parsed.git_dir_flags.is_empty()
+}
+
 /// Fast path check for non-push `git` invocations: no ledger I/O when `true`.
 pub(crate) fn is_fast_path(args: &[String], ctx: &GitContext<'_>) -> bool {
     let parsed = parse_git_invocation(args);
@@ -443,6 +491,20 @@ pub(crate) fn is_fast_path(args: &[String], ctx: &GitContext<'_>) -> bool {
         return false;
     }
     let eff = effective_cwd(ctx.cwd, &parsed.c_dirs);
+    if crate::guard_machine::is_machine_role(ctx.env) && has_git_path_redirect(&parsed) {
+        let inside_fast_work = ctx.work_area.is_some_and(|work| {
+            let roots = [normalize_resolve(ctx.cwd, work)];
+            path_inside(&normalize_resolve(ctx.cwd, &eff), &roots)
+                && parsed
+                    .work_tree_flags
+                    .iter()
+                    .chain(&parsed.git_dir_flags)
+                    .all(|p| path_inside(&normalize_resolve(&eff, Path::new(p)), &roots))
+        });
+        if !inside_fast_work {
+            return false;
+        }
+    }
     if check_containment(ctx, &parsed, &eff).is_err() {
         return false;
     }
@@ -516,7 +578,8 @@ pub(crate) fn classify_git(
                     .iter()
                     .any(|(k, _)| k.eq_ignore_ascii_case("core.hooksPath"))
                     .then(|| "git hooksPath tampered".into())
-            });
+            })
+            .or_else(|| snapshot_error_blocks_redirect(ctx, &parsed, &eff));
         if let Some(rule) = pre_err {
             return (
                 GuardVerdict::Refuse {
@@ -531,6 +594,16 @@ pub(crate) fn classify_git(
             return (GuardVerdict::Allow, with_git_prefix(&cur_args), eff);
         };
         if sub == "push" {
+            if let Some(err) = ctx.snapshot_error {
+                return (
+                    GuardVerdict::Refuse {
+                        command: raw_cmd,
+                        rule: with_alias(err.into(), via_alias.as_deref()),
+                    },
+                    with_git_prefix(&cur_args),
+                    eff,
+                );
+            }
             if ctx.readonly {
                 return (
                     GuardVerdict::Refuse {
@@ -554,6 +627,18 @@ pub(crate) fn classify_git(
             return (verdict, with_git_prefix(&cur_args), eff);
         }
         if is_builtin_git_cmd(&sub) {
+            if let Some(err) = ctx.snapshot_error
+                && !crate::guard_probes::is_read_only_git_cmd(&parsed)
+            {
+                return (
+                    GuardVerdict::Refuse {
+                        command: raw_cmd,
+                        rule: with_alias(err.into(), via_alias.as_deref()),
+                    },
+                    with_git_prefix(&cur_args),
+                    eff,
+                );
+            }
             if ctx.readonly && !crate::guard_probes::is_read_only_git_cmd(&parsed) {
                 return (
                     GuardVerdict::Refuse {
@@ -580,6 +665,16 @@ pub(crate) fn classify_git(
             return (GuardVerdict::Allow, with_git_prefix(&cur_args), eff);
         }
         let Some(alias_val) = lookup_alias(&sub, &parsed, &eff, ctx) else {
+            if let Some(err) = ctx.snapshot_error {
+                return (
+                    GuardVerdict::Refuse {
+                        command: raw_cmd,
+                        rule: with_alias(err.into(), via_alias.as_deref()),
+                    },
+                    with_git_prefix(&cur_args),
+                    eff,
+                );
+            }
             if ctx.readonly {
                 return (
                     GuardVerdict::Refuse {

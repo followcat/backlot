@@ -237,6 +237,7 @@ fn the_guard_refuses_outward_actions_under_each_worktree_auto_mode() {
             studio: None,
             audit_tasks: None,
             permit_roots: &[],
+            snapshot_error: None,
         };
         let args = vec![
             "-C".to_string(),
