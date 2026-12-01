@@ -227,11 +227,11 @@ pub fn studio_outward_cards(state: &HollywoodState, studio: &str) -> Vec<Outward
             Some(OutwardCardSummary {
                 id: format!("c{}", c.seq),
                 role: cap(role),
-                command: cap_headline(&argv.join(" ")),
+                command: cap_headline(&crate::redact::redact_command(&argv.join(" "))),
                 rule: cap(rule),
                 why: cap_headline(&c.why),
                 repo: cap_headline(repo),
-                remote_url: cap_headline(remote_url),
+                remote_url: cap_headline(&crate::redact::redact_command(remote_url)),
                 commits: commits
                     .iter()
                     .take(MAX_OUTWARD_COMMITS)

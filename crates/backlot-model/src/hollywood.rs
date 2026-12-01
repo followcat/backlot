@@ -511,7 +511,7 @@ impl CardAction {
                 let actor = self.setup_actor().expect("Setup yields actor");
                 format!("setup hollywood → {}", crate::recast::identity_text(&actor))
             }
-            CardAction::Outward { argv, .. } => argv.join(" "),
+            CardAction::Outward { argv, .. } => crate::redact::redact_command(&argv.join(" ")),
             CardAction::RepoNote { entry_id, .. } => format!("repo-note {entry_id}"),
             CardAction::RemoteAccess {
                 studio,
@@ -522,7 +522,7 @@ impl CardAction {
             } => format!(
                 "allow {role} in {studio} to connect to {} \u{2014} {}",
                 hosts.join(", "),
-                cap_remote_summary_cmd(command)
+                cap_remote_summary_cmd(&crate::redact::redact_command(command))
             ),
         }
     }
