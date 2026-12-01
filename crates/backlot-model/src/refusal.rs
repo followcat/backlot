@@ -259,9 +259,6 @@ pub enum Refusal {
     EmptyHaltReason,
     /// `studio.kind` with an empty or whitespace-only reason.
     EmptyKindReason,
-    /// A producer's `studio.kind` reason without a `Binding: #<seq>`
-    /// citation of the person's agreement.
-    KindNeedsBinding,
     /// `studio.worker` recorded for a studio that has no machine — every
     /// hub studio; its work areas are on the hub and need no base.
     WorkerOnHubStudio,
@@ -566,10 +563,6 @@ impl fmt::Display for Refusal {
             Refusal::NotHalted => write!(f, "studio is not halted"),
             Refusal::EmptyHaltReason => write!(f, "halt reason must not be empty"),
             Refusal::EmptyKindReason => write!(f, "studio kind reason must not be empty"),
-            Refusal::KindNeedsBinding => write!(
-                f,
-                "the producer records a kind only for what the person agreed; cite `Binding: #<seq>` in the reason"
-            ),
             Refusal::WorkerOnHubStudio => write!(f, "a studio with no machine has no machine base"),
             Refusal::WorkerPathNotAbsolute => write!(
                 f,

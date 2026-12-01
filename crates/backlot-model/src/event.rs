@@ -152,8 +152,7 @@ pub enum StudioMode {
 
 /// The kind of development a studio carries out (0.5.0 phase C): the
 /// flow, templates, evidence and questions it uses. Absent until the
-/// person chooses one — the producer proposes it in its first
-/// briefing.
+/// person passes `--kind` or the producer records the kind it chose.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum StudioKind {
@@ -580,9 +579,8 @@ pub enum EventKind {
         card: Option<String>,
     },
     /// `studio.kind`: the studio's kind changed after creation. The
-    /// person records it, or the producer writes down what the person
-    /// agreed (citing `Binding: #<seq>` in `reason`). The reduced
-    /// state keeps the newest kind.
+    /// person or the producer records it; the producer chooses it
+    /// without asking. The reduced state keeps the newest kind.
     #[serde(rename = "studio.kind")]
     StudioKindSet {
         /// The new kind. Spelled `studio_kind` because the event tag

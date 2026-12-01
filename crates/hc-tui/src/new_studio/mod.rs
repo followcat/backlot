@@ -72,7 +72,7 @@ pub(crate) struct NewStudio {
     /// The studio's production mode (R14) — `standard` default.
     pub mode: backlot_model::event::StudioMode,
     /// The studio's kind (0.5 phase C2). `None` is the default — no
-    /// `--kind`, the producer proposes one. Never remembered: every
+    /// `--kind`, the producer chooses one. Never remembered: every
     /// studio starts at the default.
     pub kind: Option<backlot_model::event::StudioKind>,
     /// `space`/a click on the Kind field opens its choice list; `←`/`→`

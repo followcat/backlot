@@ -1,23 +1,23 @@
 # Working a studio by kind
 
-A studio starts from one sentence. The producer proposes a **kind** — `fix`, `feature`,
-`investigate` or `review` — and you confirm it or change it. The kind sets the flow, the
-templates, the evidence and the questions you are asked, so the same cast does the right work
-instead of a generic rush to code. A studio without a kind still runs; its producer proposes one
-in its first briefing, and records it once you agree.
+A studio starts from one sentence. The producer chooses a **kind** — `fix`, `feature`,
+`investigate` or `review` — records it and names it in its briefing; it never stops to ask you.
+You can change it any time. The kind sets the flow, the templates, the evidence and the questions
+you are asked, so the same cast does the right work instead of a generic rush to code. A studio
+without a kind still runs until its producer records one.
 
 ```sh
 backlot studio new --title "Owed loop" --repo /home/user/acme-shop --cast cast.toml --kind fix
-backlot studio kind --kind feature --reason "Binding: #12 the person chose feature"
+backlot studio kind --kind feature --reason "the ask adds a new screen"
 ```
 
 `studio new --kind` writes `studio.created` with the kind. `studio kind` records a later
-`studio.kind` change: you may run it, and the producer may run it to write down what you agreed
-(citing the message in `reason`). `backlot status` and the summary document both show the current
+`studio.kind` change: the producer chooses the kind and records it with a one-line reason, without
+asking you, and names it in its next briefing; you may change it any time the same way. `backlot status` and the summary document both show the current
 kind.
 
 From hc-tui's New Studio dialog the kind is the **Kind** field on step 2, beside the title and the
-build brief: `let the producer propose` (the default, no `--kind`), `fix`, `feature`, `investigate`
+build brief: `let the producer choose` (the default, no `--kind`), `fix`, `feature`, `investigate`
 or `review`. `space` opens the list, `←`/`→` cycle it, and a click opens it. The choice rides
 `--kind <k>` on the `studio new` run — locally and over a server alike — and is never remembered:
 every studio starts at the default. A studio with a kind shows a short tag beside its title — `fix`,

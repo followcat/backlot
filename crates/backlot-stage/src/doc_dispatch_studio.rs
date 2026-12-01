@@ -229,8 +229,8 @@ fn studio_new(
 }
 
 /// `studio kind --kind <k> --reason <r>` over the queue: the caller the
-/// CLI declared in `as_role` (the person, or the producer citing
-/// `Binding: #<seq>`) records the `studio.kind` event. The local CLI
+/// CLI declared in `as_role` (the person or the producer) records the
+/// `studio.kind` event. The local CLI
 /// resolves the same caller from `--as`/`BACKLOT_ROLE`, and the model's
 /// append gate and validators apply the identical role and reason rules
 /// here, so the server refuses exactly what the host would.

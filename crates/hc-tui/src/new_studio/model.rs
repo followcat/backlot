@@ -66,7 +66,7 @@ pub(crate) const KIND_CHOICES: [Option<backlot_model::event::StudioKind>; 5] = [
 pub(crate) fn kind_label(kind: Option<backlot_model::event::StudioKind>) -> &'static str {
     use backlot_model::event::StudioKind;
     match kind {
-        None => "let the producer propose",
+        None => "let the producer choose",
         Some(StudioKind::Fix) => "fix — a bug with a repro",
         Some(StudioKind::Feature) => "feature — a new behaviour",
         Some(StudioKind::Investigate) => "investigate — a question, answered with evidence",

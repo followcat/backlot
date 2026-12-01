@@ -72,9 +72,14 @@ fn studio_kind_is_the_persons_or_the_producers() {
     let status = ok(&env, "status");
     assert!(status.contains("kind investigate"), "{status}");
 
-    // Without that citation the producer's change is refused.
-    let no_binding = refused(&env, "studio kind --kind fix --reason agreed --as producer");
-    assert!(no_binding.contains("Binding"), "{no_binding}");
+    // The producer chooses the kind itself: no citation of the person's
+    // agreement is needed.
+    ok(
+        &env,
+        "studio kind --kind fix --reason the-ask-is-a-bug --as producer",
+    );
+    let status = ok(&env, "status");
+    assert!(status.contains("kind fix"), "{status}");
 
     // A writer and an actor may not.
     let writer = refused(
