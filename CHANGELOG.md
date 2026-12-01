@@ -10,6 +10,15 @@ v0.1.20), see [hc-tui's changelog](https://github.com/followcat/hc-tui/blob/main
 
 ## Unreleased
 
+### Added
+
+- **Machine studios, in progress (B4 slice 8).** The `backlot` on a machine is now the hub's own build, checked and installed by the person:
+  - One binary per machine, at `<machine state>/backlot/remote/bin/backlot`. A machine studio cannot be named `bin`.
+  - `studio new --machine` (also `--dry-run` and `--interactive`) refuses when that binary is missing or its `backlot --version` line differs from the hub's, naming both versions and the fix.
+  - `backlot machine install <machine>`, or `studio new --machine <m> --install`, installs it. A machine with the hub's OS and architecture gets the hub's own executable, checked by hash and version before it replaces the old one. A different machine gets the matching release, which needs a release build on the hub. Installing is the person's command; roles and Hollywood cannot run it.
+  - The stage launches no role on a machine whose binary does not match. The studio shows one attention naming the versions and `backlot machine install <machine>`, and it clears on the next match.
+  See [docs/studio/server.md](docs/studio/server.md).
+
 ### Fixed
 
 - **Two agy roles in one folder no longer swap status, permissions or conversations.** A studio's producer and writer share the bound repository folder, so launching one used to overwrite `.agents/hooks.json` with its own `--file` (routing the other role's hook signals into the wrong file until it appeared `idle` mid-turn) and overwrite `.agy-settings.json` (clobbering a readonly writer's deny rules with a standard producer's, or vice versa). Each agy launch now passes `BACKLOT_SIGNALS_FILE` in its environment while writing a role-independent `.agents/hooks.json` with no `--file` (falling back to `--file` when the env is unset), writes per-role `.agy-settings.<role>.json` excluded under `.agy-settings*.json`, and ensures shared-folder session discovery skips any conversation already recorded by another role.

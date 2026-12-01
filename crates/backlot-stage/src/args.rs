@@ -121,6 +121,14 @@ pub enum Cmd {
         /// `--machine <name>` (B4): the machine the studio's role
         /// terminals run on. `None` is the hub.
         machine: Option<String>,
+        /// `--install` (B4 slice 8): install/upgrade the machine's
+        /// shared `backlot` binary before creating the studio.
+        install: bool,
+    },
+    /// `backlot machine install <machine>` (B4 slice 8): install the hub's
+    /// matching `backlot` binary on the machine (person-only).
+    MachineInstall {
+        machine: String,
     },
     ReqRevise {
         source: TextSource,
@@ -804,6 +812,19 @@ pub fn parse(args: &[String]) -> Result<(Common, Cmd), Fail> {
                 "service" => args_studio::stage_service(&mut common, &mut it),
                 "-h" | "--help" => Ok((common, Cmd::Help(U_STAGE))),
                 _ => Err(usage(format!("unknown stage subcommand '{sub}'"), U_STAGE)),
+            }
+        }
+        "machine" => {
+            let Some(sub) = it.next() else {
+                return Err(usage("missing machine subcommand", U_MACHINE));
+            };
+            match sub.as_str() {
+                "install" => args_studio::machine_install(&mut common, &mut it),
+                "-h" | "--help" => Ok((common, Cmd::Help(U_MACHINE))),
+                _ => Err(usage(
+                    format!("unknown machine subcommand '{sub}'"),
+                    U_MACHINE,
+                )),
             }
         }
         "server" => {

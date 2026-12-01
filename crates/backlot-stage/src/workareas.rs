@@ -21,6 +21,38 @@ use crate::reconcile::{RoleKind, Start};
 /// re-exported here so every work-area caller keeps one path.
 pub use crate::gitcmd::{GitOut, GitRun, real_git};
 
+/// Reserved studio id refused on `--machine` because `<state>/backlot/remote/bin`
+/// holds the machine's shared `backlot` executable (B4 slice 8).
+pub(crate) const RESERVED_MACHINE_STUDIO: &str = "bin";
+
+/// The shared bin dir for one machine's `backlot` binary:
+/// `<state>/backlot/remote/bin` beside the per-studio bases `…/remote/<studio>/`.
+pub(crate) fn machine_bin_dir(state: &str) -> String {
+    let state = state.trim_end_matches('/');
+    format!("{state}/backlot/remote/bin")
+}
+
+/// The machine's shared `backlot` executable path (`…/remote/bin/backlot`).
+pub(crate) fn machine_bin_path(state: &str) -> String {
+    format!("{}/backlot", machine_bin_dir(state))
+}
+
+/// Derive `<machine state>/backlot/remote/bin/backlot` from a studio's
+/// machine base `<machine state>/backlot/remote/<studio>/`.
+pub(crate) fn machine_bin_for_base(base: &str) -> String {
+    let trimmed = base.trim_end_matches('/');
+    match Path::new(trimmed).parent() {
+        Some(remote_dir) if !remote_dir.as_os_str().is_empty() && remote_dir != Path::new("/") => {
+            remote_dir
+                .join("bin")
+                .join("backlot")
+                .to_string_lossy()
+                .into_owned()
+        }
+        _ => format!("{trimmed}/bin/backlot"),
+    }
+}
+
 /// The machine base a machine studio keeps its work areas, role dirs,
 /// hooks and prompts under (B4 decision 1). `state` is the machine's
 /// `$XDG_STATE_HOME` (or `$HOME/.local/state`), `studio` the ledger's
@@ -43,6 +75,12 @@ pub(crate) fn state_dir_sh() -> &'static str {
 /// The base a machine studio records from the state dir's answer. An
 /// empty answer or a nonzero exit is an error the caller reports.
 pub(crate) fn machine_base_from(state_dir: &str, studio: &str) -> Result<String, AreaFail> {
+    if studio == RESERVED_MACHINE_STUDIO {
+        return Err(AreaFail::Git(
+            "studio name 'bin' is reserved for machine studios (shared binary dir .../remote/bin)"
+                .into(),
+        ));
+    }
     let state = state_dir.trim();
     if state.is_empty() {
         return Err(AreaFail::Git("the machine's state dir was empty".into()));

@@ -68,6 +68,7 @@ impl AttentionClass {
             | "config malformed"
             | "not a git repository"
             | "work area failed"
+            | "machine backlot mismatch"
             | "over budget"
             | "owed"
             | "auth error" => AttentionClass::NeedsYou,

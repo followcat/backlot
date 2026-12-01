@@ -75,6 +75,7 @@ pub(crate) fn run_stdin_with_host(
         mode,
         kind,
         machine,
+        install,
         ..
     } = &cmd
     {
@@ -91,6 +92,7 @@ pub(crate) fn run_stdin_with_host(
                 mode: *mode,
                 kind: *kind,
                 machine: machine.clone(),
+                install: *install,
             },
             env,
         );
@@ -166,6 +168,14 @@ pub(crate) fn run_stdin_with_host(
         Cmd::StageService { write } => {
             check_stage_caller(&common, env)?;
             return crate::service::run(&common, env, write);
+        }
+        Cmd::MachineInstall { ref machine } => {
+            crate::proc_guard::check_cli_gate(
+                crate::proc_guard::CliVerb::MachineInstall,
+                &common,
+                env,
+            )?;
+            return crate::machine_backlot::run_cli_install(&common, env, machine);
         }
         Cmd::Server(scmd) => {
             crate::proc_guard::check_cli_gate(

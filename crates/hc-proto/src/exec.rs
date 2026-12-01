@@ -34,6 +34,9 @@ pub struct ExecParams {
     /// 60, at most 600).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub timeout: Option<f64>,
+    /// Base64 stdin written to the child process (at most 8 MB raw).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub input: Option<String>,
 }
 
 /// What one `machine.exec` produced.
@@ -79,5 +82,31 @@ impl ExecResult {
     /// `stderr` as text. `None` when the base64 or the text is malformed.
     pub fn stderr_text(&self) -> Option<String> {
         String::from_utf8(self.stderr_bytes()?).ok()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn exec_params_input_serializes_only_when_present() {
+        let bare = ExecParams {
+            argv: vec!["true".into()],
+            ..Default::default()
+        };
+        let bare_json = serde_json::to_value(&bare).unwrap();
+        assert!(bare_json.get("input").is_none(), "{bare_json}");
+
+        let with_input = ExecParams {
+            on: Some("host-b".into()),
+            argv: vec!["sh".into(), "-c".into(), "cat > \"$1\"".into()],
+            input: Some(crate::base64::encode(b"payload")),
+            ..Default::default()
+        };
+        let json = serde_json::to_value(&with_input).unwrap();
+        assert_eq!(json["input"], crate::base64::encode(b"payload"));
+        let decoded: ExecParams = serde_json::from_value(json).unwrap();
+        assert_eq!(decoded, with_input);
     }
 }

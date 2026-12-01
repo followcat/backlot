@@ -10,6 +10,9 @@ pub mod agy;
 pub(crate) mod caps_doc;
 pub mod claude;
 pub mod cline;
+#[cfg(test)]
+pub(crate) mod cline_hook;
+#[cfg(not(test))]
 mod cline_hook;
 mod cline_hook_awk;
 pub mod cmd;
@@ -203,7 +206,7 @@ pub(crate) fn prepare(prep: &Prep) -> Result<Option<PrepNote>, String> {
 
 /// [`prepare`] through a driver, so a machine role's prep files land on
 /// the machine (B4 slice 4). `backlot` overrides the hook command's
-/// program — the machine's `<studio_dir>/bin/backlot` — when given.
+/// program — the machine's shared `.../remote/bin/backlot` — when given.
 pub(crate) fn prepare_with(
     driver: &dyn crate::driver::MachineDriver,
     prep: &Prep,
@@ -330,23 +333,19 @@ pub struct LaunchCtx<'a> {
     /// the role's work area at launch (`agy`) omit trust when `false`.
     pub answer_trust: bool,
     /// Whether this role runs on another machine (`host-b`). A machine
-    /// role's hook commands and shims name the machine's `backlot` —
-    /// `<studio_dir>/bin/backlot` — not this exe, and its prep files land
-    /// on the machine's work area and role dir (B4 slice 4).
+    /// role's hook commands and shims name the machine's shared `backlot` —
+    /// `.../remote/bin/backlot` beside `.../remote/<studio>/` — not this exe,
+    /// and its prep files land on the machine's work area and role dir (B4 slices 4, 8).
     pub machine: bool,
 }
 
 impl LaunchCtx<'_> {
     /// The `backlot` program a role's hooks and shims name: the machine's
-    /// `<studio_dir>/bin/backlot` for a machine role (until slice 8
-    /// installs one), this exe's live path otherwise.
+    /// shared `.../remote/bin/backlot` for a machine role (B4 slice 8),
+    /// this exe's live path otherwise.
     pub fn backlot_exe(&self) -> String {
         if self.machine {
-            return std::path::Path::new(self.studio_dir)
-                .join("bin")
-                .join("backlot")
-                .to_string_lossy()
-                .into_owned();
+            return crate::workareas::machine_bin_for_base(self.studio_dir);
         }
         let raw = std::env::current_exe().unwrap_or_else(|_| std::path::PathBuf::from("backlot"));
         claude::live_exe(raw, |p| p.exists())

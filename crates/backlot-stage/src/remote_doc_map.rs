@@ -222,6 +222,7 @@ pub(super) fn map(
             new_repos,
             ask,
             machine,
+            install: _,
         } => {
             if *interactive {
                 return Err(Fail::usage(

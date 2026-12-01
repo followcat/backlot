@@ -326,6 +326,49 @@ async fn machine_exec_sends_on_argv_cwd_timeout_and_decodes_base64() {
 }
 
 #[tokio::test]
+async fn machine_exec_sends_base64_input() {
+    let (mut core, read, write) = fakecore::pair(64 * 1024);
+    let encoded = hc_proto::base64::encode(b"chunk-bytes");
+    let expected = encoded.clone();
+    let server = tokio::spawn(async move {
+        core.serve_hello(fakecore::ALL_METHODS).await;
+        let req = loop {
+            let req = core.read_request().await;
+            if req["method"] == "machine.exec" {
+                break req;
+            }
+        };
+        assert_eq!(req["params"]["on"], "host-b");
+        assert_eq!(req["params"]["input"], expected);
+        core.reply(
+            &req["id"],
+            json!({
+                "stdout": hc_proto::base64::encode(b""),
+                "stderr": hc_proto::base64::encode(b""),
+                "code": 0,
+                "signal": serde_json::Value::Null,
+                "timed_out": false,
+                "truncated": false,
+                "ms": 2,
+            }),
+        )
+        .await;
+        core
+    });
+    let client = client_open(read, write).await;
+    let out = timeout(client.machine_exec(hc_proto::exec::ExecParams {
+        on: Some("host-b".into()),
+        argv: vec!["sh".into(), "-c".into(), "cat > \"$1\"".into()],
+        input: Some(encoded),
+        ..Default::default()
+    }))
+    .await
+    .unwrap();
+    assert_eq!(out.code, Some(0));
+    timeout(server).await.unwrap();
+}
+
+#[tokio::test]
 async fn file_read_and_write_send_on_path_and_decode() {
     let (mut core, read, write) = fakecore::pair(64 * 1024);
     let server = tokio::spawn(async move {
