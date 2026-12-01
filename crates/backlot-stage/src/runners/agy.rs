@@ -17,8 +17,8 @@
 //!
 //! Isolation reality: `~/.gemini/antigravity-cli` hangs off `HOME`
 //! only — no per-role tree exists. The boundary is the workdir's
-//! own `.agy-settings.json`, written before every start and resume
-//! with `toolPermission = "always-proceed"`, policy-aware
+//! per-role `.agy-settings.<role>.json`, written before every start
+//! and resume with `toolPermission = "always-proceed"`, policy-aware
 //! `permissions.deny`, and (when `[stage] answer_trust` is on)
 //! `trustedWorkspaces` containing the canonical absolute work-area
 //! path: `--settings` is session-only and never saved, so the role's
@@ -71,11 +71,11 @@ pub const MODELS: &[&str] = &[
     "gpt-oss-120b-medium",
 ];
 
-/// The per-launch filesystem work: the workdir's session-scoped
-/// settings file.
+/// The per-launch filesystem work: the workdir's role-scoped
+/// settings file and shared hook file.
 #[derive(Debug, Clone, PartialEq)]
 pub struct AgyPrep {
-    /// `<cwd>/.agy-settings.json`.
+    /// `<cwd>/.agy-settings.<role>.json`.
     pub settings: PathBuf,
     /// `<cwd>/.agents/hooks.json`.
     pub hooks: PathBuf,
@@ -87,11 +87,11 @@ pub struct AgyPrep {
     /// Remembered shell command stems to write as `command(<stem>)`
     /// entries in `permissions.allow`.
     pub allow: Vec<String>,
-    /// When true, deny git write commands in `.agy-settings.json`.
+    /// When true, deny git write commands in `.agy-settings.<role>.json`.
     pub readonly: bool,
 }
 
-/// Command prefixes denied by agy's session `.agy-settings.json`
+/// Command prefixes denied by agy's session `.agy-settings.<role>.json`
 /// (`command(<prefix>)`, no trailing ` *` — measured in agy 1.5.16) as
 /// defence in depth ahead of the outward-action shims (D3).
 pub(crate) const DENY_PREFIXES: &[&str] = &[
@@ -293,7 +293,7 @@ fn settings_content_for(
     }
 }
 
-/// Write `<cwd>/.agy-settings.json` before the launch — agy reads
+/// Write `<cwd>/.agy-settings.<role>.json` before the launch — agy reads
 /// it once at startup, so the value must be in place before
 /// `terminal.run` and a failure is an attention, never a
 /// half-allowed role. Canonicalizes `p.trusted_workspaces` after
@@ -346,16 +346,27 @@ pub fn prepare_with(
     driver
         .write_file_mode(&p.settings, &bytes, 0o600)
         .map_err(|e| format!("{}: {e}", p.settings.display()))?;
-    // `.agy-settings.json` is backlot's own per-launch file. Left out of
-    // the exclude, every agy work area reads dirty: a readonly audit
+    // `.agy-settings.<role>.json` is backlot's own per-launch file. Left
+    // out of the exclude, every agy work area reads dirty: a readonly audit
     // stops on it and a role asks the person to fix git. Unlike the
     // hooks file it is excluded even when it already exists, since
     // earlier launches wrote it without the exclude.
-    const SETTINGS_REL: &str = ".agy-settings.json";
-    if !super::hook_files::is_tracked_with(driver, dir, SETTINGS_REL)
+    let settings_rel = p
+        .settings
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or(".agy-settings.json");
+    const SETTINGS_EXCLUDE: &str = ".agy-settings*.json";
+    let exclude_entry =
+        if settings_rel.starts_with(".agy-settings") && settings_rel.ends_with(".json") {
+            SETTINGS_EXCLUDE
+        } else {
+            settings_rel
+        };
+    if !super::hook_files::is_tracked_with(driver, dir, settings_rel)
         && let Some(ex) = super::hook_files::exclude_path_with(driver, dir)
     {
-        super::hook_files::exclude_add_with(driver, &ex, SETTINGS_REL)?;
+        super::hook_files::exclude_add_with(driver, &ex, exclude_entry)?;
     }
 
     const REL: &str = ".agents/hooks.json";
@@ -505,7 +516,7 @@ pub fn plan(identity: &ActorIdentity, ctx: &LaunchCtx) -> Result<Launch, PlanErr
         "readonly" => true,
         other => return Err(PlanError::profile(other)),
     };
-    let settings = Path::new(ctx.cwd).join(".agy-settings.json");
+    let settings = Path::new(ctx.cwd).join(format!(".agy-settings.{}.json", ctx.role));
     let mut argv = vec!["agy".to_string()];
     if let Some(id) = ctx.resume {
         argv.extend(["--conversation".into(), id.to_string()]);
