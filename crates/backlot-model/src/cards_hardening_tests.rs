@@ -295,3 +295,56 @@ fn priority_is_not_a_supersede_target() {
     };
     assert!(!supersedes(&b, &a));
 }
+
+/// A `finish-studio` card bases on the studio not being finished and
+/// goes stale if the studio is finished or gets a new task.
+#[test]
+fn finish_studio_bases_on_not_finished_and_task_count() {
+    let action = CardAction::FinishStudio {
+        studio: "acme-shop".into(),
+    };
+    assert_eq!(action.label(), "finish studio acme-shop");
+    assert_eq!(action.studio(), "acme-shop");
+
+    let base = CardBase::StudioNotFinished { tasks: 1 };
+    assert!(stale(&action, &base, None).is_some());
+
+    let state = base_state();
+    assert_eq!(stale(&action, &base, Some(&state)), None);
+
+    // Mismatched action/base fails staleness check cleanly.
+    let pause = CardAction::Pause {
+        studio: "acme-shop".into(),
+        task: "t1".into(),
+    };
+    assert!(stale(&pause, &base, Some(&state)).is_some());
+
+    // A new task added after the proposal makes the card stale.
+    let mut with_new_task = base_state();
+    crate::state::apply(
+        &mut with_new_task,
+        &ev(4, "director", task_created("t2", "fix", 1)),
+    );
+    let task_stale = stale(&action, &base, Some(&with_new_task)).unwrap();
+    assert!(task_stale.contains("new tasks"), "{task_stale}");
+
+    // Finishing the studio outside the card makes it stale.
+    let mut finished = base_state();
+    finished.finished = Some(crate::state::FinishRecord {
+        seq: 4,
+        reason: "done".into(),
+        ts_ms: 4_000,
+    });
+    let fin_stale = stale(&action, &base, Some(&finished)).unwrap();
+    assert!(fin_stale.contains("already finished"), "{fin_stale}");
+
+    // Supersedes mirrors `reopen-studio` on the same studio only.
+    let same = CardAction::FinishStudio {
+        studio: "acme-shop".into(),
+    };
+    let other = CardAction::FinishStudio {
+        studio: "other-shop".into(),
+    };
+    assert!(supersedes(&action, &same));
+    assert!(!supersedes(&action, &other));
+}
