@@ -104,9 +104,10 @@ no per-agent integration beyond the launch flags in `runners.md`.
 
 | Role | Commands |
 |---|---|
-| Producer | `backlot req revise`, `backlot plan request`, `backlot dispatch`, `backlot decide`, `backlot repo-note propose`, `backlot report` |
+| Producer | `backlot req revise`, `backlot plan request`, `backlot dispatch`, `backlot task supervise`, `backlot decide`, `backlot repo-note propose`, `backlot report` |
 | Writer | `backlot plan publish` |
-| Director | `backlot task new`, `backlot cast`, `backlot review`, `backlot decide`, `backlot repo-note propose`, `backlot report`, `backlot ask` |
+| Director | `backlot task new`, `backlot task supervise`, `backlot cast`, `backlot review`, `backlot dispute`, `backlot decide`, `backlot repo-note propose`, `backlot report`, `backlot ask` |
+| Supervisor | `backlot verdict`, `backlot tell <role> --answer <seq>` |
 | Actor | `backlot deliver`, `backlot block` |
 | Any | `backlot status`, `backlot progress`, `backlot msg show <seq>`, `backlot tell <role> [--ask \| --note]`, `backlot guide` |
 
@@ -179,6 +180,7 @@ If an actor goes quiet without delivering, the stage reminds it once and then ra
   | `delivered` | that delivery has a review, a newer delivery exists, or the task is terminal | `delivery reviewed` / `superseded` / `task closed` |
   | `rework` | a newer delivery exists or the task is no longer running | `superseded` / `no longer running` |
   | `at-cap` | the task is no longer at cap | `no longer at cap` |
+  | `supervision` | a newer delivery landed, the task re-entered `pending_supervision`, or the task is terminal | `superseded` / `supervision moved on` |
   | `blocked` | the task is no longer blocked | `no longer blocked` |
   | `resumed` | the task is terminal | `task closed` |
   | `nudge` | the step keyed by `source_seq` is no longer in `next_steps` | `step done` |
@@ -223,7 +225,7 @@ Normal path:
 4. The producer dispatches to the director.
 5. The director splits the work into tasks that can each be delivered on their own, and casts actors from the candidates.
 6. Each actor works in its own area and delivers.
-7. The director reviews against the plan and acceptance list, requests rework or accepts, and integrates.
+7. The director reviews against the plan and acceptance list, requests rework or accepts, and integrates. When `[supervisor]` carries `review` (`all`, `high`, or `requested` matching the task), an accepting review moves the task to `pending_supervision`, spawns a read-only `--kind audit` task audited via `backlot verdict` (`pass` completes acceptance; `changes-requested` returns to rework unless disputed via `backlot dispute` and overruled on a `Dispute` card).
 8. At nodes, the director reports to the producer, and the producer reports to the user.
 
 Light path: the producer dispatches one task directly to one actor, or does the job itself — `task new`, `cast` and
@@ -449,7 +451,7 @@ the brief to the new producer. An `outward` card (proposed by the stage from a c
 `GitHead` / remote branch staleness, then spawns asynchronously in a stripped person environment (`BACKLOT_*` and
 `GIT_CONFIG_*` removed, guard shims filtered off `PATH`) with output saved to `outward/c<n>.log`, a 120 s timeout, and
 an `"outward"` completion notice back to the requesting role. A `RemoteAccess` connection card (`CardAction::RemoteAccess`,
-`CardBase::MissingRemoteGrants`, proposed from a remote-card `role.refused` with `hosts` or explicit `backlot ask --remote <host>[,<host>]`) grants one role-scoped, `outward: true` `PermitKind::Remote` per missing normalized host (`by: user`), syncs `guard.json` onto machine studios immediately, and queues an `"outward"` approved/declined notice; cancelling suppresses automatic re-proposals for `(role_key, host)` within that role session (explicit `ask --remote` bypasses suppression). A `repo-note` card (`CardAction::RepoNote`, `CardBase::RepoNoteEntry` keyed per `(canonical_repo, entry_id)`, bridged from studio `purpose: "repo_note"` messages) writes `0600` machine-local notes under `<state_dir>/repo-notes/<hash>.md` outside the target repo; whenever `director` or `writer` starts or resumes on that repository, the stage copies approved notes to a `0400` snapshot `<studio_dir>/repo-notes.md` (a disposable copy rewritten on each start, so editing it changes nothing) and injects `{repo_notes}` into their prompt across every runner without widening runner grants. The config gates the agent terminal, never the card pass.
+`CardBase::MissingRemoteGrants`, proposed from a remote-card `role.refused` with `hosts` or explicit `backlot ask --remote <host>[,<host>]`) grants one role-scoped, `outward: true` `PermitKind::Remote` per missing normalized host (`by: user`), syncs `guard.json` onto machine studios immediately, and queues an `"outward"` approved/declined notice; cancelling suppresses automatic re-proposals for `(role_key, host)` within that role session (explicit `ask --remote` bypasses suppression). A `repo-note` card (`CardAction::RepoNote`, `CardBase::RepoNoteEntry` keyed per `(canonical_repo, entry_id)`, bridged from studio `purpose: "repo_note"` messages) writes `0600` machine-local notes under `<state_dir>/repo-notes/<hash>.md` outside the target repo; whenever `director` or `writer` starts or resumes on that repository, the stage copies approved notes to a `0400` snapshot `<studio_dir>/repo-notes.md` (a disposable copy rewritten on each start, so editing it changes nothing) and injects `{repo_notes}` into their prompt across every runner without widening runner grants. The config gates the agent terminal, never the card pass. A `Dispute` card (`CardAction::Dispute`, `CardBase::DisputePending`, proposed automatically on `task.disputed`) lets the user overrule a `changes-requested` supervisor audit via `card apply` (`dispute.decided` `overrule`, completing the pending accept) or uphold rework via `card cancel` (`dispute.decided` `uphold`).
 
 The bar in the TUI (U7, D15, D16) is studio mode's own surface, not the agent's: it draws with or without a
 `[hollywood]` table, since the studios, the new-studio frame and the setup line need no agent — the line opens the

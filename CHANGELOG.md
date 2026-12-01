@@ -10,6 +10,10 @@ v0.1.20), see [hc-tui's changelog](https://github.com/followcat/hc-tui/blob/main
 
 ## Unreleased
 
+### Added
+
+- **The supervisor now reviews every accepted delivery by default.** When a studio casts `[supervisor]`, accepting a delivery sends it to a read-only supervisor audit (`review = "all"` by default, or `"high"`, `"requested"` with `--supervised` / `backlot task supervise`, or `"off"`) before the work can reach integration or close the studio. The supervisor needs concrete evidence (a failing command, reproduction, or acceptance mismatch) to send work back with `changes-requested`, and a director, producer, or you can `backlot dispute` a rejection once so you decide on a Call Sheet card whether to overrule it or uphold rework; if an audit is abandoned, fails twice, or `[supervisor]` is removed, the accept completes with a low-noise `supervision skipped` notice.
+
 ### Fixed
 
 - **An agy role waiting on its own background task reads working, not idle.** agy ends a turn while a command it started in the background (its footer shows `1 task(s)`) keeps running. The Lot and the Call Sheet now show the role as working, as hc-tui does, instead of idle, and it is not nudged while it waits. Devin is treated the same way.

@@ -82,11 +82,18 @@ prints `already at ledger v1`.
 | `studio.resumed` | optional `note`, optional `false_positive` (`bool`, omitted when false) — `director`, `producer`, or `user` only; clears the active halt |
 | `req.version` | version, file, summary |
 | `plan.published` | kind (plan, acceptance), file, requirement version |
-| `task.created` | id, title, requirement version, acceptance, dependencies |
-| `task.cast` | task, actor identity, reason, optional priority, by (the caster) — `--kind audit` requires `permission_profile == "readonly"` |
+| `task.created` | id, title, requirement version, acceptance, dependencies, optional `supervised` |
+| `task.cast` | task, actor identity, reason, optional priority, by (the caster), optional `audit_for` (`task`, `delivery`) — `--kind audit` requires `permission_profile == "readonly"` and no dependencies |
 | `task.priority` | task, priority |
+| `task.supervised` | task — `director`, `producer`, or `user` flags an existing task for post-accept supervision |
 | `task.delivered` | task, delivery number, actor identity, resolved commit range (`sha..sha`, or empty `""` on `readonly`/`audit` tasks), report file, requirement version, actor-reported checks, optional `usage` |
-| `task.reviewed` | task, delivery number, reviewer, verdict, written conclusion, findings, upstream changes (`upstream_changes` refused on `readonly`/`audit` tasks) |
+| `task.reviewed` | task, delivery number, reviewer, verdict, written conclusion, findings, upstream changes (`upstream_changes` refused on `readonly`/`audit` tasks); accepting a supervised delivery puts the task into `pending_supervision` until audit/dispute settles |
+| `supervision.started` | task, delivery, `review_seq`, `audit_task` — `stage` only |
+| `supervision.retry` | task, delivery, `audit_task`, reason — `stage` only (at most one retry per delivery) |
+| `supervision.verdict` | task, verdict (`pass` or `changes_requested`), report, findings (evidence required on `changes_requested`), optional `usage` — audit actor only (`backlot verdict`) |
+| `supervision.skipped` | task, delivery, optional `audit_task`, reason — `stage` only; completes pending accept on abandon, twice-failure, or `[supervisor]` removal |
+| `task.disputed` | task, delivery, `audit_task`, reason — `director`, `producer`, or `user` challenges a `changes_requested` supervision audit once |
+| `dispute.decided` | task, delivery, `audit_task`, decision (`overrule` or `uphold`), optional reason — `user` only |
 | `task.checked` | task, delivery number, check name, exit code, `timed_out`, optional `expect_failed`, output log, duration — `stage` only (not scheduled for `readonly`/`audit` empty-commit deliveries) |
 | `task.finding` | task, delivery number, findings, by |
 | `task.state` | task, paused, resumed, abandoned, or taken over, with reason |
@@ -169,7 +176,7 @@ delivery until the role writes to the ledger again — so a tell to a role close
 desired` starts it again and delivers the message, the way a `plan` request does. A `tell` to an
 actor whose task is finished or abandoned is refused; the note names the task and its state.
 
-Two `message.queued` purposes carry supervision: `consult` is every tell to `supervisor`, and `consult-answer` is the supervisor's source-linked answer (`source_seq` names the consult). An unanswered consult makes the supervisor wanted after the writer and before actors, and emits a `supervisor owes an answer to consult <seq>` step; the answer releases the seat. An actor's consult also owes the director a source-linked copy that does not keep the director wanted on its own.
+Two `message.queued` purposes carry supervision: `consult` is every tell to `supervisor`, and `consult-answer` is the supervisor's source-linked answer (`source_seq` names the consult). An unanswered consult makes the supervisor wanted after the writer and before actors, and emits a `supervisor owes an answer to consult <seq>` step; the answer releases the seat. An actor's consult also owes the director a source-linked copy that does not keep the director wanted on its own. For Phase 2 audit outcomes, stage notices (`supervision`, `rework`, `at-cap`, and deferred `verdict`) relay `supervision.verdict` / `dispute.decided`, and open `task.disputed` events propose `CardAction::Dispute` (`CardBase::DisputePending`) on Hollywood's ledger (`card.applied` records `dispute.decided` `overrule`; `card.cancelled` records `uphold`).
 
 Two additional `message.queued` purposes carry structured coordination without adding new studio
 event kinds:
@@ -361,7 +368,7 @@ message to the producer (R26).
 | `role.state` | lifecycle motion (`started`/`lost`/`resumed`/`closed`), terminal, actor, session, reason — `stage` only; the studios' four role events folded into one (H3) |
 | `role.restart` | `fresh`, optional reason — `user` only; the stage closes (`restarted`) then relaunches `bl-hollywood`, resuming its session unless `fresh` |
 | `role.progress` | role, one-line `text` (<= 200 chars) — `hollywood` only |
-| `card.proposed` | the exact `action` (D18, including stage-proposed `Outward` and `RepoNote` cards), a one-line `why`, and the `base` (`GitHead` for outward, `RepoNoteEntry` for repo-note) — `hollywood` or `stage` |
+| `card.proposed` | the exact `action` (D18, including stage-proposed `Outward`, `RepoNote`, and `Dispute` cards), a one-line `why`, and the `base` (`GitHead` for outward, `RepoNoteEntry` for repo-note, `DisputePending` for dispute) — `hollywood` or `stage` |
 | `card.applied` | card id — `user` only |
 | `card.cancelled` | card id, reason — `user` only |
 | `card.withdrawn` | card id, reason — `hollywood` only, on its own open card |
