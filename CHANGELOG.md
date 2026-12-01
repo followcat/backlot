@@ -10,6 +10,8 @@ v0.1.20), see [hc-tui's changelog](https://github.com/followcat/hc-tui/blob/main
 
 ## Unreleased
 
+## 0.5.4 — 2026-12-01
+
 ### Added
 
 - **Hollywood studio coaching (Slice 1 + 1b).** The stage now raises `coach` wakeup notices for Hollywood on unverified deliveries (`unverified_delivery`), current-cast rework spirals (`rework_spiral`), and long-open producer asks (`open_producer_ask`, defaulting to 5 minutes and configurable via `[hollywood].open_producer_ask_timeout_s` in the core config, skipping initial `requirement_version == 0` bootstrap asks with no user message yet). Hollywood coaches `producer`, `director`, or `writer` (never actors or the supervisor, refusing closed targets) via `backlot hollywood coach --studio <s> --to <role> --about <seq> --signal <name>`, subject to a 10-minute per-(studio, seat) cooldown, `(to, source_seq)` dedup, Hollywood ledger mirroring, and automatic stale drops in `stale.rs`/`hnotice_stale.rs`. Coaching turns appear in `studio_exchange` (`kind: "coach"`) and Lot talk (`✦ coach → <role>`) without settling awaiting-reply cues, and users can mute or unmute coaching per studio via person-only `backlot studio coach --mute | --unmute [--reason <r>]` ([docs/studio/hollywood.md](docs/studio/hollywood.md#coaching)).
@@ -18,9 +20,6 @@ v0.1.20), see [hc-tui's changelog](https://github.com/followcat/hc-tui/blob/main
 ### Fixed
 
 - **The reader footer says `esc close`.** A read-only view such as a studio's HALTED notice ended its footer with a bare `esc`, which left it unclear how to close it. The footer now reads `esc close` (or `←/→ · esc close` with siblings to step through) whenever the row has room, and falls back to the bare key before dropping any chip.
-
-### Fixed
-
 - **An actor running a long job no longer shows as owing its delivery.** While an actor worked on a long job and reported progress every few minutes, its undelivered task still escalated to `owed` and a NEEDS YOU row, because a progress line never counted for the delivery step. A progress line now counts when the actor was working as it wrote it, or when the note starts with `job:`; a bare line from an actor sitting at its prompt still doesn't. A candidate can also set `long_job = true` in the cast file to wait ten times longer before it is nudged, escalated or marked stalled ([docs/studio/guide.md](docs/studio/guide.md)).
 
 ## 0.5.3 — 2026-12-01
