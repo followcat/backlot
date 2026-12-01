@@ -77,7 +77,7 @@ The hub-local CLI keeps writing the ledger directly, with no token. Remote studi
 ## Machine studios (B4, in progress)
 
 The end goal of B4 (0.6.0) is a studio whose repository and roles live on another machine while
-its ledger stays on the hub. Slices 2–5 are the first visible steps; the rest is still to come.
+its ledger stays on the hub. Slices 2–6 are the first visible steps; slices 7–9 are still to come.
 
 What works after this slice:
 
@@ -173,6 +173,28 @@ What works after this slice:
     gate runs on the hub with the studio's `RemoteGit`, so a machine studio's range is resolved on
     the machine. A hub role has no token and keeps the local `BACKLOT_STATE_DIR` append — no `doc.*`
     traffic is made for its roles.
+- **Requests prove they hold the token (slice 6).**
+  - At launch and resume, the stage derives a 32-byte verification key
+    `k = HMAC-SHA256(token, "backlot-role-v1")` and stores **only `k`** (never the token) in
+    `<studio dir>/role-docs.json`, enforced mode `0600`.
+  - The role derives the same `k` from `BACKLOT_ROLE_TOKEN` and signs every `RoleEnvelope` with
+    `mac = HMAC-SHA256(k, canonical(req_id, ts_ms, rid, action_bytes))` over a domain-separated,
+    length-prefixed encoding of `req_id`, `ts_ms`, `rid`, and canonical sorted-key JSON of `action`.
+  - The hub verifies the MAC in constant time **before** parsing or executing the action; a missing
+    or bad MAC is refused with a uniform ack error (`"request authentication failed"`) with nothing
+    appended, without revealing whether the `rid` exists and without recording unauthenticated ids
+    in the handled cache.
+  - Replay protection keeps the 60 s `validate_timestamp` window and bounds the handled set per rid
+    in insertion order (`64` newest stored acks, pruned after 24 h, plus a bounded 120 s
+    active-window id guard if more than 64 requests arrive inside one timestamp window).
+  - `hc-proto` (`doc.get`/`doc.set` and `events.subscribe` `doc` events) does not expose a document's
+    writing terminal or connection, so the per-launch `k` MAC is the proof of launch ownership. A
+    relaunch issues a fresh token and drops the old `rid`, so the old `rid`'s requests are ignored
+    from then on; unknown `rid`s are ignored without side effects.
+  - **Upgrade:** a `role-docs.json` record without `k` (from a stage started before slice 6) is
+    treated as retired and its requests are ignored without side effects. Relaunching or resuming the
+    role through the normal path issues a fresh token and `k`. Neither the token nor `k` ever
+    appears in the ledger, the summary, `status --json`, a log line, an ack, a prompt or a document.
 - **Notices name mirror paths (slice 5).** A notice body for a machine role names the mirror path of
   any saved file it points at — the permission-prompt screen (`attention/<seq>.txt`) and check logs
   (`checks/<n>.log`) — and those files are mirrored to `<base>/studio/` before the notice is
@@ -180,16 +202,14 @@ What works after this slice:
 - `studio new --machine` is the person's own local command. It is refused over `--server`/`--remote`
   (those place studios on the hub), and a machine studio's `--repo` is resolved on the hub for now.
 
-What does **not** work yet (B4 slices 6–9):
+What does **not** work yet (B4 slices 7–9):
 
 - **`ask --run` from a machine role (slice 7).** Every other ledger verb a role's prompt names
   travels through its documents (slice 5b); `ask --run`, whose guard policy is slice 7's, is still
   refused with *"… is not available to a machine role yet (B4)"*.
-- **The full trust rules (slice 6), the guards and their policy on the machine (slice 7), and
-  installing the matching `backlot` on the machine (slice 8).** Slice 5 reads only the rids it
-  issued; slice 6 carries out the hard trust check — proving a request came from the terminal this
-  rid launched — where the `// B4 slice 6` note stands in `role_consume.rs`. Until slice 8, a
-  machine role's guard shims and hooks name a `<base>/bin/backlot` that does not exist yet.
+- **The guards and their policy on the machine (slice 7), and installing the matching `backlot` on
+  the machine (slice 8).** Until slice 8, a machine role's guard shims and hooks name a
+  `<base>/bin/backlot` that does not exist yet.
 - **A dropped hub↔machine line (slice 9).** It is not yet handled as "paused" rather than "lost"; a
   role's request times out with the line-down message meanwhile.
 

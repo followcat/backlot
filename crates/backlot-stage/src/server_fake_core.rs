@@ -369,7 +369,12 @@ fn file_read_answer(st: &mut State, params: &FileReadParams) -> Result<Value, Rp
 fn short_socket(socket: PathBuf) -> PathBuf {
     use std::sync::atomic::{AtomicU64, Ordering};
     static NEXT: AtomicU64 = AtomicU64::new(0);
-    if socket.as_os_str().len() < 100 {
+    // A client resolving this socket through `HC_SOCKET` also checks the
+    // longest holder path derived from it (`<socket>.holder.<id>.sock`),
+    // so keep the socket only when that one fits too.
+    let holder = socket.with_extension("holder.sock");
+    let longest = holder.as_os_str().len() + 1 + hc_proto::endpoint::HOLDER_ID;
+    if socket.as_os_str().len() < 100 && longest <= hc_proto::endpoint::MAX_SOCKET_PATH {
         return socket;
     }
     std::env::temp_dir().join(format!(

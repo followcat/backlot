@@ -22,7 +22,7 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use backlot_model::role_wire::{RoleAction, RoleBody, RoleEnvelope, valid_body_name};
+use backlot_model::role_wire::{RoleAction, RoleBody, valid_body_name};
 use hc_proto::client::Client;
 use hc_proto::endpoint::Endpoint;
 
@@ -411,22 +411,22 @@ fn design_action(cmd: &DesignCmd) -> Result<RoleAction, Fail> {
     })
 }
 
-/// Run one action through the pair: build the envelope, post it to the
-/// local core, wait, return the hub's answer text.
+/// Run one action through the pair: build and sign the envelope, post it to
+/// the local core, wait, return the hub's answer text.
 pub(crate) async fn run_action(
     link: &RoleLink,
     action: RoleAction,
     timeout: std::time::Duration,
 ) -> Result<String, Fail> {
     let ts_ms = crate::live::now_ms();
-    let envelope = RoleEnvelope::new(new_req_id(), ts_ms, &action)
-        .map_err(|e| Fail::refused(format!("request encode: {e}")))?;
+    let envelope = link.sign(new_req_id(), ts_ms, &action)?;
     let ack = link.request(&envelope, timeout).await?;
     ack_text(ack)
 }
 
 /// The whole token branch for one carried command: connect to the role's core
-/// (the machine's own, pinned by the env), post, wait, print the answer.
+/// (the machine's own, pinned by the env), sign with `BACKLOT_ROLE_TOKEN`,
+/// post, wait, print the answer.
 pub fn run(
     env: &Env,
     action: RoleAction,
@@ -435,8 +435,10 @@ pub fn run(
 ) -> Result<String, Fail> {
     let token = env
         .get("BACKLOT_ROLE_TOKEN")
-        .ok_or_else(|| Fail::refused("no role token"))?;
-    let rid = backlot_model::role_wire::role_rid(token);
+        .filter(|t| !t.trim().is_empty())
+        .ok_or_else(|| Fail::refused("no role token"))?
+        .to_string();
+    let rid = backlot_model::role_wire::role_rid(&token);
     if !backlot_model::role_wire::valid_rid(&rid) {
         return Err(Fail::refused("the role token does not derive a usable id"));
     }
@@ -456,7 +458,7 @@ pub fn run(
                 }
             },
         };
-        let link = RoleLink { rid, client };
+        let link = RoleLink::new(&token, client)?;
         run_action(&link, action, timeout).await
     })
 }

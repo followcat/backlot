@@ -14,8 +14,8 @@ use std::path::{Path, PathBuf};
 use backlot_model::event::{ActorIdentity, EventKind};
 use backlot_model::req_wire::validate_timestamp;
 use backlot_model::role_wire::{
-    MAX_ROLE_BODY_BYTES, ROLE_REQ_SCHEMA, RoleAckDoc, RoleAction, RoleBody, RoleEnvelope,
-    RoleReqDoc, role_ack_doc, role_req_doc,
+    MAX_ROLE_ACKS, MAX_ROLE_BODY_BYTES, ROLE_REQ_SCHEMA, RoleAckDoc, RoleAction, RoleBody,
+    RoleEnvelope, RoleReqDoc, role_ack_doc, role_key, role_key_hex, role_req_doc, role_rid,
 };
 use hc_proto::client::Client;
 use hc_proto::endpoint::{Endpoint, Local};
@@ -24,6 +24,7 @@ use crate::args::Cmd;
 use crate::cli::{Env, Fail};
 use crate::daemon::Stage;
 use crate::role_client::{RoleLink, new_req_id};
+use crate::role_consume::AUTH_REFUSED;
 use crate::role_docs::RoleDocs;
 use crate::role_map::{run_action, to_action};
 use crate::server_fake_core::FakeHcCore;
@@ -176,35 +177,36 @@ pub(crate) async fn stage_on(core: &FakeHcCore, base: &Path, dir: &Path) -> Stag
     stage
 }
 
-pub(crate) async fn link(core: &FakeHcCore, rid: &str) -> RoleLink {
+pub(crate) async fn link(core: &FakeHcCore, token: &str) -> RoleLink {
     let client = Client::connect(&endpoint(core), None)
         .await
         .expect("connect the fake core");
-    RoleLink {
-        rid: rid.to_string(),
-        client,
-    }
+    RoleLink::new(token, client).expect("valid role token")
 }
 
-/// Post `action` as the role (no wait), then drain the hub, then read the
-/// answer back.
+/// Post `action` signed with `token` as the role (no wait), then drain the
+/// hub, then read the answer back.
 pub(crate) async fn post_drain_answer(
     core: &FakeHcCore,
     stage: &Stage,
     dir: &Path,
     docs: &mut RoleDocs,
-    rid: &str,
+    token: &str,
     action: RoleAction,
 ) -> Result<String, Fail> {
-    let link = link(core, rid).await;
-    let envelope = RoleEnvelope::new(new_req_id(), crate::live::now_ms(), &action).unwrap();
+    let link = link(core, token).await;
+    let envelope = link
+        .sign(new_req_id(), crate::live::now_ms(), &action)
+        .unwrap();
     link.append(&envelope)
         .await
         .map_err(|e| Fail::refused(e.message().to_string()))?;
     crate::role_consume::drain_studio(stage, docs, dir, "acme", crate::live::now_ms())
         .await
         .unwrap();
-    let (_, ack_val) = core.doc_named(&role_ack_doc(rid)).expect("an answer doc");
+    let (_, ack_val) = core
+        .doc_named(&role_ack_doc(&link.rid))
+        .expect("an answer doc");
     let acks: RoleAckDoc = serde_json::from_value(ack_val).unwrap();
     let ack = acks
         .acks
@@ -233,7 +235,7 @@ async fn a_role_token_deliver_posts_one_request_and_the_hub_appends_via_doc() {
     let stage = stage_on(&core, &root, &dir).await;
 
     let mut docs = RoleDocs::load(&dir);
-    let (rid, _token) = docs
+    let (_rid, token) = docs
         .issue("acme", "actor-t1-c1", "bl-acme-actor-t1-c1", 1)
         .unwrap();
 
@@ -248,7 +250,7 @@ async fn a_role_token_deliver_posts_one_request_and_the_hub_appends_via_doc() {
     };
     let action = to_action(&cmd, None).unwrap();
 
-    let answer = post_drain_answer(&core, &stage, &dir, &mut docs, &rid, action)
+    let answer = post_drain_answer(&core, &stage, &dir, &mut docs, &token, action)
         .await
         .expect("the deliver answered ok");
     assert!(answer.contains("delivered"), "{answer}");
@@ -285,7 +287,7 @@ async fn progress_tell_ask_and_status_json_round_trip() {
     let core = FakeHcCore::spawn(root.join("hc.sock"), "core-a");
     let stage = stage_on(&core, &root, &dir).await;
     let mut docs = RoleDocs::load(&dir);
-    let (rid, _token) = docs
+    let (_rid, token) = docs
         .issue("acme", "actor-t1-c1", "bl-acme-actor-t1-c1", 1)
         .unwrap();
 
@@ -294,7 +296,7 @@ async fn progress_tell_ask_and_status_json_round_trip() {
         &stage,
         &dir,
         &mut docs,
-        &rid,
+        &token,
         RoleAction::Progress {
             text: "step one done".into(),
             progress_kind: Default::default(),
@@ -309,7 +311,7 @@ async fn progress_tell_ask_and_status_json_round_trip() {
         &stage,
         &dir,
         &mut docs,
-        &rid,
+        &token,
         RoleAction::Tell {
             role: "director".into(),
             text: RoleBody::unnamed("here is my note"),
@@ -327,7 +329,7 @@ async fn progress_tell_ask_and_status_json_round_trip() {
         &stage,
         &dir,
         &mut docs,
-        &rid,
+        &token,
         RoleAction::Ask {
             text: RoleBody::named("may I proceed?", "question.md"),
         },
@@ -341,7 +343,7 @@ async fn progress_tell_ask_and_status_json_round_trip() {
         &stage,
         &dir,
         &mut docs,
-        &rid,
+        &token,
         RoleAction::Status {
             json: true,
             all: false,
@@ -373,14 +375,16 @@ async fn a_duplicate_request_id_is_appended_once_and_answered_twice() {
     let core = FakeHcCore::spawn(root.join("hc.sock"), "core-a");
     let stage = stage_on(&core, &root, &dir).await;
     let mut docs = RoleDocs::load(&dir);
-    let (rid, _token) = docs
+    let (rid, token) = docs
         .issue("acme", "actor-t1-c1", "bl-acme-actor-t1-c1", 1)
         .unwrap();
 
     let now = crate::live::now_ms();
-    let envelope = RoleEnvelope::new(
+    let envelope = RoleEnvelope::signed(
         "dup-1",
         now,
+        &rid,
+        &role_key(&token),
         &RoleAction::Progress {
             text: "once".into(),
             progress_kind: Default::default(),
@@ -414,7 +418,8 @@ async fn a_duplicate_request_id_is_appended_once_and_answered_twice() {
 
     let (_, ack_val) = core.doc_named(&role_ack_doc(&rid)).unwrap();
     let acks: RoleAckDoc = serde_json::from_value(ack_val).unwrap();
-    assert!(acks.acks.iter().any(|a| a.req_id == "dup-1"), "answered");
+    let ack = acks.acks.iter().find(|a| a.req_id == "dup-1").unwrap();
+    assert!(ack.ok, "answered ok from stored ack");
 }
 
 // ---------------------------------------------------------------------
@@ -429,16 +434,18 @@ async fn an_expired_request_is_refused() {
     let core = FakeHcCore::spawn(root.join("hc.sock"), "core-a");
     let stage = stage_on(&core, &root, &dir).await;
     let mut docs = RoleDocs::load(&dir);
-    let (rid, _) = docs
+    let (rid, token) = docs
         .issue("acme", "actor-t1-c1", "bl-acme-actor-t1-c1", 1)
         .unwrap();
 
     let now = crate::live::now_ms();
     let old = now - 10 * 60 * 1000;
     assert!(validate_timestamp(old, now).is_err());
-    let envelope = RoleEnvelope::new(
+    let envelope = RoleEnvelope::signed(
         "expired-1",
         old,
+        &rid,
+        &role_key(&token),
         &RoleAction::Progress {
             text: "too late".into(),
             progress_kind: Default::default(),
@@ -513,10 +520,10 @@ async fn the_answer_never_comes_and_the_role_times_out_with_the_line_down_messag
     seed(&dir);
     let core = FakeHcCore::spawn(root.join("hc.sock"), "core-a");
     let mut docs = RoleDocs::load(&dir);
-    let (rid, _token) = docs
+    let (_rid, token) = docs
         .issue("acme", "actor-t1-c1", "bl-acme-actor-t1-c1", 1)
         .unwrap();
-    let link = link(&core, &rid).await;
+    let link = link(&core, &token).await;
 
     let action = RoleAction::Progress {
         text: "waiting".into(),
@@ -544,10 +551,13 @@ async fn a_request_under_an_unissued_rid_is_ignored() {
     let core = FakeHcCore::spawn(root.join("hc.sock"), "core-a");
     let stage = stage_on(&core, &root, &dir).await;
     let mut docs = RoleDocs::load(&dir);
-    let rogue = "0123456789ab";
-    let envelope = RoleEnvelope::new(
+    let rogue_token = "fedcba9876543210fedcba9876543210";
+    let rogue = role_rid(rogue_token);
+    let envelope = RoleEnvelope::signed(
         "rogue-1",
         crate::live::now_ms(),
+        &rogue,
+        &role_key(rogue_token),
         &RoleAction::Progress {
             text: "from nowhere".into(),
             progress_kind: Default::default(),
@@ -556,7 +566,7 @@ async fn a_request_under_an_unissued_rid_is_ignored() {
     .unwrap();
     let mut doc = RoleReqDoc::default();
     doc.queue.push(serde_json::to_value(&envelope).unwrap());
-    core.set_doc_named(&role_req_doc(rogue), serde_json::to_value(&doc).unwrap());
+    core.set_doc_named(&role_req_doc(&rogue), serde_json::to_value(&doc).unwrap());
 
     crate::role_consume::drain_studio(&stage, &mut docs, &dir, "acme", crate::live::now_ms())
         .await
@@ -568,6 +578,10 @@ async fn a_request_under_an_unissued_rid_is_ignored() {
             .iter()
             .any(|e| matches!(e.kind, EventKind::RoleProgress { .. })),
         "an unissued rid is ignored"
+    );
+    assert!(
+        core.doc_named(&role_ack_doc(&rogue)).is_none(),
+        "an unissued rid produces no ack document"
     );
 }
 
@@ -632,7 +646,7 @@ async fn the_token_never_appears_in_the_ledger_or_any_document() {
         None,
     )
     .unwrap();
-    post_drain_answer(&core, &stage, &dir, &mut docs, &rid, action)
+    post_drain_answer(&core, &stage, &dir, &mut docs, &token, action)
         .await
         .unwrap();
 
@@ -668,23 +682,24 @@ async fn a_restarted_stage_still_drains_a_running_roles_document() {
     seed(&dir);
     let core = FakeHcCore::spawn(root.join("hc.sock"), "core-a");
 
-    let (rid, _token) = {
+    let (_rid, token) = {
         let mut docs = RoleDocs::load(&dir);
         docs.issue("acme", "actor-t1-c1", "bl-acme-actor-t1-c1", 1)
             .unwrap()
     };
 
     // The role appends while no stage is running.
-    let link = link(&core, &rid).await;
-    let envelope = RoleEnvelope::new(
-        new_req_id(),
-        crate::live::now_ms(),
-        &RoleAction::Progress {
-            text: "buffered".into(),
-            progress_kind: Default::default(),
-        },
-    )
-    .unwrap();
+    let link = link(&core, &token).await;
+    let envelope = link
+        .sign(
+            new_req_id(),
+            crate::live::now_ms(),
+            &RoleAction::Progress {
+                text: "buffered".into(),
+                progress_kind: Default::default(),
+            },
+        )
+        .unwrap();
     link.append(&envelope).await.unwrap();
 
     // A fresh stage rebuilds the record from the hub file and drains it.
@@ -882,7 +897,7 @@ async fn a_director_token_review_names_its_task_and_appends_via_doc() {
     let core = FakeHcCore::spawn(root.join("hc.sock"), "core-a");
     let stage = stage_for(&core, &root, &dir, "director").await;
     let mut docs = RoleDocs::load(&dir);
-    let (rid, _token) = docs
+    let (_rid, token) = docs
         .issue("acme", "director", "bl-acme-director", 1)
         .unwrap();
 
@@ -895,7 +910,7 @@ async fn a_director_token_review_names_its_task_and_appends_via_doc() {
         findings: None,
         upstream_changes: None,
     };
-    let answer = post_drain_answer(&core, &stage, &dir, &mut docs, &rid, action)
+    let answer = post_drain_answer(&core, &stage, &dir, &mut docs, &token, action)
         .await
         .expect("the director review answered ok");
     assert!(!answer.is_empty(), "{answer}");
@@ -933,7 +948,7 @@ async fn a_director_token_cast_names_its_task() {
     let core = FakeHcCore::spawn(root.join("hc.sock"), "core-a");
     let stage = stage_for(&core, &root, &dir, "director").await;
     let mut docs = RoleDocs::load(&dir);
-    let (rid, _token) = docs
+    let (_rid, token) = docs
         .issue("acme", "director", "bl-acme-director", 1)
         .unwrap();
 
@@ -944,7 +959,7 @@ async fn a_director_token_cast_names_its_task() {
         priority: None,
         readonly: false,
     };
-    let answer = post_drain_answer(&core, &stage, &dir, &mut docs, &rid, action)
+    let answer = post_drain_answer(&core, &stage, &dir, &mut docs, &token, action)
         .await
         .expect("the director cast answered ok");
     assert!(!answer.is_empty(), "{answer}");
@@ -996,7 +1011,7 @@ async fn an_actor_cannot_move_its_task() {
     let core = FakeHcCore::spawn(root.join("hc.sock"), "core-a");
     let stage = stage_for(&core, &root, &dir, "actor-t1-c1").await;
     let mut docs = RoleDocs::load(&dir);
-    let (rid, _token) = docs
+    let (_rid, token) = docs
         .issue("acme", "actor-t1-c1", "bl-acme-actor-t1-c1", 1)
         .unwrap();
 
@@ -1010,7 +1025,7 @@ async fn an_actor_cannot_move_its_task() {
         checks: Vec::new(),
         usage: None,
     };
-    let _ = post_drain_answer(&core, &stage, &dir, &mut docs, &rid, action).await;
+    let _ = post_drain_answer(&core, &stage, &dir, &mut docs, &token, action).await;
 
     let (events, _) = crate::store::load_events(&dir).unwrap();
     let delivered = events
@@ -1102,4 +1117,751 @@ async fn a_drain_that_fails_twice_logs_one_line() {
         "the same line is not printed twice"
     );
     assert_eq!(stage.role_doc_logged.borrow().len(), 1);
+}
+
+// =====================================================================
+// B4 slice 6: the hub trusts only requests its own roles signed.
+// =====================================================================
+
+fn progress_count(dir: &Path) -> usize {
+    let (events, _) = crate::store::load_events(dir).unwrap();
+    events
+        .iter()
+        .filter(|e| matches!(e.kind, EventKind::RoleProgress { .. }))
+        .count()
+}
+
+fn push_and_drain<'a>(
+    core: &'a FakeHcCore,
+    stage: &'a Stage,
+    dir: &'a Path,
+    docs: &'a mut RoleDocs,
+    rid: &'a str,
+    raw: serde_json::Value,
+    now_ms: u64,
+) -> std::pin::Pin<Box<dyn std::future::Future<Output = Vec<backlot_model::role_wire::RoleAck>> + 'a>>
+{
+    Box::pin(async move {
+        let mut doc = RoleReqDoc {
+            schema: ROLE_REQ_SCHEMA.into(),
+            ..Default::default()
+        };
+        doc.queue.push(raw);
+        core.set_doc_named(&role_req_doc(rid), serde_json::to_value(&doc).unwrap());
+        crate::role_consume::drain_studio(stage, docs, dir, "acme", now_ms)
+            .await
+            .unwrap();
+        let (_, ack_val) = core
+            .doc_named(&role_ack_doc(rid))
+            .expect("an answer doc after refusal or execution");
+        serde_json::from_value::<RoleAckDoc>(ack_val).unwrap().acks
+    })
+}
+
+#[test]
+fn a_signed_cli_request_from_the_right_token_appends_via_doc() {
+    let root = tmp("signed-cli");
+    let dir = crate::store::studio_dir(&root, "acme");
+    seed(&dir);
+    let core = FakeHcCore::spawn(root.join("hc.sock"), "core-a");
+    let (rid, token) = {
+        let mut docs = RoleDocs::load(&dir);
+        docs.issue("acme", "actor-t1-c1", "bl-acme-actor-t1-c1", 1)
+            .unwrap()
+    };
+    let env = role_env(&token, &core.socket);
+
+    let sock = core.socket.clone();
+    let dir_c = dir.clone();
+    let root_c = root.to_path_buf();
+    let drainer = std::thread::spawn(move || {
+        crate::link::runtime().unwrap().block_on(async move {
+            let core_ep = Endpoint::Local(Local {
+                session: "fake".into(),
+                socket: sock.clone(),
+                holder_socket: sock.with_extension("holder.sock"),
+                state: PathBuf::from("/tmp/fake"),
+                config: PathBuf::from("/tmp/fake/config.toml"),
+            });
+            let client = Client::connect(&core_ep, None).await.unwrap();
+            let mut stage = Stage::for_test(client);
+            stage.base = root_c;
+            stage.cached.insert(
+                "acme".to_string(),
+                crate::store::load_state(&dir_c).unwrap(),
+            );
+            let mut docs = RoleDocs::load(&dir_c);
+            let deadline = std::time::Instant::now() + crate::role_client::DEFAULT_WAIT;
+            while std::time::Instant::now() < deadline {
+                if crate::role_consume::drain_studio(
+                    &stage,
+                    &mut docs,
+                    &dir_c,
+                    "acme",
+                    crate::live::now_ms(),
+                )
+                .await
+                .unwrap()
+                    > 0
+                {
+                    return;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+            }
+            panic!("timed out waiting for signed CLI request");
+        });
+    });
+
+    let argv: Vec<String> = ["progress", "signed from cli"]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+    let code = crate::role_dispatch::maybe_role(&argv, &env).expect("handled");
+    assert_eq!(format!("{code:?}"), "ExitCode(unix_exit_status(0))");
+    drainer.join().unwrap();
+
+    let (events, _) = crate::store::load_events(&dir).unwrap();
+    let prog = events
+        .iter()
+        .find(|e| matches!(&e.kind, EventKind::RoleProgress { text, .. } if text == "signed from cli"))
+        .expect("signed CLI progress appended");
+    assert_eq!(prog.by.role, "actor-t1-c1");
+    assert_eq!(prog.by.via.as_deref(), Some("doc"));
+    assert!(core.doc_named(&role_ack_doc(&rid)).is_some());
+}
+
+#[tokio::test]
+async fn an_unsigned_request_is_refused_and_appends_nothing() {
+    let root = tmp("unsigned");
+    let dir = crate::store::studio_dir(&root, "acme");
+    seed(&dir);
+    let core = FakeHcCore::spawn(root.join("hc.sock"), "core-a");
+    let stage = stage_on(&core, &root, &dir).await;
+    let mut docs = RoleDocs::load(&dir);
+    let (rid, _token) = docs
+        .issue("acme", "actor-t1-c1", "bl-acme-actor-t1-c1", 1)
+        .unwrap();
+
+    let now = crate::live::now_ms();
+    let unsigned = RoleEnvelope::new(
+        "unsigned-1",
+        now,
+        &RoleAction::Progress {
+            text: "forged".into(),
+            progress_kind: Default::default(),
+        },
+    )
+    .unwrap();
+    let acks = push_and_drain(
+        &core,
+        &stage,
+        &dir,
+        &mut docs,
+        &rid,
+        serde_json::to_value(&unsigned).unwrap(),
+        now,
+    )
+    .await;
+
+    assert_eq!(progress_count(&dir), 0, "unsigned request appends nothing");
+    let ack = acks.iter().find(|a| a.req_id == "unsigned-1").unwrap();
+    assert!(!ack.ok);
+    assert_eq!(ack.error.as_deref(), Some(AUTH_REFUSED));
+    assert!(!ack.error.as_deref().unwrap_or_default().contains(&rid));
+}
+
+#[tokio::test]
+async fn a_request_signed_with_another_roles_token_is_refused_and_appends_nothing() {
+    let root = tmp("other-role-token");
+    let dir = crate::store::studio_dir(&root, "acme");
+    seed(&dir);
+    let core = FakeHcCore::spawn(root.join("hc.sock"), "core-a");
+    let stage = stage_on(&core, &root, &dir).await;
+    let mut docs = RoleDocs::load(&dir);
+    let (actor_rid, _actor_token) = docs
+        .issue("acme", "actor-t1-c1", "bl-acme-actor-t1-c1", 1)
+        .unwrap();
+    let (_dir_rid, director_token) = docs
+        .issue("acme", "director", "bl-acme-director", 2)
+        .unwrap();
+
+    let now = crate::live::now_ms();
+    // Director signs for actor's rid with director's token.
+    let forged = RoleEnvelope::signed(
+        "cross-role-1",
+        now,
+        &actor_rid,
+        &role_key(&director_token),
+        &RoleAction::Progress {
+            text: "impersonated".into(),
+            progress_kind: Default::default(),
+        },
+    )
+    .unwrap();
+    let acks = push_and_drain(
+        &core,
+        &stage,
+        &dir,
+        &mut docs,
+        &actor_rid,
+        serde_json::to_value(&forged).unwrap(),
+        now,
+    )
+    .await;
+
+    assert_eq!(progress_count(&dir), 0, "cross-role token appends nothing");
+    let ack = acks.iter().find(|a| a.req_id == "cross-role-1").unwrap();
+    assert!(!ack.ok);
+    assert_eq!(ack.error.as_deref(), Some(AUTH_REFUSED));
+}
+
+#[tokio::test]
+async fn a_request_signed_with_a_wrong_key_is_refused_and_appends_nothing() {
+    let root = tmp("wrong-key");
+    let dir = crate::store::studio_dir(&root, "acme");
+    seed(&dir);
+    let core = FakeHcCore::spawn(root.join("hc.sock"), "core-a");
+    let stage = stage_on(&core, &root, &dir).await;
+    let mut docs = RoleDocs::load(&dir);
+    let (rid, _token) = docs
+        .issue("acme", "actor-t1-c1", "bl-acme-actor-t1-c1", 1)
+        .unwrap();
+
+    let now = crate::live::now_ms();
+    let wrong_key = [0x42u8; 32];
+    let forged = RoleEnvelope::signed(
+        "wrong-key-1",
+        now,
+        &rid,
+        &wrong_key,
+        &RoleAction::Progress {
+            text: "wrong key".into(),
+            progress_kind: Default::default(),
+        },
+    )
+    .unwrap();
+    let acks = push_and_drain(
+        &core,
+        &stage,
+        &dir,
+        &mut docs,
+        &rid,
+        serde_json::to_value(&forged).unwrap(),
+        now,
+    )
+    .await;
+
+    assert_eq!(progress_count(&dir), 0);
+    let ack = acks.iter().find(|a| a.req_id == "wrong-key-1").unwrap();
+    assert!(!ack.ok);
+    assert_eq!(ack.error.as_deref(), Some(AUTH_REFUSED));
+}
+
+#[tokio::test]
+async fn a_tampered_action_after_signing_is_refused_before_parsing_and_appends_nothing() {
+    let root = tmp("tampered-action");
+    let dir = crate::store::studio_dir(&root, "acme");
+    seed(&dir);
+    let core = FakeHcCore::spawn(root.join("hc.sock"), "core-a");
+    let stage = stage_on(&core, &root, &dir).await;
+    let mut docs = RoleDocs::load(&dir);
+    let (rid, token) = docs
+        .issue("acme", "actor-t1-c1", "bl-acme-actor-t1-c1", 1)
+        .unwrap();
+
+    let now = crate::live::now_ms();
+    let mut env = RoleEnvelope::signed(
+        "tamper-1",
+        now,
+        &rid,
+        &role_key(&token),
+        &RoleAction::Progress {
+            text: "original".into(),
+            progress_kind: Default::default(),
+        },
+    )
+    .unwrap();
+    env.action = serde_json::json!({ "kind": "progress", "text": "tampered" });
+    let acks = push_and_drain(
+        &core,
+        &stage,
+        &dir,
+        &mut docs,
+        &rid,
+        serde_json::to_value(&env).unwrap(),
+        now,
+    )
+    .await;
+    assert_eq!(progress_count(&dir), 0);
+    let ack = acks.iter().find(|a| a.req_id == "tamper-1").unwrap();
+    assert!(!ack.ok);
+    assert_eq!(ack.error.as_deref(), Some(AUTH_REFUSED));
+
+    // Also prove MAC verification runs BEFORE action parsing: an invalid/unparseable
+    // action with a bad MAC receives AUTH_REFUSED, never a parse error.
+    let mut unparseable = RoleEnvelope::signed(
+        "tamper-unparseable",
+        now,
+        &rid,
+        &role_key(&token),
+        &RoleAction::Progress {
+            text: "original".into(),
+            progress_kind: Default::default(),
+        },
+    )
+    .unwrap();
+    unparseable.action = serde_json::json!({ "kind": "not-a-valid-action" });
+    let acks = push_and_drain(
+        &core,
+        &stage,
+        &dir,
+        &mut docs,
+        &rid,
+        serde_json::to_value(&unparseable).unwrap(),
+        now,
+    )
+    .await;
+    let ack = acks
+        .iter()
+        .find(|a| a.req_id == "tamper-unparseable")
+        .unwrap();
+    assert!(!ack.ok);
+    assert_eq!(ack.error.as_deref(), Some(AUTH_REFUSED));
+
+    // Tampering with `req_id` or `ts_ms` after signing is refused too.
+    let mut tampered_id = RoleEnvelope::signed(
+        "tamper-id-orig",
+        now,
+        &rid,
+        &role_key(&token),
+        &RoleAction::Progress {
+            text: "original".into(),
+            progress_kind: Default::default(),
+        },
+    )
+    .unwrap();
+    tampered_id.req_id = "tamper-id-moved".into();
+    let acks = push_and_drain(
+        &core,
+        &stage,
+        &dir,
+        &mut docs,
+        &rid,
+        serde_json::to_value(&tampered_id).unwrap(),
+        now,
+    )
+    .await;
+    assert_eq!(
+        acks.iter()
+            .find(|a| a.req_id == "tamper-id-moved")
+            .unwrap()
+            .error
+            .as_deref(),
+        Some(AUTH_REFUSED)
+    );
+    assert_eq!(progress_count(&dir), 0);
+}
+
+#[tokio::test]
+async fn a_replayed_req_id_gets_stored_ack_and_bad_macs_cannot_evict_or_overwrite_it() {
+    let root = tmp("replay-hardening");
+    let dir = crate::store::studio_dir(&root, "acme");
+    seed(&dir);
+    let core = FakeHcCore::spawn(root.join("hc.sock"), "core-a");
+    let stage = stage_on(&core, &root, &dir).await;
+    let mut docs = RoleDocs::load(&dir);
+    let (rid, token) = docs
+        .issue("acme", "actor-t1-c1", "bl-acme-actor-t1-c1", 1)
+        .unwrap();
+
+    let now = crate::live::now_ms();
+    let signed = RoleEnvelope::signed(
+        "rep-1",
+        now,
+        &rid,
+        &role_key(&token),
+        &RoleAction::Progress {
+            text: "once".into(),
+            progress_kind: Default::default(),
+        },
+    )
+    .unwrap();
+    let signed_val = serde_json::to_value(&signed).unwrap();
+    let first_acks = push_and_drain(
+        &core,
+        &stage,
+        &dir,
+        &mut docs,
+        &rid,
+        signed_val.clone(),
+        now,
+    )
+    .await;
+    let first_ack = first_acks
+        .iter()
+        .find(|a| a.req_id == "rep-1")
+        .unwrap()
+        .clone();
+    assert!(first_ack.ok);
+    assert_eq!(progress_count(&dir), 1);
+
+    // An attacker sends an unsigned request with the same `req_id` and 65 more
+    // unsigned spam requests: none are remembered in `seen`, and none evict `rep-1`.
+    let mut doc = RoleReqDoc::default();
+    let mut forged = signed.clone();
+    forged.mac = None;
+    doc.queue.push(serde_json::to_value(&forged).unwrap());
+    for i in 0..=MAX_ROLE_ACKS {
+        let mut spam = RoleEnvelope::new(
+            format!("spam-{i}"),
+            now,
+            &RoleAction::Progress {
+                text: "spam".into(),
+                progress_kind: Default::default(),
+            },
+        )
+        .unwrap();
+        spam.mac = None;
+        doc.queue.push(serde_json::to_value(&spam).unwrap());
+    }
+    core.set_doc_named(&role_req_doc(&rid), serde_json::to_value(&doc).unwrap());
+    crate::role_consume::drain_studio(&stage, &mut docs, &dir, "acme", now)
+        .await
+        .unwrap();
+    assert_eq!(progress_count(&dir), 1);
+    assert_eq!(docs.cached_ack(&rid, "rep-1"), Some(first_ack.clone()));
+
+    // Now the legitimate role replays the genuine signed request (after clearing
+    // `bl.a.<rid>` so we observe the hub answering from `seen` again).
+    core.set_doc_named(
+        &role_ack_doc(&rid),
+        serde_json::to_value(RoleAckDoc::default()).unwrap(),
+    );
+    let replay_acks = push_and_drain(
+        &core,
+        &stage,
+        &dir,
+        &mut docs,
+        &rid,
+        signed_val.clone(),
+        now,
+    )
+    .await;
+    assert_eq!(progress_count(&dir), 1, "replay is never re-executed");
+    let replay_ack = replay_acks.iter().find(|a| a.req_id == "rep-1").unwrap();
+    assert_eq!(replay_ack, &first_ack);
+
+    // Even after >64 genuine requests inside the 120s window evict `rep-1`
+    // from `seen`, replaying `rep-1` still refuses re-execution.
+    for i in 0..=MAX_ROLE_ACKS {
+        let extra = RoleEnvelope::signed(
+            format!("burst-{i}"),
+            now,
+            &rid,
+            &role_key(&token),
+            &RoleAction::Progress {
+                text: format!("burst {i}"),
+                progress_kind: Default::default(),
+            },
+        )
+        .unwrap();
+        let _ = push_and_drain(
+            &core,
+            &stage,
+            &dir,
+            &mut docs,
+            &rid,
+            serde_json::to_value(&extra).unwrap(),
+            now,
+        )
+        .await;
+    }
+    let before = progress_count(&dir);
+    let _ = push_and_drain(&core, &stage, &dir, &mut docs, &rid, signed_val, now).await;
+    assert_eq!(
+        progress_count(&dir),
+        before,
+        "evicted within-window req_id still never re-executes"
+    );
+}
+
+#[tokio::test]
+async fn a_rid_from_before_a_relaunch_is_refused_after_it() {
+    let root = tmp("relaunch");
+    let dir = crate::store::studio_dir(&root, "acme");
+    seed(&dir);
+    let core = FakeHcCore::spawn(root.join("hc.sock"), "core-a");
+    let stage = stage_on(&core, &root, &dir).await;
+    let mut docs = RoleDocs::load(&dir);
+
+    let (old_rid, old_token) = docs
+        .issue("acme", "actor-t1-c1", "bl-acme-actor-t1-c1", 1)
+        .unwrap();
+    post_drain_answer(
+        &core,
+        &stage,
+        &dir,
+        &mut docs,
+        &old_token,
+        RoleAction::Progress {
+            text: "before relaunch".into(),
+            progress_kind: Default::default(),
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(progress_count(&dir), 1);
+
+    // Relaunch issues a fresh token and retires the old rid.
+    let (new_rid, new_token) = docs
+        .issue("acme", "actor-t1-c1", "bl-acme-actor-t1-c1", 2)
+        .unwrap();
+    assert_ne!(old_rid, new_rid);
+
+    // A signed request from the old token on the old rid is ignored after relaunch.
+    let now = crate::live::now_ms();
+    let old_req = RoleEnvelope::signed(
+        "after-relaunch-old",
+        now,
+        &old_rid,
+        &role_key(&old_token),
+        &RoleAction::Progress {
+            text: "stale launch".into(),
+            progress_kind: Default::default(),
+        },
+    )
+    .unwrap();
+    let mut doc = RoleReqDoc::default();
+    doc.queue.push(serde_json::to_value(&old_req).unwrap());
+    core.set_doc_named(&role_req_doc(&old_rid), serde_json::to_value(&doc).unwrap());
+    crate::role_consume::drain_studio(&stage, &mut docs, &dir, "acme", now)
+        .await
+        .unwrap();
+    assert_eq!(
+        progress_count(&dir),
+        1,
+        "old rid request is refused after relaunch"
+    );
+    let (_, old_ack_val) = core.doc_named(&role_ack_doc(&old_rid)).unwrap();
+    let old_acks: RoleAckDoc = serde_json::from_value(old_ack_val).unwrap();
+    assert!(
+        !old_acks
+            .acks
+            .iter()
+            .any(|a| a.req_id == "after-relaunch-old"),
+        "no ack is issued for retired rid"
+    );
+
+    // The new token's signed request on the new rid succeeds.
+    post_drain_answer(
+        &core,
+        &stage,
+        &dir,
+        &mut docs,
+        &new_token,
+        RoleAction::Progress {
+            text: "after relaunch".into(),
+            progress_kind: Default::default(),
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(progress_count(&dir), 2);
+}
+
+#[tokio::test]
+async fn a_record_without_k_is_treated_as_retired_and_relaunch_issues_a_fresh_token() {
+    let root = tmp("no-k-retired");
+    let dir = crate::store::studio_dir(&root, "acme");
+    seed(&dir);
+    let core = FakeHcCore::spawn(root.join("hc.sock"), "core-a");
+    let stage = stage_on(&core, &root, &dir).await;
+
+    let legacy_token = "00112233445566778899aabbccddeeff";
+    let legacy_rid = role_rid(legacy_token);
+    let legacy_file = serde_json::json!({
+        "schema": "backlot-role-docs/1",
+        "next_seq": 1,
+        "entries": {
+            &legacy_rid: {
+                "studio": "acme",
+                "role": "actor-t1-c1",
+                "terminal": "bl-acme-actor-t1-c1",
+                "address": "host-b/t1",
+                "launch_seq": 1,
+                "ts_ms": 100
+            }
+        }
+    });
+    std::fs::write(
+        dir.join("role-docs.json"),
+        serde_json::to_vec(&legacy_file).unwrap(),
+    )
+    .unwrap();
+
+    let mut docs = RoleDocs::load(&dir);
+    assert!(docs.record(&legacy_rid).is_none());
+
+    let now = crate::live::now_ms();
+    let req = RoleEnvelope::signed(
+        "legacy-1",
+        now,
+        &legacy_rid,
+        &role_key(legacy_token),
+        &RoleAction::Progress {
+            text: "from pre-slice-6".into(),
+            progress_kind: Default::default(),
+        },
+    )
+    .unwrap();
+    let mut doc = RoleReqDoc::default();
+    doc.queue.push(serde_json::to_value(&req).unwrap());
+    core.set_doc_named(
+        &role_req_doc(&legacy_rid),
+        serde_json::to_value(&doc).unwrap(),
+    );
+    crate::role_consume::drain_studio(&stage, &mut docs, &dir, "acme", now)
+        .await
+        .unwrap();
+    assert_eq!(progress_count(&dir), 0);
+    assert!(core.doc_named(&role_ack_doc(&legacy_rid)).is_none());
+
+    // Normal relaunch/resume path issues a fresh token with `k`, which works.
+    let (_fresh_rid, fresh_token) = docs
+        .issue("acme", "actor-t1-c1", "bl-acme-actor-t1-c1", now)
+        .unwrap();
+    post_drain_answer(
+        &core,
+        &stage,
+        &dir,
+        &mut docs,
+        &fresh_token,
+        RoleAction::Progress {
+            text: "fresh launch".into(),
+            progress_kind: Default::default(),
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(progress_count(&dir), 1);
+}
+
+#[tokio::test]
+async fn role_docs_is_0600_and_neither_token_nor_k_leaks_anywhere() {
+    let root = tmp("secrets-hygiene");
+    let dir = crate::store::studio_dir(&root, "acme");
+    seed(&dir);
+    let core = FakeHcCore::spawn(root.join("hc.sock"), "core-a");
+    let mut stage = stage_on(&core, &root, &dir).await;
+    let mut docs = RoleDocs::load(&dir);
+    let (rid, token) = docs
+        .issue("acme", "actor-t1-c1", "bl-acme-actor-t1-c1", 1)
+        .unwrap();
+    let k_hex = role_key_hex(&token);
+
+    let role_docs_path = dir.join("role-docs.json");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(&role_docs_path)
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o777;
+        assert_eq!(mode, 0o600, "role-docs.json must be mode 0600");
+    }
+    let role_docs_raw = std::fs::read_to_string(&role_docs_path).unwrap();
+    assert!(role_docs_raw.contains(&k_hex), "role-docs.json stores k");
+    assert!(
+        !role_docs_raw.contains(&token),
+        "role-docs.json never stores token"
+    );
+
+    // Exercise a signed deliver, status --json, and a bad-MAC refusal so both
+    // ok acks and error acks exist.
+    let report = root.join("report.md");
+    std::fs::write(&report, "# done\n").unwrap();
+    let deliver_action = to_action(
+        &Cmd::Deliver {
+            commits: Some("a..b".into()),
+            report,
+            checks: Vec::new(),
+            usage: None,
+        },
+        None,
+    )
+    .unwrap();
+    post_drain_answer(&core, &stage, &dir, &mut docs, &token, deliver_action)
+        .await
+        .unwrap();
+
+    let status_json = post_drain_answer(
+        &core,
+        &stage,
+        &dir,
+        &mut docs,
+        &token,
+        RoleAction::Status {
+            json: true,
+            all: false,
+        },
+    )
+    .await
+    .unwrap();
+
+    let now = crate::live::now_ms();
+    let bad = RoleEnvelope::new(
+        "bad-1",
+        now,
+        &RoleAction::Progress {
+            text: "bad".into(),
+            progress_kind: Default::default(),
+        },
+    )
+    .unwrap();
+    let _ = push_and_drain(
+        &core,
+        &stage,
+        &dir,
+        &mut docs,
+        &rid,
+        serde_json::to_value(&bad).unwrap(),
+        now,
+    )
+    .await;
+
+    // Reload cached state and build the Summary document.
+    stage
+        .cached
+        .insert("acme".to_string(), crate::store::load_state(&dir).unwrap());
+    let summary_json = serde_json::to_string(&stage.summary_view(&BTreeMap::new())).unwrap();
+    let ledger = std::fs::read_to_string(dir.join("events.jsonl")).unwrap();
+    let req_doc = core
+        .doc_named(&role_req_doc(&rid))
+        .map(|(_, v)| v.to_string())
+        .unwrap_or_default();
+    let ack_doc = core
+        .doc_named(&role_ack_doc(&rid))
+        .map(|(_, v)| v.to_string())
+        .unwrap_or_default();
+    let prompt_rendered = crate::prompts::render(
+        crate::prompts::template(crate::reconcile::RoleKind::Actor),
+        &BTreeMap::from([
+            ("studio".into(), "acme".into()),
+            ("role".into(), "actor-t1-c1".into()),
+            ("studio_dir".into(), dir.display().to_string()),
+        ]),
+    );
+
+    for (label, text) in [
+        ("ledger", ledger.as_str()),
+        ("summary", summary_json.as_str()),
+        ("status --json", status_json.as_str()),
+        ("bl.r doc", req_doc.as_str()),
+        ("bl.a acks", ack_doc.as_str()),
+        ("prompt", prompt_rendered.as_str()),
+    ] {
+        assert!(!text.contains(&token), "token leaked in {label}: {text}");
+        assert!(!text.contains(&k_hex), "k leaked in {label}: {text}");
+    }
 }

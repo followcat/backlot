@@ -38,7 +38,7 @@ async fn a_producer_token_opens_writes_and_reads_the_design() {
     let core = FakeHcCore::spawn(root.join("hc.sock"), "core-a");
     let stage = stage_for(&core, &root, &dir, "producer").await;
     let mut docs = RoleDocs::load(&dir);
-    let (rid, _token) = docs
+    let (_rid, token) = docs
         .issue("acme", "producer", "bl-acme-producer", 1)
         .unwrap();
 
@@ -48,7 +48,7 @@ async fn a_producer_token_opens_writes_and_reads_the_design() {
         &stage,
         &dir,
         &mut docs,
-        &rid,
+        &token,
         RoleAction::DesignOpen {
             req: None,
             suggest_skip: false,
@@ -66,7 +66,7 @@ async fn a_producer_token_opens_writes_and_reads_the_design() {
         ("director", DesignSlot::Buildability),
     ] {
         let mut docs = RoleDocs::load(&dir);
-        let (r1, _t) = docs
+        let (_r1, t1) = docs
             .issue("acme", role, &format!("bl-acme-{role}"), 2)
             .unwrap();
         let stage = stage_for(&core, &root, &dir, role).await;
@@ -75,7 +75,7 @@ async fn a_producer_token_opens_writes_and_reads_the_design() {
             &stage,
             &dir,
             &mut docs,
-            &r1,
+            &t1,
             RoleAction::DesignWrite {
                 slot,
                 refs: Vec::new(),
@@ -95,7 +95,7 @@ async fn a_producer_token_opens_writes_and_reads_the_design() {
         &stage,
         &dir,
         &mut docs,
-        &rid,
+        &token,
         RoleAction::DesignWrite {
             slot: DesignSlot::Summary,
             refs: Vec::new(),
@@ -114,7 +114,7 @@ async fn a_producer_token_opens_writes_and_reads_the_design() {
         &stage,
         &dir,
         &mut docs,
-        &rid,
+        &token,
         RoleAction::DesignShow {
             version: None,
             round: None,
@@ -170,7 +170,7 @@ async fn a_director_token_halts_and_resumes() {
     let core = FakeHcCore::spawn(root.join("hc.sock"), "core-a");
     let stage = stage_for(&core, &root, &dir, "director").await;
     let mut docs = RoleDocs::load(&dir);
-    let (rid, _token) = docs
+    let (_rid, token) = docs
         .issue("acme", "director", "bl-acme-director", 1)
         .unwrap();
 
@@ -179,7 +179,7 @@ async fn a_director_token_halts_and_resumes() {
         &stage,
         &dir,
         &mut docs,
-        &rid,
+        &token,
         RoleAction::Halt {
             reason: "wrong base".into(),
         },
@@ -201,7 +201,7 @@ async fn a_director_token_halts_and_resumes() {
         &stage,
         &dir,
         &mut docs,
-        &rid,
+        &token,
         RoleAction::Resume {
             note: Some("rebased".into()),
             false_positive: true,
@@ -242,7 +242,7 @@ async fn a_producer_token_decide_records_and_notifies() {
     let core = FakeHcCore::spawn(root.join("hc.sock"), "core-a");
     let stage = stage_for(&core, &root, &dir, "producer").await;
     let mut docs = RoleDocs::load(&dir);
-    let (rid, _token) = docs
+    let (_rid, token) = docs
         .issue("acme", "producer", "bl-acme-producer", 1)
         .unwrap();
 
@@ -251,7 +251,7 @@ async fn a_producer_token_decide_records_and_notifies() {
         &stage,
         &dir,
         &mut docs,
-        &rid,
+        &token,
         RoleAction::Decide {
             id: "AD-1".into(),
             body: "Use SQLite.\n".into(),
@@ -377,10 +377,10 @@ fn parity(role: &str, argv: &[&str]) {
     crate::link::runtime().unwrap().block_on(async {
         let stage = stage_for(&core, &root_t, &dir_t, role).await;
         let mut docs = RoleDocs::load(&dir_t);
-        let (rid, _token) = docs
+        let (_rid, token) = docs
             .issue("acme", role, &format!("bl-acme-{role}"), 1)
             .unwrap();
-        post_drain_answer(&core, &stage, &dir_t, &mut docs, &rid, action)
+        post_drain_answer(&core, &stage, &dir_t, &mut docs, &token, action)
             .await
             .unwrap_or_else(|e| panic!("token {argv:?}: {}", e.message()));
     });
@@ -529,10 +529,10 @@ fn parity_a_text_body_keeps_the_local_staged_name() {
     crate::link::runtime().unwrap().block_on(async {
         let stage = stage_for(&core, &root_t, &dir_t, "actor-t1-c1").await;
         let mut docs = RoleDocs::load(&dir_t);
-        let (rid, _t) = docs
+        let (_rid, token) = docs
             .issue("acme", "actor-t1-c1", "bl-acme-actor-t1-c1", 1)
             .unwrap();
-        post_drain_answer(&core, &stage, &dir_t, &mut docs, &rid, action)
+        post_drain_answer(&core, &stage, &dir_t, &mut docs, &token, action)
             .await
             .expect("token tell");
     });
@@ -595,14 +595,14 @@ async fn a_token_plan_publish_records_the_source_name_with_its_extension() {
     let core = FakeHcCore::spawn(root.join("hc.sock"), "core-a");
     let stage = stage_for(&core, &root, &dir, "writer").await;
     let mut docs = RoleDocs::load(&dir);
-    let (rid, _t) = docs.issue("acme", "writer", "bl-acme-writer", 1).unwrap();
+    let (_rid, token) = docs.issue("acme", "writer", "bl-acme-writer", 1).unwrap();
 
     post_drain_answer(
         &core,
         &stage,
         &dir,
         &mut docs,
-        &rid,
+        &token,
         RoleAction::PlanPublish {
             plan_kind: PlanKind::Plan,
             body: RoleBody::named("the plan\n", "acme-v2-plan.md"),
@@ -631,7 +631,7 @@ async fn a_token_deliver_report_records_the_source_name_with_its_extension() {
     let core = FakeHcCore::spawn(root.join("hc.sock"), "core-a");
     let stage = stage_for(&core, &root, &dir, "actor-t1-c1").await;
     let mut docs = RoleDocs::load(&dir);
-    let (rid, _t) = docs
+    let (_rid, token) = docs
         .issue("acme", "actor-t1-c1", "bl-acme-actor-t1-c1", 1)
         .unwrap();
 
@@ -640,7 +640,7 @@ async fn a_token_deliver_report_records_the_source_name_with_its_extension() {
         &stage,
         &dir,
         &mut docs,
-        &rid,
+        &token,
         RoleAction::Deliver {
             task: Some("t1".into()),
             commits: Some("a..b".into()),
@@ -674,25 +674,36 @@ async fn the_hub_refuses_a_crafted_body_name() {
     let core = FakeHcCore::spawn(root.join("hc.sock"), "core-a");
     let stage = stage_for(&core, &root, &dir, "writer").await;
     let mut docs = RoleDocs::load(&dir);
-    let (rid, _t) = docs.issue("acme", "writer", "bl-acme-writer", 1).unwrap();
+    let (rid, token) = docs.issue("acme", "writer", "bl-acme-writer", 1).unwrap();
 
-    // Post the request by hand, bypassing the role-side name check, as a
-    // crafted envelope would carry it.
-    let link = crate::role_docs_tests::link(&core, &rid).await;
+    // Post the request by hand, signed with the writer's token but bypassing
+    // the role-side name check, as a crafted envelope would carry it.
+    let link = crate::role_docs_tests::link(&core, &token).await;
     let action = RoleAction::PlanPublish {
         plan_kind: PlanKind::Plan,
         body: RoleBody::named("evil\n", "../x"),
     };
-    let envelope =
-        backlot_model::role_wire::RoleEnvelope::new("crafted-1", crate::live::now_ms(), &action)
-            .unwrap();
+    let envelope = link
+        .sign("crafted-1", crate::live::now_ms(), &action)
+        .unwrap();
     link.append(&envelope).await.unwrap();
     crate::role_consume::drain_studio(&stage, &mut docs, &dir, "acme", crate::live::now_ms())
         .await
         .unwrap();
 
-    // The request is answered with an error, and nothing was appended or
-    // written outside the studio.
+    // The request is answered with a name-validation error (passing MAC
+    // verification first), and nothing was appended or written outside the
+    // studio.
+    let (_, ack_val) = core
+        .doc_named(&backlot_model::role_wire::role_ack_doc(&rid))
+        .unwrap();
+    let acks: backlot_model::role_wire::RoleAckDoc = serde_json::from_value(ack_val).unwrap();
+    let ack = acks.acks.iter().find(|a| a.req_id == "crafted-1").unwrap();
+    assert!(!ack.ok);
+    assert_ne!(
+        ack.error.as_deref(),
+        Some(crate::role_consume::AUTH_REFUSED)
+    );
     let (events, _) = crate::store::load_events(&dir).unwrap();
     assert!(
         !events
@@ -763,10 +774,10 @@ fn parity_design_open_then_write_then_note() {
         crate::link::runtime().unwrap().block_on(async {
             let stage = stage_for(&core, &root_t, &dir_t, role).await;
             let mut docs = RoleDocs::load(&dir_t);
-            let (rid, _token) = docs
+            let (_rid, token) = docs
                 .issue("acme", role, &format!("bl-acme-{role}"), 1)
                 .unwrap();
-            post_drain_answer(&core, &stage, &dir_t, &mut docs, &rid, action)
+            post_drain_answer(&core, &stage, &dir_t, &mut docs, &token, action)
                 .await
                 .unwrap_or_else(|e| panic!("token {argv:?}: {}", e.message()));
         });
@@ -817,7 +828,7 @@ async fn a_director_token_clears_an_attention() {
     let core = FakeHcCore::spawn(root.join("hc.sock"), "core-a");
     let stage = stage_for(&core, &root, &dir, "director").await;
     let mut docs = RoleDocs::load(&dir);
-    let (rid, _token) = docs
+    let (_rid, token) = docs
         .issue("acme", "director", "bl-acme-director", 1)
         .unwrap();
 
@@ -826,7 +837,7 @@ async fn a_director_token_clears_an_attention() {
         &stage,
         &dir,
         &mut docs,
-        &rid,
+        &token,
         RoleAction::AttentionClear { target: seq },
     )
     .await
@@ -856,7 +867,7 @@ async fn a_director_token_corrects_a_recorded_event() {
     let core = FakeHcCore::spawn(root.join("hc.sock"), "core-a");
     let stage = stage_for(&core, &root, &dir, "director").await;
     let mut docs = RoleDocs::load(&dir);
-    let (rid, _token) = docs
+    let (_rid, token) = docs
         .issue("acme", "director", "bl-acme-director", 1)
         .unwrap();
 
@@ -867,7 +878,7 @@ async fn a_director_token_corrects_a_recorded_event() {
         &stage,
         &dir,
         &mut docs,
-        &rid,
+        &token,
         RoleAction::Correct {
             event: created,
             reason: "typo".into(),
@@ -927,7 +938,7 @@ async fn a_director_token_closes_a_held_role() {
     );
     let stage = stage_for(&core, &root, &dir, "director").await;
     let mut docs = RoleDocs::load(&dir);
-    let (rid, _token) = docs
+    let (_rid, token) = docs
         .issue("acme", "director", "bl-acme-director", 1)
         .unwrap();
 
@@ -936,7 +947,7 @@ async fn a_director_token_closes_a_held_role() {
         &stage,
         &dir,
         &mut docs,
-        &rid,
+        &token,
         RoleAction::Close {
             person: "actor-t1-c1".into(),
         },
@@ -985,7 +996,7 @@ async fn a_director_token_reopens_a_closed_role() {
     }
     let stage = stage_for(&core, &root, &dir, "director").await;
     let mut docs = RoleDocs::load(&dir);
-    let (rid, _token) = docs
+    let (_rid, token) = docs
         .issue("acme", "director", "bl-acme-director", 1)
         .unwrap();
 
@@ -994,7 +1005,7 @@ async fn a_director_token_reopens_a_closed_role() {
         &stage,
         &dir,
         &mut docs,
-        &rid,
+        &token,
         RoleAction::Reopen {
             person: "actor-t1-c1".into(),
         },
@@ -1022,7 +1033,7 @@ async fn a_report_show_read_returns_the_file_verbatim() {
     let core = FakeHcCore::spawn(root.join("hc.sock"), "core-a");
     let stage = stage_for(&core, &root, &dir, "producer").await;
     let mut docs = RoleDocs::load(&dir);
-    let (rid, _token) = docs
+    let (_rid, token) = docs
         .issue("acme", "producer", "bl-acme-producer", 1)
         .unwrap();
 
@@ -1031,7 +1042,7 @@ async fn a_report_show_read_returns_the_file_verbatim() {
         &stage,
         &dir,
         &mut docs,
-        &rid,
+        &token,
         RoleAction::ReportShow {
             file: "reports/1-report.md".into(),
         },
@@ -1054,7 +1065,7 @@ async fn a_role_refused_verb_uses_the_hub_wording_and_posts_nothing() {
     let core = FakeHcCore::spawn(root.join("hc.sock"), "core-a");
     let stage = stage_for(&core, &root, &dir, "producer").await;
     let mut docs = RoleDocs::load(&dir);
-    let (rid, _token) = docs
+    let (_rid, token) = docs
         .issue("acme", "producer", "bl-acme-producer", 1)
         .unwrap();
 
@@ -1065,7 +1076,7 @@ async fn a_role_refused_verb_uses_the_hub_wording_and_posts_nothing() {
         &stage,
         &dir,
         &mut docs,
-        &rid,
+        &token,
         RoleAction::Priority {
             task: Some("t1".into()),
             level: Priority::High,
