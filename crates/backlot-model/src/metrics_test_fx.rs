@@ -168,12 +168,14 @@ pub(crate) fn acme_events() -> Vec<Event> {
             summary: "null check".into(),
             severity: Severity::High,
             cause: Cause::DeliveryDefect,
+            evidence: None,
         },
         Finding {
             id: "F2".into(),
             summary: "rename".into(),
             severity: Severity::Low,
             cause: Cause::DeliveryDefect,
+            evidence: None,
         },
     ];
     vec![

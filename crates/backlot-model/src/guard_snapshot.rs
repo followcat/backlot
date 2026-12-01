@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::permit::{PermitKind, PermitScope};
 use crate::push_policy::PushPolicy;
-use crate::state::{StudioState, actor_task};
+use crate::state::{StudioState, TaskStatus, actor_task};
 
 /// Current on-disk snapshot format version. Unknown schemas fail closed.
 pub const GUARD_SNAPSHOT_SCHEMA: u32 = 1;
@@ -52,6 +52,9 @@ pub struct GuardSnapshot {
     /// Task IDs whose kind is `"audit"` or whose latest cast is `"readonly"`.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub audit_tasks: BTreeSet<String>,
+    /// Task IDs currently `pending_supervision` (integration blocked until audit completes).
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub pending_supervision_tasks: BTreeSet<String>,
     /// Task ID → active candidate name (used for `permit::role_key`).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub task_candidates: BTreeMap<String, String>,
@@ -113,6 +116,13 @@ impl GuardSnapshot {
             .map(|(id, _)| id.clone())
             .collect();
 
+        let pending_supervision_tasks = state
+            .tasks
+            .iter()
+            .filter(|(_, t)| t.status == TaskStatus::PendingSupervision)
+            .map(|(id, _)| id.clone())
+            .collect();
+
         let task_candidates = state
             .tasks
             .iter()
@@ -163,6 +173,7 @@ impl GuardSnapshot {
             no_git: cfg.no_git,
             readonly_roles,
             audit_tasks,
+            pending_supervision_tasks,
             task_candidates,
             path_permits,
             remote_permits,
@@ -180,6 +191,7 @@ impl GuardSnapshot {
             && self.no_git == other.no_git
             && self.readonly_roles == other.readonly_roles
             && self.audit_tasks == other.audit_tasks
+            && self.pending_supervision_tasks == other.pending_supervision_tasks
             && self.task_candidates == other.task_candidates
             && self.path_permits == other.path_permits
             && self.remote_permits == other.remote_permits

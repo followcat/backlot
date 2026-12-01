@@ -196,6 +196,12 @@ pub enum Refusal {
         task: String,
         why: &'static str,
     },
+    /// Blocking `changes-requested` verdict on an audit requires evidence.
+    AuditVerdictNeedsEvidence {
+        task: String,
+    },
+    /// Invalid supervision/audit/dispute transition.
+    SupervisionRefused(String),
     /// A `role.recast` would leave a runner cap unable to seat the
     /// studio's fixed roles.
     LimitsUnseated {
@@ -511,6 +517,13 @@ impl fmt::Display for Refusal {
                     "audit/readonly task '{task}' cannot be integrated ({why})"
                 )
             }
+            Refusal::AuditVerdictNeedsEvidence { task } => {
+                write!(
+                    f,
+                    "audit '{task}' changes-requested verdict requires at least one finding with evidence"
+                )
+            }
+            Refusal::SupervisionRefused(msg) => f.write_str(msg),
             Refusal::LimitsUnseated { runner, cap } => write!(
                 f,
                 "limits.{runner} = {cap} would leave the studio's fixed roles unseated"

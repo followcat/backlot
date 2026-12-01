@@ -101,6 +101,7 @@ fn the_finding() -> Finding {
         summary: "edge case".into(),
         severity: Severity::Medium,
         cause: Cause::DeliveryDefect,
+        evidence: None,
     }
 }
 

@@ -420,6 +420,13 @@ pub fn apply(state: &mut StudioState, event: &Event) {
                     closed_ts_ms: None,
                     closed_seq: None,
                     actor_started_ms: None,
+                    supervised: false,
+                    audit_for: None,
+                    pending_supervision: None,
+                    latest_supervision: None,
+                    supervision_events: Vec::new(),
+                    disputed_audits: std::collections::BTreeSet::new(),
+                    audit_verdicts: Vec::new(),
                 },
             );
             state
@@ -487,6 +494,8 @@ pub fn apply(state: &mut StudioState, event: &Event) {
                     requirement_version: *requirement_version,
                     checks: checks.clone(),
                     usage: usage.clone(),
+                    by: event.by.role.clone(),
+                    candidate: t.cast.as_ref().map(|c| c.candidate.clone()),
                     seq,
                     ts_ms: ts,
                 });
@@ -535,7 +544,30 @@ pub fn apply(state: &mut StudioState, event: &Event) {
             findings,
             upstream_changes,
         } => {
+            let supervised = matches!(verdict, Verdict::Accepted | Verdict::PartiallyAccepted)
+                && state
+                    .tasks
+                    .get(task)
+                    .filter(|t| {
+                        t.status != TaskStatus::AtCap
+                            && t.latest_supervision
+                                .as_ref()
+                                .is_none_or(|o| o.delivery != *delivery)
+                    })
+                    .and_then(|t| {
+                        t.deliveries
+                            .iter()
+                            .find(|d| d.n == *delivery)
+                            .map(|d| crate::supervise::should_supervise(state, t, d))
+                    })
+                    .unwrap_or(false);
             if let Some(t) = state.tasks.get_mut(task) {
+                let d_seq = t
+                    .deliveries
+                    .iter()
+                    .find(|d| d.n == *delivery)
+                    .map(|d| d.seq)
+                    .unwrap_or(seq);
                 t.reviews.push(ReviewRecord {
                     delivery: *delivery,
                     reviewer: reviewer.clone(),
@@ -543,9 +575,24 @@ pub fn apply(state: &mut StudioState, event: &Event) {
                     conclusion: conclusion.clone(),
                     findings: findings.clone(),
                     upstream_changes: upstream_changes.clone(),
+                    supervised,
                     seq,
                     ts_ms: ts,
                 });
+                if supervised {
+                    t.pending_supervision = Some(PendingSupervision {
+                        delivery: *delivery,
+                        delivery_seq: d_seq,
+                        review_seq: seq,
+                        verdict: *verdict,
+                        conclusion: conclusion.clone(),
+                        upstream_changes: upstream_changes.clone(),
+                        audit_task: None,
+                        audit_failures: 0,
+                    });
+                } else {
+                    t.pending_supervision = None;
+                }
                 t.last_ts_ms = ts;
                 state.targets.insert(
                     seq,
@@ -947,6 +994,153 @@ pub fn apply(state: &mut StudioState, event: &Event) {
         EventKind::StudioCoach { muted, .. } => {
             state.coach_muted = *muted;
             state.targets.insert(seq, SeqTarget::Studio);
+        }
+        EventKind::TaskSupervised { task } => {
+            if let Some(t) = state.tasks.get_mut(task) {
+                t.supervised = true;
+                t.last_ts_ms = ts;
+            }
+        }
+        EventKind::SupervisionStarted {
+            task,
+            delivery,
+            review_seq,
+            audit_task,
+        } => {
+            if let Some(t) = state.tasks.get_mut(task) {
+                if let Some(p) = &mut t.pending_supervision {
+                    p.audit_task = Some(audit_task.clone());
+                }
+                t.last_ts_ms = ts;
+            }
+            if let Some(at) = state.tasks.get_mut(audit_task) {
+                at.audit_for = Some(AuditTarget {
+                    task: task.clone(),
+                    delivery: *delivery,
+                    review_seq: *review_seq,
+                });
+                at.last_ts_ms = ts;
+            }
+        }
+        EventKind::SupervisionRetry { task, .. } => {
+            if let Some(t) = state.tasks.get_mut(task) {
+                if let Some(p) = &mut t.pending_supervision {
+                    p.audit_failures += 1;
+                }
+                t.last_ts_ms = ts;
+            }
+        }
+        EventKind::SupervisionVerdict {
+            task,
+            verdict,
+            report,
+            findings,
+            usage,
+        } => {
+            if let Some(u) = usage {
+                state.usage.add(u);
+            }
+            let target = if let Some(at) = state.tasks.get_mut(task) {
+                at.audit_verdicts.push(AuditReportRecord {
+                    verdict: *verdict,
+                    report: report.clone(),
+                    findings: findings.clone(),
+                    usage: usage.clone(),
+                    seq,
+                    ts_ms: ts,
+                });
+                at.last_ts_ms = ts;
+                reduce_task(at, cap);
+                at.audit_for.clone()
+            } else {
+                None
+            };
+            if let Some(AuditTarget {
+                task: build_id,
+                delivery,
+                review_seq,
+            }) = target
+                && let Some(bt) = state.tasks.get_mut(&build_id)
+            {
+                let step = match verdict {
+                    AuditVerdict::Pass => SupervisionStep::Passed,
+                    AuditVerdict::ChangesRequested => SupervisionStep::ChangesRequested,
+                };
+                bt.supervision_events.push(SupervisionEventRecord {
+                    step,
+                    seq,
+                    ts_ms: ts,
+                });
+                bt.latest_supervision = Some(SupervisionOutcome {
+                    audit_task: task.clone(),
+                    delivery,
+                    review_seq,
+                    verdict: *verdict,
+                    verdict_seq: seq,
+                    report: report.clone(),
+                    findings: findings.clone(),
+                    disputed: false,
+                    dispute_seq: None,
+                    dispute_reason: None,
+                    dispute_decision: None,
+                });
+                bt.pending_supervision = None;
+                bt.last_ts_ms = ts;
+                reduce_task(bt, cap);
+            }
+        }
+        EventKind::SupervisionSkipped { task, .. } => {
+            if let Some(t) = state.tasks.get_mut(task) {
+                t.supervision_events.push(SupervisionEventRecord {
+                    step: SupervisionStep::Skipped,
+                    seq,
+                    ts_ms: ts,
+                });
+                t.pending_supervision = None;
+                t.last_ts_ms = ts;
+                reduce_task(t, cap);
+            }
+        }
+        EventKind::TaskDisputed {
+            task,
+            audit_task,
+            reason,
+            ..
+        } => {
+            if let Some(t) = state.tasks.get_mut(task) {
+                t.disputed_audits.insert(audit_task.clone());
+                if let Some(o) = &mut t.latest_supervision {
+                    o.disputed = true;
+                    o.dispute_seq = Some(seq);
+                    o.dispute_reason = Some(reason.clone());
+                }
+                t.supervision_events.push(SupervisionEventRecord {
+                    step: SupervisionStep::Disputed,
+                    seq,
+                    ts_ms: ts,
+                });
+                t.last_ts_ms = ts;
+                reduce_task(t, cap);
+            }
+        }
+        EventKind::DisputeDecided { task, decision, .. } => {
+            if let Some(t) = state.tasks.get_mut(task) {
+                if let Some(o) = &mut t.latest_supervision {
+                    o.dispute_decision = Some(*decision);
+                }
+                let step = match decision {
+                    DisputeDecision::Uphold => SupervisionStep::DisputeUphold,
+                    DisputeDecision::Overrule => SupervisionStep::DisputeOverrule,
+                };
+                t.supervision_events.push(SupervisionEventRecord {
+                    step,
+                    seq,
+                    ts_ms: ts,
+                });
+                t.pending_supervision = None;
+                t.last_ts_ms = ts;
+                reduce_task(t, cap);
+            }
         }
         EventKind::Unknown { .. } => {}
     }

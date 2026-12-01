@@ -525,13 +525,34 @@ pub enum RoleAction {
         delivery: u32,
         findings: RoleBody,
     },
-    /// `task new --title <t> --kind <k> --acceptance-file <file>`.
+    /// `verdict [--task <t>] --verdict pass|changes-requested --report <f|-> [--findings <json>]`.
+    Verdict {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        task: Option<String>,
+        verdict: crate::supervise::AuditVerdict,
+        report: RoleBody,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        findings: Option<RoleBody>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        usage: Option<Usage>,
+    },
+    /// `dispute --task <t> --reason <r>`.
+    Dispute {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        task: Option<String>,
+        reason: String,
+    },
+    /// `task supervise --task <t>`.
+    TaskSupervise { task: String },
+    /// `task new --title <t> --kind <k> --acceptance-file <file> [--supervised]`.
     TaskNew {
         title: String,
         task_kind: String,
         acceptance: RoleBody,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         depends_on: Vec<String>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        supervised: bool,
     },
     /// `task pause|resume|abandon --task <t> --reason <r>`.
     TaskState {
@@ -861,6 +882,25 @@ mod tests {
             RoleAction::AskRemote {
                 hosts: vec!["host-a".into(), "host-b".into()],
                 why: Some("check logs".into()),
+            },
+            RoleAction::TaskNew {
+                title: "add feature".into(),
+                task_kind: "feature".into(),
+                acceptance: body("accept"),
+                depends_on: vec!["t0".into()],
+                supervised: true,
+            },
+            RoleAction::TaskSupervise { task: "t1".into() },
+            RoleAction::Verdict {
+                task: Some("t2".into()),
+                verdict: crate::supervise::AuditVerdict::ChangesRequested,
+                report: RoleBody::unnamed("verdict body"),
+                findings: Some(body("findings.json")),
+                usage: None,
+            },
+            RoleAction::Dispute {
+                task: Some("t1".into()),
+                reason: "edge case handled".into(),
             },
         ];
         for action in actions {

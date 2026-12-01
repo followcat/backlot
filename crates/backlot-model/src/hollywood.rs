@@ -14,7 +14,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::event::{ActorIdentity, ApprovalDecision, EventBy, Priority};
+use crate::event::{ActorIdentity, ApprovalDecision, EventBy, Finding, Priority};
 pub use crate::hollywood_snapshot::{CardSnapshot, SnapshotFile, sha256, sha256_hex};
 use crate::state::{RoleLifecycle, StudioState, TaskStatus};
 
@@ -435,6 +435,19 @@ pub enum CardAction {
         command: String,
         source_seq: u64,
     },
+    /// Person decision card for a director's dispute of a `changes-requested` supervisor audit.
+    /// Applying overrules the supervisor (completes accept); cancelling upholds (triggers rework).
+    Dispute {
+        studio: String,
+        task: String,
+        delivery: u32,
+        audit_task: String,
+        range: String,
+        reason: String,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        findings: Vec<Finding>,
+        source_seq: u64,
+    },
 }
 
 fn cap_remote_summary_cmd(raw: &str) -> String {
@@ -476,7 +489,8 @@ impl CardAction {
             | CardAction::ReopenStudio { studio }
             | CardAction::Outward { studio, .. }
             | CardAction::RepoNote { studio, .. }
-            | CardAction::RemoteAccess { studio, .. } => studio,
+            | CardAction::RemoteAccess { studio, .. }
+            | CardAction::Dispute { studio, .. } => studio,
             CardAction::Setup { .. } => "hollywood",
         }
     }
@@ -524,6 +538,18 @@ impl CardAction {
                 hosts.join(", "),
                 cap_remote_summary_cmd(&crate::redact::redact_command(command))
             ),
+            CardAction::Dispute {
+                task,
+                delivery,
+                range,
+                ..
+            } => {
+                if range.trim().is_empty() {
+                    format!("dispute {task} d{delivery} (apply=overrule, cancel=uphold)")
+                } else {
+                    format!("dispute {task} d{delivery} ({range}) (apply=overrule, cancel=uphold)")
+                }
+            }
         }
     }
 
@@ -627,6 +653,13 @@ pub enum CardBase {
     },
     /// The role key still lacks a `PermitKind::Remote` grant for those hosts.
     MissingRemoteGrants,
+    /// Open supervisor dispute awaiting person decision on `(studio, task, delivery, audit_task)`.
+    DisputePending {
+        studio: String,
+        task: String,
+        delivery: u32,
+        audit_task: String,
+    },
 }
 
 // ── Staleness ──────────────────────────────────────────────────
@@ -653,6 +686,51 @@ pub fn stale(action: &CardAction, base: &CardBase, studio: Option<&StudioState>)
                     "{role} already has remote access to {}",
                     hosts.join(", ")
                 ));
+            }
+            None
+        }
+        CardBase::DisputePending {
+            studio: bstudio,
+            task: btask,
+            delivery: bdel,
+            audit_task: baudit,
+        } => {
+            let CardAction::Dispute {
+                studio: astudio,
+                task: atask,
+                delivery: adel,
+                audit_task: aaudit,
+                ..
+            } = action
+            else {
+                return Some("base does not match the action".into());
+            };
+            if (bstudio, btask, bdel, baudit) != (astudio, atask, adel, aaudit) {
+                return Some("base does not match the action".into());
+            }
+            let Some(s) = studio else {
+                return Some(format!("no studio '{name}'"));
+            };
+            if s.finished.is_some() {
+                return Some(format!("studio '{name}' is finished"));
+            }
+            let Some(t) = s.tasks.get(btask) else {
+                return Some(format!("no task '{btask}'"));
+            };
+            if t.status != TaskStatus::PendingSupervision {
+                return Some(format!(
+                    "task '{btask}' is {}, not pending supervision",
+                    status_str(t.status)
+                ));
+            }
+            let open = t.latest_supervision.as_ref().is_some_and(|o| {
+                o.disputed
+                    && o.dispute_decision.is_none()
+                    && o.audit_task == *baudit
+                    && o.delivery == *bdel
+            });
+            if !open {
+                return Some(format!("dispute on '{btask}' is no longer open"));
             }
             None
         }
@@ -872,6 +950,20 @@ pub fn supersedes(new: &CardAction, old: &CardAction) -> bool {
                 ..
             },
         ) => nr == or && ne == oe,
+        (
+            CardAction::Dispute {
+                studio: ns,
+                task: nt,
+                audit_task: na,
+                ..
+            },
+            CardAction::Dispute {
+                studio: os,
+                task: ot,
+                audit_task: oa,
+                ..
+            },
+        ) => ns == os && nt == ot && na == oa,
         _ => false,
     }
 }
@@ -943,6 +1035,7 @@ pub fn status_str(s: TaskStatus) -> &'static str {
         TaskStatus::Created => "created",
         TaskStatus::Running => "running",
         TaskStatus::Delivered => "delivered",
+        TaskStatus::PendingSupervision => "pending supervision",
         TaskStatus::Accepted => "accepted",
         TaskStatus::PartiallyAccepted => "partially accepted",
         TaskStatus::Paused => "paused",

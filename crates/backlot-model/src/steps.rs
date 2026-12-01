@@ -113,7 +113,13 @@ fn closed_seq(t: &Task) -> u64 {
             .map(|c| c.seq)
             .chain(t.deliveries.iter().map(|d| d.seq))
             .chain(t.reviews.iter().map(|r| r.seq))
-            .chain(t.state_changes.iter().map(|s| s.seq))
+            .chain(
+                t.state_changes
+                    .iter()
+                    .map(|s| s.seq)
+                    .chain(t.supervision_events.iter().map(|s| s.seq))
+                    .chain(t.audit_verdicts.iter().map(|a| a.seq)),
+            )
             .max()
             .unwrap_or(t.created_seq)
     })
@@ -136,6 +142,18 @@ fn running_since(t: &Task) -> (u64, u64) {
             t.state_changes
                 .iter()
                 .filter(|s| s.resumed_to == Some(TaskStatus::Running))
+                .map(|s| (s.seq, s.ts_ms)),
+        )
+        .chain(
+            t.supervision_events
+                .iter()
+                .filter(|s| {
+                    matches!(
+                        s.step,
+                        crate::state::SupervisionStep::ChangesRequested
+                            | crate::state::SupervisionStep::DisputeUphold
+                    )
+                })
                 .map(|s| (s.seq, s.ts_ms)),
         )
         .max_by_key(|(s, _)| *s)
@@ -255,16 +273,29 @@ pub fn next_steps(state: &StudioState) -> Vec<Step> {
         match t.status {
             TaskStatus::Running => {
                 let (seq, ts) = running_since(t);
-                out.push(Step {
-                    key: seq,
-                    label: format!("deliver {}", t.id),
-                    owner: actor_key(t),
-                    command: format!(
-                        "backlot deliver --task {} --commits <A..B> --report <file>",
-                        t.id
-                    ),
-                    since_ms: ts,
-                });
+                if t.audit_for.is_some() {
+                    out.push(Step {
+                        key: seq,
+                        label: format!("verdict {}", t.id),
+                        owner: actor_key(t),
+                        command: format!(
+                            "backlot verdict --task {} --verdict pass|changes-requested --report -",
+                            t.id
+                        ),
+                        since_ms: ts,
+                    });
+                } else {
+                    out.push(Step {
+                        key: seq,
+                        label: format!("deliver {}", t.id),
+                        owner: actor_key(t),
+                        command: format!(
+                            "backlot deliver --task {} --commits <A..B> --report <file>",
+                            t.id
+                        ),
+                        since_ms: ts,
+                    });
+                }
             }
             // The latest delivery still awaits its review. While the
             // cast declares checks the step waits for the stage's
@@ -306,21 +337,42 @@ pub fn next_steps(state: &StudioState) -> Vec<Step> {
             // Past the cap the call is the producer's: accept with
             // the gaps named, rescope or recast.
             TaskStatus::AtCap => {
-                let r = t
+                let review_trigger = t
                     .reviews
                     .iter()
                     .filter(|r| r.verdict == Verdict::ChangesRequested)
-                    .max_by_key(|r| r.seq);
-                if let Some(r) = r {
+                    .max_by_key(|r| r.seq)
+                    .map(|r| (r.seq, r.ts_ms, r.delivery));
+                let sup_trigger = t
+                    .supervision_events
+                    .iter()
+                    .filter(|s| {
+                        matches!(
+                            s.step,
+                            crate::state::SupervisionStep::ChangesRequested
+                                | crate::state::SupervisionStep::DisputeUphold
+                        )
+                    })
+                    .max_by_key(|s| s.seq)
+                    .and_then(|s| {
+                        t.latest_supervision
+                            .as_ref()
+                            .map(|o| (s.seq, s.ts_ms, o.delivery))
+                    });
+                let trigger = match (review_trigger, sup_trigger) {
+                    (Some(a), Some(b)) => Some(if b.0 > a.0 { b } else { a }),
+                    (a, b) => a.or(b),
+                };
+                if let Some((seq, ts, delivery)) = trigger {
                     out.push(Step {
-                        key: r.seq,
+                        key: seq,
                         label: format!("{} at cap", t.id),
                         owner: "producer".into(),
                         command: format!(
                             "backlot review --task {} --delivery {} --verdict partially-accepted --conclusion <text> (or rescope/recast)",
-                            t.id, r.delivery
+                            t.id, delivery
                         ),
-                        since_ms: r.ts_ms,
+                        since_ms: ts,
                     });
                 }
             }

@@ -18,6 +18,7 @@ fn task_status_label(status: TaskStatus) -> &'static str {
         TaskStatus::Created => "created",
         TaskStatus::Running => "running",
         TaskStatus::Delivered => "delivered",
+        TaskStatus::PendingSupervision => "pending_supervision",
         TaskStatus::Accepted => "accepted",
         TaskStatus::PartiallyAccepted => "partially_accepted",
         TaskStatus::Paused => "paused",

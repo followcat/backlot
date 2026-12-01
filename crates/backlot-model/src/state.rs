@@ -85,6 +85,7 @@ pub enum TaskStatus {
     Created,
     Running,
     Delivered,
+    PendingSupervision,
     Accepted,
     PartiallyAccepted,
     Paused,
@@ -156,6 +157,10 @@ pub struct DeliveryRecord {
     /// delivery carried none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub usage: Option<Usage>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub by: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub candidate: Option<String>,
     pub seq: u64,
     pub ts_ms: u64,
 }
@@ -196,6 +201,80 @@ pub struct ReviewRecord {
     pub conclusion: String,
     pub findings: Vec<Finding>,
     pub upstream_changes: Vec<UpstreamChange>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub supervised: bool,
+    pub seq: u64,
+    pub ts_ms: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AuditTarget {
+    pub task: String,
+    pub delivery: u32,
+    pub review_seq: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PendingSupervision {
+    pub delivery: u32,
+    pub delivery_seq: u64,
+    pub review_seq: u64,
+    pub verdict: Verdict,
+    pub conclusion: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub upstream_changes: Vec<UpstreamChange>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub audit_task: Option<String>,
+    #[serde(default)]
+    pub audit_failures: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SupervisionOutcome {
+    pub audit_task: String,
+    pub delivery: u32,
+    pub review_seq: u64,
+    pub verdict: AuditVerdict,
+    pub verdict_seq: u64,
+    pub report: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub findings: Vec<Finding>,
+    #[serde(default)]
+    pub disputed: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dispute_seq: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dispute_reason: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dispute_decision: Option<DisputeDecision>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SupervisionStep {
+    Passed,
+    ChangesRequested,
+    Skipped,
+    Disputed,
+    DisputeUphold,
+    DisputeOverrule,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SupervisionEventRecord {
+    pub step: SupervisionStep,
+    pub seq: u64,
+    pub ts_ms: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AuditReportRecord {
+    pub verdict: AuditVerdict,
+    pub report: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub findings: Vec<Finding>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub usage: Option<Usage>,
     pub seq: u64,
     pub ts_ms: u64,
 }
@@ -283,6 +362,27 @@ pub struct Task {
     /// nothing before it, and a recast does not rewind it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub actor_started_ms: Option<u64>,
+    /// Marked for supervision under `review = "requested"` (`task.supervised`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub supervised: bool,
+    /// When this task is an automated supervision audit, points at `(task, delivery, review_seq)`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub audit_for: Option<AuditTarget>,
+    /// Active pending supervision episode while waiting on audit or dispute.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pending_supervision: Option<PendingSupervision>,
+    /// Most recent supervision outcome (including audit findings and any dispute state).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub latest_supervision: Option<SupervisionOutcome>,
+    /// Supervision lifecycle events on this build task (`seq`, `ts_ms`, `step`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub supervision_events: Vec<SupervisionEventRecord>,
+    /// Audit task ids already disputed once (enforces one dispute per audit).
+    #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
+    pub disputed_audits: std::collections::BTreeSet<String>,
+    /// Delivered verdicts recorded when this task is a supervision audit task.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub audit_verdicts: Vec<AuditReportRecord>,
 }
 
 impl Task {

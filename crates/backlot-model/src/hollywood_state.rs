@@ -234,6 +234,17 @@ impl HollywoodState {
         })
     }
 
+    /// True if any card (open or closed) already raised a `Dispute` card for `(studio, source_seq)`.
+    pub fn has_dispute_card(&self, studio: &str, source_seq: u64) -> bool {
+        self.cards.values().any(|c| {
+            matches!(
+                &c.action,
+                CardAction::Dispute { studio: st, source_seq: s, .. }
+                if st == studio && *s == source_seq
+            )
+        })
+    }
+
     /// The newest headline, if any.
     pub fn last_headline(&self) -> Option<&str> {
         self.reports.last().map(|r| r.headline.as_str())

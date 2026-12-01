@@ -175,6 +175,7 @@ pub fn finding(id: &str, cause: Cause) -> Finding {
         summary: format!("defect {id}"),
         severity: Severity::Medium,
         cause,
+        evidence: None,
     }
 }
 
