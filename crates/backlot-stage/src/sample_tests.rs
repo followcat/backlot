@@ -218,6 +218,7 @@ fn studio_with_limit(dir: &Path, stall_limit_s: u32) {
                         model: "plain".into(),
                         effort: Some("high".into()),
                         permission_profile: "standard".into(),
+                        long_job: false,
                     }],
                     rework_cap: 2,
                     stall_limit_s,
@@ -1683,4 +1684,176 @@ async fn a_readonly_prompt_autoanswers_without_a_grant_but_a_secret_does_not() {
     .expect("secret-prompt sample timed out");
     assert!(fake.lock().unwrap().keys.is_empty());
     assert!(!events(&dir, "attention.raised").is_empty());
+}
+
+#[tokio::test]
+async fn sample_work_turn_ended_between_polls_counts_working_progress_for_nudge() {
+    let dir = tmp();
+    for kind in [
+        backlot_model::testkit::studio_kind(),
+        EventKind::ReqVersion {
+            version: 1,
+            file: "req/v1.md".into(),
+            summary: "v1".into(),
+        },
+        backlot_model::testkit::task_created("t1", "feature", 1),
+        backlot_model::testkit::cast("t1", "actor-a", "a"),
+        EventKind::RoleStarted {
+            role: "actor-t1-c1".into(),
+            terminal: Some("bl-acme-shop-t1".into()),
+            actor: Some(backlot_model::testkit::actor("a")),
+            session_id: None,
+            reason: None,
+            prompt_hash: None,
+        },
+    ] {
+        store::append(&dir, |_, _| {
+            Ok::<_, std::convert::Infallible>(Pending {
+                event: NewEvent::new(EventBy::role("director"), kind),
+                files: Vec::new(),
+            })
+        })
+        .unwrap();
+    }
+    let state0 = store::load_state(&dir).unwrap();
+    let cast_seq = state0.tasks["t1"].cast.as_ref().unwrap().seq;
+    let nq = store::append(&dir, |_, _| {
+        Ok::<_, std::convert::Infallible>(Pending {
+            event: NewEvent::new(
+                EventBy::role("stage"),
+                EventKind::MessageQueued {
+                    to: "actor-t1-c1".into(),
+                    file: Some("messages/4-nudge.md".into()),
+                    purpose: Some("nudge".into()),
+                    source_seq: Some(cast_seq),
+                    about: None,
+                },
+            ),
+            files: Vec::new(),
+        })
+    })
+    .unwrap();
+    store::append(&dir, |_, _| {
+        Ok::<_, std::convert::Infallible>(Pending {
+            event: NewEvent::new(
+                EventBy::role("stage"),
+                EventKind::MessageDelivered { target: nq.seq },
+            ),
+            files: Vec::new(),
+        })
+    })
+    .unwrap();
+    store::append(&dir, |_, _| {
+        Ok::<_, std::convert::Infallible>(Pending {
+            event: NewEvent::new(
+                EventBy::role("stage"),
+                EventKind::AttentionRaised {
+                    role: "actor-t1-c1".into(),
+                    reason: crate::reasons::OWED.into(),
+                    detail: "deliver task t1 (feature)".into(),
+                    needs_user: true,
+                    account: None,
+                    reset_at_ms: None,
+                },
+            ),
+            files: Vec::new(),
+        })
+    })
+    .unwrap();
+
+    let (stage, fake) = stage().await;
+    let term = term();
+    let live = vec![term.clone()];
+    let t0 = store::load_events(&dir)
+        .unwrap()
+        .0
+        .iter()
+        .map(|e| e.ts_ms)
+        .max()
+        .unwrap();
+
+    // Poll 1: actor is `Working`.
+    fake.lock().unwrap().screen =
+        "fake runner: actor-t1-c1 of acme-shop\nfake-work: working\n".into();
+    sample(&stage, &dir, &term, "actor-t1-c1", t0).await;
+
+    // Actor records bare `role.progress` and finishes its turn BEFORE the next poll.
+    store::append(&dir, |_, _| {
+        Ok::<_, std::convert::Infallible>(Pending {
+            event: NewEvent::new(
+                EventBy::role("actor-t1-c1"),
+                EventKind::RoleProgress {
+                    role: "actor-t1-c1".into(),
+                    task: Some("t1".into()),
+                    text: "finished compiling, cleaning up".into(),
+                    progress_kind: Default::default(),
+                },
+            ),
+            files: Vec::new(),
+        })
+    })
+    .unwrap();
+    fake.lock().unwrap().screen =
+        "fake runner: actor-t1-c1 of acme-shop\nfake-work: waiting\n".into();
+
+    // Poll 2 (>= 1s later): sees `Waiting`, but `prev_work` was `Working`, so the
+    // new `role.progress` still counts and clears `owed` on the nudge pass.
+    sample(&stage, &dir, &term, "actor-t1-c1", t0 + 1_100).await;
+    let state = store::load_state(&dir).unwrap();
+    stage
+        .nudge("acme-shop", &dir, &state, &live, t0 + 1_200)
+        .unwrap();
+    assert!(
+        store::load_state(&dir)
+            .unwrap()
+            .open_attention()
+            .next()
+            .is_none(),
+        "progress written just before turn ended clears owed"
+    );
+
+    // Now while genuinely `Waiting -> Waiting`, a bare `role.progress`
+    // after a fresh `owed` raise does NOT clear it.
+    store::append(&dir, |_, _| {
+        Ok::<_, std::convert::Infallible>(Pending {
+            event: NewEvent::new(
+                EventBy::role("stage"),
+                EventKind::AttentionRaised {
+                    role: "actor-t1-c1".into(),
+                    reason: crate::reasons::OWED.into(),
+                    detail: "deliver task t1 (feature)".into(),
+                    needs_user: true,
+                    account: None,
+                    reset_at_ms: None,
+                },
+            ),
+            files: Vec::new(),
+        })
+    })
+    .unwrap();
+    store::append(&dir, |_, _| {
+        Ok::<_, std::convert::Infallible>(Pending {
+            event: NewEvent::new(
+                EventBy::role("actor-t1-c1"),
+                EventKind::RoleProgress {
+                    role: "actor-t1-c1".into(),
+                    task: Some("t1".into()),
+                    text: "idle bare note".into(),
+                    progress_kind: Default::default(),
+                },
+            ),
+            files: Vec::new(),
+        })
+    })
+    .unwrap();
+    sample(&stage, &dir, &term, "actor-t1-c1", t0 + 2_200).await;
+    let state = store::load_state(&dir).unwrap();
+    stage
+        .nudge("acme-shop", &dir, &state, &live, t0 + 2_300)
+        .unwrap();
+    assert_eq!(
+        store::load_state(&dir).unwrap().open_attention().count(),
+        1,
+        "idle Waiting -> Waiting bare progress must not clear owed"
+    );
 }

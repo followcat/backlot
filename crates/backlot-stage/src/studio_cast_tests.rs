@@ -393,3 +393,47 @@ fn design_gate_parses_validates_and_diffs_in_cast_toml() {
     let err = usage(&env, &format!("studio cast set --file {invalid}"));
     assert!(err.contains("unknown variant"), "{err}");
 }
+
+#[test]
+fn long_job_candidate_round_trips_toggles_and_keeps_old_cast_compatible() {
+    let (scratch, env) = scratch();
+    studio(&scratch, &env);
+
+    // Old cast files omit `long_job`; `show` stays free of false defaults.
+    let initial = ok(&env, "studio cast show");
+    assert!(!initial.contains("long_job"), "{initial}");
+
+    // Enable `long_job = true` on `actor-a` while leaving `actor-b` default.
+    let with_long_job = REAL_CAST.replace(
+        "name = \"actor-a\"\n",
+        "name = \"actor-a\"\nlong_job = true\n",
+    );
+    let long_toml = fixture(&scratch, "long-job.toml", &with_long_job);
+
+    let dry = ok(
+        &env,
+        &format!("studio cast set --file {long_toml} --dry-run"),
+    );
+    assert!(dry.contains("actor-a"), "{dry}");
+    assert!(dry.contains("long_job"), "{dry}");
+
+    let applied = ok(&env, &format!("studio cast set --file {long_toml}"));
+    assert!(applied.contains("studio.cast"), "{applied}");
+    let shown = ok(&env, "studio cast show");
+    assert!(shown.contains("long_job = true"), "{shown}");
+    assert!(!shown.contains("long_job = false"), "{shown}");
+    let parsed = crate::commands::read_cast(std::path::Path::new(&fixture(
+        &scratch,
+        "shown-long.toml",
+        &shown,
+    )))
+    .expect("printed cast with long_job parses cleanly");
+    assert_eq!(parsed.candidates.len(), 2);
+
+    // Toggle `long_job` off again by applying the original cast file.
+    let orig_toml = fixture(&scratch, "orig.toml", REAL_CAST);
+    let off = ok(&env, &format!("studio cast set --file {orig_toml}"));
+    assert!(off.contains("long_job →"), "{off}");
+    let shown_off = ok(&env, "studio cast show");
+    assert!(!shown_off.contains("long_job"), "{shown_off}");
+}

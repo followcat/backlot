@@ -871,6 +871,7 @@ async fn stage_studio_launches_fresh_resume_and_recast_trust_work_area() {
             model: agy_actor.model.clone(),
             effort: agy_actor.effort.clone(),
             permission_profile: agy_actor.permission_profile.clone(),
+            long_job: false,
         }],
         rework_cap: 2,
         stall_limit_s: 600,

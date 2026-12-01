@@ -8,7 +8,8 @@ use serde::{Deserialize, Serialize};
 pub use crate::design::{DesignGate, DesignQuestion, DesignSlot, EntrySource, SignMode};
 pub use crate::permit::{PermitKind, PermitRecord, PermitScope};
 pub use crate::progress::{
-    MAX_PROGRESS_CHARS, MAX_RUNNING_CHARS, ProgressKind, age_short, normalize_progress_text,
+    MAX_PROGRESS_CHARS, MAX_RUNNING_CHARS, ProgressKind, age_short, is_job_progress,
+    normalize_progress_text,
 };
 pub use crate::push_policy::{PushPolicy, RecordedRemote};
 /// `Usage`/`UsageTotals` live in `crate::usage`; the `event::`
@@ -83,6 +84,10 @@ pub struct Candidate {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub effort: Option<String>,
     pub permission_profile: String,
+    /// Actors cast from a `long_job` candidate typically run long
+    /// commands, multiplying stall, nudge and escalate floors by 10.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub long_job: bool,
 }
 
 impl Candidate {

@@ -157,6 +157,7 @@ fn setup_studio(dir: &Path, producer_runner: &str, actor_runner: &str) {
                 model: "plain".into(),
                 effort: None,
                 permission_profile: "standard".into(),
+                long_job: false,
             }],
             rework_cap: 2,
             stall_limit_s: 600,

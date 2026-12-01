@@ -393,3 +393,92 @@ fn looping_and_no_progress_route_notices_without_halting_or_needing_user() {
             .any(|n| n.label == "no progress" && n.to == "director" && n.source_seq == 15)
     );
 }
+
+#[test]
+fn no_progress_threshold_scales_10x_for_long_job_candidate() {
+    let mut events = base_events();
+    let mut long_cand = candidate("actor-long", "a");
+    long_cand.long_job = true;
+    let short_cand = candidate("actor-short", "b");
+    if let EventKind::StudioCreated { candidates, .. } = &mut events[0].kind {
+        *candidates = vec![long_cand, short_cand];
+    }
+    events.extend([
+        Event {
+            v: LEDGER_VERSION,
+            seq: 10,
+            ts_ms: 0,
+            by: EventBy::role("director"),
+            kind: task_created("t1", "feature", 1),
+        },
+        Event {
+            v: LEDGER_VERSION,
+            seq: 11,
+            ts_ms: 0,
+            by: EventBy::role("director"),
+            kind: EventKind::TaskCast {
+                task: "t1".into(),
+                candidate: "actor-long".into(),
+                actor: actor("a"),
+                reason: "picked".into(),
+                priority: None,
+            },
+        },
+        Event {
+            v: LEDGER_VERSION,
+            seq: 12,
+            ts_ms: 0,
+            by: EventBy::role("stage"),
+            kind: EventKind::RoleStarted {
+                role: "actor-t1-c1".into(),
+                terminal: Some("bl-acme-shop-t1".into()),
+                actor: Some(actor("a")),
+                session_id: None,
+                reason: None,
+                prompt_hash: None,
+            },
+        },
+        Event {
+            v: LEDGER_VERSION,
+            seq: 20,
+            ts_ms: 0,
+            by: EventBy::role("director"),
+            kind: task_created("t2", "feature", 1),
+        },
+        Event {
+            v: LEDGER_VERSION,
+            seq: 21,
+            ts_ms: 0,
+            by: EventBy::role("director"),
+            kind: EventKind::TaskCast {
+                task: "t2".into(),
+                candidate: "actor-short".into(),
+                actor: actor("b"),
+                reason: "picked".into(),
+                priority: None,
+            },
+        },
+        Event {
+            v: LEDGER_VERSION,
+            seq: 22,
+            ts_ms: 0,
+            by: EventBy::role("stage"),
+            kind: EventKind::RoleStarted {
+                role: "actor-t2-c1".into(),
+                terminal: Some("bl-acme-shop-t2".into()),
+                actor: Some(actor("b")),
+                session_id: None,
+                reason: None,
+                prompt_hash: None,
+            },
+        },
+    ]);
+    let st = replay(&events);
+    // Base `stall_limit_s = 600`: default `no progress` fires at 2 * 600s = 1_200_000ms.
+    assert!(evaluate_no_progress(&st, "actor-t2-c1", Some(0), &[], 1_199_999).is_none());
+    assert!(evaluate_no_progress(&st, "actor-t2-c1", Some(0), &[], 1_200_000).is_some());
+
+    // `long_job = true` waits 10 * 2 * 600s = 12_000_000ms.
+    assert!(evaluate_no_progress(&st, "actor-t1-c1", Some(0), &[], 11_999_999).is_none());
+    assert!(evaluate_no_progress(&st, "actor-t1-c1", Some(0), &[], 12_000_000).is_some());
+}

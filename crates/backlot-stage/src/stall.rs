@@ -190,7 +190,7 @@ impl crate::daemon::Stage {
             &*self.work_area_read
         };
 
-        let limit_ms = u64::from(state.stall_limit_s()) * 1000;
+        let limit_ms = state.stall_limit_ms(role);
         let open = open_stall(state, role);
         let (cleared_action, raise_snap, work_change_ms, blocked_intervals) = {
             // The git runner lives only inside this block: a machine role's

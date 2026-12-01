@@ -98,6 +98,13 @@ pub fn cap_running(cmd: &str) -> String {
     cmd.chars().take(MAX_RUNNING_CHARS).collect()
 }
 
+/// Whether a `role.progress` note marks an ongoing long-running job
+/// (`job: ...`), which keeps an actor active for nudge and escalation
+/// clocks even while its runner reports idle.
+pub fn is_job_progress(text: &str) -> bool {
+    text.starts_with("job:")
+}
+
 /// Cap a progress text read from ledger state to [`MAX_PROGRESS_CHARS`].
 pub(crate) fn cap_progress(text: &str) -> String {
     text.chars().take(MAX_PROGRESS_CHARS).collect()

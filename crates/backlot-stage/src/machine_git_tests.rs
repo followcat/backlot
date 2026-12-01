@@ -61,6 +61,7 @@ fn seed(dir: &Path, machine: Option<&str>, repo: &str) {
             model: actor().model,
             effort: actor().effort,
             permission_profile: actor().permission_profile,
+            long_job: false,
         }],
         rework_cap: 2,
         stall_limit_s: 600,

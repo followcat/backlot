@@ -16,7 +16,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use backlot_model::event::EventKind;
-use backlot_model::state::{StudioState, actor_task};
+use backlot_model::state::{RoleLastEvent, StudioState, actor_task};
 use backlot_model::steps::{Step, ask_answer_restart_ms, ask_hold, next_steps, owed_detail};
 use backlot_model::summary::Work;
 
@@ -151,27 +151,49 @@ fn second_sent(state: &StudioState, key: u64) -> bool {
         > 1
 }
 
-/// The ledger activity that counts for `role`: a bare `role.progress`
-/// never does when `ignore_progress` — an actor's delivery step — so
-/// a progress-only reply cannot postpone the escalation.
-fn act_ts(state: &StudioState, role: &str, ignore_progress: bool) -> u64 {
+/// The ledger activity that counts for `role`: on an actor's delivery
+/// step (`ignore_progress`), bare idle `role.progress` never counts,
+/// while `job:` progress (already in `last_act_by_role`) and any
+/// `role.progress` written while `Working` (`working_progress`) do.
+fn act_ts(
+    state: &StudioState,
+    role: &str,
+    ignore_progress: bool,
+    working_progress: &impl Fn(&str) -> Option<RoleLastEvent>,
+) -> u64 {
     let map = if ignore_progress {
         &state.last_act_by_role
     } else {
         &state.last_by_role
     };
-    map.get(role).map_or(0, |last| last.ts_ms)
+    let ledger_ts = map.get(role).map_or(0, |last| last.ts_ms);
+    if ignore_progress {
+        ledger_ts.max(working_progress(role).map_or(0, |last| last.ts_ms))
+    } else {
+        ledger_ts
+    }
 }
 
 /// Did `role` record any ledger event after `seq` that counts — the
 /// same `ignore_progress` rule as [`act_ts`]?
-fn acted_since(state: &StudioState, role: &str, seq: u64, ignore_progress: bool) -> bool {
+fn acted_since(
+    state: &StudioState,
+    role: &str,
+    seq: u64,
+    ignore_progress: bool,
+    working_progress: &impl Fn(&str) -> Option<RoleLastEvent>,
+) -> bool {
     let map = if ignore_progress {
         &state.last_act_by_role
     } else {
         &state.last_by_role
     };
-    map.get(role).is_some_and(|last| last.seq > seq)
+    let ledger_after = map.get(role).is_some_and(|last| last.seq > seq);
+    if ignore_progress {
+        ledger_after || working_progress(role).is_some_and(|last| last.seq > seq)
+    } else {
+        ledger_after
+    }
 }
 
 /// The moves the state calls for. `idle` answers the role's current
@@ -185,11 +207,10 @@ pub fn plan(
     wanted: &BTreeSet<String>,
     idle: impl Fn(&str) -> Option<u64>,
     moved: impl Fn(&str) -> Option<u64>,
+    working_progress: impl Fn(&str) -> Option<RoleLastEvent>,
     now_ms: u64,
 ) -> Vec<Move> {
     let steps = next_steps(state);
-    let nudge_ms = u64::from(state.nudge_after_s()) * 1000;
-    let escalate_ms = u64::from(state.escalate_after_s()) * 1000;
     let mut out = Vec::new();
     let mut nudged_now: BTreeSet<String> = BTreeSet::new();
     for s in &steps {
@@ -201,18 +222,17 @@ pub fn plan(
         if ask_hold(state, s).is_some() {
             continue;
         }
-        // An actor's delivery step ignores a bare `role.progress` and
-        // reads the work-area probe instead: a progress-only reply or
-        // a `git status` with nothing touched is not activity there, so
-        // neither postpones the second nudge or the escalation.
+        let nudge_ms = state.nudge_after_ms(&s.owner);
+        let escalate_ms = state.escalate_after_ms(&s.owner);
+        // An actor's delivery step ignores bare idle `role.progress` and
+        // reads `job:` progress, progress written while `Working`, and
+        // the work-area probe instead.
         let ignore_progress = delivery_task(s).is_some();
-        // For the delivery step, the last thing that counted as work:
-        // any non-progress ledger write, else the work area's last move.
         let worked_ms = |role: &str| {
             if ignore_progress {
-                act_ts(state, role, true).max(moved(role).unwrap_or(0))
+                act_ts(state, role, true, &working_progress).max(moved(role).unwrap_or(0))
             } else {
-                act_ts(state, role, false)
+                act_ts(state, role, false, &working_progress)
             }
         };
         let answer_restart = ask_answer_restart_ms(state, s).unwrap_or(0);
@@ -220,10 +240,9 @@ pub fn plan(
             Some(m) if m.delivered => {
                 let delivered = m.delivered_ms.unwrap_or(m.ts_ms);
                 // An actor's delivery step earns one firmer nudge: the
-                // first was delivered, nothing but progress landed since
-                // — no deliver, no commit, the work area unchanged — and
-                // it sat idle past `nudge_after_s` again. Real work
-                // since the nudge cancels the second one outright.
+                // first was delivered, nothing that counts landed since,
+                // and it sat idle past `nudge_after_s` again. Real work
+                // or qualifying progress since the nudge cancels it.
                 let worked_since = ignore_progress && worked_ms(&s.owner) >= delivered;
                 if ignore_progress
                     && !worked_since
@@ -238,9 +257,7 @@ pub fn plan(
                 }
                 // The nudge landed `escalate_after_s` ago, and the
                 // owner has done nothing that counts for as long —
-                // still owed, still idle: the user's step now. For a
-                // delivery step the clock reads the ledger and the
-                // work-area probe, never a bare progress write.
+                // still owed, still idle: the user's step now.
                 let quiet_since = delivered.max(worked_ms(&s.owner)).max(answer_restart);
                 if now_ms.saturating_sub(quiet_since) >= escalate_ms
                     && idle(&s.owner).is_some()
@@ -263,7 +280,15 @@ pub fn plan(
                 let Some(stretch) = idle(&s.owner) else {
                     continue;
                 };
-                if now_ms.saturating_sub(s.since_ms.max(answer_restart).max(stretch)) >= nudge_ms {
+                let after = if ignore_progress {
+                    s.since_ms
+                        .max(answer_restart)
+                        .max(stretch)
+                        .max(worked_ms(&s.owner))
+                } else {
+                    s.since_ms.max(answer_restart).max(stretch)
+                };
+                if now_ms.saturating_sub(after) >= nudge_ms {
                     out.push(Move::Nudge { step: s.clone() });
                     nudged_now.insert(s.owner.clone());
                 }
@@ -277,8 +302,10 @@ pub fn plan(
     // again: the attention clears unless the owner has since sat idle
     // a whole escalation window, when it stands as the re-escalation.
     for a in state.open_attention().filter(|a| a.reason == reasons::OWED) {
+        let escalate_ms = state.escalate_after_ms(&a.role);
         // The escalated step decides whether progress counts here: for
-        // an actor's delivery step it does not.
+        // an actor's delivery step it must be `job:` or written while
+        // `Working`.
         let ignore_progress = steps.iter().any(|s| {
             s.owner == a.role
                 && nudge_for(state, s.key).is_some_and(|m| m.delivered)
@@ -303,9 +330,15 @@ pub fn plan(
                 seq: a.seq,
                 reason: "done",
             });
-        } else if (acted_since(state, &a.role, a.seq, ignore_progress) || moved_after)
+        } else if (acted_since(state, &a.role, a.seq, ignore_progress, &working_progress)
+            || moved_after)
             && (idle(&a.role).is_none()
-                || now_ms.saturating_sub(act_ts(state, &a.role, ignore_progress)) < escalate_ms)
+                || now_ms.saturating_sub(act_ts(
+                    state,
+                    &a.role,
+                    ignore_progress,
+                    &working_progress,
+                )) < escalate_ms)
         {
             out.push(Move::Clear {
                 seq: a.seq,
@@ -324,7 +357,9 @@ pub fn plan(
         .open_attention()
         .filter(|a| a.reason == backlot_model::event::OUTWARD_ACTION)
     {
-        if acted_since(state, &a.role, a.seq, false) || delivered_since(state, &a.role, a.ts_ms) {
+        if acted_since(state, &a.role, a.seq, false, &working_progress)
+            || delivered_since(state, &a.role, a.ts_ms)
+        {
             out.push(Move::Clear {
                 seq: a.seq,
                 reason: ROLE_MOVED_ON,
@@ -351,6 +386,8 @@ impl Stage {
         let mut idle: BTreeMap<String, u64> = BTreeMap::new();
         for (key, role) in &state.roles {
             let pair = (studio.to_string(), key.clone());
+            let was_working = self.work.borrow().get(&pair).copied() == Some(Work::Working);
+            self.observe_progress(studio, state, key, was_working);
             let terminal_live = reconcile::terminal_name(studio, key)
                 .is_some_and(|name| live.iter().any(|t| t.name == name));
             let is_idle = role.live
@@ -372,7 +409,20 @@ impl Stage {
                 .get(&(studio.to_string(), role.to_string()))
                 .and_then(|ev| ev.work_area_moved_ms())
         };
-        for mv in plan(state, &wanted, |r| idle.get(r).copied(), moved, now_ms) {
+        let working_progress = |role: &str| {
+            self.working_progress
+                .borrow()
+                .get(&(studio.to_string(), role.to_string()))
+                .cloned()
+        };
+        for mv in plan(
+            state,
+            &wanted,
+            |r| idle.get(r).copied(),
+            moved,
+            working_progress,
+            now_ms,
+        ) {
             match mv {
                 Move::Nudge { step } => {
                     let dest = format!("messages/{}-nudge.md", step.key);

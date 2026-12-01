@@ -157,6 +157,8 @@ runner = "claude"
 model = "claude-haiku-5-5"
 effort = "low"
 permission_profile = "worktree"
+# Optional: 10x stall_limit_s, nudge_after_s and escalate_after_s for long-running jobs:
+# long_job = true
 
 [[candidates]]
 name = "actor-b"
@@ -182,11 +184,11 @@ timeout_s = 120
 | `[director]` | Identity of the director: splits the plan into tasks, casts actors, reviews. Required. |
 | `[writer]` | Identity of the writer: drafts the plan and acceptance list with the producer. Required. |
 | `[supervisor]` | Optional Supervising Producer (监制). Same identity keys as the other fixed roles plus `consult_cap` (integer at least 1, default 2): the number of actor consults one task may carry. Unknown keys refuse; `review` is not part of this phase. |
-| `[[candidates]]` | One table per actor the director may cast. `name` is what `backlot cast --actor` takes. Optional — but with none, `cast` refuses everyone and no task can run; only the fixed roles start. |
+| `[[candidates]]` | One table per actor the director may cast. `name` is what `backlot cast --actor` takes, plus `runner`, `model`, `effort`, `permission_profile`, and optional `long_job = true` (default `false`; multiplies `stall_limit_s`, `nudge_after_s`, and `escalate_after_s` by 10 for actors cast from this candidate). Optional — but with none, `cast` refuses everyone and no task can run; only the fixed roles start. |
 | `rework_cap` | Rework rounds the director may ask for per task before the call goes to you via the producer. Optional; default 2. |
-| `stall_limit_s` | Seconds a live role's screen may stay unchanged while it counts as working before a `stalled` attention raises. Optional; default 600. Must be at least 1. |
-| `nudge_after_s` | Seconds an owed step's owner may sit idle — live, waiting, nothing queued or in flight — before the stage queues it one `nudge` message (counted from the later of the step becoming owed and the idle stretch starting). Optional; default 180. Must be at least 1. |
-| `escalate_after_s` | Seconds after that nudge was delivered, or after the owner's last ledger write if that is later, during which the step may stay owed and the owner idle before an `owed` attention raises. Optional; default 600. Must be at least 1. |
+| `stall_limit_s` | Seconds a live role's screen may stay unchanged while it counts as working before a `stalled` attention raises (and 2x this limit for `no progress`; scaled 10x for actors cast from a `long_job = true` candidate). Optional; default 600. Must be at least 1. |
+| `nudge_after_s` | Seconds an owed step's owner may sit idle — live, waiting, nothing queued or in flight — before the stage queues it one `nudge` message (counted from the later of the step becoming owed, the idle stretch starting, or qualifying delivery-step activity; scaled 10x for actors cast from a `long_job = true` candidate). Optional; default 180. Must be at least 1. |
+| `escalate_after_s` | Seconds after that nudge was delivered, or after the owner's last qualifying ledger write if that is later, during which the step may stay owed and the owner idle before an `owed` attention raises (scaled 10x for actors cast from a `long_job = true` candidate). Optional; default 600. Must be at least 1. |
 | `task_budget_s` | Running-time budget per task in seconds, counted from the task's first actor `role.started` to its close, leaving out paused stretches — a cast a `[limits]` cap still holds has used nothing. A running or delivered task past it raises one `over budget` attention — the director and the producer are told; nothing is killed or paused. Optional; unset means no budget. Must be at least 1. |
 | `[limits]` | Live-role cap per runner in this studio — `claude = 3` starts no fourth live role on `claude` until a slot frees. Fixed roles and actors count alike, a role being started counts, and a runner with no entry is unlimited. Held starts go producer, director, writer, supervisor, then actors by task priority and seq, and the waiting role shows `waiting for a <runner> slot`. Per studio: two studios on one account each count only their own roles. A `0` is refused — a runner is limited by a real number or absent. The cap must seat its fixed roles first — the producer and the director stay live for the studio's whole run — so `studio new` refuses a cap under their count on the runner, or at their count while the writer, the supervisor or a candidate shares it: nobody else could ever sit. |
 | `max_actors` | The studio-wide actor cap: how many actors play at once. Optional; default 4. Only actors count — the fixed roles never fill an actor slot — and an actor being started counts too. A wanted actor past the cap waits (`waiting for an actor slot`, separate from a `[limits]` runner wait) and starts the tick one actor closes. A candidate is a *kind* of actor: one candidate can be cast to several tasks at once, so several actors share its identity. Must be at least 1 — a studio with no actor slot can never cast. `backlot status` shows `actors <live>/<cap>`. |
@@ -539,12 +541,13 @@ The `next:` lines are what the ledger still owes — one per outstanding step, n
 role that owes it and how long it has been owed (`next: dispatch — producer, owed 4m`). `user` as
 the owner means the step is yours (for example `finish` once every task is terminal and reported).
 While a step sits with an idle owner the stage nudges it once after `nudge_after_s` and raises an
-`owed` attention `escalate_after_s` after the nudge was delivered — so a `next:` line that survives
-for minutes is a real hold-up, not a refresh artifact. An actor's `deliver` on a running task is the
-one step that gets a second, firmer nudge: when the actor answers the first nudge with only a
-`backlot progress` line and goes back to its prompt, the stage nudges again after another
-`nudge_after_s`, and a bare progress write does not delay the `owed` attention (any other ledger
-write, a commit or a work-area change still does). The panel shows the first owed step as the
+`owed` attention `escalate_after_s` after the nudge was delivered (both 10x for actors on a
+`long_job = true` candidate) — so a `next:` line that survives for minutes is a real hold-up, not
+a refresh artifact. An actor's `deliver` on a running task is the one step that gets a second,
+firmer nudge: when the actor answers the first nudge with only a bare `backlot progress` line while
+`Waiting` and goes back to its prompt, the stage nudges again after another `nudge_after_s`, and
+bare idle progress does not delay the `owed` attention (progress written while `Working`, progress
+notes starting with `job:`, any other ledger write, a commit or a work-area change still count). The panel shows the first owed step as the
 `→` line under the studio. When any delivery reported usage, a `usage:` line under the limits
 sums the studio's tokens and cost (nothing shows while every counter is zero).
 
@@ -1116,7 +1119,7 @@ stage can raise:
 | `launch refused` | `terminal.run` refused the role's launch — a taken terminal name or an argv the core rejects. | The stage retries each tick; the detail names the refusal. Check the runner exists and the terminal name is free. |
 | `not a git repository` | The studio's `--repo` path is not a git work tree — no director or actor starts. | Point the studio at a real work tree, or make the repo one; the stage retries each tick. |
 | `work area failed` | A git step failed while preparing `work/` — the detail is git's first error line. | Fix what git complained about; the stage retries each tick. |
-| `owed` | A role was nudged about a step it owes — the detail names the step — and `escalate_after_s` later the step is still owed and the role is still idle. | Do the step yourself or talk to the role with `backlot tell <role> --file <file>`; the producer is told for other roles. It clears once the nudged step is done — when none of the role's owed steps carries a delivered nudge — or when the role is no longer wanted; a newer step then earns its own nudge and its own `owed` attention. It also clears (`role active again`) once the role writes to the ledger after the escalation, for example while you talk it through; if it then sits idle a whole `escalate_after_s` with the step still owed, the attention raises again. |
+| `owed` | A role was nudged about a step it owes — the detail names the step — and `escalate_after_s` (10x for actors on a `long_job = true` candidate) later the step is still owed and the role is still idle. | Do the step yourself or talk to the role with `backlot tell <role> --file <file>`; the producer is told for other roles. It clears once the nudged step is done — when none of the role's owed steps carries a delivered nudge — or when the role is no longer wanted; a newer step then earns its own nudge and its own `owed` attention. It also clears (`role active again`) once the role writes to the ledger after the escalation — including a `job:` progress line or a progress line written while `Working` on an actor's delivery step, though not a bare progress line written while `Waiting` — for example while you talk it through; if it then sits idle a whole `escalate_after_s` (10x for `long_job`) with the step still owed, the attention raises again. |
 | `over budget` | A running or delivered task passed its `task_budget_s` — the detail names the task, the budget and the time used. | The director and the producer are both told; nothing was stopped or paused, so let it run, pause it, or recast. One raise per task ever — a recast does not re-raise — and it clears `done` when the task is terminal. |
 | `runner not supported` | The cast's `runner` has no adapter — a typo, or a runner other than `claude`, `codex`, `devin`, `opencode`, `cursor`, `cmd`, `cline`. | The role never starts. `backlot correct` or a new studio is the way out — see below. |
 | `permission profile not supported` | The cast's `permission_profile` is not `standard` or `worktree`. | Same: the role never starts; fix the cast for the next studio. |

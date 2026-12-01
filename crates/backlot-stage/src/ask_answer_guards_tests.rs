@@ -159,6 +159,7 @@ async fn setup_ask(runner: &str) -> (TestDir, Stage, Arc<Mutex<FakeCore>>, LiveT
                 model: "m".into(),
                 effort: Some("high".into()),
                 permission_profile: "standard".into(),
+                long_job: false,
             }],
             rework_cap: 2,
             stall_limit_s: 600,

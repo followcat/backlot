@@ -79,6 +79,7 @@ fn seed_with(dir: &Path, with_check: bool, no_git: bool) {
             model: actor().model,
             effort: actor().effort,
             permission_profile: actor().permission_profile,
+            long_job: false,
         }],
         rework_cap: 2,
         stall_limit_s: 600,
