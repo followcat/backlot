@@ -11,6 +11,8 @@ backlot metrics --all
 backlot metrics --studio acme-shop --since 7d --json
 backlot digest --studio acme-shop --since 24h
 backlot digest --all --format json
+backlot scorecard --studio acme-shop
+backlot scorecard --studio acme-shop --json
 ```
 
 - `--studio <id>` and `--all` are mutually exclusive; omitting both covers every active studio.
@@ -62,6 +64,51 @@ All ratios return `null` in JSON (and `-` in tables) when their denominator or s
   - `false_positives`: `studio.resumed` events in window with `false_positive = true`.
   - `false_positive_share`: `false_positives / resumes` (`null` in JSON and `-` in tables when `resumes = 0`).
   - `halted_ms`: total halted duration across `[since_ms, ..]`, bounding open halts at `min(now_ms, finished_ts_ms)` if finished, or `now_ms`.
+
+## Capability scorecard
+
+`backlot scorecard [--studio <id>] [--json]` reduces **one** studio's ledger to the measures that say how
+well it worked. It is read-only and needs no agent. `studio finish` writes the same document into the studio
+directory as `scorecard.json` and `scorecard.md`; both stay in the archive, and the finish output names them.
+A finish never depends on it: a compute error is logged and the finish goes on.
+
+- **First pass and rework**
+  - `delivered_tasks`: tasks with at least one `task.delivered`.
+  - `first_delivery_accepted`: delivered tasks whose first delivery got `task.reviewed` with `verdict = accepted`.
+  - `first_pass_accept_rate`: `first_delivery_accepted / delivered_tasks`.
+  - `rework_rounds_mean` / `rework_rounds_max`: each delivered task's `changes_requested` review count
+    (`task.rework_rounds`), averaged and maxed. `null` when nothing was delivered.
+- **Person interventions**
+  - `asks_to_user`: `tell user --ask` messages (`purpose = "ask"`, `to = "user"`).
+  - `person_approvals`: `role.approval` events whose `by.role` is `user`.
+  - `takeovers`: `task.state` events with `state = taken_over` (director or person).
+  - `person_only_commands`: ledger events recorded by `user` in the in-work person-authority set — `studio.cast`
+    (a cast change, including `studio check add|remove`), `studio.kind`, `studio.reopened`, `role.recast`,
+    `permit.revoked`, `design.signed`, `ask.acknowledged`. Studio creation and finish are lifecycle bookends and
+    are not counted.
+- **Time to first evidence**
+  - `dispatch_to_first_delivery_p50_ms`: per task, the first `dispatch` message of its `requirement_version` to
+    that task's first `task.delivered`; the median across tasks.
+  - `dispatch_to_first_passing_check_p50_ms`: the same dispatch to the earliest `task.checked` that passed; the
+    median. `null` with no sample.
+- **Refusals and prompts**
+  - `guard_refusals`: `role.refused` events, probes included (`metrics` carries the probe split).
+  - `permission_prompts`: `attention.raised` events with reason `permission prompt`.
+  - False `needs you` is not inferable from the ledger, so it is left out rather than guessed.
+- **Cost**
+  - `deliveries_with_usage`: deliveries carrying a `usage` record.
+  - `input_tokens`, `output_tokens`, `total_tokens`: sums over those deliveries.
+  - `cost_micros_usd`: the summed cost (USD × 1_000_000); `null` when no delivery has usage.
+  - `accepted_tasks`: tasks whose final status is `accepted`.
+  - `tokens_per_accepted_task`, `cost_micros_per_accepted_task`: the totals over `accepted_tasks`; `null` when
+    there is no usage or no accepted task. The table shows `-` when there is no usage.
+- **Defects after accept**
+  - `findings_after_accept`: finding items in a `task.finding` naming a delivery that had an `accepted` review.
+  - `reopened_tasks`: tasks with a `task.delivered` recorded after their first `accepted` review.
+
+Unrecognized `unknown` events are skipped and counted (`unknown_events_skipped`), as `metrics` does. Every
+ratio is `null` in JSON (and `-` in the table) when its denominator or sample count is 0; the table stays within
+100 columns, and `--json` is a stable document (`schema_version = 1`).
 
 ## Digest and coverage matrix
 

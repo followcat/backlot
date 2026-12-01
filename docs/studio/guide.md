@@ -1195,6 +1195,17 @@ only a person you explicitly reopen comes back. Reopen — `backlot reopen --per
 user`, or Enter twice on a closed row — brings the person back into its recorded runner session; a
 person whose session id was never found has nothing to resume into, and the panel says so.
 
+Before finishing, the producer writes a short retro — what went well, what cost time (prompts, refusals,
+rework rounds, waits on you), and repo notes worth keeping — recorded with
+`backlot report --node retro --file <file>`. Each proposed note
+(`backlot repo-note propose --id <slug> --text <text> --why <why>`) comes to you to accept or reject, and
+accepted notes feed the next studio on the repo. A ready studio with no retro gets the producer a single
+gentle reminder; it is never a gate, so finishing without one is fine. The finish also writes the studio's
+capability scorecard beside the ledger as `scorecard.json` and `scorecard.md` (kept in the archive), and
+`backlot scorecard --studio <id> [--json]` prints it at any time — first-pass acceptance and rework, your
+own interventions, time to first evidence, refusals and prompts, cost per accepted task, and defects after
+accept ([metrics.md](metrics.md)).
+
 Finishing also answers every open question: a role's unanswered `tell user` — the producer's
 `What would you like us to build?` — no longer shows as the studio's last message or as `asks you`
 on its row. The finish is the answering event, so a finished studio shows no open question.

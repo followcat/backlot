@@ -73,20 +73,20 @@ fn pad_left_col(s: &str, width: usize) -> String {
     format!("{fitted}{}", " ".repeat(pad))
 }
 
-fn push_line(out: &mut String, line: &str) {
+pub(crate) fn push_line(out: &mut String, line: &str) {
     let clean = trunc_width(line.trim_end(), MAX_COLS);
     out.push_str(&clean);
     out.push('\n');
 }
 
-fn fmt_pct(r: Option<f64>) -> String {
+pub(crate) fn fmt_pct(r: Option<f64>) -> String {
     match r {
         Some(v) => format!("{:.0}%", v * 100.0),
         None => "-".into(),
     }
 }
 
-fn fmt_ratio(r: Option<f64>) -> String {
+pub(crate) fn fmt_ratio(r: Option<f64>) -> String {
     match r {
         Some(v) => format!("{v:.2}"),
         None => "-".into(),
@@ -107,7 +107,7 @@ fn fmt_dur_ms(ms: u64) -> String {
     }
 }
 
-fn fmt_opt_dur(ms: Option<u64>) -> String {
+pub(crate) fn fmt_opt_dur(ms: Option<u64>) -> String {
     ms.map_or_else(|| "-".into(), fmt_dur_ms)
 }
 

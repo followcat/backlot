@@ -386,6 +386,20 @@ pub fn next_steps(state: &StudioState) -> Vec<Step> {
                 command: "backlot studio finish --reason <reason>".into(),
                 since_ms: r.ts_ms,
             });
+            // Once the producer has reported the studio ready to
+            // finish, a retro is owed it — a gentle reminder through
+            // the ordinary one-nudge machinery, never a gate on
+            // `studio finish`. Any node-`retro` report clears it,
+            // whether or not the person went on to finish.
+            if !state.reports.iter().any(|x| x.node == "retro") {
+                out.push(Step {
+                    key: r.seq,
+                    label: "retro".into(),
+                    owner: "producer".into(),
+                    command: "backlot report --node retro --file <file>".into(),
+                    since_ms: r.delivered_ms.unwrap_or(r.ts_ms),
+                });
+            }
         }
     }
 

@@ -687,6 +687,7 @@ fn every_command_word_is_registered() {
         "records",
         "metrics",
         "digest",
+        "scorecard",
         "stage",
         "guide",
     ] {
