@@ -10,18 +10,21 @@ v0.1.20), see [hc-tui's changelog](https://github.com/followcat/hc-tui/blob/main
 
 ## Unreleased
 
-## 0.5.6 — 2026-12-01
-
 ### Added
 
-- **Hollywood's questions stand out, and every compose line wraps.** When Hollywood needs your decision or action, its report is a question (`hollywood report --ask`): the Call Sheet leads its waiting list with `? ASKS hollywood`, the talk line carries a `?` chip and the reader says `QUESTION`, until you reply. The Call Sheet's tell line, the Lot's `tell producer` line and the reader's compose line now wrap over up to five rows instead of scrolling sideways, never splitting a wide character; Alt+Enter, Ctrl+J or Shift+Enter (where the terminal reports it) insert a newline, and Enter sends the message with its line breaks.
-- **A studio over repositories in several places, built from one card.** `studio new` and Hollywood's `studio-new` card take `--member [<name>=]<path>[#<ref>]` (an existing repository at a branch, commit or freshly fetched `origin/<branch>`) and `--new-repo <name>[#<branch>]` (a new empty repository), repeatable. Applying the card builds the workspace under the studio's own directory: each member is a detached worktree, so your checkouts and branches stay as they were, and any failure undoes everything it built. `--dry-run` and the card show one plan line per member. Hollywood no longer asks you to run shell commands to prepare repositories. `studio delete` removes clean member worktrees and keeps (and names) dirty ones. Not yet with `--machine`. See [docs/studio/guide.md](docs/studio/guide.md#what-you-need).
 - **Machine studios, in progress (B4 slice 8).** The `backlot` on a machine is now the hub's own build, checked and installed by the person:
   - One binary per machine, at `<machine state>/backlot/remote/bin/backlot`. A machine studio cannot be named `bin`.
   - `studio new --machine` (also `--dry-run` and `--interactive`) refuses when that binary is missing or its `backlot --version` line differs from the hub's, naming both versions and the fix.
   - `backlot machine install <machine>`, or `studio new --machine <m> --install`, installs it. A machine with the hub's OS and architecture gets the hub's own executable, checked by hash and version before it replaces the old one. A different machine gets the matching release, which needs a release build on the hub. Installing is the person's command; roles and Hollywood cannot run it.
   - The stage launches no role on a machine whose binary does not match. The studio shows one attention naming the versions and `backlot machine install <machine>`, and it clears on the next match.
   See [docs/studio/server.md](docs/studio/server.md).
+
+## 0.5.6 — 2026-12-01
+
+### Added
+
+- **Hollywood's questions stand out, and every compose line wraps.** When Hollywood needs your decision or action, its report is a question (`hollywood report --ask`): the Call Sheet leads its waiting list with `? ASKS hollywood`, the talk line carries a `?` chip and the reader says `QUESTION`, until you reply. The Call Sheet's tell line, the Lot's `tell producer` line and the reader's compose line now wrap over up to five rows instead of scrolling sideways, never splitting a wide character; Alt+Enter, Ctrl+J or Shift+Enter (where the terminal reports it) insert a newline, and Enter sends the message with its line breaks.
+- **A studio over repositories in several places, built from one card.** `studio new` and Hollywood's `studio-new` card take `--member [<name>=]<path>[#<ref>]` (an existing repository at a branch, commit or freshly fetched `origin/<branch>`) and `--new-repo <name>[#<branch>]` (a new empty repository), repeatable. Applying the card builds the workspace under the studio's own directory: each member is a detached worktree, so your checkouts and branches stay as they were, and any failure undoes everything it built. `--dry-run` and the card show one plan line per member. Hollywood no longer asks you to run shell commands to prepare repositories. `studio delete` removes clean member worktrees and keeps (and names) dirty ones. Not yet with `--machine`. See [docs/studio/guide.md](docs/studio/guide.md#what-you-need).
 - **Machine studios, in progress (B4 slice 7).** A role running on another machine is now guarded like a local one:
   - The hub writes the studio's guard policy (push rules, members, permits, read-only and audit tasks, the work area) to the machine at launch and whenever it changes. It holds no tokens or message text.
   - Without a readable policy, the machine role's outward and policy-gated commands are refused with a clear line; reading and local work still run.
