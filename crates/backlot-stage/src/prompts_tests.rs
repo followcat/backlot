@@ -1949,6 +1949,7 @@ fn supervisor_trouble_prompts_render_with_supervisor_and_vanish_without() {
         Some(backlot_model::event::SupervisorConfig {
             actor: actor(),
             consult_cap: 2,
+            review: Default::default(),
         });
 
     for (kind, role, task) in [
