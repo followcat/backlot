@@ -178,6 +178,8 @@ async fn dropped_accepted_and_finished_studio_omit_passive_tail() {
                 file: Some("messages/2-accepted.md".into()),
                 source_seq: Some(6),
                 about: None,
+                purpose: None,
+                signal: None,
             },
         ),
         tk::hev(
@@ -208,6 +210,8 @@ async fn dropped_accepted_and_finished_studio_omit_passive_tail() {
                 file: Some("messages/7-card.md".into()),
                 source_seq: Some(6),
                 about: None,
+                purpose: None,
+                signal: None,
             },
         ),
         tk::hev(
@@ -228,6 +232,8 @@ async fn dropped_accepted_and_finished_studio_omit_passive_tail() {
                 file: Some("messages/9-finished.md".into()),
                 source_seq: Some(7),
                 about: None,
+                purpose: None,
+                signal: None,
             },
         ),
         tk::hev(10, "stage", HollywoodKind::MessageDelivered { target: 9 }),
@@ -241,6 +247,8 @@ async fn dropped_accepted_and_finished_studio_omit_passive_tail() {
                 file: None,
                 source_seq: None,
                 about: None,
+                purpose: None,
+                signal: None,
             },
         ),
     ];
@@ -330,6 +338,8 @@ async fn passive_context_caps_at_five_newest_first_and_marks_overflow_accounted(
             file: None,
             source_seq: None,
             about: None,
+            purpose: None,
+            signal: None,
         },
     );
     seq += 1;
@@ -362,6 +372,8 @@ async fn passive_context_caps_at_five_newest_first_and_marks_overflow_accounted(
             file: None,
             source_seq: None,
             about: None,
+            purpose: None,
+            signal: None,
         },
     );
     open_stage_gate(&stage, 1_000, 17_000);

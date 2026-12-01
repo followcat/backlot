@@ -438,6 +438,8 @@ pub fn mirror_tell(base: &Path, by: &EventBy, studio: &str, file: &Path) -> Resu
                     file: Some(pf.dest.clone()),
                     source_seq: None,
                     about: None,
+                    purpose: None,
+                    signal: None,
                 },
             ),
             files: vec![pf],

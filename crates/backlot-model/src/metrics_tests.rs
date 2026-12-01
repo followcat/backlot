@@ -26,6 +26,8 @@ fn hmsg(
         file: file.map(str::to_string),
         source_seq: src,
         about: None,
+        purpose: None,
+        signal: None,
     };
     hevt(seq, ts_ms, role, kind)
 }

@@ -203,6 +203,12 @@ pub fn validate(state: &StudioState, new: &NewEvent) -> Result<(), Refusal> {
             }
             Ok(())
         }
+        EventKind::MessageQueued {
+            to,
+            purpose: Some(purpose),
+            source_seq,
+            ..
+        } if purpose == "coach" => crate::coach::validate_coach(state, to, *source_seq),
         EventKind::MessageQueued { .. } => {
             require_studio(state)?;
             Ok(())
@@ -905,6 +911,10 @@ pub fn validate(state: &StudioState, new: &NewEvent) -> Result<(), Refusal> {
             if state.halted.is_none() {
                 return Err(Refusal::NotHalted);
             }
+            Ok(())
+        }
+        EventKind::StudioCoach { .. } => {
+            require_studio(state)?;
             Ok(())
         }
         EventKind::Unknown { raw_kind } => Err(Refusal::NewerRecords(vec![raw_kind.clone()])),

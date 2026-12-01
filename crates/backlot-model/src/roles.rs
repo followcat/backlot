@@ -74,13 +74,16 @@ pub fn check(state: &StudioState, new: &NewEvent) -> Result<(), Refusal> {
         return Err(Refusal::BareActor);
     }
     // Hollywood talks *to* studios, never inside them: the plain
-    // `tell producer` message is all a studio ledger takes from
-    // it (R26) — no reports, no other kind.
+    // `tell producer` message and `coach` messages are all a studio
+    // ledger takes from it (R26) — no reports, no other kind.
     if role == crate::hollywood::HOLLYWOOD {
         return match &new.kind {
             EventKind::MessageQueued {
                 to, purpose: None, ..
             } if to == "producer" => Ok(()),
+            EventKind::MessageQueued {
+                purpose: Some(p), ..
+            } if p == "coach" => Ok(()),
             _ => Err(cannot(
                 role,
                 "its 'tell <studio> producer' or a studio person",
@@ -276,6 +279,13 @@ pub fn check(state: &StudioState, new: &NewEvent) -> Result<(), Refusal> {
             Err(cannot(role, who_can(&new.kind)))
         };
     }
+    if let EventKind::StudioCoach { .. } = &new.kind {
+        return if role == "user" {
+            Ok(())
+        } else {
+            Err(cannot(role, "the user"))
+        };
+    }
     match &new.kind {
         EventKind::DesignOpened { .. } => {
             if !matches!(role, "producer" | "user") {
@@ -303,6 +313,12 @@ pub fn check(state: &StudioState, new: &NewEvent) -> Result<(), Refusal> {
         } if matches!(purpose.as_str(), "decision" | "repo_note")
             && !matches!(role, "director" | "producer" | "user") =>
         {
+            return Err(cannot(role, who_can(&new.kind)));
+        }
+        EventKind::MessageQueued {
+            purpose: Some(purpose),
+            ..
+        } if purpose == "coach" => {
             return Err(cannot(role, who_can(&new.kind)));
         }
         _ => {}
@@ -361,6 +377,8 @@ fn who_can(kind: &EventKind) -> &'static str {
                 "a person"
             } else if matches!(purpose.as_deref(), Some("decision") | Some("repo_note")) {
                 "the user, the producer or the director"
+            } else if purpose.as_deref() == Some("coach") {
+                "hollywood"
             } else {
                 "the producer or the stage"
             }
@@ -383,5 +401,6 @@ fn who_can(kind: &EventKind) -> &'static str {
         EventKind::StudioKindSet { .. } => "the user or the producer",
         EventKind::StudioHalted { .. } => "any studio role or the user",
         EventKind::StudioResumed { .. } => "the user, the producer or the director",
+        EventKind::StudioCoach { .. } => "the user",
     }
 }

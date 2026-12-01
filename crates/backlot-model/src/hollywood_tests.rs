@@ -64,6 +64,8 @@ fn the_envelope_matches_the_studio_ledger() {
                 file: None,
                 source_seq: None,
                 about: None,
+                purpose: None,
+                signal: None,
             },
             "message.sent",
         ),
@@ -203,6 +205,8 @@ fn replay_equals_incremental_apply() {
                 file: None,
                 source_seq: None,
                 about: None,
+                purpose: None,
+                signal: None,
             },
         ),
     ];
@@ -363,6 +367,8 @@ fn message_seen_round_trips_and_marks_target_seen() {
                 file: None,
                 source_seq: None,
                 about: None,
+                purpose: None,
+                signal: None,
             },
         ),
         hev(

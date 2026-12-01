@@ -73,6 +73,8 @@ impl Stage {
                             file: Some(format!("messages/{seq}-{label}.md")),
                             source_seq: source,
                             about: None,
+                            purpose: None,
+                            signal: None,
                         },
                     ),
                     files: vec![PendingFile {

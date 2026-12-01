@@ -38,6 +38,7 @@ pub fn apply(state: &mut StudioState, event: &Event) {
         }
         state.last_by_role.insert(event.by.role.clone(), last);
     }
+    state.event_seqs.insert(seq);
     let cap = state.rework_cap();
     match &event.kind {
         EventKind::StudioCreated {
@@ -912,6 +913,10 @@ pub fn apply(state: &mut StudioState, event: &Event) {
                 ep.note = note.clone();
                 ep.false_positive = *false_positive;
             }
+            state.targets.insert(seq, SeqTarget::Studio);
+        }
+        EventKind::StudioCoach { muted, .. } => {
+            state.coach_muted = *muted;
             state.targets.insert(seq, SeqTarget::Studio);
         }
         EventKind::Unknown { .. } => {}

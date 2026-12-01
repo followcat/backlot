@@ -88,6 +88,8 @@ pub struct HMessage {
     /// ledger when set, in Hollywood's own when absent. The dedup
     /// key that keeps a restart from telling it twice.
     pub source_seq: Option<u64>,
+    pub purpose: Option<String>,
+    pub signal: Option<String>,
     pub delivered: bool,
     /// `message.dropped` landed: a queued notice skipped at send
     /// time because its source no longer stood.
@@ -301,6 +303,8 @@ pub fn apply(state: &mut HollywoodState, e: &HollywoodEvent) {
             file,
             source_seq,
             about,
+            purpose,
+            signal,
         } => state.messages.push(HMessage {
             seq: e.seq,
             ts_ms: e.ts_ms,
@@ -311,6 +315,8 @@ pub fn apply(state: &mut HollywoodState, e: &HollywoodEvent) {
             text: text.clone(),
             file: file.clone(),
             source_seq: *source_seq,
+            purpose: purpose.clone(),
+            signal: signal.clone(),
             delivered: false,
             dropped: false,
             seen: false,
