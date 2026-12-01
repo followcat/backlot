@@ -17,6 +17,7 @@ use backlot_model::event::{Check, Priority};
 use backlot_model::role_wire::RoleAction;
 
 use crate::args::{Cmd, Common, TextSource};
+use crate::args_design::{DesignCmd, QuestionInput};
 use crate::cli::{Caller, Env, Fail};
 use crate::commands;
 use crate::daemon::Stage;
@@ -249,6 +250,198 @@ pub async fn execute_action(
         RoleAction::CardShow { id } => {
             let res = crate::verbs_card_show::card_show(&stage.base, env, id)?;
             Ok(crate::verbs_hwood::format_card_show(&res))
+        }
+        RoleAction::DesignOpen {
+            req,
+            suggest_skip,
+            reason,
+        } => {
+            caller.task = request_task(role, None, env);
+            crate::verbs_design::run(
+                &stage.base,
+                env,
+                &caller,
+                DesignCmd::Open {
+                    req,
+                    suggest_skip,
+                    reason,
+                },
+            )
+        }
+        RoleAction::DesignWrite {
+            slot,
+            refs,
+            questions,
+            body,
+            files,
+        } => {
+            caller.task = request_task(role, None, env);
+            let mut keeps = Vec::new();
+            let (file_keep, file) = staged("design", &body)?;
+            keeps.push(file_keep);
+            let inline: Vec<QuestionInput> =
+                questions.into_iter().map(QuestionInput::Inline).collect();
+            let questions_file = match files.get("questions") {
+                Some(text) => {
+                    let (k, p) = staged("questions", text)?;
+                    keeps.push(k);
+                    Some(p)
+                }
+                None => None,
+            };
+            let checks_file = match files.get("checks") {
+                Some(text) => {
+                    let (k, p) = staged("checks", text)?;
+                    keeps.push(k);
+                    Some(p)
+                }
+                None => None,
+            };
+            crate::verbs_design::design_write(
+                &stage.base,
+                env,
+                &caller,
+                slot,
+                file,
+                refs,
+                inline,
+                questions_file,
+                checks_file,
+            )
+        }
+        RoleAction::DesignSupplement { body, refs } => {
+            caller.task = request_task(role, None, env);
+            let (_keep, file) = staged("design", &body)?;
+            crate::verbs_design::design_supplement(&stage.base, &caller, file, refs)
+        }
+        RoleAction::DesignNote { body } => {
+            caller.task = request_task(role, None, env);
+            let (_keep, file) = staged("design", &body)?;
+            crate::verbs_design::design_note(&stage.base, &caller, TextSource::File(file))
+        }
+        RoleAction::DesignNext => {
+            caller.task = request_task(role, None, env);
+            let res = crate::verbs_design::design_next(&stage.base, &caller)?;
+            Ok(crate::verbs_design::format_design_open(&res))
+        }
+        RoleAction::DesignShow {
+            version,
+            round,
+            json,
+        } => crate::verbs_design::design_show(
+            &common_for(&caller),
+            env,
+            &stage.base,
+            version,
+            round,
+            json,
+        ),
+        RoleAction::Decide {
+            id,
+            body,
+            supersedes,
+            notify,
+        } => {
+            caller.task = request_task(role, None, env);
+            let (_keep, file) = staged("decision", &body)?;
+            crate::verbs_decide::decide(
+                &stage.base,
+                &caller,
+                &id,
+                &file,
+                supersedes.as_deref(),
+                notify.as_deref(),
+            )
+        }
+        RoleAction::ReqRevise { body, summary } => {
+            caller.task = request_task(role, None, env);
+            let (_keep, file) = staged("requirement", &body)?;
+            run_build(
+                stage,
+                env,
+                dir,
+                caller,
+                Cmd::ReqRevise {
+                    source: TextSource::File(file),
+                    summary,
+                },
+            )
+        }
+        RoleAction::PlanRequest => {
+            caller.task = request_task(role, None, env);
+            run_build(stage, env, dir, caller, Cmd::PlanRequest)
+        }
+        RoleAction::PlanPublish { plan_kind, body } => {
+            caller.task = request_task(role, None, env);
+            let (_keep, file) = staged("plan", &body)?;
+            run_build(
+                stage,
+                env,
+                dir,
+                caller,
+                Cmd::PlanPublish { plan_kind, file },
+            )
+        }
+        RoleAction::Dispatch { body } => {
+            caller.task = request_task(role, None, env);
+            let (_keep, file) = staged("dispatch", &body)?;
+            run_build(stage, env, dir, caller, Cmd::Dispatch { file })
+        }
+        RoleAction::Halt { reason } => {
+            caller.task = request_task(role, None, env);
+            run_build(stage, env, dir, caller, Cmd::Halt { reason })
+        }
+        RoleAction::Resume {
+            note,
+            false_positive,
+        } => {
+            caller.task = request_task(role, None, env);
+            run_build(
+                stage,
+                env,
+                dir,
+                caller,
+                Cmd::Resume {
+                    note,
+                    false_positive,
+                },
+            )
+        }
+        RoleAction::RepoNotePropose { id, text, why } => {
+            caller.task = request_task(role, None, env);
+            crate::repo_note::propose_in_studio(&stage.base, &caller, &id, &text, &why)
+        }
+        RoleAction::Priority { task, level } => {
+            caller.task = request_task(role, task, env);
+            run_build(stage, env, dir, caller, Cmd::Priority { level })
+        }
+        RoleAction::Correct { event, reason, set } => {
+            caller.task = request_task(role, None, env);
+            run_build(stage, env, dir, caller, Cmd::Correct { event, reason, set })
+        }
+        RoleAction::Close { person } => {
+            caller.task = request_task(role, None, env);
+            run_build(stage, env, dir, caller, Cmd::Close { person })
+        }
+        RoleAction::Reopen { person } => {
+            caller.task = request_task(role, None, env);
+            run_build(stage, env, dir, caller, Cmd::Reopen { person })
+        }
+        RoleAction::AttentionClear { target } => {
+            caller.task = request_task(role, None, env);
+            let res = crate::verbs::attention_clear(&stage.base, &caller, target, true)?;
+            Ok(crate::verbs::format_attention_clear(&res))
+        }
+        RoleAction::ReportShow { file } => {
+            let mut out: Vec<u8> = Vec::new();
+            crate::hwood_read::report_show(
+                &common_for(&caller),
+                env,
+                &stage.base,
+                Path::new(&file),
+                &mut out,
+            )?;
+            Ok(String::from_utf8_lossy(&out).into_owned())
         }
     }
 }
