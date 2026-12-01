@@ -12,7 +12,7 @@ v0.1.20), see [hc-tui's changelog](https://github.com/followcat/hc-tui/blob/main
 
 ### Added
 
-- **Keep a ready studio out of the dock, or ask Hollywood to finish one.** A studio you keep open no longer fills the Hollywood dock: tell Hollywood to keep it (`backlot studio hold`), or press `q` on its `READY` row; its frame and chip stay visible as muted `held`, and it comes back when the studio gets new work (`studio unhold` returns it right away). Telling Hollywood to finish a studio now gives you a `finish-studio` card to apply (`docs/studio/hollywood.md`, `docs/studio/panel.md`, `docs/studio/ledger.md`, `docs/studio/guide.md`).
+- **A studio you keep open no longer fills the Hollywood dock.** Tell Hollywood to keep it for now, or press `q` on its `READY` row: the row goes away, the studio stays in the studios list marked `held`, and `READY` comes back once the studio has new work and finishes it. Telling Hollywood to finish a studio now gives you a card to apply.
 
 ### Fixed
 
