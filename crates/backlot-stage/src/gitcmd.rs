@@ -90,8 +90,11 @@ fn drain(mut pipe: impl Read + Send + 'static, sink: Arc<Mutex<Capped>>) -> Rece
 /// reach everything it started.
 pub(crate) fn run_bounded(program: &str, argv: &[&str], cwd: &str, timeout: Duration) -> GitOut {
     let mut cmd = Command::new(program);
+    // A fetch that needs credentials fails at once instead of waiting
+    // out the bound on a prompt nobody can answer.
     cmd.args(argv)
         .current_dir(cwd)
+        .env("GIT_TERMINAL_PROMPT", "0")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());

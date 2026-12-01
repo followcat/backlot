@@ -131,7 +131,8 @@ is recorded and the brief becomes the new producer's first message.
 When repositories live in different places or some do not exist yet,
 pass `--member [<name>=]<path>[#<ref>]` and `--new-repo <name>[#<branch>]`
 directly to `studio new --dry-run` and `propose studio-new` instead of
-assembling worktrees or workspaces by hand.
+assembling worktrees or workspaces by hand. Applying the card builds
+them; never hand the person shell commands to run instead.
 
 
 ## Scoped person lines
