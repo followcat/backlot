@@ -260,3 +260,46 @@ fn server_start_with_custom_session_forwards_session() {
     let bad = cli::run(&args(&["server", "stop", "--bogus"]), &env).unwrap_err();
     assert!(matches!(bad, Fail::Usage(_)), "{bad:?}");
 }
+
+/// `server run`, like `stage run`, refreshes the stale agent skill copies
+/// the manifest lists when a new version starts. Without it, the first
+/// server after an upgrade reported every copy stale.
+#[test]
+fn server_run_refreshes_stale_skill_copies() {
+    let dir = TestDir::new("bls-skill");
+    let core = FakeHcCore::spawn(dir.join("hc.sock"), "core-skill");
+    let mut vars = base_env(&dir);
+    vars.insert(
+        "HC_SOCKET".into(),
+        core.socket.to_string_lossy().into_owned(),
+    );
+    let env = Env { vars: vars.clone() };
+    let file = dir.join("home/.claude/skills/backlot/SKILL.md");
+    fs::create_dir_all(file.parent().unwrap()).unwrap();
+    fs::write(&file, crate::skill::generated("0.0.1")).unwrap();
+    let manifest = crate::skill::manifest_path(&env);
+    fs::create_dir_all(manifest.parent().unwrap()).unwrap();
+    fs::write(
+        &manifest,
+        serde_json::json!({"version": "0.0.1", "paths": [&file]}).to_string(),
+    )
+    .unwrap();
+
+    let bg_env = Env { vars };
+    let handle = std::thread::spawn(move || cli::run(&args(&["server", "run"]), &bg_env));
+    let want = format!("generated-by: backlot {}", env!("CARGO_PKG_VERSION"));
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !fs::read_to_string(&file)
+        .unwrap_or_default()
+        .contains(&want)
+        && Instant::now() < deadline
+    {
+        std::thread::sleep(Duration::from_millis(25));
+    }
+    assert!(
+        fs::read_to_string(&file).unwrap().contains(&want),
+        "server run left the stale copy"
+    );
+    drop(core);
+    let _ = handle.join().unwrap();
+}

@@ -402,10 +402,10 @@ pub(crate) struct Stage {
     /// Persistent per-account quota state mirrored to `<state_dir>/accounts.json`.
     pub(crate) accounts: std::cell::RefCell<crate::accounts_store::AccountsFile>,
     pub(crate) accounts_loaded: std::cell::Cell<bool>,
-    /// The machine-local Agent Skill report, recomputed at start and
-    /// every ten minutes rather than on every one-second tick.
-    pub(crate) skill_cache:
-        std::cell::RefCell<Option<(u64, backlot_model::summary::AgentSkillSummary)>>,
+    /// The machine-local Agent Skill report, recomputed at start, every
+    /// ten minutes, and whenever `skills.json` changes, rather than on
+    /// every one-second tick.
+    pub(crate) skill_cache: std::cell::RefCell<Option<SkillCache>>,
     /// When this stage process was born — a `cannot resume` close
     /// older than it means the person restarted the stage, the one
     /// way the give-up comes back (R1-4).
@@ -1187,27 +1187,40 @@ impl Stage {
         let env = Env {
             vars: self.env_vars.clone(),
         };
+        let manifest = manifest_stamp(&env);
         let report = crate::skill_status::report(&env);
         crate::stagelog::stage_log!("agent skill state refreshed");
-        self.skill_cache
-            .replace(Some((crate::live::now_ms(), report)));
+        self.skill_cache.replace(Some(SkillCache {
+            stamped_ms: crate::live::now_ms(),
+            manifest,
+            report,
+        }));
     }
 
-    /// The cached skill report, recomputed at stage start and every
-    /// ten minutes. File stats stay off the one-second studio tick.
-    fn skill_state_at(&self, now_ms: u64) -> backlot_model::summary::AgentSkillSummary {
+    /// The cached skill report, recomputed at stage start, every ten
+    /// minutes, and as soon as `skills.json` changes: every install,
+    /// refresh or uninstall rewrites it, including one a client runs
+    /// in its own process, so its notice clears on the next publish.
+    /// Only that one file is stat'ed per tick; the skill files are not.
+    pub(crate) fn skill_state_at(&self, now_ms: u64) -> backlot_model::summary::AgentSkillSummary {
         const SKILL_SCAN_EVERY_MS: u64 = 10 * 60 * 1000;
-        let cached = self.skill_cache.borrow().clone();
-        if let Some((stamped, report)) = cached
-            && now_ms.saturating_sub(stamped) < SKILL_SCAN_EVERY_MS
-        {
-            return report;
-        }
         let env = Env {
             vars: self.env_vars.clone(),
         };
+        let manifest = manifest_stamp(&env);
+        let cached = self.skill_cache.borrow().clone();
+        if let Some(c) = cached
+            && now_ms.saturating_sub(c.stamped_ms) < SKILL_SCAN_EVERY_MS
+            && c.manifest == manifest
+        {
+            return c.report;
+        }
         let report = crate::skill_status::report(&env);
-        self.skill_cache.replace(Some((now_ms, report.clone())));
+        self.skill_cache.replace(Some(SkillCache {
+            stamped_ms: now_ms,
+            manifest,
+            report: report.clone(),
+        }));
         report
     }
 
@@ -1859,4 +1872,19 @@ pub(crate) async fn step_daemon(
         Err(e) => stage.log_once("catalog", e.message()),
     }
     Ok(drained)
+}
+
+/// One cached Agent Skill report and the `skills.json` it was read
+/// against.
+#[derive(Debug, Clone)]
+pub(crate) struct SkillCache {
+    stamped_ms: u64,
+    manifest: Option<(std::time::SystemTime, u64)>,
+    report: backlot_model::summary::AgentSkillSummary,
+}
+
+/// `skills.json`'s modification time and length, `None` when absent.
+fn manifest_stamp(env: &Env) -> Option<(std::time::SystemTime, u64)> {
+    let meta = std::fs::metadata(crate::skill::manifest_path(env)).ok()?;
+    Some((meta.modified().ok()?, meta.len()))
 }
