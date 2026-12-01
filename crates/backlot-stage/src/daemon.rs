@@ -286,6 +286,10 @@ pub(crate) struct Stage {
     /// Every error line already printed — each distinct message logs
     /// once, whatever its studio.
     pub(crate) logged: BTreeSet<String>,
+    /// Distinct role-document drain error lines already printed (B4 slice
+    /// 5), so a machine whose line is down logs once, not every tick.
+    /// `studio_pass` takes `&self`, so this is a `RefCell` like `hlogged`.
+    pub(crate) role_doc_logged: std::cell::RefCell<BTreeSet<String>>,
     /// Hollywood's reduced state — the overseer is not a studio, so
     /// it keeps its own ledger, its own state and its own seen mark
     /// (`hseen`) under `<base>/hollywood/` (D13).
@@ -387,6 +391,30 @@ impl Stage {
     /// driver holds, so a test's replacement reaches both.
     pub(crate) fn git_runner(&self) -> std::cell::RefMut<'_, Box<workareas::GitRun<'static>>> {
         self.git.borrow_mut()
+    }
+
+    /// Log a role-document drain failure once: the same line for a down
+    /// machine (or a transient failure) prints a single time, so a stage
+    /// logging every tick does not flood the timeline (B4 slice 5). Takes
+    /// `&self` like the other `&self` passes; returns whether it printed.
+    pub(crate) fn log_role_doc_error(&self, studio: &str, e: &Fail) -> bool {
+        let msg = format!("{studio}: role docs: {}", e.message());
+        if self.role_doc_logged.borrow_mut().insert(msg.clone()) {
+            crate::stagelog::stage_log!("{msg}");
+            true
+        } else {
+            false
+        }
+    }
+
+    /// The machine a studio's roles run on, from its cached config — `None`
+    /// for a hub studio. The role-document consumer reads each rid's
+    /// `doc.get{on}` through it (B4 slice 5).
+    pub(crate) fn studio_machine(&self, studio: &str) -> Option<String> {
+        self.cached
+            .get(studio)
+            .and_then(|s| s.studio.as_ref())
+            .and_then(|c| c.machine.clone())
     }
 
     /// `eprintln!` each distinct line once — a studio stuck in a
@@ -691,6 +719,31 @@ impl Stage {
             }
             self.act(name, &dir, state, &action, real_slot_free, blocked)
                 .await?;
+        }
+        // A machine studio's role documents (B4 slice 5): drain each issued
+        // rid's `bl.r.<rid>` on the machine and write its answer to
+        // `bl.a.<rid>`. A hub studio issued none, so this is a no-op and no
+        // `doc.*` traffic is made for its roles.
+        if state
+            .studio
+            .as_ref()
+            .and_then(|s| s.machine.as_ref())
+            .is_some()
+        {
+            let mut docs = crate::role_docs::RoleDocs::load(&dir);
+            if !docs.is_empty() {
+                match crate::role_consume::drain_studio(self, &mut docs, &dir, name, now_ms).await {
+                    Ok(_) => {}
+                    // A dead wire ends the stage, as everywhere.
+                    Err(e @ Fail::Core(_)) => return Err(e),
+                    // A machine whose line is down (or a transient failure)
+                    // logs each distinct line once, never every tick, and the
+                    // rest of the pass carries on below.
+                    Err(e) => {
+                        self.log_role_doc_error(name, &e);
+                    }
+                }
+            }
         }
         // A finished studio's dead panes: the kill landed, the record
         // did not. Ownership is the `backlot.studio` label, so another
@@ -1162,6 +1215,7 @@ impl Stage {
             broken: BTreeMap::new(),
             failed: BTreeMap::new(),
             logged: BTreeSet::new(),
+            role_doc_logged: std::cell::RefCell::new(BTreeSet::new()),
             hstate: std::cell::RefCell::new(Default::default()),
             hseen: std::cell::RefCell::new((0, 0)),
             hcfg: std::cell::RefCell::new(None),
@@ -1320,6 +1374,7 @@ async fn run_impl(
         broken: BTreeMap::new(),
         failed: BTreeMap::new(),
         logged: BTreeSet::new(),
+        role_doc_logged: std::cell::RefCell::new(BTreeSet::new()),
         hstate: std::cell::RefCell::new(Default::default()),
         hseen: std::cell::RefCell::new((0, 0)),
         hcfg: std::cell::RefCell::new(None),

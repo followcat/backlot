@@ -78,7 +78,7 @@ The hub-local CLI keeps writing the ledger directly, with no token. Remote studi
 ## Machine studios (B4, in progress)
 
 The end goal of B4 (0.6.0) is a studio whose repository and roles live on another machine while
-its ledger stays on the hub. Slices 2–4 are the first visible steps; the rest is still to come.
+its ledger stays on the hub. Slices 2–5 are the first visible steps; the rest is still to come.
 
 What works after this slice:
 
@@ -127,16 +127,49 @@ What works after this slice:
   existing clone is reused only when the target is a repository's **own** top level
   (`rev-parse --show-toplevel` equals the target) — `--is-inside-work-tree` alone is true for an
   empty `<base>/repo` under a parent repository and is no longer enough.
+- **A machine role writes its ledger through its own documents (slice 5).** At each machine-role
+  launch and resume the stage makes a fresh random token (128 bits, hex) and puts it in the role
+  env as `BACKLOT_ROLE_TOKEN`. `<rid>` is the first twelve hex characters of `sha256(token)`; the
+  role's documents are `bl.r.<rid>` (requests) and `bl.a.<rid>` (answers) — both inside the core's
+  name rule. Only `<rid>` is kept on the hub, in `<studio dir>/role-docs.json` (mode 0600) with the
+  role, terminal address and launch seq; the token itself never appears in the ledger, the summary,
+  `status`, a message, a log line or a document. A restarted stage rebuilds the record from that
+  file, so roles that are already running are still recognised.
+  - When `BACKLOT_ROLE_TOKEN` is set, `backlot deliver|progress|tell|ask|block|review|finding|task|
+    cast|report|card show|status|records|msg show` builds the same request the verb would execute
+    locally, CAS-appends it to `bl.r.<rid>` on the **local** core (the machine's own, pinned by
+    `HC_SESSION`/`HC_SOCKET`), and waits for the matching answer in `bl.a.<rid>`. A body
+    (`--report`/`--file`/`--text`) travels as text inside the request, read on the machine and capped
+    at 256 KiB; a bigger one is refused on the role side before anything is written. The read verbs
+    print the hub's answer verbatim, JSON included. A timeout says *"the hub has not answered (the
+    line may be down)"* and never pretends success. Person-only verbs are refused before any request
+    is built, exactly as the hub refuses them.
+  - The stage reads each issued role's `bl.r.<rid>` with one `doc.get{on: <machine>}` per role per
+    tick (the mirrored `events.subscribe` doc event wakes nothing sooner and carries no value or
+    writer, and the value must be re-fetched with `doc.get{on}` anyway). It runs the request through
+    the same code path the local verb uses, as that role — identity from the rid record, never from
+    the request body; the event's `by` shows the role plus `via: "doc"` — and writes the answer to
+    `bl.a.<rid>`. A duplicate request id is answered again but never appended twice; an expired one
+    is refused (`validate_timestamp`); only rids the stage itself issued are read. The deliver/cast
+    gate runs on the hub with the studio's `RemoteGit`, so a machine studio's range is resolved on
+    the machine. A hub role has no token and keeps the local `BACKLOT_STATE_DIR` append — no `doc.*`
+    traffic is made for its roles.
+- **Notices name mirror paths (slice 5).** A notice body for a machine role names the mirror path of
+  any saved file it points at — the permission-prompt screen (`attention/<seq>.txt`) and check logs
+  (`checks/<n>.log`) — and those files are mirrored to `<base>/studio/` before the notice is
+  delivered. A hub role's body is unchanged.
 - `studio new --machine` is the person's own local command. It is refused over `--server`/`--remote`
   (those place studios on the hub), and a machine studio's `--repo` is resolved on the hub for now.
 
-What does **not** work yet (B4 slices 5–9):
+What does **not** work yet (B4 slices 6–9):
 
-- **The role CLI on the machine (slice 5/6), guards and their policy there (slice 7), and
-  installing the matching `backlot` on the machine (slice 8).** Until these land, a machine role's
-  `backlot` verbs and guards do not reach the hub ledger, and no version handshake checks host-b's
-  `backlot`. A machine studio's `deliver`/`cast` gate still needs the core to reach the machine.
-- **A dropped hub↔machine line (slice 9).** It is not yet handled as "paused" rather than "lost".
+- **The full trust rules (slice 6), the guards and their policy on the machine (slice 7), and
+  installing the matching `backlot` on the machine (slice 8).** Slice 5 reads only the rids it
+  issued; slice 6 carries out the hard trust check — proving a request came from the terminal this
+  rid launched — where the `// B4 slice 6` note stands in `role_consume.rs`. Until slice 8, a
+  machine role's guard shims and hooks name a `<base>/bin/backlot` that does not exist yet.
+- **A dropped hub↔machine line (slice 9).** It is not yet handled as "paused" rather than "lost"; a
+  role's request times out with the line-down message meanwhile.
 
 ## Adopting existing `<core_id>` state
 

@@ -55,6 +55,9 @@ struct State {
     /// Every recorded `file.write`, in order — with the decoded bytes, so a
     /// test asserts what was written and on which machine.
     writes: Vec<FileWriteRecord>,
+    /// A scripted `doc.get` error message: while set, every `doc.get` answers
+    /// this `unavailable` error (a down machine).
+    doc_get_error: Option<String>,
 }
 
 /// One scripted `file.read` answer: matched by machine and exact path.
@@ -116,6 +119,7 @@ pub(crate) struct FakeHcCore {
 
 impl FakeHcCore {
     pub(crate) fn spawn(socket: PathBuf, core_id: &str) -> Self {
+        let socket = short_socket(socket);
         let _ = std::fs::remove_file(&socket);
         if let Some(parent) = socket.parent() {
             std::fs::create_dir_all(parent).unwrap();
@@ -125,7 +129,10 @@ impl FakeHcCore {
             next_id: 1,
             ..State::default()
         }));
-        let (shutdown, _) = broadcast::channel(4);
+        // The accept loop's receiver exists before the thread starts: a
+        // receiver subscribed after `ready` could miss a shutdown sent by a
+        // test that finishes first, and `Drop` would then join forever.
+        let (shutdown, mut sd_rx) = broadcast::channel(4);
         let (ready_tx, ready_rx) = mpsc::sync_channel(1);
         let sock_clone = socket.clone();
         let state_clone = state.clone();
@@ -138,7 +145,6 @@ impl FakeHcCore {
             rt.block_on(async move {
                 let listener = UnixListener::bind(&sock_clone).expect("bind fake hc socket");
                 let _ = ready_tx.send(());
-                let mut sd_rx = sd_clone.subscribe();
                 loop {
                     tokio::select! {
                         _ = sd_rx.recv() => break,
@@ -257,6 +263,26 @@ impl FakeHcCore {
             .filter(|w| w.path.ends_with(suffix))
             .collect()
     }
+
+    /// Make every `doc.get` answer an `unavailable` error — a down machine.
+    pub(crate) fn script_doc_get_error(&self, message: &str) {
+        self.state.lock().unwrap().doc_get_error = Some(message.to_string());
+    }
+
+    /// A document stored under `name` (one fake core serves the hub and the
+    /// machine, so `on` does not split the store).
+    pub(crate) fn doc_named(&self, name: &str) -> Option<(u64, Value)> {
+        self.state.lock().unwrap().docs.get(name).cloned()
+    }
+
+    /// Store a document under `name` directly, as the role's own core or the
+    /// hub would after an append.
+    pub(crate) fn set_doc_named(&self, name: &str, value: Value) -> u64 {
+        let mut st = self.state.lock().unwrap();
+        let next = st.docs.get(name).map(|(v, _)| *v + 1).unwrap_or(1);
+        st.docs.insert(name.to_string(), (next, value));
+        next
+    }
 }
 
 /// The fake's answer for one `machine.exec`: encode the scripted stdout
@@ -333,6 +359,24 @@ fn file_read_answer(st: &mut State, params: &FileReadParams) -> Result<Value, Rp
         })
         .expect("json serialize")),
     }
+}
+
+/// A Unix socket path short enough to bind everywhere. macOS caps
+/// `sun_path` at 104 bytes and its temp dir alone is ~49, so a test dir
+/// name plus a pid and counter can cross it. A path that is too long is
+/// swapped for a short unique one in the temp dir; callers read the bound
+/// path back from [`FakeHcCore::socket`], and `Drop` removes it.
+fn short_socket(socket: PathBuf) -> PathBuf {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    if socket.as_os_str().len() < 100 {
+        return socket;
+    }
+    std::env::temp_dir().join(format!(
+        "bfc-{}-{}.sock",
+        std::process::id(),
+        NEXT.fetch_add(1, Ordering::Relaxed)
+    ))
 }
 
 impl Drop for FakeHcCore {
@@ -578,12 +622,30 @@ fn dispatch_request(req: &Request, state: &Arc<Mutex<State>>) -> Result<Value, R
         }
         method::DOC_GET => {
             let p: DocGetParams = parse_params(req)?;
-            let (version, value) = st.docs.get(&p.name).cloned().unwrap_or((0, Value::Null));
+            st.calls.push(Call {
+                method: req.method.clone(),
+                params: params.clone(),
+            });
+            if let Some(msg) = &st.doc_get_error {
+                return Err(RpcError::new(
+                    -32000,
+                    error_kind::UNAVAILABLE,
+                    msg.clone(),
+                    "",
+                ));
+            }
+            let key = doc_key(&p.on, &p.name);
+            let (version, value) = st.docs.get(&key).cloned().unwrap_or((0, Value::Null));
             serde_json::to_value(DocGetResult { value, version })
         }
         method::DOC_SET => {
             let p: DocSetParams = parse_params(req)?;
-            let cur = st.docs.get(&p.name).map(|(v, _)| *v).unwrap_or(0);
+            st.calls.push(Call {
+                method: req.method.clone(),
+                params: params.clone(),
+            });
+            let key = doc_key(&p.on, &p.name);
+            let cur = st.docs.get(&key).map(|(v, _)| *v).unwrap_or(0);
             if p.version != cur {
                 return Err(RpcError::new(
                     -32000,
@@ -593,7 +655,7 @@ fn dispatch_request(req: &Request, state: &Arc<Mutex<State>>) -> Result<Value, R
                 ));
             }
             let next = cur + 1;
-            st.docs.insert(p.name, (next, p.value));
+            st.docs.insert(key, (next, p.value));
             serde_json::to_value(DocSetResult { version: next })
         }
         method::EVENTS_SUBSCRIBE => serde_json::to_value(SubscribeResult {
@@ -627,6 +689,15 @@ fn dispatch_request(req: &Request, state: &Arc<Mutex<State>>) -> Result<Value, R
         }
     };
     Ok(val.expect("json serialize"))
+}
+
+/// A document's storage key. One fake core is both the hub and the machine,
+/// so `doc.get{on: "host-b", name}` and the role's own local
+/// `doc.set{name}` reach the **same** store — exactly what the hub's
+/// `doc.get{on}` does when it routes to the machine's core. The `on` is
+/// still recorded in `calls`, so a test asserts which side asked.
+fn doc_key(_on: &Option<String>, name: &str) -> String {
+    name.to_string()
 }
 
 fn find_term<'a>(terms: &'a mut [Terminal], id: &str) -> Result<&'a mut Terminal, RpcError> {

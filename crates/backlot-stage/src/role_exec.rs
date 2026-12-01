@@ -1,0 +1,389 @@
+//! B4 slice 5: executing one role request on the hub through the same code
+//! path the local verb uses.
+//!
+//! A request carries content (a body read on the machine), never a client
+//! path: the hub stages the body in a temp file and runs the verb's own
+//! builder under `Caller { role, via: "doc" }`. The identity is always the
+//! rid record's role, never anything in the request; the event's `by` shows
+//! that role plus `via: "doc"`. The hub ledger lock, validation and range
+//! gates are the same the local CLI drives — the deliver/cast gate runs with
+//! the studio's `RemoteGit`, so a machine studio's range is resolved on the
+//! machine (a failure comes back as the request's error line).
+
+use std::path::{Path, PathBuf};
+
+use backlot_model::Usage;
+use backlot_model::event::{Check, Priority};
+use backlot_model::role_wire::RoleAction;
+
+use crate::args::{Cmd, Common, TextSource};
+use crate::cli::{Caller, Env, Fail};
+use crate::commands;
+use crate::daemon::Stage;
+use crate::store;
+
+/// Stage a body into a temp file the verb's own builder reads. The
+/// [`TempFile`](crate::doc_dispatch_studio::TempFile) is returned alongside
+/// its path so the caller binds it and the file outlives the builder call
+/// (dropping it removes the file).
+fn staged(kind: &str, body: &str) -> Result<(crate::doc_dispatch_studio::TempFile, PathBuf), Fail> {
+    let file = crate::doc_dispatch_studio::stage_content(kind, body)?;
+    let path = file.path().to_path_buf();
+    Ok((file, path))
+}
+
+/// The task one request acts on. An actor key's task is always its own —
+/// `actor-task-c<n>` names the task, so the request cannot move it, and the
+/// model's role gate would refuse it anyway (B4 slice 5). A fixed role
+/// (director, writer, producer) or the person uses the request's task, else
+/// its `BACKLOT_TASK`.
+fn request_task(role: &str, request: Option<String>, env: &Env) -> Option<String> {
+    if let Some(own) = backlot_model::state::actor_task(role) {
+        return Some(own.to_string());
+    }
+    request.or_else(|| {
+        env.get("BACKLOT_TASK")
+            .filter(|s| !s.is_empty())
+            .map(String::from)
+    })
+}
+
+/// One role request run on the hub, returning the text the local verb prints.
+pub async fn execute_action(
+    stage: &Stage,
+    env: &Env,
+    dir: &Path,
+    studio: &str,
+    role: &str,
+    action: RoleAction,
+    _now_ms: u64,
+) -> Result<String, Fail> {
+    let mut caller = crate::role_consume::caller(studio, role);
+    match action {
+        RoleAction::Deliver {
+            task,
+            commits,
+            report,
+            checks,
+            usage,
+        } => {
+            caller.task = request_task(role, task, env);
+            let (_keep, report) = staged("report", &report)?;
+            deliver(
+                stage, env, dir, studio, caller, commits, report, checks, usage,
+            )
+        }
+        RoleAction::Progress { text } => {
+            caller.task = request_task(role, None, env);
+            let (_keep, path) = staged("progress", &text)?;
+            run_build(
+                stage,
+                env,
+                dir,
+                caller,
+                Cmd::Progress {
+                    source: TextSource::File(path),
+                },
+            )
+        }
+        RoleAction::Tell {
+            role: to,
+            text,
+            ask,
+            note,
+            answer,
+        } => {
+            caller.task = request_task(role, None, env);
+            let (_keep, path) = staged("message", &text)?;
+            run_build(
+                stage,
+                env,
+                dir,
+                caller,
+                Cmd::Tell {
+                    role: to,
+                    source: TextSource::File(path),
+                    ask,
+                    note,
+                    answer,
+                },
+            )
+        }
+        RoleAction::Ask { text } => {
+            caller.task = request_task(role, None, env);
+            let (_keep, file) = staged("message", &text)?;
+            run_build(stage, env, dir, caller, Cmd::Ask { file })
+        }
+        RoleAction::Block { task, reason } => {
+            caller.task = request_task(role, task, env);
+            run_build(stage, env, dir, caller, Cmd::Block { reason })
+        }
+        RoleAction::Review {
+            task,
+            delivery,
+            verdict,
+            conclusion,
+            findings,
+            upstream_changes,
+        } => {
+            caller.task = request_task(role, task, env);
+            let mut keeps = Vec::new();
+            let findings = match findings {
+                Some(f) => {
+                    let (k, p) = staged("findings", &f)?;
+                    keeps.push(k);
+                    Some(p)
+                }
+                None => None,
+            };
+            let upstream_changes = match upstream_changes {
+                Some(f) => {
+                    let (k, p) = staged("upstream", &f)?;
+                    keeps.push(k);
+                    Some(p)
+                }
+                None => None,
+            };
+            run_build(
+                stage,
+                env,
+                dir,
+                caller,
+                Cmd::Review {
+                    delivery,
+                    verdict,
+                    conclusion,
+                    findings,
+                    upstream_changes,
+                },
+            )
+        }
+        RoleAction::Finding {
+            task,
+            delivery,
+            findings,
+        } => {
+            caller.task = request_task(role, task, env);
+            let (_keep, file) = staged("findings", &findings)?;
+            run_build(
+                stage,
+                env,
+                dir,
+                caller,
+                Cmd::Finding {
+                    delivery,
+                    findings: file,
+                },
+            )
+        }
+        RoleAction::TaskNew {
+            title,
+            task_kind,
+            acceptance,
+            depends_on,
+        } => {
+            caller.task = None;
+            let (_keep, acceptance_file) = staged("acceptance", &acceptance)?;
+            run_build(
+                stage,
+                env,
+                dir,
+                caller,
+                Cmd::TaskNew {
+                    title,
+                    task_kind,
+                    acceptance_file,
+                    depends_on,
+                },
+            )
+        }
+        RoleAction::TaskState {
+            task,
+            change,
+            reason,
+        } => {
+            caller.task = request_task(role, task, env);
+            run_build(stage, env, dir, caller, Cmd::TaskState { change, reason })
+        }
+        RoleAction::Cast {
+            task,
+            actor,
+            reason,
+            priority,
+            readonly,
+        } => {
+            caller.task = request_task(role, task, env);
+            cast(stage, env, dir, caller, actor, reason, priority, readonly)
+        }
+        RoleAction::Report { node, text } => {
+            caller.task = request_task(role, None, env);
+            let (_keep, file) = staged("report", &text)?;
+            run_build(stage, env, dir, caller, Cmd::Report { node, file })
+        }
+        RoleAction::Status { json, all } => {
+            let common = common_for(&caller);
+            crate::hwood_read::read(&common, &Cmd::Status { json, all }, env, &stage.base)
+                .unwrap_or_else(|| Err(Fail::refused("status reads nothing")))
+        }
+        RoleAction::Records {
+            json,
+            all,
+            record_kind,
+        } => {
+            let common = common_for(&caller);
+            crate::hwood_read::read(
+                &common,
+                &Cmd::Records {
+                    json,
+                    all,
+                    kind: record_kind,
+                },
+                env,
+                &stage.base,
+            )
+            .unwrap_or_else(|| Err(Fail::refused("records reads nothing")))
+        }
+        RoleAction::MsgShow { seq, json } => {
+            crate::msg_show::show(&common_for(&caller), env, &stage.base, seq, json)
+        }
+        RoleAction::CardShow { id } => {
+            let res = crate::verbs_card_show::card_show(&stage.base, env, id)?;
+            Ok(crate::verbs_hwood::format_card_show(&res))
+        }
+    }
+}
+
+/// Append one verb through the same builder the local CLI drives, then render
+/// its confirmation. The range/cast gates run in `deliver`/`cast` above with
+/// the studio's `RemoteGit`, so this is the plain append.
+fn run_build(
+    stage: &Stage,
+    env: &Env,
+    dir: &Path,
+    caller: Caller,
+    cmd: Cmd,
+) -> Result<String, Fail> {
+    let built = commands::build(&caller, cmd, env, &stage.base)?;
+    let event = store::append(dir, built)?;
+    Ok(crate::render::confirm(&event))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn deliver(
+    stage: &Stage,
+    env: &Env,
+    dir: &Path,
+    studio: &str,
+    caller: Caller,
+    commits: Option<String>,
+    report: PathBuf,
+    checks: Vec<Check>,
+    usage: Option<Usage>,
+) -> Result<String, Fail> {
+    let task = caller.task.clone().unwrap_or_default();
+    // The role may deliver — the same gate the local CLI checks first.
+    let state = crate::cli::load(dir)?;
+    backlot_model::roles::may_deliver(&state, &caller.role, &task)
+        .map_err(|e| Fail::refused(e.to_string()))?;
+    let t = state
+        .tasks
+        .get(&task)
+        .ok_or_else(|| Fail::refused(format!("no task '{task}'")))?;
+    if t.cast.is_none() {
+        return Err(Fail::refused(format!("task '{task}' has no cast")));
+    }
+    // The gate runs on the hub with the studio's `RemoteGit` (B4 slice 5):
+    // a machine studio's range is resolved on the machine, replacing the
+    // local CLI's `cli::gate_driver` fallback for a role that now goes
+    // through the queue.
+    let driver = crate::remote_git::driver_for(
+        state.studio.as_ref(),
+        crate::driver::shared_git(),
+        Some(&stage.client),
+    );
+    let wroot = crate::remote_git::work_base(state.studio.as_ref(), dir)
+        .unwrap_or_else(|| dir.to_path_buf());
+    let resolved = if t.is_readonly_or_audit() {
+        if commits.is_some() {
+            return Err(Fail::refused(format!(
+                "task '{task}' is readonly: omit --commits and pass --report only"
+            )));
+        }
+        crate::range::check_readonly_clean_with(&*driver, &wroot, studio, &task, &state)?;
+        Some(String::new())
+    } else {
+        let spec = commits.as_deref().ok_or_else(|| {
+            Fail::usage(format!(
+                "missing --commits\n\n{}",
+                crate::args_usage::U_DELIVER
+            ))
+        })?;
+        Some(crate::range::check_range_with(
+            &*driver, &wroot, studio, &task, &state, spec,
+        )?)
+    };
+    let built = commands::build(
+        &caller,
+        Cmd::Deliver {
+            commits: resolved,
+            report,
+            checks,
+            usage,
+        },
+        env,
+        &stage.base,
+    )?;
+    let event = store::append(dir, built)?;
+    Ok(crate::render::confirm(&event))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn cast(
+    stage: &Stage,
+    env: &Env,
+    dir: &Path,
+    caller: Caller,
+    actor: String,
+    reason: String,
+    priority: Option<Priority>,
+    readonly: bool,
+) -> Result<String, Fail> {
+    // The cast's dependency merge gate runs on the hub with `RemoteGit`, the
+    // same as the local CLI (B4 slice 5 drops `cli::gate_driver` here).
+    if backlot_model::state::actor_task(&caller.role).is_none() && caller.role != "writer" {
+        let task = caller.task.clone().unwrap_or_default();
+        let state = crate::cli::load(dir)?;
+        let driver = crate::remote_git::driver_for(
+            state.studio.as_ref(),
+            crate::driver::shared_git(),
+            Some(&stage.client),
+        );
+        let wroot = crate::remote_git::work_base(state.studio.as_ref(), dir)
+            .unwrap_or_else(|| dir.to_path_buf());
+        crate::range::check_dependencies_with(&*driver, &wroot, &caller.studio, &state, &task)?;
+    }
+    run_build(
+        stage,
+        env,
+        dir,
+        caller,
+        Cmd::Cast {
+            actor,
+            reason,
+            priority,
+            readonly,
+        },
+    )
+}
+
+fn common_for(caller: &Caller) -> Common {
+    Common {
+        studio: Some(caller.studio.clone()),
+        role: Some(caller.role.clone()),
+        task: None,
+        session: None,
+        remote: None,
+        server: None,
+        via: None,
+    }
+}
