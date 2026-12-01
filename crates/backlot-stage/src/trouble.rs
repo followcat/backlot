@@ -8,8 +8,9 @@
 //!
 //! Bounded per event (`source_seq`), to at most one open stage consult
 //! per task or role, and to `STAGE_CONSULT_CAP` (3) stage consults per
-//! task. Closes unanswered consults when the task closes or the target
-//! role is released.
+//! task, or per role for the director, which has no task. Closes
+//! unanswered consults when the task closes or the target role is
+//! released.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -19,7 +20,7 @@ use backlot_model::event::{EventKind, LOOPING, NO_PROGRESS, STALLED, Verdict};
 use backlot_model::state::{Message, RoleLifecycle, StudioState, Task, TaskStatus, actor_task};
 use backlot_model::wanted::{
     STAGE_CONSULT_CAP, consult_answered, consult_target, owed_consults, stage_consult_open_for,
-    stage_consults_for_task,
+    stage_consults_for_role, stage_consults_for_task,
 };
 
 use crate::cli::Fail;
@@ -162,6 +163,10 @@ pub(crate) fn owed(state: &StudioState, dir: &Path) -> Vec<StageConsult> {
             }
             task_counts.insert(tid.to_string(), count + 1);
             pending_tasks.insert(tid.to_string());
+        } else if stage_consults_for_role(state, &c.for_role) >= STAGE_CONSULT_CAP {
+            // A role with no task (the director) has the same cap, counted
+            // per role: repeated stalls must not ask without bound.
+            continue;
         }
         pending_roles.insert(c.for_role.clone());
         out.push(c);
@@ -284,6 +289,7 @@ pub(crate) fn queue_consult(dir: &Path, c: StageConsult) -> Result<bool, Fail> {
             || already_consulted(fresh, source_seq)
             || stage_consult_open_for(fresh, task, &for_role)
             || task.is_some_and(|tid| stage_consults_for_task(fresh, tid) >= STAGE_CONSULT_CAP)
+            || (task.is_none() && stage_consults_for_role(fresh, &for_role) >= STAGE_CONSULT_CAP)
         {
             return Ok(Vec::new());
         }

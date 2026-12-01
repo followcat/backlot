@@ -74,6 +74,22 @@ pub fn stage_consult_open_for(state: &StudioState, task: Option<&str>, role: &st
     })
 }
 
+/// Total number of stage-initiated consults already queued for `role`
+/// itself — the bound for a role with no task (the director), which the
+/// per-task count never reaches.
+pub fn stage_consults_for_role(state: &StudioState, role: &str) -> u32 {
+    state
+        .messages
+        .iter()
+        .filter(|m| {
+            m.to == "supervisor"
+                && m.purpose.as_deref() == Some("consult")
+                && m.from == "stage"
+                && consult_target(m) == role
+        })
+        .count() as u32
+}
+
 /// Total number of stage-initiated consults already queued for `task`.
 /// Counts all stage consults for roles on `task` and never includes
 /// actor-asked consults.

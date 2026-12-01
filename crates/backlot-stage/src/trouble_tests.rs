@@ -336,3 +336,49 @@ async fn stuck_attentions_trigger_for_actors_and_director_only() {
         }
     }
 }
+
+/// The director has no task, so the per-task cap never reached it: a
+/// director that keeps stalling was asked about without bound. Its stage
+/// consults stop at `STAGE_CONSULT_CAP` too, even when each is answered.
+#[tokio::test]
+async fn director_stuck_consults_stop_at_the_cap() {
+    let sc = scratch().0;
+    let dir = studio_dir(&sc);
+    fs::create_dir_all(&dir).unwrap();
+    seed_sup_studio(&dir, 2, 2);
+    let stage = make_stage().await;
+    let cap = backlot_model::wanted::STAGE_CONSULT_CAP;
+    for k in 0..cap + 2 {
+        append_ev(
+            &dir,
+            "stage",
+            attention_ev("director", STALLED, &format!("idle round {k}")),
+        );
+        let state = run_deliver(&stage, &dir, 20_000 + u64::from(k) * 1_000).await;
+        for c in owed_consults(&state) {
+            append_ev(
+                &dir,
+                "supervisor",
+                EventKind::MessageQueued {
+                    to: "director".into(),
+                    file: Some(format!("messages/dir-ans-{}.md", c.seq)),
+                    purpose: Some("consult-answer".into()),
+                    source_seq: Some(c.seq),
+                    about: None,
+                    for_role: None,
+                },
+            );
+        }
+    }
+    let state = store::load_state(&dir).unwrap();
+    let asked = state
+        .messages
+        .iter()
+        .filter(|m| {
+            m.from == "stage"
+                && m.purpose.as_deref() == Some("consult")
+                && m.for_role.as_deref() == Some("director")
+        })
+        .count() as u32;
+    assert_eq!(asked, cap, "director stage consults must stop at the cap");
+}
