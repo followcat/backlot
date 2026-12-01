@@ -151,6 +151,18 @@ same way.
 
 ## Ending
 
+Before you report the studio ready, write a short retro and record it:
+
+    backlot report --node retro --file <file>
+
+Keep it to three short lists: what went well; what cost time (prompts,
+refusals, rework rounds, waits on the person); and repo notes worth
+keeping for the next studio on this repo — propose each one with
+`backlot repo-note propose --id <slug> --text <text> --why <why>` so
+the person can accept or reject it. The retro is a report, not an ask.
+Finishing without one is allowed; if you report ready first, the stage
+reminds you once.
+
 When everything is accepted, report to the user that the studio is
 ready to finish, and what, if anything, is still theirs to do — for
 example a push only they may run.

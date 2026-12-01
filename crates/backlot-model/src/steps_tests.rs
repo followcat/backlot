@@ -392,9 +392,17 @@ fn reported_to_the_user_is_the_users() {
     ]);
     let state = replay(&events);
     let steps = next_steps(&state);
-    assert_eq!(steps.len(), 1, "{steps:?}");
+    // The person's finish, plus the producer's retro reminder — a
+    // gentle step that never gates the finish.
+    assert_eq!(steps.len(), 2, "{steps:?}");
     assert_eq!(steps[0].label, "finish");
     assert_eq!(steps[0].owner, "user");
+    assert!(
+        steps
+            .iter()
+            .any(|s| s.label == "retro" && s.owner == "producer"),
+        "{steps:?}"
+    );
 }
 
 /// A `purpose: "nudge"` message is never the phase's command —
