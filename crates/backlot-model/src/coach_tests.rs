@@ -345,7 +345,26 @@ fn hollywood_ledger_validates_coach_mirror() {
         );
     }
 
-    // Bad caller, target, missing fields, or invalid signal are refused.
+    // Stage coach notice with valid signal validates; bad caller, target, missing fields, or invalid signal are refused.
+    assert!(matches!(
+        hollywood::validate(
+            &state,
+            &nhw(
+                "stage",
+                HollywoodKind::MessageSent {
+                    to: "hollywood".into(),
+                    studio: Some("acme".into()),
+                    text: None,
+                    file: Some("messages/1-coach.md".into()),
+                    source_seq: Some(5),
+                    about: None,
+                    purpose: None,
+                    signal: Some("unverified_delivery".into()),
+                },
+            ),
+        ),
+        Ok(())
+    ));
     assert!(matches!(
         coach_msg(
             "user",

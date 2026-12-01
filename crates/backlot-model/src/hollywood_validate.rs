@@ -384,10 +384,27 @@ pub fn validate(state: &HollywoodState, new: &NewHollywoodEvent) -> Result<(), H
                 }
                 return Ok(());
             }
-            if purpose.is_some() || signal.is_some() {
+            if purpose.is_some() {
                 return Err(HRefusal::BadMessage(
-                    "only coach messages carry purpose or signal".into(),
+                    "only coach messages carry purpose".into(),
                 ));
+            }
+            if let Some(sig) = signal.as_deref() {
+                if role != "stage"
+                    || to != HOLLYWOOD
+                    || studio.is_none()
+                    || source_seq.is_none()
+                    || file.as_deref().is_none_or(|f| !f.starts_with("messages/"))
+                {
+                    return Err(HRefusal::BadMessage(
+                        "only coach messages or stage coach notices carry signal".into(),
+                    ));
+                }
+                if !crate::coach::is_valid_coach_signal(sig) {
+                    return Err(HRefusal::BadMessage(format!(
+                        "unknown coach signal '{sig}'"
+                    )));
+                }
             }
             match (role, to.as_str()) {
                 ("user", HOLLYWOOD) if studio.is_none() => Ok(()),

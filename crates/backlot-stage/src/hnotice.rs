@@ -16,14 +16,17 @@
 //! or changes.
 
 use std::collections::BTreeMap;
+use std::path::Path;
 
 use backlot_model::attention::AttentionClass;
 use backlot_model::event::{CANNOT_RESUME, PERMISSION_PROMPT, STALLED};
 use backlot_model::hollywood::{CardState, HMessage, HollywoodState};
 use backlot_model::state::{StudioState, actor_task};
 
+use crate::config::HollywoodCoachCfg;
+use crate::hcoach;
 pub(crate) use crate::hnotice_stale::{PassiveItem, PassiveKey, passive_items, stale_reason};
-use crate::stall;
+use crate::{stall, store};
 
 /// One owed notice: `source_seq`/`studio` name the event it
 /// relays — `studio` `None` is Hollywood's own ledger — and
@@ -35,6 +38,7 @@ pub(crate) struct HNotice {
     pub role: Option<String>,
     pub source_seq: Option<u64>,
     pub token: Option<String>,
+    pub signal: Option<&'static str>,
     pub body: String,
 }
 
@@ -56,7 +60,8 @@ pub(crate) fn rank(m: &HMessage) -> u8 {
         Some("attention") => 4,
         Some("finished") => 5,
         Some("recovered") => 6,
-        _ => 7,
+        Some("coach") => 7,
+        _ => 8,
     }
 }
 
@@ -67,9 +72,17 @@ fn told(h: &HollywoodState, n: &HNotice) -> bool {
         m.to == "hollywood"
             && m.from == "stage"
             && m.studio == n.studio
-            && match n.source_seq {
-                Some(s) => m.source_seq == Some(s),
-                None => m.source_seq.is_none() && label(m) == Some(n.label) && m.text == n.token,
+            && if n.label == "coach" {
+                label(m) == Some("coach")
+                    && m.signal.as_deref() == n.signal
+                    && m.source_seq == n.source_seq
+            } else {
+                match n.source_seq {
+                    Some(s) => m.source_seq == Some(s),
+                    None => {
+                        m.source_seq.is_none() && label(m) == Some(n.label) && m.text == n.token
+                    }
+                }
             }
     })
 }
@@ -155,6 +168,7 @@ fn attention_notice(
         role: Some(a.role.clone()),
         source_seq: Some(a.seq),
         token: None,
+        signal: None,
         body: format!(
             "{head}\n\n`{}` — {}: {}{waited_note}\n\nfact: {fact}\n",
             a.role, a.reason, a.detail
@@ -162,17 +176,27 @@ fn attention_notice(
     }
 }
 
+type CoalesceKey = (
+    String,
+    Option<String>,
+    &'static str,
+    Option<(&'static str, u64)>,
+);
+
 /// Keep only the newest candidate per `(studio, role, label)` (and at
 /// most one `recovered`) before checking `told` so superseded items never
-/// surface on a later tick. Distinct cards (`studio == None`) do not coalesce.
+/// surface on a later tick. Coach notices key on `(studio, signal, source_seq)`
+/// so each open task signal stays independent. Distinct cards (`studio == None`)
+/// do not coalesce.
 fn coalesce(candidates: Vec<HNotice>) -> Vec<HNotice> {
-    let mut best_studio: BTreeMap<(String, Option<String>, &'static str), usize> = BTreeMap::new();
+    let mut best_studio: BTreeMap<CoalesceKey, usize> = BTreeMap::new();
     let mut best_recovered: Option<usize> = None;
     let mut keep = vec![true; candidates.len()];
     for (idx, n) in candidates.iter().enumerate() {
         let seq = n.source_seq.unwrap_or(0);
         if let Some(studio) = &n.studio {
-            let key = (studio.clone(), n.role.clone(), n.label);
+            let coach_key = (n.label == "coach").then(|| (n.signal.unwrap_or(""), seq));
+            let key: CoalesceKey = (studio.clone(), n.role.clone(), n.label, coach_key);
             if let Some(&prev) = best_studio.get(&key) {
                 if seq >= candidates[prev].source_seq.unwrap_or(0) {
                     keep[prev] = false;
@@ -206,11 +230,30 @@ fn coalesce(candidates: Vec<HNotice>) -> Vec<HNotice> {
 /// Every actionable notice the studios and Hollywood's own ledger owe,
 /// oldest first. Closed/`info` attentions, `card.applied`, `card.done`,
 /// and `accepted` never emit wake-up notices.
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn owed(
     studios: &BTreeMap<String, StudioState>,
     errors: &BTreeMap<String, String>,
     h: &HollywoodState,
     now_ms: u64,
+) -> Vec<HNotice> {
+    owed_with(
+        studios,
+        errors,
+        h,
+        now_ms,
+        None,
+        HollywoodCoachCfg::default(),
+    )
+}
+
+pub(crate) fn owed_with(
+    studios: &BTreeMap<String, StudioState>,
+    errors: &BTreeMap<String, String>,
+    h: &HollywoodState,
+    now_ms: u64,
+    base: Option<&Path>,
+    coach_cfg: HollywoodCoachCfg,
 ) -> Vec<HNotice> {
     let mut out = Vec::new();
     for (name, s) in studios {
@@ -224,6 +267,7 @@ pub(crate) fn owed(
                 role: None,
                 source_seq: Some(f.seq),
                 token: None,
+                signal: None,
                 body: format!("# {name}: studio finished\n\n{}\n", f.reason),
             });
             continue;
@@ -250,6 +294,14 @@ pub(crate) fn owed(
             }
             out.push(notice);
         }
+        let sdir = base.map(|b| store::studio_dir(b, name));
+        out.extend(hcoach::notices_for_studio(
+            name,
+            s,
+            sdir.as_deref(),
+            coach_cfg,
+            now_ms,
+        ));
         if let Some(e) = errors.get(name) {
             out.push(HNotice {
                 label: "failed",
@@ -257,6 +309,7 @@ pub(crate) fn owed(
                 role: None,
                 source_seq: None,
                 token: Some(e.clone()),
+                signal: None,
                 body: format!("# {name}: the stage cannot run this studio\n\n{e}\n"),
             });
         }
@@ -270,6 +323,7 @@ pub(crate) fn owed(
                 role: None,
                 source_seq: None,
                 token: Some(e.clone()),
+                signal: None,
                 body: format!("# {name}: the stage cannot run this studio\n\n{e}\n"),
             });
         }
@@ -282,6 +336,7 @@ pub(crate) fn owed(
             role: None,
             source_seq: Some(seq),
             token: None,
+            signal: None,
             body: "# your terminal was lost — the session was resumed\n".into(),
         });
     }
@@ -298,6 +353,7 @@ pub(crate) fn owed(
                 role: None,
                 source_seq: Some(seq),
                 token: None,
+                signal: None,
                 body: card_outcome(c),
             });
         }
