@@ -202,8 +202,8 @@ fn render_fills_every_placeholder() {
 
     // Case 2: when approved repo notes exist for the studio's canonical repo,
     // `{repo_notes}` renders in `director` and `writer` pointing to
-    // `<studio_dir>/repo-notes.md` (mode 0400), while `producer` and `actor`
-    // stay untouched.
+    // `<studio_dir>/repo-notes.md` (mode 0400). The actor inlines a compact
+    // flattened form in its orientation instead; `producer` stays untouched.
     let base = tmp();
     let repo_dir = base.join("shop-repo");
     fs::create_dir_all(&repo_dir).unwrap();
@@ -244,6 +244,15 @@ fn render_fills_every_placeholder() {
             assert!(
                 rendered.contains(&expected_line),
                 "{role} misses `{expected_line}`:\n{rendered}"
+            );
+        } else if matches!(kind, RoleKind::Actor) {
+            assert!(
+                rendered.contains("- shop-repo/build-cmd: Run cargo test --lib."),
+                "actor misses the flattened approved note:\n{rendered}"
+            );
+            assert!(
+                !rendered.contains("repo-notes.md") && !rendered.contains("# Repo Notes:"),
+                "actor unexpectedly points at or pastes the raw notes file:\n{rendered}"
             );
         } else {
             assert!(
@@ -410,6 +419,27 @@ fn every_command_in_the_prompts_parses() {
         }
         assert!(found > 0, "{name}.md names no backlot command");
     }
+    // The actor-orientation section teaches commands too; every one must parse.
+    let mut found = 0;
+    for span in crate::actor_orientation::TEMPLATE
+        .split('`')
+        .skip(1)
+        .step_by(2)
+    {
+        let Some(cmd) = span.strip_prefix("backlot ") else {
+            continue;
+        };
+        found += 1;
+        let words: Vec<String> = shell_words(cmd)
+            .into_iter()
+            .map(|w| substitute_prompt_placeholder(&w))
+            .collect();
+        assert!(
+            args::parse(&words).is_ok(),
+            "actor_orientation.md: `backlot {cmd}` does not parse"
+        );
+    }
+    assert!(found >= 2, "actor_orientation.md names no backlot command");
     // The kind playbooks teach commands too; every one must parse.
     for (kind, text) in crate::playbook::ALL {
         let mut found = 0;
@@ -1596,7 +1626,7 @@ fn state_with_gate(design_gate: backlot_model::event::DesignGate) -> StudioState
 #[test]
 fn actor_template_and_render_stay_byte_identical_across_design_gates() {
     let raw = template(RoleKind::Actor);
-    assert_eq!(raw.len(), 5860, "actor.md size drifted");
+    assert_eq!(raw.len(), 5873, "actor.md size drifted");
     assert!(raw.contains(
         "Before `backlot deliver --report <file>` — especially after your session compacted — re-read `{acceptance}` and open again every `Binding: #<seq>` whose exact rule you rely on."
     ));

@@ -265,6 +265,7 @@ fn fields_with_paths(
             },
         ),
         ("repo_notes".into(), String::new()),
+        ("orientation".into(), String::new()),
         (
             "members".into(),
             state
@@ -463,6 +464,9 @@ struct PromptParts {
     /// `{work}` without the `start.members` worktree-list suffix, so adding a
     /// workspace member does not change the hash.
     canonical_work: String,
+    /// The actor orientation section rendered without approved-note content,
+    /// so note edits stay hash-neutral while checks and fixed guidance do not.
+    orientation_hash_input: String,
 }
 
 /// Build a prompt's pieces from its `view`.
@@ -491,16 +495,34 @@ fn prompt_parts(
             ),
         );
     }
-    let raw_template = if start
+    let audit = start
         .task
         .as_deref()
         .and_then(|id| state.tasks.get(id))
-        .is_some_and(|t| t.audit_for.is_some())
-    {
+        .is_some_and(|t| t.audit_for.is_some());
+    let raw_template = if audit {
         SUPERVISOR_AUDIT
     } else {
         template(start.kind)
     };
+    // Build actors get the compact studio orientation inline. Read-only roles
+    // do not: its verification guidance is for a writable build task. Repo
+    // notes are flattened into it, while their content stays out of the hash.
+    let mut orientation_hash_input = String::new();
+    let readonly = fields.get("permission_profile").map(String::as_str) == Some("readonly");
+    if matches!(start.kind, RoleKind::Actor) && !audit && !readonly {
+        let notes =
+            crate::actor_orientation::load_approved_notes(&view.hub_studio_dir, state, &start.repo)
+                .unwrap_or_default();
+        let checks = state
+            .studio
+            .as_ref()
+            .map(|s| s.checks.as_slice())
+            .unwrap_or(&[]);
+        let rendered = crate::actor_orientation::render_section(checks, &notes);
+        orientation_hash_input = rendered.hash_input;
+        fields.insert("orientation".into(), rendered.text);
+    }
     // A role whose previous agent ran a different identity is taking the role
     // over: it must read the state it inherits before acting. An actor's
     // identity moved if its task's newest cast was rewritten by a `role.recast`
@@ -534,6 +556,7 @@ fn prompt_parts(
         mode: mode_guidance(start.kind, state),
         house,
         canonical_work,
+        orientation_hash_input,
     }
 }
 
@@ -562,7 +585,9 @@ impl PromptParts {
     /// and the block-applied template (conditional sections), then the
     /// non-excluded fields that the role actually renders. `members` and
     /// `repo_notes` are skipped by value only; `work` is hashed without its
-    /// member-list suffix.
+    /// member-list suffix. `orientation` is hashed in its note-free form, so
+    /// approved-note content stays notice-backed while the fixed guidance and
+    /// declared-check data it renders still move the hash.
     fn hash_with_template(&self, raw_template: &str) -> String {
         let active = apply_blocks(raw_template, self.fields_map());
         let active_recast = if self.recast {
@@ -593,6 +618,8 @@ impl PromptParts {
             }
             let value = if key == "work" {
                 &self.canonical_work
+            } else if key == "orientation" {
+                &self.orientation_hash_input
             } else {
                 value
             };
