@@ -58,10 +58,11 @@ pub fn validate(state: &StudioState, new: &NewEvent) -> Result<(), Refusal> {
     }
     crate::roles::check(state, new)?;
     match &new.kind {
-        EventKind::StudioCreated { .. } => {
+        EventKind::StudioCreated { compaction, .. } => {
             if state.studio.is_some() {
                 return Err(Refusal::StudioExists);
             }
+            crate::compaction::validate_map(compaction)?;
             Ok(())
         }
         // A cast change after creation: the studio exists and is not
@@ -82,6 +83,7 @@ pub fn validate(state: &StudioState, new: &NewEvent) -> Result<(), Refusal> {
             checks,
             task_budget_s,
             limits,
+            compaction,
             max_actors,
             push,
             design_gate,
@@ -99,6 +101,7 @@ pub fn validate(state: &StudioState, new: &NewEvent) -> Result<(), Refusal> {
                 checks: checks.clone(),
                 task_budget_s: *task_budget_s,
                 limits: limits.clone(),
+                compaction: compaction.clone(),
                 max_actors: *max_actors,
                 push: push.clone(),
                 design_gate: *design_gate,

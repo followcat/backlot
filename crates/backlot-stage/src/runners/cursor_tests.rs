@@ -518,6 +518,7 @@ fn plan_carries_its_prep() {
         checks: &[],
         answer_trust: true,
         machine: false,
+        compact_tokens: None,
     };
     let ident = ActorIdentity {
         runner: "cursor".into(),

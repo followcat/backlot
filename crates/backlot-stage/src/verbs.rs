@@ -435,6 +435,7 @@ pub(crate) fn cast_set(
             backlot_model::Refusal::CastUnchanged.to_string(),
         ));
     }
+    let notes = backlot_model::compaction::unsupported_runner_notes_for_cast(&next);
     if dry_run {
         return Ok(crate::studio_cast::CastSetOutput {
             studio: caller.studio.clone(),
@@ -443,6 +444,7 @@ pub(crate) fn cast_set(
             seq: None,
             diff,
             recasts: Vec::new(),
+            notes,
         });
     }
     let set = crate::studio_cast::record(&dir, base, env, caller, &next, None)?;
@@ -453,6 +455,7 @@ pub(crate) fn cast_set(
         seq: Some(set.seq),
         diff: set.diff,
         recasts: set.recasts,
+        notes,
     })
 }
 
@@ -473,6 +476,7 @@ pub(crate) fn cast_set_result(
         seq: out.seq,
         diff: out.diff,
         recasts: out.recasts,
+        notes: out.notes,
     })
 }
 

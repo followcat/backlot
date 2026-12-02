@@ -36,7 +36,8 @@ impl Stage {
             model: rec.target_model.clone(),
             effort: rec.target_effort.clone(),
             key: existing_cfg.as_ref().and_then(|c| c.key.clone()),
-            default_cast: existing_cfg.and_then(|c| c.default_cast),
+            default_cast: existing_cfg.as_ref().and_then(|c| c.default_cast.clone()),
+            compact_tokens: existing_cfg.and_then(|c| c.compact_tokens),
         };
         let cli_env = Env {
             vars: self.env_vars.clone(),
@@ -191,6 +192,7 @@ impl Stage {
                     checks: &[],
                     answer_trust: self.stage_cfg.get().answer_trust,
                     machine: false,
+                    compact_tokens: None,
                 },
             ) && let Some(prep) = launch.prep.as_ref()
             {

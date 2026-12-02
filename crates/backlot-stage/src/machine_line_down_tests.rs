@@ -153,6 +153,7 @@ fn seed_studio_with(
         push: PushPolicy::default(),
         design_gate: backlot_model::event::DesignGate::Off,
         machine: machine.map(String::from),
+        compaction: Default::default(),
     };
     let t0 = t0_base();
     append_at(dir, "user", created, t0 - 500_000);

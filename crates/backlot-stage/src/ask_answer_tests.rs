@@ -178,6 +178,7 @@ async fn setup_ask(runner: &str) -> (TestDir, Stage, Arc<Mutex<FakeCore>>, LiveT
             push: Default::default(),
             design_gate: backlot_model::event::DesignGate::Off,
             machine: None,
+            compaction: Default::default(),
         },
     );
     append(

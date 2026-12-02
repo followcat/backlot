@@ -197,6 +197,7 @@ async fn stage_hsample_reads_signals_and_summary_publishes_work_and_pending() {
         effort: None,
         key: None,
         default_cast: None,
+        compact_tokens: None,
     });
     stage.hrefresh(&hdir);
 
@@ -279,6 +280,7 @@ async fn hstage_with_screen(tag: &str, screen: String) -> (Stage, TestDir, std::
         effort: None,
         key: None,
         default_cast: None,
+        compact_tokens: None,
     });
     stage.hrefresh(&hdir);
     (stage, tmp, hdir)
@@ -452,6 +454,7 @@ async fn hstage_structured_blocked(
         effort: None,
         key: None,
         default_cast: None,
+        compact_tokens: None,
     });
     stage.hrefresh(&hdir);
     let term = LiveTerminal {
@@ -550,6 +553,7 @@ async fn hollywood_answers_its_prompt_with_the_one_time_key() {
         effort: None,
         key: None,
         default_cast: None,
+        compact_tokens: None,
     });
     stage.hrefresh(&hdir);
     let terminals = vec![LiveTerminal {

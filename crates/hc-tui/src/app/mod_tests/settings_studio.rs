@@ -136,6 +136,7 @@ async fn the_overseer_row_re_reads_the_table_and_opens_setup() {
         effort: effort.map(str::to_string),
         key: None,
         default_cast: None,
+        compact_tokens: None,
     };
     let mut app = studio::two_studio_app();
     let _root = backlot_file(&mut app, "");

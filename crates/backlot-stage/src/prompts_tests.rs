@@ -118,6 +118,7 @@ fn studio_config(checks: Vec<CheckDecl>) -> StudioConfig {
         design_gate: backlot_model::event::DesignGate::Off,
         machine: None,
         worker_dir: None,
+        compaction: Default::default(),
     }
 }
 
@@ -557,6 +558,7 @@ fn hollywood_prompt_commands_parse_and_stay_preallowed() {
             checks: &[],
             answer_trust: true,
             machine: false,
+            compact_tokens: None,
         },
     )
     .unwrap();

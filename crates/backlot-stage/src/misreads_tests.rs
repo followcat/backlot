@@ -171,6 +171,7 @@ fn setup_studio(dir: &Path, producer_runner: &str, actor_runner: &str) {
             push: Default::default(),
             design_gate: backlot_model::event::DesignGate::Off,
             machine: None,
+            compaction: Default::default(),
         },
     );
     append(

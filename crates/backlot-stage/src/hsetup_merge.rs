@@ -98,6 +98,9 @@ pub(super) fn table(cfg: &HollywoodCfg) -> String {
     if let Some(d) = cfg.default_cast.as_deref() {
         let _ = writeln!(out, "default_cast = {}", quoted(d));
     }
+    if let Some(tokens) = cfg.compact_tokens {
+        let _ = writeln!(out, "compact_tokens = {tokens}");
+    }
     out
 }
 
@@ -114,13 +117,15 @@ pub(super) fn update_section(existing: &str, cfg: &HollywoodCfg) -> String {
     let mut wrote_effort = false;
     let mut wrote_key = false;
     let mut wrote_cast = false;
+    let mut wrote_compact = false;
 
     let flush_missing = |out: &mut String,
                          wrote_runner: &mut bool,
                          wrote_model: &mut bool,
                          wrote_effort: &mut bool,
                          wrote_key: &mut bool,
-                         wrote_cast: &mut bool| {
+                         wrote_cast: &mut bool,
+                         wrote_compact: &mut bool| {
         let mut need_nl = !out.is_empty() && !out.ends_with('\n');
         let mut push_line = |line: String| {
             if need_nl {
@@ -155,6 +160,12 @@ pub(super) fn update_section(existing: &str, cfg: &HollywoodCfg) -> String {
             }
             *wrote_cast = true;
         }
+        if !*wrote_compact {
+            if let Some(tokens) = cfg.compact_tokens {
+                push_line(format!("compact_tokens = {tokens}\n"));
+            }
+            *wrote_compact = true;
+        }
     };
 
     for line in existing.split_inclusive('\n') {
@@ -175,6 +186,7 @@ pub(super) fn update_section(existing: &str, cfg: &HollywoodCfg) -> String {
                     &mut wrote_effort,
                     &mut wrote_key,
                     &mut wrote_cast,
+                    &mut wrote_compact,
                 );
                 in_root = false;
             }
@@ -236,6 +248,17 @@ pub(super) fn update_section(existing: &str, cfg: &HollywoodCfg) -> String {
                     wrote_cast = true;
                 }
             }
+            Some("compact_tokens") => {
+                if !wrote_compact {
+                    match cfg.compact_tokens {
+                        Some(tokens) => {
+                            let _ = writeln!(out, "compact_tokens = {tokens}");
+                        }
+                        None => out.push_str(line),
+                    }
+                    wrote_compact = true;
+                }
+            }
             _ => out.push_str(line),
         }
     }
@@ -254,6 +277,7 @@ pub(super) fn update_section(existing: &str, cfg: &HollywoodCfg) -> String {
             &mut wrote_effort,
             &mut wrote_key,
             &mut wrote_cast,
+            &mut wrote_compact,
         );
         out.push_str(&trailing_blanks);
     } else {

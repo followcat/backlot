@@ -74,6 +74,7 @@ fn hw_cfg() -> HollywoodCfg {
         effort: None,
         default_cast: None,
         key: None,
+        compact_tokens: None,
     }
 }
 

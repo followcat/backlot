@@ -82,6 +82,7 @@ fn seed(dir: &Path, machine: Option<&str>) {
         push: Default::default(),
         design_gate: backlot_model::event::DesignGate::Off,
         machine: machine.map(String::from),
+        compaction: Default::default(),
     };
     for (role, kind) in [
         ("user", created),
@@ -415,6 +416,7 @@ fn an_old_ledger_replays_with_no_machine() {
             push: Default::default(),
             design_gate: backlot_model::event::DesignGate::Off,
             machine: None,
+            compaction: Default::default(),
         },
     );
     let line = serde_json::to_string(&event).unwrap();

@@ -67,6 +67,7 @@ fn seed_design_studio(base: &Path) {
                     push: Default::default(),
                     design_gate: DesignGate::Required,
                     machine: None,
+                    compaction: Default::default(),
                 },
             ),
             files: Vec::new(),

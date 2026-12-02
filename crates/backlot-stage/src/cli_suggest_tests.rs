@@ -60,6 +60,7 @@ fn studio_created(repo: &str) -> EventKind {
         push: Default::default(),
         design_gate: DesignGate::Off,
         machine: None,
+        compaction: Default::default(),
     }
 }
 

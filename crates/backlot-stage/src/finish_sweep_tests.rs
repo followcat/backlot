@@ -183,6 +183,7 @@ fn finished_studio(base: &std::path::Path, name: &str) -> PathBuf {
                 push: Default::default(),
                 design_gate: backlot_model::event::DesignGate::Off,
                 machine: None,
+                compaction: Default::default(),
             },
         ),
         (

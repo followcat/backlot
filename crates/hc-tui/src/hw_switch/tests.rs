@@ -91,6 +91,7 @@ fn switch_picker_prefills_current_highlights_alternative_and_detects_unchanged()
         effort: Some("high".into()),
         key: None,
         default_cast: None,
+        compact_tokens: None,
     };
     let rows = vec![
         RunnerRow {

@@ -561,10 +561,17 @@ pub fn plan(identity: &ActorIdentity, ctx: &LaunchCtx) -> Result<Launch, PlanErr
         .join("roles")
         .join(ctx.role)
         .join("signals.jsonl");
-    let env = BTreeMap::from([(
-        "BACKLOT_SIGNALS_FILE".into(),
-        signals.to_string_lossy().into_owned(),
-    )]);
+    let compact_tokens = super::compact_tokens_for(ctx);
+    let env = BTreeMap::from([
+        (
+            "BACKLOT_SIGNALS_FILE".into(),
+            signals.to_string_lossy().into_owned(),
+        ),
+        (
+            "AGY_CLI_AUTO_COMPACT_OVERRIDE".into(),
+            compact_tokens.to_string(),
+        ),
+    ]);
     Ok(Launch {
         argv,
         env,

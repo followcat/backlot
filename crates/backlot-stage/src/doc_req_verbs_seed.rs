@@ -101,6 +101,7 @@ pub(crate) fn seed_full_world(base: &Path, env: &Env) -> (u64, u64, u64, u64) {
                     push: Default::default(),
                     design_gate: backlot_model::event::DesignGate::Off,
                     machine: None,
+                    compaction: Default::default(),
                 },
             ),
             files: Vec::new(),
@@ -270,6 +271,7 @@ pub(crate) fn seed_full_world(base: &Path, env: &Env) -> (u64, u64, u64, u64) {
             effort: Some("medium".into()),
             key: None,
             default_cast: None,
+            compact_tokens: None,
         },
     )
     .unwrap();

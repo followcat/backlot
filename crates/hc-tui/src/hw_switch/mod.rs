@@ -163,6 +163,7 @@ impl HwSwitch {
             effort: self.effort_value().map(str::to_string),
             key: self.existing.as_ref().and_then(|e| e.key.clone()),
             default_cast: self.existing.as_ref().and_then(|e| e.default_cast.clone()),
+            compact_tokens: self.existing.as_ref().and_then(|e| e.compact_tokens),
         })
     }
 

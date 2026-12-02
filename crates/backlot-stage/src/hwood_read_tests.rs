@@ -137,6 +137,7 @@ fn status_all_renders_accounts_block_json_fallback_and_hides_secrets() {
                     push: Default::default(),
                     design_gate: backlot_model::event::DesignGate::Off,
                     machine: None,
+                    compaction: Default::default(),
                 },
             ),
             files: Vec::new(),

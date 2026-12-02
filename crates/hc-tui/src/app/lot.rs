@@ -123,6 +123,7 @@ impl super::App {
                         .hollywood_cfg
                         .as_ref()
                         .and_then(|c| c.default_cast.clone()),
+                    compact_tokens: self.hollywood_cfg.as_ref().and_then(|c| c.compact_tokens),
                 };
                 self.has_hollywood_cfg = true;
                 self.hollywood_overseer = Some(super::hollywood::overseer_label(&updated));

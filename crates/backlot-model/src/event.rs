@@ -541,6 +541,10 @@ pub enum EventKind {
         /// Absent on logs that predate the field.
         #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
         limits: BTreeMap<String, u32>,
+        /// The cast's `[compaction]` table: role kind → token limit;
+        /// absent kinds use built-in defaults in stage launch plans.
+        #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+        compaction: BTreeMap<String, u32>,
         /// The studio-wide actor cap: at most this many actors live at
         /// once, fixed roles never counting. Absent on logs that
         /// predate the field reads as [`default_max_actors`].
@@ -588,6 +592,8 @@ pub enum EventKind {
         task_budget_s: Option<u32>,
         #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
         limits: BTreeMap<String, u32>,
+        #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+        compaction: BTreeMap<String, u32>,
         /// The studio-wide actor cap; see [`StudioCreated`]'s.
         #[serde(default = "default_max_actors")]
         max_actors: u32,

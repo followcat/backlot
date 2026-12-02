@@ -937,6 +937,7 @@ fn seed_stage_studio(dir: &Path, machine: Option<&str>) {
         push: Default::default(),
         design_gate: DesignGate::Off,
         machine: machine.map(String::from),
+        compaction: Default::default(),
     };
     for (role, kind) in [
         ("user", created),

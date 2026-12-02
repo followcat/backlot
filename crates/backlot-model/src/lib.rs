@@ -21,6 +21,7 @@ mod cast_diff;
 mod cast_file;
 pub mod casting;
 pub mod coach;
+pub mod compaction;
 pub mod correct;
 pub mod decisions;
 pub mod design;

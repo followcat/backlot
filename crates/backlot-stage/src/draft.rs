@@ -214,7 +214,7 @@ pub(crate) fn dry_run_notes(cast_path: &Path) -> Result<Vec<String>, Fail> {
     for c in &cast.candidates {
         record(&c.name, &c.runner, &c.permission_profile);
     }
-    Ok(by_runner
+    let mut notes: Vec<String> = by_runner
         .into_iter()
         .map(|(runner, roles)| {
             format!(
@@ -222,5 +222,19 @@ pub(crate) fn dry_run_notes(cast_path: &Path) -> Result<Vec<String>, Fail> {
                 roles.join(", ")
             )
         })
-        .collect())
+        .collect();
+    if !cast.compaction.is_empty() {
+        let roles = backlot_model::event::RoleConfigs {
+            producer: cast.producer,
+            director: cast.director,
+            writer: cast.writer,
+            supervisor: cast.supervisor,
+        };
+        notes.extend(backlot_model::compaction::unsupported_runner_notes(
+            &roles,
+            &cast.candidates,
+            &cast.compaction,
+        ));
+    }
+    Ok(notes)
 }

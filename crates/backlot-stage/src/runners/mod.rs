@@ -337,6 +337,47 @@ pub struct LaunchCtx<'a> {
     /// `.../remote/bin/backlot` beside `.../remote/<studio>/` — not this exe,
     /// and its prep files land on the machine's work area and role dir (B4 slices 4, 8).
     pub machine: bool,
+    /// Explicit compaction threshold in tokens from `[compaction]` or
+    /// `[hollywood] compact_tokens`. `None` falls back to the built-in
+    /// role-kind default, which `[runner_env.<runner>]` may overwrite.
+    pub compact_tokens: Option<u32>,
+}
+
+/// Compaction threshold in tokens for `ctx`: explicit cast/config value when
+/// set, else the built-in default for `ctx.role`.
+pub(crate) fn compact_tokens_for(ctx: &LaunchCtx) -> u32 {
+    ctx.compact_tokens
+        .unwrap_or_else(|| backlot_model::compaction::default_for_role(ctx.role))
+}
+
+/// Runner-specific environment variable `(name, value)` carrying a compaction
+/// threshold in tokens for `identity`, if the runner honours one via env.
+pub(crate) fn compaction_env(
+    identity: &ActorIdentity,
+    tokens: u32,
+) -> Option<(&'static str, String)> {
+    match identity.runner.as_str() {
+        "agy" => Some(("AGY_CLI_AUTO_COMPACT_OVERRIDE", tokens.to_string())),
+        "claude" => Some((
+            "CLAUDE_AUTOCOMPACT_PCT_OVERRIDE",
+            claude::compact_pct(&identity.model, tokens).to_string(),
+        )),
+        _ => None,
+    }
+}
+
+/// Re-apply an explicit cast/config compaction override after `[runner_env]`,
+/// enforcing precedence: explicit cast > `[runner_env.<runner>]` > default.
+pub(crate) fn apply_compaction_override(
+    env: &mut BTreeMap<String, String>,
+    identity: &ActorIdentity,
+    explicit_tokens: Option<u32>,
+) {
+    if let Some(tokens) = explicit_tokens
+        && let Some((key, value)) = compaction_env(identity, tokens)
+    {
+        env.insert(key.into(), value);
+    }
 }
 
 impl LaunchCtx<'_> {

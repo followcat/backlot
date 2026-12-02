@@ -27,6 +27,7 @@ fn ctx<'a>(env: &'a BTreeMap<String, String>, cwd: &'a str) -> LaunchCtx<'a> {
         checks: &[],
         answer_trust: true,
         machine: false,
+        compact_tokens: None,
     }
 }
 
@@ -966,6 +967,7 @@ async fn stage_studio_launches_fresh_resume_and_recast_trust_work_area() {
         push: Default::default(),
         design_gate: backlot_model::event::DesignGate::Off,
         machine: None,
+        compaction: Default::default(),
     };
     for (role, kind) in [
         ("user", created),
@@ -1141,6 +1143,7 @@ fn hollywood_plan_and_prepare_pin_allow_studios_and_readonly() {
             checks: &[],
             answer_trust: true,
             machine: false,
+            compact_tokens: None,
         };
         let l = plan(&ident(Some("high")), &hw_ctx).unwrap();
         assert!(
@@ -1210,6 +1213,7 @@ fn hollywood_plan_and_prepare_pin_allow_studios_and_readonly() {
         checks: &[],
         answer_trust: false,
         machine: false,
+        compact_tokens: None,
     };
     let Prep::Agy(off_p) = plan(&ident(Some("high")), &off_ctx).unwrap().prep.unwrap() else {
         panic!("expected AgyPrep");
@@ -1282,6 +1286,7 @@ fn producer_and_writer_in_same_cwd_produce_byte_identical_hooks_json() {
             checks: &[],
             answer_trust: true,
             machine,
+            compact_tokens: None,
         };
 
     let prod_launch = plan(
@@ -1372,6 +1377,7 @@ fn producer_and_writer_in_same_cwd_produce_byte_identical_hooks_json() {
             "/evil/override/signals.jsonl".into(),
         )]),
         None,
+        None,
     );
     assert_eq!(
         merged_role_env.get("BACKLOT_SIGNALS_FILE"),
@@ -1390,6 +1396,7 @@ fn producer_and_writer_in_same_cwd_produce_byte_identical_hooks_json() {
             checks: &[],
             answer_trust: true,
             machine: false,
+            compact_tokens: None,
         },
     )
     .unwrap();
@@ -1403,6 +1410,7 @@ fn producer_and_writer_in_same_cwd_produce_byte_identical_hooks_json() {
         "/exe",
         "/usr/bin",
         "bl-hollywood",
+        None,
     );
     assert_eq!(
         merged_hw_env
@@ -1466,6 +1474,7 @@ fn readonly_writer_and_standard_producer_keep_distinct_settings_and_excludes() {
             checks: &[],
             answer_trust: true,
             machine: false,
+            compact_tokens: None,
         },
     )
     .unwrap();
@@ -1485,6 +1494,7 @@ fn readonly_writer_and_standard_producer_keep_distinct_settings_and_excludes() {
             checks: &[],
             answer_trust: true,
             machine: false,
+            compact_tokens: None,
         },
     )
     .unwrap();
@@ -1611,6 +1621,7 @@ fn readonly_writer_and_standard_producer_keep_distinct_settings_and_excludes() {
             checks: &[],
             answer_trust: true,
             machine: false,
+            compact_tokens: None,
         },
     )
     .unwrap();
@@ -1629,5 +1640,201 @@ fn readonly_writer_and_standard_producer_keep_distinct_settings_and_excludes() {
             .lines()
             .any(|l| l.trim() == ".agy-settings*.json" || l.trim() == tracked_name),
         "tracked settings file must not be excluded: {tracked_exclude}"
+    );
+}
+
+#[test]
+fn compaction_env_and_precedence_reach_hub_machine_and_hollywood() {
+    let dir = tmp("compaction-env");
+    let env = BTreeMap::new();
+    let studio_str = dir.path().to_string_lossy().into_owned();
+    let id = ident(Some("high"));
+
+    // Built-in defaults per role kind when `compact_tokens` is None.
+    for (role, expected) in [
+        ("actor-t1-c1", "160000"),
+        ("writer", "180000"),
+        ("supervisor", "180000"),
+        ("director", "220000"),
+        ("producer", "220000"),
+        ("hollywood", "220000"),
+    ] {
+        let l = plan(
+            &id,
+            &LaunchCtx {
+                role,
+                studio_dir: &studio_str,
+                ..ctx(&env, &studio_str)
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            l.env
+                .get("AGY_CLI_AUTO_COMPACT_OVERRIDE")
+                .map(String::as_str),
+            Some(expected),
+            "{role}"
+        );
+    }
+
+    // Explicit `compact_tokens` on LaunchCtx sets AGY_CLI_AUTO_COMPACT_OVERRIDE.
+    let actor_launch = plan(
+        &id,
+        &LaunchCtx {
+            compact_tokens: Some(140_000),
+            studio_dir: &studio_str,
+            ..ctx(&env, &studio_str)
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        actor_launch
+            .env
+            .get("AGY_CLI_AUTO_COMPACT_OVERRIDE")
+            .map(String::as_str),
+        Some("140000")
+    );
+
+    // Precedence on hub (`role_env_with_token`) and machine (`role_env_machine`):
+    // [runner_env.agy] overrides built-in default when explicit is None,
+    // explicit cast value beats [runner_env.agy].
+    let start = crate::reconcile::Start {
+        kind: crate::reconcile::RoleKind::Actor,
+        role: "actor-t1-c1".into(),
+        task: Some("t1".into()),
+        terminal: "bl-acme-shop-t1".into(),
+        actor: id.clone(),
+        repo: studio_str.clone(),
+        members: Vec::new(),
+        no_git: true,
+        resume: None,
+    };
+    let runner_override =
+        BTreeMap::from([("AGY_CLI_AUTO_COMPACT_OVERRIDE".into(), "190000".into())]);
+    let base_actor = plan(
+        &id,
+        &LaunchCtx {
+            studio_dir: &studio_str,
+            ..ctx(&env, &studio_str)
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        base_actor
+            .env
+            .get("AGY_CLI_AUTO_COMPACT_OVERRIDE")
+            .map(String::as_str),
+        Some("160000")
+    );
+
+    let hub_runner_wins = crate::act::role_env_with_token(
+        "acme-shop",
+        &start,
+        &studio_str,
+        "/exe",
+        "/usr/bin",
+        base_actor.env.clone(),
+        runner_override.clone(),
+        None,
+        None,
+    );
+    assert_eq!(
+        hub_runner_wins
+            .get("AGY_CLI_AUTO_COMPACT_OVERRIDE")
+            .map(String::as_str),
+        Some("190000")
+    );
+
+    let hub_cast_wins = crate::act::role_env_with_token(
+        "acme-shop",
+        &start,
+        &studio_str,
+        "/exe",
+        "/usr/bin",
+        actor_launch.env.clone(),
+        runner_override.clone(),
+        None,
+        Some(140_000),
+    );
+    assert_eq!(
+        hub_cast_wins
+            .get("AGY_CLI_AUTO_COMPACT_OVERRIDE")
+            .map(String::as_str),
+        Some("140000")
+    );
+
+    let machine_runner_wins = crate::act::role_env_machine(
+        "acme-shop",
+        &start,
+        Some("/remote/acme-shop"),
+        base_actor.env.clone(),
+        runner_override.clone(),
+        Some("tok"),
+        None,
+    );
+    assert_eq!(
+        machine_runner_wins
+            .get("AGY_CLI_AUTO_COMPACT_OVERRIDE")
+            .map(String::as_str),
+        Some("190000")
+    );
+
+    let machine_cast_wins = crate::act::role_env_machine(
+        "acme-shop",
+        &start,
+        Some("/remote/acme-shop"),
+        actor_launch.env.clone(),
+        runner_override.clone(),
+        Some("tok"),
+        Some(140_000),
+    );
+    assert_eq!(
+        machine_cast_wins
+            .get("AGY_CLI_AUTO_COMPACT_OVERRIDE")
+            .map(String::as_str),
+        Some("140000")
+    );
+
+    // Hollywood precedence in `hrole_env_named`.
+    let hw_default = plan(
+        &id,
+        &LaunchCtx {
+            terminal: "bl-hollywood",
+            role: "hollywood",
+            studio_dir: &studio_str,
+            ..ctx(&env, &studio_str)
+        },
+    )
+    .unwrap();
+    let hw_runner_wins = crate::hlife::hrole_env_named(
+        hw_default.env.clone(),
+        runner_override.clone(),
+        &studio_str,
+        "/exe",
+        "/usr/bin",
+        "bl-hollywood",
+        None,
+    );
+    assert_eq!(
+        hw_runner_wins
+            .get("AGY_CLI_AUTO_COMPACT_OVERRIDE")
+            .map(String::as_str),
+        Some("190000")
+    );
+
+    let hw_explicit = crate::hlife::hrole_env_named(
+        hw_default.env.clone(),
+        runner_override,
+        &studio_str,
+        "/exe",
+        "/usr/bin",
+        "bl-hollywood",
+        Some((&id, 260_000)),
+    );
+    assert_eq!(
+        hw_explicit
+            .get("AGY_CLI_AUTO_COMPACT_OVERRIDE")
+            .map(String::as_str),
+        Some("260000")
     );
 }

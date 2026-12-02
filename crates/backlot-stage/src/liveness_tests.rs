@@ -137,6 +137,7 @@ fn setup_studio(dir: &std::path::Path, limit_s: u32) {
             push: Default::default(),
             design_gate: backlot_model::event::DesignGate::Off,
             machine: None,
+            compaction: Default::default(),
         },
         EventKind::ReqVersion {
             version: 1,
@@ -822,6 +823,7 @@ async fn long_job_candidate_stalls_at_10x_stall_limit_while_default_stalls_at_1x
             push: Default::default(),
             design_gate: backlot_model::event::DesignGate::Off,
             machine: None,
+            compaction: Default::default(),
         },
         EventKind::ReqVersion {
             version: 1,

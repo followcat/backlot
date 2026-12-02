@@ -75,6 +75,7 @@ fn seed(dir: &Path, machine: Option<&str>, repo: &str) {
         push: Default::default(),
         design_gate: backlot_model::event::DesignGate::Off,
         machine: machine.map(String::from),
+        compaction: Default::default(),
     };
     for (role, kind) in [
         ("user", created),

@@ -42,6 +42,7 @@ fn role_ctx<'a>(
         checks,
         answer_trust: true,
         machine: false,
+        compact_tokens: None,
     }
 }
 
@@ -518,6 +519,8 @@ fn codex_argv() {
                 "m",
                 "-c",
                 "model_reasoning_effort=high",
+                "-c",
+                "model_auto_compact_token_limit=220000",
                 trust,
                 trust_val,
                 "-s",
@@ -540,6 +543,8 @@ fn codex_argv() {
                 "m",
                 "-c",
                 "model_reasoning_effort=high",
+                "-c",
+                "model_auto_compact_token_limit=220000",
                 trust,
                 trust_val,
                 "-s",
@@ -952,6 +957,7 @@ fn hollywood_launch_pre_allows_read_commands_and_studios_reads() {
             checks: &[],
             answer_trust: true,
             machine: false,
+            compact_tokens: None,
         };
 
         // claude: Read(//<base>/hollywood/**), Read(//<base>/studios/**), and Bash rules for every overseer command.
@@ -1069,5 +1075,178 @@ fn hollywood_launch_pre_allows_read_commands_and_studios_reads() {
             );
             assert!(!cmd.contains(" *"), "unexpected wildcard in `{cmd}`");
         }
+    }
+}
+
+#[test]
+fn compaction_thresholds_reach_codex_claude_and_ignore_unsupported() {
+    let env = BTreeMap::new();
+
+    // Codex: built-in defaults per role + explicit override on LaunchCtx.
+    for (role, expected) in [
+        ("actor-t1-c1", "model_auto_compact_token_limit=160000"),
+        ("writer", "model_auto_compact_token_limit=180000"),
+        ("supervisor", "model_auto_compact_token_limit=180000"),
+        ("director", "model_auto_compact_token_limit=220000"),
+        ("producer", "model_auto_compact_token_limit=220000"),
+        ("hollywood", "model_auto_compact_token_limit=220000"),
+    ] {
+        let l = plan(
+            &actor("codex", "standard"),
+            &role_ctx(&env, role, None, None, &[]),
+        )
+        .unwrap();
+        assert!(
+            l.argv.windows(2).any(|w| w == ["-c", expected]),
+            "{role}: {:?}",
+            l.argv
+        );
+    }
+    let codex_explicit = plan(
+        &actor("codex", "standard"),
+        &LaunchCtx {
+            compact_tokens: Some(150_000),
+            ..role_ctx(&env, "actor-t1-c1", None, None, &[])
+        },
+    )
+    .unwrap();
+    assert!(
+        codex_explicit
+            .argv
+            .windows(2)
+            .any(|w| w == ["-c", "model_auto_compact_token_limit=150000"]),
+        "{:?}",
+        codex_explicit.argv
+    );
+
+    // Claude: percentage of context window (`200_000` default, `1_000_000` for `[1m]`),
+    // rounded and clamped to `50..=95`.
+    let claude_200k = ActorIdentity {
+        model: "claude-sonnet-4-6".into(),
+        ..actor("claude", "standard")
+    };
+    let claude_1m = ActorIdentity {
+        model: "claude-opus-4-6[1m]".into(),
+        ..actor("claude", "standard")
+    };
+    for (role, explicit, model_id, expected_pct) in [
+        ("actor-t1-c1", None, &claude_200k, "80"),
+        ("writer", None, &claude_200k, "90"),
+        ("director", None, &claude_200k, "95"), // 220k / 200k = 110% -> clamped 95
+        ("actor-t1-c1", Some(64_000), &claude_200k, "50"), // 32% -> clamped 50
+        ("actor-t1-c1", Some(150_000), &claude_200k, "75"),
+        ("director", None, &claude_1m, "50"), // 220k / 1M = 22% -> clamped 50
+        ("actor-t1-c1", Some(600_000), &claude_1m, "60"),
+        ("actor-t1-c1", Some(980_000), &claude_1m, "95"), // 98% -> clamped 95
+        ("actor-t1-c1", Some(80_000), &claude_1m, "50"),  // 8% -> clamped 50
+    ] {
+        let l = plan(
+            model_id,
+            &LaunchCtx {
+                compact_tokens: explicit,
+                ..role_ctx(&env, role, None, None, &[])
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            l.env
+                .get("CLAUDE_AUTOCOMPACT_PCT_OVERRIDE")
+                .map(String::as_str),
+            Some(expected_pct),
+            "{role} explicit={explicit:?} model={}",
+            model_id.model
+        );
+    }
+
+    // Claude precedence in role_env_with_token: explicit > runner_env > default.
+    let claude_start = crate::reconcile::Start {
+        kind: crate::reconcile::RoleKind::Actor,
+        role: "actor-t1-c1".into(),
+        task: Some("t1".into()),
+        terminal: "bl-acme-shop-t1".into(),
+        actor: claude_200k.clone(),
+        repo: "/home/user/acme-shop".into(),
+        members: Vec::new(),
+        no_git: true,
+        resume: None,
+    };
+    let claude_default_launch = plan(
+        &claude_200k,
+        &role_ctx(&env, "actor-t1-c1", None, None, &[]),
+    )
+    .unwrap();
+    let claude_runner_env =
+        BTreeMap::from([("CLAUDE_AUTOCOMPACT_PCT_OVERRIDE".into(), "68".into())]);
+    let runner_wins = crate::act::role_env_with_token(
+        "acme-shop",
+        &claude_start,
+        "/home/user/state",
+        "/exe",
+        "/usr/bin",
+        claude_default_launch.env.clone(),
+        claude_runner_env.clone(),
+        None,
+        None,
+    );
+    assert_eq!(
+        runner_wins
+            .get("CLAUDE_AUTOCOMPACT_PCT_OVERRIDE")
+            .map(String::as_str),
+        Some("68")
+    );
+    let cast_wins = crate::act::role_env_with_token(
+        "acme-shop",
+        &claude_start,
+        "/home/user/state",
+        "/exe",
+        "/usr/bin",
+        claude_default_launch.env,
+        claude_runner_env,
+        None,
+        Some(150_000),
+    );
+    assert_eq!(
+        cast_wins
+            .get("CLAUDE_AUTOCOMPACT_PCT_OVERRIDE")
+            .map(String::as_str),
+        Some("75")
+    );
+
+    // Unsupported runners (`devin`, `opencode`, `cursor`, `cmd`, `cline`, `fake`) are no-ops.
+    for caps in backlot_model::caps::ALL
+        .iter()
+        .filter(|c| !c.supports_compaction())
+    {
+        let id = ActorIdentity {
+            runner: caps.name.into(),
+            runner_version: None,
+            model: match caps.name {
+                "cline" => "cline-pass/m".into(),
+                _ => "m".into(),
+            },
+            effort: match caps.effort {
+                backlot_model::caps::Effort::None => None,
+                _ => Some("high".into()),
+            },
+            permission_profile: "standard".into(),
+        };
+        let l = plan(
+            &id,
+            &LaunchCtx {
+                compact_tokens: Some(150_000),
+                ..role_ctx(&env, "actor-t1-c1", None, None, &[])
+            },
+        )
+        .unwrap();
+        assert!(!l.env.contains_key("AGY_CLI_AUTO_COMPACT_OVERRIDE"));
+        assert!(!l.env.contains_key("CLAUDE_AUTOCOMPACT_PCT_OVERRIDE"));
+        assert!(
+            !l.argv
+                .iter()
+                .any(|a| a.contains("model_auto_compact_token_limit")),
+            "{}: {:?}",
+            caps.name,
+            l.argv
+        );
     }
 }

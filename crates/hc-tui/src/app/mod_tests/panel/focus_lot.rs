@@ -56,6 +56,7 @@ pub(super) fn app_with_studio_and_talk() -> App {
             effort: Some("high".into()),
             key: None,
             default_cast: None,
+            compact_tokens: None,
         })),
         std::path::Path::new("config.toml"),
     );

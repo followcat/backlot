@@ -39,6 +39,16 @@ pub struct LimitRow {
     pub now: Option<u32>,
 }
 
+/// One role kind's compaction threshold before and after.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CompactionRow {
+    pub role: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub was: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub now: Option<u32>,
+}
+
 /// One declared check before and after.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CheckRow {
@@ -67,6 +77,8 @@ pub struct CastDiff {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub limits: Vec<LimitRow>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub compaction: Vec<CompactionRow>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub checks: Vec<CheckRow>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub fields: Vec<ValueRow>,
@@ -77,6 +89,7 @@ impl CastDiff {
         self.roles.is_empty()
             && self.candidates.is_empty()
             && self.limits.is_empty()
+            && self.compaction.is_empty()
             && self.checks.is_empty()
             && self.fields.is_empty()
     }
@@ -111,14 +124,20 @@ impl CastDiff {
                 (None, None) => {}
             }
         }
-        for l in &self.limits {
-            match (l.was, l.now) {
-                (None, Some(n)) => out.push(format!("limits + {} {n}", l.runner)),
-                (Some(o), None) => out.push(format!("limits - {} {o}", l.runner)),
-                (Some(o), Some(n)) => out.push(format!("limits {} {o} → {n}", l.runner)),
-                (None, None) => {}
-            }
-        }
+        push_u32_rows(
+            &mut out,
+            "limits",
+            self.limits
+                .iter()
+                .map(|l| (l.runner.as_str(), l.was, l.now)),
+        );
+        push_u32_rows(
+            &mut out,
+            "compaction",
+            self.compaction
+                .iter()
+                .map(|c| (c.role.as_str(), c.was, c.now)),
+        );
         for c in &self.checks {
             match (&c.was, &c.now) {
                 (None, Some(n)) => out.push(format!("check + {}", check_label(n))),
@@ -245,6 +264,7 @@ pub fn diff(old: &CastSettings, new: &CastSettings) -> CastDiff {
     }
     d.candidates = candidates(old, new);
     d.limits = limits(old, new);
+    d.compaction = compaction(old, new);
     d.checks = checks(old, new);
     // The supervisor rows above are fields too: extend, never replace.
     d.fields.extend(fields(old, new));
@@ -276,29 +296,49 @@ fn candidates(old: &CastSettings, new: &CastSettings) -> Vec<CandidateRow> {
         .collect()
 }
 
-fn limits(old: &CastSettings, new: &CastSettings) -> Vec<LimitRow> {
-    let mut runners: Vec<&str> = old
-        .limits
-        .keys()
-        .chain(new.limits.keys())
-        .map(String::as_str)
-        .collect();
-    runners.sort_unstable();
-    runners.dedup();
-    runners
-        .into_iter()
-        .filter_map(|runner| {
-            let (was, now) = (
-                old.limits.get(runner).copied(),
-                new.limits.get(runner).copied(),
-            );
-            (was != now).then(|| LimitRow {
-                runner: runner.into(),
-                was,
-                now,
-            })
+fn push_u32_rows<'a>(
+    out: &mut Vec<String>,
+    prefix: &str,
+    rows: impl Iterator<Item = (&'a str, Option<u32>, Option<u32>)>,
+) {
+    for (key, was, now) in rows {
+        match (was, now) {
+            (None, Some(n)) => out.push(format!("{prefix} + {key} {n}")),
+            (Some(o), None) => out.push(format!("{prefix} - {key} {o}")),
+            (Some(o), Some(n)) => out.push(format!("{prefix} {key} {o} → {n}")),
+            (None, None) => {}
+        }
+    }
+}
+
+fn diff_u32_map<T>(
+    old: &BTreeMap<String, u32>,
+    new: &BTreeMap<String, u32>,
+    build: impl Fn(String, Option<u32>, Option<u32>) -> T,
+) -> Vec<T> {
+    let mut keys: Vec<&str> = old.keys().chain(new.keys()).map(String::as_str).collect();
+    keys.sort_unstable();
+    keys.dedup();
+    keys.into_iter()
+        .filter_map(|key| {
+            let (was, now) = (old.get(key).copied(), new.get(key).copied());
+            (was != now).then(|| build(key.into(), was, now))
         })
         .collect()
+}
+
+fn limits(old: &CastSettings, new: &CastSettings) -> Vec<LimitRow> {
+    diff_u32_map(&old.limits, &new.limits, |runner, was, now| LimitRow {
+        runner,
+        was,
+        now,
+    })
+}
+
+fn compaction(old: &CastSettings, new: &CastSettings) -> Vec<CompactionRow> {
+    diff_u32_map(&old.compaction, &new.compaction, |role, was, now| {
+        CompactionRow { role, was, now }
+    })
 }
 
 fn checks(old: &CastSettings, new: &CastSettings) -> Vec<CheckRow> {

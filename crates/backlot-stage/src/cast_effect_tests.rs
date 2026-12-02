@@ -38,6 +38,7 @@ fn drop_candidates() -> Event {
             push: PushPolicy::default(),
             design_gate: DesignGate::Off,
             card: None,
+            compaction: Default::default(),
         },
     )
 }
@@ -302,4 +303,72 @@ fn an_actor_recast_keeps_the_key_and_worktree_and_starts_fresh() {
     let text = std::fs::read_to_string(text).unwrap();
     assert!(text.contains("Taking over this role"), "{text}");
     assert!(text.contains("commits already on"), "{text}");
+}
+
+#[test]
+fn compaction_change_leaves_live_roles_running_and_applies_to_next_start() {
+    let mut events = base_events();
+    for (seq, role, term) in [
+        (4, "producer", "bl-acme-shop-producer"),
+        (5, "director", "bl-acme-shop-director"),
+    ] {
+        events.push(ev(
+            seq,
+            "stage",
+            EventKind::RoleStarted {
+                role: role.into(),
+                terminal: Some(term.into()),
+                actor: Some(actor(role)),
+                session_id: None,
+                reason: None,
+                prompt_hash: None,
+            },
+        ));
+    }
+    events.push(ev(6, "director", cast("t1", "actor-a", "a")));
+    events.push(ev(
+        7,
+        "stage",
+        EventKind::RoleStarted {
+            role: "actor-t1-c1".into(),
+            terminal: Some("bl-acme-shop-t1".into()),
+            actor: Some(actor("a")),
+            session_id: None,
+            reason: None,
+            prompt_hash: None,
+        },
+    ));
+
+    // Apply `studio.cast` changing only `[compaction]`.
+    let before = replay(&events);
+    let mut next = backlot_model::cast::CastSettings::of(&before).unwrap();
+    next.compaction = BTreeMap::from([("actor".into(), 140_000), ("producer".into(), 260_000)]);
+    events.push(ev(8, "user", next.event_kind(None)));
+    let after = replay(&events);
+
+    let live = BTreeMap::from([
+        ("bl-acme-shop-producer".into(), "t-p".into()),
+        ("bl-acme-shop-director".into(), "t-d".into()),
+        ("bl-acme-shop-t1".into(), "t-a".into()),
+    ]);
+    let actions = crate::reconcile::reconcile(STUDIO, &after, &live, 0);
+    assert!(
+        !actions
+            .iter()
+            .any(|a| matches!(a, crate::reconcile::Action::Stop { .. })),
+        "compaction-only studio.cast must not stop/restart any live role: {actions:?}"
+    );
+    let compaction = &after.studio.as_ref().unwrap().compaction;
+    assert_eq!(
+        backlot_model::compaction::explicit_for_role(compaction, "actor-t1-c1"),
+        Some(140_000)
+    );
+    assert_eq!(
+        backlot_model::compaction::explicit_for_role(compaction, "producer"),
+        Some(260_000)
+    );
+    assert_eq!(
+        backlot_model::compaction::explicit_for_role(compaction, "director"),
+        None
+    );
 }

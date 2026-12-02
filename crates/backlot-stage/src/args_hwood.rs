@@ -572,6 +572,7 @@ fn hsetup_args(common: &mut Common, it: &mut It) -> Result<(Common, Cmd), Fail> 
                 effort,
                 key,
                 default_cast,
+                compact_tokens: None,
             },
             force_offline,
         }),

@@ -30,6 +30,22 @@ pub fn to_toml(s: &CastSettings) -> String {
             let _ = writeln!(out, "{runner} = {cap}");
         }
     }
+    if !s.compaction.is_empty() {
+        out.push_str("\n[compaction]\n");
+        for (kind, tokens) in &s.compaction {
+            let unsupported =
+                crate::compaction::unsupported_roles_for_kind(&s.roles, &s.candidates, kind);
+            if unsupported.is_empty() {
+                let _ = writeln!(out, "{kind} = {tokens}");
+            } else {
+                let _ = writeln!(
+                    out,
+                    "{kind} = {tokens} # no compaction control on {}",
+                    unsupported.join(", ")
+                );
+            }
+        }
+    }
     for (name, ident) in [
         ("producer", &s.roles.producer),
         ("director", &s.roles.director),

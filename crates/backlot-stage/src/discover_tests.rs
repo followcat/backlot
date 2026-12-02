@@ -713,6 +713,7 @@ fn version_asks_the_launch_program() {
         checks: &[],
         answer_trust: true,
         machine: false,
+        compact_tokens: None,
     };
     let ident = |runner: &str| ActorIdentity {
         runner: runner.into(),

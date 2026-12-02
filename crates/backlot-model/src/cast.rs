@@ -31,7 +31,7 @@ use crate::state::StudioState;
 // The printed forms live beside this file; the `cast::` path carries
 // them all.
 pub use crate::cast_diff::{
-    CandidateRow, CastDiff, CheckRow, IdentityRow, LimitRow, ValueRow, diff,
+    CandidateRow, CastDiff, CheckRow, CompactionRow, IdentityRow, LimitRow, ValueRow, diff,
 };
 pub use crate::cast_file::to_toml;
 
@@ -58,6 +58,8 @@ pub struct CastSettings {
     pub task_budget_s: Option<u32>,
     #[serde(default)]
     pub limits: BTreeMap<String, u32>,
+    #[serde(default)]
+    pub compaction: BTreeMap<String, u32>,
     /// At most this many actors live at once; fixed roles never count.
     #[serde(default = "default_max_actors")]
     pub max_actors: u32,
@@ -98,6 +100,7 @@ impl CastSettings {
             checks: cfg.checks.clone(),
             task_budget_s: cfg.task_budget_s,
             limits: cfg.limits.clone(),
+            compaction: cfg.compaction.clone(),
             max_actors: cfg.max_actors,
             push: cfg.push.clone(),
             design_gate: cfg.design_gate,
@@ -135,6 +138,7 @@ impl CastSettings {
                 .all(|(a, b)| a.same_spec(b))
             && self.task_budget_s == other.task_budget_s
             && self.limits == other.limits
+            && self.compaction == other.compaction
             && self.max_actors == other.max_actors
             && self.push.protected_branches == other.push.protected_branches
             && self.push.protect_tags == other.push.protect_tags
@@ -156,6 +160,7 @@ impl CastSettings {
             checks: self.checks.clone(),
             task_budget_s: self.task_budget_s,
             limits: self.limits.clone(),
+            compaction: self.compaction.clone(),
             max_actors: self.max_actors,
             push: self.push.clone(),
             design_gate: self.design_gate,
@@ -206,6 +211,7 @@ pub fn check_runnable(state: &StudioState, new: &CastSettings) -> Result<(), Ref
             });
         }
     }
+    crate::compaction::validate_map(&new.compaction)?;
     // A studio with no actor slot can never cast: the cap is a real
     // number like every other cast value.
     if new.max_actors < 1 {

@@ -175,6 +175,19 @@ pub enum StatusSource {
     None,
 }
 
+/// How a runner accepts a compaction threshold.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CompactionControl {
+    /// An environment variable carrying a token count (`AGY_CLI_AUTO_COMPACT_OVERRIDE`).
+    EnvTokens(&'static str),
+    /// A CLI flag carrying a token count (`-c model_auto_compact_token_limit=<tokens>`).
+    FlagTokens(&'static str),
+    /// An environment variable carrying a window percentage (`CLAUDE_AUTOCOMPACT_PCT_OVERRIDE`).
+    EnvPct(&'static str),
+    /// No compaction control: setting `[compaction]` for this runner is a no-op.
+    None,
+}
+
 /// One runner's capabilities, measured.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RunnerCaps {
@@ -200,6 +213,8 @@ pub struct RunnerCaps {
     /// Whether `activity.revision` advances mid-turn rather than only
     /// on turn completion.
     pub mid_turn_revision: bool,
+    /// How `[compaction]` reaches this runner, or `None` ("no compaction control").
+    pub compaction: CompactionControl,
     /// The hook events the per-session settings file registers.
     pub hooks: &'static [&'static str],
 }
@@ -223,6 +238,11 @@ impl RunnerCaps {
             self.discovery,
             Discovery::Files | Discovery::Command(_) | Discovery::MapThenSqlite
         )
+    }
+
+    /// Whether this runner honours a `[compaction]` threshold.
+    pub fn supports_compaction(&self) -> bool {
+        !matches!(self.compaction, CompactionControl::None)
     }
 }
 
@@ -285,6 +305,7 @@ pub static CLAUDE: RunnerCaps = RunnerCaps {
     approval_deny: Some("esc"),
     status_source: StatusSource::ForkInference,
     mid_turn_revision: true,
+    compaction: CompactionControl::EnvPct("CLAUDE_AUTOCOMPACT_PCT_OVERRIDE"),
     hooks: CLAUDE_HOOKS,
 };
 
@@ -307,6 +328,7 @@ pub static CODEX: RunnerCaps = RunnerCaps {
     approval_deny: Some("esc"),
     status_source: StatusSource::ForkInference,
     mid_turn_revision: true,
+    compaction: CompactionControl::FlagTokens("-c model_auto_compact_token_limit="),
     hooks: &["SessionStart", "PreToolUse", "PostToolUse", "Stop"],
 };
 
@@ -329,6 +351,7 @@ pub static DEVIN: RunnerCaps = RunnerCaps {
     approval_deny: Some("esc"),
     status_source: StatusSource::Native,
     mid_turn_revision: true,
+    compaction: CompactionControl::None,
     hooks: &[
         "SessionStart",
         "UserPromptSubmit",
@@ -359,6 +382,7 @@ pub static OPENCODE: RunnerCaps = RunnerCaps {
     approval_deny: None,
     status_source: StatusSource::ForkInference,
     mid_turn_revision: true,
+    compaction: CompactionControl::None,
     hooks: &["SessionStart", "PreToolUse", "PostToolUse", "Stop"],
 };
 
@@ -381,6 +405,7 @@ pub static CURSOR: RunnerCaps = RunnerCaps {
     approval_deny: None,
     status_source: StatusSource::ForkInference,
     mid_turn_revision: true,
+    compaction: CompactionControl::None,
     hooks: &["SessionStart", "PreToolUse", "PostToolUse", "Stop"],
 };
 
@@ -403,6 +428,7 @@ pub static CMD: RunnerCaps = RunnerCaps {
     approval_deny: Some("esc"),
     status_source: StatusSource::ForkInference,
     mid_turn_revision: true,
+    compaction: CompactionControl::None,
     hooks: &["SessionStart", "PreToolUse", "PostToolUse", "Stop"],
 };
 
@@ -428,6 +454,7 @@ pub static CLINE: RunnerCaps = RunnerCaps {
     approval_deny: None,
     status_source: StatusSource::ScreenOnly,
     mid_turn_revision: false,
+    compaction: CompactionControl::None,
     hooks: &["PreToolUse"],
 };
 
@@ -450,6 +477,7 @@ pub static AGY: RunnerCaps = RunnerCaps {
     approval_deny: None,
     status_source: StatusSource::Native,
     mid_turn_revision: false,
+    compaction: CompactionControl::EnvTokens("AGY_CLI_AUTO_COMPACT_OVERRIDE"),
     hooks: &[
         "SessionStart",
         "PreInvocation",
@@ -479,6 +507,7 @@ pub static FAKE: RunnerCaps = RunnerCaps {
     approval_deny: Some("esc"),
     status_source: StatusSource::ScreenOnly,
     mid_turn_revision: false,
+    compaction: CompactionControl::None,
     hooks: CLAUDE_HOOKS,
 };
 

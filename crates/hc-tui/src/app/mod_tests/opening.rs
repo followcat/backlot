@@ -126,6 +126,7 @@ async fn the_layer_waits_for_the_read_too() {
             effort: None,
             key: None,
             default_cast: None,
+            compact_tokens: None,
         })),
         std::path::Path::new("/tmp/x"),
     );
@@ -378,6 +379,7 @@ async fn h_opens_the_hollywood_input_only_when_configured() {
             effort: None,
             key: None,
             default_cast: None,
+            compact_tokens: None,
         })),
         std::path::Path::new("/tmp/x"),
     );

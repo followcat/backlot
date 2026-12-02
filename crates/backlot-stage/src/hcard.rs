@@ -544,6 +544,7 @@ impl Stage {
             effort: target.effort.clone(),
             key: None,
             default_cast: None,
+            compact_tokens: None,
         };
         if let Err(e) = crate::hsetup::write_config(&env, &cfg) {
             let reason = e.message().to_string();

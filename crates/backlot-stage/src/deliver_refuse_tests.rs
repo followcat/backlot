@@ -218,6 +218,7 @@ fn queued_message(dir: &Path) {
             push: Default::default(),
             design_gate: backlot_model::event::DesignGate::Off,
             machine: None,
+            compaction: Default::default(),
         },
     );
     append(

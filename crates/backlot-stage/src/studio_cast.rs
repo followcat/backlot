@@ -38,6 +38,8 @@ pub struct CastSetOutput {
     /// The `role.recast` events the set appended (role, seq), in order.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub recasts: Vec<(String, u64)>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub notes: Vec<String>,
 }
 
 /// What [`record`] returns on the write path.
@@ -91,6 +93,7 @@ pub(crate) fn read_preserving(
         checks,
         task_budget_s: file.task_budget_s,
         limits: file.limits.clone(),
+        compaction: file.compaction.clone(),
         max_actors: file
             .max_actors
             .unwrap_or_else(backlot_model::event::default_max_actors),

@@ -139,6 +139,7 @@ pub(crate) fn role_env(
         adapter_env,
         runner_env,
         None,
+        None,
     )
 }
 
@@ -153,10 +154,13 @@ pub(crate) fn role_env_machine(
     adapter_env: BTreeMap<String, String>,
     machine_env: BTreeMap<String, String>,
     token: Option<&str>,
+    explicit_compact: Option<u32>,
 ) -> BTreeMap<String, String> {
+    let signals_file = adapter_env.get("BACKLOT_SIGNALS_FILE").cloned();
     let mut env = adapter_env;
     let machine_path = machine_env.get("PATH").cloned();
     env.extend(machine_env);
+    runners::apply_compaction_override(&mut env, &start.actor, explicit_compact);
     env.insert("BACKLOT_STUDIO".into(), studio.into());
     env.insert("BACKLOT_ROLE".into(), start.role.clone());
     env.insert(
@@ -165,6 +169,9 @@ pub(crate) fn role_env_machine(
     );
     if let Some(task) = &start.task {
         env.insert("BACKLOT_TASK".into(), task.clone());
+    }
+    if let Some(sf) = signals_file {
+        env.insert("BACKLOT_SIGNALS_FILE".into(), sf);
     }
     if let Some(base) = machine_base {
         let base = base.trim_end_matches('/');
@@ -201,11 +208,13 @@ pub(crate) fn role_env_with_token(
     adapter_env: BTreeMap<String, String>,
     runner_env: BTreeMap<String, String>,
     token: Option<&str>,
+    explicit_compact: Option<u32>,
 ) -> BTreeMap<String, String> {
     let signals_file = adapter_env.get("BACKLOT_SIGNALS_FILE").cloned();
     let mut env = adapter_env;
     let configured_path = runner_env.get("PATH").cloned();
     env.extend(runner_env);
+    runners::apply_compaction_override(&mut env, &start.actor, explicit_compact);
     env.insert("BACKLOT_STUDIO".into(), studio.into());
     env.insert("BACKLOT_ROLE".into(), start.role.clone());
     env.insert(
@@ -943,6 +952,10 @@ impl Stage {
         };
         // Write the machine guard policy snapshot before `terminal.run` starts
         // the role, and resolve the machine's own PATH (never the hub's).
+        let explicit_compact = state
+            .studio
+            .as_ref()
+            .and_then(|s| backlot_model::compaction::explicit_for_role(&s.compaction, &start.role));
         let term_env = match &machine {
             Some(machine_name) => {
                 self.sync_guard_snapshot_at(studio, dir, true, now_ms).await;
@@ -962,6 +975,7 @@ impl Stage {
                     launch.env.clone(),
                     machine_env,
                     token.as_deref(),
+                    explicit_compact,
                 )
             }
             None => role_env_with_token(
@@ -973,6 +987,7 @@ impl Stage {
                 launch.env.clone(),
                 runner_env,
                 token.as_deref(),
+                explicit_compact,
             ),
         };
         let run = driver
@@ -1445,6 +1460,9 @@ impl Stage {
                     _ => (studio_dir.into_owned(), false),
                 };
                 let studio_dir = launch_studio_dir;
+                let explicit_compact = state.studio.as_ref().and_then(|s| {
+                    backlot_model::compaction::explicit_for_role(&s.compaction, &start.role)
+                });
                 let ctx = LaunchCtx {
                     machine: launch_machine,
                     terminal: &start.terminal,
@@ -1460,6 +1478,7 @@ impl Stage {
                         .map(|s| s.checks.as_slice())
                         .unwrap_or(&[]),
                     answer_trust: self.stage_cfg.get().answer_trust,
+                    compact_tokens: explicit_compact,
                 };
                 if start.resume.is_some()
                     && matches!(start.kind, RoleKind::Director | RoleKind::Writer)
