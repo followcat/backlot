@@ -2,7 +2,7 @@
 //! work is open, ride immediate producer turns, batch once at the
 //! terminal boundary, and keep source order inside the producer digest.
 
-use backlot_model::event::{EventKind, TaskStateChange, Verdict};
+use backlot_model::event::{TaskStateChange, Verdict};
 use backlot_model::state::{Message, StudioState, apply, replay};
 use backlot_model::testkit::*;
 
@@ -70,7 +70,7 @@ fn small_notices_hold_while_build_work_is_open() {
     let selection = select(
         &state,
         &dir,
-        vec![notice(5, "delivered"), notice(6, "verdict")],
+        vec![notice(5, "verdict"), notice(6, "verdict")],
     );
     assert!(selection.queue.is_empty(), "{selection:?}");
     assert_eq!(
@@ -79,7 +79,7 @@ fn small_notices_hold_while_build_work_is_open() {
             .iter()
             .map(|n| (n.source_seq, n.label))
             .collect::<Vec<_>>(),
-        vec![(5, "delivered"), (6, "verdict")]
+        vec![(5, "verdict"), (6, "verdict")]
     );
     assert_eq!(selection.terminal_release, None);
 }
@@ -93,10 +93,10 @@ fn small_notices_ride_an_already_owed_user_turn() {
     state
         .messages
         .push(message(30, "producer", Some("messages/30-note.md"), None));
-    let selection = select(&state, &dir, vec![notice(5, "delivered")]);
+    let selection = select(&state, &dir, vec![notice(5, "verdict")]);
     assert!(selection.held.is_empty(), "{selection:?}");
     assert_eq!(selection.queue.len(), 1);
-    assert_eq!(selection.queue[0].label, "delivered");
+    assert_eq!(selection.queue[0].label, "verdict");
     assert_eq!(selection.terminal_release, None);
 }
 
@@ -113,7 +113,7 @@ fn a_user_tell_carries_ready_smalls_and_later_smalls_wait() {
     let riding = select(
         &state,
         &dir,
-        vec![notice(5, "delivered"), notice(6, "verdict")],
+        vec![notice(5, "verdict"), notice(6, "verdict")],
     );
     assert_eq!(riding.queue.len(), 2, "{riding:?}");
     for (ix, n) in riding.queue.iter().enumerate() {
@@ -128,7 +128,7 @@ fn a_user_tell_carries_ready_smalls_and_later_smalls_wait() {
         m.delivered = true;
     }
 
-    let later = vec![notice(7, "delivered"), notice(8, "verdict")];
+    let later = vec![notice(7, "verdict"), notice(8, "verdict")];
     let held = select(&state, &dir, later.clone());
     assert!(held.queue.is_empty(), "{held:?}");
     assert_eq!(held.held.len(), 2);
@@ -176,33 +176,31 @@ fn the_terminal_batch_releases_once_and_later_bookkeeping_holds() {
     let first = select(
         &state,
         &dir,
-        vec![notice(4, "delivered"), notice(6, "verdict")],
+        vec![notice(4, "verdict"), notice(6, "verdict")],
     );
     assert!(first.held.is_empty(), "{first:?}");
     assert_eq!(first.queue.len(), 2);
     assert_eq!(first.terminal_release, Some(close));
     producer_inbox::mark_released(&dir, close).unwrap();
 
-    let later = select(&state, &dir, vec![notice(8, "supervision")]);
+    let later = select(&state, &dir, vec![notice(8, "verdict")]);
     assert!(later.queue.is_empty(), "{later:?}");
     assert_eq!(later.held.len(), 1);
     assert_eq!(later.terminal_release, None);
 }
 
-/// The acceptance worked example: two tasks' real delivery and verdict
-/// notices arrive while a third build task is running. They cause no
-/// queue entry; when the third task closes, the one terminal batch
-/// carries all four in source-event arrival order. The first two tasks
-/// are producer-cast so their delivery notices are producer-addressed,
-/// while the director's reviews produce the verdict notices.
+/// Two tasks' director-review verdict facts arrive while a third build
+/// task is running. Those producer copies are the truly small remainder:
+/// they cause no queue entry; when the third task closes, one terminal
+/// batch carries them in source-event arrival order.
 #[test]
-fn the_worked_example_batches_four_small_notices_at_the_final_close() {
+fn the_terminal_batch_carries_routine_verdicts_in_source_order() {
     let dir = tmp();
     let mut events = base_events();
     events.push(ev(4, "director", task_created("t2", "feature", 1)));
     events.push(ev(5, "director", task_created("t3", "feature", 1)));
-    events.push(ev(6, "producer", cast("t1", "actor-a", "a")));
-    events.push(ev(7, "producer", cast("t2", "actor-b", "b")));
+    events.push(ev(6, "director", cast("t1", "actor-a", "a")));
+    events.push(ev(7, "director", cast("t2", "actor-b", "b")));
     events.push(ev(8, "director", cast("t3", "actor-a", "a")));
     events.push(ev(9, "actor-t1-c1", delivered("t1", 1, "a", 1)));
     events.push(ev(10, "actor-t2-c1", delivered("t2", 1, "b", 1)));
@@ -219,24 +217,21 @@ fn the_worked_example_batches_four_small_notices_at_the_final_close() {
     let mut state = replay(&events);
     assert_eq!(terminal_close(&state), None);
 
-    let owed_open = notices::owed(&state, &dir);
+    let generated = notices::owed(&state, &dir);
+    let owed_open: Vec<_> = generated
+        .into_iter()
+        .filter(|n| n.to == "producer")
+        .collect();
     assert_eq!(
         owed_open
             .iter()
-            .filter(|n| producer_inbox::small_notice(n))
             .map(|n| (n.source_seq, n.label))
             .collect::<Vec<_>>(),
-        vec![
-            (9, "delivered"),
-            (11, "verdict"),
-            (10, "delivered"),
-            (12, "verdict")
-        ],
-        "the generator owes the four producer smalls before ordering"
+        vec![(11, "verdict"), (12, "verdict")]
     );
     let held = select(&state, &dir, owed_open);
     assert!(held.queue.is_empty(), "{held:?}");
-    assert_eq!(held.held.len(), 4);
+    assert_eq!(held.held.len(), 2);
 
     apply(
         &mut state,
@@ -247,7 +242,12 @@ fn the_worked_example_batches_four_small_notices_at_the_final_close() {
         ),
     );
     assert_eq!(terminal_close(&state), Some(13));
-    let released = select(&state, &dir, notices::owed(&state, &dir));
+    let generated = notices::owed(&state, &dir);
+    let owed_close: Vec<_> = generated
+        .into_iter()
+        .filter(|n| n.to == "producer")
+        .collect();
+    let released = select(&state, &dir, owed_close);
     assert!(released.held.is_empty(), "{released:?}");
     assert_eq!(released.terminal_release, Some(13));
     assert_eq!(
@@ -256,12 +256,9 @@ fn the_worked_example_batches_four_small_notices_at_the_final_close() {
             .iter()
             .map(|n| n.source_seq)
             .collect::<Vec<_>>(),
-        vec![9, 10, 11, 12]
+        vec![11, 12]
     );
 
-    // Those four queue entries make one producer outbound: the digest
-    // is the single terminal wake the worked example allows, and the
-    // digest restores source-event order across the task boundary.
     for (ix, n) in released.queue.iter().enumerate() {
         state
             .messages
@@ -279,7 +276,7 @@ fn the_worked_example_batches_four_small_notices_at_the_final_close() {
                 digest::OutItem::Report(_) => 0,
             })
             .collect::<Vec<_>>(),
-        vec![9, 10, 11, 12]
+        vec![11, 12]
     );
 }
 
@@ -291,15 +288,15 @@ fn a_late_small_rides_a_still_queued_terminal_batch() {
     let dir = tmp();
     let mut state = terminal_state();
     producer_inbox::mark_released(&dir, 6).unwrap();
-    state.messages.push(small_message(20, 4, "delivered"));
+    state.messages.push(small_message(20, 4, "verdict"));
 
-    let riding = select(&state, &dir, vec![notice(8, "supervision")]);
+    let riding = select(&state, &dir, vec![notice(8, "verdict")]);
     assert_eq!(riding.queue.len(), 1, "{riding:?}");
     assert!(riding.held.is_empty());
     assert_eq!(riding.terminal_release, None);
 
     state.messages[0].delivered = true;
-    let quiet = select(&state, &dir, vec![notice(9, "supervision")]);
+    let quiet = select(&state, &dir, vec![notice(9, "verdict")]);
     assert!(quiet.queue.is_empty(), "{quiet:?}");
     assert_eq!(quiet.held.len(), 1);
 }
@@ -313,7 +310,7 @@ fn an_empty_terminal_pass_still_consumes_the_release_epoch() {
     let empty = select(&state, &dir, Vec::new());
     assert_eq!(empty.terminal_release, Some(6), "{empty:?}");
     producer_inbox::mark_released(&dir, 6).unwrap();
-    let later = select(&state, &dir, vec![notice(7, "supervision")]);
+    let later = select(&state, &dir, vec![notice(7, "verdict")]);
     assert!(later.queue.is_empty(), "{later:?}");
     assert_eq!(later.held.len(), 1);
 }
@@ -342,38 +339,33 @@ fn audit_tasks_do_not_gate_or_open_the_terminal_release() {
     assert_eq!(terminal_close(&audit_only), None);
 }
 
-/// The light path's producer-routed delivery notice is small: it is
-/// held while the task is delivered, then released when that task is
-/// terminal. Stage-check completion remains part of that same notice.
+/// The light path's producer-routed delivery notice is the review
+/// request itself: even with other build work open it queues at once.
 #[test]
-fn a_producer_delivery_notice_waits_for_the_terminal_boundary() {
+fn a_producer_delivery_review_request_is_immediate() {
     let dir = tmp();
-    let mut state = state_with(
-        &base_events(),
-        vec![
-            ("producer", cast("t1", "actor-a", "a")),
-            ("actor-t1-c1", delivered("t1", 1, "a", 1)),
-        ],
-    );
+    let mut events = base_events();
+    events.push(ev(4, "director", task_created("t2", "feature", 1)));
+    events.push(ev(5, "producer", cast("t1", "actor-a", "a")));
+    events.push(ev(6, "director", cast("t2", "actor-b", "b")));
+    events.push(ev(7, "actor-t1-c1", delivered("t1", 1, "a", 1)));
+    let state = replay(&events);
+    assert!(!state.tasks["t2"].status.is_terminal());
+
     let owed = notices::owed(&state, &dir);
     assert_eq!(owed.len(), 1, "{owed:?}");
     assert_eq!(owed[0].label, "delivered");
     assert_eq!(owed[0].to, "producer");
-    let held = select(&state, &dir, owed);
-    assert_eq!(held.held.len(), 1, "{held:?}");
-    assert!(held.queue.is_empty());
-
-    let mut review = reviewed("t1", 1, Verdict::Accepted, vec![]);
-    if let EventKind::TaskReviewed { reviewer, .. } = &mut review {
-        *reviewer = "producer".into();
-    }
-    apply(&mut state, &ev(6, "producer", review));
-    assert!(state.tasks["t1"].status.is_terminal());
-    let owed = notices::owed(&state, &dir);
-    let released = select(&state, &dir, owed);
-    assert_eq!(released.queue.len(), 1, "{released:?}");
-    assert_eq!(released.queue[0].label, "delivered");
-    assert_eq!(released.terminal_release, Some(6));
+    assert!(
+        owed[0]
+            .body
+            .contains("Review it against the task's acceptance")
+    );
+    let selected = select(&state, &dir, owed);
+    assert!(selected.held.is_empty(), "{selected:?}");
+    assert_eq!(selected.queue.len(), 1);
+    assert_eq!(selected.queue[0].label, "delivered");
+    assert_eq!(selected.terminal_release, None);
 }
 
 fn small_message(seq: u64, source: u64, label: &str) -> Message {
@@ -394,9 +386,9 @@ fn small_message(seq: u64, source: u64, label: &str) -> Message {
 fn the_producer_digest_preserves_small_notice_arrival_order_and_sources() {
     let dir = tmp();
     let mut state = StudioState::default();
-    state.messages.push(small_message(20, 8, "delivered"));
+    state.messages.push(small_message(20, 8, "verdict"));
     state.messages.push(small_message(21, 5, "verdict"));
-    state.messages.push(small_message(22, 7, "supervision"));
+    state.messages.push(small_message(22, 7, "verdict"));
 
     let out = outbox(&state, &dir);
     assert_eq!(out.len(), 1, "{out:?}");
@@ -409,10 +401,10 @@ fn the_producer_digest_preserves_small_notice_arrival_order_and_sources() {
         body.find(s)
             .unwrap_or_else(|| panic!("{s} missing\n{body}"))
     };
-    let (v, s, d) = (
+    let (first, second, third) = (
         at("## verdict (seq 21, source 5)"),
-        at("## supervision (seq 22, source 7)"),
-        at("## delivered (seq 20, source 8)"),
+        at("## verdict (seq 22, source 7)"),
+        at("## verdict (seq 20, source 8)"),
     );
-    assert!(v < s && s < d, "{body}");
+    assert!(first < second && second < third, "{body}");
 }

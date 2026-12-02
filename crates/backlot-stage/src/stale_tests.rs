@@ -164,13 +164,19 @@ fn a_delivered_notice_drops_once_the_delivery_moves_on() {
     apply(&mut all, &ev(7, "actor-t1-c1", delivered("t1", 2, "a", 1)));
     assert_eq!(stale_reason(&all, &m), Some("delivery reviewed"));
 
-    // Inbox discipline holds the producer's copy deliberately, so its
-    // factual progress record survives every one of those moves. The
-    // director's copy keeps the stale-drop behavior asserted above.
-    let mut producer_copy = m.clone();
-    producer_copy.to = "producer".into();
+    // The producer's delivered copy is a review request, not a small
+    // progress notice, so it keeps the same stale-drop behavior. A
+    // producer verdict copy is the deliberately held factual record.
+    let mut producer_delivery = m.clone();
+    producer_delivery.to = "producer".into();
+    assert_eq!(
+        stale_reason(&seen, &producer_delivery),
+        Some("delivery reviewed")
+    );
+    let mut producer_verdict = notice(10, 6, "verdict");
+    producer_verdict.to = "producer".into();
     for state in [&seen, &twice, &closed, &all] {
-        assert_eq!(stale_reason(state, &producer_copy), None);
+        assert_eq!(stale_reason(state, &producer_verdict), None);
     }
 }
 

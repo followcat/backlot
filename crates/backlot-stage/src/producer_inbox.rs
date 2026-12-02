@@ -22,11 +22,13 @@ use crate::notices::Notice;
 /// The per-studio marker of the newest terminal batch already released.
 pub(crate) const FILE: &str = "producer-inbox";
 
-/// The stage-notice labels that are routine producer progress, never
-/// a person-needed decision. `delivered` also carries the stage-check
-/// completion facts: a delivery notice waits for every declared check.
+/// The only current stage notice that is routine producer progress
+/// with no person-needed decision or owed step. A producer-bound
+/// `delivered` notice is the light-path review request itself, and a
+/// producer-bound `supervision` notice carries the one-time dispute
+/// opening, so neither is small.
 fn small_label(label: &str) -> bool {
-    matches!(label, "delivered" | "verdict" | "supervision")
+    matches!(label, "verdict")
 }
 
 /// Whether this generated notice is a small producer notice.
@@ -106,17 +108,17 @@ pub(crate) fn mark_released(dir: &Path, close: u64) -> io::Result<()> {
 /// terminal batch (or an earlier ride) is already going to the producer,
 /// so a late small can join that send without buying another wake. Once
 /// every queued small is delivered it no longer releases anything.
-fn immediate_pending(state: &StudioState, in_flight: &BTreeSet<u64>) -> bool {
+fn immediate_pending(state: &StudioState, unjoinable: &BTreeSet<u64>) -> bool {
     state.messages.iter().any(|m| {
         m.to == "producer"
             && !m.delivered
             && !m.dropped
-            && !in_flight.contains(&m.seq)
+            && !unjoinable.contains(&m.seq)
             && m.purpose.as_deref() != Some("repo_note")
     }) || state
         .reports
         .iter()
-        .any(|r| r.to == "producer" && !r.delivered && !in_flight.contains(&r.seq))
+        .any(|r| r.to == "producer" && !r.delivered && !unjoinable.contains(&r.seq))
 }
 
 /// What the notice pass does with one freshly computed notice list.
@@ -139,16 +141,16 @@ pub(crate) struct Selection {
 /// for a real producer turn instead of buying extra routine wakes.
 #[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn select(state: &StudioState, dir: &Path, owed: Vec<Notice>) -> Selection {
-    select_with_in_flight(state, dir, owed, &BTreeSet::new())
+    select_with_unjoinable(state, dir, owed, &BTreeSet::new())
 }
 
-/// [`select`] with the producer's send-in-flight seqs: those cannot be
-/// joined any more, so they are not a turn a small notice can ride.
-pub(crate) fn select_with_in_flight(
+/// [`select`] with the producer's unjoinable seqs: sends already on the wire or stale
+/// mail cannot be joined, so they are not a turn a small notice can ride.
+pub(crate) fn select_with_unjoinable(
     state: &StudioState,
     dir: &Path,
     owed: Vec<Notice>,
-    in_flight: &BTreeSet<u64>,
+    unjoinable: &BTreeSet<u64>,
 ) -> Selection {
     let mut queue = Vec::new();
     let mut small = Vec::new();
@@ -166,7 +168,7 @@ pub(crate) fn select_with_in_flight(
     let close = terminal_close(state);
     let released = released_close(dir);
     let terminal_open = close.is_some_and(|c| released.is_none_or(|r| c > r));
-    let release = immediate_in_batch || immediate_pending(state, in_flight) || terminal_open;
+    let release = immediate_in_batch || immediate_pending(state, unjoinable) || terminal_open;
     if !release {
         return Selection {
             queue,
