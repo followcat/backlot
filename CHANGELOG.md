@@ -10,6 +10,8 @@ v0.1.20), see [hc-tui's changelog](https://github.com/followcat/hc-tui/blob/main
 
 ## Unreleased
 
+## 0.6.12 — 2026-12-02
+
 ### Added
 
 - **A finished studio can continue with another repository.** `backlot studio member add` now accepts a calm finished workspace studio, and on a finished single-repository studio it converts the original binding into a workspace member while adding the new repository. The original checkout stays where it is, integration and delivery branches remain available, clean terminal work areas are pruned, and `--dry-run` shows the plan before anything is written.
