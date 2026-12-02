@@ -203,6 +203,11 @@ pub(crate) struct Stage {
     /// `(studio, role)` → when the work sample last read the screen —
     /// the one-second throttle.
     pub(crate) work_looked: std::cell::RefCell<BTreeMap<(String, String), u64>>,
+    /// `(studio, role)` → the newest `Stop`/`StopFailure` signal whose turn
+    /// usage is already settled. An idle role stays on that stop forever, so
+    /// this keeps the resample from re-reading a large runner transcript
+    /// (agy in particular) once per second.
+    pub(crate) usage_stop: std::cell::RefCell<BTreeMap<(String, String), u64>>,
     /// `(studio, role)` → the screen-stability track the send gate
     /// reads — updated with each work sample.
     pub(crate) screens: std::cell::RefCell<BTreeMap<(String, String), deliver::Screen>>,
@@ -522,6 +527,7 @@ impl Stage {
         self.trust_pace.borrow_mut().retain(|(s, _), _| keep(s));
         self.work.borrow_mut().retain(|(s, _), _| keep(s));
         self.work_looked.borrow_mut().retain(|(s, _), _| keep(s));
+        self.usage_stop.borrow_mut().retain(|(s, _), _| keep(s));
         self.screens.borrow_mut().retain(|(s, _), _| keep(s));
         self.sent_ms.borrow_mut().retain(|(s, _), _| keep(s));
         self.sending.borrow_mut().retain(|(s, _), _| keep(s));
@@ -581,6 +587,7 @@ impl Stage {
         self.trust_pace.borrow_mut().retain(|(s, _), _| s != name);
         self.work.borrow_mut().retain(|(s, _), _| s != name);
         self.work_looked.borrow_mut().retain(|(s, _), _| s != name);
+        self.usage_stop.borrow_mut().retain(|(s, _), _| s != name);
         self.screens.borrow_mut().retain(|(s, _), _| s != name);
         self.sent_ms.borrow_mut().retain(|(s, _), _| s != name);
         self.sending.borrow_mut().retain(|(s, _), _| s != name);
@@ -1529,6 +1536,7 @@ impl Stage {
             trust_pace: std::cell::RefCell::new(BTreeMap::new()),
             work: std::cell::RefCell::new(BTreeMap::new()),
             work_looked: std::cell::RefCell::new(BTreeMap::new()),
+            usage_stop: std::cell::RefCell::new(BTreeMap::new()),
             screens: std::cell::RefCell::new(BTreeMap::new()),
             sent_ms: std::cell::RefCell::new(BTreeMap::new()),
             sending: std::cell::RefCell::new(BTreeMap::new()),
@@ -1696,6 +1704,7 @@ async fn run_impl(
         trust_pace: std::cell::RefCell::new(BTreeMap::new()),
         work: std::cell::RefCell::new(BTreeMap::new()),
         work_looked: std::cell::RefCell::new(BTreeMap::new()),
+        usage_stop: std::cell::RefCell::new(BTreeMap::new()),
         screens: std::cell::RefCell::new(BTreeMap::new()),
         sent_ms: std::cell::RefCell::new(BTreeMap::new()),
         sending: std::cell::RefCell::new(BTreeMap::new()),

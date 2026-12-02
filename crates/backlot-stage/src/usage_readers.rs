@@ -44,6 +44,10 @@ pub(crate) struct TurnUsage {
     pub output_tokens: u64,
     pub cache_read_tokens: Option<u64>,
     pub cache_write_tokens: Option<u64>,
+    /// A reader-supplied timestamp that identifies the turn when the runner
+    /// can emit more than one stop-like signal for it (agy). `None` keeps the
+    /// caller's stop timestamp, which is already turn-stable elsewhere.
+    pub turn_ts_ms: Option<u64>,
 }
 
 pub(crate) fn usage_path(dir: &Path, role: &str) -> PathBuf {
@@ -86,9 +90,19 @@ fn already_recorded(path: &Path, ts_ms: u64, session: &str) -> bool {
         .any(|r| r.ts_ms == ts_ms && r.session == session)
 }
 
-/// Append one turn record unless already present. All filesystem and
-/// runner-format failures are quiet: usage is observational, never part
-/// of the ledger, and a failure must not disturb the role or the stage.
+/// Capture one turn's usage. All filesystem and runner-format failures are
+/// quiet: usage is observational, never part of the ledger, and a failure
+/// must not disturb the role or the stage.
+///
+/// Returns `true` once the turn is settled on disk — written, or already
+/// present and identical — and `false` when the runner file was unreadable or
+/// incomplete, so the caller can retry while the same stop is newest.
+///
+/// The record's `ts_ms` is the reader's turn timestamp when it supplies one
+/// (agy), else the stop's. A turn's record is idempotent on
+/// `(ts_ms, session)`: a second signal for the same turn is a no-op, and a
+/// later, more complete read of the same turn replaces the earlier partial
+/// record instead of appending a duplicate.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn append_turn_usage(
     dir: &Path,
@@ -99,16 +113,18 @@ pub(crate) fn append_turn_usage(
     session: &str,
     fallback_model: &str,
     ts_ms: u64,
-) {
+) -> bool {
     let path = usage_path(dir, role);
-    if already_recorded(&path, ts_ms, session) {
-        return;
+    // Non-agy runners emit one stop per turn, so the stop timestamp alone is
+    // the idempotency key and an idle resample can skip the read entirely.
+    if runner != "agy" && already_recorded(&path, ts_ms, session) {
+        return true;
     }
     let Some(usage) = read_turn_usage(runner, home, cwd, session, fallback_model) else {
-        return;
+        return false;
     };
     let record = UsageRecord {
-        ts_ms,
+        ts_ms: usage.turn_ts_ms.unwrap_or(ts_ms),
         session: session.to_string(),
         model: usage.model.unwrap_or_else(|| fallback_model.to_string()),
         input_tokens: usage.input_tokens,
@@ -116,15 +132,60 @@ pub(crate) fn append_turn_usage(
         cache_read_tokens: usage.cache_read_tokens,
         cache_write_tokens: usage.cache_write_tokens,
     };
-    if already_recorded(&path, ts_ms, session) {
-        return;
+    write_record(&path, record)
+}
+
+/// Write `record` unless an identical `(ts_ms, session)` record is already
+/// present. A differing record for the same turn is replaced atomically, so
+/// a partial read cannot stick once the runner finishes flushing.
+fn write_record(path: &Path, record: UsageRecord) -> bool {
+    let existing = match fs::read_to_string(path) {
+        Ok(text) => text,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(_) => return false,
+    };
+    let mut lines: Vec<String> = existing.lines().map(str::to_string).collect();
+    for line in &mut lines {
+        let Some(parsed) = parse_record(line) else {
+            continue;
+        };
+        if parsed.ts_ms != record.ts_ms || parsed.session != record.session {
+            continue;
+        }
+        if parsed == record {
+            return true;
+        }
+        *line = record.jsonl().trim_end().to_string();
+        return write_lines(path, &lines);
     }
     if let Some(parent) = path.parent() {
         let _ = fs::create_dir_all(parent);
     }
-    if let Ok(mut f) = fs::OpenOptions::new().create(true).append(true).open(&path) {
-        let _ = f.write_all(record.jsonl().as_bytes());
+    match fs::OpenOptions::new().create(true).append(true).open(path) {
+        Ok(mut f) => f.write_all(record.jsonl().as_bytes()).is_ok(),
+        Err(_) => false,
     }
+}
+
+/// Replace `path` with `lines` through a sibling temp file, so a concurrent
+/// `metrics` read never sees a half-written record.
+fn write_lines(path: &Path, lines: &[String]) -> bool {
+    let name = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("usage.jsonl");
+    let tmp = path.with_file_name(format!(".{name}.tmp-{}", std::process::id()));
+    let mut body = lines.join("\n");
+    body.push('\n');
+    if fs::write(&tmp, body).is_err() {
+        let _ = fs::remove_file(&tmp);
+        return false;
+    }
+    if fs::rename(&tmp, path).is_err() {
+        let _ = fs::remove_file(&tmp);
+        return false;
+    }
+    true
 }
 
 /// Stream numeric usage records within `since_ms`. Malformed lines and
