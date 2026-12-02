@@ -10,6 +10,8 @@ v0.1.20), see [hc-tui's changelog](https://github.com/followcat/hc-tui/blob/main
 
 ## Unreleased
 
+## 0.6.9 — 2026-12-02
+
 ### Fixed
 
 - **The server and TUI use far less CPU on large studios.** Studio and Hollywood ledgers now replay incrementally from the bytes appended since the last read instead of reparsing whole `events.jsonl` files for every pass and append; unchanged ledgers are reused. The TUI also batches queued keyboard repeats into one input turn, so held keys no longer pay one frame per repeat.
