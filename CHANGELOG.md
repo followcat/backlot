@@ -10,6 +10,13 @@ v0.1.20), see [hc-tui's changelog](https://github.com/followcat/hc-tui/blob/main
 
 ## Unreleased
 
+### Fixed
+
+- Persistent floats now resolve percentage widths and heights against the whole terminal window, scroll
+  their own scrollback with the mouse wheel when the program does not report mouse input, and use
+  scrollback-stable pane selection with edge auto-scroll instead of rebuilding a visible-cell frame on
+  every drag.
+
 ## 0.6.7 — 2026-12-02
 
 ### Added
