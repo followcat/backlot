@@ -71,28 +71,31 @@ impl Stage {
         // Owed notices land as `message.sent` with the body file in
         // the same append — `source_seq` dedups across restarts, and
         // the scratch write keeps a crash from leaving a torn body.
-        let mut owed = hnotice::owed_with(
+        let mut owed: Vec<(hnotice::HNotice, Option<String>, Option<u64>)> = hnotice::owed_with(
             &studios,
             &errs,
             &self.hstate.borrow(),
             now_ms,
             studio_base,
             coach_cfg,
-        );
+        )
+        .into_iter()
+        .map(|n| (n, None, None))
+        .collect();
         let hw_live = self.hstate.borrow().role.live
             && terminals
                 .iter()
                 .any(|t| t.name == backlot_model::hollywood::HOLLYWOOD_TERMINAL);
         if hw_live && let Some(base) = studio_base {
             let _ = crate::hstage::refresh_agents_md(hdir);
-            if let Some(hr) = crate::house_rule::owed_hollywood_notice(base, &self.hstate.borrow())
+            if let Some((hr, rev)) =
+                crate::house_rule::owed_hollywood_notice(base, &self.hstate.borrow())
             {
-                owed.push(hr);
+                let path = crate::house_rule::hollywood_notice_file(rev);
+                owed.push((hr, Some(path), Some(rev)));
             }
         }
-        for n in owed {
-            let is_house_rules = n.label == "house-rules";
-            let hr_rev = n.source_seq;
+        for (n, fixed_file, hr_rev) in owed {
             std::fs::create_dir_all(hdir.join("messages"))
                 .map_err(|e| Fail::refused(format!("notice file: {e}")))?;
             let scratch = hdir.join("messages").join(format!(".new-{}", n.label));
@@ -104,6 +107,7 @@ impl Stage {
             let signal = n.signal.map(str::to_string);
             let source = n.source_seq;
             let event = store::append_hollywood(hdir, move |_, seq| {
+                let dest = fixed_file.unwrap_or_else(|| format!("messages/{seq}-{label}.md"));
                 Ok::<HPending, std::convert::Infallible>(HPending {
                     event: NewHollywoodEvent::new(
                         EventBy::role("stage"),
@@ -111,7 +115,7 @@ impl Stage {
                             to: "hollywood".into(),
                             studio,
                             text: token,
-                            file: Some(format!("messages/{seq}-{label}.md")),
+                            file: Some(dest.clone()),
                             source_seq: source,
                             about: None,
                             purpose: None,
@@ -120,7 +124,7 @@ impl Stage {
                     ),
                     files: vec![PendingFile {
                         src: scratch,
-                        dest: format!("messages/{seq}-{label}.md"),
+                        dest,
                         append: None,
                     }],
                 })
@@ -131,7 +135,7 @@ impl Stage {
                 store::StoreError::Refused(r) => Fail::refused(format!("{r}")),
                 store::StoreError::Build(_) => unreachable!("the build closure cannot fail"),
             })?;
-            if is_house_rules && let (Some(base), Some(rev)) = (studio_base, hr_rev) {
+            if let (Some(base), Some(rev)) = (studio_base, hr_rev) {
                 let _ = crate::house_rule::record_hollywood_revision(base, rev);
             }
             crate::stagelog::stage_log!("hollywood notice {} ({})", event.seq, label);
