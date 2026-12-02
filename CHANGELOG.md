@@ -10,6 +10,16 @@ v0.1.20), see [hc-tui's changelog](https://github.com/followcat/hc-tui/blob/main
 
 ## Unreleased
 
+### Added
+
+- **`metrics` counts quality the way the supervisor sees it.** `first_pass_rate` now needs the director's accept on delivery 1 *and* no supervision send-back; the old director-only number stays as `director_first_pass_rate`.
+- **Design-quality counters (`design`):** signed designs, rounds to sign, person inputs per round, and halts, requirement versions and design revisions after sign-off.
+- **Per-role tokens (`tokens`):** at each turn end the stage reads numeric usage from the runner's own session file (Devin, Command Code, Claude, Codex). Totals are per role and per bucket, with costs when a `[prices]` table is set. A runner whose usage cannot be read shows `null`, never 0; agy is not read yet.
+
+### Changed
+
+- **`backlot check-run` runs declared checks outside the role guard,** with the same environment as delivery checks. Actors can now run git-touching test suites before they deliver. Prompts tell roles to use `check-run` for declared checks rather than copying a check's command into their shell.
+
 ## 0.6.14 — 2026-12-03
 
 ### Fixed

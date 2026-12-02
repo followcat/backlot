@@ -72,7 +72,7 @@ the stage runs them and records `task.checked` as the evidence; `--check` on
 `deliver` is optional, not required):
 {#checks}
 
-- Run the studio's checks with `backlot check-run` (or `backlot check-run <name>`): it prints a short result and saves the full log; open the log only for the part you need.
+- Use `backlot check-run` (or `backlot check-run <name>`) for declared checks — only they run without the role guard; never copy a check's `run` into your shell. It prints a short result and saves the full log; open the log only for the part you need.
 {/checks}
 
 {checks}

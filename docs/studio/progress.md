@@ -1,5 +1,113 @@
 # Studio progress
 
+## S0c: design-quality counters and reader-first tolerance (2026-12-02)
+
+- Done — a new `backlot-model/src/metrics_design.rs` puts a `design` bucket on every studio and on
+  `all`: `signed_designs`, `rounds_to_sign_total`/`_max`/`_mean`, `person_inputs` and
+  `person_inputs_per_round` (only `user_input` entries sourced `tell`/`hook`; a producer relay note is
+  not a person input), and the after-sign escapes `halts_after_sign`, `req_version_after_sign` and
+  `revisions_after_sign`, each counted from existing events after the **earliest** `design.signed` —
+  so a later sign never erases escapes that already happened after an earlier one. `superseded_ads`
+  reuses `decisions::collect_decisions`: the supersede relation is only in a decision message body, so
+  `metrics` parses it from the studio's `messages/`, passes the superseding message seqs, and the model
+  keeps only those after the first sign-off and inside `--since` — no new event and no new enum value
+  is emitted (AD-5). `metrics` prints a design table; `--json` carries the field. Reader-first
+  fallback: an unknown `cause` replays as `Cause::Unknown` and an unknown `slot` as
+  `DesignSlot::Unknown` in `event.rs`/`design.rs` deserialisation, so a newer ledger line loads instead
+  of failing; the reducer, validation and role gates ignore an unknown slot.
+- AD-1 reading — not measurable on real state in-role: live studio ledgers are outside the actor work
+  area and are not inspected, and the `backlot` binary cannot be built in-role because `hc-vt` needs
+  Zig. The reading shape is pinned on a sanitized neutral ledger (the `metrics_design_tests` fixture):
+  one signed design in round 1 with one person `tell`, one producer note, a halt, a `req.version` bump
+  and two entries after sign reads `signed_designs` 1, `rounds_to_sign_total` 1, `in/round` 1.00,
+  `halt/s` 1, `req/s` 1, `rev/s` 2, and `supAD` counts the supplied supersession. A real fleet
+  before/after reading is due outside the role (at install, P2).
+- Measured: six `metrics_design_tests` — the signed-round counters, every round to a round-2 sign
+  (mean rounds 2, person input per round 0.5), escapes before sign excluded, a later sign keeping an
+  earlier escape, supersession filtering by sign and `--since`, and a hand-written ledger line
+  carrying `"cause":"spec_gap"` and `"slot":"challenge"` replaying without error. A stage
+  `metrics_cli_tests::metrics_counts_superseded_ads_from_decision_bodies` proves the decision-body
+  wiring end to end (a post-sign supersession counts; it is dropped before sign). `cargo test -p
+  backlot-model` (427 pass) and the stage `metrics*` tests pass; `cargo fmt --all -- --check` and
+  `cargo clippy -p backlot-model -p backlot-stage --all-targets -- -D warnings` are green.
+- Rework d3 (supervision): reader-first stays read-only. `Cause::Unknown` was breaking the `hc-tui`
+  workspace build (an exhaustive `cause_str` match), so `crates/hc-tui/src/sheet/lines.rs` now maps it
+  to `"unknown"`. Write paths refuse an unknown cause: `validate` rejects `Cause::Unknown` on
+  `task.reviewed`, `task.finding` and `supervision.verdict` (`Refusal::UnknownCause`, symmetric with an
+  unknown design slot), and the stage's `--findings` load rejects it before the event is built, so a
+  misspelled cause fails loudly instead of writing `"cause":"unknown"`. A hand-written ledger line still
+  replays. `validate_extra_tests::unknown_cause_is_refused_on_write_but_replays` covers all three event
+  kinds and the replay. `cargo test -p backlot-model` passes 428; `fmt` and `clippy` are green; the
+  shared-target stale-fingerprint trap is worked around by touching the changed model sources.
+- Not verified: no real before/after reading in-role (live ledgers are outside the work area; the new
+  binary needs Zig to build), so the counters have sanitized replay evidence only until install.
+## S0b: per-role usage readers (2026-12-03)
+
+- Done — AD-3 numeric per-role usage: a runner `Stop`/`StopFailure` hook now makes the stage read the current
+  turn's numeric usage and append one idempotent line to `roles/<role>/usage.jsonl` with only `ts_ms`, `session`,
+  `model`, `input_tokens`, `output_tokens`, `cache_read_tokens`, and optional `cache_write_tokens`. No ledger event is written.
+  Devin first turns launched through a prompt file start at the transcript's initial `system` step; after a real user
+  follow-up the boundary is after the last user step, so older turns are not double-counted. Devin also separates
+  `metrics.extra.cache_creation_input_tokens` into cache-write when present and leaves it unknown (`null`) when no step
+  exposes that field. Claude rows are deduplicated by `message.id`/`requestId`, keeping the final streaming row, while
+  synthetic `isMeta` and compact-summary user rows do not move the boundary. Command Code and Claude/Codex malformed or
+  truncated JSONL is unavailable as a whole, writes nothing, and can be retried after the runner finishes flushing.
+  A trailing `idle_prompt` notification no longer hides the preceding Stop. Unsupported or unreadable runners write
+  nothing, so metrics reports `null`, never an invented zero.
+- Done — metrics and prices: `backlot metrics` streams per-role `usage.jsonl` files without putting them in the
+  ledger, exposes the literal `tokens.roles` breakdown plus role buckets and aggregate rows, and keeps remote
+  machine studios `null`/`n/a`. Missing usage is expected for any role active in the window — any parseable hook
+  event, not only `UserPromptSubmit`, plus ledger lifecycle/role-written activity such as `RoleStarted` — so
+  Stop-only cmd/codex sessions and hookless unsupported runners are visible as missing instead of disappearing.
+  `[prices."<runner>/<model>"]` user config parses `input`, `output`, and `cache` as USD per million tokens, with
+  optional `cache_write` falling back to `cache`; nonzero cache usage without its cache price makes cost `null`
+  rather than silently zero-priced. `cost_micros_usd` is non-null only for a complete priced bucket, with
+  `unpriced_turns` and `roles_missing` exposing incomplete coverage. No transcript text, prompt, tool payload,
+  path, session id, or model id is rendered in metrics output.
+- AD-1 reading — no quantity was redefined. Existing delivery-reported scorecard usage is unchanged; the new
+  `tokens` object is additive and separately sourced from role files. On the neutral fixture, one Command Code
+  director turn with 100 input, 20 output, 7 cache-read and 3 cache-write tokens prices at 145 micro-USD with
+  prices 1/2/0.5 USD per million, while an active producer with no usage reader has `input_tokens: null` and
+  `roles_missing: 1` rather than zero. Lines outside `--since` are excluded and also remain `null`, not zero.
+- Measured: neutral reader tests cover Devin system-first-turn and follow-up boundaries, cache-write extraction,
+  Command Code, Claude streaming-row dedupe and synthetic-user filtering, Codex delta handling, malformed/truncated
+  JSONL retry, exact output keys, text/path exclusion, unsupported/unreadable null behavior, and idempotent resampled
+  stops. A fake-core stage test proves a trailing idle notification does not hide Stop, a mid-flush transcript writes
+  nothing, capture retries after the flush, and exactly one usage record is appended without transcript text. Model
+  tests cover priced cost, unpriced cache cost nullness, missing active-role nulls, remote/unavailable nullness, and
+  the since window. A CLI integration test covers config prices, per-role JSON, text rendering, model/session exclusion,
+  and a ledger-active producer with no signals file. `cargo test -p backlot-stage usage_` passed 42 tests;
+  `cargo test -p backlot-model` passed 428 tests; clippy for both crates and fmt are green.
+- Not verified: hook delivery depends on each runner's configured hook capture; if a runner never flushes numeric
+  usage, that turn stays null. Machine studios do not read usage files across the machine boundary in this slice.
+
+## S0a: supervision-aware first pass (2026-12-02)
+
+- Done — AD-2 first pass in `metrics` and `scorecard`: a new `backlot-model/src/metrics_supervision.rs` computes
+  `director_first_pass_rate` (today's number, unchanged) beside the AD-2 `first_pass_rate` (delivery 1 accepted by
+  the director with no standing supervision `changes_requested` on delivery 1; an overruled dispute does not count
+  against it), the delivery-1 `send_back_rate`, the `supervision.skipped` count, and `overruled_disputes` — every
+  rate with its raw counts beside it (D8). `metrics` prints a supervision table; `scorecard` prints two rows and
+  two markdown lines, and its JSON gains the same fields. `FirstPassMetrics.first_pass_accept_rate` keeps its JSON
+  key and its old (director-only) value; the AD-2 measure is the new `first_pass_rate` (AD-1, nothing silently
+  redefined). Rework stays `Task::rework_rounds`, the task's total across casts, so a re-cast after a send-back
+  never resets it. No review or supervision event and no reducer task-state change.
+- AD-1 reading — not measurable on real state in-role: live studio ledgers are outside the actor work area and
+  are not inspected, and the `backlot` binary cannot be built in-role because `hc-vt` needs Zig. The reading shape
+  is pinned on a sanitized neutral ledger (the `metrics_supervision_tests` fixtures): with two delivered tasks,
+  both accepted by the director on delivery 1 and one carrying a standing supervision `changes_requested`,
+  `metrics --all` prints `director_first_pass_rate` 100% (2/2) beside the AD-2 `first_pass_rate` 50% (1/2), with
+  `send_back_rate` 50% (1/2), `skipped` 0 and `overruled_disputes` 0. `scorecard` prints the same two rates per
+  studio (`director_first_pass_rate` and `first_pass_rate`). A real fleet before/after reading is due outside the
+  role (at install, P2).
+- Measured: seven `metrics_supervision_tests` replay a pass, a standing changes-requested, a skipped audit, an
+  overruled dispute, an upheld dispute, a re-cast after a send-back, and cross-studio pooling;
+  `cargo test -p backlot-model metrics` (16 pass) and `cargo fmt --all -- --check` are green;
+  `cargo check -p backlot-stage --all-targets` and `cargo test -p backlot-stage metrics_cli` pass, proving the
+  supervision table still fits 100 columns.
+- Not verified: no real before/after reading in-role (live ledgers are outside the work area; the new binary needs
+  Zig to build), so the AD-2 rate has sanitized replay evidence only until install.
+
 ## Slice 2a: check-run, progress timing rule, and director task sizing (2026-12-02)
 
 - **Done — `backlot check-run [<name>]` (`check_cmd.rs`):** runs all declared `[[checks]]` in

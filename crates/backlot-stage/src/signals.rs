@@ -325,6 +325,12 @@ fn first_event(tail: &str, session_id: &str) -> Option<Signal> {
         .find(|s| s.event != "Notification")
 }
 
+/// The newest non-`Notification` signal. Turn-end capture uses this so a
+/// trailing `idle_prompt` chime cannot shadow the `Stop` it follows.
+pub(crate) fn last_non_notification(tail: &str, session_id: &str) -> Option<Signal> {
+    first_event(tail, session_id)
+}
+
 /// The request the role is still waiting on: the first
 /// non-`Notification` line back from the end, when it is an
 /// unanswered `PermissionRequest`. A `permission_prompt`

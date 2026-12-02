@@ -36,6 +36,21 @@ All ratios return `null` in JSON (and `-` in tables) when their denominator or s
   - `changes_requested_reviews`: `task.reviewed` events in window with `verdict = changes_requested`.
   - `changes_requested_rate`: `changes_requested_reviews / deliveries`.
   - `early_tasks`: `task.created` events in window recorded with `seq` earlier than the first `dispatch` message (`purpose = "dispatch"`) of that `requirement_version` (when a dispatch exists for that version).
+- **Supervision (AD-2, `supervision`)**
+  - `delivered_tasks`: same denominator as quality — tasks whose first delivery falls in the window.
+  - `director_first_pass_accepted` / `director_first_pass_rate`: today's director-only first pass, the same numbers as quality's `first_delivery_accepted` / `first_delivery_pass_rate` under an explicit name.
+  - `first_pass_accepted` / `first_pass_rate`: the AD-2 first pass — delivery 1 was `accepted` by the director **and** no supervision `changes_requested` on delivery 1 stands. An overruled dispute does not count against it.
+  - `send_back_tasks` / `send_back_rate`: delivery 1 received a supervision `changes_requested` that still stands.
+  - `overruled_disputes`: delivery-1 supervision `changes_requested` verdicts later overruled by a dispute.
+  - `skipped`: `supervision.skipped` events in the window.
+  - Every rate has its raw counts beside it (D8); rework stays `Task::rework_rounds`, the task's total across casts, so a re-cast after a send-back never resets it.
+- **Design (S0c, `design`)**
+  - `signed_designs`: signed opening designs in the window (the current one plus retained history).
+  - `rounds_to_sign_total` / `rounds_to_sign_max` / `rounds_to_sign_mean`: the round number a signed design reached, summed, maxed and averaged across signed designs.
+  - `person_inputs` / `person_inputs_per_round`: `user_input` design entries whose source is `tell` or `hook` (a producer relay note is not a person input), and the same count per design round.
+  - `superseded_ads`: ADs a `decision` message supersedes after the first sign-off and inside the window. The ledger records the relation only in the message body, so `metrics` parses it from `messages/` and no event is emitted.
+  - `halts_after_sign`, `req_version_after_sign`, `revisions_after_sign`: `studio.halted`, `req.version` and `design.entry` events with `seq` after the **earliest** `design.signed`, in the window. Using the earliest sign means a later sign never erases escapes that already happened after an earlier one.
+  - Unknown `cause` or `slot` values from a newer ledger replay as `Cause::Unknown` / `DesignSlot::Unknown` (AD-5 reader-first) instead of failing the line. Tolerance is read-only: a review, finding or verdict that would write an unknown cause is refused (`validate` and the `--findings` load), symmetric with an unknown design slot, so the ledger never gains a value it does not define.
 - **Checks and coverage**
   - `configured`: `true` when `studio.created` declared non-empty `checks`. In `all`, `studios_with_checks / studios_total` is reported as `checks_coverage_rate`.
   - `task_checked`, `task_checked_passed`, `task_checked_failed`: `task.checked` runs in window (`passed = exit_code == 0 && !timed_out`).
@@ -72,6 +87,13 @@ All ratios return `null` in JSON (and `-` in tables) when their denominator or s
   - **`build_actor_per_accepted_task`**: `samples`, `p50`, `p90`, and `max` tool calls across build tasks accepted in the window, summing all casts (`actor-<task>-c<n>`) per task (`all` pools per-task samples across available hub studios).
   - **Remote machine studios**: `roles/` lives on the worker machine, so `calls` is `null` in JSON and `n/a` in tables (never `0`). `all.calls` also tracks `studios_available` and `studios_unavailable`.
   - **Hollywood (`all.calls.hollywood`)**: populated from `<base>/hollywood/roles/hollywood/signals.jsonl` in the core-wide / `--all` view (`hollywood_include_unscoped = true`), omitted when `--studio <id>` scopes to one studio.
+- **Tokens (`tokens`)**
+  - At a runner `Stop`/`StopFailure` hook, the stage reads numeric usage from the runner's own session file and appends one idempotent line to `<studio>/roles/<role>/usage.jsonl`: `ts_ms`, `session`, `model`, `input_tokens`, `output_tokens`, `cache_read_tokens`, and optional `cache_write_tokens`. The file is observational only; nothing is written to the ledger.
+  - Devin reads `<home>/.local/share/devin/cli/transcripts/<session>.json`; Command Code reads `<home>/.commandcode/projects/<slug(cwd)>/<session>.jsonl`. Claude and Codex reuse the transcript readers' session-file discovery and read their numeric usage records. Devin's first `--prompt-file` turn has a `system` step rather than a user step, so its first turn starts at the transcript beginning; after a user follow-up, turns slice after the last real user step, avoiding double-counting. Claude JSONL rows are deduplicated by response `message.id` (falling back to `requestId`), keeping the final streaming row, and synthetic `isMeta`/`isCompactSummary` user rows are not turn boundaries. Counts are normalized billing buckets: `input_tokens` excludes separately reported cache reads/writes where the runner includes them in its input count. A runner with no separate cache-write field reports `cache_write_tokens: null` rather than `0` because those tokens are not separately visible (they remain in ordinary input when the runner folds them in).
+  - A transcript with no current-turn usage rows, missing input/output numbers, incomplete cache fields, or malformed/truncated JSONL writes no record and can be retried while the same stop is newest. A trailing `idle_prompt` notification does not hide that stop. Only numeric counters plus `session` and `model` are extracted — never transcript text, prompts, paths, tool input, or tool output. Unsupported or unreadable runners produce no record, so their token fields are `null` in JSON (`null` in tables), never fabricated as `0`.
+  - `tokens.roles` is the literal per-role breakdown. The same rows are folded into `total`, `build_actor`, `audit_actor`, `producer`, `director`, `writer`, and `supervisor`; `turns` counts usage records, `roles_reporting` roles with readable usage, and `roles_missing` active roles with no readable usage. Activity means any parseable hook event in the window, not only `UserPromptSubmit`, plus ledger lifecycle/role-written activity such as `RoleStarted`/`RoleResumed`; this keeps cmd/codex Stop-only and hookless unsupported runners visible. `total_tokens` sums the ordinary-input, output, cache-read, and separately reported cache-write billing buckets.
+  - Optional prices come from user config `[prices."<runner>/<model>"]` with `input`, `output`, and `cache` numbers in USD per million tokens; optional `cache_write` overrides the write price and otherwise falls back to `cache`. A nonzero cache bucket is not silently zero-priced: if its cache price is absent, cost is `null`. `cost_micros_usd` is USD × 1_000_000 and is non-null only when every contributing turn is priced and no expected role in that bucket is missing; `unpriced_turns` and `roles_missing` say why it is `null`.
+  - A remote machine studio's role files live on the worker, so `tokens` is `null` there (`n/a` in tables), exactly like `calls`.
 
 ## Capability scorecard
 
@@ -83,9 +105,17 @@ A finish never depends on it: a compute error is logged and the finish goes on.
 - **First pass and rework**
   - `delivered_tasks`: tasks with at least one `task.delivered`.
   - `first_delivery_accepted`: delivered tasks whose first delivery got `task.reviewed` with `verdict = accepted`.
-  - `first_pass_accept_rate`: `first_delivery_accepted / delivered_tasks`.
-  - `rework_rounds_mean` / `rework_rounds_max`: each delivered task's `changes_requested` review count
-    (`task.rework_rounds`), averaged and maxed. `null` when nothing was delivered.
+  - `first_pass_accept_rate`: `first_delivery_accepted / delivered_tasks`. This key keeps its value: it is the
+    director-only rate, and the same number is also reported beside it as `director_first_pass_rate` (AD-1, no
+    measured quantity silently redefined). The AD-2 rate is the separate `first_pass_rate`.
+  - `director_first_pass_rate`: today's director-only rate under its explicit name (AD-2).
+  - `first_pass_accepted` / `first_pass_rate`: the AD-2 first pass — delivery 1 `accepted` by the director with no
+    standing supervision `changes_requested` on delivery 1. An overruled dispute does not count against it.
+  - `send_back_tasks` / `send_back_rate`: delivery 1 received a supervision `changes_requested` that still stands.
+  - `supervision_skipped`: `supervision.skipped` events. `overruled_disputes`: delivery-1 send-backs later overruled.
+  - `rework_rounds_mean` / `rework_rounds_max`: each delivered task's `changes_requested` count
+    (`task.rework_rounds`, the task's total **across casts**, so a re-cast after a send-back never resets it),
+    averaged and maxed. `null` when nothing was delivered.
 - **Person interventions**
   - `asks_to_user`: `tell user --ask` messages (`purpose = "ask"`, `to = "user"`).
   - `person_approvals`: `role.approval` events whose `by.role` is `user`.

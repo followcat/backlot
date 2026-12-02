@@ -5,11 +5,13 @@ use std::fs;
 use std::io::{BufRead, BufReader, ErrorKind};
 use std::path::{Component, Path, PathBuf};
 
+use backlot_model::decisions::collect_decisions;
 use backlot_model::event::{Event, EventKind};
 use backlot_model::hollywood::HollywoodEvent;
 use backlot_model::metrics::{
     CallTurnCounts, DigestInput, MetricsInput, RoleSignalCounts, SignalKind, StudioDigestInput,
-    StudioEventsInput, classify_signal_line, compute_digest, compute_metrics,
+    StudioEventsInput, classify_signal_activity, classify_signal_line, compute_digest,
+    compute_metrics_with_decisions,
 };
 
 use crate::args::{Common, DigestFormat};
@@ -143,6 +145,15 @@ fn load_acceptance_texts(sdir: &Path, events: &[Event]) -> BTreeMap<String, Stri
     out
 }
 
+/// The seq of every `decision` message that supersedes an AD. The relation
+/// lives only in each message body, so it is parsed from the ledger directory.
+fn load_superseded_seqs(sdir: &Path, events: &[Event]) -> Vec<u64> {
+    let state = backlot_model::state::replay(events);
+    let (_, superseded_by) =
+        collect_decisions(&state, |rel| fs::read_to_string(sdir.join(rel)).ok());
+    superseded_by.values().map(|(_, seq)| *seq).collect()
+}
+
 fn is_remote_studio(events: &[Event]) -> bool {
     events
         .iter()
@@ -155,7 +166,10 @@ fn is_remote_studio(events: &[Event]) -> bool {
 
 /// Stream a whole `signals.jsonl` line by line (never `signals::tail`'s 16 KB cap)
 /// and accumulate tool calls and prompt turns within `since_ms`.
-fn stream_signals_file(path: &Path, since_ms: Option<u64>) -> Result<Option<CallTurnCounts>, Fail> {
+fn stream_signals_file(
+    path: &Path,
+    since_ms: Option<u64>,
+) -> Result<Option<(CallTurnCounts, usize)>, Fail> {
     let file = match fs::File::open(path) {
         Ok(f) => f,
         Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
@@ -164,6 +178,7 @@ fn stream_signals_file(path: &Path, since_ms: Option<u64>) -> Result<Option<Call
     let mut reader = BufReader::new(file);
     let mut raw = Vec::new();
     let mut counts = CallTurnCounts::default();
+    let mut activity = 0usize;
     loop {
         raw.clear();
         let n = reader
@@ -173,13 +188,16 @@ fn stream_signals_file(path: &Path, since_ms: Option<u64>) -> Result<Option<Call
             break;
         }
         let line = String::from_utf8_lossy(&raw);
+        if classify_signal_activity(&line, since_ms) {
+            activity += 1;
+        }
         match classify_signal_line(&line, since_ms) {
             Some(SignalKind::ToolCall) => counts.tool_calls += 1,
             Some(SignalKind::Turn) => counts.turns += 1,
             None => {}
         }
     }
-    Ok(Some(counts))
+    Ok(Some((counts, activity)))
 }
 
 fn load_studio_signals(
@@ -206,16 +224,76 @@ fn load_studio_signals(
             continue;
         }
         let role = entry.file_name().to_string_lossy().into_owned();
-        if let Some(counts) = stream_signals_file(&path.join("signals.jsonl"), since_ms)? {
+        if let Some((counts, activity)) =
+            stream_signals_file(&path.join("signals.jsonl"), since_ms)?
+        {
             roles.push(RoleSignalCounts {
                 role,
                 tool_calls: counts.tool_calls,
                 turns: counts.turns,
+                activity,
             });
         }
     }
     roles.sort_by(|a, b| a.role.cmp(&b.role));
     Ok(Some(roles))
+}
+
+fn load_usage_lines(
+    dir: &Path,
+    since_ms: Option<u64>,
+) -> Option<Vec<backlot_model::metrics::RoleUsageLine>> {
+    let roles = dir.join("roles");
+    let entries = match fs::read_dir(&roles) {
+        Ok(rd) => rd,
+        Err(e) if e.kind() == ErrorKind::NotFound => return Some(Vec::new()),
+        Err(_) => return None,
+    };
+    let mut out = Vec::new();
+    for entry in entries {
+        let Ok(entry) = entry else { continue };
+        let path = entry.path();
+        if !path.is_dir() {
+            continue;
+        }
+        let role = entry.file_name().to_string_lossy().into_owned();
+        let records = crate::usage_readers::stream_usage_file(
+            &crate::usage_readers::usage_path(dir, &role),
+            since_ms,
+        )?;
+        out.extend(
+            records
+                .into_iter()
+                .map(|r| backlot_model::metrics::RoleUsageLine {
+                    role: role.clone(),
+                    ts_ms: r.ts_ms,
+                    session: r.session,
+                    model: r.model,
+                    input_tokens: r.input_tokens,
+                    output_tokens: r.output_tokens,
+                    cache_read_tokens: r.cache_read_tokens,
+                    cache_write_tokens: r.cache_write_tokens,
+                }),
+        );
+    }
+    Some(out)
+}
+
+/// Stream per-role usage counts for hub studios. Machine studios keep role
+/// files on the worker, so their usage is unavailable (`None`) rather than zero.
+fn load_studio_usage(
+    base: &Path,
+    name: &str,
+    events: &[backlot_model::event::Event],
+    since_ms: Option<u64>,
+) -> Result<Option<Vec<backlot_model::metrics::RoleUsageLine>>, Fail> {
+    if is_remote_studio(events) {
+        return Ok(None);
+    }
+    let dir = store::studio_dir(base, name);
+    load_usage_lines(&dir, since_ms)
+        .map(Some)
+        .ok_or_else(|| Fail::refused(format!("read {}", dir.join("roles").display())))
 }
 
 /// Execute `backlot metrics [--studio <id> | --all] [--since <dur>] [--json]`.
@@ -239,13 +317,18 @@ pub(crate) fn metrics(
     };
 
     let mut studios = Vec::with_capacity(names.len());
+    let mut superseded_seqs = BTreeMap::new();
     for name in &names {
         let events = load_studio_events(&resolved, name)?;
         let signals = load_studio_signals(&resolved, name, &events, since_ms)?;
+        let sdir = store::studio_dir(&resolved, name);
+        superseded_seqs.insert(name.clone(), load_superseded_seqs(&sdir, &events));
+        let usage = load_studio_usage(&resolved, name, &events, since_ms)?;
         studios.push(StudioEventsInput {
             studio: name.clone(),
             events,
             signals,
+            usage,
         });
     }
     let hollywood_events = load_hollywood_events(&resolved)?;
@@ -254,19 +337,27 @@ pub(crate) fn metrics(
             &store::hollywood_dir(&resolved),
             backlot_model::hollywood::HOLLYWOOD,
         );
-        Some(stream_signals_file(&hw_signals_path, since_ms)?.unwrap_or_default())
+        Some(
+            stream_signals_file(&hw_signals_path, since_ms)?
+                .map(|(counts, _)| counts)
+                .unwrap_or_default(),
+        )
     } else {
         None
     };
 
-    let report = compute_metrics(&MetricsInput {
-        studios,
-        hollywood_events,
-        hollywood_include_unscoped: scope_all,
-        hollywood_signals,
-        since_ms,
-        now_ms,
-    });
+    let report = compute_metrics_with_decisions(
+        &MetricsInput {
+            studios,
+            hollywood_events,
+            hollywood_include_unscoped: scope_all,
+            hollywood_signals,
+            prices: crate::config_prices::prices(env)?,
+            since_ms,
+            now_ms,
+        },
+        &superseded_seqs,
+    );
 
     if json {
         serde_json::to_string_pretty(&report).map_err(|e| Fail::refused(e.to_string()))

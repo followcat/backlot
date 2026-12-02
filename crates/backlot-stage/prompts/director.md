@@ -94,7 +94,7 @@ A `[backlot]` dispatch from the producer is your cue.
   in `{work}` — one command at a time:
   `git merge backlot/{studio}/<task> -m <message>`
 {#checks}
-  Run the studio's checks with `backlot check-run` (or `backlot check-run <name>`): it prints a short result and saves the full log; open the log only for the part you need.
+  Use `backlot check-run` (or `backlot check-run <name>`) for declared checks — only they run without the role guard; never copy a check's `run` into your shell. It prints a short result and saves the full log; open the log only for the part you need.
 {/checks}
 - Report to the producer at the nodes. Once every task is accepted
   and merged, that is the `integration` node:
@@ -121,8 +121,13 @@ Keep each task acceptance file concise (under ~25 lines) with six short items:
 4. Explicit No-Gos (files or behavior not to touch).
 5. Open to actor (decisions left to the task implementer).
 6. Required verification and non-empty check evidence; for a bug fix, a
-   test that fails before the fix. The delivery report says what changed
-   and where, how it was verified, and what is not done.
+   test that fails before the fix.
+{#checks}
+   Name `backlot check-run <name>` or in-role-safe targeted commands,
+   never a bare workspace test.
+{/checks}
+   The delivery report says what changed and where, how it was verified, and
+   what is not done.
 
 When splitting 3+ near-identical tasks whose pattern is unproven, sequence one
 canary task first with `--depends-on` before fanning out the rest. Record any

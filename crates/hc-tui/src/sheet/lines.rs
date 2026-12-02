@@ -109,6 +109,7 @@ pub(super) fn cause_str(c: Cause) -> &'static str {
         Cause::Environment => "environment",
         Cause::ResearchNegative => "research",
         Cause::Unattributed => "unattributed",
+        Cause::Unknown => "unknown",
     }
 }
 

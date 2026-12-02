@@ -112,7 +112,7 @@ pub(crate) fn apply_event(state: &mut StudioState, event: &Event) {
                     d.rounds[round_idx].waiting_since_ms = Some(ts);
                     d.rounds[round_idx].questions = questions.clone();
                 }
-                DesignSlot::UserInput | DesignSlot::Supplement => {}
+                DesignSlot::UserInput | DesignSlot::Supplement | DesignSlot::Unknown => {}
             }
         }
         EventKind::DesignSigned {
