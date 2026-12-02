@@ -10,6 +10,10 @@ v0.1.20), see [hc-tui's changelog](https://github.com/followcat/hc-tui/blob/main
 
 ## Unreleased
 
+### Fixed
+
+- **Recasting the supervisor now also changes who runs its automatic reviews.** Audit tasks kept using the supervisor the studio was created with; they now use the supervisor's current runner and model. A delivery made under the recast supervisor's identity is also no longer sent to it for review.
+
 ## 0.6.5 — 2026-12-02
 
 ### Added

@@ -6,7 +6,7 @@ use std::str::FromStr;
 
 use serde::{Deserialize, Serialize};
 
-use crate::event::{ActorIdentity, SupervisorConfig};
+use crate::event::ActorIdentity;
 use crate::state::{DeliveryRecord, StudioState, Task};
 
 /// Which deliveries trigger a supervisor audit after the director accepts.
@@ -158,9 +158,11 @@ impl Evidence {
     }
 }
 
-/// Whether `actor` matches the configured supervisor identity (for `--readonly` audit cast).
-pub fn matches_supervisor_readonly(sup: &SupervisorConfig, actor: &ActorIdentity) -> bool {
-    let sa = sup.actor();
+/// Whether `actor` matches the supervisor's current identity (`sup`,
+/// from [`StudioState::fixed_identity`]: its newest `role.recast`, else
+/// the studio cast) for a `--readonly` audit cast.
+pub fn matches_supervisor_readonly(sup: &ActorIdentity, actor: &ActorIdentity) -> bool {
+    let sa = sup;
     actor.runner == sa.runner
         && actor.model == sa.model
         && actor.effort == sa.effort
@@ -170,7 +172,7 @@ pub fn matches_supervisor_readonly(sup: &SupervisorConfig, actor: &ActorIdentity
 /// True when `delivery` was made under the supervisor's own identity
 /// (take-over or supervisor-cast task), so the supervisor never audits its own work.
 pub fn delivered_by_supervisor(
-    sup: &SupervisorConfig,
+    sup: &ActorIdentity,
     task: &Task,
     delivery: &DeliveryRecord,
 ) -> bool {
@@ -180,7 +182,7 @@ pub fn delivered_by_supervisor(
             .cast
             .as_ref()
             .is_some_and(|c| c.candidate == "supervisor")
-        || crate::recast::same_identity(&delivery.actor, sup.actor())
+        || crate::recast::same_identity(&delivery.actor, sup)
 }
 
 /// Whether an accepting director review of `(task, delivery)` triggers
@@ -193,7 +195,8 @@ pub fn should_supervise(state: &StudioState, task: &Task, delivery: &DeliveryRec
     else {
         return false;
     };
-    if task.is_readonly_or_audit() || delivered_by_supervisor(sup, task, delivery) {
+    let current = state.fixed_identity("supervisor").unwrap_or(sup.actor());
+    if task.is_readonly_or_audit() || delivered_by_supervisor(current, task, delivery) {
         return false;
     }
     match sup.review {

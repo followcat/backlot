@@ -54,6 +54,17 @@ impl Drop for TempAcceptanceFile {
     }
 }
 
+/// The identity an audit task is cast with: the supervisor's current
+/// one — its newest `role.recast`, else the studio cast — always
+/// readonly. Reading `studio.roles.supervisor` alone would keep casting
+/// the identity the studio was created with after the person recast
+/// the supervisor.
+pub(crate) fn audit_actor(state: &StudioState, cast: &ActorIdentity) -> ActorIdentity {
+    let mut actor = state.fixed_identity("supervisor").unwrap_or(cast).clone();
+    actor.permission_profile = "readonly".into();
+    actor
+}
+
 fn format_audit_acceptance(
     dir: &Path,
     target: &Task,
@@ -150,8 +161,7 @@ fn start_audit(
             dest: dest.clone(),
             append: None,
         };
-        let mut sup_actor: ActorIdentity = sup.actor().clone();
-        sup_actor.permission_profile = "readonly".into();
+        let sup_actor = audit_actor(live, sup.actor());
 
         Ok(vec![
             Pending {

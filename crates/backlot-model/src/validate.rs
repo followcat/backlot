@@ -720,7 +720,8 @@ pub fn validate(state: &StudioState, new: &NewEvent) -> Result<(), Refusal> {
                         "candidate 'supervisor' requires an audit task with --readonly".into(),
                     ));
                 }
-                if !crate::supervise::matches_supervisor_readonly(sup, actor) {
+                let current = state.fixed_identity("supervisor").unwrap_or(sup.actor());
+                if !crate::supervise::matches_supervisor_readonly(current, actor) {
                     return Err(Refusal::CandidateMismatch {
                         candidate: candidate.clone(),
                     });
