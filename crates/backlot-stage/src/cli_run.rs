@@ -34,6 +34,9 @@ pub(crate) fn run_stdin_with_host(
     if matches!(cmd, Cmd::StudioCheck(_)) {
         crate::proc_guard::check_cli_gate(crate::proc_guard::CliVerb::StudioCheck, &common, env)?;
     }
+    if matches!(cmd, Cmd::StudioMemberAdd { .. }) {
+        crate::proc_guard::check_cli_gate(crate::proc_guard::CliVerb::StudioMember, &common, env)?;
+    }
     if matches!(cmd, Cmd::StudioCoach { .. }) {
         crate::proc_guard::check_cli_gate(crate::proc_guard::CliVerb::StudioCoach, &common, env)?;
     }
@@ -64,6 +67,13 @@ pub(crate) fn run_stdin_with_host(
     if matches!(cmd, Cmd::StudioNew { .. }) && common.remote.is_some() {
         return Err(Fail::refused(
             "remote studio placement is Phase 2; create studios on the server host",
+        ));
+    }
+    if matches!(cmd, Cmd::StudioMemberAdd { .. })
+        && (common.remote.is_some() || common.server.is_some())
+    {
+        return Err(Fail::refused(
+            "studio member add does not run over --server/--remote yet; run it on the studio host",
         ));
     }
     if let Cmd::StudioNew {

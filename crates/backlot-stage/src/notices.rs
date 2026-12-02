@@ -194,7 +194,14 @@ pub fn owed(state: &StudioState, dir: &Path) -> Vec<Notice> {
         .messages
         .iter()
         .filter(|m| m.purpose.is_none())
+        .filter(|m| label(m) != Some("member"))
         .filter_map(|m| m.source_seq)
+        .collect();
+    let member_sent: BTreeSet<(u64, &str)> = state
+        .messages
+        .iter()
+        .filter(|m| label(m) == Some("member"))
+        .filter_map(|m| m.source_seq.map(|seq| (seq, m.to.as_str())))
         .collect();
     // Review notices share one source seq (`rework`/`verdict`, or
     // `at-cap` at the cap), so each label dedups independently. The
@@ -810,6 +817,41 @@ pub fn owed(state: &StudioState, dir: &Path) -> Vec<Notice> {
                     },
                 ),
             });
+        }
+    }
+    if state.finished.is_none() {
+        for added in &state.member_additions {
+            let body = format!(
+                "# repository added\n\n`{}` joined this studio at `{}`. Work in `work/<task>/{}` alongside the existing members; commit, check and deliver every member you changed. Reason: {}\n",
+                added.name, added.path, added.name, added.reason
+            );
+            let mut roles = vec!["producer".to_string(), "director".to_string()];
+            if backlot_model::wanted::writer_wanted(state)
+                || state.roles.get("writer").is_some_and(|r| r.live)
+            {
+                roles.push("writer".into());
+            }
+            for (role, rs) in &state.roles {
+                let live_task_actor = role
+                    .strip_prefix("actor-")
+                    .and_then(|rest| rest.split_once("-c").map(|(task, _)| task))
+                    .and_then(|task| state.tasks.get(task))
+                    .is_some_and(|task| !task.status.is_terminal());
+                if rs.live && live_task_actor {
+                    roles.push(role.clone());
+                }
+            }
+            for role in roles {
+                if member_sent.contains(&(added.seq, role.as_str())) {
+                    continue;
+                }
+                out.push(Notice {
+                    source_seq: added.seq,
+                    to: role,
+                    label: "member",
+                    body: body.clone(),
+                });
+            }
         }
     }
     out

@@ -283,6 +283,14 @@ pub enum Cmd {
     AttentionClear {
         target: u64,
     },
+    /// `studio member add`: add one repository to a running workspace studio.
+    StudioMemberAdd {
+        member: Option<backlot_model::members::MemberSpec>,
+        new_repo: Option<backlot_model::members::NewRepoSpec>,
+        reason: String,
+        dry_run: bool,
+        json: bool,
+    },
     /// `studio cast`: the studio's cast after creation. `show [--json]`
     /// prints the effective cast as a cast file; `set --file <toml>
     /// [--dry-run] [--json]` records it.
@@ -685,6 +693,7 @@ pub fn parse(args: &[String]) -> Result<(Common, Cmd), Fail> {
                 "new" => args_studio::studio_new(&mut common, &mut it),
                 "kind" => args_studio::studio_kind(&mut common, &mut it),
                 "cast" => args_studio::studio_cast(&mut common, &mut it),
+                "member" => args_studio::studio_member(&mut common, &mut it),
                 "check" => crate::args_studio_check::studio_check(&mut common, &mut it),
                 "coach" => args_studio::studio_coach(&mut common, &mut it),
                 "finish" => args_studio::studio_finish(&mut common, &mut it),

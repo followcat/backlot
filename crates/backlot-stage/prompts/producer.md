@@ -158,6 +158,8 @@ same way.
   `backlot ask --remote <host> --why <reason>`); wait for the `outward`
   notice; never ask the person to run commands for you or print credentials.
 
+{members}
+
 {person_only_actions}
 
 ## Ending

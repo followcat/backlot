@@ -16,7 +16,7 @@ use crate::members::{
 use crate::prune::Step;
 use crate::workareas::{err_line, remove_worktree};
 
-const MANIFEST_FILE: &str = "workspace.json";
+pub(crate) const MANIFEST_FILE: &str = "workspace.json";
 
 /// Persisted record of materialized workspace members so `studio delete`
 /// can safely remove/prune linked worktrees without touching source
@@ -173,7 +173,10 @@ pub(crate) fn materialize(
     Ok(guard)
 }
 
-fn resolve_or_fetch_member(git: &mut GitRun<'_>, m: &MemberSpec) -> Result<String, Fail> {
+pub(crate) fn resolve_or_fetch_member(
+    git: &mut GitRun<'_>,
+    m: &MemberSpec,
+) -> Result<String, Fail> {
     let remotes = list_remotes(git, &m.path);
     let ref_spec = m.effective_ref();
     if let Some((remote, branch)) = split_configured_remote(&remotes, ref_spec) {
@@ -205,7 +208,12 @@ fn resolve_or_fetch_member(git: &mut GitRun<'_>, m: &MemberSpec) -> Result<Strin
     })
 }
 
-fn init_new_repo(git: &mut GitRun<'_>, ws: &Path, name: &str, branch: &str) -> Result<(), Fail> {
+pub(crate) fn init_new_repo(
+    git: &mut GitRun<'_>,
+    ws: &Path,
+    name: &str,
+    branch: &str,
+) -> Result<(), Fail> {
     let target = ws.join(name);
     fs::create_dir_all(&target).map_err(|e| {
         Fail::refused(format!(

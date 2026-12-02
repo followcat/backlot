@@ -134,6 +134,9 @@ fn person_only(env: &Env, cmd: &Cmd) -> Option<Fail> {
             Some(Fail::refused("changing the studio cast is the user's"))
         }
         Cmd::StudioCheck(_) => Some(Fail::refused("changing studio checks is the user's call")),
+        Cmd::StudioMemberAdd { .. } => Some(Fail::refused(
+            "adding a repository to a studio is the user's call",
+        )),
         Cmd::StudioCoach { .. } => Some(Fail::refused("muting coaching is the user's call")),
         Cmd::StudioHold { .. } | Cmd::StudioUnhold => {
             let role = env.get("BACKLOT_ROLE").unwrap_or("role");

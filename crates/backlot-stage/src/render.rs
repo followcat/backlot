@@ -236,6 +236,19 @@ pub fn status(
         }
     }
     let _ = writeln!(out, "  repo {}", studio.repo);
+    if !studio.members.is_empty() {
+        let names: Vec<String> = studio
+            .members
+            .iter()
+            .map(|m| {
+                std::path::Path::new(m)
+                    .file_name()
+                    .map(|x| x.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| m.clone())
+            })
+            .collect();
+        let _ = writeln!(out, "  members {}", names.join(", "));
+    }
     // B4: a studio whose roles run on another machine says so; a
     // hub studio keeps exactly the line it always had.
     if let Some(machine) = &studio.machine {
@@ -754,6 +767,7 @@ pub fn cast_suggest(
 pub fn confirm(event: &backlot_model::Event) -> String {
     let subject = match &event.kind {
         EventKind::StudioCreated { title, .. } => format!(" '{title}'"),
+        EventKind::StudioMemberAdded { name, .. } => format!(" +{name}"),
         EventKind::StudioKindSet { studio_kind, .. } => format!(" {studio_kind}"),
         EventKind::StudioCoach { muted, .. } => {
             if *muted {

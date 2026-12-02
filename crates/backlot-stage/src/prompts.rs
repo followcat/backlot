@@ -251,6 +251,29 @@ fn fields_with_paths(
         ),
         ("repo_notes".into(), String::new()),
         (
+            "members".into(),
+            state
+                .studio
+                .as_ref()
+                .filter(|s| !s.members.is_empty())
+                .map(|s| {
+                    format!(
+                        "This studio's member repositories are: {}. Treat the member list as the repository set; work in each member's matching worktree.\n",
+                        s.members
+                            .iter()
+                            .map(|m| {
+                                std::path::Path::new(m)
+                                    .file_name()
+                                    .map(|x| x.to_string_lossy().into_owned())
+                                    .unwrap_or_else(|| m.clone())
+                            })
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    )
+                })
+                .unwrap_or_default(),
+        ),
+        (
             "person_only_actions".into(),
             crate::person_only::rendered_section(design_gate == "required"),
         ),

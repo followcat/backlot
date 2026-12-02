@@ -180,6 +180,8 @@ decide per task to continue, pause or redo —
 `backlot task pause --task <task> --reason <reason>` — and nothing
 is killed for you.
 
+{members}
+
 {person_only_actions}
 
 ## Halting new dispatches

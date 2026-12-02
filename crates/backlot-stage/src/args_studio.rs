@@ -217,6 +217,84 @@ fn parse_studio_kind(v: &str) -> Result<backlot_model::event::StudioKind, Fail> 
     })
 }
 
+/// `studio member add (--member <spec> | --new-repo <spec>) --reason <r>`.
+pub(crate) fn studio_member(common: &mut Common, it: &mut It) -> Result<(Common, Cmd), Fail> {
+    let Some(sub) = it.next() else {
+        return Err(usage("missing studio member subcommand", U_STUDIO));
+    };
+    if sub == "-h" || sub == "--help" {
+        return Ok((std::mem::take(common), Cmd::Help(U_STUDIO)));
+    }
+    if sub != "add" {
+        return Err(usage(
+            format!("unknown studio member subcommand '{sub}'"),
+            U_STUDIO,
+        ));
+    }
+    let mut member = None;
+    let mut new_repo = None;
+    let mut reason = None;
+    let mut dry_run = false;
+    let mut json = false;
+    while let Some(arg) = it.next() {
+        if arg == "-h" || arg == "--help" {
+            return Ok((std::mem::take(common), Cmd::Help(U_STUDIO)));
+        }
+        if common_flag(it, common, &arg, U_STUDIO)? {
+            continue;
+        }
+        match arg.as_str() {
+            "--member" => {
+                let raw = it.value("--member", U_STUDIO)?;
+                member = Some(crate::members::parse_member_spec(&raw)?);
+            }
+            _ if eq(&arg, "--member").is_some() => {
+                member = Some(crate::members::parse_member_spec(
+                    eq(&arg, "--member").unwrap_or_default(),
+                )?);
+            }
+            "--new-repo" => {
+                let raw = it.value("--new-repo", U_STUDIO)?;
+                new_repo = Some(crate::members::parse_new_repo_spec(&raw)?);
+            }
+            _ if eq(&arg, "--new-repo").is_some() => {
+                new_repo = Some(crate::members::parse_new_repo_spec(
+                    eq(&arg, "--new-repo").unwrap_or_default(),
+                )?);
+            }
+            "--reason" => reason = Some(it.value("--reason", U_STUDIO)?),
+            _ if eq(&arg, "--reason").is_some() => reason = eq(&arg, "--reason").map(String::from),
+            "--dry-run" => dry_run = true,
+            "--json" => json = true,
+            _ => return Err(usage(format!("unexpected argument '{arg}'"), U_STUDIO)),
+        }
+    }
+    if member.is_some() == new_repo.is_some() {
+        return Err(usage(
+            "pick exactly one of --member or --new-repo",
+            U_STUDIO,
+        ));
+    }
+    let Some(reason) = reason else {
+        return Err(usage("missing --reason", U_STUDIO));
+    };
+    if reason.trim().is_empty() {
+        return Err(usage("--reason must not be empty", U_STUDIO));
+    }
+    common_only(
+        common,
+        it,
+        U_STUDIO,
+        Cmd::StudioMemberAdd {
+            member,
+            new_repo,
+            reason,
+            dry_run,
+            json,
+        },
+    )
+}
+
 /// `backlot studio kind --kind <k> --reason <r>`: record or change the
 /// studio's kind — the person's, or the producer writing down what the
 /// person agreed.
