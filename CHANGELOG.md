@@ -10,6 +10,8 @@ v0.1.20), see [hc-tui's changelog](https://github.com/followcat/hc-tui/blob/main
 
 ## Unreleased
 
+## 0.6.8 — 2026-12-02
+
 ### Added
 
 - **`backlot check-run [<name>]` runs declared `[[checks]]` on demand in a role's work area.** Actors in `work/<task>` and the director in `work/integration` can run all declared checks or one named check under the stage's `check_env` and `timeout_s` (refused outside a work area), saving raw logs under `roles/<role>/check-runs/<unix-ms>-<name>.log` (20 newest kept), printing at most 6 KB per check (status, duration, up to 40 failure-marker lines, last 60 lines, and log path), exiting non-zero on failure, and recording nothing in `events.jsonl`. Pre-allowed on every runner allowlist and in permission auto-approval without allowing arbitrary `-- <cmd>` execution.
