@@ -1968,6 +1968,11 @@ fn supervision_audit_actor_prompt_uses_verdict_and_director_gets_review_rules() 
     assert!(rendered.contains("changes-requested"), "{rendered}");
     assert!(rendered.contains("evidence"), "{rendered}");
     assert!(
+        rendered.contains("checked out at the delivery's end commit")
+            && rendered.contains("delivered code"),
+        "audit prompt must tell auditor cwd holds the delivered code:\n{rendered}"
+    );
+    assert!(
         !rendered.contains("backlot deliver --report"),
         "audit actor prompt must not ask for backlot deliver:\n{rendered}"
     );

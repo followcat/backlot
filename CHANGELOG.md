@@ -26,6 +26,7 @@ v0.1.20), see [hc-tui's changelog](https://github.com/followcat/hc-tui/blob/main
 - The mouse wheel scrolls the floating terminal's history, unless the program in it reads the mouse itself.
 - Selecting text in the floating terminal is fast. Dragging past its top or bottom edge scrolls, and the selection
   stays on the same text when new output arrives.
+- **Supervisor audits now look at the delivered code.** Before, the files and tests in an audit task's folder were the pre-delivery integration version, so an audit only saw the new code through git diffs; the audit folder now starts at the delivery's end commit (per changed member in a workspace, falling back to integration if unresolvable).
 
 ## 0.6.7 — 2026-12-02
 
