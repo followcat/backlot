@@ -64,6 +64,14 @@ All ratios return `null` in JSON (and `-` in tables) when their denominator or s
   - `false_positives`: `studio.resumed` events in window with `false_positive = true`.
   - `false_positive_share`: `false_positives / resumes` (`null` in JSON and `-` in tables when `resumes = 0`).
   - `halted_ms`: total halted duration across `[since_ms, ..]`, bounding open halts at `min(now_ms, finished_ts_ms)` if finished, or `now_ms`.
+- **Calls (`calls`)**
+  - Reads every hub studio's `<studio>/roles/<role>/signals.jsonl` whole, streaming line by line within `[since_ms, ..]` (not the 16 KB `signals::tail` window).
+  - **Tool calls (`tool_calls`)**: lines with `event = "PreToolUse"` (or `"beforeShellExecution"` on cursor). `PermitAutoAllow` is ignored.
+  - **Turns (`turns`)**: lines with `event = "UserPromptSubmit"`. `Stop` is ignored (`agy` writes two per turn).
+  - **Buckets**: `total`, `build_actor`, `audit_actor` (tasks where `is_readonly_or_audit()` holds), `producer`, `director`, `writer`, and `supervisor`.
+  - **`build_actor_per_accepted_task`**: `samples`, `p50`, `p90`, and `max` tool calls across build tasks accepted in the window, summing all casts (`actor-<task>-c<n>`) per task (`all` pools per-task samples across available hub studios).
+  - **Remote machine studios**: `roles/` lives on the worker machine, so `calls` is `null` in JSON and `n/a` in tables (never `0`). `all.calls` also tracks `studios_available` and `studios_unavailable`.
+  - **Hollywood (`all.calls.hollywood`)**: populated from `<base>/hollywood/roles/hollywood/signals.jsonl` in the core-wide / `--all` view (`hollywood_include_unscoped = true`), omitted when `--studio <id>` scopes to one studio.
 
 ## Capability scorecard
 
