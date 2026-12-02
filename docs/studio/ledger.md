@@ -216,6 +216,16 @@ terminal. `message.delivered` marks the target — a message or a report — onl
 reports sent. A crash between the send and the record can send the same line twice on restart;
 that is harmless.
 
+Producer routine progress notices use inbox discipline (S1-c). A `delivered`, `verdict` or `supervision` notice
+addressed to the producer is small. While any non-audit task is open it is recomputed from its source event but not
+yet given a `message.queued` event, so it cannot wake the producer by itself and is never lost across a restart. It
+queues early only when an undelivered user/role message, report, or non-small producer notice already owes the
+producer a turn. Otherwise the first pass on which every non-audit task is terminal queues the accumulated small
+notices in one batch and writes the close epoch to the studio-local `producer-inbox` marker. The marker is not a
+ledger fact; it only prevents later audit/check/supervision bookkeeping from buying further routine wakes. Small
+notices after that epoch remain recompute-held until a real producer turn can carry them. Needs-you mail and the
+producer report chain are not held.
+
 At send time every queued message carrying a `source_seq` is checked against the event it relays
 (S9d): when the source no longer stands the stage records `message.dropped` with a short reason
 and sends nothing — the table of what counts as stale is in `design.md`. Queued mail addressed to
@@ -229,11 +239,14 @@ never marked `message.delivered`, and remains visible with its reason in `status
 Only `stage` may record the event, and only on a queued message
 still undelivered — a send already in flight is exempt, since it cannot be un-sent. Fixed-role
 messages without a `source_seq` (`tell`, `ask`, `dispatch`, the plan request) and reports are never
-dropped.
+dropped. The producer's small notices are likewise exempt from the `delivered`/`supervision` label-staleness rows:
+their delay is deliberate, so task review or closure cannot erase the batch's facts; dead-role mail still drops.
 
 When a role is owed two or more items at send time they go out as one digest: the stage writes
 `messages/digest-<highest seq>.md` — one section per item — then sends the single line
-`[backlot] stage → <role>: read <path> (<n> items)`. When the send answers, every item it covered
+`[backlot] stage → <role>: read <path> (<n> items)`. Other roles keep the digest's priority order. A producer
+digest puts needs-you items first in that order, then small notices in source-event arrival order; each small
+section heading names both its queue seq and its `source_seq`. When the send answers, every item it covered
 gets its own `message.delivered`. The same crash window applies: a crash between the send and
 the records can send the digest twice.
 
