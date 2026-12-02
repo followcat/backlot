@@ -29,6 +29,9 @@ pub mod cli;
 mod cli_run;
 pub mod commands;
 pub mod config;
+mod config_prices;
+#[cfg(test)]
+mod config_prices_tests;
 mod confirm;
 mod connerr;
 mod daemon;
