@@ -482,4 +482,57 @@ mod tests {
         let updated = read_manifest(&sdir).unwrap().unwrap();
         assert!(!updated.members[0].removed);
     }
+
+    #[test]
+    fn clean_member_localized_refusal_retries_only_with_gitmodules() {
+        let zh_err = "fatal: 不能移动或删除包含子模组的工作区\n";
+        let run_case = |prefix: &str, with_gitmodules: bool| {
+            let (_dir, sdir) = setup_member_manifest(prefix);
+            if with_gitmodules {
+                fs::write(sdir.join("workspace/web/.gitmodules"), "").unwrap();
+            }
+            let mut calls = Vec::new();
+            let mut git = |argv: &[&str], _cwd: &str| {
+                let joined = argv.join(" ");
+                calls.push(joined.clone());
+                if joined.contains("status --porcelain") {
+                    return out(0, "", "");
+                }
+                if joined.contains("worktree remove") {
+                    return if argv.contains(&"--force") {
+                        out(0, "", "")
+                    } else {
+                        out(128, "", zh_err)
+                    };
+                }
+                out(0, "", "")
+            };
+            let steps = delete_workspace_members(&mut git, &sdir, false, false).unwrap();
+            let removes: Vec<String> = calls
+                .into_iter()
+                .filter(|c| c.contains("worktree remove"))
+                .collect();
+            (steps, removes)
+        };
+
+        let (steps, removes) = run_case("backlot-mem-zh-gm", true);
+        assert_eq!(steps, vec![Step::RemovedWorktree("workspace/web".into())]);
+        assert_eq!(removes.len(), 2, "{removes:?}");
+        assert!(!removes[0].contains("--force"), "{removes:?}");
+        assert!(
+            removes[1].contains("worktree remove --force"),
+            "{removes:?}"
+        );
+
+        let (steps2, removes2) = run_case("backlot-mem-zh-nogm", false);
+        assert_eq!(
+            steps2,
+            vec![Step::KeptWorktree(
+                "workspace/web".into(),
+                "fatal: 不能移动或删除包含子模组的工作区".into()
+            )]
+        );
+        assert_eq!(removes2.len(), 1, "{removes2:?}");
+        assert!(!removes2[0].contains("--force"), "{removes2:?}");
+    }
 }
