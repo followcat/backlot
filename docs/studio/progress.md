@@ -4,16 +4,16 @@
 
 - Done — AD-3 numeric per-role usage: a runner `Stop`/`StopFailure` hook now makes the stage read the current
   turn's numeric usage and append one idempotent line to `roles/<role>/usage.jsonl` with only `ts_ms`, `session`,
-  `model`, `input_tokens`, `output_tokens`, and `cache_read_tokens`. No ledger event is written. Devin reads its
+  `model`, `input_tokens`, `output_tokens`, `cache_read_tokens`, and optional `cache_write_tokens`. No ledger event is written. Devin reads its
   transcript JSON steps after the last user step; Command Code sums assistant usage after the last real user
   prompt, ignoring tool-result user messages; Claude reuses the transcript reader's project-file discovery and
   reads nested assistant usage; Codex reuses rollout discovery and sums per-response `usage` deltas after the last
-  `task_started` rather than cumulative `turn_token_usage`. Unsupported or unreadable runners write nothing, so
+  `task_started` rather than cumulative `turn_token_usage`. Counts are normalized billing buckets: ordinary input excludes separately reported cache traffic where the runner includes it, and cache-write is null when the runner exposes no separate write bucket. Incomplete current-turn rows write nothing and can be retried. Unsupported or unreadable runners write nothing, so
   metrics reports `null`, never an invented zero.
 - Done — metrics and prices: `backlot metrics` streams per-role `usage.jsonl` files without putting them in the
   ledger, exposes the literal `tokens.roles` breakdown plus role buckets and aggregate rows, and keeps remote
   machine studios `null`/`n/a`. `[prices."<runner>/<model>"]` user config parses `input`, `output`, and `cache`
-  as USD per million tokens; `cost_micros_usd` is non-null only for a complete priced bucket, with
+  as USD per million tokens, with optional `cache_write` falling back to `cache`; `cost_micros_usd` is non-null only for a complete priced bucket, with
   `unpriced_turns` and `roles_missing` exposing incomplete coverage. No transcript text, prompt, tool payload,
   path, session id, or model id is rendered in metrics output.
 - AD-1 reading — no quantity was redefined. Existing delivery-reported scorecard usage is unchanged; the new
@@ -22,7 +22,7 @@
   USD per million, while an agy producer with a prompt turn but no reader has `input_tokens: null` and
   `roles_missing: 1` rather than zero. Lines outside `--since` are excluded and also remain `null`, not zero.
 - Measured: seven neutral reader tests cover Devin, Command Code, Claude, Codex, current-turn boundaries,
-  cumulative-vs-delta handling, exact output keys, text/path exclusion, malformed lines, unsupported/unreadable
+  cumulative-vs-delta handling, cache-write normalization, incomplete-row retry, exact output keys, text/path exclusion, malformed lines, unsupported/unreadable
   null behavior, and idempotent resampled stops. A fake-core stage test proves a `Stop` hook appends exactly one
   usage record without transcript text. Model tests cover priced cost, unpriced cost nullness, missing-role nulls,
   remote/unavailable nullness, and the since window. A CLI integration test covers config prices, per-role JSON,
