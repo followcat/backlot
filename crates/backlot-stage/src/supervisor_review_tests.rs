@@ -1192,3 +1192,113 @@ fn legacy_ledger_without_supervised_stays_accepted_and_upgrade_supervises_new_ac
     assert_eq!(audited.tasks["t3"].task_kind, "audit");
     assert_eq!(audited.tasks["t1"].status, TaskStatus::Accepted);
 }
+
+#[test]
+fn audit_casts_the_recast_supervisor_not_the_created_cast() {
+    let (scratch, env) = scratch();
+    setup_studio_with_repo(&scratch, &env, SUPERVISED_CAST);
+
+    // The person recasts the supervisor after the studio was created.
+    append_event(
+        &scratch.dir,
+        "user",
+        EventKind::RoleRecast {
+            role: "supervisor".into(),
+            actor: ActorIdentity {
+                runner: "fake".into(),
+                runner_version: None,
+                model: "model-s2".into(),
+                effort: Some("xhigh".into()),
+                permission_profile: "standard".into(),
+            },
+            reason: Some("switch every supervisor".into()),
+            card: None,
+        },
+    );
+
+    let acc1 = fixture(&scratch, "acc1.md", "# T1 Acceptance\n- Implement foo().\n");
+    ok(
+        &env,
+        &format!("task new --title BuildFoo --kind feature --acceptance-file {acc1} --as director"),
+    );
+    ok(&env, "cast --task t1 --actor actor-a --as director");
+    let w1 = shared_area(&scratch, "t1");
+    let c1 = commit_in(&w1, "feat1");
+    let rep1 = fixture(&scratch, "rep1.md", "Implemented foo()\n");
+    ok(
+        &env,
+        &format!("deliver --commits {c1}^..{c1} --report {rep1} --as actor-t1-c1 --task t1"),
+    );
+    ok(
+        &env,
+        "review --task t1 --delivery 1 --verdict accepted --conclusion good --as director",
+    );
+
+    tick(&scratch.dir, 10_000);
+    let state = store::load_state(&store::studio_dir(&scratch.dir, "acme-shop")).unwrap();
+    let cast = state.tasks["t2"].cast.as_ref().expect("audit t2 cast");
+    assert_eq!(cast.candidate, "supervisor");
+    assert_eq!(
+        cast.actor.model, "model-s2",
+        "audit must use the recast supervisor"
+    );
+    assert_eq!(cast.actor.effort.as_deref(), Some("xhigh"));
+    assert_eq!(cast.actor.permission_profile, "readonly");
+
+    // The retry path shares the same resolution.
+    let created = state
+        .studio
+        .as_ref()
+        .unwrap()
+        .roles
+        .supervisor
+        .as_ref()
+        .unwrap();
+    let again = crate::supervisor_review::audit_actor(&state, created.actor());
+    assert_eq!(again.model, "model-s2");
+    assert_eq!(again.permission_profile, "readonly");
+}
+
+#[test]
+fn recast_supervisor_identity_is_its_own_work_for_supervision() {
+    let (scratch, env) = scratch();
+    setup_studio_with_repo(&scratch, &env, SUPERVISED_CAST);
+    let recast = ActorIdentity {
+        runner: "fake".into(),
+        runner_version: None,
+        model: "model-a".into(),
+        effort: Some("high".into()),
+        permission_profile: "worktree".into(),
+    };
+    // The supervisor is recast to the same identity as candidate actor-a.
+    append_event(
+        &scratch.dir,
+        "user",
+        EventKind::RoleRecast {
+            role: "supervisor".into(),
+            actor: recast,
+            reason: None,
+            card: None,
+        },
+    );
+    let acc1 = fixture(&scratch, "acc1.md", "# T1 Acceptance\n- Implement foo().\n");
+    ok(
+        &env,
+        &format!("task new --title BuildFoo --kind feature --acceptance-file {acc1} --as director"),
+    );
+    ok(&env, "cast --task t1 --actor actor-a --as director");
+    let w1 = shared_area(&scratch, "t1");
+    let c1 = commit_in(&w1, "feat1");
+    let rep1 = fixture(&scratch, "rep1.md", "Implemented foo()\n");
+    ok(
+        &env,
+        &format!("deliver --commits {c1}^..{c1} --report {rep1} --as actor-t1-c1 --task t1"),
+    );
+    ok(
+        &env,
+        "review --task t1 --delivery 1 --verdict accepted --conclusion good --as director",
+    );
+    // The supervisor never audits work made under its own (current) identity.
+    let v: Value = serde_json::from_str(&ok(&env, "status --json")).unwrap();
+    assert_eq!(v["tasks"]["t1"]["status"], "accepted");
+}

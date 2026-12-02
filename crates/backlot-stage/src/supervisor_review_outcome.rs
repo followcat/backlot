@@ -5,7 +5,7 @@ use std::path::Path;
 
 use backlot_model::EventBy;
 use backlot_model::event::{
-    ActorIdentity, CANNOT_RESUME, EventKind, NewEvent, SUPERVISION_SKIPPED, TaskStateChange,
+    CANNOT_RESUME, EventKind, NewEvent, SUPERVISION_SKIPPED, TaskStateChange,
 };
 use backlot_model::state::{StudioState, Task, TaskStatus};
 
@@ -290,8 +290,7 @@ pub(super) fn handle_audit_failure(
                     files: Vec::new(),
                 });
             }
-            let mut sup_actor: ActorIdentity = sup.actor().clone();
-            sup_actor.permission_profile = "readonly".into();
+            let sup_actor = crate::supervisor_review::audit_actor(live, sup.actor());
             out.push(Pending {
                 event: NewEvent::new(
                     EventBy::role("stage"),
