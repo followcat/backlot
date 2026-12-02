@@ -19,10 +19,14 @@ pub mod digest;
 mod digest_types;
 #[path = "metrics_scorecard.rs"]
 pub mod scorecard;
+#[path = "metrics_supervision.rs"]
+mod supervision;
 #[path = "metrics_timing.rs"]
 mod timing;
 #[path = "metrics_types.rs"]
 mod types;
+
+pub use supervision::SupervisionMetrics;
 
 pub use scorecard::{
     CostMetrics, DefectMetrics, EvidenceTimingMetrics, FirstPassMetrics, InterventionMetrics,
@@ -161,6 +165,7 @@ fn compute_studio(
     now_ms: u64,
 ) -> (StudioMetrics, timing::StudioTimingSamples) {
     let state = state::replay(&input.events);
+    let supervision = supervision::compute_supervision(&input.events, &state, since_ms);
     let unknown_events = input
         .events
         .iter()
@@ -263,6 +268,7 @@ fn compute_studio(
         events_in_window,
         unknown_events,
         quality,
+        supervision,
         checks,
         findings,
         continuity,
@@ -305,6 +311,7 @@ fn aggregate(
         all.quality.changes_requested_reviews += s.quality.changes_requested_reviews;
         all.quality.created_tasks += s.quality.created_tasks;
         all.quality.early_tasks += s.quality.early_tasks;
+        all.supervision.merge_from(&s.supervision);
 
         all.checks.task_checked += s.checks.task_checked;
         all.checks.task_checked_passed += s.checks.task_checked_passed;
@@ -377,6 +384,7 @@ fn aggregate(
     }
 
     all.checks_coverage_rate = ratio(all.studios_with_checks, all.studios_total);
+    all.supervision.recompute_rates();
     all.quality.first_delivery_pass_rate = ratio(
         all.quality.first_delivery_accepted,
         all.quality.delivered_tasks,

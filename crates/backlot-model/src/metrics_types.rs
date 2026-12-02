@@ -7,6 +7,8 @@ use serde::Serialize;
 use crate::event::Event;
 use crate::hollywood::HollywoodEvent;
 
+use super::SupervisionMetrics;
+
 /// Schema version for `MetricsReport` JSON output.
 pub const METRICS_SCHEMA_VERSION: u32 = 1;
 
@@ -110,6 +112,8 @@ pub struct StudioMetrics {
     pub events_in_window: usize,
     pub unknown_events: usize,
     pub quality: QualityMetrics,
+    /// AD-2 supervision-aware first pass, send-backs and skipped audits.
+    pub supervision: SupervisionMetrics,
     pub checks: StudioChecksMetrics,
     pub findings: FindingsMetrics,
     pub continuity: ContinuityMetrics,
@@ -133,6 +137,8 @@ pub struct AggregateMetrics {
     pub events_in_window: usize,
     pub unknown_events: usize,
     pub quality: QualityMetrics,
+    /// Pooled AD-2 supervision-aware first pass, send-backs and skipped audits.
+    pub supervision: SupervisionMetrics,
     pub checks: ChecksCounts,
     pub findings: FindingsMetrics,
     pub continuity: ContinuityMetrics,

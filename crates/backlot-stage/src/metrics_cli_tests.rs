@@ -340,6 +340,8 @@ fn metrics_table_fits_100_cols_and_json_matches_ledger_read_only() {
     assert!(table.contains("acme-shop"), "{table}");
     assert!(table.contains("beta-api"), "{table}");
     assert!(table.contains("ALL"), "{table}");
+    assert!(table.contains("AD-2-1st"), "{table}");
+    assert!(table.contains("dir-1st"), "{table}");
     for line in table.lines() {
         assert!(
             line.chars().count() <= 100,
@@ -361,6 +363,12 @@ fn metrics_table_fits_100_cols_and_json_matches_ledger_read_only() {
     assert_eq!(s["refused"]["without_probes"], 0);
     assert_eq!(s["hollywood"]["notices_sent"], 1);
     assert_eq!(s["hollywood"]["notices_dropped"], 1);
+    // AD-2 supervision fields sit next to today's director-only number.
+    assert_eq!(s["supervision"]["delivered_tasks"], 1, "{s}");
+    assert_eq!(s["supervision"]["director_first_pass_accepted"], 0);
+    assert_eq!(s["supervision"]["first_pass_accepted"], 0);
+    assert_eq!(s["supervision"]["send_back_tasks"], 0);
+    assert_eq!(s["supervision"]["skipped"], 0);
 
     let acme_after =
         fs::read(crate::store::studio_dir(&scratch.dir, "acme-shop").join("events.jsonl")).unwrap();

@@ -36,6 +36,14 @@ All ratios return `null` in JSON (and `-` in tables) when their denominator or s
   - `changes_requested_reviews`: `task.reviewed` events in window with `verdict = changes_requested`.
   - `changes_requested_rate`: `changes_requested_reviews / deliveries`.
   - `early_tasks`: `task.created` events in window recorded with `seq` earlier than the first `dispatch` message (`purpose = "dispatch"`) of that `requirement_version` (when a dispatch exists for that version).
+- **Supervision (AD-2, `supervision`)**
+  - `delivered_tasks`: same denominator as quality — tasks whose first delivery falls in the window.
+  - `director_first_pass_accepted` / `director_first_pass_rate`: today's director-only first pass, the same numbers as quality's `first_delivery_accepted` / `first_delivery_pass_rate` under an explicit name.
+  - `first_pass_accepted` / `first_pass_rate`: the AD-2 first pass — delivery 1 was `accepted` by the director **and** no supervision `changes_requested` on delivery 1 stands. An overruled dispute does not count against it.
+  - `send_back_tasks` / `send_back_rate`: delivery 1 received a supervision `changes_requested` that still stands.
+  - `overruled_disputes`: delivery-1 supervision `changes_requested` verdicts later overruled by a dispute.
+  - `skipped`: `supervision.skipped` events in the window.
+  - Every rate has its raw counts beside it (D8); rework stays `Task::rework_rounds`, the task's total across casts, so a re-cast after a send-back never resets it.
 - **Checks and coverage**
   - `configured`: `true` when `studio.created` declared non-empty `checks`. In `all`, `studios_with_checks / studios_total` is reported as `checks_coverage_rate`.
   - `task_checked`, `task_checked_passed`, `task_checked_failed`: `task.checked` runs in window (`passed = exit_code == 0 && !timed_out`).
@@ -83,9 +91,17 @@ A finish never depends on it: a compute error is logged and the finish goes on.
 - **First pass and rework**
   - `delivered_tasks`: tasks with at least one `task.delivered`.
   - `first_delivery_accepted`: delivered tasks whose first delivery got `task.reviewed` with `verdict = accepted`.
-  - `first_pass_accept_rate`: `first_delivery_accepted / delivered_tasks`.
-  - `rework_rounds_mean` / `rework_rounds_max`: each delivered task's `changes_requested` review count
-    (`task.rework_rounds`), averaged and maxed. `null` when nothing was delivered.
+  - `first_pass_accept_rate`: `first_delivery_accepted / delivered_tasks`. This key keeps its value: it is the
+    director-only rate, and the same number is also reported beside it as `director_first_pass_rate` (AD-1, no
+    measured quantity silently redefined). The AD-2 rate is the separate `first_pass_rate`.
+  - `director_first_pass_rate`: today's director-only rate under its explicit name (AD-2).
+  - `first_pass_accepted` / `first_pass_rate`: the AD-2 first pass — delivery 1 `accepted` by the director with no
+    standing supervision `changes_requested` on delivery 1. An overruled dispute does not count against it.
+  - `send_back_tasks` / `send_back_rate`: delivery 1 received a supervision `changes_requested` that still stands.
+  - `supervision_skipped`: `supervision.skipped` events. `overruled_disputes`: delivery-1 send-backs later overruled.
+  - `rework_rounds_mean` / `rework_rounds_max`: each delivered task's `changes_requested` count
+    (`task.rework_rounds`, the task's total **across casts**, so a re-cast after a send-back never resets it),
+    averaged and maxed. `null` when nothing was delivered.
 - **Person interventions**
   - `asks_to_user`: `tell user --ask` messages (`purpose = "ask"`, `to = "user"`).
   - `person_approvals`: `role.approval` events whose `by.role` is `user`.

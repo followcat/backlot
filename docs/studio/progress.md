@@ -1,5 +1,32 @@
 # Studio progress
 
+## S0a: supervision-aware first pass (2026-12-02)
+
+- Done — AD-2 first pass in `metrics` and `scorecard`: a new `backlot-model/src/metrics_supervision.rs` computes
+  `director_first_pass_rate` (today's number, unchanged) beside the AD-2 `first_pass_rate` (delivery 1 accepted by
+  the director with no standing supervision `changes_requested` on delivery 1; an overruled dispute does not count
+  against it), the delivery-1 `send_back_rate`, the `supervision.skipped` count, and `overruled_disputes` — every
+  rate with its raw counts beside it (D8). `metrics` prints a supervision table; `scorecard` prints two rows and
+  two markdown lines, and its JSON gains the same fields. `FirstPassMetrics.first_pass_accept_rate` keeps its JSON
+  key and its old (director-only) value; the AD-2 measure is the new `first_pass_rate` (AD-1, nothing silently
+  redefined). Rework stays `Task::rework_rounds`, the task's total across casts, so a re-cast after a send-back
+  never resets it. No review or supervision event and no reducer task-state change.
+- AD-1 reading — not measurable on real state in-role: live studio ledgers are outside the actor work area and
+  are not inspected, and the `backlot` binary cannot be built in-role because `hc-vt` needs Zig. The reading shape
+  is pinned on a sanitized neutral ledger (the `metrics_supervision_tests` fixtures): with two delivered tasks,
+  both accepted by the director on delivery 1 and one carrying a standing supervision `changes_requested`,
+  `metrics --all` prints `director_first_pass_rate` 100% (2/2) beside the AD-2 `first_pass_rate` 50% (1/2), with
+  `send_back_rate` 50% (1/2), `skipped` 0 and `overruled_disputes` 0. `scorecard` prints the same two rates per
+  studio (`director_first_pass_rate` and `first_pass_rate`). A real fleet before/after reading is due outside the
+  role (at install, P2).
+- Measured: seven `metrics_supervision_tests` replay a pass, a standing changes-requested, a skipped audit, an
+  overruled dispute, an upheld dispute, a re-cast after a send-back, and cross-studio pooling;
+  `cargo test -p backlot-model metrics` (16 pass) and `cargo fmt --all -- --check` are green;
+  `cargo check -p backlot-stage --all-targets` and `cargo test -p backlot-stage metrics_cli` pass, proving the
+  supervision table still fits 100 columns.
+- Not verified: no real before/after reading in-role (live ledgers are outside the work area; the new binary needs
+  Zig to build), so the AD-2 rate has sanitized replay evidence only until install.
+
 ## Slice 2a: check-run, progress timing rule, and director task sizing (2026-12-02)
 
 - **Done — `backlot check-run [<name>]` (`check_cmd.rs`):** runs all declared `[[checks]]` in

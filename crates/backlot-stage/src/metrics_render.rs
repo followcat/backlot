@@ -241,6 +241,87 @@ fn render_all_quality(out: &mut String, a: &AggregateMetrics) {
     );
 }
 
+fn fmt_count_pct(num: usize, den: usize, rate: Option<f64>) -> String {
+    format!("{num}/{den} {}", fmt_pct(rate))
+}
+
+fn push_supervision_row(out: &mut String, r: SupervisionCols<'_>) {
+    let line = format!(
+        "{}  {:>5}  {:>12}  {:>12}  {:>12}  {:>7}  {:>9}",
+        pad_left_col(r.name, 16),
+        r.deliv,
+        r.director,
+        r.ad2,
+        r.send_back,
+        r.skipped,
+        r.overruled,
+    );
+    push_line(out, &line);
+}
+
+struct SupervisionCols<'a> {
+    name: &'a str,
+    deliv: usize,
+    director: String,
+    ad2: String,
+    send_back: String,
+    skipped: usize,
+    overruled: usize,
+}
+
+fn render_supervision_section(out: &mut String, report: &MetricsReport) {
+    push_line(out, "");
+    push_line(
+        out,
+        &format!(
+            "{}  {:>5}  {:>12}  {:>12}  {:>12}  {:>7}  {:>9}",
+            pad_left_col("studio", 16),
+            "deliv",
+            "dir-1st",
+            "AD-2-1st",
+            "send-back",
+            "skipped",
+            "overruled"
+        ),
+    );
+    for s in &report.studios {
+        let m = &s.supervision;
+        push_supervision_row(
+            out,
+            SupervisionCols {
+                name: &s.studio,
+                deliv: m.delivered_tasks,
+                director: fmt_count_pct(
+                    m.director_first_pass_accepted,
+                    m.delivered_tasks,
+                    m.director_first_pass_rate,
+                ),
+                ad2: fmt_count_pct(m.first_pass_accepted, m.delivered_tasks, m.first_pass_rate),
+                send_back: fmt_count_pct(m.send_back_tasks, m.delivered_tasks, m.send_back_rate),
+                skipped: m.skipped,
+                overruled: m.overruled_disputes,
+            },
+        );
+    }
+    let m = &report.all.supervision;
+    push_supervision_row(
+        out,
+        SupervisionCols {
+            name: "ALL",
+            deliv: m.delivered_tasks,
+            director: fmt_count_pct(
+                m.director_first_pass_accepted,
+                m.delivered_tasks,
+                m.director_first_pass_rate,
+            ),
+            ad2: fmt_count_pct(m.first_pass_accepted, m.delivered_tasks, m.first_pass_rate),
+            send_back: fmt_count_pct(m.send_back_tasks, m.delivered_tasks, m.send_back_rate),
+            skipped: m.skipped,
+            overruled: m.overruled_disputes,
+        },
+    );
+}
+
 /// Render `MetricsReport` as compact tables strictly fitting in `<= 100` columns.
 pub(crate) fn render_metrics_table(report: &MetricsReport, since: Option<&str>) -> String {
     let mut out = String::new();
@@ -267,6 +348,8 @@ pub(crate) fn render_metrics_table(report: &MetricsReport, since: Option<&str>) 
         render_studio_quality(&mut out, s);
     }
     render_all_quality(&mut out, &report.all);
+
+    render_supervision_section(&mut out, report);
 
     push_line(&mut out, "");
     push_line(
