@@ -29,6 +29,9 @@ pub mod cli;
 mod cli_run;
 pub mod commands;
 pub mod config;
+mod config_prices;
+#[cfg(test)]
+mod config_prices_tests;
 mod confirm;
 mod connerr;
 mod daemon;
@@ -130,6 +133,7 @@ mod members_ops;
 mod metrics_cli;
 mod metrics_digest_render;
 mod metrics_render;
+mod metrics_tokens_render;
 mod migrate;
 mod msg_show;
 mod msg_show_fmt;
@@ -238,6 +242,8 @@ mod transcript_ext;
 mod transcript_runners;
 mod trouble;
 mod trouble_body;
+mod usage_readers;
+mod usage_runner_readers;
 mod verbs;
 mod verbs_card_show;
 mod verbs_decide;
@@ -457,6 +463,8 @@ mod metrics_cli_tests;
 #[cfg(test)]
 mod metrics_digest_cli_tests;
 #[cfg(test)]
+mod metrics_usage_cli_tests;
+#[cfg(test)]
 mod migrate_tests;
 #[cfg(test)]
 mod misreads_tests;
@@ -633,6 +641,10 @@ mod transcript_tests;
 mod unknown_stage_tests;
 #[cfg(test)]
 mod unknown_tests;
+#[cfg(test)]
+mod usage_readers_tests;
+#[cfg(test)]
+mod usage_stage_tests;
 #[cfg(test)]
 mod usage_tests;
 #[cfg(test)]

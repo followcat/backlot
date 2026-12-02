@@ -25,6 +25,10 @@ pub mod scorecard;
 mod supervision;
 #[path = "metrics_timing.rs"]
 mod timing;
+#[path = "metrics_token_types.rs"]
+mod token_types;
+#[path = "metrics_tokens.rs"]
+mod tokens;
 #[path = "metrics_types.rs"]
 mod types;
 
@@ -42,6 +46,9 @@ pub use digest_types::{
     BlockedTaskItem, CoverageCheck, CoverageRow, DIGEST_SCHEMA_VERSION, DeliveredItem, DigestInput,
     DigestRateLimitState, DigestReport, FinishItem, OpenAskItem, OpenAttentionItem,
     RateLimitOpenItem, ReturnedItem, StudioDigest, StudioDigestInput, WaitingOnUser,
+};
+pub use token_types::{
+    AggregateTokensMetrics, RoleUsageLine, StudioTokensMetrics, TokenPrice, TokenUsageBucket,
 };
 pub use types::{
     AggregateCallsMetrics, AggregateMetrics, AggregateTimingMetrics, ApprovalMetrics,
@@ -86,6 +93,20 @@ pub fn classify_signal_line(line: &str, since_ms: Option<u64>) -> Option<SignalK
         "UserPromptSubmit" => Some(SignalKind::Turn),
         _ => None,
     }
+}
+
+/// Whether a line is any parseable in-window hook activity. This is wider
+/// than call/turn counting so runners without `UserPromptSubmit` still
+/// prove that a role was active and therefore expected to report usage.
+pub fn classify_signal_activity(line: &str, since_ms: Option<u64>) -> bool {
+    let trimmed = line.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    let Ok(parsed) = serde_json::from_str::<SignalLine<'_>>(trimmed) else {
+        return false;
+    };
+    in_window(parsed.ts_ms, since_ms) && !parsed.event.is_empty()
 }
 
 fn add_counts(dst: &mut CallTurnCounts, tool_calls: usize, turns: usize) {
@@ -167,6 +188,7 @@ fn compute_studio(
     since_ms: Option<u64>,
     now_ms: u64,
     superseded_seqs: &[u64],
+    prices: &BTreeMap<String, TokenPrice>,
 ) -> (StudioMetrics, timing::StudioTimingSamples) {
     let state = state::replay(&input.events);
     let supervision = supervision::compute_supervision(&input.events, &state, since_ms);
@@ -266,6 +288,14 @@ fn compute_studio(
         timing::compute_timing(&state, &input.events, since_ms);
     let (calls, build_task_calls) =
         compute_studio_calls(input.signals.as_deref(), &state, since_ms);
+    let token_metrics = tokens::compute_tokens(
+        &input.events,
+        input.usage.as_deref(),
+        input.signals.as_deref(),
+        &state,
+        prices,
+        since_ms,
+    );
     timing_samples.build_task_calls = build_task_calls;
     let metrics = StudioMetrics {
         studio: input.studio.clone(),
@@ -285,6 +315,7 @@ fn compute_studio(
         timing: timing_metrics,
         halts: detail::compute_halts(&state, since_ms, now_ms),
         calls,
+        tokens: token_metrics,
     };
     (metrics, timing_samples)
 }
@@ -425,6 +456,7 @@ fn aggregate(
     all.timing.task_wall_clock_p50_ms = timing::percentile_ms(&wall_ms, 0.50);
     all.halts.false_positive_share = ratio(all.halts.false_positives, all.halts.resumes);
     all.calls = aggregate_calls(studios, samples, hollywood_signals);
+    all.tokens = tokens::aggregate_tokens(studios);
     all
 }
 
@@ -525,7 +557,14 @@ pub fn compute_metrics_with_decisions(
                 .get(&s.studio)
                 .map(Vec::as_slice)
                 .unwrap_or(&[]);
-            compute_studio(s, &hstate, input.since_ms, input.now_ms, superseded)
+            compute_studio(
+                s,
+                &hstate,
+                input.since_ms,
+                input.now_ms,
+                superseded,
+                &input.prices,
+            )
         })
         .collect();
     pairs.sort_by(|a, b| a.0.studio.cmp(&b.0.studio));

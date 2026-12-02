@@ -41,6 +41,45 @@
   shared-target stale-fingerprint trap is worked around by touching the changed model sources.
 - Not verified: no real before/after reading in-role (live ledgers are outside the work area; the new
   binary needs Zig to build), so the counters have sanitized replay evidence only until install.
+## S0b: per-role usage readers (2026-12-03)
+
+- Done — AD-3 numeric per-role usage: a runner `Stop`/`StopFailure` hook now makes the stage read the current
+  turn's numeric usage and append one idempotent line to `roles/<role>/usage.jsonl` with only `ts_ms`, `session`,
+  `model`, `input_tokens`, `output_tokens`, `cache_read_tokens`, and optional `cache_write_tokens`. No ledger event is written.
+  Devin first turns launched through a prompt file start at the transcript's initial `system` step; after a real user
+  follow-up the boundary is after the last user step, so older turns are not double-counted. Devin also separates
+  `metrics.extra.cache_creation_input_tokens` into cache-write when present and leaves it unknown (`null`) when no step
+  exposes that field. Claude rows are deduplicated by `message.id`/`requestId`, keeping the final streaming row, while
+  synthetic `isMeta` and compact-summary user rows do not move the boundary. Command Code and Claude/Codex malformed or
+  truncated JSONL is unavailable as a whole, writes nothing, and can be retried after the runner finishes flushing.
+  A trailing `idle_prompt` notification no longer hides the preceding Stop. Unsupported or unreadable runners write
+  nothing, so metrics reports `null`, never an invented zero.
+- Done — metrics and prices: `backlot metrics` streams per-role `usage.jsonl` files without putting them in the
+  ledger, exposes the literal `tokens.roles` breakdown plus role buckets and aggregate rows, and keeps remote
+  machine studios `null`/`n/a`. Missing usage is expected for any role active in the window — any parseable hook
+  event, not only `UserPromptSubmit`, plus ledger lifecycle/role-written activity such as `RoleStarted` — so
+  Stop-only cmd/codex sessions and hookless unsupported runners are visible as missing instead of disappearing.
+  `[prices."<runner>/<model>"]` user config parses `input`, `output`, and `cache` as USD per million tokens, with
+  optional `cache_write` falling back to `cache`; nonzero cache usage without its cache price makes cost `null`
+  rather than silently zero-priced. `cost_micros_usd` is non-null only for a complete priced bucket, with
+  `unpriced_turns` and `roles_missing` exposing incomplete coverage. No transcript text, prompt, tool payload,
+  path, session id, or model id is rendered in metrics output.
+- AD-1 reading — no quantity was redefined. Existing delivery-reported scorecard usage is unchanged; the new
+  `tokens` object is additive and separately sourced from role files. On the neutral fixture, one Command Code
+  director turn with 100 input, 20 output, 7 cache-read and 3 cache-write tokens prices at 145 micro-USD with
+  prices 1/2/0.5 USD per million, while an active producer with no usage reader has `input_tokens: null` and
+  `roles_missing: 1` rather than zero. Lines outside `--since` are excluded and also remain `null`, not zero.
+- Measured: neutral reader tests cover Devin system-first-turn and follow-up boundaries, cache-write extraction,
+  Command Code, Claude streaming-row dedupe and synthetic-user filtering, Codex delta handling, malformed/truncated
+  JSONL retry, exact output keys, text/path exclusion, unsupported/unreadable null behavior, and idempotent resampled
+  stops. A fake-core stage test proves a trailing idle notification does not hide Stop, a mid-flush transcript writes
+  nothing, capture retries after the flush, and exactly one usage record is appended without transcript text. Model
+  tests cover priced cost, unpriced cache cost nullness, missing active-role nulls, remote/unavailable nullness, and
+  the since window. A CLI integration test covers config prices, per-role JSON, text rendering, model/session exclusion,
+  and a ledger-active producer with no signals file. `cargo test -p backlot-stage usage_` passed 42 tests;
+  `cargo test -p backlot-model` passed 428 tests; clippy for both crates and fmt are green.
+- Not verified: hook delivery depends on each runner's configured hook capture; if a runner never flushes numeric
+  usage, that turn stays null. Machine studios do not read usage files across the machine boundary in this slice.
 
 ## S0a: supervision-aware first pass (2026-12-02)
 

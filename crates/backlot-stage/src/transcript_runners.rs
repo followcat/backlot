@@ -25,34 +25,43 @@ pub(crate) fn read_turns(
     }
 }
 
-fn read_claude(
+pub(crate) fn claude_transcript_path(
     home: &Path,
     cwd: &str,
     sid: &str,
     deadline: Instant,
-) -> Option<(String, Vec<Turn>)> {
+) -> Option<PathBuf> {
     let projects = home.join(".claude").join("projects");
     let direct_slug = cwd.replace(['/', '.'], "-");
     let alt_slug = cwd.replace('/', "-");
-    let mut path = [direct_slug, alt_slug]
+    let direct = [direct_slug, alt_slug]
         .into_iter()
         .map(|s| projects.join(s).join(format!("{sid}.jsonl")))
         .find(|p| p.is_file());
-    if path.is_none()
-        && let Ok(entries) = fs::read_dir(&projects)
-    {
+    if direct.is_some() {
+        return direct;
+    }
+    if let Ok(entries) = fs::read_dir(&projects) {
         for entry in entries.filter_map(|e| e.ok()).take(512) {
             if Instant::now() > deadline {
                 return None;
             }
             let cand = entry.path().join(format!("{sid}.jsonl"));
             if cand.is_file() {
-                path = Some(cand);
-                break;
+                return Some(cand);
             }
         }
     }
-    let path = path?;
+    None
+}
+
+fn read_claude(
+    home: &Path,
+    cwd: &str,
+    sid: &str,
+    deadline: Instant,
+) -> Option<(String, Vec<Turn>)> {
+    let path = claude_transcript_path(home, cwd, sid, deadline)?;
     let turns = parse_claude_jsonl(&path, deadline)?;
     Some((format!("claude session {sid} ({})", path.display()), turns))
 }
@@ -148,7 +157,7 @@ fn read_codex(home: &Path, sid: &str, deadline: Instant) -> Option<(String, Vec<
     (!turns.is_empty()).then(|| (format!("codex session {sid} ({})", path.display()), turns))
 }
 
-fn find_codex_rollout(root: &Path, sid: &str, deadline: Instant) -> Option<PathBuf> {
+pub(crate) fn find_codex_rollout(root: &Path, sid: &str, deadline: Instant) -> Option<PathBuf> {
     let mut dirs = collect_recent_day_dirs(root, 60);
     dirs.sort();
     dirs.reverse();
