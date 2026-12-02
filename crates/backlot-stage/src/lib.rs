@@ -20,6 +20,7 @@ mod args_usage;
 mod ask_answer;
 pub(crate) mod catalog_doc;
 mod check_cmd;
+mod check_env;
 mod checkrun;
 mod checks;
 mod checks_preflight;
@@ -275,7 +276,11 @@ mod cast_card_tests;
 #[cfg(test)]
 mod cast_effect_tests;
 #[cfg(test)]
+mod check_cmd_env_tests;
+#[cfg(test)]
 mod check_cmd_tests;
+#[cfg(test)]
+mod check_env_tests;
 #[cfg(test)]
 mod checkrun_tests;
 #[cfg(test)]

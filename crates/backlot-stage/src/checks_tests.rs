@@ -191,6 +191,7 @@ fn a_dangerous_check_env_name_is_a_usage_error() {
         "DB_PASSWORD",
         "client_credential",
         "PRIVATE_KEY",
+        "GIT_CONFIG_KEY_0",
     ] {
         let (scratch, env) = scratch();
         let out = new_studio(

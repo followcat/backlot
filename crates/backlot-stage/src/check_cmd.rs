@@ -13,6 +13,7 @@ use backlot_model::event::CheckDecl;
 use backlot_model::state::StudioState;
 
 use crate::args::Common;
+use crate::check_env::env_for_check_run;
 use crate::checkrun::{self, BoundedOut};
 use crate::checks;
 use crate::cli::{Caller, Env, Fail};
@@ -88,7 +89,7 @@ pub(crate) fn run(
         }
     };
 
-    let check_env = checks::env_for(&env.vars, &studio.check_env);
+    let check_env = env_for_check_run(&env.vars, &studio.check_env);
     let log_dir = dir.join("roles").join(&role).join("check-runs");
     fs::create_dir_all(&log_dir)
         .map_err(|e| Fail::refused(format!("create check-runs dir: {e}")))?;

@@ -1596,7 +1596,7 @@ fn state_with_gate(design_gate: backlot_model::event::DesignGate) -> StudioState
 #[test]
 fn actor_template_and_render_stay_byte_identical_across_design_gates() {
     let raw = template(RoleKind::Actor);
-    assert_eq!(raw.len(), 5780, "actor.md size drifted");
+    assert_eq!(raw.len(), 5860, "actor.md size drifted");
     assert!(raw.contains(
         "Before `backlot deliver --report <file>` — especially after your session compacted — re-read `{acceptance}` and open again every `Binding: #<seq>` whose exact rule you rely on."
     ));
@@ -1719,7 +1719,7 @@ fn design_gate_off_omits_design_section_byte_identically() {
         (
             RoleKind::Director,
             "director",
-            10630usize,
+            10835usize,
             "`--false-positive` if the alarm was false).\n",
         ),
     ] {
@@ -2064,7 +2064,7 @@ fn supervisor_trouble_prompts_render_with_supervisor_and_vanish_without() {
 
 #[test]
 fn actor_check_run_appears_only_when_checks_declared() {
-    const LINE: &str = "Run the studio's checks with `backlot check-run` (or `backlot check-run <name>`): it prints a short result and saves the full log; open the log only for the part you need.";
+    const LINE: &str = "Use `backlot check-run` (or `backlot check-run <name>`) for declared checks — only they run without the role guard; never copy a check's `run` into your shell. It prints a short result and saves the full log; open the log only for the part you need.";
     let dir = tmp();
 
     let no_checks_state = state_with_gate(backlot_model::event::DesignGate::Off);
@@ -2137,7 +2137,7 @@ fn director_prompt_covers_check_run_and_task_sizing() {
     assert!(!text.contains("{#checks}") && !text.contains("{/checks}"));
     let flat = text.split_whitespace().collect::<Vec<_>>().join(" ");
     assert!(
-        flat.contains("Run the studio's checks with `backlot check-run` (or `backlot check-run <name>`): it prints a short result and saves the full log; open the log only for the part you need."),
+        flat.contains("Use `backlot check-run` (or `backlot check-run <name>`) for declared checks — only they run without the role guard; never copy a check's `run` into your shell. It prints a short result and saves the full log; open the log only for the part you need."),
         "director misses check-run guidance:\n{text}"
     );
     assert!(
@@ -2155,5 +2155,13 @@ fn director_prompt_covers_check_run_and_task_sizing() {
     assert!(
         flat.contains("targeted test command"),
         "misses targeted test command guidance: {text}"
+    );
+    assert!(
+        flat.contains("Name `backlot check-run <name>` or in-role-safe targeted commands"),
+        "misses declared-check verification guidance: {text}"
+    );
+    assert!(
+        flat.contains("never a bare workspace test"),
+        "misses workspace-test warning: {text}"
     );
 }
