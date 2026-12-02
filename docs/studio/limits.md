@@ -341,7 +341,7 @@ re-raise one `stall_limit_s` later.
   Only three adapters honour a threshold at launch (`agy` via `AGY_CLI_AUTO_COMPACT_OVERRIDE=<tokens>`;
   `codex` via `-c model_auto_compact_token_limit=<tokens>`; `claude` via
   `CLAUDE_AUTOCOMPACT_PCT_OVERRIDE=<pct>` computed against a `200000` window or `1000000` when the
-  model name ends with `[1m]`, rounded and clamped to `50..=95`). All other runners (`devin`,
+  model name ends with `[1m]`, rounded, never below 100000 tokens and never above 95 %). All other runners (`devin`,
   `opencode`, `cursor`, `cmd`, `cline`) ignore it — `studio cast show` comments and `--dry-run`
   notes call out any `[compaction]` entry targeting an unsupported runner. Precedence is explicit
   cast / `[hollywood] compact_tokens`, then `[runner_env.<runner>]`, then built-in default. Changing

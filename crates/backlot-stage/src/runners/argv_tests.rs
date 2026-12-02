@@ -1135,10 +1135,11 @@ fn compaction_thresholds_reach_codex_claude_and_ignore_unsupported() {
         ("director", None, &claude_200k, "95"), // 220k / 200k = 110% -> clamped 95
         ("actor-t1-c1", Some(64_000), &claude_200k, "50"), // 32% -> clamped 50
         ("actor-t1-c1", Some(150_000), &claude_200k, "75"),
-        ("director", None, &claude_1m, "50"), // 220k / 1M = 22% -> clamped 50
+        ("actor-t1-c1", None, &claude_1m, "16"), // the 160k actor default holds on a 1M model
+        ("director", None, &claude_1m, "22"),    // 220k / 1M = 22% (floor is 100k = 10%)
         ("actor-t1-c1", Some(600_000), &claude_1m, "60"),
         ("actor-t1-c1", Some(980_000), &claude_1m, "95"), // 98% -> clamped 95
-        ("actor-t1-c1", Some(80_000), &claude_1m, "50"),  // 8% -> clamped 50
+        ("actor-t1-c1", Some(80_000), &claude_1m, "10"),  // 8% -> 100k floor = 10%
     ] {
         let l = plan(
             model_id,
