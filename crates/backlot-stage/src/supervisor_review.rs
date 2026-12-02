@@ -213,11 +213,18 @@ fn start_audit(
 /// Advance supervision audits for one studio: start audits for newly accepted
 /// deliveries, retry once on audit failure with a fresh cast, and complete with
 /// `supervision skipped` on abandon, removal, or second failure.
-pub(crate) fn pass(dir: &Path, _now_ms: u64) -> Result<bool, Fail> {
+#[cfg(test)]
+pub(crate) fn pass(dir: &Path, now_ms: u64) -> Result<bool, Fail> {
     let state = match store::load_state(dir) {
         Ok(s) => s,
         Err(_) => return Ok(false),
     };
+    pass_with_state(dir, &state, now_ms)
+}
+
+/// `pass` with the caller's already-current tick state, so the stage's
+/// once-per-tick reduced state is shared instead of replayed here.
+pub(crate) fn pass_with_state(dir: &Path, state: &StudioState, _now_ms: u64) -> Result<bool, Fail> {
     if state.studio.is_none() || state.finished.is_some() {
         return Ok(false);
     }

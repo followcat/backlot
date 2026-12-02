@@ -7,11 +7,15 @@
 //! line from a killed process is ignored on read and truncated before
 //! the next append.
 
+use std::any::{Any, TypeId};
 use std::collections::BTreeMap;
 use std::fs::{self, File, OpenOptions};
-use std::io::{self, Write};
+use std::io::{self, Read, Seek, Write};
+use std::os::unix::fs::MetadataExt;
 use std::os::unix::io::AsRawFd;
+use std::panic::Location;
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, OnceLock};
 
 use backlot_model::NewEvent;
 use backlot_model::event::Event;
@@ -192,6 +196,45 @@ pub type MigrateFn = fn(
     serde_json::Value,
 ) -> Result<(serde_json::Value, bool), backlot_model::migrate::MigrateError>;
 
+/// Parse newline-terminated log lines, returning the events, whether
+/// an unterminated tail was ignored and the byte offset that tail
+/// starts at. Middle lines are never tolerated.
+fn parse_log_parts<T: DeserializeOwned>(
+    bytes: &[u8],
+    migrate: MigrateFn,
+) -> Result<(Vec<T>, bool, usize), Corrupt> {
+    let mut events = Vec::new();
+    let mut pos = 0usize;
+    let mut line_no = 0usize;
+    while pos < bytes.len() {
+        let Some(rel_nl) = bytes[pos..].iter().position(|b| *b == b'\n') else {
+            break;
+        };
+        let end = pos + rel_nl;
+        line_no += 1;
+        let raw = &bytes[pos..end];
+        pos = end + 1;
+        if raw.is_empty() {
+            continue;
+        }
+        let line = String::from_utf8_lossy(raw);
+        let corrupt = |e: &dyn std::fmt::Display| Corrupt {
+            line: line_no,
+            message: e.to_string(),
+        };
+        let val = match serde_json::from_str::<serde_json::Value>(&line) {
+            Ok(v) => v,
+            Err(err) => return Err(corrupt(&err)),
+        };
+        let (val, _) = migrate(val).map_err(|e| corrupt(&e))?;
+        match serde_json::from_value::<T>(val) {
+            Ok(e) => events.push(e),
+            Err(err) => return Err(corrupt(&err)),
+        }
+    }
+    Ok((events, pos < bytes.len(), pos))
+}
+
 /// Parse log bytes — the event type is the caller's: `Event` for a
 /// studio ledger, `HollywoodEvent` for Hollywood's. Every line's
 /// JSON value passes through `migrate` before it deserializes, so a
@@ -204,35 +247,7 @@ pub fn parse_log<T: DeserializeOwned>(
     bytes: &[u8],
     migrate: MigrateFn,
 ) -> Result<(Vec<T>, bool), Corrupt> {
-    let terminated = bytes.ends_with(b"\n");
-    let text = String::from_utf8_lossy(bytes);
-    let mut events = Vec::new();
-    let mut torn = false;
-    let mut lines = text.split('\n').enumerate().peekable();
-    while let Some((i, line)) = lines.next() {
-        if line.is_empty() {
-            continue;
-        }
-        if lines.peek().is_none() && !terminated {
-            // Unterminated tail: torn write, ignored on read.
-            torn = true;
-            continue;
-        }
-        let corrupt = |e: &dyn std::fmt::Display| Corrupt {
-            line: i + 1,
-            message: e.to_string(),
-        };
-        let val = match serde_json::from_str::<serde_json::Value>(line) {
-            Ok(v) => v,
-            Err(err) => return Err(corrupt(&err)),
-        };
-        let (val, _) = migrate(val).map_err(|e| corrupt(&e))?;
-        match serde_json::from_value::<T>(val) {
-            Ok(e) => events.push(e),
-            Err(err) => return Err(corrupt(&err)),
-        }
-    }
-    Ok((events, torn))
+    parse_log_parts(bytes, migrate).map(|(events, torn, _)| (events, torn))
 }
 
 /// Read `events.jsonl`; a missing file reads as an empty log.
@@ -258,16 +273,249 @@ pub fn load_hevents(dir: &Path) -> Result<(Vec<HollywoodEvent>, bool), StoreErro
     load(dir, backlot_model::migrate::migrate_hollywood_value)
 }
 
+/// The identity and complete-line length a cached reduced state covers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct LedgerMark {
+    dev: u64,
+    ino: u64,
+    len: u64,
+}
+
+struct LedgerCacheEntry {
+    type_id: TypeId,
+    mark: LedgerMark,
+    next_seq: u64,
+    state: Box<dyn Any + Send>,
+}
+
+fn ledger_cache() -> &'static Mutex<BTreeMap<PathBuf, LedgerCacheEntry>> {
+    static CACHE: OnceLock<Mutex<BTreeMap<PathBuf, LedgerCacheEntry>>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(BTreeMap::new()))
+}
+
+fn ledger_mark(dir: &Path) -> io::Result<Option<LedgerMark>> {
+    match fs::metadata(dir.join("events.jsonl")) {
+        Ok(meta) => Ok(Some(LedgerMark {
+            dev: meta.dev(),
+            ino: meta.ino(),
+            len: meta.len(),
+        })),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e),
+    }
+}
+
+fn cached_reduced<S>(dir: &Path) -> Option<(S, LedgerMark, u64)>
+where
+    S: Clone + Send + 'static,
+{
+    let cache = ledger_cache().lock().ok()?;
+    let entry = cache.get(dir)?;
+    if entry.type_id != TypeId::of::<S>() {
+        return None;
+    }
+    let state = entry.state.downcast_ref::<S>()?.clone();
+    Some((state, entry.mark, entry.next_seq))
+}
+
+fn cache_reduced<S>(dir: &Path, state: &S, mark: LedgerMark, next_seq: u64)
+where
+    S: Clone + Send + 'static,
+{
+    if let Ok(mut cache) = ledger_cache().lock() {
+        cache.insert(
+            dir.to_path_buf(),
+            LedgerCacheEntry {
+                type_id: TypeId::of::<S>(),
+                mark,
+                next_seq,
+                state: Box::new(state.clone()),
+            },
+        );
+    }
+}
+
+fn read_from(path: &Path, offset: u64) -> io::Result<Vec<u8>> {
+    let mut file = File::open(path)?;
+    file.seek(io::SeekFrom::Start(offset))?;
+    let mut bytes = Vec::new();
+    file.read_to_end(&mut bytes)?;
+    Ok(bytes)
+}
+
+/// Per-thread ledger-read measurements, keyed by the caller's source
+/// location. Tests reset them before a measurement; production keeps the
+/// tiny bookkeeping cost even when nobody reads it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct LedgerReadStats {
+    pub loads: u64,
+    pub cache_hits: u64,
+    pub incremental_loads: u64,
+    pub full_loads: u64,
+    pub bytes_read: u64,
+    pub events_parsed: u64,
+    pub events_reduced: u64,
+    pub nanos: u64,
+}
+
+pub(crate) type LedgerPerfSnapshot = BTreeMap<String, LedgerReadStats>;
+
+thread_local! {
+    static LEDGER_PERF: std::cell::RefCell<LedgerPerfSnapshot> =
+        const { std::cell::RefCell::new(BTreeMap::new()) };
+}
+
+#[cfg(test)]
+pub(crate) fn ledger_perf_reset() {
+    LEDGER_PERF.with(|perf| perf.borrow_mut().clear());
+}
+
+#[cfg(test)]
+pub(crate) fn ledger_perf_snapshot() -> LedgerPerfSnapshot {
+    LEDGER_PERF.with(|perf| perf.borrow().clone())
+}
+
+fn ledger_perf_record(
+    site: &Location<'_>,
+    hit: bool,
+    incremental: bool,
+    bytes: usize,
+    parsed: usize,
+    reduced: usize,
+    started: std::time::Instant,
+) {
+    LEDGER_PERF.with(|perf| {
+        let mut perf = perf.borrow_mut();
+        let stats = perf
+            .entry(format!("{}:{}", site.file(), site.line()))
+            .or_default();
+        stats.loads += 1;
+        stats.cache_hits += u64::from(hit);
+        stats.incremental_loads += u64::from(incremental);
+        stats.full_loads += u64::from(!hit && !incremental);
+        stats.bytes_read += bytes as u64;
+        stats.events_parsed += parsed as u64;
+        stats.events_reduced += reduced as u64;
+        stats.nanos += started.elapsed().as_nanos().min(u64::MAX as u128) as u64;
+    });
+}
+
+/// Load a ledger's reduced state through the process-local append-only
+/// cache. A hit keyed by the same device/inode and byte length clones no
+/// events and parses nothing; growth folds only the complete lines after
+/// the cached offset. Shrinks, replacement files and first reads fall
+/// back to a full parse. An unterminated tail is never part of the mark,
+/// so the append lock's truncation of it forces the correct reload.
+fn load_reduced<Ev, S, R, A>(
+    dir: &Path,
+    migrate: MigrateFn,
+    reduce: R,
+    mut apply: A,
+    site: &Location<'_>,
+) -> Result<(S, LedgerMark, u64), StoreError<()>>
+where
+    Ev: DeserializeOwned + HasSeq,
+    S: Clone + Send + 'static,
+    R: Fn(&[Ev]) -> S,
+    A: FnMut(&mut S, &Ev),
+{
+    let started = std::time::Instant::now();
+    let path = dir.join("events.jsonl");
+    let current = ledger_mark(dir)?;
+    let Some(current) = current else {
+        let state = reduce(&[]);
+        let mark = LedgerMark {
+            dev: 0,
+            ino: 0,
+            len: 0,
+        };
+        cache_reduced(dir, &state, mark, 1);
+        return Ok((state, mark, 1));
+    };
+    if let Some((mut state, mark, mut next_seq)) = cached_reduced::<S>(dir)
+        && mark.dev == current.dev
+        && mark.ino == current.ino
+    {
+        if mark.len == current.len {
+            ledger_perf_record(site, true, false, 0, 0, 0, started);
+            return Ok((state, mark, next_seq));
+        }
+        if mark.len < current.len {
+            let bytes = read_from(&path, mark.len)?;
+            let (events, _, consumed) =
+                parse_log_parts::<Ev>(&bytes, migrate).map_err(StoreError::Corrupt)?;
+            for event in &events {
+                next_seq = next_seq.max(event.seq() + 1);
+                apply(&mut state, event);
+            }
+            let grown = LedgerMark {
+                len: mark.len + consumed as u64,
+                ..mark
+            };
+            cache_reduced(dir, &state, grown, next_seq);
+            ledger_perf_record(
+                site,
+                false,
+                true,
+                bytes.len(),
+                events.len(),
+                events.len(),
+                started,
+            );
+            return Ok((state, grown, next_seq));
+        }
+    }
+
+    let bytes = match fs::read(&path) {
+        Ok(bytes) => bytes,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Vec::new(),
+        Err(e) => return Err(StoreError::Io(e)),
+    };
+    let (events, _, consumed) =
+        parse_log_parts::<Ev>(&bytes, migrate).map_err(StoreError::Corrupt)?;
+    let next_seq = events.iter().map(|e| e.seq()).max().unwrap_or(0) + 1;
+    let state = reduce(&events);
+    let mark = LedgerMark {
+        len: consumed as u64,
+        ..current
+    };
+    cache_reduced(dir, &state, mark, next_seq);
+    ledger_perf_record(
+        site,
+        false,
+        false,
+        bytes.len(),
+        events.len(),
+        events.len(),
+        started,
+    );
+    Ok((state, mark, next_seq))
+}
+
 /// Replay a studio directory into its state.
+#[track_caller]
 pub fn load_state(dir: &Path) -> Result<StudioState, StoreError<()>> {
-    let (events, _) = load_events(dir)?;
-    Ok(replay(&events))
+    Ok(load_reduced::<Event, StudioState, _, _>(
+        dir,
+        backlot_model::migrate::migrate_event_value,
+        replay,
+        backlot_model::state::apply,
+        Location::caller(),
+    )?
+    .0)
 }
 
 /// Replay Hollywood's directory into its state.
+#[track_caller]
 pub fn load_hstate(dir: &Path) -> Result<HollywoodState, StoreError<()>> {
-    let (events, _) = load_hevents(dir)?;
-    Ok(hollywood::replay(&events))
+    Ok(load_reduced::<HollywoodEvent, HollywoodState, _, _>(
+        dir,
+        backlot_model::migrate::migrate_hollywood_value,
+        hollywood::replay,
+        hollywood::apply,
+        Location::caller(),
+    )?
+    .0)
 }
 
 pub(crate) struct LockGuard(File);
@@ -379,6 +627,7 @@ pub(crate) fn now_ms() -> u64 {
         .unwrap_or(0)
 }
 
+#[track_caller]
 fn append_locked<Ev, New, S, E, V, R, St, C, A, Pre, W, Post>(
     dir: &Path,
     now_override: Option<u64>,
@@ -387,7 +636,7 @@ fn append_locked<Ev, New, S, E, V, R, St, C, A, Pre, W, Post>(
 ) -> Result<Vec<Ev>, StoreError<E, V>>
 where
     Ev: DeserializeOwned + Serialize + HasSeq,
-    S: AppendGuard<V>,
+    S: AppendGuard<V> + Clone + Send + 'static,
     R: Fn(&[Ev]) -> S,
     St: Fn(New, u64, u64) -> Ev,
     C: FnMut(&S, &New) -> Result<(), V>,
@@ -420,11 +669,23 @@ where
             .open(&events_path)?
             .set_len(keep)?;
     }
-    let (events, _) =
-        parse_log(&bytes[..keep as usize], ops.migrate).map_err(StoreError::Corrupt)?;
-    let mut state = (ops.reduce)(&events);
+    let (mut state, mark, next_seq) = load_reduced::<Ev, S, _, _>(
+        dir,
+        ops.migrate,
+        ops.reduce,
+        |state, event| {
+            (ops.apply)(state, event);
+        },
+        Location::caller(),
+    )
+    .map_err(|e| match e {
+        StoreError::Io(e) => StoreError::Io(e),
+        StoreError::Corrupt(e) => StoreError::Corrupt(e),
+        StoreError::Refused(_) | StoreError::Build(_) => {
+            unreachable!("ledger loads do not build or refuse")
+        }
+    })?;
     state.guard_state().map_err(StoreError::Refused)?;
-    let next_seq = events.iter().map(|e| e.seq()).max().unwrap_or(0) + 1;
     let now = now_override.unwrap_or_else(now_ms);
     let built = build(&state, next_seq, now).map_err(StoreError::Build)?;
 
@@ -458,11 +719,18 @@ where
         buf.push(b'\n');
     }
     (ops.write_log)(&events_path, &buf)?;
+    let identity = ledger_mark(dir)?.unwrap_or(mark);
+    let committed = LedgerMark {
+        len: mark.len + buf.len() as u64,
+        ..identity
+    };
+    cache_reduced(dir, &state, committed, next_seq + stamped.len() as u64);
     (ops.post_copy)(&state, &stamped);
     Ok(stamped)
 }
 
 /// One studio event into `dir`'s `events.jsonl`.
+#[track_caller]
 pub fn append<E, F>(dir: &Path, build: F) -> Result<Event, StoreError<E>>
 where
     F: FnOnce(&StudioState, u64) -> Result<Pending, E>,
@@ -473,6 +741,7 @@ where
 
 /// Like [`append`], passing the resolved append timestamp (`now_ms`) to
 /// `build` (or using `now_override` in deterministic tests).
+#[track_caller]
 pub fn append_at<E, F>(
     dir: &Path,
     now_override: Option<u64>,
@@ -506,6 +775,7 @@ where
 
 /// Several studio events into `dir`'s `events.jsonl` under one lock —
 /// e.g. `message.queued` paired atomically with `design.entry`.
+#[track_caller]
 pub fn append_many<E, F>(dir: &Path, build: F) -> Result<Vec<Event>, StoreError<E>>
 where
     F: FnOnce(&StudioState, u64) -> Result<Vec<Pending>, E>,
@@ -572,6 +842,7 @@ where
 
 /// One Hollywood event into Hollywood's own `events.jsonl` — the
 /// overseer's ledger, its own seqs (D13).
+#[track_caller]
 pub fn append_hollywood<E, F>(
     dir: &Path,
     build: F,
@@ -588,6 +859,7 @@ where
 /// `card.superseded` events that close the cards it replaces. Each
 /// event is validated against what its predecessors leave, so the pair
 /// can never land half-checked.
+#[track_caller]
 pub fn append_hollywood_many<E, F>(
     dir: &Path,
     build: F,

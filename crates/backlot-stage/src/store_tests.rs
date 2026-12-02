@@ -221,3 +221,96 @@ fn sanitize_keeps_a_small_charset() {
     assert_eq!(sanitize("../evil"), "x..-evil");
     assert_eq!(sanitize(""), "x");
 }
+
+fn perf_totals() -> crate::store::LedgerReadStats {
+    crate::store::ledger_perf_snapshot().values().copied().fold(
+        crate::store::LedgerReadStats::default(),
+        |mut total, s| {
+            total.loads += s.loads;
+            total.cache_hits += s.cache_hits;
+            total.incremental_loads += s.incremental_loads;
+            total.full_loads += s.full_loads;
+            total.bytes_read += s.bytes_read;
+            total.events_parsed += s.events_parsed;
+            total.events_reduced += s.events_reduced;
+            total.nanos += s.nanos;
+            total
+        },
+    )
+}
+
+#[test]
+fn reduced_state_cache_hits_reads_only_appended_bytes_and_reloads_shrinks() {
+    let dir = tmp();
+    seed_studio(&dir);
+    let path = dir.join("events.jsonl");
+    let seeded = fs::read(&path).unwrap();
+
+    crate::store::ledger_perf_reset();
+    assert!(load_state(&dir).is_ok());
+    let hit = perf_totals();
+    assert_eq!(hit.loads, 1);
+    assert_eq!(hit.cache_hits, 1);
+    assert_eq!(hit.bytes_read, 0);
+    assert_eq!(hit.events_reduced, 0);
+
+    // A concurrently running command's append is visible on the next read,
+    // but only its line is read and reduced.
+    let external = msg(2).stamp(2, 20);
+    let line = serde_json::to_vec(&external).unwrap();
+    use std::io::Write;
+    let mut file = fs::OpenOptions::new().append(true).open(&path).unwrap();
+    file.write_all(&line).unwrap();
+    file.write_all(b"\n").unwrap();
+    file.sync_data().unwrap();
+    drop(file);
+
+    crate::store::ledger_perf_reset();
+    let state = load_state(&dir).unwrap();
+    assert!(state.messages.iter().any(|m| m.to == "director"));
+    let grew = perf_totals();
+    assert_eq!(grew.incremental_loads, 1);
+    assert_eq!(grew.bytes_read, line.len() as u64 + 1);
+    assert_eq!(grew.events_parsed, 1);
+    assert_eq!(grew.events_reduced, 1);
+
+    crate::store::ledger_perf_reset();
+    assert!(load_state(&dir).is_ok());
+    assert_eq!(perf_totals().cache_hits, 1);
+
+    // A shrink or replacement cannot reuse the offset cache: the whole
+    // file is read and folded again.
+    fs::write(&path, &seeded).unwrap();
+    crate::store::ledger_perf_reset();
+    let shrunk = load_state(&dir).unwrap();
+    assert!(!shrunk.messages.iter().any(|m| m.to == "director"));
+    let reloaded = perf_totals();
+    assert_eq!(reloaded.full_loads, 1);
+    assert_eq!(reloaded.bytes_read, seeded.len() as u64);
+    assert_eq!(reloaded.events_reduced, 1);
+    println!(
+        "ledger-cache-probe hit_bytes=0 incremental_bytes={} full_bytes={} full_nanos={}",
+        line.len() + 1,
+        reloaded.bytes_read,
+        reloaded.nanos
+    );
+
+    // The append path also observes an externally appended line before
+    // choosing the next sequence.
+    let mut file = fs::OpenOptions::new().append(true).open(&path).unwrap();
+    let external = msg(2).stamp(2, 30);
+    file.write_all(&serde_json::to_vec(&external).unwrap())
+        .unwrap();
+    file.write_all(b"\n").unwrap();
+    file.sync_data().unwrap();
+    drop(file);
+    let appended = append::<(), _>(&dir, |_, seq| {
+        assert_eq!(seq, 3);
+        Ok(Pending {
+            event: msg(3),
+            files: Vec::new(),
+        })
+    })
+    .unwrap();
+    assert_eq!(appended.seq, 3);
+}

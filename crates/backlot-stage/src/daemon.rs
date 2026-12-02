@@ -995,7 +995,7 @@ impl Stage {
             self.clear_reconnect_handshake(m);
         }
         let reloaded_after_sup;
-        let state = if crate::supervisor_review::pass(&dir, now_ms)? {
+        let state = if crate::supervisor_review::pass_with_state(&dir, state, now_ms)? {
             reloaded_after_sup = load_studio(&dir)?;
             &reloaded_after_sup
         } else {

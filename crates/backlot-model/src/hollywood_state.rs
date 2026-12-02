@@ -160,7 +160,7 @@ pub struct HApproval {
 }
 
 /// The reduced view of Hollywood's ledger.
-#[derive(Debug, Default, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct HollywoodState {
     /// Every card by id (`card.proposed` seq), open and closed.
     pub cards: BTreeMap<u64, Card>,
