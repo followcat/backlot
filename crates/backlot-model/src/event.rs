@@ -607,6 +607,28 @@ pub enum EventKind {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         card: Option<String>,
     },
+    /// `studio.member_added`: one repository joined a running workspace
+    /// studio. `path` is the canonical materialized member under the
+    /// studio directory; `source` is the person's checkout for `--member`
+    /// and `None` for a repository created in place. The push remotes are
+    /// facts probed in this member only, each scoped with `repo: Some(path)`.
+    #[serde(rename = "studio.member_added")]
+    StudioMemberAdded {
+        name: String,
+        path: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        source: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        git_ref: Option<String>,
+        base_sha: String,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        new_repo: bool,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        push_remotes: Vec<RecordedRemote>,
+        reason: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        card: Option<String>,
+    },
     /// `studio.kind`: the studio's kind changed after creation. The
     /// person or the producer records it; the producer chooses it
     /// without asking. The reduced state keeps the newest kind.
@@ -1218,6 +1240,7 @@ impl EventKind {
         match self {
             EventKind::StudioCreated { .. } => "studio.created",
             EventKind::StudioCast { .. } => "studio.cast",
+            EventKind::StudioMemberAdded { .. } => "studio.member_added",
             EventKind::StudioKindSet { .. } => "studio.kind",
             EventKind::StudioWorker { .. } => "studio.worker",
             EventKind::RoleStarted { .. } => "role.started",

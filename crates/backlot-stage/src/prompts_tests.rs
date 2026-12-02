@@ -125,6 +125,28 @@ fn studio_config(checks: Vec<CheckDecl>) -> StudioConfig {
 /// Render fills every placeholder: no `{name}` survives in any role's
 /// output, and the concrete values land where they should.
 #[test]
+fn workspace_prompts_name_the_members_and_single_repo_prompts_omit_them() {
+    let dir = tmp();
+    let mut state = state_with_task();
+    let mut cfg = studio_config(Vec::new());
+    cfg.members = vec!["/home/user/state/studios/acme-shop/workspace/alpha".into()];
+    state.studio = Some(cfg);
+    let st = start(RoleKind::Actor, "actor-t1-c1", Some("t1"));
+    let file = prepare(&dir, "acme-shop", &st, &state).unwrap();
+    let text = fs::read_to_string(&file).unwrap();
+    assert!(
+        text.contains("This studio's member repositories are: alpha."),
+        "{text}"
+    );
+
+    let mut single = state_with_task();
+    single.studio = Some(studio_config(Vec::new()));
+    let file = prepare(&dir, "acme-shop", &st, &single).unwrap();
+    let text = fs::read_to_string(&file).unwrap();
+    assert!(!text.contains("member repositories are:"), "{text}");
+}
+
+#[test]
 fn render_fills_every_placeholder() {
     let dir = tmp();
     let state = state_with_task();
@@ -1574,7 +1596,7 @@ fn state_with_gate(design_gate: backlot_model::event::DesignGate) -> StudioState
 #[test]
 fn actor_template_and_render_stay_byte_identical_across_design_gates() {
     let raw = template(RoleKind::Actor);
-    assert_eq!(raw.len(), 5769, "actor.md size drifted");
+    assert_eq!(raw.len(), 5780, "actor.md size drifted");
     assert!(raw.contains(
         "Before `backlot deliver --report <file>` — especially after your session compacted — re-read `{acceptance}` and open again every `Binding: #<seq>` whose exact rule you rely on."
     ));
@@ -1685,19 +1707,19 @@ fn design_gate_off_omits_design_section_byte_identically() {
         (
             RoleKind::Producer,
             "producer",
-            10295usize,
+            10306usize,
             "`--false-positive` when the stop was a false alarm).\n",
         ),
         (
             RoleKind::Writer,
             "writer",
-            4352usize,
+            4363usize,
             "(`backlot tell user --text <note> --note`).\n",
         ),
         (
             RoleKind::Director,
             "director",
-            10619usize,
+            10630usize,
             "`--false-positive` if the alarm was false).\n",
         ),
     ] {

@@ -10,8 +10,16 @@ v0.1.20), see [hc-tui's changelog](https://github.com/followcat/hc-tui/blob/main
 
 ## Unreleased
 
+### Added
+
+- **Add a repository to a running studio.** `backlot studio member add --member <path> --reason <why>` (or `--new-repo <name>`)
+  adds one repository to a studio started with `--member`, without restarting anything: running tasks, the director and
+  the integration area get it at once, and the roles are told. Only you can run it. If any step fails, only what the
+  command created is removed. A studio started with `--repo` still can't take a second repository.
+
 ### Fixed
 
+- `studio cast set` and `studio check add` now refuse `[[checks]]` in multi-repository and no-git studios, where the stage can't run them.
 - **Idle studio chrome animates more cheaply.** Spinners, queued-work cues and the opening card now share one 4 Hz animation clock, and animation-only frames reuse the composed Lot/Hollywood cells for that spinner phase instead of laying out those overlays again. The server also reuses an unchanged local `signals.jsonl` tail while sampling live roles, and appending to a large ledger scans only its tail chunk to detect a torn final line.
 
 ## 0.6.10 — 2026-12-02

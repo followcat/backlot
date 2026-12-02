@@ -118,9 +118,7 @@ pub(crate) fn verify_branch_on_remote(
             "head branch '{head_branch}' is not pushed to recorded remote '{remote_name}' — push it first"
         )
     };
-    if !policy.has_recorded_url(remote_url, |_| true)
-        && !url_recorded_via_git(policy, cwd, clean, remote_url)
-    {
+    if !url_recorded_via_git(policy, cwd, clean, remote_url) {
         return Err(msg());
     }
     let ref_full = format!("refs/heads/{head_branch}");
@@ -257,4 +255,57 @@ fn collect_commits(cwd: &Path, clean: &Env, range: &str) -> (Vec<String>, u32) {
         .unwrap_or_default();
     let _ = stage_probe_env;
     (lines, total)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_support::TestDir;
+
+    fn git(dir: &Path, args: &[&str]) {
+        let out = std::process::Command::new("git")
+            .arg("-C")
+            .arg(dir)
+            .args(["-c", "user.name=alice", "-c", "user.email=alice@host-a"])
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+
+    #[test]
+    fn recorded_urls_are_scoped_to_their_member_repository() {
+        let root = TestDir::new("backlot-member-remote-scope");
+        let alpha = root.join("alpha");
+        let beta = root.join("beta");
+        for repo in [&alpha, &beta] {
+            std::fs::create_dir_all(repo).unwrap();
+            git(repo, &["init", "-b", "main"]);
+        }
+        let policy = PushPolicy {
+            remotes: vec![backlot_model::push_policy::RecordedRemote {
+                repo: Some(alpha.to_string_lossy().into_owned()),
+                name: "origin".into(),
+                url: "git@host-a:org/shared.git".into(),
+            }],
+            ..PushPolicy::default()
+        };
+        let clean = Env::default();
+        assert!(url_recorded_via_git(
+            &policy,
+            &alpha,
+            &clean,
+            "git@host-a:org/shared.git"
+        ));
+        assert!(!url_recorded_via_git(
+            &policy,
+            &beta,
+            &clean,
+            "git@host-a:org/shared.git"
+        ));
+    }
 }

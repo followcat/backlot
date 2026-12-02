@@ -63,6 +63,11 @@ fn add(
         .studio
         .as_ref()
         .ok_or_else(|| Fail::refused("no studio recorded yet"))?;
+    if !studio.members.is_empty() || studio.no_git {
+        return Err(Fail::refused(
+            "[[checks]] need a single git repository — a workspace or no-git studio cannot run them",
+        ));
+    }
     if studio.checks.iter().any(|c| c.name == decl.name) {
         return Err(Fail::refused(format!(
             "check '{}' is already declared",

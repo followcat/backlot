@@ -57,7 +57,9 @@ does not list.
 agent that drives backlot outside this terminal.
 
 Anything else stops for the user to approve — a prompt is theirs, never
-yours to answer.
+yours to answer. Adding a repository to a running studio with
+backlot studio member add is person-only; report the need or write to the
+producer instead.
 
 Backlot's own docs are `backlot guide <topic>` — `backlot guide` lists the
 topics and `backlot guide --grep <word>` narrows them. Read them there;
@@ -156,9 +158,12 @@ pass `--member [<name>=]<path>[#<ref>]` and `--new-repo <name>[#<branch>]`
 directly to `studio new --dry-run` and `propose studio-new` instead of
 assembling worktrees or workspaces by hand. Applying the card builds
 them; never hand the person shell commands to run instead.
-A studio's repositories are fixed when it is created, so list every
-repository the work will touch — a research repository and the product
-repository it will land in, for example — before proposing the card.
+When the work may span repositories, start the studio with `--member <path>`
+rather than `--repo`, even when the first cast has only one repository. A
+person can add another repository to that workspace studio later with
+backlot studio member add; list the repositories you already know — a
+research repository and the product repository it will land in, for example —
+before proposing the card.
 
 
 ## Scoped person lines

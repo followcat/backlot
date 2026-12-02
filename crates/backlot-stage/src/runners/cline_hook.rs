@@ -294,8 +294,8 @@ args_leak() {
 
 # Hole 3: refuse BACKLOT_*, interpreter code that writes the queue or
 # reaches the core socket, detach tricks, env -i / --ignore-environment,
-# card apply|cancel, permit revoke, server control and unauthorised
-# backlot approve.
+# card apply|cancel, permit revoke, server control, studio member add
+# and unauthorised backlot approve.
 hole3_blocked() {
     h3=$1
     case "$1" in
@@ -401,7 +401,7 @@ hole3_blocked() {
     case "$sub1:$sub2" in
         card:apply|card:cancel|perms:revoke|permit:revoke) return 0 ;;
         server:run|server:start|server:stop|server:adopt|server:service) return 0 ;;
-        machine:install) return 0 ;;
+        machine:install|studio:member) return 0 ;;
         approve:*)
             case "$role" in
                 producer|director) ;;

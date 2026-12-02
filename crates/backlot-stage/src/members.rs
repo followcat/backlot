@@ -192,7 +192,7 @@ pub(crate) fn check_target_absent(base: &Path, studio: &str) -> Result<(), Fail>
     Ok(())
 }
 
-pub(super) fn is_git_repo_root(git: &mut GitRun<'_>, dir: &Path) -> Result<bool, Fail> {
+pub(crate) fn is_git_repo_root(git: &mut GitRun<'_>, dir: &Path) -> Result<bool, Fail> {
     if !dir.is_dir() {
         return Ok(false);
     }
@@ -228,7 +228,7 @@ pub(super) fn is_git_repo_root(git: &mut GitRun<'_>, dir: &Path) -> Result<bool,
     Ok(false)
 }
 
-pub(super) fn git_common_dir(
+pub(crate) fn git_common_dir(
     git: &mut GitRun<'_>,
     repo: &Path,
     name: &str,

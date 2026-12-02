@@ -204,6 +204,16 @@ pub fn check_runnable(state: &StudioState, new: &CastSettings) -> Result<(), Ref
     if state.finished.is_some() {
         return Err(Refusal::AlreadyFinished);
     }
+    if state
+        .studio
+        .as_ref()
+        .is_some_and(|cfg| !cfg.members.is_empty() || cfg.no_git)
+        && !new.checks.is_empty()
+    {
+        return Err(Refusal::InvalidOutward(
+            "[[checks]] need a single git repository — a workspace or no-git studio cannot run them".into(),
+        ));
+    }
     for (runner, cap) in &new.limits {
         if *cap == 0 {
             return Err(Refusal::CastBadLimit {

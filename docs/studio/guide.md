@@ -110,7 +110,9 @@ backlot --via claude-code tell producer --text "Add search." --studio acme-shop 
   `--new-repo <name>[#<branch>]` to `studio new` instead of assembling a workspace folder by hand —
   each `--member` joins `<base>/studios/<studio>/workspace/<name>` as a detached linked worktree
   (leaving your checkouts and branches untouched, fetching `<remote>/<b>` if needed), and each
-  `--new-repo` initializes an empty repository there.
+  `--new-repo` initializes an empty repository there. When the work may grow across repositories,
+  start with `--member <path>` even for the first repository: a single-member workspace can add
+  repositories later, while a `--repo` single-repository binding cannot.
 - **At least one agent CLI installed and logged in:** Claude Code (`claude`), Codex (`codex`),
   Devin (`devin`), OpenCode (`opencode`) or cursor-agent (`cursor`). The stage launches it with
   flags; nothing interactive runs. Each role in the cast file names its runner, so different roles
@@ -1061,8 +1063,12 @@ terminal and worktree (see [Changing who plays a role](#changing-who-plays-a-rol
 
 The cast file you give `backlot studio new` only **initializes** the studio. The roles, the
 `[[candidates]]`, the `[limits]`, the `max_actors`, the checks and the timings can all change
-afterwards — the binding (`repo`, `members`, `no_git`, `mode`) and the push remotes recorded at
-creation do not.
+afterwards. The binding (`repo`, `no_git`, `mode`) does not; a workspace studio's `members` and
+repo-scoped push remotes can grow, one repository at a time, when the person runs
+`backlot studio member add (--member <spec> | --new-repo <spec>) --reason <r>`. `--dry-run`
+performs the validation and prints the materialization plan without writing; `--json` prints the
+structured result. Single-repository, no-git, machine and finished studios are refused — start with
+`studio new --member <path>` when later growth is expected.
 
 `backlot studio cast show` prints the cast the studio **plays now** as a cast file: the fixed
 roles as their newest recast has them, everything else as last set. Pipe it to a file, edit it, and
@@ -1352,6 +1358,7 @@ archived studio, `studio restore` brings it back finished and it reopens the sam
 | `studio restore <archived-name> [--name <new>]` | Copies an archived ledger back under `studios/` as a finished studio; `--name` renames it. Refuses a name already taken; `--dry-run` shows the plan. | The copy is live again; the archive copy stays. |
 | `studio cast show [--json]` | Prints the cast the studio plays now as a cast file (the fixed roles as their newest recast has them); `--json` is the same settings structured. | Read-only. |
 | `studio cast set --file <f> [--dry-run]` | Validates a cast file with `studio new --dry-run`'s runnable rules and, unless `--dry-run`, records it (preserving `design`/`user` origins on matching checks). A fixed role whose identity moved is recast in the same apply. | `studio.cast` (plus a `role.recast` per moved role) appended; the earlier events keep what they recorded. |
+| `studio member add (--member <spec> \| --new-repo <spec>) --reason <r> [--dry-run]` | Adds one repository to a live workspace studio, materializing only that member and its integration/started-task worktrees. Person-only. | One `studio.member_added`; `members` and repo-scoped `push.remotes` grow, other push settings stay unchanged. |
 | `studio check add --name <n> --run <cmd> [--timeout <s>] [--expect <re>] [--min-matches <k>] [--preflight]` | User-only (`--as user`, single-repo studios): adds a check with `origin = "user"` (or replaces/errors per name uniqueness; runs optional stripped-env preflight when `--preflight` is set). | `studio.cast` appended with the added check (`origin = "user"`). |
 | `studio check remove --name <n>` | User-only (`--as user`): removes a declared check by name from the studio's active checks. | `studio.cast` appended without the removed check. |
 | `check-run [<name>]` | Actor (in `work/<task>`) or director (in `work/integration`): runs all declared `[[checks]]` or `<name>` under `check_env` and `timeout_s`; prints <= 6 KB per check (status, duration, <= 40 failure lines, last 60 lines, log path), exits non-zero on failure. Refuses outside a work area. | Nothing appended to `events.jsonl`; raw logs rotated under `roles/<role>/check-runs/` (20 kept). |
@@ -1645,3 +1652,14 @@ backlot dispute --task <id> --reason "scope outside acceptance" --as director
 
 `changes-requested` audits require concrete evidence in the findings or report, move the original task back to rework (or to `disputed` if challenged once via `backlot dispute`), and raise a Call Sheet `Dispute` card (`card apply` overrules the audit and completes acceptance; `card cancel` upholds rework). The audit task's worktree starts at the target delivery's end commit (per delivered member in a workspace, falling back to integration if unresolvable), so files and tests in its working directory match the delivered code. If an audit fails or blocks once, the stage retries once; if it is abandoned, taken over, fails twice, or `[supervisor]` is removed from the cast, the pending accept completes with `supervision.skipped` and an informational `supervision skipped` attention.
 
+
+## Adding a repository to a workspace studio
+
+The person can grow a workspace studio one repository at a time:
+
+```sh
+backlot studio member add --member <path> --reason <why>
+backlot studio member add --new-repo <name> --reason <why>
+```
+
+The command validates first (`--dry-run` prints the plan without writes), materializes only the new member, creates its integration and already-started task worktrees, records `studio.member_added`, and notices the live cast. It is person-only. Single-repository, no-git, machine and finished studios are refused; checks still require a single repository.
