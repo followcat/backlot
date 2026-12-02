@@ -10,6 +10,10 @@ v0.1.20), see [hc-tui's changelog](https://github.com/followcat/hc-tui/blob/main
 
 ## Unreleased
 
+### Added
+
+- **House rules let you correct a role's habits with no release needed.** When you give a lasting correction or the same coaching recurs across studios, Hollywood can propose a `house-rule` card scoped to the right roles and studio kinds; once you apply one, every matching role works with it immediately in its prompt and live idle roles receive one update notice. Run `backlot house-rule list` or `backlot house-rule show <id>` to read them, or `disable`, `enable`, and `remove` to manage them.
+
 ## 0.6.4 — 2026-12-02
 
 ### Fixed

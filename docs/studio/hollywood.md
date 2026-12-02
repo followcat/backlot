@@ -354,10 +354,17 @@ backlot hollywood propose reopen-studio --studio acme-shop --why "more work on t
 backlot hollywood propose finish-studio --studio acme-shop --why "all tasks accepted" --as hollywood
 backlot hollywood propose setup --runner claude --model claude-opus-5-5 --effort xhigh --why "person asked to switch agent" --as hollywood
 backlot hollywood propose repo-note --repo /home/user/shop --id build-cmd --text "Run scripts/farm-test.sh before review." --why "seen failing without farm script" --as hollywood
+backlot hollywood propose house-rule --id no-mocks --roles actor --kinds fix --text "Run tests against real fixtures." --why "person said never mock db" --as hollywood
+backlot hollywood propose house-rule --op retire --id no-mocks --why "covered in shipped prompt" --as hollywood
 backlot hollywood withdraw c1 --reason "the quota came back" --as hollywood
 backlot card list
 backlot card apply c1
 backlot card cancel c2 --reason "not now"
+backlot house-rule list
+backlot house-rule show no-mocks
+backlot house-rule disable no-mocks --as user
+backlot house-rule enable no-mocks --as user
+backlot house-rule remove no-mocks --as user
 ```
 
 ### Paths are resolved, and files snapshotted, when a card is proposed
@@ -388,6 +395,7 @@ A **newer card replaces an older conflicting one**. When a new card targets the 
 open card already targets — a role's identity (`recast`), a person's terminal (`restart`), a
 studio's cast (`cast`), a studio's finished or open state (`reopen-studio` or `finish-studio`), a studio name (`studio-new`),
 a repo note `(repo, entry_id)` (`repo-note`),
+a house rule `id` (`house-rule`),
 or Hollywood's own identity (`setup`) — the older card is recorded `superseded by c<n>` in the same
 append. A batch apply can therefore never run both. Cards with a sequence rather than one target
 (`pause`/`resume` on a task, `priority`, `close`/`reopen` on a person) never supersede.
@@ -413,7 +421,7 @@ action and its record repeats nothing. Cards execute whether or not `[hollywood]
 the config gates the agent, never the gate.
 
 Card actions (D18): `studio-new`, `close`, `reopen`, `reopen-studio`, `finish-studio`, `priority`, `pause`, `resume`,
-`abandon`, `recast`, `restart`, `cast`, `setup`, `outward`, `repo-note`. Nothing else — in particular, no card answers a
+`abandon`, `recast`, `restart`, `cast`, `setup`, `outward`, `repo-note`, `house-rule`. Nothing else — in particular, no card answers a
 permission prompt; those stay yours, answered in the studio.
 
 A `recast` card swaps the agent that plays a fixed role — `producer`, `director` or `writer` —
@@ -596,6 +604,16 @@ Guards and lifecycle:
 - **Stale drops**: the stage drops already-queued coach messages (`message.dropped`) once the cited delivery is reviewed or superseded by a newer delivery, the ask is answered, the task goes terminal, or the studio finishes.
 - **Muting (`backlot studio coach`)**: person-only (`--as user`). A muted studio raises no new `coach` wakeup notices and refuses new `backlot hollywood coach` sends; **a mute does not drop coach messages already queued** (they still deliver or stale-drop normally).
 
+## House rules
+
+A **house rule** is a short, person-approved instruction (`<= 600` chars) stored under `<state_dir>/house-rules/` (`0700` dir, `0600` files, one store-wide revision counter) that shapes role behavior without waiting for a release:
+
+- **Scope:** one or more roles (`producer`, `director`, `writer`, `actor`, `supervisor`, `hollywood`) and optional studio kinds (`fix`, `feature`, `investigate`, `review`). Rules matching `(role, studio.kind)` are inlined as `## House rules (revision N)` in that role's rendered prompt (and `hollywood`-scoped rules without `--kinds` go into Hollywood's `AGENTS.md`). Prompt hashes stay unchanged when only unrelated rules change, and trigger the existing `prompt changed` notice when a matching rule changes before resume.
+- **Safety and caps:** `hollywood propose house-rule` and `card apply` reject secret/DSN patterns, `#`-headed lines, HTML comments, `<= 600` chars overflows, `> 20` enabled rules, or `> 4 KB` in any role's rendered section instead of truncating silently.
+- **Proposal and card gate:** only `hollywood` proposes `house-rule` cards (`add`, `update`, or `retire` — omitting `--op` infers `add` or `update`; `--op retire` carries full scope and text in the ledger event). Cards carry a per-id `house_rule_revision` base so distinct rules apply cleanly in batch while stale cards are rejected and same-id open cards supersede. Applying is person-only (`backlot card apply`).
+- **Live role delivery:** when the revision moves, each **live** role (including Hollywood and remote machine roles) whose active rule set changed gets one `"House rules changed (revision N): …"` message through the idle-gated queued-message path, with `.notified.json` preventing duplicates across ticks or stage restarts.
+- **Inspection and direct management:** anyone can run `backlot house-rule list` or `backlot house-rule show <id>`; `backlot house-rule disable|enable|remove <id>` are person-only (`--as user`).
+
 ## What Hollywood may and may not do
 
 Its role rules, enforced at append:
@@ -618,6 +636,7 @@ but a role terminal that unsets `BACKLOT_ROLE` looks like yours, and that is wha
 prompt: Hollywood's launch pre-allows exactly `backlot status`, `backlot records`,
 `backlot tell <studio> producer`, `backlot progress`, `backlot hollywood propose`,
 `backlot hollywood report`, `backlot hollywood withdraw`, `backlot hollywood coach`,
+`backlot house-rule list`, `backlot house-rule show`,
 `backlot studio new --dry-run`, `backlot studio cast set --dry-run`, and on `claude`/`cmd` the
 read-only `backlot --help` / `backlot help`, so anything else it types stops at a prompt you see. That prompt is yours: the
 stage sends a key only for a decision you recorded — `y`/`d` on the bar's Hollywood prompt row —

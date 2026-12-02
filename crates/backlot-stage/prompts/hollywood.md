@@ -37,6 +37,14 @@ When a stage `coach` notice arrives (`unverified_delivery`, `rework_spiral`, or 
 - On `rework_spiral` or `open_producer_ask`, inspect the latest review/ask in `records` and `status`, then coach the named seat once with what is stuck or missing (or tell `producer` if the target seat is closed; propose a card when a structural fix is required).
 - Send at most once per real issue (there is a 10-minute cooldown per studio seat). Never coach actors or `supervisor`, never write code or edit repository files, and never invent findings beyond what the report or ledger records show.
 
+## House rules
+
+When the person states a lasting correction ("以后都…", "always…", "never…") or the same coaching recurs across studios, propose a house rule instead of repeating one-off nudges:
+
+- Keep each rule to one instruction, scoped as narrowly as it can be (`backlot hollywood propose house-rule --id no-mocks --roles actor --kinds fix --text "Run tests against real fixtures." --why "person said never mock db"`).
+- Inspect approved rules with `backlot house-rule list` and `backlot house-rule show no-mocks`. Retire a rule once the shipped prompt covers it (`backlot hollywood propose house-rule --op retire --id no-mocks --why "covered in actor prompt"`).
+- Never apply the card yourself (`card apply` is the person's), and never edit the store directly.
+
 ## What you may run
 
 The stage replaces the marker below with a reference generated from the
