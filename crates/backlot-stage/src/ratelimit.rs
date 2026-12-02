@@ -53,9 +53,6 @@ const LIMIT_WORDS: &[&str] = &[
     "weekly limit",
     "monthly limit",
     "upgrade your plan",
-    "try again at",
-    "try again in",
-    "retry after",
 ];
 const RESET_WORDS: &[&str] = &["resets at", "resets in", "reset at", "reset in"];
 
@@ -188,9 +185,14 @@ fn auto_continue(text: &str) -> bool {
     text.to_lowercase().contains("continuing automatically at")
 }
 
-/// Whether `text` names a multi-day quota.
+/// Whether `text` names a multi-day quota. An open agy quota panel
+/// names weekly limits in its labels and footer; there only a weekly
+/// or monthly meter at 0 % counts.
 fn long_limit(text: &str) -> bool {
     let lower = text.to_lowercase();
+    if let Some(panel) = meter::quota_panel(&lower) {
+        return panel.long_empty;
+    }
     LONG_LIMIT_WORDS.iter().any(|w| lower.contains(w))
 }
 
@@ -228,18 +230,25 @@ pub(crate) fn fresh_tail(screen: &str) -> &str {
 pub(crate) const CLINE_LIMIT_WORDS: &[&str] = &[];
 
 /// Whether one line carries limit evidence. Explicit limit wording
-/// always counts; a bare reset clause counts only when it is not an
+/// always counts; a `try again`/`retry after` phrase counts only with
+/// a wait after it; a bare reset clause counts only when it is not an
 /// under-100% usage meter's informational countdown.
 fn limit_line(line: &str) -> bool {
     LIMIT_WORDS.iter().any(|w| line.contains(w))
+        || meter::timed_retry_on(line)
         || CLINE_LIMIT_WORDS.iter().any(|w| line.contains(w))
         || (RESET_WORDS.iter().any(|w| line.contains(w)) && meter::reset_counts_on(line))
 }
 
 /// Whether the screen carries a limit line — checked per line, so a
-/// usage meter beside real limit text never hides that text.
+/// usage meter beside real limit text never hides that text. An open
+/// agy quota panel covers the screen and is read as a whole: it is a
+/// limit only when one of its meters is at 0 %.
 fn limit_text(screen: &str) -> bool {
     let lower = screen.to_lowercase();
+    if let Some(panel) = meter::quota_panel(&lower) {
+        return panel.empty;
+    }
     lower.lines().any(limit_line)
 }
 

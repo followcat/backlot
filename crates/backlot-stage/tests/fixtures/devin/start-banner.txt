@@ -1,0 +1,23 @@
+
+⠀⣴⣾⣶⡄⠀⠀⠀⠀
+⠀⠛⠿⠟⠻⣶⣾⣶⡄  Devin CLI
+⠀⣤⣶⣦⣴⠿⢿⠿⠃  v3000.16.11
+⠀⠻⢿⠿⠃⠀⠀⠀⠀
+
+ Pro · 78% remaining (resets in 16h 43m)
+
+❭ Read /home/user/.local/state/backlot/server/studios/acme-shop/prompts/writer.md and follow it.
+
+ ✓ Read ~/.local/state/backlot/server/studios/acme-shop/prompts/writer.md · 147 lines
+ ✓ backlot status
+
+ I'm the writer for studio  acme-shop , and there's nothing for me to do yet.  backlot status  shows no requirement recorded and no tasks, and no plan request has reached me (two messages are queued
+ but haven't been delivered).
+
+ I'll wait for a  [backlot]  plan request from the producer, or for an opening design round. Then I'll write the proposal, plan and acceptance list.
+
+ ● ~/acme-shop
+───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── Read and follow the writer prompt instr… ─
+❭ Ask Devin to build features, fix bugs, or work on your code
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+Claude Opus 5.5 High · smart                                                                                                                                             Context: 26k / 1.0M tokens (3%)
