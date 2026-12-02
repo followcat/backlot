@@ -10,6 +10,8 @@ v0.1.20), see [hc-tui's changelog](https://github.com/followcat/hc-tui/blob/main
 
 ## Unreleased
 
+## 0.6.15 — 2026-12-03
+
 ### Added
 
 - **`metrics` counts quality the way the supervisor sees it.** `first_pass_rate` now needs the director's accept on delivery 1 *and* no supervision send-back; the old director-only number stays as `director_first_pass_rate`.
