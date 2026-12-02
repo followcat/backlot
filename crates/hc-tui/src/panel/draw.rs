@@ -35,7 +35,7 @@ use crate::studio::glyphs::{self, Person};
 
 /// What the mouse needs plus the animation fact: a working mark
 /// reached the frame (the loop arms the ~120 ms tick only then).
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 pub(crate) struct PanelRender {
     /// The panel's whole rect (column or full screen).
     pub area: Rect,

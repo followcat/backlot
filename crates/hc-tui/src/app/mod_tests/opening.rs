@@ -4,6 +4,7 @@
 use super::*;
 use crate::app::input::UiEvent;
 use hc_proto::watch::{DocKey, Document};
+use std::time::Duration;
 
 fn key(app: &mut App, k: hc_vt::Key) {
     app.on_input(
@@ -139,7 +140,6 @@ async fn the_layer_waits_for_the_read_too() {
 
 #[tokio::test]
 async fn the_two_second_cap_shows_the_card() {
-    use std::time::Duration;
     let mut app = blank_app();
     // The constructor's first sync armed the cap at the real now —
     // `get_or_insert` keeps that first arm, so a t0 taken a
@@ -413,7 +413,6 @@ async fn the_h_row_needs_the_hollywood_config() {
 
 #[tokio::test]
 async fn the_opening_plays_once_and_then_arms_nothing() {
-    use std::time::Duration;
     let mut app = no_doc_app();
     let t0 = std::time::Instant::now();
     // The first draw starts the run at frame 0 and arms the next one.
@@ -422,7 +421,7 @@ async fn the_opening_plays_once_and_then_arms_nothing() {
     assert_eq!(app.opening_anim_deadline, Some(t0 + crate::opening::FRAME));
     let mut now = t0;
     for _ in 1..crate::opening::OPENING_FRAMES {
-        now += Duration::from_millis(80);
+        now += crate::opening::FRAME;
         app.tick_opening(now);
         let _ = app.opening_frame();
         app.arm_opening_anim(now);

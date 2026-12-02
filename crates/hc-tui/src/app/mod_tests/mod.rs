@@ -310,6 +310,7 @@ fn draw_to(app: &mut App, w: u16, h: u16) -> ratatui::backend::TestBackend {
     let backend = TestBackend::new(w, h);
     let mut term = Terminal::new(backend).unwrap();
     term.draw(|f| draw::draw(app, f, Instant::now())).unwrap();
+    app.sched.drew(Instant::now());
     term.backend().clone()
 }
 

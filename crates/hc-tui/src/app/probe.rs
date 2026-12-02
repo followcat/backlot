@@ -60,6 +60,10 @@ pub struct Probe {
     pub panel_ns: AtomicU64,
     pub hollywood_ns: AtomicU64,
     pub sheet_ns: AtomicU64,
+    pub panel_cache_hits: AtomicU64,
+    pub panel_cache_misses: AtomicU64,
+    pub hollywood_cache_hits: AtomicU64,
+    pub hollywood_cache_misses: AtomicU64,
     /// VT cells copied into pane surfaces across all draws.
     pub cells_painted: AtomicU64,
     /// Visible-popup frame rebuilds and their cells for the legacy

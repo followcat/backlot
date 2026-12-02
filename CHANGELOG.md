@@ -20,6 +20,7 @@ v0.1.20), see [hc-tui's changelog](https://github.com/followcat/hc-tui/blob/main
 ### Fixed
 
 - `studio cast set` and `studio check add` now refuse `[[checks]]` in multi-repository and no-git studios, where the stage can't run them.
+- **Idle studio chrome animates more cheaply.** Spinners, queued-work cues and the opening card now share one 4 Hz animation clock, and animation-only frames reuse the composed Lot/Hollywood cells for that spinner phase instead of laying out those overlays again. The server also reuses an unchanged local `signals.jsonl` tail while sampling live roles, and appending to a large ledger scans only its tail chunk to detect a torn final line.
 
 ## 0.6.10 — 2026-12-02
 

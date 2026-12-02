@@ -8,6 +8,18 @@
 
 use std::time::{Duration, Instant};
 
+/// What kind of state change scheduled the current dirty frame.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum DirtyKind {
+    /// No runtime-scheduled dirt — direct test draws and inactive states.
+    #[default]
+    None,
+    /// Visible content changed.
+    Content,
+    /// Only a shared animation phase advanced.
+    Animation,
+}
+
 /// The redraw cap: one frame every ~16.7 ms.
 pub const FRAME: Duration = Duration::from_nanos(16_666_667);
 
@@ -24,6 +36,11 @@ pub struct Scheduler {
     pub armed: u64,
     /// Dirty requests taken, whether or not they armed a draw.
     marks: u64,
+    /// Visible-content revision. Animation-only dirt does not bump it,
+    /// so composed chrome can stay cached across spinner frames.
+    revision: u64,
+    /// The newest dirty reason not yet consumed by a draw.
+    dirty_kind: DirtyKind,
 }
 
 impl Scheduler {
@@ -36,6 +53,30 @@ impl Scheduler {
     /// "immediately allowed" — still a scheduled draw, not a sleep.
     pub fn mark_dirty(&mut self, now: Instant) {
         self.marks += 1;
+        self.revision = self.revision.wrapping_add(1);
+        self.dirty_kind = DirtyKind::Content;
+        self.arm(now);
+    }
+
+    /// Only an animation phase changed. This schedules the frame but
+    /// keeps the content revision stable for composition caches.
+    pub fn mark_animation_dirty(&mut self, now: Instant) {
+        self.marks += 1;
+        self.dirty_kind = DirtyKind::Animation;
+        self.arm(now);
+    }
+
+    /// The dirty reason for the frame currently being composed.
+    pub fn dirty_kind(&self) -> DirtyKind {
+        self.dirty_kind
+    }
+
+    /// The structured content revision composition caches key on.
+    pub fn revision(&self) -> u64 {
+        self.revision
+    }
+
+    fn arm(&mut self, now: Instant) {
         if self.due.is_some() {
             return; // coalesced: an armed deadline covers new dirt
         }
@@ -58,6 +99,7 @@ impl Scheduler {
         self.last_draw = Some(now);
         self.due = None;
         self.draws += 1;
+        self.dirty_kind = DirtyKind::None;
     }
 
     /// A scheduled draw produced no output (identical frame): the dirt
@@ -65,6 +107,7 @@ impl Scheduler {
     /// change is not pushed a whole frame slot out.
     pub fn unarm(&mut self) {
         self.due = None;
+        self.dirty_kind = DirtyKind::None;
     }
 
     /// The loop is ending while dirt still waits on the frame cap:

@@ -3,6 +3,7 @@
 //! for its origin/main-shaped baseline and writes several megabytes of
 //! synthetic fixtures.
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::io::Write;
 use std::path::Path;
@@ -20,6 +21,9 @@ use serde_json::{Value, json};
 use tokio::io::{AsyncWriteExt, DuplexStream};
 
 use crate::daemon::{Inventory, Stage};
+use crate::reconcile::LiveTerminal;
+use crate::sample::Watched;
+use crate::signals;
 use crate::store::{self, Pending};
 use crate::test_support::TestDir;
 
@@ -84,6 +88,39 @@ fn append_line(path: &Path, line: Vec<u8>) {
     let mut file = fs::OpenOptions::new().append(true).open(path).unwrap();
     file.write_all(&line).unwrap();
     file.write_all(b"\n").unwrap();
+}
+
+fn start_producer(dir: &Path, terminal: &str, session: &str) {
+    store::append(dir, |_, _| {
+        Ok::<_, std::convert::Infallible>(Pending {
+            event: NewEvent::new(
+                EventBy::role("stage"),
+                EventKind::RoleStarted {
+                    role: "producer".into(),
+                    terminal: Some(terminal.into()),
+                    session_id: Some(session.into()),
+                    actor: Some(actor()),
+                    reason: None,
+                    prompt_hash: None,
+                },
+            ),
+            files: Vec::new(),
+        })
+    })
+    .unwrap();
+}
+
+fn fill_role_signal(dir: &Path, session: &str) {
+    let path = signals::signals_path(dir, "producer");
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let mut lines = String::new();
+    while lines.len() < signals::TAIL_BYTES as usize + 1024 {
+        lines.push_str(&format!(
+            "{{\"ts_ms\":1700000000000,\"session_id\":\"{session}\",\"event\":\"PreToolUse\",\"detail\":\"{}\"}}\n",
+            "s".repeat(700)
+        ));
+    }
+    fs::write(path, lines).unwrap();
 }
 
 fn fill_studio(dir: &Path, target: usize) {
@@ -189,11 +226,19 @@ async fn serve(stream: DuplexStream) {
             continue;
         }
         let request: Value = serde_json::from_slice(&frame.payload).unwrap();
-        let reply = serde_json::to_vec(&json!({
-            "jsonrpc": "2.0", "id": request["id"],
-            "error": {"code": -32000, "message": "refused"},
-        }))
-        .unwrap();
+        let reply = if request["method"] == "terminal.read" {
+            serde_json::to_vec(&json!({
+                "jsonrpc": "2.0", "id": request["id"],
+                "result": {"text": "", "complete": true, "how": "screen"},
+            }))
+            .unwrap()
+        } else {
+            serde_json::to_vec(&json!({
+                "jsonrpc": "2.0", "id": request["id"],
+                "error": {"code": -32000, "message": "refused"},
+            }))
+            .unwrap()
+        };
         write
             .write_all(&Frame::data(0, reply).encode())
             .await
@@ -266,6 +311,7 @@ fn perf_totals() -> store::LedgerReadStats {
             total.bytes_read += stats.bytes_read;
             total.events_parsed += stats.events_parsed;
             total.events_reduced += stats.events_reduced;
+            total.tail_scan_bytes += stats.tail_scan_bytes;
             total.nanos += stats.nanos;
             total
         },
@@ -323,4 +369,89 @@ async fn synthetic_nine_studio_tick_measurement() {
         );
     }
     assert!(after.bytes_read < before.bytes_read / 10);
+}
+
+async fn measure_live_samples(base: &Path, cache: bool) -> (signals::TailReadStats, u128) {
+    signals::tail_cache_set_enabled(cache);
+    let stage = perf_stage().await;
+    let mut names = Vec::new();
+    let mut terms = Vec::new();
+    for index in 0..20 {
+        let name = format!("acme-live-{}", index + 1);
+        names.push(name.clone());
+        terms.push(LiveTerminal {
+            name: format!("bl-{name}-producer"),
+            address: format!("live-t{index}"),
+            argv: Vec::new(),
+            cwd: "/home/user/acme-shop".into(),
+            labels: BTreeMap::from([("backlot.studio".into(), name)]),
+            ..Default::default()
+        });
+    }
+    // Warm the once-per-second sample gate, then measure the following
+    // scan over the same unchanged live terminal inventory.
+    for (index, name) in names.iter().enumerate() {
+        let dir = store::studio_dir(base, name);
+        let state = store::load_state(&dir).unwrap();
+        let watched = Watched {
+            dir: &dir,
+            state: &state,
+            role: "producer",
+            runner: "runner",
+            term: &terms[index],
+        };
+        stage
+            .sample_work(name, &watched, 1_700_000_000_000)
+            .await
+            .unwrap();
+    }
+    signals::tail_perf_reset();
+    let started = Instant::now();
+    for (index, name) in names.iter().enumerate() {
+        let dir = store::studio_dir(base, name);
+        let state = store::load_state(&dir).unwrap();
+        let watched = Watched {
+            dir: &dir,
+            state: &state,
+            role: "producer",
+            runner: "runner",
+            term: &terms[index],
+        };
+        stage
+            .sample_work(name, &watched, 1_700_000_001_000)
+            .await
+            .unwrap();
+    }
+    (signals::tail_perf_snapshot(), started.elapsed().as_nanos())
+}
+
+#[tokio::test(flavor = "current_thread")]
+#[ignore = "writes synthetic live-role fixtures and toggles the process cache"]
+async fn live_twenty_role_signals_tail_measurement() {
+    let base = TestDir::new("backlot-perf-live-signals");
+    for index in 0..20 {
+        let name = format!("acme-live-{}", index + 1);
+        let dir = store::studio_dir(&base, &name);
+        write_studio_created(&dir, &name);
+        start_producer(&dir, &format!("live-t{index}"), &format!("s-{index}"));
+        fill_role_signal(&dir, &format!("s-{index}"));
+    }
+
+    let (before, before_ns) = measure_live_samples(&base, false).await;
+    let (after, after_ns) = measure_live_samples(&base, true).await;
+    signals::tail_cache_set_enabled(true);
+    println!(
+        "live-signals roles=20 before_reads={} before_hits={} before_bytes={} before_ms={:.3} after_reads={} after_hits={} after_bytes={} after_ms={:.3}",
+        before.reads,
+        before.hits,
+        before.bytes_read,
+        before_ns as f64 / 1e6,
+        after.reads,
+        after.hits,
+        after.bytes_read,
+        after_ns as f64 / 1e6,
+    );
+    assert_eq!(after.hits, 20);
+    assert_eq!(after.bytes_read, 0);
+    assert!(before.bytes_read >= 20 * signals::TAIL_BYTES);
 }

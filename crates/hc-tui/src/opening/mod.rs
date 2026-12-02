@@ -22,7 +22,7 @@ use crate::chrome::text::{display_width, truncate_end};
 mod card;
 
 /// One animation frame of the one-time opening run.
-pub(crate) const FRAME: Duration = Duration::from_millis(80);
+pub(crate) const FRAME: Duration = crate::studio::glyphs::ANIMATION_TICK;
 /// Frames in the run (15 × 80 ms ≈ 1.2 s); the last frame is the
 /// static page.
 pub(crate) const OPENING_FRAMES: u8 = 15;

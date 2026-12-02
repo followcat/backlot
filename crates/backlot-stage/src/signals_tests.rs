@@ -73,6 +73,34 @@ fn tail_reads_only_the_last_window() {
     assert!(signals::tail(&dir.join("missing")).is_empty());
 }
 
+/// An unchanged signals file is served from the process cache: the
+/// second read does not open or read the file's bytes again. Appending
+/// changes len/mtime and forces exactly one fresh tail read.
+#[test]
+fn unchanged_tail_is_not_read_again() {
+    let dir = tmp();
+    let file = dir.join("signals.jsonl");
+    fs::write(&file, "{\"session_id\":\"s\",\"event\":\"Stop\"}\n").unwrap();
+    signals::tail_perf_reset();
+    let first = signals::tail(&file);
+    let second = signals::tail(&file);
+    assert_eq!(first, second);
+    let stats = signals::tail_perf_snapshot();
+    assert_eq!(stats.reads, 2);
+    assert_eq!(stats.hits, 1, "unchanged tail was read again");
+    assert_eq!(stats.bytes_read as usize, first.len());
+
+    fs::write(
+        &file,
+        format!("{first}{{\"session_id\":\"s\",\"event\":\"PreToolUse\"}}\n"),
+    )
+    .unwrap();
+    let _ = signals::tail(&file);
+    let stats = signals::tail_perf_snapshot();
+    assert_eq!(stats.hits, 1, "changed tail did not invalidate");
+    assert!(stats.bytes_read as usize > first.len());
+}
+
 /// Every event maps to its work state; a notification reads its
 /// type; an unmapped event reports no work.
 #[test]
