@@ -10,6 +10,10 @@ v0.1.20), see [hc-tui's changelog](https://github.com/followcat/hc-tui/blob/main
 
 ## Unreleased
 
+### Fixed
+
+- **`studio delete` now removes a studio's clean worktree even when the repository has submodules.** When git refuses to remove a clean worktree because it contains submodules (`studio delete` and `studio prune`, including `--member` workspace worktrees), backlot now retries once with `--force` after confirming `git status --porcelain` is clean; dirty worktrees and unmerged branches are still kept unless `--force` is passed.
+
 ## 0.6.4 — 2026-12-02
 
 ### Fixed
