@@ -676,7 +676,7 @@ impl Stage {
         start: &Start,
         area: &workareas::Area,
         now_ms: u64,
-    ) -> Result<Result<String, AreaFail>, Fail> {
+    ) -> Result<Result<(String, Vec<String>), AreaFail>, Fail> {
         let Some(machine) = state.studio.as_ref().and_then(|s| s.machine.as_deref()) else {
             return Ok(Err(AreaFail::Git("missing machine".into())));
         };
@@ -725,7 +725,7 @@ impl Stage {
             }
         };
         if start.no_git {
-            return Ok(Ok(start.repo.clone()));
+            return Ok(Ok((start.repo.clone(), Vec::new())));
         }
         let source = match workareas::resolve_clone_source(&start.repo) {
             Ok(source) => source,
@@ -737,6 +737,10 @@ impl Stage {
         let base_in = base.clone();
         let studio_in = studio.to_string();
         let area_in = area.clone();
+        let audit_in = match area {
+            workareas::Area::Task(task_id) => workareas::audit_base_for_task(state, task_id),
+            _ => None,
+        };
         let no_git = start.no_git;
         let ensured = tokio::task::spawn_blocking(move || {
             let remote = crate::driver::HcRemoteDriver::with_exec(
@@ -746,14 +750,17 @@ impl Stage {
             );
             let mut git = remote.owned_git();
             let repo = workareas::ensure_clone(&mut *git, &source, &base_in)?;
-            workareas::ensure(
+            workareas::ensure_with_audit(
                 &mut *git,
-                &studio_in,
-                &repo,
-                &[],
-                no_git,
-                Path::new(&base_in),
-                &area_in,
+                workareas::EnsureSpec {
+                    studio: &studio_in,
+                    repo: &repo,
+                    members: &[],
+                    no_git,
+                    dir: Path::new(&base_in),
+                    area: &area_in,
+                    audit_base: audit_in.as_ref(),
+                },
             )
         })
         .await
@@ -764,7 +771,7 @@ impl Stage {
                 "machine unreachable during work area setup",
             ));
         }
-        Ok(ensured.map(|p| p.to_string_lossy().into_owned()))
+        Ok(ensured.map(|o| (o.path.to_string_lossy().into_owned(), o.fallbacks)))
     }
 
     /// `terminal.kill` then `terminal.rm`, tolerating a terminal that
@@ -1280,21 +1287,43 @@ impl Stage {
                             Err(e) => return Err(e),
                         }
                     }
-                    None => workareas::ensure(
-                        &mut *self.driver.git(),
-                        studio,
-                        &start.repo,
-                        &start.members,
-                        start.no_git,
-                        dir,
-                        &area,
-                    )
-                    .map(|p| p.to_string_lossy().into_owned()),
+                    None => {
+                        let audit_base = match &area {
+                            workareas::Area::Task(task_id) => {
+                                workareas::audit_base_for_task(state, task_id)
+                            }
+                            _ => None,
+                        };
+                        workareas::ensure_with_audit(
+                            &mut *self.driver.git(),
+                            workareas::EnsureSpec {
+                                studio,
+                                repo: &start.repo,
+                                members: &start.members,
+                                no_git: start.no_git,
+                                dir,
+                                area: &area,
+                                audit_base: audit_base.as_ref(),
+                            },
+                        )
+                        .map(|o| (o.path.to_string_lossy().into_owned(), o.fallbacks))
+                    }
                 };
                 let cwd = match ensured {
-                    Ok(cwd) => {
+                    Ok((cwd, fallbacks)) => {
                         for kind in work_area_cleared_events(state, &start.role) {
                             record(dir, kind)?;
+                        }
+                        if !fallbacks.is_empty()
+                            && let workareas::Area::Task(task_id) = &area
+                            && let Some(t) = state.tasks.get(task_id)
+                            && t.audit_for.is_some()
+                        {
+                            crate::supervisor_review::record_audit_fallback(
+                                dir,
+                                &t.acceptance,
+                                &fallbacks,
+                            );
                         }
                         cwd
                     }

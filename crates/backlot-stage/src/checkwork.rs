@@ -108,7 +108,7 @@ pub(crate) fn remove_tree(git: &mut GitRun<'_>, repo: &str, work: &Path) {
 }
 
 /// The delivery's end SHA from its recorded `sha..sha` range.
-fn end_sha(commits: &str) -> Option<&str> {
+pub(crate) fn end_sha(commits: &str) -> Option<&str> {
     commits
         .rsplit_once("..")
         .map(|(_, b)| b.trim())
