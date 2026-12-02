@@ -374,27 +374,39 @@ fn fmt_task_calls(t: Option<BuildActorTaskCalls>) -> String {
     }
 }
 
-fn push_calls_row(
-    out: &mut String,
-    name: &str,
-    build: &str,
-    audit: &str,
-    prod: &str,
-    dir: &str,
-    wri: &str,
-    sup: &str,
-    task: &str,
-) {
+struct CallsCols<'a> {
+    build: &'a str,
+    audit: &'a str,
+    prod: &'a str,
+    dir: &'a str,
+    wri: &'a str,
+    sup: &'a str,
+    task: &'a str,
+}
+
+impl CallsCols<'static> {
+    const NA: Self = Self {
+        build: "n/a",
+        audit: "n/a",
+        prod: "n/a",
+        dir: "n/a",
+        wri: "n/a",
+        sup: "n/a",
+        task: "n/a",
+    };
+}
+
+fn push_calls_row(out: &mut String, name: &str, c: CallsCols<'_>) {
     let line = format!(
         "{}  {:>9}  {:>9} {:>9} {:>9} {:>9} {:>8}  {:>17}",
         pad_left_col(name, 16),
-        build,
-        audit,
-        prod,
-        dir,
-        wri,
-        sup,
-        task,
+        c.build,
+        c.audit,
+        c.prod,
+        c.dir,
+        c.wri,
+        c.sup,
+        c.task,
     );
     push_line(out, &line);
 }
@@ -408,35 +420,37 @@ fn push_calls_section(out: &mut String, report: &MetricsReport) {
     push_calls_row(
         out,
         "studio",
-        "build",
-        "audit",
-        "prod",
-        "dir",
-        "wri",
-        "sup",
-        "task(p50/p90/max)",
+        CallsCols {
+            build: "build",
+            audit: "audit",
+            prod: "prod",
+            dir: "dir",
+            wri: "wri",
+            sup: "sup",
+            task: "task(p50/p90/max)",
+        },
     );
     for s in &report.studios {
         match &s.calls {
             Some(c) => push_calls_row(
                 out,
                 &s.studio,
-                &fmt_call_turn(Some(c.build_actor)),
-                &fmt_call_turn(Some(c.audit_actor)),
-                &fmt_call_turn(Some(c.producer)),
-                &fmt_call_turn(Some(c.director)),
-                &fmt_call_turn(Some(c.writer)),
-                &fmt_call_turn(Some(c.supervisor)),
-                &fmt_task_calls(Some(c.build_actor_per_accepted_task)),
+                CallsCols {
+                    build: &fmt_call_turn(Some(c.build_actor)),
+                    audit: &fmt_call_turn(Some(c.audit_actor)),
+                    prod: &fmt_call_turn(Some(c.producer)),
+                    dir: &fmt_call_turn(Some(c.director)),
+                    wri: &fmt_call_turn(Some(c.writer)),
+                    sup: &fmt_call_turn(Some(c.supervisor)),
+                    task: &fmt_task_calls(Some(c.build_actor_per_accepted_task)),
+                },
             ),
-            None => push_calls_row(
-                out, &s.studio, "n/a", "n/a", "n/a", "n/a", "n/a", "n/a", "n/a",
-            ),
+            None => push_calls_row(out, &s.studio, CallsCols::NA),
         }
     }
     match &report.all.calls {
         Some(a) => push_all_calls_rows(out, a),
-        None => push_calls_row(out, "ALL", "n/a", "n/a", "n/a", "n/a", "n/a", "n/a", "n/a"),
+        None => push_calls_row(out, "ALL", CallsCols::NA),
     }
     if report
         .all
@@ -452,13 +466,15 @@ fn push_all_calls_rows(out: &mut String, a: &AggregateCallsMetrics) {
     push_calls_row(
         out,
         "ALL",
-        &fmt_call_turn(a.build_actor),
-        &fmt_call_turn(a.audit_actor),
-        &fmt_call_turn(a.producer),
-        &fmt_call_turn(a.director),
-        &fmt_call_turn(a.writer),
-        &fmt_call_turn(a.supervisor),
-        &fmt_task_calls(a.build_actor_per_accepted_task),
+        CallsCols {
+            build: &fmt_call_turn(a.build_actor),
+            audit: &fmt_call_turn(a.audit_actor),
+            prod: &fmt_call_turn(a.producer),
+            dir: &fmt_call_turn(a.director),
+            wri: &fmt_call_turn(a.writer),
+            sup: &fmt_call_turn(a.supervisor),
+            task: &fmt_task_calls(a.build_actor_per_accepted_task),
+        },
     );
     if let Some(hw) = a.hollywood {
         push_line(
