@@ -10,6 +10,30 @@ v0.1.20), see [hc-tui's changelog](https://github.com/followcat/hc-tui/blob/main
 
 ## Unreleased
 
+## 0.6.15 — 2026-12-03
+
+### Added
+
+- **`metrics` counts quality the way the supervisor sees it.** `first_pass_rate` now needs the director's accept on delivery 1 *and* no supervision send-back; the old director-only number stays as `director_first_pass_rate`.
+- **Design-quality counters (`design`):** signed designs, rounds to sign, person inputs per round, and halts, requirement versions and design revisions after sign-off.
+- **Per-role tokens (`tokens`):** at each turn end the stage reads numeric usage from the runner's own session file (Devin, Command Code, Claude, Codex). Totals are per role and per bucket, with costs when a `[prices]` table is set. A runner whose usage cannot be read shows `null`, never 0; agy is not read yet.
+
+### Changed
+
+- **`backlot check-run` runs declared checks outside the role guard,** with the same environment as delivery checks. Actors can now run git-touching test suites before they deliver. Prompts tell roles to use `check-run` for declared checks rather than copying a check's command into their shell.
+
+## 0.6.14 — 2026-12-03
+
+### Fixed
+
+- **An agent's own prose no longer reads as a rate limit.** `try again in`, `try again at` and `retry after` now count only with a wait right after them (`30s`, `3:00 pm`, `a few minutes`). A Devin actor whose delivery summary said "retry after flush" was held as rate limited and would have been sent `continue` after it had delivered.
+
+## 0.6.13 — 2026-12-02
+
+### Fixed
+
+- **Roles are no longer marked rate limited by a usage meter.** Devin 3000.16 prints `Pro · 78% remaining (resets in …)` when it starts, and agy's `Models & Quota` panel labels its meters `Weekly Limit Remaining`. The stage read both as a limit: freshly started Devin roles were held and nudged with `continue`, and an agy role with its quota panel open was raised to you as "weekly limit exhausted". A `% remaining` meter now counts only at 0 %, and an open agy quota panel counts only when one of its meters is at 0 % (a weekly one still goes to you at once).
+
 ## 0.6.12 — 2026-12-02
 
 ### Added
