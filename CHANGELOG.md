@@ -14,6 +14,10 @@ v0.1.20), see [hc-tui's changelog](https://github.com/followcat/hc-tui/blob/main
 
 - **Hollywood and the agent skill now say that a studio's repositories are fixed when it is created**, and show how to pass several with `--member` and `--new-repo`. Hollywood also points you at a role's connection card when you ask why the role waits.
 
+### Fixed
+
+- **`studio delete` now removes a studio's clean worktree even when the repository has submodules.** When git refuses to remove a clean worktree because it contains submodules (`studio delete` and `studio prune`, including `--member` workspace worktrees), backlot now retries once with `--force` after confirming `git status --porcelain` is clean; dirty worktrees and unmerged branches are still kept unless `--force` is passed.
+
 ## 0.6.4 — 2026-12-02
 
 ### Fixed
