@@ -1111,7 +1111,7 @@ fn live_notice_idle_gated_per_role_and_no_repeat_after_restart() {
         assert!(dir_msgs[1].1.contains("House rules changed (revision 2):"));
         assert!(dir_msgs[1].1.contains("dir-only"));
 
-        // Verify payload-path dedup prevents re-queuing even if .notified.json is lost.
+        // Verify payload-path dedup prevents re-queuing even if .notified.json lags at rev 1.
         let sstate_after_rev2 = store::load_state(&sdir).unwrap();
         let rev2_hr: Vec<_> = sstate_after_rev2
             .messages
@@ -1123,13 +1123,21 @@ fn live_notice_idle_gated_per_role_and_no_repeat_after_restart() {
             .collect();
         assert_eq!(rev2_hr.len(), 1, "{rev2_hr:?}");
         assert_eq!(rev2_hr[0].source_seq, None);
-        house_rule::record_studio_role_revision(&base, "acme-shop", "director", 1).unwrap();
+        let notified_file = house_rule::rules_dir(&base).join(".notified.json");
+        let saved_notified = fs::read(&notified_file).unwrap();
+        fs::write(
+            &notified_file,
+            r#"{"studios":{"acme-shop":{"director":1}},"hollywood":0}"#,
+        )
+        .unwrap();
         assert!(
             house_rule::owed_studio_notices(&base, "acme-shop", &sstate_after_rev2, &terms)
                 .unwrap()
                 .is_empty(),
             "payload path messages/house-rules-rev2-director.md should dedup"
         );
+        fs::write(&notified_file, saved_notified).unwrap();
+        fs::set_permissions(&notified_file, fs::Permissions::from_mode(0o600)).unwrap();
 
         // Hollywood live notice check across idle gate & restart: add a hollywood rule at rev 3.
         house_rule::apply_card(
