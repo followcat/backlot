@@ -13,12 +13,14 @@ mod lines_ledger;
 pub(crate) use draw::{SheetRender, render_with_shadow};
 pub(crate) use lines::lines_for;
 
+use std::cell::RefCell;
+
 use backlot_model::state::StudioState;
 
 use crate::studio::StudioKey;
 
 /// The sheet's tab ids — `Tab` cycles, `1`–`3` jump (S2 §3).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) enum SheetTab {
     /// `1 Overview & Casts`: title, status, acceptance, the
     /// dependency chain and every cast entry.
@@ -82,6 +84,14 @@ pub(crate) struct SheetView {
     pub tell: crate::hollywood::InlineTellState,
 }
 
+/// One composed modal frame, kept so a spinner-only repaint does not
+/// lay out the sheet again.
+pub(crate) struct SheetFrameCache {
+    pub key: u64,
+    pub buf: ratatui::buffer::Buffer,
+    pub render: SheetRender,
+}
+
 /// The whole client-local sheet state.
 pub(crate) struct Sheet {
     /// The studio the sheet reads — a local `None` machine or the
@@ -106,6 +116,8 @@ pub(crate) struct Sheet {
     pub records: Option<Result<Vec<serde_json::Value>, String>>,
     /// The `o`-opened report — drawn over the tab body.
     pub view: Option<SheetView>,
+    /// Interior-mutable composition cache; rendering takes `&Sheet`.
+    pub render_cache: RefCell<Option<SheetFrameCache>>,
     /// The fetch generation for an `o` read in flight — a second `o`
     /// or a close retires the earlier one.
     pub view_epoch: u64,
@@ -123,6 +135,7 @@ impl Sheet {
             status: None,
             records: None,
             view: None,
+            render_cache: RefCell::new(None),
             view_epoch: 0,
         }
     }

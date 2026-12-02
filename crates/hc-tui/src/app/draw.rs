@@ -8,7 +8,8 @@
 //! dirty one repaints only the rows the render state reports, so one
 //! dirty pane among many costs its share of the frame's cell work.
 
-use std::sync::atomic::Ordering;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Instant;
 
 use hc_vt::{CellColor, CursorShape, Rgb, Wide};
@@ -20,7 +21,7 @@ use ratatui::widgets::{Paragraph, Widget};
 use super::pane::Paint;
 pub(crate) use super::pane_geometry::pane_inner;
 use super::pane_geometry::{inner_for, pane_infos, split_borders};
-use super::{App, Mode};
+use super::{App, Mode, Probe};
 
 #[path = "draw_overlays.rs"]
 mod draw_overlays;
@@ -58,6 +59,17 @@ pub(crate) struct CursorWish {
 /// `render_shell`; the attached pane's VT grid fills `pane_surface`'s
 /// inner rect under the reference pane-chrome rules; the mode bar
 /// overlays the pane surface's last row outside Terminal mode.
+fn probe_add(_probe: &Arc<Probe>, slot: &AtomicU64, started: Instant) {
+    slot.fetch_add(
+        started.elapsed().as_nanos().min(u64::MAX as u128) as u64,
+        Ordering::Relaxed,
+    );
+}
+
+fn probe_shell_time(app: &App, started: Instant) {
+    probe_add(&app.probe, &app.probe.shell_ns, started);
+}
+
 pub fn draw(app: &mut App, frame: &mut ratatui::Frame, _now: Instant) {
     let area = frame.area();
     let buf = frame.buffer_mut();
@@ -235,6 +247,7 @@ pub fn draw(app: &mut App, frame: &mut ratatui::Frame, _now: Instant) {
             && app.focus.modals.is_empty(),
         tree_remembered: app.tree_remembered.as_ref(),
     };
+    let shell_started = Instant::now();
     app.hit_map = crate::chrome::render::render_shell(
         buf,
         layout,
@@ -242,6 +255,7 @@ pub fn draw(app: &mut App, frame: &mut ratatui::Frame, _now: Instant) {
         &app.shell,
         state,
     );
+    probe_shell_time(app, shell_started);
 
     let pane_infos = pane_infos(app, layout.pane_surface);
     // Resolved before the cache borrow: the border/title lookups read
@@ -346,6 +360,7 @@ pub fn draw(app: &mut App, frame: &mut ratatui::Frame, _now: Instant) {
     // Cache-blitted pane surfaces — their wide-tail slots arrive
     // pre-marked, so the final marking pass can skip their interiors.
     let mut cached_rects = Vec::with_capacity(pane_infos.len());
+    let panes_started = Instant::now();
     for info in &pane_infos {
         let Some((content, track, scroll)) = app
             .displayed_pane(&info.id)
@@ -439,6 +454,7 @@ pub fn draw(app: &mut App, frame: &mut ratatui::Frame, _now: Instant) {
             info.is_focused,
         );
     }
+    probe_add(&probe, &probe.pane_ns, panes_started);
     // U2: the opening page covers the pane surface while it is up —
     // the terminals beneath stay attached, overlays still paint on top.
     if app.opening_visible() {
@@ -461,8 +477,10 @@ pub fn draw(app: &mut App, frame: &mut ratatui::Frame, _now: Instant) {
         // plays its animation when it is finally judged.
         app.opening_finish_anim();
     }
+    let overlays_started = Instant::now();
     let (mode_bar, overlay_painted) = draw_overlays::render_overlays_and_cursor(
         app,
+        &machines,
         buf,
         area,
         &layout,
@@ -471,6 +489,7 @@ pub fn draw(app: &mut App, frame: &mut ratatui::Frame, _now: Instant) {
         cursor,
         pane_overlay_flatten,
     );
+    probe_add(&probe, &probe.overlay_ns, overlays_started);
     // Any overlay composited over a pane surface may have written over a
     // wide-tail slot — a full rescan is required. Without overlays the
     // cache-blitted interiors are already marked and the walk skips them.

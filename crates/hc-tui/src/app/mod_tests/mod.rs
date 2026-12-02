@@ -9,6 +9,7 @@ mod cast_closed_line;
 mod cast_edit;
 mod cast_reopen_picker;
 mod chrome_marks;
+mod client_perf;
 mod closing;
 mod delete_studio;
 mod delete_studio_preconfirm;
