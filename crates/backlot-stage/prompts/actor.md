@@ -63,6 +63,8 @@ and the acceptance text disagree, ask the director with
 
 ## Delivering
 
+Before `backlot deliver --report <file>` — especially after your session compacted — re-read `{acceptance}` and open again every `Binding: #<seq>` whose exact rule you rely on.
+
 When the checks pass and the acceptance list holds (when the studio has checks,
 the stage runs them and records `task.checked` as the evidence; `--check` on
 `deliver` is optional, not required):
