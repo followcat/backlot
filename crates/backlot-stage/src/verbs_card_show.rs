@@ -34,6 +34,10 @@ pub(crate) fn card_show(base: &Path, env: &Env, id: u64) -> Result<CardShowResul
             let current = crate::repo_note::entry_digest(base, repo, entry_id);
             hollywood::stale_repo_note(&card.action, &card.base, current.as_deref())
         }
+        CardAction::HouseRule { id, .. } => {
+            let current = crate::house_rule::rule_revision(base, id);
+            hollywood::stale_house_rule(&card.action, &card.base, current)
+        }
         _ => studio_state(base, card.action.studio()).ok().and_then(|s| {
             hollywood::stale(&card.action, &card.base, s.as_ref())
                 .or_else(|| {
@@ -331,6 +335,25 @@ pub(crate) fn format_card_show(res: &CardShowResult) -> String {
     } = &res.action
     {
         let _ = write!(out, "\nrepo: {repo}\nentry: {entry_id}\nnote:\n{text}");
+    }
+    if let CardAction::HouseRule {
+        id,
+        op,
+        roles,
+        kinds,
+        text,
+        ..
+    } = &res.action
+    {
+        let kinds_str = kinds.as_ref().map_or_else(
+            || "all".to_string(),
+            |ks| ks.iter().map(|k| k.as_str()).collect::<Vec<_>>().join(","),
+        );
+        let _ = write!(
+            out,
+            "\nrule: {id} ({op})\nroles: {}\nkinds: {kinds_str}\ntext:\n{text}",
+            roles.join(",")
+        );
     }
     if let CardAction::Dispute {
         task,

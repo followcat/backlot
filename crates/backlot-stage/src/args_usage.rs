@@ -16,6 +16,7 @@ pub(crate) const U_ASK: &str = "usage: backlot ask --file <f>
 pub(crate) const U_TELL: &str = "usage: backlot tell <role> (--file <f> | --text <msg> | --stdin) [--ask | --note]\n       backlot tell hollywood (\"<text>\" | --text <msg> | --stdin) [--about <studio>]";
 pub(crate) const U_DECIDE: &str = "usage: backlot decide --id AD-<n> --file <path> [--supersedes AD-<m>] [--notify <roles>|active-actors]";
 pub(crate) const U_REPO_NOTE: &str = "usage: backlot repo-note propose --id <slug> --text <text> --why <reason>\n       backlot repo-note show [--repo <path>]\n       backlot repo-note remove --id <slug> [--repo <path>]";
+pub(crate) const U_HOUSE_RULE: &str = "usage: backlot house-rule list [--json]\n       backlot house-rule show <id> [--json]\n       backlot house-rule disable|enable|remove <id>";
 pub(crate) const U_MSG: &str = "usage: backlot msg show <seq> [--json]\n       backlot --remote <host> msg show <seq> [--json]";
 pub(crate) const U_PROGRESS: &str = "usage: backlot progress [--kind finding|decision|milestone] (<line> | --file <f> | --text <msg> | --stdin)";
 pub(crate) const U_TASK: &str = "usage: backlot task new --title <t> --kind <k> --acceptance-file <f> [--depends-on <id>...] [--supervised]\n       backlot task supervise --task <id>\n       backlot task pause|resume|abandon|takeover --task <id> --reason <r>";

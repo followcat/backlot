@@ -61,7 +61,7 @@ pub(crate) fn rank(m: &HMessage) -> u8 {
         Some("attention") => 4,
         Some("finished") => 5,
         Some("recovered") => 6,
-        Some("coach") => 7,
+        Some("coach") | Some("house-rules") => 7,
         _ => 8,
     }
 }

@@ -128,7 +128,7 @@ pub(crate) fn entry_digest(base: &Path, repo: &str, entry_id: &str) -> Option<St
     entry_sha256(sections.get(entry_id))
 }
 
-fn ensure_dir_0700(dir: &Path) -> Result<(), Fail> {
+pub(crate) fn ensure_dir_0700(dir: &Path) -> Result<(), Fail> {
     fs::create_dir_all(dir).map_err(|e| Fail::refused(format!("{}: {e}", dir.display())))?;
     #[cfg(unix)]
     {
@@ -138,7 +138,7 @@ fn ensure_dir_0700(dir: &Path) -> Result<(), Fail> {
     Ok(())
 }
 
-fn write_atomic_0600(path: &Path, bytes: &[u8]) -> Result<(), Fail> {
+pub(crate) fn write_atomic_0600(path: &Path, bytes: &[u8]) -> Result<(), Fail> {
     let parent = path
         .parent()
         .ok_or_else(|| Fail::refused("invalid repo-notes path"))?;

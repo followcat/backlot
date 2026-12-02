@@ -96,6 +96,7 @@ fn verb_name(cmd: &Cmd) -> &'static str {
         Cmd::AskAcknowledge { .. } => "ask acknowledged",
         Cmd::CastSuggest { .. } => "cast --suggest",
         Cmd::Hollywood(_) | Cmd::TellHollywood { .. } => "hollywood",
+        Cmd::HouseRule(_) => "house-rule",
         Cmd::Metrics { .. } => "metrics",
         Cmd::Digest { .. } => "digest",
         Cmd::Runners { .. } => "runners",

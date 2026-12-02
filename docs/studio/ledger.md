@@ -13,6 +13,7 @@ $XDG_STATE_HOME/backlot/<core id>/
   live.json           fresh per-role work samples and aggregated accounts summary
   accounts.json       persistent quota-stall state (`backlot-accounts/1`) across restarts
   repo-notes/<hash>.md  machine-local `0600` notes per canonical repository (from applied `repo_note` cards; never written inside the target repo)
+house-rules/<id>.json machine-local `0600` house rules (with `.meta.json` revision counter and `.notified.json` delivery watermarks)
   studios/<studio>/
     events.jsonl      append-only log, the source of truth
     events.lock       flock for appends
@@ -195,6 +196,10 @@ event kinds:
   by `director`, `producer`, or `user`. Inbox delivery and `pending_tell` skip it; the stage consumes it
   once (`source_seq`) to propose a `CardAction::RepoNote` on Hollywood's ledger so studio roles never
   write `hollywood/events.jsonl`.
+- **`purpose = "house_rules"`:** stage-queued idle-gated live notice (`to: <role>`, `source_seq: None`,
+  deduped by payload file `messages/house-rules-rev<N>-<role>.md`) when a live role's active
+  house-rule set changes; dropped as stale if superseded by a newer queued `house_rules` notice, the
+  role becomes unwanted, or the studio finishes.
 
 `message.queued` may carry `source_seq`, the seq of the ledger event it was generated from. The
 stage's automatic notices — a delivery to whoever cast the task, a `changes_requested` review to
@@ -391,8 +396,9 @@ message to the producer (R26).
 A card's **base** is the fact it was proposed against — `studio_absent` for `studio-new`,
 `person_held`/`person_closed` for `close`/`reopen`, `task_priority { was }` for `priority`,
 `task_status { was }` for `pause`/`resume`/`abandon`, `cast_seq { was }` for `cast`,
-`studio_finished` for `reopen-studio`, `studio_not_finished { tasks }` for `finish-studio`, and `repo_note_entry { repo, entry_id, prev_sha256 }` for
+`studio_finished` for `reopen-studio`, `studio_not_finished { tasks }` for `finish-studio`, `repo_note_entry { repo, entry_id, prev_sha256 }` for
 `repo-note` (keyed per `(repo, entry_id)` so distinct notes applied together do not stale each
+other), and `house_rule_revision { id, prev_revision }` for `house-rule` (keyed per rule `id` so distinct rules apply cleanly in batch; card event keeps full scope, text, and why).
 other while same-entry updates supersede open cards). The reducer holds cards by seq; staleness is a
 pure read of the card against the studio's state, checked at apply time (a moved base records
 `card.stale` instead of `card.applied`) and again when the stage executes an applied card.

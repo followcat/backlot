@@ -256,6 +256,7 @@ fn person_only_actions_sync_with_code_guards_and_render_into_prompts() {
         CliVerb::StudioCheck,
         CliVerb::StudioCoach,
         CliVerb::RepoNoteAdmin,
+        CliVerb::HouseRuleAdmin,
         CliVerb::Approve { person: "director" },
     ];
     for verb in verbs {
@@ -375,6 +376,9 @@ fn person_only_actions_sync_with_code_guards_and_render_into_prompts() {
         "machine install host-b",
         "repo-note show",
         "repo-note remove --id r1",
+        "house-rule disable r1",
+        "house-rule enable r1",
+        "house-rule remove r1",
         "ask acknowledged --person producer --target 1",
     ] {
         let err = refused(&prod_env, cmd_line);

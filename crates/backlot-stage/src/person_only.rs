@@ -21,6 +21,7 @@ pub(crate) enum GuardKind {
     StudioCheck,
     StudioCoach,
     RepoNoteAdmin,
+    HouseRuleAdmin,
     Approve,
     StudioCastAndRecast,
     StudioLifecycle,
@@ -44,6 +45,7 @@ impl GuardKind {
             CliVerb::StudioCheck => Self::StudioCheck,
             CliVerb::StudioCoach => Self::StudioCoach,
             CliVerb::RepoNoteAdmin => Self::RepoNoteAdmin,
+            CliVerb::HouseRuleAdmin => Self::HouseRuleAdmin,
             CliVerb::Approve { .. } => Self::Approve,
         }
     }
@@ -112,6 +114,10 @@ pub(crate) const ENTRIES: &[PersonOnlyEntry] = &[
     PersonOnlyEntry {
         kind: GuardKind::RepoNoteAdmin,
         bullet: "Show or remove approved repository notes directly (`backlot repo-note show`, `backlot repo-note remove --id <n>`; propose notes with `backlot repo-note propose --id <n> --text <r> --why <r>`).",
+    },
+    PersonOnlyEntry {
+        kind: GuardKind::HouseRuleAdmin,
+        bullet: "Modify approved house rules (`backlot house-rule disable <n>`, `backlot house-rule enable <n>`, `backlot house-rule remove <n>`; anyone may read with `backlot house-rule list`, `backlot house-rule show <n>`).",
     },
     PersonOnlyEntry {
         kind: GuardKind::AskAcknowledge,

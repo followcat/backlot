@@ -154,12 +154,32 @@ fn contains_bearer_or_pem(text: &str) -> bool {
 /// Static safety check for repo notes: non-empty, <= 1024 bytes, printable text,
 /// and free of obvious secrets, private keys, or DSNs with embedded credentials.
 pub fn check_text_safe(text: &str) -> Result<(), String> {
+    check_text_safe_with("repo-note text", text, None, Some(MAX_NOTE_BYTES))
+}
+
+/// Shared safety check for machine-local prompt-injected text: non-empty, optional
+/// char/byte caps, printable text, no `<!--` markers, no `#`-prefixed headings,
+/// and free of obvious secrets, private keys, or DSNs with embedded credentials.
+pub(crate) fn check_text_safe_with(
+    label: &str,
+    text: &str,
+    max_chars: Option<usize>,
+    max_bytes: Option<usize>,
+) -> Result<(), String> {
     if text.trim().is_empty() {
-        return Err("repo-note text must not be empty".into());
+        return Err(format!("{label} must not be empty"));
     }
-    if text.len() > MAX_NOTE_BYTES {
+    if let Some(limit) = max_chars {
+        let count = text.chars().count();
+        if count > limit {
+            return Err(format!("{label} exceeds {limit} chars (got {count})"));
+        }
+    }
+    if let Some(limit) = max_bytes
+        && text.len() > limit
+    {
         return Err(format!(
-            "repo-note text exceeds {MAX_NOTE_BYTES} bytes (got {})",
+            "{label} exceeds {limit} bytes (got {})",
             text.len()
         ));
     }
@@ -167,18 +187,17 @@ pub fn check_text_safe(text: &str) -> Result<(), String> {
         .chars()
         .any(|c| c.is_control() && !matches!(c, '\n' | '\r' | '\t'))
     {
-        return Err("repo-note text cannot contain control characters".into());
+        return Err(format!("{label} cannot contain control characters"));
     }
     if text.contains("<!--") {
-        return Err(
-            "repo-note text rejected: cannot contain HTML/card marker comments (`<!--`)".into(),
-        );
+        return Err(format!(
+            "{label} rejected: cannot contain HTML/card marker comments (`<!--`)"
+        ));
     }
     if text.lines().any(|line| line.trim_start().starts_with('#')) {
-        return Err(
-            "repo-note text rejected: lines cannot start with `#` (would forge markdown sections)"
-                .into(),
-        );
+        return Err(format!(
+            "{label} rejected: lines cannot start with `#` (would forge markdown sections)"
+        ));
     }
     let lower = text.to_ascii_lowercase();
     if contains_uri_credentials(text)
@@ -186,10 +205,9 @@ pub fn check_text_safe(text: &str) -> Result<(), String> {
         || contains_kv_secret(&lower)
         || contains_bearer_or_pem(text)
     {
-        return Err(
-            "repo-note text rejected: appears to contain a secret, token, or DSN with credentials"
-                .into(),
-        );
+        return Err(format!(
+            "{label} rejected: appears to contain a secret, token, or DSN with credentials"
+        ));
     }
     Ok(())
 }

@@ -106,6 +106,7 @@ file, a dry-run command or the card request text, and tell the person.
 - Start, stop, adopt, or manage the server (`backlot server start`, `run`, `stop`, `adopt`, `service`).
 - Install or update backlot on a machine (`backlot machine install <machine>`).
 - Show or remove approved repository notes directly (`backlot repo-note show`, `backlot repo-note remove --id <n>`; propose notes with `backlot repo-note propose --id <n> --text <r> --why <r>`).
+- Modify approved house rules (`backlot house-rule disable <n>`, `backlot house-rule enable <n>`, `backlot house-rule remove <n>`; anyone may read with `backlot house-rule list`, `backlot house-rule show <n>`).
 - Acknowledge a user ask (`backlot ask acknowledged --person <role> --target <seq>`).
 - Protected-branch, default-branch, tag, unrecorded/new-remote, `--all`/`--branches`/glob/matching/detached git pushes and `gh pr create` (prepare a user card with `backlot ask --run --why <r> -- git push`), plus hard-refused outward commands (force/delete/mirror pushes, mutating `gh`, `hc` control, sockets/daemons, `npm publish`/`cargo publish`). Connections to a new host (`ssh`, `scp`, remote `rsync`) need the person's one-time connection card per role (`backlot ask --remote <host> --why <r>`); tunnels, port forwarding, `ProxyCommand`, and background masters stay refused.
 <!-- person-only:end -->

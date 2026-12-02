@@ -111,7 +111,7 @@ pub fn body_named(items: &[OutItem], dir: &Path, name_dir: &Path) -> String {
                 // A stage-written notice: inline the body it wrote. A
                 // `prompt` notice is the stage's own words too and inlines
                 // the same way, so a digest carries the line itself.
-                (_, Some(f)) if m.purpose.as_deref() == Some("prompt") => {
+                (_, Some(f)) if matches!(m.purpose.as_deref(), Some("prompt" | "house_rules")) => {
                     match fs::read_to_string(dir.join(f)) {
                         Ok(text) => {
                             out.push_str(text.trim_end());

@@ -202,6 +202,21 @@ pub(crate) fn run_stdin_with_host(
         Cmd::Hollywood(..) | Cmd::Card(..) | Cmd::TellHollywood { .. } => {
             return crate::hwood::run(common, cmd, env);
         }
+        Cmd::HouseRule(hcmd) => {
+            if matches!(
+                hcmd,
+                crate::args::HouseRuleCmd::Disable { .. }
+                    | crate::args::HouseRuleCmd::Enable { .. }
+                    | crate::args::HouseRuleCmd::Remove { .. }
+            ) {
+                crate::proc_guard::check_cli_gate(
+                    crate::proc_guard::CliVerb::HouseRuleAdmin,
+                    &common,
+                    env,
+                )?;
+            }
+            return crate::house_rule::cli(&common, hcmd, env);
+        }
         Cmd::PermsRevoke { .. } => {
             crate::proc_guard::check_cli_gate(
                 crate::proc_guard::CliVerb::PermsRevoke,

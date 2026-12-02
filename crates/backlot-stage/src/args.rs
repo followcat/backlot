@@ -197,6 +197,8 @@ pub enum Cmd {
     },
     /// `repo-note propose|show|remove`: machine-local, repo-scoped operator notes.
     RepoNote(RepoNoteCmd),
+    /// `house-rule list|show|disable|enable|remove`: operator-approved house rules.
+    HouseRule(HouseRuleCmd),
     /// `progress "<line>"` / `progress --file <f>`: role's optional step update.
     Progress {
         source: TextSource,
@@ -539,6 +541,16 @@ pub enum RepoNoteCmd {
     },
 }
 
+/// Subcommands under `backlot house-rule`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum HouseRuleCmd {
+    List { json: bool },
+    Show { id: String, json: bool },
+    Disable { id: String },
+    Enable { id: String },
+    Remove { id: String },
+}
+
 /// Tail line of every command's usage text.
 pub const COMMON: &str = "  common: --studio <name> --as <role> --task <id> --session <s> --remote <t> --server <host>[/<session>] --via <agent>";
 
@@ -752,6 +764,7 @@ pub fn parse(args: &[String]) -> Result<(Common, Cmd), Fail> {
         "tell" => args_studio::tell(&mut common, &mut it),
         "decide" => args_decide::decide(&mut common, &mut it),
         "repo-note" => args_decide::repo_note(&mut common, &mut it),
+        "house-rule" => args_hwood::house_rule(&mut common, &mut it),
         "msg" => args_studio::msg(&mut common, &mut it),
         "progress" => args_studio::progress(&mut common, &mut it),
         "cast" => args_task::cast(&mut common, &mut it),

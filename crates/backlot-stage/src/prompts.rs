@@ -452,6 +452,17 @@ pub(crate) fn render_prompt(
         text.push_str(&render(RECAST, &fields));
     }
     text.push_str(mode_guidance(start.kind, state));
+    if let Some(base) = crate::repo_note::state_dir_from_studio_dir(&view.hub_studio_dir)
+        && let Ok((section, _)) =
+            crate::house_rule::prompt_section(&base, start.kind.name(), state.kind)
+        && !section.is_empty()
+    {
+        if !text.ends_with('\n') {
+            text.push('\n');
+        }
+        text.push('\n');
+        text.push_str(&section);
+    }
     text
 }
 

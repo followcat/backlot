@@ -117,6 +117,16 @@ const COMMANDS: &[Cmd] = &[
         subst: &[],
     },
     Cmd {
+        pick: "backlot house-rule list",
+        usage: U_HOUSE_RULE,
+        subst: &[],
+    },
+    Cmd {
+        pick: "backlot house-rule show",
+        usage: U_HOUSE_RULE,
+        subst: &[],
+    },
+    Cmd {
         pick: "backlot guide",
         usage: U_GUIDE,
         subst: &[],
@@ -225,6 +235,21 @@ pub fn agents_md() -> String {
     } else {
         format!("{prompt}\n{reference}")
     }
+}
+
+pub(crate) fn agents_md_for(base: &std::path::Path) -> (String, u64) {
+    let mut text = agents_md();
+    let (section, rev) =
+        crate::house_rule::prompt_section(base, backlot_model::hollywood::HOLLYWOOD, None)
+            .unwrap_or_default();
+    if !section.is_empty() {
+        if !text.ends_with('\n') {
+            text.push('\n');
+        }
+        text.push('\n');
+        text.push_str(&section);
+    }
+    (text, rev)
 }
 
 #[cfg(test)]

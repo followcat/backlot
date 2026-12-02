@@ -507,6 +507,24 @@ copies them into `<studio_dir>/repo-notes.md` (mode `0400`) and adds a prompt li
 The studio file is a disposable snapshot — editing it changes nothing, and the next start rewrites
 it from `<state_dir>/repo-notes/<hash>.md`.
 
+For lasting cross-studio role instructions approved on a `house-rule` card (`--roles producer,director,...`
+with optional `--kinds fix,...`, up to 20 enabled rules and 4 KB per role section), backlot stores
+each rule at `<state_dir>/house-rules/<id>.json` (`0600`) with a store-wide revision counter.
+Matching enabled rules are rendered directly into role prompts as `## House rules (revision N)`
+(and into Hollywood's `AGENTS.md` when scoped to `hollywood`), trigger `prompt changed` on resume,
+and send one idle-gated `"House rules changed (revision N): …"` message to live roles whose active
+rule set changed. Anyone may list or show rules; `disable`, `enable`, and `remove` are person-only:
+
+```sh
+backlot hollywood propose house-rule --id no-mocks --roles actor --kinds fix --text "Run tests against real fixtures." --why "person said never mock db" --as hollywood
+backlot hollywood propose house-rule --op retire --id no-mocks --why "covered in shipped prompt" --as hollywood
+backlot house-rule list
+backlot house-rule show no-mocks
+backlot house-rule disable no-mocks --as user
+backlot house-rule enable no-mocks --as user
+backlot house-rule remove no-mocks --as user
+```
+
 `backlot status` shows the studio's recorded state at any time:
 
 ```sh
@@ -1415,6 +1433,7 @@ default — one per core, overridable with `BACKLOT_STATE_DIR`. A studio named b
 config.toml                  optional [runner_env.<runner>] env for role terminals
 agent.env                  optional dotenv file merged under it, every runner
 repo-notes/<hash>.md       machine-local `0600` notes per canonical repository (from applied `repo-note` cards)
+house-rules/<id>.json      machine-local `0600` operator-approved house rules (plus `.meta.json` and `.notified.json`)
 studios/acme-shop/
   events.jsonl               the ledger: append-only, the source of truth
   events.lock                the flock every append takes

@@ -310,7 +310,10 @@ pub(crate) enum HRun {
 
 pub(crate) fn refresh_agents_md(hdir: &Path) -> Result<(), Fail> {
     let agents = hdir.join("AGENTS.md");
-    let want = crate::hwcli::agents_md();
+    let want = hdir
+        .parent()
+        .map(|base| crate::hwcli::agents_md_for(base).0)
+        .unwrap_or_else(crate::hwcli::agents_md);
     let unchanged = std::fs::read_to_string(&agents)
         .map(|cur| cur == want)
         .unwrap_or(false);
@@ -350,8 +353,11 @@ pub(crate) fn hprepare_launch_recast(
             .map_err(|e| Fail::refused(format!("hollywood dir: {e}")))?;
     }
     let agents = hdir.join("AGENTS.md");
-    std::fs::write(&agents, crate::hwcli::agents_md())
-        .map_err(|e| Fail::refused(format!("AGENTS.md: {e}")))?;
+    let body = hdir
+        .parent()
+        .map(|base| crate::hwcli::agents_md_for(base).0)
+        .unwrap_or_else(crate::hwcli::agents_md);
+    std::fs::write(&agents, body).map_err(|e| Fail::refused(format!("AGENTS.md: {e}")))?;
     if resume.is_none() && runner == "devin" {
         let mut line = crate::prompts::first_line(&agents);
         if let Some((old, new)) = recast {

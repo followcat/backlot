@@ -23,6 +23,7 @@ pub(crate) const PROMOTE_ITEMS: &[&str] = &[
     // keep the old core path pinned and read the server's live facts
     // through the symlink.
     "repo-notes",
+    "house-rules",
     "accounts.json",
     "machines",
     "live.json",

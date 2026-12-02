@@ -14,7 +14,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::event::{ActorIdentity, ApprovalDecision, EventBy, Finding, Priority};
+use crate::event::{ActorIdentity, ApprovalDecision, EventBy, Finding, Priority, StudioKind};
 pub use crate::hollywood_snapshot::{CardSnapshot, SnapshotFile, sha256, sha256_hex};
 use crate::state::{RoleLifecycle, StudioState, TaskStatus};
 
@@ -452,6 +452,16 @@ pub enum CardAction {
         findings: Vec<Finding>,
         source_seq: u64,
     },
+    /// Add, update, or retire one operator-approved house rule.
+    HouseRule {
+        id: String,
+        op: crate::house_rules::HouseRuleOp,
+        roles: Vec<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        kinds: Option<Vec<StudioKind>>,
+        text: String,
+        why: String,
+    },
 }
 
 fn cap_remote_summary_cmd(raw: &str) -> String {
@@ -496,7 +506,7 @@ impl CardAction {
             | CardAction::RepoNote { studio, .. }
             | CardAction::RemoteAccess { studio, .. }
             | CardAction::Dispute { studio, .. } => studio,
-            CardAction::Setup { .. } => "hollywood",
+            CardAction::Setup { .. } | CardAction::HouseRule { .. } => "hollywood",
         }
     }
 
@@ -556,6 +566,7 @@ impl CardAction {
                     format!("dispute {task} d{delivery} ({range}) (apply=overrule, cancel=uphold)")
                 }
             }
+            CardAction::HouseRule { id, op, .. } => format!("house-rule {op} {id}"),
         }
     }
 
@@ -670,6 +681,12 @@ pub enum CardBase {
         delivery: u32,
         audit_task: String,
     },
+    /// Expected house-rule revision at proposal time (`None` when adding a new rule).
+    HouseRuleRevision {
+        id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        prev_revision: Option<u64>,
+    },
 }
 
 // ── Staleness ──────────────────────────────────────────────────
@@ -746,6 +763,10 @@ pub fn stale(action: &CardAction, base: &CardBase, studio: Option<&StudioState>)
         }
         CardBase::RepoNoteEntry { .. } => match action {
             CardAction::RepoNote { .. } => None,
+            _ => Some("base does not match the action".into()),
+        },
+        CardBase::HouseRuleRevision { .. } => match action {
+            CardAction::HouseRule { .. } => None,
             _ => Some("base does not match the action".into()),
         },
         CardBase::GitHead { .. } => {
@@ -995,8 +1016,47 @@ pub fn supersedes(new: &CardAction, old: &CardAction) -> bool {
                 ..
             },
         ) => ns == os && nt == ot && na == oa,
+        (CardAction::HouseRule { id: ni, .. }, CardAction::HouseRule { id: oi, .. }) => ni == oi,
         _ => false,
     }
+}
+
+/// Check a `HouseRule` card's [`CardBase::HouseRuleRevision`] against the
+/// rule's current revision on disk (`None` when absent).
+pub fn stale_house_rule(
+    action: &CardAction,
+    base: &CardBase,
+    current_revision: Option<u64>,
+) -> Option<String> {
+    let (
+        CardAction::HouseRule { id, op, .. },
+        CardBase::HouseRuleRevision {
+            id: bid,
+            prev_revision,
+        },
+    ) = (action, base)
+    else {
+        return Some("base does not match house-rule card".into());
+    };
+    if id != bid {
+        return Some("base target disagrees with house-rule card".into());
+    }
+    if *prev_revision != current_revision {
+        return Some(format!(
+            "house rule '{id}' changed since this card was proposed"
+        ));
+    }
+    if *op == crate::house_rules::HouseRuleOp::Add && current_revision.is_some() {
+        return Some(format!("house rule '{id}' already exists"));
+    }
+    if matches!(
+        op,
+        crate::house_rules::HouseRuleOp::Update | crate::house_rules::HouseRuleOp::Retire
+    ) && current_revision.is_none()
+    {
+        return Some(format!("house rule '{id}' no longer exists"));
+    }
+    None
 }
 
 /// Check a `RepoNote` card's [`CardBase::RepoNoteEntry`] against the current

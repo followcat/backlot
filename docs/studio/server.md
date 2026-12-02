@@ -345,7 +345,7 @@ backlot server adopt --stop-stages --core core-id
 1. **Running-stage check:** if a legacy `backlot-stage` terminal is running, `adopt` refuses
    unless `--stop-stages` is passed (which stops those terminals cleanly first).
 2. **Primary promotion:** moves `{studios,hollywood,archive,config.toml}` (plus `agent.env`,
-   `processed-reqs.jsonl`, `repo-notes/`, `accounts.json`, `machines/` and `live.json` if
+   `processed-reqs.jsonl`, `repo-notes/`, `house-rules/`, `accounts.json`, `machines/` and `live.json` if
    present) from the selected `<core_id>` into `server/`, and creates relative `../server/...`
    symlinks back in `<core_id>/` so live git worktrees and pinned `BACKLOT_STATE_DIR` paths keep
    working untouched.

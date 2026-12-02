@@ -102,6 +102,26 @@ fn item_line(it: &OutItem, read_dir: &Path, name_dir: &Path) -> String {
                     name_dir,
                 )
             }),
+        OutItem::Message(m) if m.purpose.as_deref() == Some("house_rules") => m
+            .file
+            .as_deref()
+            .and_then(|f| std::fs::read_to_string(read_dir.join(f)).ok())
+            .map(|body| {
+                body.lines()
+                    .map(str::trim)
+                    .filter(|l| !l.is_empty())
+                    .collect::<Vec<_>>()
+                    .join(" ")
+            })
+            .unwrap_or_else(|| {
+                line(
+                    &m.from,
+                    &m.to,
+                    m.file.as_deref(),
+                    m.purpose.as_deref(),
+                    name_dir,
+                )
+            }),
         OutItem::Message(m) => line(
             &m.from,
             &m.to,
@@ -650,6 +670,35 @@ impl Stage {
                 },
             )?;
             grew = true;
+        }
+        let hr_base = (!self.base.as_os_str().is_empty())
+            .then(|| self.base.clone())
+            .or_else(|| crate::repo_note::state_dir_from_studio_dir(dir));
+        if let Some(hr_base) = hr_base {
+            for n in crate::house_rule::owed_studio_notices(&hr_base, studio, state, live)? {
+                let path = dir.join(&n.dest);
+                if let Some(parent) = path.parent() {
+                    std::fs::create_dir_all(parent)
+                        .map_err(|e| Fail::refused(format!("house-rules file: {e}")))?;
+                }
+                std::fs::write(&path, &n.body)
+                    .map_err(|e| Fail::refused(format!("house-rules file: {e}")))?;
+                record(
+                    dir,
+                    EventKind::MessageQueued {
+                        to: n.role.clone(),
+                        file: Some(n.dest),
+                        purpose: Some("house_rules".into()),
+                        source_seq: None,
+                        about: None,
+                        for_role: None,
+                    },
+                )?;
+                crate::house_rule::record_studio_role_revision(
+                    &hr_base, studio, &n.role, n.revision,
+                )?;
+                grew = true;
+            }
         }
 
         // A queued notice whose source no longer stands is recorded
