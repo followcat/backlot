@@ -2315,3 +2315,29 @@ fn member_addition_notice_still_fires() {
         "the repository-added notice must still fire: {member:?}"
     );
 }
+
+/// A template edit that only moves or removes an excluded placeholder still
+/// changes the canonical hash input, because the input always carries the
+/// template bytes; the excluded field's *value* does not (S1-a rework D1).
+#[test]
+fn moving_an_excluded_placeholder_changes_the_canonical_hash_input() {
+    let fields = BTreeMap::from([("members".to_string(), "alpha".to_string())]);
+    let before = canonical_hash_input("head\n{members}\ntail", &fields, "", "", "");
+    let moved = canonical_hash_input("head\n\ntail {members}", &fields, "", "", "");
+    let removed = canonical_hash_input("head\n\ntail", &fields, "", "", "");
+    assert_ne!(
+        before, moved,
+        "moving an excluded placeholder must change the input"
+    );
+    assert_ne!(
+        before, removed,
+        "removing an excluded placeholder must change the input"
+    );
+
+    let beta = BTreeMap::from([("members".to_string(), "beta".to_string())]);
+    assert_eq!(
+        before,
+        canonical_hash_input("head\n{members}\ntail", &beta, "", "", ""),
+        "the excluded field's value must not change the input"
+    );
+}

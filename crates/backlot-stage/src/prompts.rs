@@ -444,18 +444,23 @@ pub(crate) fn machine_view(
     }
 }
 
-/// Render the role's prompt — no file written — from its `view`. With
-/// `exclude_notice_spans` set, the fields that already have their own stage
-/// notice are blanked first, producing the canonical text the prompt hash
-/// covers; otherwise the fields carry their real values, producing exactly
-/// what the role reads.
-fn render_prompt_inner(
+/// The pieces a role's prompt is assembled from, kept together so one render
+/// feeds both the visible prompt and the canonical hash input.
+struct PromptParts {
+    template: &'static str,
+    fields: BTreeMap<String, String>,
+    recast: String,
+    mode: &'static str,
+    house: String,
+}
+
+/// Build a prompt's pieces from its `view`.
+fn prompt_parts(
     studio: &str,
     start: &Start,
     state: &StudioState,
     view: &PromptView,
-    exclude_notice_spans: bool,
-) -> String {
+) -> PromptParts {
     let mut fields = fields_with_paths(
         studio,
         view.studio_dir.clone(),
@@ -466,11 +471,7 @@ fn render_prompt_inner(
         view.design_rel.clone(),
         view.acceptance_rel.clone(),
     );
-    if exclude_notice_spans {
-        for key in EXCLUDED_FIELDS {
-            fields.insert(key.to_string(), String::new());
-        }
-    } else if let Some(note) = &view.repo_notes {
+    if let Some(note) = &view.repo_notes {
         fields.insert(
             "repo_notes".into(),
             format!(
@@ -478,7 +479,7 @@ fn render_prompt_inner(
             ),
         );
     }
-    let raw_template = if start
+    let template = if start
         .task
         .as_deref()
         .and_then(|id| state.tasks.get(id))
@@ -488,31 +489,49 @@ fn render_prompt_inner(
     } else {
         template(start.kind)
     };
-    let mut text = render(raw_template, &fields);
-    // A role whose previous agent ran a different identity is taking
-    // the role over: it must read the state it inherits before acting.
-    // An actor's identity moved if its task's newest cast was rewritten
-    // by a `role.recast` of the actor key.
-    let recast = state.recasts.iter().any(|r| r.role == start.role)
+    // A role whose previous agent ran a different identity is taking the role
+    // over: it must read the state it inherits before acting. An actor's
+    // identity moved if its task's newest cast was rewritten by a `role.recast`
+    // of the actor key.
+    let recast = if state.recasts.iter().any(|r| r.role == start.role)
         && state
             .roles
             .get(&start.role)
             .and_then(|r| r.actor.as_ref())
-            .is_some_and(|old| !backlot_model::recast::same_identity(old, &start.actor));
-    if recast {
-        text.push_str(&render(RECAST, &fields));
-    }
-    text.push_str(mode_guidance(start.kind, state));
-    if let Some(base) = crate::repo_note::state_dir_from_studio_dir(&view.hub_studio_dir)
-        && let Ok((section, _)) =
-            crate::house_rule::prompt_section(&base, start.kind.name(), state.kind)
-        && !section.is_empty()
+            .is_some_and(|old| !backlot_model::recast::same_identity(old, &start.actor))
     {
+        render(RECAST, &fields)
+    } else {
+        String::new()
+    };
+    let house = match crate::repo_note::state_dir_from_studio_dir(&view.hub_studio_dir) {
+        Some(base) => match crate::house_rule::prompt_section(&base, start.kind.name(), state.kind)
+        {
+            Ok((section, _)) if !section.is_empty() => section,
+            _ => String::new(),
+        },
+        None => String::new(),
+    };
+    PromptParts {
+        template,
+        fields,
+        recast,
+        mode: mode_guidance(start.kind, state),
+        house,
+    }
+}
+
+/// Assemble the text a role reads from `parts`.
+fn assemble_prompt(parts: &PromptParts) -> String {
+    let mut text = render(parts.template, &parts.fields);
+    text.push_str(&parts.recast);
+    text.push_str(parts.mode);
+    if !parts.house.is_empty() {
         if !text.ends_with('\n') {
             text.push('\n');
         }
         text.push('\n');
-        text.push_str(&section);
+        text.push_str(&parts.house);
     }
     text
 }
@@ -525,25 +544,59 @@ pub(crate) fn render_prompt(
     state: &StudioState,
     view: &PromptView,
 ) -> String {
-    render_prompt_inner(studio, start, state, view, false)
+    assemble_prompt(&prompt_parts(studio, start, state, view))
 }
 
-/// Lowercase hex SHA-256 of the canonical prompt hash input — the rendered
-/// prompt with [`EXCLUDED_FIELDS`] blanked. This is the identity recorded as
-/// the `prompt_hash` string on `role.started`/`role.resumed`; the event
-/// schema is unchanged. A change to member data or the repo-notes reference
-/// leaves it equal; a byte change to the template, role instructions,
-/// runner/cast/model data, task/brief content, house rules or any other
-/// rendered input changes it. Decisions/AD text never reaches a prompt, so it
-/// cannot change it.
+/// The canonical prompt hash input: the raw template bytes (so a template edit
+/// that only adds, removes or moves a placeholder still changes it), every
+/// rendered field that has no notice of its own, and the recast, mode and
+/// house-rule sections. A field in [`EXCLUDED_FIELDS`] is left out by value
+/// only; its placeholder stays in the template text, so moving it is still a
+/// template byte change.
+pub(crate) fn canonical_hash_input(
+    template: &str,
+    fields: &BTreeMap<String, String>,
+    recast: &str,
+    mode: &str,
+    house: &str,
+) -> Vec<u8> {
+    let kept: BTreeMap<&str, &str> = fields
+        .iter()
+        .filter(|(key, _)| !EXCLUDED_FIELDS.contains(&key.as_str()))
+        .map(|(key, value)| (key.as_str(), value.as_str()))
+        .collect();
+    serde_json::to_vec(&serde_json::json!({
+        "template": template,
+        "fields": kept,
+        "recast": recast,
+        "mode": mode,
+        "house_rules": house,
+    }))
+    .unwrap_or_default()
+}
+
+/// Lowercase hex SHA-256 of the canonical prompt hash input. This is the
+/// identity recorded as the `prompt_hash` string on `role.started` and
+/// `role.resumed`; the event schema is unchanged. A change to member data or
+/// the repo-notes reference leaves it equal; a byte change to the template,
+/// role instructions, runner/cast/model data, task/brief content, house rules
+/// or any other rendered input changes it. Decisions/AD text never reaches a
+/// prompt, so it cannot change it.
 pub(crate) fn prompt_hash(
     studio: &str,
     start: &Start,
     state: &StudioState,
     view: &PromptView,
 ) -> String {
-    let input = render_prompt_inner(studio, start, state, view, true);
-    backlot_model::hollywood::sha256_hex(input.as_bytes())
+    let parts = prompt_parts(studio, start, state, view);
+    let input = canonical_hash_input(
+        parts.template,
+        &parts.fields,
+        &parts.recast,
+        parts.mode,
+        &parts.house,
+    );
+    backlot_model::hollywood::sha256_hex(&input)
 }
 
 /// A rendered prompt on disk and the identity hash recorded for it.

@@ -7,13 +7,16 @@
   repo-notes reference (the rendered `{repo_notes}` line). On resume that difference queued an extra
   `prompt changed` notice even though the member-added notice or the repo-notes notice already told the
   role what moved.
-- New behavior: the hash is SHA-256 of a canonical hash input — the same render with the two
-  notice-backed fields blanked (`EXCLUDED_FIELDS = ["members", "repo_notes"]`). Those two changes keep
-  the hash equal and send no prompt notice; the visible prompt is unchanged, and their own notices are
-  untouched. Decisions/AD text is not a rendered prompt input at all (it reaches roles as
-  `purpose = decision` messages plus the derived `decisions/current.md`), so it is excluded by
-  construction and a byte change there cannot move the hash. House rules stay in the hash: a matching
-  rule edit still changes it (the existing `house_rule_tests` hash-stability test still passes). The
+- New behavior: the hash is SHA-256 of a structured canonical input, not the rendered file: the raw
+  template bytes (so any template edit, including one that only adds, removes or moves a placeholder,
+  changes the hash), every rendered field that has no notice of its own, and the recast/mode/house-rule
+  sections. The two notice-backed fields (`EXCLUDED_FIELDS = ["members", "repo_notes"]`) are omitted by
+  *value* only, so their changes keep the hash equal and send no prompt notice while their placeholders
+  stay in the template text. The visible prompt is unchanged, and their own notices are untouched.
+  Decisions/AD text is not a rendered prompt input at all (it reaches roles as `purpose = decision`
+  messages plus the derived `decisions/current.md`), so it is excluded by construction and a byte change
+  there cannot move the hash. House rules stay in the hash: a matching rule edit changes it (the
+  `house_rule_tests` stability test now asserts both the file hash and the canonical hash). The
   `prompt_hash` event field is still an optional string; only its meaning is now the canonical input
   hash.
 - AD-1 reading — not measurable on real state in-role, for the same reason as S0c: live studio ledgers
@@ -23,10 +26,12 @@
   `decisions/current.md` edit from `alpha` to `beta` leaves the hash equal; a one-byte task-title change
   (`front page` vs `front pagf`) changes it. A real token/call reading for fewer resume re-reads is due
   outside the role after install.
-- Measured: five focused `prompts_tests` (member exclusion + still rendered, repo-notes reference
-  exclusion + still rendered, decision-file change neutral, non-excluded input changes the hash, and the
-  `# repository added` notice still firing) plus the adapted `resume_prompt_tests` hashing contract. The
-  targeted stage run `cargo test -p backlot-stage --lib prompt` passes 110 of 114; the four
+- Measured: six focused `prompts_tests` (member exclusion + still rendered, repo-notes reference
+  exclusion + still rendered, decision-file change neutral, non-excluded input changes the hash, the
+  `# repository added` notice still firing, and the D1 regression: moving or removing an excluded
+  placeholder changes the canonical input while its value does not) plus the adapted
+  `resume_prompt_tests` hashing contract and the house-rule canonical-hash assertion. The targeted stage
+  run `cargo test -p backlot-stage --lib prompt` passes 110 of 114; the four
   `permit_cmd_tests`/`loop_cmd_tests` failures are unrelated — the actor's `BACKLOT_ROLE` leaks into
   their `approve` calls in-role. Declared checks `fmt`, `clippy` and `model-tests` are green.
 
