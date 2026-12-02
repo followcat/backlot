@@ -413,7 +413,6 @@ async fn the_h_row_needs_the_hollywood_config() {
 
 #[tokio::test]
 async fn the_opening_plays_once_and_then_arms_nothing() {
-    use std::time::Duration;
     let mut app = no_doc_app();
     let t0 = std::time::Instant::now();
     // The first draw starts the run at frame 0 and arms the next one.
