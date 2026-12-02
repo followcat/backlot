@@ -139,7 +139,6 @@ async fn the_layer_waits_for_the_read_too() {
 
 #[tokio::test]
 async fn the_two_second_cap_shows_the_card() {
-    use std::time::Duration;
     let mut app = blank_app();
     // The constructor's first sync armed the cap at the real now —
     // `get_or_insert` keeps that first arm, so a t0 taken a
