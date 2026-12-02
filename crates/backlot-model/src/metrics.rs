@@ -23,6 +23,10 @@ pub mod scorecard;
 mod supervision;
 #[path = "metrics_timing.rs"]
 mod timing;
+#[path = "metrics_token_types.rs"]
+mod token_types;
+#[path = "metrics_tokens.rs"]
+mod tokens;
 #[path = "metrics_types.rs"]
 mod types;
 
@@ -39,6 +43,9 @@ pub use digest_types::{
     BlockedTaskItem, CoverageCheck, CoverageRow, DIGEST_SCHEMA_VERSION, DeliveredItem, DigestInput,
     DigestRateLimitState, DigestReport, FinishItem, OpenAskItem, OpenAttentionItem,
     RateLimitOpenItem, ReturnedItem, StudioDigest, StudioDigestInput, WaitingOnUser,
+};
+pub use token_types::{
+    AggregateTokensMetrics, RoleUsageLine, StudioTokensMetrics, TokenPrice, TokenUsageBucket,
 };
 pub use types::{
     AggregateCallsMetrics, AggregateMetrics, AggregateTimingMetrics, ApprovalMetrics,
@@ -163,6 +170,7 @@ fn compute_studio(
     hstate: &hollywood::HollywoodState,
     since_ms: Option<u64>,
     now_ms: u64,
+    prices: &BTreeMap<String, TokenPrice>,
 ) -> (StudioMetrics, timing::StudioTimingSamples) {
     let state = state::replay(&input.events);
     let supervision = supervision::compute_supervision(&input.events, &state, since_ms);
@@ -261,6 +269,14 @@ fn compute_studio(
         timing::compute_timing(&state, &input.events, since_ms);
     let (calls, build_task_calls) =
         compute_studio_calls(input.signals.as_deref(), &state, since_ms);
+    let token_metrics = tokens::compute_tokens(
+        &input.events,
+        input.usage.as_deref(),
+        input.signals.as_deref(),
+        &state,
+        prices,
+        since_ms,
+    );
     timing_samples.build_task_calls = build_task_calls;
     let metrics = StudioMetrics {
         studio: input.studio.clone(),
@@ -279,6 +295,7 @@ fn compute_studio(
         timing: timing_metrics,
         halts: detail::compute_halts(&state, since_ms, now_ms),
         calls,
+        tokens: token_metrics,
     };
     (metrics, timing_samples)
 }
@@ -417,6 +434,7 @@ fn aggregate(
     all.timing.task_wall_clock_p50_ms = timing::percentile_ms(&wall_ms, 0.50);
     all.halts.false_positive_share = ratio(all.halts.false_positives, all.halts.resumes);
     all.calls = aggregate_calls(studios, samples, hollywood_signals);
+    all.tokens = tokens::aggregate_tokens(studios);
     all
 }
 
@@ -498,7 +516,7 @@ pub fn compute_metrics(input: &MetricsInput) -> MetricsReport {
     let mut pairs: Vec<(StudioMetrics, timing::StudioTimingSamples)> = input
         .studios
         .iter()
-        .map(|s| compute_studio(s, &hstate, input.since_ms, input.now_ms))
+        .map(|s| compute_studio(s, &hstate, input.since_ms, input.now_ms, &input.prices))
         .collect();
     pairs.sort_by(|a, b| a.0.studio.cmp(&b.0.studio));
 

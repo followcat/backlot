@@ -146,6 +146,8 @@ mod metrics_test_fx;
 #[cfg(test)]
 mod metrics_tests;
 #[cfg(test)]
+mod metrics_tokens_tests;
+#[cfg(test)]
 mod migrate_tests;
 #[cfg(test)]
 mod permit_tests;

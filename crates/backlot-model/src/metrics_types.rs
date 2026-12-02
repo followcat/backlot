@@ -8,6 +8,7 @@ use crate::event::Event;
 use crate::hollywood::HollywoodEvent;
 
 use super::SupervisionMetrics;
+use super::token_types::{AggregateTokensMetrics, RoleUsageLine, StudioTokensMetrics, TokenPrice};
 
 /// Schema version for `MetricsReport` JSON output.
 pub const METRICS_SCHEMA_VERSION: u32 = 1;
@@ -22,6 +23,9 @@ pub struct MetricsInput {
     /// Counts streamed from `<base>/hollywood/roles/hollywood/signals.jsonl` when
     /// `hollywood_include_unscoped` is true (`None` otherwise).
     pub hollywood_signals: Option<CallTurnCounts>,
+    /// Optional user-configured token prices keyed `<runner>/<model>`. Values are
+    /// USD per million tokens; numerically the same number is micro-USD per token.
+    pub prices: BTreeMap<String, TokenPrice>,
     /// Inclusive lower bound in ms (`--since`); `None` spans the full ledger.
     pub since_ms: Option<u64>,
     /// Current wall-clock timestamp in ms for open-attention duration bounds.
@@ -37,6 +41,9 @@ pub struct StudioEventsInput {
     /// or `None` when unavailable (e.g. a remote machine studio whose `roles/`
     /// live on the worker).
     pub signals: Option<Vec<RoleSignalCounts>>,
+    /// Per-role numeric usage lines streamed from `usage.jsonl`, or `None` when
+    /// the role files are unavailable. Lines are input only; they are never ledger events.
+    pub usage: Option<Vec<RoleUsageLine>>,
 }
 
 /// Counts streamed from one role's `signals.jsonl` within the window.
@@ -125,6 +132,8 @@ pub struct StudioMetrics {
     pub halts: HaltMetrics,
     /// `None` when signal files are unavailable (e.g. a remote machine studio).
     pub calls: Option<StudioCallsMetrics>,
+    /// `None` when usage files are unavailable (e.g. a remote machine studio).
+    pub tokens: Option<StudioTokensMetrics>,
 }
 
 /// Cross-studio aggregate metrics document.
@@ -150,6 +159,8 @@ pub struct AggregateMetrics {
     pub halts: HaltMetrics,
     /// `None` when no studio has available signals and Hollywood signals are excluded.
     pub calls: Option<AggregateCallsMetrics>,
+    /// `None` when no studio has available usage files.
+    pub tokens: Option<AggregateTokensMetrics>,
 }
 
 /// Delivery, review, and early-task quality metrics.
