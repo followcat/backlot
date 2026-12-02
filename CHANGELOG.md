@@ -10,6 +10,8 @@ v0.1.20), see [hc-tui's changelog](https://github.com/followcat/hc-tui/blob/main
 
 ## Unreleased
 
+## 0.6.11 — 2026-12-02
+
 ### Added
 
 - **Add a repository to a running studio.** `backlot studio member add --member <path> --reason <why>` (or `--new-repo <name>`)
