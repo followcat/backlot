@@ -391,11 +391,7 @@ fn machine_prompt(
     );
     if resume {
         return match prepared {
-            Ok((file, text)) => Ok((
-                None,
-                Some(prompts::text_sha256(&text)),
-                Some(PathBuf::from(file)),
-            )),
+            Ok((file, hash)) => Ok((None, Some(hash), Some(PathBuf::from(file)))),
             Err(e) if crate::remote_git::is_unavailable_io(&e) => {
                 Err(Fail::unavailable(format!("prompt: {e}")))
             }
@@ -405,8 +401,7 @@ fn machine_prompt(
             }
         };
     }
-    let (file, text) = prepared.map_err(|e| map_launch_io("prompt", e))?;
-    let hash = Some(prompts::text_sha256(&text));
+    let (file, hash) = prepared.map_err(|e| map_launch_io("prompt", e))?;
     let line = prompts::first_line(Path::new(&file));
     let cmd_prompt = if devin {
         let f = prompts::first_file_machine(&remote, &machine_role_dir, &start.role, &line)
@@ -415,7 +410,7 @@ fn machine_prompt(
     } else {
         Some(line)
     };
-    Ok((cmd_prompt, hash, None))
+    Ok((cmd_prompt, Some(hash), None))
 }
 
 /// The role's pre-launch files through one driver: the runner's prep, its
@@ -1428,8 +1423,8 @@ impl Stage {
                         res?
                     }
                     _ => match &start.resume {
-                        Some(_) => match prompts::prepare(dir, studio, start, state) {
-                            Ok(file) => (None, prompts::file_sha256(&file), Some(file)),
+                        Some(_) => match prompts::prepare_hashed(dir, studio, start, state) {
+                            Ok(p) => (None, Some(p.hash), Some(p.file)),
                             Err(e) => {
                                 crate::stagelog::stage_log!(
                                     "{}: prompt render failed on resume: {e}",
@@ -1439,9 +1434,10 @@ impl Stage {
                             }
                         },
                         None => {
-                            let file = prompts::prepare(dir, studio, start, state)
+                            let prepared = prompts::prepare_hashed(dir, studio, start, state)
                                 .map_err(|e| Fail::refused(format!("prompt: {e}")))?;
-                            let hash = prompts::file_sha256(&file);
+                            let file = prepared.file;
+                            let hash = Some(prepared.hash);
                             let line = prompts::first_line(&file);
                             let cmd_prompt = if start.actor.runner == "devin" {
                                 let f = prompts::first_file(dir, &start.role, &line)

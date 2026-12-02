@@ -40,6 +40,48 @@
 - Not verified: hook delivery still depends on agy flushing numeric rows before the stop; a turn
   sampled mid-flush writes nothing and retries, and if a runner never flushes, that turn stays
   `null`. Machine studios still do not read usage files across the machine boundary.
+## S1-a: `prompt_hash` exclusions (2026-12-02)
+
+- Baseline (before): `prompt_hash` was SHA-256 of the whole rendered `<role>.md`, so any byte change
+  moved it — including a workspace member-list change (the rendered `{members}` line) and the
+  repo-notes reference (the rendered `{repo_notes}` line). On resume that difference queued an extra
+  `prompt changed` notice even though the member-added notice or the repo-notes notice already told the
+  role what moved.
+- New behavior: the hash is SHA-256 of a structured canonical input, not the rendered file: the raw
+  template bytes (so any template edit, including one that only adds, removes or moves a placeholder,
+  changes the hash), every field the role actually renders that has no notice of its own, and the
+  recast/mode/house-rule sections. A field whose placeholder sits in a stripped `{#tag}` block is not
+  rendered, so its value no longer moves the hash (an unrendered-field change stays neutral). The two
+  notice-backed fields (`EXCLUDED_FIELDS = ["members", "repo_notes"]`) are omitted by *value* only, so
+  their changes keep the hash equal and send no prompt notice while their placeholders stay in the
+  template text. Workspace member data is also carried by the worktree-list suffix on `{work}` and by
+  `.members` inside the recast section; the hash uses `{work}` without that suffix and the recast
+  template with placeholders unsubstituted, so adding a member changes neither the hash nor the
+  `# repository added` notice. The visible prompt is unchanged, and the member/repo-notes notices are
+  untouched. Decisions/AD text is not a rendered prompt input at all (it reaches roles as
+  `purpose = decision` messages plus the derived `decisions/current.md`), so it is excluded by
+  construction and a byte change there cannot move the hash. House rules stay in the hash: a matching
+  rule edit changes it (the `house_rule_tests` stability test now asserts both the file hash and the
+  canonical hash). The `prompt_hash` event field is still an optional string; only its meaning is now
+  the canonical input hash.
+- AD-1 reading — not measurable on real state in-role, for the same reason as S0c: live studio ledgers
+  are outside the actor work area, and the new binary is not installed (P2). The before/after shape is
+  pinned on neutral fixtures instead: two production-shaped actor renders whose `Start.members` and
+  studio member sets differ (`alpha` vs `beta`) hash equal; two director renders with and without the
+  repo-notes reference hash equal; a `decisions/current.md` edit from `alpha` to `beta` leaves the hash
+  equal; a one-byte task-title change (`front page` vs `front pagf`) changes it; a `{design_file}`
+  change inside a stripped design block leaves it equal while the same change in a rendered position
+  differs. A real token/call reading for fewer resume re-reads is due outside the role after install.
+- Measured: seven focused `prompts_tests` (production-shaped member exclusion + still rendered,
+  repo-notes reference exclusion + still rendered, decision-file change neutral, non-excluded input
+  changes the hash, the `# repository added` notice still firing, the D1 regression: moving or
+  removing an excluded placeholder changes the hash while its value does not, and the S2 regressions:
+  a stripped-block field stays neutral while a rendered field differs and a real director template
+  keeps its hash across a requirement bump) plus the adapted `resume_prompt_tests` hashing contract
+  and the house-rule canonical-hash assertion. `cargo test -p backlot-stage --lib prompts_tests`
+  passes 48 of 48 in-role; the earlier `permit_cmd_tests`/`loop_cmd_tests` failures are unrelated —
+  the actor's `BACKLOT_ROLE` leaks into their `approve` calls in-role. Declared checks `fmt`, `clippy`
+  and `model-tests` are green.
 
 ## S0c: design-quality counters and reader-first tolerance (2026-12-02)
 
