@@ -689,7 +689,7 @@ impl Stage {
                         to: n.role.clone(),
                         file: Some(n.dest),
                         purpose: Some("house_rules".into()),
-                        source_seq: Some(n.revision),
+                        source_seq: None,
                         about: None,
                         for_role: None,
                     },

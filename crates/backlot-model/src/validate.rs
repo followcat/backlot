@@ -247,12 +247,16 @@ pub fn validate(state: &StudioState, new: &NewEvent) -> Result<(), Refusal> {
             to,
             file,
             purpose: Some(purpose),
+            source_seq,
             ..
         } if purpose == "house_rules" => {
             require_studio(state)?;
-            if to == "user" || file.as_deref().is_none_or(|f| f.trim().is_empty()) {
+            if to == "user"
+                || source_seq.is_some()
+                || file.as_deref().is_none_or(|f| f.trim().is_empty())
+            {
                 return Err(Refusal::InvalidOutward(
-                    "a house_rules message targets a studio role with a payload file".into(),
+                    "a house_rules message targets a studio role with a payload file and no source_seq".into(),
                 ));
             }
             Ok(())

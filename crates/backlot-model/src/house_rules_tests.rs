@@ -284,20 +284,31 @@ fn only_stage_may_queue_house_rules_message() {
     let state = base_state();
     let msg = EventKind::MessageQueued {
         to: "director".into(),
-        file: Some("messages/10-house-rules.md".into()),
+        file: Some("messages/house-rules-rev2-director.md".into()),
         purpose: Some("house_rules".into()),
-        source_seq: Some(2),
+        source_seq: None,
         about: None,
         for_role: None,
     };
     assert_eq!(validate(&state, &new_ev("stage", msg.clone())), Ok(()));
     assert!(validate(&state, &new_ev("director", msg)).is_err());
 
-    let bad_target = EventKind::MessageQueued {
-        to: "user".into(),
-        file: Some("messages/10-house-rules.md".into()),
+    // Refuse a house_rules message carrying source_seq.
+    let with_source_seq = EventKind::MessageQueued {
+        to: "director".into(),
+        file: Some("messages/house-rules-rev2-director.md".into()),
         purpose: Some("house_rules".into()),
         source_seq: Some(2),
+        about: None,
+        for_role: None,
+    };
+    assert!(validate(&state, &new_ev("stage", with_source_seq)).is_err());
+
+    let bad_target = EventKind::MessageQueued {
+        to: "user".into(),
+        file: Some("messages/house-rules-rev2-director.md".into()),
+        purpose: Some("house_rules".into()),
+        source_seq: None,
         about: None,
         for_role: None,
     };

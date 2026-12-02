@@ -1007,7 +1007,21 @@ fn live_notice_idle_gated_per_role_and_no_repeat_after_restart() {
             .unwrap();
         tokio::time::sleep(std::time::Duration::from_millis(20)).await;
 
-        // Simulate stage restart -> must NOT repeat!
+        let sstate = store::load_state(&sdir).unwrap();
+        let queued_hr: Vec<_> = sstate
+            .messages
+            .iter()
+            .filter(|m| m.purpose.as_deref() == Some("house_rules"))
+            .collect();
+        assert_eq!(queued_hr.len(), 1, "{queued_hr:?}");
+        assert_eq!(queued_hr[0].source_seq, None, "{queued_hr:?}");
+        assert_eq!(
+            queued_hr[0].file.as_deref(),
+            Some("messages/house-rules-rev1-director.md"),
+            "{queued_hr:?}"
+        );
+        // Simulate stage restart AND missing .notified.json -> payload path dedups without repeating!
+        let _ = fs::remove_file(house_rule::rules_dir(&base).join(".notified.json"));
         let restarted = fake_send_stage(&base, sent.clone()).await;
         restarted
             .work
@@ -1187,6 +1201,51 @@ fn live_notice_idle_gated_per_role_and_no_repeat_after_restart() {
                 .contains("Highlight user escalations promptly."),
             "{}",
             hw_msgs[0].1
+        );
+        let hstate = store::load_hstate(&hdir).unwrap();
+        let hw_hr: Vec<_> = hstate
+            .messages
+            .iter()
+            .filter(|m| crate::hnotice::label(m) == Some("house-rules"))
+            .collect();
+        assert_eq!(hw_hr.len(), 1, "{hw_hr:?}");
+        assert_eq!(hw_hr[0].source_seq, None, "{hw_hr:?}");
+
+        // Verify stale_reason still supersedes older house_rules messages when source_seq is None.
+        let mut stale_test_state = backlot_model::state::StudioState::default();
+        backlot_model::state::apply(
+            &mut stale_test_state,
+            &backlot_model::NewEvent::new(
+                EventBy::role("user"),
+                backlot_model::testkit::studio_kind(),
+            )
+            .stamp(1, 1),
+        );
+        let older = backlot_model::state::Message {
+            seq: 10,
+            from: "stage".into(),
+            to: "director".into(),
+            file: Some("messages/house-rules-rev1-director.md".into()),
+            purpose: Some("house_rules".into()),
+            source_seq: None,
+            for_role: None,
+            delivered: false,
+            dropped: false,
+            dropped_reason: None,
+            ts_ms: 10,
+            via: None,
+            delivered_ms: None,
+        };
+        let newer = backlot_model::state::Message {
+            seq: 11,
+            file: Some("messages/house-rules-rev2-director.md".into()),
+            ..older.clone()
+        };
+        stale_test_state.messages.push(older.clone());
+        stale_test_state.messages.push(newer);
+        assert_eq!(
+            crate::stale::stale_reason(&stale_test_state, &older),
+            Some("superseded by newer house rules")
         );
     });
 }

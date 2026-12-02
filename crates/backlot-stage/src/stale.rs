@@ -54,7 +54,6 @@ pub(crate) fn stale_reason(state: &StudioState, m: &Message) -> Option<&'static 
     {
         return Some("no longer wanted");
     }
-    let seq = m.source_seq?;
     if m.purpose.as_deref() == Some("house_rules") {
         if state.finished.is_some() {
             return Some("studio finished");
@@ -75,6 +74,7 @@ pub(crate) fn stale_reason(state: &StudioState, m: &Message) -> Option<&'static 
         }
         return None;
     }
+    let seq = m.source_seq?;
     if m.purpose.as_deref() == Some("coach") {
         if state.finished.is_some() {
             return Some("studio finished");

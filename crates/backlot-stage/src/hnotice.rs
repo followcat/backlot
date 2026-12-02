@@ -77,8 +77,6 @@ fn told(h: &HollywoodState, n: &HNotice) -> bool {
                 label(m) == Some("coach")
                     && m.signal.as_deref() == n.signal
                     && m.source_seq == n.source_seq
-            } else if n.label == "house-rules" {
-                label(m) == Some("house-rules") && m.source_seq == n.source_seq
             } else {
                 match n.source_seq {
                     Some(s) => m.source_seq == Some(s),

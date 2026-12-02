@@ -193,10 +193,13 @@ event kinds:
   `events.lock` (one deduped row per `AD-<n>` naming its earliest authoritative `#<seq>`, with
   superseded decisions folded into `## History`).
 - **`purpose = "repo_note"` (`backlot repo-note propose`):** internal bridge queued (`to: "producer"`)
-- **`purpose = "house_rules"`:** stage-queued idle-gated live notice (`to: <role>`, `source_seq: <revision>`) when a live role's active house-rule set changes; body file under `messages/house-rules-rev<N>-<role>.md`
   by `director`, `producer`, or `user`. Inbox delivery and `pending_tell` skip it; the stage consumes it
   once (`source_seq`) to propose a `CardAction::RepoNote` on Hollywood's ledger so studio roles never
   write `hollywood/events.jsonl`.
+- **`purpose = "house_rules"`:** stage-queued idle-gated live notice (`to: <role>`, `source_seq: None`,
+  deduped by payload file `messages/house-rules-rev<N>-<role>.md`) when a live role's active
+  house-rule set changes; dropped as stale if superseded by a newer queued `house_rules` notice, the
+  role becomes unwanted, or the studio finishes.
 
 `message.queued` may carry `source_seq`, the seq of the ledger event it was generated from. The
 stage's automatic notices — a delivery to whoever cast the task, a `changes_requested` review to

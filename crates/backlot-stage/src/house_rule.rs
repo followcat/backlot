@@ -750,11 +750,12 @@ pub(crate) fn owed_studio_notices(
         else {
             continue;
         };
+        let dest = format!("messages/house-rules-rev{}-{role_name}.md", diff.revision);
         let already_queued = state.messages.iter().any(|m| {
             !m.dropped
                 && m.to == *role_name
                 && m.purpose.as_deref() == Some("house_rules")
-                && m.source_seq == Some(diff.revision)
+                && m.file.as_deref() == Some(dest.as_str())
         });
         if already_queued {
             continue;
@@ -762,15 +763,20 @@ pub(crate) fn owed_studio_notices(
         out.push(OwedStudioNotice {
             role: role_name.clone(),
             revision: diff.revision,
-            dest: format!("messages/house-rules-rev{}-{role_name}.md", diff.revision),
+            dest,
             body: house_rules::format_live_notice(&diff),
         });
     }
     Ok(out)
 }
 
-/// Compute owed house-rule notice for live Hollywood, if its matching rules changed.
-pub(crate) fn owed_hollywood_notice(base: &Path, h: &HollywoodState) -> Option<HNotice> {
+/// File name for a queued stage -> Hollywood house-rule revision notice.
+pub(crate) fn hollywood_notice_file(revision: u64) -> String {
+    format!("messages/rev{revision}-house-rules.md")
+}
+
+/// Compute owed `(HNotice, revision)` for live Hollywood, if its matching rules changed.
+pub(crate) fn owed_hollywood_notice(base: &Path, h: &HollywoodState) -> Option<(HNotice, u64)> {
     let meta = load_meta(base).ok()?;
     if meta.revision == 0 || meta.changes.is_empty() {
         return None;
@@ -778,24 +784,27 @@ pub(crate) fn owed_hollywood_notice(base: &Path, h: &HollywoodState) -> Option<H
     let rules = list_rules(base).ok()?;
     let since_rev = load_notified(base).ok()?.hollywood;
     let diff = house_rules::live_role_diff(&meta, &rules, HOLLYWOOD, None, since_rev)?;
+    let expected_file = hollywood_notice_file(diff.revision);
     let already_queued = h.messages.iter().any(|m| {
         !m.dropped
             && m.to == HOLLYWOOD
             && m.from == "stage"
             && m.studio.is_none()
-            && crate::hnotice::label(m) == Some("house-rules")
-            && m.source_seq == Some(diff.revision)
+            && m.file.as_deref() == Some(expected_file.as_str())
     });
     if already_queued {
         return None;
     }
-    Some(HNotice {
-        label: "house-rules",
-        studio: None,
-        role: None,
-        source_seq: Some(diff.revision),
-        token: None,
-        signal: None,
-        body: house_rules::format_live_notice(&diff),
-    })
+    Some((
+        HNotice {
+            label: "house-rules",
+            studio: None,
+            role: None,
+            source_seq: None,
+            token: None,
+            signal: None,
+            body: house_rules::format_live_notice(&diff),
+        },
+        diff.revision,
+    ))
 }
