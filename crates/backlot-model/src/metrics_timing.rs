@@ -16,6 +16,7 @@ pub(crate) struct StudioTimingSamples {
     pub wall_clocks_ms: Vec<u64>,
     pub pause_clusters: usize,
     pub paused_tasks_in_clusters: usize,
+    pub build_task_calls: Vec<u64>,
 }
 
 /// Linear-interpolated percentile in `0.0..=1.0` over a slice (sorted internally).

@@ -4,7 +4,10 @@ use std::fmt::Write as _;
 
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
-use backlot_model::metrics::{AggregateMetrics, AttentionMetrics, MetricsReport, StudioMetrics};
+use backlot_model::metrics::{
+    AggregateCallsMetrics, AggregateMetrics, AttentionMetrics, BuildActorTaskCalls, CallTurnCounts,
+    MetricsReport, StudioMetrics,
+};
 
 const MAX_COLS: usize = 100;
 
@@ -342,7 +345,127 @@ pub(crate) fn render_metrics_table(report: &MetricsReport, since: Option<&str>) 
         }
         push_halts_row(&mut out, "ALL", &report.all.halts);
     }
+
+    push_calls_section(&mut out, report);
     out
+}
+
+fn fmt_call_turn(c: Option<CallTurnCounts>) -> String {
+    match c {
+        Some(v) => format!("{}/{}", v.tool_calls, v.turns),
+        None => "n/a".into(),
+    }
+}
+
+fn fmt_opt_u64(v: Option<u64>) -> String {
+    v.map_or_else(|| "-".into(), |n| n.to_string())
+}
+
+fn fmt_task_calls(t: Option<BuildActorTaskCalls>) -> String {
+    match t {
+        None => "n/a".into(),
+        Some(v) if v.samples == 0 => "-/-/-".into(),
+        Some(v) => format!(
+            "{}/{}/{}",
+            fmt_opt_u64(v.p50),
+            fmt_opt_u64(v.p90),
+            fmt_opt_u64(v.max)
+        ),
+    }
+}
+
+fn push_calls_row(
+    out: &mut String,
+    name: &str,
+    build: &str,
+    audit: &str,
+    prod: &str,
+    dir: &str,
+    wri: &str,
+    sup: &str,
+    task: &str,
+) {
+    let line = format!(
+        "{}  {:>9}  {:>9} {:>9} {:>9} {:>9} {:>8}  {:>17}",
+        pad_left_col(name, 16),
+        build,
+        audit,
+        prod,
+        dir,
+        wri,
+        sup,
+        task,
+    );
+    push_line(out, &line);
+}
+
+fn push_calls_section(out: &mut String, report: &MetricsReport) {
+    push_line(out, "");
+    push_line(
+        out,
+        "calls (tool/turns; build-actor per accepted task p50/p90/max):",
+    );
+    push_calls_row(
+        out,
+        "studio",
+        "build",
+        "audit",
+        "prod",
+        "dir",
+        "wri",
+        "sup",
+        "task(p50/p90/max)",
+    );
+    for s in &report.studios {
+        match &s.calls {
+            Some(c) => push_calls_row(
+                out,
+                &s.studio,
+                &fmt_call_turn(Some(c.build_actor)),
+                &fmt_call_turn(Some(c.audit_actor)),
+                &fmt_call_turn(Some(c.producer)),
+                &fmt_call_turn(Some(c.director)),
+                &fmt_call_turn(Some(c.writer)),
+                &fmt_call_turn(Some(c.supervisor)),
+                &fmt_task_calls(Some(c.build_actor_per_accepted_task)),
+            ),
+            None => push_calls_row(
+                out, &s.studio, "n/a", "n/a", "n/a", "n/a", "n/a", "n/a", "n/a",
+            ),
+        }
+    }
+    match &report.all.calls {
+        Some(a) => push_all_calls_rows(out, a),
+        None => push_calls_row(out, "ALL", "n/a", "n/a", "n/a", "n/a", "n/a", "n/a", "n/a"),
+    }
+    if report
+        .all
+        .calls
+        .as_ref()
+        .is_none_or(|c| c.studios_unavailable > 0)
+    {
+        push_line(out, "note: remote studio role signals unavailable on hub");
+    }
+}
+
+fn push_all_calls_rows(out: &mut String, a: &AggregateCallsMetrics) {
+    push_calls_row(
+        out,
+        "ALL",
+        &fmt_call_turn(a.build_actor),
+        &fmt_call_turn(a.audit_actor),
+        &fmt_call_turn(a.producer),
+        &fmt_call_turn(a.director),
+        &fmt_call_turn(a.writer),
+        &fmt_call_turn(a.supervisor),
+        &fmt_task_calls(a.build_actor_per_accepted_task),
+    );
+    if let Some(hw) = a.hollywood {
+        push_line(
+            out,
+            &format!("hollywood (all): {}/{}", hw.tool_calls, hw.turns),
+        );
+    }
 }
 
 fn push_halts_row(out: &mut String, name: &str, h: &backlot_model::metrics::HaltMetrics) {

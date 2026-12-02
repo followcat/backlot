@@ -72,14 +72,17 @@ fn hand_counted_metrics_across_studios() {
             StudioEventsInput {
                 studio: "acme-shop".into(),
                 events: acme_events(),
+                signals: Some(Vec::new()),
             },
             StudioEventsInput {
                 studio: "beta-api".into(),
                 events: base_events(),
+                signals: Some(Vec::new()),
             },
         ],
         hollywood_events: hollywood_events(),
         hollywood_include_unscoped: true,
+        hollywood_signals: None,
         since_ms: None,
         now_ms: 200_000,
     });
@@ -176,9 +179,11 @@ fn since_window_excludes_older_events_and_caps_open_time() {
         studios: vec![StudioEventsInput {
             studio: "acme-shop".into(),
             events: acme_events(),
+            signals: Some(Vec::new()),
         }],
         hollywood_events: hollywood_events(),
         hollywood_include_unscoped: false,
+        hollywood_signals: None,
         since_ms: Some(50_000),
         now_ms: 200_000,
     });
@@ -197,9 +202,11 @@ fn metrics_json_shape_contains_expected_keys() {
         studios: vec![StudioEventsInput {
             studio: "acme-shop".into(),
             events: acme_events(),
+            signals: Some(Vec::new()),
         }],
         hollywood_events: hollywood_events(),
         hollywood_include_unscoped: false,
+        hollywood_signals: None,
         since_ms: None,
         now_ms: 200_000,
     });
@@ -213,4 +220,276 @@ fn metrics_json_shape_contains_expected_keys() {
     assert!(val["all"]["refused"]["without_probes"].is_number());
     assert!(val["all"]["hollywood"]["drop_rate"].is_number());
     assert!(val["all"]["timing"]["pause_clusters"].is_number());
+    assert!(val["all"]["calls"]["studios_available"].is_number());
+}
+
+#[test]
+fn calls_classification_buckets_percentiles_and_remote_handling() {
+    use crate::event::{EventKind, Verdict};
+    use crate::metrics::{
+        BuildActorTaskCalls, CallTurnCounts, RoleSignalCounts, SignalKind, classify_signal_line,
+    };
+    use crate::testkit::{actor, cast, delivered, ev, reviewed, task_created};
+
+    // Signal line classification: PreToolUse, cursor beforeShellExecution, UserPromptSubmit;
+    // ignore Stop (double Stop from agy), PermitAutoAllow, blank lines, and old timestamps.
+    let lines = [
+        r#"{"ts_ms":1000,"event":"UserPromptSubmit"}"#,
+        r#"{"ts_ms":2000,"event":"PreToolUse","tool_name":"bash"}"#,
+        r#"{"ts_ms":2500,"event":"beforeShellExecution","command":"ls"}"#,
+        r#"{"ts_ms":2600,"event":"PermitAutoAllow","command":"ls","decision":"allow"}"#,
+        r#"{"ts_ms":2700,"event":"Stop"}"#,
+        r#"{"ts_ms":2701,"event":"Stop"}"#,
+        r#"{"ts_ms":2800,"event":"PostToolUse"}"#,
+        "",
+        "{corrupt trailing line",
+    ];
+    let mut calls = 0usize;
+    let mut turns = 0usize;
+    for l in lines {
+        match classify_signal_line(l, None) {
+            Some(SignalKind::ToolCall) => calls += 1,
+            Some(SignalKind::Turn) => turns += 1,
+            None => {}
+        }
+    }
+    assert_eq!(calls, 2);
+    assert_eq!(turns, 1);
+    assert_eq!(classify_signal_line(lines[0], Some(1500)), None);
+    assert_eq!(
+        classify_signal_line(lines[1], Some(2000)),
+        Some(SignalKind::ToolCall)
+    );
+
+    // Hub studio with multi-cast build tasks, audit task, open task, and fixed roles.
+    let mut events = base_events();
+    let audit_task = task_created("t-audit", "audit", 1);
+    let accept =
+        |events: &mut Vec<crate::event::Event>, seq: u64, ts_ms: u64, task: &str, d: u32| {
+            let mut e = ev(seq, "actor", delivered(task, d, "a", 1));
+            e.ts_ms = ts_ms;
+            events.push(e);
+            let mut r = ev(
+                seq + 1,
+                "director",
+                reviewed(task, d, Verdict::Accepted, Vec::new()),
+            );
+            r.ts_ms = ts_ms + 1_000;
+            events.push(r);
+        };
+    let cast_ts = |seq: u64, ts_ms: u64, kind: EventKind| {
+        let mut e = ev(seq, "director", kind);
+        e.ts_ms = ts_ms;
+        e
+    };
+    events.push(cast_ts(4, 10_000, cast("t1", "actor-a", "a")));
+    events.push(cast_ts(
+        5,
+        11_000,
+        EventKind::RoleRecast {
+            role: "actor-t1-c1".into(),
+            actor: actor("b"),
+            reason: Some("compacted".into()),
+            card: None,
+        },
+    ));
+    accept(&mut events, 6, 12_000, "t1", 1); // accepted build task t1 @ 13_000ms
+    events.push(cast_ts(8, 20_000, task_created("t2", "feature", 1)));
+    events.push(cast_ts(9, 21_000, cast("t2", "actor-a", "a")));
+    accept(&mut events, 10, 22_000, "t2", 1); // accepted build task t2 @ 23_000ms
+    events.push(cast_ts(12, 30_000, task_created("t3", "feature", 1)));
+    events.push(cast_ts(13, 31_000, cast("t3", "actor-a", "a")));
+    accept(&mut events, 14, 32_000, "t3", 1); // accepted build task t3 @ 33_000ms
+    events.push(cast_ts(16, 40_000, audit_task));
+    events.push(cast_ts(17, 41_000, cast("t-audit", "actor-a", "a")));
+    accept(&mut events, 18, 42_000, "t-audit", 1); // audit task @ 43_000ms
+    events.push(cast_ts(20, 50_000, task_created("t-open", "feature", 1)));
+    events.push(cast_ts(21, 51_000, cast("t-open", "actor-a", "a")));
+
+    // Per-cast signal counts:
+    // t1: c1(10) + c2(20) = 30 tool calls; t2: 10; t3: 100 -> sorted [10, 30, 100]
+    // p50 = 30, p90 = round(30 + 0.8*(100-30)) = 86, max = 100.
+    // t-open (999) is in build_actor bucket, NOT in accepted-task distribution.
+    // t-audit (7/2) is in audit_actor bucket, NOT build_actor.
+    let signals = vec![
+        RoleSignalCounts {
+            role: "actor-t1-c1".into(),
+            tool_calls: 10,
+            turns: 2,
+        },
+        RoleSignalCounts {
+            role: "actor-t1-c2".into(),
+            tool_calls: 20,
+            turns: 3,
+        },
+        RoleSignalCounts {
+            role: "actor-t2-c1".into(),
+            tool_calls: 10,
+            turns: 1,
+        },
+        RoleSignalCounts {
+            role: "actor-t3-c1".into(),
+            tool_calls: 100,
+            turns: 5,
+        },
+        RoleSignalCounts {
+            role: "actor-t-open-c1".into(),
+            tool_calls: 999,
+            turns: 9,
+        },
+        RoleSignalCounts {
+            role: "actor-t-audit-c1".into(),
+            tool_calls: 7,
+            turns: 2,
+        },
+        RoleSignalCounts {
+            role: "producer".into(),
+            tool_calls: 4,
+            turns: 2,
+        },
+        RoleSignalCounts {
+            role: "director".into(),
+            tool_calls: 6,
+            turns: 3,
+        },
+        RoleSignalCounts {
+            role: "writer".into(),
+            tool_calls: 8,
+            turns: 4,
+        },
+        RoleSignalCounts {
+            role: "supervisor".into(),
+            tool_calls: 2,
+            turns: 1,
+        },
+    ];
+
+    let report = compute_metrics(&MetricsInput {
+        studios: vec![
+            StudioEventsInput {
+                studio: "hub-a".into(),
+                events: events.clone(),
+                signals: Some(signals),
+            },
+            StudioEventsInput {
+                studio: "remote-b".into(),
+                events,
+                signals: None,
+            },
+        ],
+        hollywood_events: hollywood_events(),
+        hollywood_include_unscoped: true,
+        hollywood_signals: Some(CallTurnCounts {
+            tool_calls: 15,
+            turns: 4,
+        }),
+        since_ms: None,
+        now_ms: 100_000,
+    });
+
+    let hub = report
+        .studios
+        .iter()
+        .find(|s| s.studio == "hub-a")
+        .unwrap()
+        .calls
+        .as_ref()
+        .unwrap();
+    assert_eq!(
+        hub.build_actor,
+        CallTurnCounts {
+            tool_calls: 1139,
+            turns: 20
+        }
+    );
+    assert_eq!(
+        hub.audit_actor,
+        CallTurnCounts {
+            tool_calls: 7,
+            turns: 2
+        }
+    );
+    assert_eq!(
+        hub.producer,
+        CallTurnCounts {
+            tool_calls: 4,
+            turns: 2
+        }
+    );
+    assert_eq!(
+        hub.director,
+        CallTurnCounts {
+            tool_calls: 6,
+            turns: 3
+        }
+    );
+    assert_eq!(
+        hub.writer,
+        CallTurnCounts {
+            tool_calls: 8,
+            turns: 4
+        }
+    );
+    assert_eq!(
+        hub.supervisor,
+        CallTurnCounts {
+            tool_calls: 2,
+            turns: 1
+        }
+    );
+    assert_eq!(
+        hub.total,
+        CallTurnCounts {
+            tool_calls: 1166,
+            turns: 32
+        }
+    );
+    assert_eq!(
+        hub.build_actor_per_accepted_task,
+        BuildActorTaskCalls {
+            samples: 3,
+            p50: Some(30),
+            p90: Some(86),
+            max: Some(100),
+        }
+    );
+
+    let remote = report
+        .studios
+        .iter()
+        .find(|s| s.studio == "remote-b")
+        .unwrap();
+    assert!(remote.calls.is_none());
+
+    let all_calls = report.all.calls.as_ref().unwrap();
+    assert_eq!(all_calls.studios_available, 1);
+    assert_eq!(all_calls.studios_unavailable, 1);
+    assert_eq!(all_calls.total, Some(hub.total));
+    assert_eq!(
+        all_calls.hollywood,
+        Some(CallTurnCounts {
+            tool_calls: 15,
+            turns: 4
+        })
+    );
+    assert_eq!(
+        all_calls.build_actor_per_accepted_task,
+        Some(hub.build_actor_per_accepted_task)
+    );
+
+    // Remote-only studio without `--all` reports `calls: None` at both studio and `all`.
+    let remote_only = compute_metrics(&MetricsInput {
+        studios: vec![StudioEventsInput {
+            studio: "remote-b".into(),
+            events: base_events(),
+            signals: None,
+        }],
+        hollywood_events: Vec::new(),
+        hollywood_include_unscoped: false,
+        hollywood_signals: None,
+        since_ms: None,
+        now_ms: 100_000,
+    });
+    assert!(remote_only.studios[0].calls.is_none());
+    assert!(remote_only.all.calls.is_none());
 }

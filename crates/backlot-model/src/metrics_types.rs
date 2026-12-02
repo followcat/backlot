@@ -17,6 +17,9 @@ pub struct MetricsInput {
     pub hollywood_events: Vec<HollywoodEvent>,
     /// When true (`--all`), aggregate Hollywood stats include unscoped stage notices.
     pub hollywood_include_unscoped: bool,
+    /// Counts streamed from `<base>/hollywood/roles/hollywood/signals.jsonl` when
+    /// `hollywood_include_unscoped` is true (`None` otherwise).
+    pub hollywood_signals: Option<CallTurnCounts>,
     /// Inclusive lower bound in ms (`--since`); `None` spans the full ledger.
     pub since_ms: Option<u64>,
     /// Current wall-clock timestamp in ms for open-attention duration bounds.
@@ -28,6 +31,64 @@ pub struct MetricsInput {
 pub struct StudioEventsInput {
     pub studio: String,
     pub events: Vec<Event>,
+    /// Per-role signal counts streamed from `<studio>/roles/<role>/signals.jsonl`,
+    /// or `None` when unavailable (e.g. a remote machine studio whose `roles/`
+    /// live on the worker).
+    pub signals: Option<Vec<RoleSignalCounts>>,
+}
+
+/// Counts streamed from one role's `signals.jsonl` within the window.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct RoleSignalCounts {
+    pub role: String,
+    pub tool_calls: usize,
+    pub turns: usize,
+}
+
+/// Tool call and prompt-turn totals for a role bucket.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+pub struct CallTurnCounts {
+    pub tool_calls: usize,
+    pub turns: usize,
+}
+
+/// Distribution of build-actor tool calls per accepted build task.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+pub struct BuildActorTaskCalls {
+    pub samples: usize,
+    pub p50: Option<u64>,
+    pub p90: Option<u64>,
+    pub max: Option<u64>,
+}
+
+/// Tool calls and turns broken down by role bucket for one hub studio.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct StudioCallsMetrics {
+    pub total: CallTurnCounts,
+    pub build_actor: CallTurnCounts,
+    pub audit_actor: CallTurnCounts,
+    pub producer: CallTurnCounts,
+    pub director: CallTurnCounts,
+    pub writer: CallTurnCounts,
+    pub supervisor: CallTurnCounts,
+    pub build_actor_per_accepted_task: BuildActorTaskCalls,
+}
+
+/// Aggregate tool calls and turns pooled across studios with available signals.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct AggregateCallsMetrics {
+    pub studios_available: usize,
+    pub studios_unavailable: usize,
+    pub total: Option<CallTurnCounts>,
+    pub build_actor: Option<CallTurnCounts>,
+    pub audit_actor: Option<CallTurnCounts>,
+    pub producer: Option<CallTurnCounts>,
+    pub director: Option<CallTurnCounts>,
+    pub writer: Option<CallTurnCounts>,
+    pub supervisor: Option<CallTurnCounts>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hollywood: Option<CallTurnCounts>,
+    pub build_actor_per_accepted_task: Option<BuildActorTaskCalls>,
 }
 
 /// Top-level metrics document returned by `backlot metrics --json`.
@@ -58,6 +119,8 @@ pub struct StudioMetrics {
     pub hollywood: HollywoodMetrics,
     pub timing: StudioTimingMetrics,
     pub halts: HaltMetrics,
+    /// `None` when signal files are unavailable (e.g. a remote machine studio).
+    pub calls: Option<StudioCallsMetrics>,
 }
 
 /// Cross-studio aggregate metrics document.
@@ -79,6 +142,8 @@ pub struct AggregateMetrics {
     pub hollywood: HollywoodMetrics,
     pub timing: AggregateTimingMetrics,
     pub halts: HaltMetrics,
+    /// `None` when no studio has available signals and Hollywood signals are excluded.
+    pub calls: Option<AggregateCallsMetrics>,
 }
 
 /// Delivery, review, and early-task quality metrics.
