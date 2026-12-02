@@ -8,8 +8,9 @@ use backlot_model::summary::QuotaWindow;
 
 use crate::accounts::{self, DerivedAccount};
 use crate::accounts_store::{self, AccountsFile};
-use crate::daemon::Stage;
+use crate::daemon::{Stage, load_studio};
 use crate::handoff::HBlockedKind;
+use crate::store;
 
 /// `(runner, model)` for any configured or started studio role, falling back to cast defaults.
 pub(crate) fn studio_role_runner_model<'a>(
@@ -163,6 +164,19 @@ impl Stage {
     /// active `rate limited` attentions, Hollywood watch state, and clock expiry.
     pub(crate) fn sync_accounts_at(&mut self, now_ms: u64) {
         self.ensure_accounts_loaded();
+        if self.cached.is_empty()
+            && !self.base.as_os_str().is_empty()
+            && let Ok(studios) = store::studios(&self.base)
+        {
+            for name in studios {
+                let dir = store::studio_dir(&self.base, &name);
+                if dir.join("events.jsonl").is_file()
+                    && let Ok(state) = load_studio(&dir)
+                {
+                    self.cached.insert(name, state);
+                }
+            }
+        }
         let mut changed = false;
         let mut active_stalled = BTreeSet::new();
 

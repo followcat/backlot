@@ -15,6 +15,7 @@ use std::os::unix::fs::MetadataExt;
 use std::os::unix::io::AsRawFd;
 use std::panic::Location;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
 
 use backlot_model::NewEvent;
@@ -273,12 +274,19 @@ pub fn load_hevents(dir: &Path) -> Result<(Vec<HollywoodEvent>, bool), StoreErro
     load(dir, backlot_model::migrate::migrate_hollywood_value)
 }
 
-/// The identity and complete-line length a cached reduced state covers.
+/// The identity, length, mtime and trailing-byte fingerprint a cached
+/// reduced state covers. The tail fingerprint makes an in-place rewrite
+/// visible even when it preserves length, inode and (on a coarse enough
+/// filesystem) mtime.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct LedgerMark {
     dev: u64,
     ino: u64,
     len: u64,
+    mtime_ns: i64,
+    ctime_ns: i64,
+    tail_len: u64,
+    tail_hash: u64,
 }
 
 struct LedgerCacheEntry {
@@ -288,9 +296,68 @@ struct LedgerCacheEntry {
     state: Box<dyn Any + Send>,
 }
 
+static LEDGER_CACHE_ENABLED: AtomicBool = AtomicBool::new(true);
+
+#[cfg(test)]
+pub(crate) fn ledger_cache_set_enabled(enabled: bool) {
+    LEDGER_CACHE_ENABLED.store(enabled, Ordering::Relaxed);
+}
+
+fn ledger_cache_enabled() -> bool {
+    LEDGER_CACHE_ENABLED.load(Ordering::Relaxed)
+}
+
 fn ledger_cache() -> &'static Mutex<BTreeMap<PathBuf, LedgerCacheEntry>> {
     static CACHE: OnceLock<Mutex<BTreeMap<PathBuf, LedgerCacheEntry>>> = OnceLock::new();
     CACHE.get_or_init(|| Mutex::new(BTreeMap::new()))
+}
+
+const LEDGER_TAIL_PRINT_LEN: u64 = 256;
+
+fn ledger_tail_hash(bytes: &[u8]) -> u64 {
+    // FNV-1a, with the tail length mixed in: cheap and stable, and used
+    // only as a rewrite detector beside inode, length and mtime.
+    let mut hash = 0xcbf29ce484222325u64;
+    for byte in bytes {
+        hash ^= u64::from(*byte);
+        hash = hash.wrapping_mul(0x100000001b3);
+    }
+    hash ^ (bytes.len() as u64).wrapping_mul(0x9e3779b97f4a7c15)
+}
+
+fn ledger_tail_at(path: &Path, end: u64) -> io::Result<(u64, u64)> {
+    if end == 0 {
+        return Ok((0, ledger_tail_hash(&[])));
+    }
+    let tail_len = end.min(LEDGER_TAIL_PRINT_LEN);
+    let mut file = File::open(path)?;
+    file.seek(io::SeekFrom::Start(end - tail_len))?;
+    let mut bytes = vec![0; tail_len as usize];
+    file.read_exact(&mut bytes)?;
+    Ok((tail_len, ledger_tail_hash(&bytes)))
+}
+
+fn ledger_mark_at(dir: &Path, end: u64) -> io::Result<Option<LedgerMark>> {
+    let path = dir.join("events.jsonl");
+    match fs::metadata(&path) {
+        Ok(meta) => {
+            if end > meta.len() {
+                return Ok(None);
+            }
+            let (tail_len, tail_hash) = ledger_tail_at(&path, end)?;
+            Ok(Some(LedgerMark {
+                dev: meta.dev(),
+                ino: meta.ino(),
+                len: end,
+                mtime_ns: meta.mtime().max(0) * 1_000_000_000 + meta.mtime_nsec().max(0),
+                ctime_ns: meta.ctime().max(0) * 1_000_000_000 + meta.ctime_nsec().max(0),
+                tail_len,
+                tail_hash,
+            }))
+        }
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e),
+    }
 }
 
 fn ledger_mark(dir: &Path) -> io::Result<Option<LedgerMark>> {
@@ -299,6 +366,10 @@ fn ledger_mark(dir: &Path) -> io::Result<Option<LedgerMark>> {
             dev: meta.dev(),
             ino: meta.ino(),
             len: meta.len(),
+            mtime_ns: meta.mtime().max(0) * 1_000_000_000 + meta.mtime_nsec().max(0),
+            ctime_ns: meta.ctime().max(0) * 1_000_000_000 + meta.ctime_nsec().max(0),
+            tail_len: 0,
+            tail_hash: ledger_tail_hash(&[]),
         })),
         Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
         Err(e) => Err(e),
@@ -322,6 +393,9 @@ fn cache_reduced<S>(dir: &Path, state: &S, mark: LedgerMark, next_seq: u64)
 where
     S: Clone + Send + 'static,
 {
+    if !ledger_cache_enabled() {
+        return;
+    }
     if let Ok(mut cache) = ledger_cache().lock() {
         cache.insert(
             dir.to_path_buf(),
@@ -428,41 +502,68 @@ where
             dev: 0,
             ino: 0,
             len: 0,
+            mtime_ns: 0,
+            ctime_ns: 0,
+            tail_len: 0,
+            tail_hash: ledger_tail_hash(&[]),
         };
         cache_reduced(dir, &state, mark, 1);
         return Ok((state, mark, 1));
     };
-    if let Some((mut state, mark, mut next_seq)) = cached_reduced::<S>(dir)
+    if ledger_cache_enabled()
+        && let Some((mut state, mark, mut next_seq)) = cached_reduced::<S>(dir)
         && mark.dev == current.dev
         && mark.ino == current.ino
     {
-        if mark.len == current.len {
+        if mark.len == current.len
+            && mark.mtime_ns == current.mtime_ns
+            && mark.ctime_ns == current.ctime_ns
+        {
             ledger_perf_record(site, true, false, 0, 0, 0, started);
             return Ok((state, mark, next_seq));
         }
         if mark.len < current.len {
-            let bytes = read_from(&path, mark.len)?;
-            let (events, _, consumed) =
-                parse_log_parts::<Ev>(&bytes, migrate).map_err(StoreError::Corrupt)?;
-            for event in &events {
-                next_seq = next_seq.max(event.seq() + 1);
-                apply(&mut state, event);
+            let boundary = ledger_tail_at(&path, mark.len)?;
+            // Growth is append-like only while the cached prefix is
+            // still there. An in-place rewrite that grows the file
+            // falls through to a full parse instead of treating the
+            // length delta as appended JSON lines.
+            if boundary == (mark.tail_len, mark.tail_hash) {
+                let bytes = read_from(&path, mark.len)?;
+                let (events, _, consumed) =
+                    parse_log_parts::<Ev>(&bytes, migrate).map_err(StoreError::Corrupt)?;
+                for event in &events {
+                    next_seq = next_seq.max(event.seq() + 1);
+                    apply(&mut state, event);
+                }
+                let mut grown = LedgerMark {
+                    len: mark.len + consumed as u64,
+                    ..mark
+                };
+                if let Some(fresh) = ledger_mark_at(dir, grown.len)? {
+                    // The reduced state covers `grown.len`; the fingerprint
+                    // must describe exactly that prefix. For a newline-terminated
+                    // append the file is that prefix; a torn suffix is not part
+                    // of the mark, so keep the old conservative fingerprint then.
+                    if fresh.len == grown.len {
+                        grown = LedgerMark {
+                            len: grown.len,
+                            ..fresh
+                        };
+                    }
+                }
+                cache_reduced(dir, &state, grown, next_seq);
+                ledger_perf_record(
+                    site,
+                    false,
+                    true,
+                    bytes.len(),
+                    events.len(),
+                    events.len(),
+                    started,
+                );
+                return Ok((state, grown, next_seq));
             }
-            let grown = LedgerMark {
-                len: mark.len + consumed as u64,
-                ..mark
-            };
-            cache_reduced(dir, &state, grown, next_seq);
-            ledger_perf_record(
-                site,
-                false,
-                true,
-                bytes.len(),
-                events.len(),
-                events.len(),
-                started,
-            );
-            return Ok((state, grown, next_seq));
         }
     }
 
@@ -475,10 +576,10 @@ where
         parse_log_parts::<Ev>(&bytes, migrate).map_err(StoreError::Corrupt)?;
     let next_seq = events.iter().map(|e| e.seq()).max().unwrap_or(0) + 1;
     let state = reduce(&events);
-    let mark = LedgerMark {
+    let mark = ledger_mark_at(dir, consumed as u64)?.unwrap_or(LedgerMark {
         len: consumed as u64,
         ..current
-    };
+    });
     cache_reduced(dir, &state, mark, next_seq);
     ledger_perf_record(
         site,
@@ -719,9 +820,10 @@ where
         buf.push(b'\n');
     }
     (ops.write_log)(&events_path, &buf)?;
-    let identity = ledger_mark(dir)?.unwrap_or(mark);
+    let committed_len = mark.len + buf.len() as u64;
+    let identity = ledger_mark_at(dir, committed_len)?.unwrap_or(mark);
     let committed = LedgerMark {
-        len: mark.len + buf.len() as u64,
+        len: committed_len,
         ..identity
     };
     cache_reduced(dir, &state, committed, next_seq + stamped.len() as u64);

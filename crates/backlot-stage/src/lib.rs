@@ -133,6 +133,8 @@ mod nudge;
 mod paths;
 #[cfg(test)]
 mod paths_tests;
+#[cfg(test)]
+mod perf_tests;
 mod permission;
 mod permit;
 mod permit_auto;

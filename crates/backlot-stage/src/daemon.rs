@@ -1602,6 +1602,7 @@ impl Stage {
 /// One studio's state read for `tick`. The caller's `log_once` and
 /// the summary row above it already name the studio, so the error
 /// starts with the reason — the panel's `error` line is short.
+#[track_caller]
 pub(crate) fn load_studio(dir: &Path) -> Result<StudioState, Fail> {
     store::load_state(dir).map_err(|e| match e {
         StoreError::Io(e) => Fail::refused(format!("{e}")),
