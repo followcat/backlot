@@ -161,6 +161,33 @@ impl Stage {
                 )
             })
             .unwrap_or((None, None, None));
+        // A Stop or StopFailure hook is the turn end (AD-3). Usage is
+        // append-only and idempotent because the same tail is resampled
+        // while the role idles; unsupported or unreadable runners simply
+        // leave no record, which metrics reports as null rather than zero.
+        if machine.is_none()
+            && let Some(sig) = &signal
+            && matches!(sig.event.as_str(), "Stop" | "StopFailure")
+            && let Some(sid) = session
+            && let Some(home) = self.env_vars.get("HOME").map(std::path::Path::new)
+        {
+            let fallback_model = w
+                .state
+                .roles
+                .get(w.role)
+                .and_then(|r| r.actor.as_ref())
+                .map_or("", |a| a.model.as_str());
+            crate::usage_readers::append_turn_usage(
+                w.dir,
+                w.role,
+                w.runner,
+                home,
+                &w.term.cwd,
+                sid,
+                fallback_model,
+                sig.ts_ms,
+            );
+        }
         match &signal {
             Some(s) => self
                 .last_signal

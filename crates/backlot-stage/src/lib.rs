@@ -238,6 +238,7 @@ mod transcript_ext;
 mod transcript_runners;
 mod trouble;
 mod trouble_body;
+mod usage_readers;
 mod verbs;
 mod verbs_card_show;
 mod verbs_decide;
@@ -633,6 +634,10 @@ mod transcript_tests;
 mod unknown_stage_tests;
 #[cfg(test)]
 mod unknown_tests;
+#[cfg(test)]
+mod usage_readers_tests;
+#[cfg(test)]
+mod usage_stage_tests;
 #[cfg(test)]
 mod usage_tests;
 #[cfg(test)]
