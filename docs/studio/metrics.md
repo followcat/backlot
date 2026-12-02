@@ -80,6 +80,12 @@ All ratios return `null` in JSON (and `-` in tables) when their denominator or s
   - **`build_actor_per_accepted_task`**: `samples`, `p50`, `p90`, and `max` tool calls across build tasks accepted in the window, summing all casts (`actor-<task>-c<n>`) per task (`all` pools per-task samples across available hub studios).
   - **Remote machine studios**: `roles/` lives on the worker machine, so `calls` is `null` in JSON and `n/a` in tables (never `0`). `all.calls` also tracks `studios_available` and `studios_unavailable`.
   - **Hollywood (`all.calls.hollywood`)**: populated from `<base>/hollywood/roles/hollywood/signals.jsonl` in the core-wide / `--all` view (`hollywood_include_unscoped = true`), omitted when `--studio <id>` scopes to one studio.
+- **Tokens (`tokens`)**
+  - At a runner `Stop`/`StopFailure` hook, the stage reads numeric usage from the runner's own session file and appends one idempotent line to `<studio>/roles/<role>/usage.jsonl`: `ts_ms`, `session`, `model`, `input_tokens`, `output_tokens`, and `cache_read_tokens`. The file is observational only; nothing is written to the ledger.
+  - Devin reads `<home>/.local/share/devin/cli/transcripts/<session>.json`; Command Code reads `<home>/.commandcode/projects/<slug(cwd)>/<session>.jsonl`. Claude and Codex reuse the transcript readers' session-file discovery and read their numeric usage records. Only numeric counters plus `session` and `model` are extracted — never transcript text, prompts, paths, tool input, or tool output. Unsupported or unreadable runners produce no record, so their token fields are `null` in JSON (`null` in tables), never fabricated as `0`.
+  - `tokens.roles` is the literal per-role breakdown. The same rows are folded into `total`, `build_actor`, `audit_actor`, `producer`, `director`, `writer`, and `supervisor`; `turns` counts usage records, `roles_reporting` roles with readable usage, and `roles_missing` roles with prompt turns but no readable usage.
+  - Optional prices come from user config `[prices."<runner>/<model>"]` with `input`, `output`, and `cache` numbers in USD per million tokens. `cost_micros_usd` is USD × 1_000_000 and is non-null only when every contributing turn is priced and no expected role in that bucket is missing; `unpriced_turns` and `roles_missing` say why it is `null`.
+  - A remote machine studio's role files live on the worker, so `tokens` is `null` there (`n/a` in tables), exactly like `calls`.
 
 ## Capability scorecard
 

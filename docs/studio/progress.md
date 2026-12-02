@@ -1,5 +1,37 @@
 # Studio progress
 
+## S0b: per-role usage readers (2026-12-03)
+
+- Done — AD-3 numeric per-role usage: a runner `Stop`/`StopFailure` hook now makes the stage read the current
+  turn's numeric usage and append one idempotent line to `roles/<role>/usage.jsonl` with only `ts_ms`, `session`,
+  `model`, `input_tokens`, `output_tokens`, and `cache_read_tokens`. No ledger event is written. Devin reads its
+  transcript JSON steps after the last user step; Command Code sums assistant usage after the last real user
+  prompt, ignoring tool-result user messages; Claude reuses the transcript reader's project-file discovery and
+  reads nested assistant usage; Codex reuses rollout discovery and sums per-response `usage` deltas after the last
+  `task_started` rather than cumulative `turn_token_usage`. Unsupported or unreadable runners write nothing, so
+  metrics reports `null`, never an invented zero.
+- Done — metrics and prices: `backlot metrics` streams per-role `usage.jsonl` files without putting them in the
+  ledger, exposes the literal `tokens.roles` breakdown plus role buckets and aggregate rows, and keeps remote
+  machine studios `null`/`n/a`. `[prices."<runner>/<model>"]` user config parses `input`, `output`, and `cache`
+  as USD per million tokens; `cost_micros_usd` is non-null only for a complete priced bucket, with
+  `unpriced_turns` and `roles_missing` exposing incomplete coverage. No transcript text, prompt, tool payload,
+  path, session id, or model id is rendered in metrics output.
+- AD-1 reading — no quantity was redefined. Existing delivery-reported scorecard usage is unchanged; the new
+  `tokens` object is additive and separately sourced from role files. On the neutral fixture, one Command Code
+  director turn with 100 input, 20 output and 7 cache-read tokens prices at 144 micro-USD with prices 1/2/0.5
+  USD per million, while an agy producer with a prompt turn but no reader has `input_tokens: null` and
+  `roles_missing: 1` rather than zero. Lines outside `--since` are excluded and also remain `null`, not zero.
+- Measured: seven neutral reader tests cover Devin, Command Code, Claude, Codex, current-turn boundaries,
+  cumulative-vs-delta handling, exact output keys, text/path exclusion, malformed lines, unsupported/unreadable
+  null behavior, and idempotent resampled stops. A fake-core stage test proves a `Stop` hook appends exactly one
+  usage record without transcript text. Model tests cover priced cost, unpriced cost nullness, missing-role nulls,
+  remote/unavailable nullness, and the since window. A CLI integration test covers config prices, per-role JSON,
+  text rendering and model/session exclusion. `cargo test -p backlot-stage usage_` passed 36 tests;
+  `cargo test -p backlot-model` passed 426 tests; the existing 100-column metrics table test passes.
+- Not verified: hook delivery depends on each runner's configured hook capture; if a runner writes its usage file
+  after the hook, the stage retries while the same stop remains newest, but a runner that never flushes numeric
+  usage stays null. Machine studios do not read usage files across the machine boundary in this slice.
+
 ## S0a: supervision-aware first pass (2026-12-02)
 
 - Done — AD-2 first pass in `metrics` and `scorecard`: a new `backlot-model/src/metrics_supervision.rs` computes
