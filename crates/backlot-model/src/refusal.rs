@@ -65,6 +65,13 @@ pub enum Refusal {
         task: String,
     },
     UnknownCandidate(String),
+    /// A review, finding or verdict carries a cause this build does
+    /// not know. Reader-first tolerates it on replay, but nothing may
+    /// write one: it would emit an enum value the ledger does not
+    /// define.
+    UnknownCause {
+        finding: String,
+    },
     CandidateMismatch {
         candidate: String,
     },
@@ -374,6 +381,10 @@ impl fmt::Display for Refusal {
                 )
             }
             Refusal::UnknownCandidate(c) => write!(f, "'{c}' is not a studio candidate"),
+            Refusal::UnknownCause { finding } => write!(
+                f,
+                "finding '{finding}' has an unknown cause; a review, finding or verdict may not write one"
+            ),
             Refusal::CandidateMismatch { candidate } => {
                 write!(f, "actor identity does not match candidate '{candidate}'")
             }

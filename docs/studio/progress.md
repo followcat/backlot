@@ -30,6 +30,15 @@
   wiring end to end (a post-sign supersession counts; it is dropped before sign). `cargo test -p
   backlot-model` (427 pass) and the stage `metrics*` tests pass; `cargo fmt --all -- --check` and
   `cargo clippy -p backlot-model -p backlot-stage --all-targets -- -D warnings` are green.
+- Rework d3 (supervision): reader-first stays read-only. `Cause::Unknown` was breaking the `hc-tui`
+  workspace build (an exhaustive `cause_str` match), so `crates/hc-tui/src/sheet/lines.rs` now maps it
+  to `"unknown"`. Write paths refuse an unknown cause: `validate` rejects `Cause::Unknown` on
+  `task.reviewed`, `task.finding` and `supervision.verdict` (`Refusal::UnknownCause`, symmetric with an
+  unknown design slot), and the stage's `--findings` load rejects it before the event is built, so a
+  misspelled cause fails loudly instead of writing `"cause":"unknown"`. A hand-written ledger line still
+  replays. `validate_extra_tests::unknown_cause_is_refused_on_write_but_replays` covers all three event
+  kinds and the replay. `cargo test -p backlot-model` passes 428; `fmt` and `clippy` are green; the
+  shared-target stale-fingerprint trap is worked around by touching the changed model sources.
 - Not verified: no real before/after reading in-role (live ledgers are outside the work area; the new
   binary needs Zig to build), so the counters have sanitized replay evidence only until install.
 

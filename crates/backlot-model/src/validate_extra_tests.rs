@@ -268,6 +268,135 @@ fn delivered_and_cleared_links_validate() {
     );
 }
 
+/// A review, finding or verdict may not write an unknown cause: reader-first
+/// folds it on replay, but emitting `"cause":"unknown"` would introduce an
+/// enum value the ledger does not define (AD-5; S0c acceptance #4).
+#[test]
+fn unknown_cause_is_refused_on_write_but_replays() {
+    let state = state_with(
+        &base_events(),
+        vec![
+            ("director", cast("t1", "actor-a", "a")),
+            ("actor", delivered("t1", 1, "a", 1)),
+        ],
+    );
+    let unknown = Refusal::UnknownCause {
+        finding: "D1".into(),
+    };
+
+    // A task.finding carrying it is refused; a known cause is accepted.
+    let bad_finding = task_finding("t1", 1, vec![finding("D1", Cause::Unknown)]);
+    assert_eq!(
+        validate(&state, &new_ev("producer", bad_finding)),
+        Err(unknown.clone())
+    );
+    let ok_finding = task_finding("t1", 1, vec![finding("D1", Cause::DeliveryDefect)]);
+    assert_eq!(validate(&state, &new_ev("producer", ok_finding)), Ok(()));
+
+    // A task.reviewed carrying it is refused; a known cause is accepted.
+    let bad_review = reviewed(
+        "t1",
+        1,
+        Verdict::Accepted,
+        vec![finding("D1", Cause::Unknown)],
+    );
+    assert_eq!(
+        validate(&state, &new_ev("director", bad_review)),
+        Err(unknown.clone())
+    );
+    let ok_review = reviewed(
+        "t1",
+        1,
+        Verdict::Accepted,
+        vec![finding("D1", Cause::DeliveryDefect)],
+    );
+    assert_eq!(validate(&state, &new_ev("director", ok_review)), Ok(()));
+
+    // The same hand-written ledger line still replays: tolerance is read-only.
+    let line = r#"{"v":1,"seq":5,"ts_ms":5000,"by":{"role":"producer"},"kind":"task.finding","task":"t1","delivery":1,"findings":[{"id":"D9","summary":"a gap","severity":"high","cause":"spec_gap"}]}"#;
+    let event: Event = serde_json::from_str(line).expect("unknown cause replays");
+    match &event.kind {
+        EventKind::TaskFinding { findings, .. } => {
+            assert_eq!(findings[0].cause, Cause::Unknown);
+        }
+        other => panic!("expected task.finding, got {other:?}"),
+    }
+    let mut ledger = base_events();
+    ledger.push(ev(4, "director", cast("t1", "actor-a", "a")));
+    ledger.push(event);
+    assert_eq!(replay(&ledger).tasks["t1"].finding_reports.len(), 1);
+
+    // A supervision verdict carrying it is refused too. Build the audit
+    // state the verdict gate needs: t1 accepted under supervision, t2 the audit.
+    let audited = vec![
+        ev(1, "user", {
+            let mut kind = studio_kind();
+            let EventKind::StudioCreated { roles, .. } = &mut kind else {
+                panic!("testkit studio kind changed")
+            };
+            roles.supervisor = Some(SupervisorConfig {
+                actor: actor("sup"),
+                consult_cap: 2,
+                review: crate::supervise::ReviewMode::All,
+            });
+            kind
+        }),
+        ev(2, "director", task_created("t1", "feature", 1)),
+        ev(3, "director", cast("t1", "actor-a", "a")),
+        ev(4, "actor-t1-c1", delivered("t1", 1, "a", 1)),
+        ev(
+            5,
+            "director",
+            reviewed_supervised("t1", 1, Verdict::Accepted, Vec::new()),
+        ),
+        ev(6, "stage", task_created("t2", "audit", 1)),
+        ev(
+            7,
+            "stage",
+            EventKind::TaskCast {
+                task: "t2".into(),
+                candidate: "supervisor".into(),
+                actor: actor("sup"),
+                reason: "audit".into(),
+                priority: None,
+            },
+        ),
+        ev(
+            8,
+            "stage",
+            EventKind::SupervisionStarted {
+                task: "t1".into(),
+                delivery: 1,
+                audit_task: "t2".into(),
+                review_seq: 5,
+            },
+        ),
+    ];
+    let audited_state = replay(&audited);
+    let bad_verdict = EventKind::SupervisionVerdict {
+        task: "t2".into(),
+        verdict: AuditVerdict::ChangesRequested,
+        report: "reports/t2-verdict.md".into(),
+        findings: vec![Finding {
+            id: "S1".into(),
+            summary: "broken".into(),
+            severity: Severity::High,
+            cause: Cause::Unknown,
+            evidence: Some(Evidence::Command {
+                command: "cargo test".into(),
+                output: "1 failed".into(),
+            }),
+        }],
+        usage: None,
+    };
+    assert_eq!(
+        validate(&audited_state, &new_ev("actor-t2-c1", bad_verdict)),
+        Err(Refusal::UnknownCause {
+            finding: "S1".into()
+        })
+    );
+}
+
 /// `task.finding` records on any task that has the delivery —
 /// delivered, running or already closed — and never touches status.
 #[test]
