@@ -10,6 +10,8 @@ v0.1.20), see [hc-tui's changelog](https://github.com/followcat/hc-tui/blob/main
 
 ## Unreleased
 
+## 0.6.13 — 2026-12-02
+
 ### Fixed
 
 - **Roles are no longer marked rate limited by a usage meter.** Devin 3000.16 prints `Pro · 78% remaining (resets in …)` when it starts, and agy's `Models & Quota` panel labels its meters `Weekly Limit Remaining`. The stage read both as a limit: freshly started Devin roles were held and nudged with `continue`, and an agy role with its quota panel open was raised to you as "weekly limit exhausted". A `% remaining` meter now counts only at 0 %, and an open agy quota panel counts only when one of its meters is at 0 % (a weekly one still goes to you at once).
