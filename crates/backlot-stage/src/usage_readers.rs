@@ -22,6 +22,8 @@ pub(crate) struct UsageRecord {
     pub input_tokens: u64,
     pub output_tokens: u64,
     pub cache_read_tokens: u64,
+    #[serde(default)]
+    pub cache_write_tokens: Option<u64>,
 }
 
 impl UsageRecord {
@@ -39,14 +41,15 @@ pub(crate) struct TurnUsage {
     pub input_tokens: u64,
     pub output_tokens: u64,
     pub cache_read_tokens: u64,
+    pub cache_write_tokens: Option<u64>,
 }
 
 pub(crate) fn usage_path(dir: &Path, role: &str) -> PathBuf {
     dir.join("roles").join(role).join("usage.jsonl")
 }
 
-fn num(v: &Value, key: &str) -> u64 {
-    v.get(key).and_then(|n| n.as_u64()).unwrap_or(0)
+fn req_num(v: &Value, key: &str) -> Option<u64> {
+    v.get(key).and_then(|n| n.as_u64())
 }
 
 fn safe_id(s: &str) -> bool {
@@ -99,7 +102,8 @@ fn read_devin(home: &Path, session: &str) -> Option<TurnUsage> {
         .iter()
         .rposition(|s| s.get("source").and_then(|v| v.as_str()) == Some("user"))?;
     let mut out = TurnUsage::default();
-    let mut saw_metrics = false;
+    let mut rows = 0usize;
+    let mut incomplete = false;
     for step in &steps[boundary + 1..] {
         if step.get("source").and_then(|v| v.as_str()) != Some("agent") {
             continue;
@@ -107,21 +111,39 @@ fn read_devin(home: &Path, session: &str) -> Option<TurnUsage> {
         let Some(metrics) = step.get("metrics") else {
             continue;
         };
-        saw_metrics = true;
-        out.input_tokens = out
-            .input_tokens
-            .saturating_add(num(metrics, "prompt_tokens"));
-        out.output_tokens = out
-            .output_tokens
-            .saturating_add(num(metrics, "completion_tokens"));
-        out.cache_read_tokens = out
-            .cache_read_tokens
-            .saturating_add(num(metrics, "cached_tokens"));
+        rows += 1;
+        let (Some(prompt), Some(completion)) = (
+            req_num(metrics, "prompt_tokens"),
+            req_num(metrics, "completion_tokens"),
+        ) else {
+            incomplete = true;
+            continue;
+        };
+        // Devin omits cached_tokens when it is zero; a present non-numeric
+        // value is malformed. prompt_tokens includes cached input, so input
+        // is normalized to the non-cache-read billing bucket.
+        let cached = match metrics.get("cached_tokens") {
+            None => 0,
+            Some(v) => match v.as_u64() {
+                Some(n) => n,
+                None => {
+                    incomplete = true;
+                    continue;
+                }
+            },
+        };
+        let Some(input) = prompt.checked_sub(cached) else {
+            incomplete = true;
+            continue;
+        };
+        out.input_tokens = out.input_tokens.saturating_add(input);
+        out.output_tokens = out.output_tokens.saturating_add(completion);
+        out.cache_read_tokens = out.cache_read_tokens.saturating_add(cached);
         if let Some(model) = step.get("model_name").and_then(|v| v.as_str()) {
             out.model = Some(model.to_string());
         }
     }
-    saw_metrics.then_some(out)
+    (rows > 0 && !incomplete).then_some(out)
 }
 
 fn message_role(v: &Value) -> Option<&str> {
@@ -165,7 +187,8 @@ fn read_cmd(home: &Path, cwd: &str, session: &str) -> Option<TurnUsage> {
     let lines = jsonl_values(&path)?;
     let boundary = lines.iter().rposition(message_is_user_prompt)?;
     let mut out = TurnUsage::default();
-    let mut saw_metrics = false;
+    let mut rows = 0usize;
+    let mut incomplete = false;
     for v in &lines[boundary + 1..] {
         if message_role(v) != Some("assistant") {
             continue;
@@ -173,17 +196,36 @@ fn read_cmd(home: &Path, cwd: &str, session: &str) -> Option<TurnUsage> {
         let Some(usage) = v.get("usage") else {
             continue;
         };
-        saw_metrics = true;
-        out.input_tokens = out.input_tokens.saturating_add(num(usage, "inputTokens"));
-        out.output_tokens = out.output_tokens.saturating_add(num(usage, "outputTokens"));
-        out.cache_read_tokens = out
-            .cache_read_tokens
-            .saturating_add(num(usage, "cacheReadTokens"));
+        rows += 1;
+        let (Some(raw_input), Some(output), Some(cache_read), Some(cache_write)) = (
+            req_num(usage, "inputTokens"),
+            req_num(usage, "outputTokens"),
+            req_num(usage, "cacheReadTokens"),
+            req_num(usage, "cacheWriteTokens"),
+        ) else {
+            incomplete = true;
+            continue;
+        };
+        // Command Code's inputTokens is the whole prompt. Normalize input
+        // to the ordinary-input bucket by removing both cache buckets.
+        let cached = cache_read.saturating_add(cache_write);
+        let Some(input) = raw_input.checked_sub(cached) else {
+            incomplete = true;
+            continue;
+        };
+        out.input_tokens = out.input_tokens.saturating_add(input);
+        out.output_tokens = out.output_tokens.saturating_add(output);
+        out.cache_read_tokens = out.cache_read_tokens.saturating_add(cache_read);
+        out.cache_write_tokens = Some(
+            out.cache_write_tokens
+                .unwrap_or(0)
+                .saturating_add(cache_write),
+        );
         if let Some(model) = v.get("model").and_then(|m| m.as_str()) {
             out.model = Some(model.to_string());
         }
     }
-    saw_metrics.then_some(out)
+    (rows > 0 && !incomplete).then_some(out)
 }
 
 fn jsonl_values(path: &Path) -> Option<Vec<Value>> {
@@ -207,7 +249,8 @@ fn read_claude_usage(home: &Path, cwd: &str, session: &str) -> Option<TurnUsage>
     let lines = jsonl_values(&path)?;
     let boundary = lines.iter().rposition(message_is_user_prompt)?;
     let mut out = TurnUsage::default();
-    let mut saw_metrics = false;
+    let mut rows = 0usize;
+    let mut incomplete = false;
     for v in &lines[boundary + 1..] {
         if message_role(v) != Some("assistant") {
             continue;
@@ -218,19 +261,30 @@ fn read_claude_usage(home: &Path, cwd: &str, session: &str) -> Option<TurnUsage>
         let Some(usage) = message.get("usage") else {
             continue;
         };
-        saw_metrics = true;
-        out.input_tokens = out.input_tokens.saturating_add(num(usage, "input_tokens"));
-        out.output_tokens = out
-            .output_tokens
-            .saturating_add(num(usage, "output_tokens"));
-        out.cache_read_tokens = out
-            .cache_read_tokens
-            .saturating_add(num(usage, "cache_read_input_tokens"));
+        rows += 1;
+        let (Some(input), Some(output), Some(cache_read), Some(cache_write)) = (
+            req_num(usage, "input_tokens"),
+            req_num(usage, "output_tokens"),
+            req_num(usage, "cache_read_input_tokens"),
+            req_num(usage, "cache_creation_input_tokens"),
+        ) else {
+            incomplete = true;
+            continue;
+        };
+        // Claude's input_tokens is already exclusive of cache reads/writes.
+        out.input_tokens = out.input_tokens.saturating_add(input);
+        out.output_tokens = out.output_tokens.saturating_add(output);
+        out.cache_read_tokens = out.cache_read_tokens.saturating_add(cache_read);
+        out.cache_write_tokens = Some(
+            out.cache_write_tokens
+                .unwrap_or(0)
+                .saturating_add(cache_write),
+        );
         if let Some(model) = message.get("model").and_then(|m| m.as_str()) {
             out.model = Some(model.to_string());
         }
     }
-    saw_metrics.then_some(out)
+    (rows > 0 && !incomplete).then_some(out)
 }
 
 /// Codex rollout files carry one `token_usage_record` per model response.
@@ -252,7 +306,8 @@ fn read_codex_usage(home: &Path, session: &str) -> Option<TurnUsage> {
                 == Some("task_started")
     })?;
     let mut out = TurnUsage::default();
-    let mut saw_metrics = false;
+    let mut rows = 0usize;
+    let mut incomplete = false;
     for v in &lines[boundary + 1..] {
         let Some(payload) = v.get("payload") else {
             continue;
@@ -269,16 +324,26 @@ fn read_codex_usage(home: &Path, session: &str) -> Option<TurnUsage> {
         let Some(usage) = payload.get("usage") else {
             continue;
         };
-        saw_metrics = true;
-        out.input_tokens = out.input_tokens.saturating_add(num(usage, "input_tokens"));
-        out.output_tokens = out
-            .output_tokens
-            .saturating_add(num(usage, "output_tokens"));
-        out.cache_read_tokens = out
-            .cache_read_tokens
-            .saturating_add(num(usage, "cached_input_tokens"));
+        rows += 1;
+        let (Some(raw_input), Some(output), Some(cache_read)) = (
+            req_num(usage, "input_tokens"),
+            req_num(usage, "output_tokens"),
+            req_num(usage, "cached_input_tokens"),
+        ) else {
+            incomplete = true;
+            continue;
+        };
+        // Codex input_tokens includes cached input. It exposes no separate
+        // cache-write bucket, so writes remain in the ordinary-input bucket.
+        let Some(input) = raw_input.checked_sub(cache_read) else {
+            incomplete = true;
+            continue;
+        };
+        out.input_tokens = out.input_tokens.saturating_add(input);
+        out.output_tokens = out.output_tokens.saturating_add(output);
+        out.cache_read_tokens = out.cache_read_tokens.saturating_add(cache_read);
     }
-    saw_metrics.then_some(out)
+    (rows > 0 && !incomplete).then_some(out)
 }
 
 fn parse_record(line: &str) -> Option<UsageRecord> {
@@ -291,6 +356,11 @@ fn parse_record(line: &str) -> Option<UsageRecord> {
         "cache_read_tokens",
     ] {
         obj.get(key)?.as_u64()?;
+    }
+    if let Some(v) = obj.get("cache_write_tokens")
+        && !v.is_null()
+    {
+        v.as_u64()?;
     }
     for key in ["session", "model"] {
         obj.get(key)?.as_str()?;
@@ -340,6 +410,7 @@ pub(crate) fn append_turn_usage(
         input_tokens: usage.input_tokens,
         output_tokens: usage.output_tokens,
         cache_read_tokens: usage.cache_read_tokens,
+        cache_write_tokens: usage.cache_write_tokens,
     };
     if already_recorded(&path, ts_ms, session) {
         return;

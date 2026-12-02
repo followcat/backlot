@@ -110,9 +110,10 @@ fn devin_reads_numeric_current_turn_only_and_never_copies_text() {
     devin_fixture(&home);
 
     let usage = read_turn_usage("devin", &home, "/home/user/repo", "sess-1", "fallback").unwrap();
-    assert_eq!(usage.input_tokens, 120);
+    assert_eq!(usage.input_tokens, 111);
     assert_eq!(usage.output_tokens, 13);
     assert_eq!(usage.cache_read_tokens, 9);
+    assert_eq!(usage.cache_write_tokens, None);
     assert_eq!(usage.model.as_deref(), Some("model-a"));
 
     append_turn_usage(
@@ -138,13 +139,14 @@ fn devin_reads_numeric_current_turn_only_and_never_copies_text() {
             "model",
             "input_tokens",
             "output_tokens",
-            "cache_read_tokens"
+            "cache_read_tokens",
+            "cache_write_tokens"
         ]
         .into_iter()
         .map(str::to_string)
         .collect()
     );
-    assert_eq!(value["input_tokens"], 120);
+    assert_eq!(value["input_tokens"], 111);
     assert_eq!(value["output_tokens"], 13);
     assert_eq!(value["cache_read_tokens"], 9);
 }
@@ -157,9 +159,10 @@ fn cmd_reads_numeric_current_turn_and_ignores_tool_results_as_boundary() {
     cmd_fixture(&home, cwd);
 
     let usage = read_turn_usage("cmd", &home, cwd, "sess-1", "fallback").unwrap();
-    assert_eq!(usage.input_tokens, 120);
+    assert_eq!(usage.input_tokens, 105);
     assert_eq!(usage.output_tokens, 13);
     assert_eq!(usage.cache_read_tokens, 9);
+    assert_eq!(usage.cache_write_tokens, Some(6));
     assert_eq!(usage.model.as_deref(), Some("model-b"));
 }
 
@@ -174,6 +177,7 @@ fn claude_reads_nested_numeric_current_turn_usage() {
     assert_eq!(usage.input_tokens, 120);
     assert_eq!(usage.output_tokens, 13);
     assert_eq!(usage.cache_read_tokens, 9);
+    assert_eq!(usage.cache_write_tokens, Some(6));
     assert_eq!(usage.model.as_deref(), Some("model-c"));
 }
 
@@ -184,10 +188,87 @@ fn codex_sums_response_deltas_in_current_turn_not_cumulative_turn_totals() {
     codex_fixture(&home);
 
     let usage = read_turn_usage("codex", &home, "/home/user/repo", "sess-1", "fallback").unwrap();
-    assert_eq!(usage.input_tokens, 120);
+    assert_eq!(usage.input_tokens, 111);
     assert_eq!(usage.output_tokens, 13);
     assert_eq!(usage.cache_read_tokens, 9);
+    assert_eq!(usage.cache_write_tokens, None);
     assert_eq!(usage.model.as_deref(), Some("model-d"));
+}
+
+#[test]
+fn incomplete_usage_writes_nothing_and_can_be_retried_after_flush() {
+    let tmp = TestDir::new("usage-incomplete");
+    let home = tmp.path().join("home");
+    let studio = tmp.path().join("studio");
+    let path = home.join(".local/share/devin/cli/transcripts/sess-1.json");
+    let incomplete = json!({"steps": [
+        {"source": "user", "content": "private prompt"},
+        {"source": "agent", "model_name": "model-a", "metrics": {"completion_tokens": 3}}
+    ]});
+    write(&path, &incomplete.to_string());
+
+    assert!(read_turn_usage("devin", &home, "/home/user/repo", "sess-1", "fallback").is_none());
+    append_turn_usage(
+        &studio,
+        "director",
+        "devin",
+        &home,
+        "/home/user/repo",
+        "sess-1",
+        "fallback",
+        1234,
+    );
+    assert!(!usage_path(&studio, "director").exists());
+
+    let complete = json!({"steps": [
+        {"source": "user", "content": "private prompt"},
+        {"source": "agent", "model_name": "model-a", "metrics": {"prompt_tokens": 10, "completion_tokens": 3, "cached_tokens": 2}}
+    ]});
+    write(&path, &complete.to_string());
+    append_turn_usage(
+        &studio,
+        "director",
+        "devin",
+        &home,
+        "/home/user/repo",
+        "sess-1",
+        "fallback",
+        1234,
+    );
+    let text = fs::read_to_string(usage_path(&studio, "director")).unwrap();
+    assert!(text.contains("\"input_tokens\":8"));
+}
+
+#[test]
+fn no_current_turn_usage_rows_and_missing_cache_write_write_nothing() {
+    let tmp = TestDir::new("usage-no-rows");
+    let home = tmp.path().join("home");
+    let cwd = "/home/user/repo";
+    let empty_turn = json!({"steps": [{"source": "user", "content": "private prompt"}]});
+    write(
+        &home.join(".local/share/devin/cli/transcripts/sess-1.json"),
+        &empty_turn.to_string(),
+    );
+    assert!(read_turn_usage("devin", &home, cwd, "sess-1", "fallback").is_none());
+
+    let lines = [
+        json!({"type": "message", "message": {"role": "user", "content": "private prompt"}}),
+        json!({"type": "message", "model": "model-b", "message": {"role": "assistant", "content": "private"}, "usage": {"inputTokens": 10, "outputTokens": 3, "cacheReadTokens": 2}}),
+    ];
+    let text = lines
+        .iter()
+        .map(|v| v.to_string())
+        .collect::<Vec<_>>()
+        .join("\n")
+        + "\n";
+    write(
+        &home
+            .join(".commandcode/projects")
+            .join(crate::runners::cmd::slug(cwd))
+            .join("sess-1.jsonl"),
+        &text,
+    );
+    assert!(read_turn_usage("cmd", &home, cwd, "sess-1", "fallback").is_none());
 }
 
 #[test]

@@ -28,11 +28,12 @@ fn push_tokens_row(out: &mut String, name: &str, t: &TokenUsageBucket) {
         String::new()
     };
     let line = format!(
-        "{}  {:>8}  {:>8}  {:>8}  {:>5}  {:>9} {:>6}",
+        "{}  {:>8}  {:>8}  {:>8}  {:>8}  {:>5}  {:>9} {:>6}",
         pad_left_col(name, 22),
         fmt_tokens(t.input_tokens),
         fmt_tokens(t.output_tokens),
         fmt_tokens(t.cache_read_tokens),
+        fmt_tokens(t.cache_write_tokens),
         t.turns,
         fmt_cost(t.cost_micros_usd),
         missing,
@@ -67,11 +68,11 @@ pub(crate) fn push_tokens_section(out: &mut String, report: &MetricsReport) {
     push_line(out, "");
     push_line(
         out,
-        "tokens (input/output/cache; cost is complete priced cost; null = no readable usage):",
+        "tokens (input/output/cache-read/cache-write; cost is complete priced cost):",
     );
     push_line(
         out,
-        "role/bucket                input    output     cache turns       cost  miss",
+        "role/bucket                input    output   cache-r  cache-w turns       cost  miss",
     );
     for s in &report.studios {
         push_studio_tokens(out, s);

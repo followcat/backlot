@@ -82,6 +82,7 @@ fn usage_line() -> RoleUsageLine {
         input_tokens: 100,
         output_tokens: 20,
         cache_read_tokens: 7,
+        cache_write_tokens: Some(3),
     }
 }
 
@@ -94,6 +95,7 @@ fn tokens_are_per_role_and_priced_without_inventing_missing_zeros() {
             input: 1.0,
             output: 2.0,
             cache: 0.5,
+            cache_write: 0.5,
         },
     );
     let report = compute_metrics(&input(Some(vec![usage_line()]), prices));
@@ -103,10 +105,11 @@ fn tokens_are_per_role_and_priced_without_inventing_missing_zeros() {
     assert_eq!(director.input_tokens, Some(100));
     assert_eq!(director.output_tokens, Some(20));
     assert_eq!(director.cache_read_tokens, Some(7));
-    assert_eq!(director.total_tokens, Some(120));
+    assert_eq!(director.cache_write_tokens, Some(3));
+    assert_eq!(director.total_tokens, Some(130));
     assert_eq!(director.turns, 1);
-    // 100*1 + 20*2 + 7*0.5 micro-dollars, rounded.
-    assert_eq!(director.cost_micros_usd, Some(144));
+    // 100*1 + 20*2 + (7+3)*0.5 micro-dollars, rounded.
+    assert_eq!(director.cost_micros_usd, Some(145));
 
     let producer = &tokens.roles["producer"];
     assert_eq!(producer.input_tokens, None);

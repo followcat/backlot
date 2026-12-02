@@ -20,7 +20,7 @@ fn price_number(table: &toml::Table, keys: &[&str]) -> Result<f64, String> {
 }
 
 /// Parse `[prices."<runner>/<model>"]` entries. Values are USD per million
-/// tokens (`input`, `output`, `cache`; missing dimensions are zero-priced).
+/// tokens (`input`, `output`, `cache`; `cache_write` falls back to `cache`).
 /// Parse errors carry TOML line/column only, never file contents.
 pub fn prices_in(
     text: &str,
@@ -43,12 +43,20 @@ pub fn prices_in(
         let entry = value
             .as_table()
             .ok_or_else(|| "prices entries must be tables".to_string())?;
+        let cache = price_number(entry, &["cache", "cache_read", "cache_read_tokens"])?;
+        let write_keys = ["cache_write", "cache_write_tokens", "cache_creation"];
+        let cache_write = if write_keys.iter().any(|k| entry.contains_key(*k)) {
+            price_number(entry, &write_keys)?
+        } else {
+            cache
+        };
         out.insert(
             key.clone(),
             backlot_model::metrics::TokenPrice {
                 input: price_number(entry, &["input", "input_tokens"])?,
                 output: price_number(entry, &["output", "output_tokens"])?,
-                cache: price_number(entry, &["cache", "cache_read", "cache_read_tokens"])?,
+                cache,
+                cache_write,
             },
         );
     }

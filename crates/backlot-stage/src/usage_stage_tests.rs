@@ -164,7 +164,7 @@ async fn stop_hook_appends_usage_once_at_turn_end() {
     assert_eq!(line["ts_ms"], 4000);
     assert_eq!(line["session"], "sess-1");
     assert_eq!(line["model"], "model-a");
-    assert_eq!(line["input_tokens"], 100);
+    assert_eq!(line["input_tokens"], 93);
     assert_eq!(line["output_tokens"], 20);
     assert_eq!(line["cache_read_tokens"], 7);
     assert!(!text.contains("private"));

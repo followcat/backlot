@@ -65,7 +65,8 @@ fn line_cost(
     // the same number is micro-USD per token.
     let micros = line.input_tokens as f64 * price.input
         + line.output_tokens as f64 * price.output
-        + line.cache_read_tokens as f64 * price.cache;
+        + line.cache_read_tokens as f64 * price.cache
+        + line.cache_write_tokens.unwrap_or(0) as f64 * price.cache_write;
     (micros.is_finite() && micros >= 0.0).then(|| micros.round() as u64)
 }
 
@@ -130,6 +131,7 @@ pub(super) fn compute_tokens(
             line.input_tokens,
             line.output_tokens,
             line.cache_read_tokens,
+            line.cache_write_tokens,
             cost,
         );
     }

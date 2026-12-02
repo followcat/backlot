@@ -10,6 +10,7 @@ fn prices_parse_runner_model_tables() {
 input = 1.5
 output = 2
 cache = 0.25
+cache_write = 0.8
 
 [prices."devin/model-b"]
 input = 3
@@ -20,9 +21,11 @@ input = 3
     assert_eq!(cmd.input, 1.5);
     assert_eq!(cmd.output, 2.0);
     assert_eq!(cmd.cache, 0.25);
+    assert_eq!(cmd.cache_write, 0.8);
     let devin = prices["devin/model-b"];
     assert_eq!(devin.input, 3.0);
     assert_eq!(devin.output, 0.0);
+    assert_eq!(devin.cache_write, devin.cache);
 }
 
 #[test]

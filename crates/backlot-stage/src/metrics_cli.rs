@@ -251,6 +251,7 @@ fn load_usage_lines(
                     input_tokens: r.input_tokens,
                     output_tokens: r.output_tokens,
                     cache_read_tokens: r.cache_read_tokens,
+                    cache_write_tokens: r.cache_write_tokens,
                 }),
         );
     }

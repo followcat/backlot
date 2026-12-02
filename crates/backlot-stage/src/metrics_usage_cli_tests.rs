@@ -72,7 +72,7 @@ fn metrics_reads_usage_files_and_prices_cost_with_null_for_missing_runner() {
         director.join("usage.jsonl"),
         concat!(
             "{\"ts_ms\":4000,\"session\":\"s-cmd\",\"model\":\"cmd-model\",",
-            "\"input_tokens\":100,\"output_tokens\":20,\"cache_read_tokens\":7}\n"
+            "\"input_tokens\":100,\"output_tokens\":20,\"cache_read_tokens\":7,\"cache_write_tokens\":3}\n"
         ),
     )
     .unwrap();
@@ -107,7 +107,9 @@ fn metrics_reads_usage_files_and_prices_cost_with_null_for_missing_runner() {
     assert_eq!(tokens["roles"]["director"]["input_tokens"], 100);
     assert_eq!(tokens["roles"]["director"]["output_tokens"], 20);
     assert_eq!(tokens["roles"]["director"]["cache_read_tokens"], 7);
-    assert_eq!(tokens["roles"]["director"]["cost_micros_usd"], 144);
+    assert_eq!(tokens["roles"]["director"]["cache_write_tokens"], 3);
+    assert_eq!(tokens["roles"]["director"]["total_tokens"], 130);
+    assert_eq!(tokens["roles"]["director"]["cost_micros_usd"], 145);
     assert!(tokens["roles"]["producer"]["input_tokens"].is_null());
     assert_eq!(tokens["roles"]["producer"]["roles_missing"], 1);
     assert!(tokens["producer"]["input_tokens"].is_null());

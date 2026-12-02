@@ -14,6 +14,9 @@ pub struct RoleUsageLine {
     pub input_tokens: u64,
     pub output_tokens: u64,
     pub cache_read_tokens: u64,
+    /// Separately reported cache-write tokens. `None` means the runner
+    /// does not expose a separate write bucket; it is never a fabricated zero.
+    pub cache_write_tokens: Option<u64>,
 }
 
 /// Token price in USD per million tokens for one `<runner>/<model>` key.
@@ -22,6 +25,8 @@ pub struct TokenPrice {
     pub input: f64,
     pub output: f64,
     pub cache: f64,
+    /// Cache-write price. When omitted it falls back to `cache`.
+    pub cache_write: f64,
 }
 
 /// Numeric token totals for one role or role bucket. Count fields are null
@@ -31,6 +36,7 @@ pub struct TokenUsageBucket {
     pub input_tokens: Option<u64>,
     pub output_tokens: Option<u64>,
     pub cache_read_tokens: Option<u64>,
+    pub cache_write_tokens: Option<u64>,
     pub total_tokens: Option<u64>,
     /// Complete priced cost in micro-USD; null when any contributing turn is
     /// unpriced or any expected role has no readable usage.
@@ -44,14 +50,28 @@ pub struct TokenUsageBucket {
 }
 
 impl TokenUsageBucket {
-    pub fn add_usage(&mut self, input: u64, output: u64, cache: u64, cost: Option<u64>) {
+    pub fn add_usage(
+        &mut self,
+        input: u64,
+        output: u64,
+        cache_read: u64,
+        cache_write: Option<u64>,
+        cost: Option<u64>,
+    ) {
         let add_opt = |dst: &mut Option<u64>, n: u64| {
             *dst = Some(dst.unwrap_or(0).saturating_add(n));
         };
         add_opt(&mut self.input_tokens, input);
         add_opt(&mut self.output_tokens, output);
-        add_opt(&mut self.cache_read_tokens, cache);
-        add_opt(&mut self.total_tokens, input.saturating_add(output));
+        add_opt(&mut self.cache_read_tokens, cache_read);
+        if let Some(cache_write) = cache_write {
+            add_opt(&mut self.cache_write_tokens, cache_write);
+        }
+        let total = input
+            .saturating_add(output)
+            .saturating_add(cache_read)
+            .saturating_add(cache_write.unwrap_or(0));
+        add_opt(&mut self.total_tokens, total);
         self.turns += 1;
         self.roles_reporting = self.roles_reporting.max(1);
         if let Some(cost) = cost {
@@ -79,6 +99,7 @@ impl TokenUsageBucket {
         add(&mut self.input_tokens, src.input_tokens);
         add(&mut self.output_tokens, src.output_tokens);
         add(&mut self.cache_read_tokens, src.cache_read_tokens);
+        add(&mut self.cache_write_tokens, src.cache_write_tokens);
         add(&mut self.total_tokens, src.total_tokens);
         self.turns += src.turns;
         self.roles_reporting += src.roles_reporting;
