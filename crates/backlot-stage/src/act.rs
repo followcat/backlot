@@ -1334,6 +1334,11 @@ impl Stage {
                 //
                 // A machine role's prompt is rendered on the hub but
                 // written to the machine role dir through the driver, with
+                // Capture store revision before rendering prompt so rules updated
+                // mid-launch are still delivered once live role idles.
+                let launch_hr_rev = crate::repo_note::state_dir_from_studio_dir(dir)
+                    .map(|b| crate::house_rule::store_revision(&b))
+                    .unwrap_or(0);
                 // its fields naming machine paths (B4 slice 4). The file
                 // calls block on the worker bridge, and the stage's
                 // runtime is current-thread, so this runs off-thread — the
@@ -1533,6 +1538,15 @@ impl Stage {
                             .await?
                         {
                             *real_slot_free = true;
+                        } else if launch_hr_rev > 0
+                            && let Some(hr_base) = crate::repo_note::state_dir_from_studio_dir(dir)
+                        {
+                            let _ = crate::house_rule::record_studio_role_revision(
+                                &hr_base,
+                                studio,
+                                &start.role,
+                                launch_hr_rev,
+                            );
                         }
                     }
                 }

@@ -229,6 +229,20 @@ pub(crate) fn stale_reason(
             }
             crate::hcoach::stale_reason(s, sig, src)
         }
+        "house-rules" => {
+            let dup_pending = h.messages.iter().any(|other| {
+                other.seq > m.seq
+                    && other.to == "hollywood"
+                    && other.from == "stage"
+                    && !other.delivered
+                    && !other.dropped
+                    && label(other) == Some("house-rules")
+            });
+            if dup_pending {
+                return Some("superseded by newer house rules".into());
+            }
+            None
+        }
         // `finished` stands once written.
         _ => None,
     }

@@ -432,6 +432,10 @@ impl Stage {
             StartDecision::Attention(e) => Ok(HRun::Refused(format!("{}: {}", e.reason, e.detail))),
             StartDecision::Defer => Ok(HRun::Defer),
             StartDecision::Launch { launch, runner_env } => {
+                let launch_hr_rev = hdir
+                    .parent()
+                    .map(crate::house_rule::store_revision)
+                    .unwrap_or(0);
                 actor.runner_version = launch
                     .argv
                     .first()
@@ -486,10 +490,18 @@ impl Stage {
                     ))
                     .await;
                 match run {
-                    Ok(r) => Ok(HRun::Up {
-                        address: r.terminal.address,
-                        session: launch.session_id(),
-                    }),
+                    Ok(r) => {
+                        if launch_hr_rev > 0
+                            && let Some(base) = hdir.parent()
+                        {
+                            let _ =
+                                crate::house_rule::record_hollywood_revision(base, launch_hr_rev);
+                        }
+                        Ok(HRun::Up {
+                            address: r.terminal.address,
+                            session: launch.session_id(),
+                        })
+                    }
                     Err(CallError::Rpc(e)) => {
                         *real_slot_free = true;
                         Ok(HRun::Refused(format!("terminal.run: {e}")))

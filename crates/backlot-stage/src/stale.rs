@@ -55,6 +55,26 @@ pub(crate) fn stale_reason(state: &StudioState, m: &Message) -> Option<&'static 
         return Some("no longer wanted");
     }
     let seq = m.source_seq?;
+    if m.purpose.as_deref() == Some("house_rules") {
+        if state.finished.is_some() {
+            return Some("studio finished");
+        }
+        if !backlot_model::wanted::wanted_roles(state)
+            .iter()
+            .any(|r| r.role == m.to)
+        {
+            return Some("no longer wanted");
+        }
+        if state.messages.iter().any(|other| {
+            other.seq > m.seq
+                && !other.dropped
+                && other.to == m.to
+                && other.purpose.as_deref() == Some("house_rules")
+        }) {
+            return Some("superseded by newer house rules");
+        }
+        return None;
+    }
     if m.purpose.as_deref() == Some("coach") {
         if state.finished.is_some() {
             return Some("studio finished");

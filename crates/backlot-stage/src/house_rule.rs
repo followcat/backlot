@@ -2,23 +2,30 @@
 //! `<state_dir>/house-rules/` (`0700` dir, `0600` files), card execution,
 //! prompt rendering helpers, notification tracking, and CLI commands.
 
+use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use backlot_model::hollywood::CardAction;
+use backlot_model::event::StudioKind;
+use backlot_model::hollywood::{CardAction, HOLLYWOOD, HollywoodState};
 use backlot_model::house_rules::{
     self, ChangeKind, HouseRuleChange, HouseRuleOp, HouseRuleRecord, HouseRuleStoreMeta,
 };
 use backlot_model::repo_notes::valid_entry_id;
+use backlot_model::state::StudioState;
+use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use crate::args::{Common, HouseRuleCmd};
 use crate::cli::{Env, Fail};
+use crate::hnotice::HNotice;
+use crate::reconcile::{self, LiveTerminal};
 use crate::repo_note::{ensure_dir_0700, write_atomic_0600};
 
 pub(crate) const HOUSE_RULES_DIR: &str = "house-rules";
 const META_FILE: &str = ".meta.json";
+const NOTIFIED_FILE: &str = ".notified.json";
 
 /// Directory storing house-rule JSON files and metadata under `<state_dir>`.
 pub(crate) fn rules_dir(base: &Path) -> PathBuf {
@@ -609,4 +616,186 @@ pub(crate) fn cli(common: &Common, cmd: HouseRuleCmd, env: &Env) -> Result<Strin
             ))
         }
     }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+struct NotifiedState {
+    #[serde(default)]
+    studios: BTreeMap<String, BTreeMap<String, u64>>,
+    #[serde(default)]
+    hollywood: u64,
+}
+
+fn notified_path(base: &Path) -> PathBuf {
+    rules_dir(base).join(NOTIFIED_FILE)
+}
+
+fn load_notified(base: &Path) -> Result<NotifiedState, Fail> {
+    let path = notified_path(base);
+    match fs::read_to_string(&path) {
+        Ok(raw) => serde_json::from_str(&raw)
+            .map_err(|e| Fail::refused(format!("invalid {}: {e}", path.display()))),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(NotifiedState::default()),
+        Err(e) => Err(Fail::refused(format!(
+            "cannot read {}: {e}",
+            path.display()
+        ))),
+    }
+}
+
+fn save_notified(base: &Path, state: &NotifiedState) -> Result<(), Fail> {
+    let dir = rules_dir(base);
+    ensure_dir_0700(&dir)?;
+    let mut bytes = serde_json::to_vec_pretty(state)
+        .map_err(|e| Fail::refused(format!("encode notified: {e}")))?;
+    bytes.push(b'\n');
+    write_atomic_0600(&notified_path(base), &bytes)
+}
+
+/// Current store-wide house-rules revision (`0` if empty/missing).
+pub(crate) fn store_revision(base: &Path) -> u64 {
+    load_meta(base).map(|m| m.revision).unwrap_or(0)
+}
+
+/// Render `(## House rules section, current_store_revision)` for `(role, kind)`.
+pub(crate) fn prompt_section(
+    base: &Path,
+    role: &str,
+    kind: Option<StudioKind>,
+) -> Result<(String, u64), Fail> {
+    let meta = load_meta(base)?;
+    let rules = list_rules(base)?;
+    let matched = house_rules::matching_rules(&rules, role, kind);
+    let eff_rev = house_rules::effective_revision(&meta, &rules, role, kind);
+    Ok((
+        house_rules::format_prompt_section(&matched, eff_rev),
+        meta.revision,
+    ))
+}
+
+/// Record the house-rules revision a studio role has seen (launch or live delivery).
+pub(crate) fn record_studio_role_revision(
+    base: &Path,
+    studio: &str,
+    role: &str,
+    rev: u64,
+) -> Result<(), Fail> {
+    let mut notified = load_notified(base)?;
+    let entry = notified
+        .studios
+        .entry(studio.to_string())
+        .or_default()
+        .entry(role.to_string())
+        .or_insert(0);
+    if *entry < rev || (rev == 0 && *entry == 0) {
+        *entry = rev;
+        save_notified(base, &notified)?;
+    }
+    Ok(())
+}
+
+/// Record the house-rules revision Hollywood has seen (launch or live delivery).
+pub(crate) fn record_hollywood_revision(base: &Path, rev: u64) -> Result<(), Fail> {
+    let mut notified = load_notified(base)?;
+    if notified.hollywood < rev {
+        notified.hollywood = rev;
+        save_notified(base, &notified)?;
+    }
+    Ok(())
+}
+
+/// Pending house-rule notice for one live studio role whose matching rule set changed.
+pub(crate) struct OwedStudioNotice {
+    pub role: String,
+    pub revision: u64,
+    pub dest: String,
+    pub body: String,
+}
+
+/// Compute owed live-role house-rule notifications for `studio`.
+pub(crate) fn owed_studio_notices(
+    base: &Path,
+    studio: &str,
+    state: &StudioState,
+    live: &[LiveTerminal],
+) -> Result<Vec<OwedStudioNotice>, Fail> {
+    if state.finished.is_some() {
+        return Ok(Vec::new());
+    }
+    let meta = load_meta(base)?;
+    if meta.revision == 0 || meta.changes.is_empty() {
+        return Ok(Vec::new());
+    }
+    let rules = list_rules(base)?;
+    let kind = state.kind;
+    let notified = load_notified(base)?;
+    let mut out = Vec::new();
+    for (role_name, role_state) in &state.roles {
+        if !role_state.live {
+            continue;
+        }
+        let Some(term_name) = reconcile::terminal_name(studio, role_name) else {
+            continue;
+        };
+        if !live.iter().any(|t| t.name == term_name) {
+            continue;
+        }
+        let since_rev = notified
+            .studios
+            .get(studio)
+            .and_then(|m| m.get(role_name))
+            .copied()
+            .unwrap_or(0);
+        let Some(diff) = house_rules::live_role_diff(&meta, &rules, role_name, kind, since_rev)
+        else {
+            continue;
+        };
+        let already_queued = state.messages.iter().any(|m| {
+            !m.dropped
+                && m.to == *role_name
+                && m.purpose.as_deref() == Some("house_rules")
+                && m.source_seq == Some(diff.revision)
+        });
+        if already_queued {
+            continue;
+        }
+        out.push(OwedStudioNotice {
+            role: role_name.clone(),
+            revision: diff.revision,
+            dest: format!("messages/house-rules-rev{}-{role_name}.md", diff.revision),
+            body: house_rules::format_live_notice(&diff),
+        });
+    }
+    Ok(out)
+}
+
+/// Compute owed house-rule notice for live Hollywood, if its matching rules changed.
+pub(crate) fn owed_hollywood_notice(base: &Path, h: &HollywoodState) -> Option<HNotice> {
+    let meta = load_meta(base).ok()?;
+    if meta.revision == 0 || meta.changes.is_empty() {
+        return None;
+    }
+    let rules = list_rules(base).ok()?;
+    let since_rev = load_notified(base).ok()?.hollywood;
+    let diff = house_rules::live_role_diff(&meta, &rules, HOLLYWOOD, None, since_rev)?;
+    let already_queued = h.messages.iter().any(|m| {
+        !m.dropped
+            && m.to == HOLLYWOOD
+            && m.from == "stage"
+            && m.studio.is_none()
+            && crate::hnotice::label(m) == Some("house-rules")
+            && m.source_seq == Some(diff.revision)
+    });
+    if already_queued {
+        return None;
+    }
+    Some(HNotice {
+        label: "house-rules",
+        studio: None,
+        role: None,
+        source_seq: Some(diff.revision),
+        token: None,
+        signal: None,
+        body: house_rules::format_live_notice(&diff),
+    })
 }

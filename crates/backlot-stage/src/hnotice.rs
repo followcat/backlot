@@ -61,7 +61,7 @@ pub(crate) fn rank(m: &HMessage) -> u8 {
         Some("attention") => 4,
         Some("finished") => 5,
         Some("recovered") => 6,
-        Some("coach") => 7,
+        Some("coach") | Some("house-rules") => 7,
         _ => 8,
     }
 }
@@ -77,6 +77,8 @@ fn told(h: &HollywoodState, n: &HNotice) -> bool {
                 label(m) == Some("coach")
                     && m.signal.as_deref() == n.signal
                     && m.source_seq == n.source_seq
+            } else if n.label == "house-rules" {
+                label(m) == Some("house-rules") && m.source_seq == n.source_seq
             } else {
                 match n.source_seq {
                     Some(s) => m.source_seq == Some(s),

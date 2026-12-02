@@ -237,6 +237,21 @@ pub fn agents_md() -> String {
     }
 }
 
+pub(crate) fn agents_md_for(base: &std::path::Path) -> (String, u64) {
+    let mut text = agents_md();
+    let (section, rev) =
+        crate::house_rule::prompt_section(base, backlot_model::hollywood::HOLLYWOOD, None)
+            .unwrap_or_default();
+    if !section.is_empty() {
+        if !text.ends_with('\n') {
+            text.push('\n');
+        }
+        text.push('\n');
+        text.push_str(&section);
+    }
+    (text, rev)
+}
+
 #[cfg(test)]
 #[path = "hwcli_tests.rs"]
 mod tests;

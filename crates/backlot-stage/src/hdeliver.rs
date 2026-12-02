@@ -71,14 +71,28 @@ impl Stage {
         // Owed notices land as `message.sent` with the body file in
         // the same append — `source_seq` dedups across restarts, and
         // the scratch write keeps a crash from leaving a torn body.
-        for n in hnotice::owed_with(
+        let mut owed = hnotice::owed_with(
             &studios,
             &errs,
             &self.hstate.borrow(),
             now_ms,
             studio_base,
             coach_cfg,
-        ) {
+        );
+        let hw_live = self.hstate.borrow().role.live
+            && terminals
+                .iter()
+                .any(|t| t.name == backlot_model::hollywood::HOLLYWOOD_TERMINAL);
+        if hw_live && let Some(base) = studio_base {
+            let _ = crate::hstage::refresh_agents_md(hdir);
+            if let Some(hr) = crate::house_rule::owed_hollywood_notice(base, &self.hstate.borrow())
+            {
+                owed.push(hr);
+            }
+        }
+        for n in owed {
+            let is_house_rules = n.label == "house-rules";
+            let hr_rev = n.source_seq;
             std::fs::create_dir_all(hdir.join("messages"))
                 .map_err(|e| Fail::refused(format!("notice file: {e}")))?;
             let scratch = hdir.join("messages").join(format!(".new-{}", n.label));
@@ -117,6 +131,9 @@ impl Stage {
                 store::StoreError::Refused(r) => Fail::refused(format!("{r}")),
                 store::StoreError::Build(_) => unreachable!("the build closure cannot fail"),
             })?;
+            if is_house_rules && let (Some(base), Some(rev)) = (studio_base, hr_rev) {
+                let _ = crate::house_rule::record_hollywood_revision(base, rev);
+            }
             crate::stagelog::stage_log!("hollywood notice {} ({})", event.seq, label);
         }
 
