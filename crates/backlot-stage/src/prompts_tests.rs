@@ -1697,7 +1697,7 @@ fn design_gate_off_omits_design_section_byte_identically() {
         (
             RoleKind::Director,
             "director",
-            10599usize,
+            10619usize,
             "`--false-positive` if the alarm was false).\n",
         ),
     ] {
@@ -2090,8 +2090,24 @@ fn actor_check_run_appears_only_when_checks_declared() {
 fn director_prompt_covers_check_run_and_task_sizing() {
     let dir = tmp();
     let st = start(RoleKind::Director, "director", None);
-    let state = state_with_gate(backlot_model::event::DesignGate::Off);
+    let no_checks = state_with_gate(backlot_model::event::DesignGate::Off);
+    let bare = fs::read_to_string(prepare(&dir, "acme-shop", &st, &no_checks).unwrap()).unwrap();
+    assert!(
+        !bare.contains("backlot check-run"),
+        "check-less director prompt must omit check-run: {bare}"
+    );
+    assert!(!bare.contains("{#checks}") && !bare.contains("{/checks}"));
+    let mut state = state_with_gate(backlot_model::event::DesignGate::Off);
+    state.studio.as_mut().unwrap().checks = vec![backlot_model::event::CheckDecl {
+        name: "unit".into(),
+        run: "cargo test".into(),
+        timeout_s: 300,
+        expect: None,
+        min_matches: None,
+        origin: backlot_model::event::CheckOrigin::Cast,
+    }];
     let text = fs::read_to_string(prepare(&dir, "acme-shop", &st, &state).unwrap()).unwrap();
+    assert!(!text.contains("{#checks}") && !text.contains("{/checks}"));
     let flat = text.split_whitespace().collect::<Vec<_>>().join(" ");
     assert!(
         flat.contains("Run the studio's checks with `backlot check-run` (or `backlot check-run <name>`): it prints a short result and saves the full log; open the log only for the part you need."),

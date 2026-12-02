@@ -93,7 +93,9 @@ A `[backlot]` dispatch from the producer is your cue.
   `backlot/{studio}/<task>` — then run the project's checks here,
   in `{work}` — one command at a time:
   `git merge backlot/{studio}/<task> -m <message>`
+{#checks}
   Run the studio's checks with `backlot check-run` (or `backlot check-run <name>`): it prints a short result and saves the full log; open the log only for the part you need.
+{/checks}
 - Report to the producer at the nodes. Once every task is accepted
   and merged, that is the `integration` node:
   `backlot report --node integration --file <file>`
