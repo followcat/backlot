@@ -19,6 +19,14 @@ v0.1.20), see [hc-tui's changelog](https://github.com/followcat/hc-tui/blob/main
 
 - **Role prompts and studio docs now ask for `backlot progress "<what>"` only before long or multi-step work, and once at the end of a turn in which no other `backlot` command ran**, replacing the old step-boundary rule across every role prompt (including `hollywood.md`, removing its conflicting rule) and studio documentation.
 
+### Fixed
+
+- The floating terminal is wider: a percentage size is now a share of the whole window, so `80%` covers
+  80 % of it and may cover the sidebars. A size in cells still means exactly that many cells.
+- The mouse wheel scrolls the floating terminal's history, unless the program in it reads the mouse itself.
+- Selecting text in the floating terminal is fast. Dragging past its top or bottom edge scrolls, and the selection
+  stays on the same text when new output arrives.
+
 ## 0.6.7 — 2026-12-02
 
 ### Added
