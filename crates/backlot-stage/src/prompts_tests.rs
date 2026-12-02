@@ -5,7 +5,7 @@
 
 use std::collections::BTreeMap;
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use backlot_model::event::{ActorIdentity, CheckDecl, Priority, RoleConfigs, StudioMode};
 use backlot_model::state::{StudioConfig, StudioState, Task, TaskStatus};
@@ -2163,5 +2163,155 @@ fn director_prompt_covers_check_run_and_task_sizing() {
     assert!(
         flat.contains("never a bare workspace test"),
         "misses workspace-test warning: {text}"
+    );
+}
+
+/// A machine view with explicit `repo_notes`, so a test controls whether the
+/// repo-notes reference renders (S1-a).
+fn machine_view_with_notes(
+    start: &Start,
+    state: &StudioState,
+    repo_notes: Option<String>,
+) -> PromptView {
+    machine_view(
+        Path::new("/home/user/sdir"),
+        "/home/user/work",
+        "/home/user/mirror/studio",
+        start,
+        state,
+        repo_notes,
+    )
+}
+
+/// Member data has its own `# repository added` notice, so the prompt hash
+/// ignores it — while the actor prompt still names the members (S1-a).
+#[test]
+fn member_data_is_excluded_from_the_prompt_hash_but_still_rendered() {
+    let dir = tmp();
+    let st = start(RoleKind::Actor, "actor-t1-c1", Some("t1"));
+    let member_state = |name: &str| {
+        let mut state = state_with_task();
+        let mut cfg = studio_config(Vec::new());
+        cfg.members = vec![format!(
+            "/home/user/state/studios/acme-shop/workspace/{name}"
+        )];
+        state.studio = Some(cfg);
+        state
+    };
+
+    let alpha = member_state("alpha");
+    let beta = member_state("beta");
+    let ha = prepare_hashed(&dir, "acme-shop", &st, &alpha).unwrap();
+    let hb = prepare_hashed(&dir, "acme-shop", &st, &beta).unwrap();
+
+    assert_eq!(ha.hash, hb.hash, "member data must not change the hash");
+    let text = fs::read_to_string(&hb.file).unwrap();
+    assert!(text.contains("member repositories are: beta"), "{text}");
+}
+
+/// The repo-notes reference has its own notice, so the hash ignores its
+/// presence and path — while the role still reads the notes file (S1-a).
+#[test]
+fn repo_notes_reference_is_excluded_from_the_prompt_hash_but_still_rendered() {
+    let state = state_with_task();
+    let st = start(RoleKind::Director, "director", None);
+    let without = machine_view_with_notes(&st, &state, None);
+    let with = machine_view_with_notes(
+        &st,
+        &state,
+        Some("/home/user/mirror/studio/repo-notes.md".into()),
+    );
+
+    assert_eq!(
+        prompt_hash("acme-shop", &st, &state, &without),
+        prompt_hash("acme-shop", &st, &state, &with),
+        "the repo-notes reference must not change the hash"
+    );
+
+    let visible_with = render_prompt("acme-shop", &st, &state, &with);
+    assert!(
+        visible_with.contains("Repo notes approved by the person"),
+        "the role must still be told to read the notes: {visible_with}"
+    );
+    let visible_without = render_prompt("acme-shop", &st, &state, &without);
+    assert!(!visible_without.contains("Repo notes approved"));
+}
+
+/// Decisions/AD text is not a rendered prompt input: it reaches roles as
+/// `purpose = decision` messages and a derived `decisions/current.md`. A byte
+/// change there cannot move the hash, and the derived file keeps its own
+/// content (S1-a).
+#[test]
+fn a_decision_file_change_does_not_change_the_prompt_hash() {
+    let dir = tmp();
+    let decisions = dir.path().join("decisions/current.md");
+    fs::create_dir_all(decisions.parent().unwrap()).unwrap();
+    fs::write(&decisions, "# Decisions\n\n## AD-1\nalpha\n").unwrap();
+
+    let state = state_with_task();
+    let st = start(RoleKind::Director, "director", None);
+    let before = prepare_hashed(&dir, "acme-shop", &st, &state).unwrap().hash;
+
+    fs::write(&decisions, "# Decisions\n\n## AD-1\nbeta\n").unwrap();
+    let after = prepare_hashed(&dir, "acme-shop", &st, &state).unwrap().hash;
+
+    assert_eq!(before, after, "decisions/AD text is not a prompt input");
+    assert!(
+        fs::read_to_string(&decisions).unwrap().contains("beta"),
+        "the decision file and its message-based notice path are untouched"
+    );
+}
+
+/// A non-excluded rendered input — here the task title — still changes the
+/// hash, so the exclusion is not a blanket skip (S1-a).
+#[test]
+fn non_excluded_rendered_input_changes_the_prompt_hash() {
+    let base = state_with_task();
+    let mut changed = state_with_task();
+    changed.tasks.get_mut("t1").unwrap().title = "front pagf".into();
+    let st = start(RoleKind::Actor, "actor-t1-c1", Some("t1"));
+
+    let ha = prompt_hash(
+        "acme-shop",
+        &st,
+        &base,
+        &machine_view_with_notes(&st, &base, None),
+    );
+    let hb = prompt_hash(
+        "acme-shop",
+        &st,
+        &changed,
+        &machine_view_with_notes(&st, &changed, None),
+    );
+    assert_ne!(ha, hb, "task content is not excluded");
+}
+
+/// The member-data exclusion must not suppress the `# repository added`
+/// notice (S1-a).
+#[test]
+fn member_addition_notice_still_fires() {
+    let dir = tmp();
+    let mut state = state_with_task();
+    state.studio = Some(studio_config(Vec::new()));
+    state
+        .member_additions
+        .push(backlot_model::state::MemberAddedRecord {
+            seq: 42,
+            name: "beta".into(),
+            path: "/home/user/state/studios/acme-shop/workspace/beta".into(),
+            source: None,
+            git_ref: None,
+            base_sha: String::new(),
+            new_repo: false,
+            reason: "grow".into(),
+            card: None,
+        });
+    let owed = crate::notices::owed(&state, &dir);
+    let member: Vec<_> = owed.iter().filter(|n| n.label == "member").collect();
+    assert!(
+        member
+            .iter()
+            .any(|n| n.body.contains("# repository added") && n.body.contains("beta")),
+        "the repository-added notice must still fire: {member:?}"
     );
 }

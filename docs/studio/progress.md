@@ -1,5 +1,35 @@
 # Studio progress
 
+## S1-a: `prompt_hash` exclusions (2026-12-02)
+
+- Baseline (before): `prompt_hash` was SHA-256 of the whole rendered `<role>.md`, so any byte change
+  moved it — including a workspace member-list change (the rendered `{members}` line) and the
+  repo-notes reference (the rendered `{repo_notes}` line). On resume that difference queued an extra
+  `prompt changed` notice even though the member-added notice or the repo-notes notice already told the
+  role what moved.
+- New behavior: the hash is SHA-256 of a canonical hash input — the same render with the two
+  notice-backed fields blanked (`EXCLUDED_FIELDS = ["members", "repo_notes"]`). Those two changes keep
+  the hash equal and send no prompt notice; the visible prompt is unchanged, and their own notices are
+  untouched. Decisions/AD text is not a rendered prompt input at all (it reaches roles as
+  `purpose = decision` messages plus the derived `decisions/current.md`), so it is excluded by
+  construction and a byte change there cannot move the hash. House rules stay in the hash: a matching
+  rule edit still changes it (the existing `house_rule_tests` hash-stability test still passes). The
+  `prompt_hash` event field is still an optional string; only its meaning is now the canonical input
+  hash.
+- AD-1 reading — not measurable on real state in-role, for the same reason as S0c: live studio ledgers
+  are outside the actor work area, and the new binary is not installed (P2). The before/after shape is
+  pinned on neutral fixtures instead: two actor renders whose member sets differ (`alpha` vs `beta`)
+  hash equal; two director renders with and without the repo-notes reference hash equal; a
+  `decisions/current.md` edit from `alpha` to `beta` leaves the hash equal; a one-byte task-title change
+  (`front page` vs `front pagf`) changes it. A real token/call reading for fewer resume re-reads is due
+  outside the role after install.
+- Measured: five focused `prompts_tests` (member exclusion + still rendered, repo-notes reference
+  exclusion + still rendered, decision-file change neutral, non-excluded input changes the hash, and the
+  `# repository added` notice still firing) plus the adapted `resume_prompt_tests` hashing contract. The
+  targeted stage run `cargo test -p backlot-stage --lib prompt` passes 110 of 114; the four
+  `permit_cmd_tests`/`loop_cmd_tests` failures are unrelated — the actor's `BACKLOT_ROLE` leaks into
+  their `approve` calls in-role. Declared checks `fmt`, `clippy` and `model-tests` are green.
+
 ## S0c: design-quality counters and reader-first tolerance (2026-12-02)
 
 - Done — a new `backlot-model/src/metrics_design.rs` puts a `design` bucket on every studio and on

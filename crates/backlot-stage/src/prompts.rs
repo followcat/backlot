@@ -92,6 +92,14 @@ pub fn render(template: &str, fields: &BTreeMap<String, String>) -> String {
     out
 }
 
+/// The rendered prompt fields that already carry their own stage notice, so
+/// the prompt identity hash leaves them out while the role still reads them
+/// (S1-a): member data (the `# repository added` notice) and the repo-notes
+/// reference (the notes' own notice). Decisions/AD text is not a rendered
+/// prompt input at all — it reaches roles as `purpose = decision` messages —
+/// so it is excluded by construction, not by this list.
+const EXCLUDED_FIELDS: [&str; 2] = ["members", "repo_notes"];
+
 /// The requirement file's studio-relative path, or `None` before any
 /// version exists.
 fn req_rel(state: &StudioState) -> Option<String> {
@@ -436,12 +444,17 @@ pub(crate) fn machine_view(
     }
 }
 
-/// Render the role's prompt text — no file written — from its `view`.
-pub(crate) fn render_prompt(
+/// Render the role's prompt — no file written — from its `view`. With
+/// `exclude_notice_spans` set, the fields that already have their own stage
+/// notice are blanked first, producing the canonical text the prompt hash
+/// covers; otherwise the fields carry their real values, producing exactly
+/// what the role reads.
+fn render_prompt_inner(
     studio: &str,
     start: &Start,
     state: &StudioState,
     view: &PromptView,
+    exclude_notice_spans: bool,
 ) -> String {
     let mut fields = fields_with_paths(
         studio,
@@ -453,7 +466,11 @@ pub(crate) fn render_prompt(
         view.design_rel.clone(),
         view.acceptance_rel.clone(),
     );
-    if let Some(note) = &view.repo_notes {
+    if exclude_notice_spans {
+        for key in EXCLUDED_FIELDS {
+            fields.insert(key.to_string(), String::new());
+        }
+    } else if let Some(note) = &view.repo_notes {
         fields.insert(
             "repo_notes".into(),
             format!(
@@ -500,14 +517,49 @@ pub(crate) fn render_prompt(
     text
 }
 
-/// Render the role's prompt to `<dir>/prompts/<role>.md` and return
-/// the path — the work folder is the area `ensure` made (or will).
-pub fn prepare(
+/// Render the role's prompt text — no file written — from its `view`:
+/// exactly what the role reads.
+pub(crate) fn render_prompt(
+    studio: &str,
+    start: &Start,
+    state: &StudioState,
+    view: &PromptView,
+) -> String {
+    render_prompt_inner(studio, start, state, view, false)
+}
+
+/// Lowercase hex SHA-256 of the canonical prompt hash input — the rendered
+/// prompt with [`EXCLUDED_FIELDS`] blanked. This is the identity recorded as
+/// the `prompt_hash` string on `role.started`/`role.resumed`; the event
+/// schema is unchanged. A change to member data or the repo-notes reference
+/// leaves it equal; a byte change to the template, role instructions,
+/// runner/cast/model data, task/brief content, house rules or any other
+/// rendered input changes it. Decisions/AD text never reaches a prompt, so it
+/// cannot change it.
+pub(crate) fn prompt_hash(
+    studio: &str,
+    start: &Start,
+    state: &StudioState,
+    view: &PromptView,
+) -> String {
+    let input = render_prompt_inner(studio, start, state, view, true);
+    backlot_model::hollywood::sha256_hex(input.as_bytes())
+}
+
+/// A rendered prompt on disk and the identity hash recorded for it.
+pub(crate) struct PreparedPrompt {
+    pub file: PathBuf,
+    pub hash: String,
+}
+
+/// Render the role's prompt to `<dir>/prompts/<role>.md`, write the text the
+/// role reads, and return the file plus its prompt hash.
+pub(crate) fn prepare_hashed(
     dir: &Path,
     studio: &str,
     start: &Start,
     state: &StudioState,
-) -> io::Result<PathBuf> {
+) -> io::Result<PreparedPrompt> {
     let prompts = dir.join("prompts");
     fs::create_dir_all(&prompts)?;
     let repo_notes_snapshot = if matches!(start.kind, RoleKind::Director | RoleKind::Writer) {
@@ -520,9 +572,22 @@ pub fn prepare(
     };
     let view = hub_view(dir, start, state, repo_notes_snapshot.as_deref());
     let text = render_prompt(studio, start, state, &view);
+    let hash = prompt_hash(studio, start, state, &view);
     let file = prompts.join(format!("{}.md", start.role));
     fs::write(&file, text)?;
-    Ok(file)
+    Ok(PreparedPrompt { file, hash })
+}
+
+/// Render the role's prompt to `<dir>/prompts/<role>.md` and return
+/// the path — the work folder is the area `ensure` made (or will).
+#[cfg(test)]
+pub fn prepare(
+    dir: &Path,
+    studio: &str,
+    start: &Start,
+    state: &StudioState,
+) -> io::Result<PathBuf> {
+    prepare_hashed(dir, studio, start, state).map(|p| p.file)
 }
 
 /// Render the role's prompt on the hub and write it to the **machine**
@@ -563,22 +628,20 @@ pub(crate) fn prepare_machine(
         let _ = mirror.copy_if_present(&hub, rel)?;
     }
     let text = render_prompt(studio, start, state, view);
+    let hash = prompt_hash(studio, start, state, view);
     driver.create_dir_all(role_dir)?;
     let path = role_dir.join("prompt.md");
     driver.write_file(&path, text.as_bytes())?;
-    Ok((path.to_string_lossy().into_owned(), text))
+    Ok((path.to_string_lossy().into_owned(), hash))
 }
 
-/// Lowercase hex SHA-256 of the rendered prompt file recorded on `role.started`.
+/// Lowercase hex SHA-256 of the rendered prompt file's bytes. This is not
+/// the prompt identity hash (see [`prompt_hash`]): it covers the excluded
+/// fields too and is kept for tests that hash a file literally.
+#[cfg(test)]
 pub(crate) fn file_sha256(path: &Path) -> Option<String> {
     let bytes = fs::read(path).ok()?;
     Some(backlot_model::hollywood::sha256_hex(&bytes))
-}
-
-/// Lowercase hex SHA-256 of prompt text — the hash a machine role records
-/// without reading its file back (B4 slice 4).
-pub(crate) fn text_sha256(text: &str) -> String {
-    backlot_model::hollywood::sha256_hex(text.as_bytes())
 }
 
 /// The one-line first prompt a fresh start gets.
