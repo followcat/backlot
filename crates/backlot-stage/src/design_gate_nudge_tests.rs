@@ -34,6 +34,7 @@ fn design_entry(version: u32, round: u32, seq: u64, slot: DesignSlot) -> EventKi
         DesignSlot::Summary => "summary",
         DesignSlot::UserInput => "user_input",
         DesignSlot::Supplement => "supplement",
+        DesignSlot::Unknown => "unknown",
     };
     EventKind::DesignEntry {
         version,

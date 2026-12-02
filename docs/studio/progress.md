@@ -1,5 +1,35 @@
 # Studio progress
 
+## S0c: design-quality counters and reader-first tolerance (2026-12-02)
+
+- Done — a new `backlot-model/src/metrics_design.rs` puts a `design` bucket on every studio and on
+  `all`: `signed_designs`, `rounds_to_sign_total`/`_max`/`_mean`, `person_inputs` and
+  `person_inputs_per_round` (only `user_input` entries sourced `tell`/`hook`; a producer relay note is
+  not a person input), and the after-sign escapes `halts_after_sign`, `req_version_after_sign` and
+  `revisions_after_sign`, each counted from existing events after the latest `design.signed`.
+  `superseded_ads` reuses `decisions::collect_decisions`: the supersede relation is only in a decision
+  message body, so `metrics` parses it from the studio's `messages/` and passes the count in — no new
+  event and no new enum value is emitted (AD-5). `metrics` prints a design table; `--json` carries the
+  field. Reader-first fallback: an unknown `cause` replays as `Cause::Unknown` and an unknown `slot` as
+  `DesignSlot::Unknown` in `event.rs`/`design.rs` deserialisation, so a newer ledger line loads instead
+  of failing; the reducer, validation and role gates ignore an unknown slot.
+- AD-1 reading — not measurable on real state in-role: live studio ledgers are outside the actor work
+  area and are not inspected, and the `backlot` binary cannot be built in-role because `hc-vt` needs
+  Zig. The reading shape is pinned on a sanitized neutral ledger (the `metrics_design_tests` fixture):
+  one signed design in round 1 with one person `tell`, one producer note, a halt, a `req.version` bump
+  and two entries after sign reads `signed_designs` 1, `rounds_to_sign_total` 1, `in/round` 1.00,
+  `halt/s` 1, `req/s` 1, `rev/s` 2, and `supAD` counts the supplied supersession. A real fleet
+  before/after reading is due outside the role (at install, P2).
+- Measured: three `metrics_design_tests` — the signed-round counters, every round to a round-2 sign
+  (mean rounds 2, person input per round 0.5), and a hand-written ledger line carrying
+  `"cause":"spec_gap"` and `"slot":"challenge"` replaying without error. A stage
+  `metrics_cli_tests::metrics_counts_superseded_ads_from_decision_bodies` proves the decision-body
+  wiring end to end. `cargo test -p backlot-model` (424 pass) and the stage `metrics*` tests pass;
+  `cargo fmt --all -- --check` and `cargo clippy -p backlot-model -p backlot-stage --all-targets -- -D
+  warnings` are green.
+- Not verified: no real before/after reading in-role (live ledgers are outside the work area; the new
+  binary needs Zig to build), so the counters have sanitized replay evidence only until install.
+
 ## S0a: supervision-aware first pass (2026-12-02)
 
 - Done — AD-2 first pass in `metrics` and `scorecard`: a new `backlot-model/src/metrics_supervision.rs` computes

@@ -5,11 +5,12 @@ use std::fs;
 use std::io::{BufRead, BufReader, ErrorKind};
 use std::path::{Component, Path, PathBuf};
 
+use backlot_model::decisions::collect_decisions;
 use backlot_model::event::{Event, EventKind};
 use backlot_model::hollywood::HollywoodEvent;
 use backlot_model::metrics::{
     CallTurnCounts, DigestInput, MetricsInput, RoleSignalCounts, SignalKind, StudioDigestInput,
-    StudioEventsInput, classify_signal_line, compute_digest, compute_metrics,
+    StudioEventsInput, classify_signal_line, compute_digest, compute_metrics_with_decisions,
 };
 
 use crate::args::{Common, DigestFormat};
@@ -143,6 +144,15 @@ fn load_acceptance_texts(sdir: &Path, events: &[Event]) -> BTreeMap<String, Stri
     out
 }
 
+/// Count the ADs a `decision` message supersedes. The relation lives only in
+/// each message body, so it is parsed from the ledger directory.
+fn load_superseded_ads(sdir: &Path, events: &[Event]) -> usize {
+    let state = backlot_model::state::replay(events);
+    let (_, superseded_by) =
+        collect_decisions(&state, |rel| fs::read_to_string(sdir.join(rel)).ok());
+    superseded_by.len()
+}
+
 fn is_remote_studio(events: &[Event]) -> bool {
     events
         .iter()
@@ -239,9 +249,12 @@ pub(crate) fn metrics(
     };
 
     let mut studios = Vec::with_capacity(names.len());
+    let mut superseded_ads = BTreeMap::new();
     for name in &names {
         let events = load_studio_events(&resolved, name)?;
         let signals = load_studio_signals(&resolved, name, &events, since_ms)?;
+        let sdir = store::studio_dir(&resolved, name);
+        superseded_ads.insert(name.clone(), load_superseded_ads(&sdir, &events));
         studios.push(StudioEventsInput {
             studio: name.clone(),
             events,
@@ -259,14 +272,17 @@ pub(crate) fn metrics(
         None
     };
 
-    let report = compute_metrics(&MetricsInput {
-        studios,
-        hollywood_events,
-        hollywood_include_unscoped: scope_all,
-        hollywood_signals,
-        since_ms,
-        now_ms,
-    });
+    let report = compute_metrics_with_decisions(
+        &MetricsInput {
+            studios,
+            hollywood_events,
+            hollywood_include_unscoped: scope_all,
+            hollywood_signals,
+            since_ms,
+            now_ms,
+        },
+        &superseded_ads,
+    );
 
     if json {
         serde_json::to_string_pretty(&report).map_err(|e| Fail::refused(e.to_string()))

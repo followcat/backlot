@@ -57,6 +57,7 @@ fn entry(
         DesignSlot::Summary => "summary",
         DesignSlot::UserInput => "user_input",
         DesignSlot::Supplement => "supplement",
+        DesignSlot::Unknown => "unknown",
     };
     ev(
         seq,

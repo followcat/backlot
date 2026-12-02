@@ -44,6 +44,13 @@ All ratios return `null` in JSON (and `-` in tables) when their denominator or s
   - `overruled_disputes`: delivery-1 supervision `changes_requested` verdicts later overruled by a dispute.
   - `skipped`: `supervision.skipped` events in the window.
   - Every rate has its raw counts beside it (D8); rework stays `Task::rework_rounds`, the task's total across casts, so a re-cast after a send-back never resets it.
+- **Design (S0c, `design`)**
+  - `signed_designs`: signed opening designs in the window (the current one plus retained history).
+  - `rounds_to_sign_total` / `rounds_to_sign_max` / `rounds_to_sign_mean`: the round number a signed design reached, summed, maxed and averaged across signed designs.
+  - `person_inputs` / `person_inputs_per_round`: `user_input` design entries whose source is `tell` or `hook` (a producer relay note is not a person input), and the same count per design round.
+  - `superseded_ads`: ADs a `decision` message supersedes. The ledger records the relation only in the message body, so `metrics` parses it from `messages/` and no event is emitted.
+  - `halts_after_sign`, `req_version_after_sign`, `revisions_after_sign`: `studio.halted`, `req.version` and `design.entry` events with `seq` after the latest `design.signed`.
+  - Unknown `cause` or `slot` values from a newer ledger replay as `Cause::Unknown` / `DesignSlot::Unknown` (AD-5 reader-first) instead of failing the line.
 - **Checks and coverage**
   - `configured`: `true` when `studio.created` declared non-empty `checks`. In `all`, `studios_with_checks / studios_total` is reported as `checks_coverage_rate`.
   - `task_checked`, `task_checked_passed`, `task_checked_failed`: `task.checked` runs in window (`passed = exit_code == 0 && !timed_out`).

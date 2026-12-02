@@ -389,6 +389,7 @@ fn design_slot_kind(slot: DesignSlot) -> &'static str {
         DesignSlot::Proposal => "design proposal",
         DesignSlot::Buildability => "design buildability",
         DesignSlot::Summary => "design summary",
+        DesignSlot::Unknown => "design entry",
     }
 }
 

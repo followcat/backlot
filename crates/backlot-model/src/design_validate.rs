@@ -194,6 +194,9 @@ pub(crate) fn validate_design(state: &StudioState, new: &NewEvent) -> Result<(),
                 DesignSlot::Buildability => DesignPhase::WaitingBuildability,
                 DesignSlot::Summary => DesignPhase::WaitingSummary,
                 DesignSlot::UserInput | DesignSlot::Supplement => DesignPhase::WaitingUser,
+                DesignSlot::Unknown => {
+                    return Err(Refusal::InvalidDesign("unknown design slot".into()));
+                }
             };
             if d.phase != expected_phase {
                 return Err(Refusal::DesignWrongPhase {

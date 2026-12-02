@@ -214,6 +214,7 @@ pub(crate) fn format_findings(task: &str, delivery: u32, findings: &[Finding]) -
             Cause::Environment => "environment",
             Cause::ResearchNegative => "research_negative",
             Cause::Unattributed => "unattributed",
+            Cause::Unknown => "unknown",
         };
         let _ = writeln!(out, "- [{}] ({sev}, {cause}): {}", f.id, f.summary);
         if let Some(ev) = &f.evidence {

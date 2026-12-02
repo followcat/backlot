@@ -356,6 +356,7 @@ pub fn check(state: &StudioState, new: &NewEvent) -> Result<(), Refusal> {
                 DesignSlot::Summary => role == "producer",
                 DesignSlot::Supplement => matches!(role, "writer" | "director"),
                 DesignSlot::UserInput => matches!(role, "user" | "producer" | "stage"),
+                DesignSlot::Unknown => false,
             };
             if !ok {
                 return Err(cannot(role, who_can(&new.kind)));
@@ -480,6 +481,7 @@ fn who_can(kind: &EventKind) -> &'static str {
             crate::design::DesignSlot::Summary => "the producer",
             crate::design::DesignSlot::Supplement => "the writer or the director",
             crate::design::DesignSlot::UserInput => "the user, the producer or the stage",
+            crate::design::DesignSlot::Unknown => "no role (unknown design slot)",
         },
         EventKind::DesignSigned { .. } => "the user",
         EventKind::StudioKindSet { .. } => "the user or the producer",
