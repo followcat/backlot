@@ -14,7 +14,7 @@ use crate::members::{
     split_configured_remote, validate_specs, workspace_dir,
 };
 use crate::prune::Step;
-use crate::workareas::err_line;
+use crate::workareas::{err_line, remove_worktree};
 
 const MANIFEST_FILE: &str = "workspace.json";
 
@@ -340,12 +340,7 @@ pub(crate) fn delete_workspace_members(
             ));
             continue;
         }
-        let mut argv = vec!["-C", &entry.source_repo, "worktree", "remove"];
-        if dirty {
-            argv.push("--force");
-        }
-        argv.push(&wt_str);
-        let out = git(&argv, &entry.source_repo);
+        let out = remove_worktree(git, &entry.source_repo, &wt_str, dirty);
         if out.code != 0 {
             steps.push(Step::KeptWorktree(label, err_line(&out)));
             continue;
@@ -371,4 +366,120 @@ pub(crate) fn delete_workspace_members(
         }
     }
     Ok(steps)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::gitcmd::GitOut;
+    use crate::test_support::TestDir;
+
+    fn out(code: i32, stdout: &str, stderr: &str) -> GitOut {
+        GitOut {
+            code,
+            stdout: stdout.into(),
+            stderr: stderr.into(),
+        }
+    }
+
+    fn setup_member_manifest(prefix: &str) -> (TestDir, PathBuf) {
+        let dir = TestDir::new(prefix);
+        let sdir = dir.join("s");
+        let wt = sdir.join("workspace/web");
+        let src = dir.join("src.git");
+        fs::create_dir_all(&wt).unwrap();
+        fs::create_dir_all(&src).unwrap();
+        let manifest = WorkspaceManifest {
+            members: vec![MaterializedMember {
+                name: "web".into(),
+                source_repo: src.to_string_lossy().into_owned(),
+                removed: false,
+            }],
+            new_repos: Vec::new(),
+        };
+        write_manifest(&sdir.join(MANIFEST_FILE), &manifest).unwrap();
+        (dir, sdir)
+    }
+
+    #[test]
+    fn clean_member_submodule_refusal_retries_once_with_force() {
+        let (_dir, sdir) = setup_member_manifest("backlot-mem-sub");
+
+        let mut calls = Vec::new();
+        let mut git = |argv: &[&str], _cwd: &str| {
+            let joined = argv.join(" ");
+            calls.push(joined.clone());
+            if joined.contains("status --porcelain") {
+                return out(0, "", "");
+            }
+            if joined.contains("worktree remove") {
+                return if argv.contains(&"--force") {
+                    out(0, "", "")
+                } else {
+                    out(
+                        128,
+                        "",
+                        "fatal: working trees containing submodules cannot be moved or removed\n",
+                    )
+                };
+            }
+            out(0, "", "")
+        };
+
+        let steps = delete_workspace_members(&mut git, &sdir, false, false).unwrap();
+        assert_eq!(steps, vec![Step::RemovedWorktree("workspace/web".into())]);
+        let removes: Vec<&str> = calls
+            .iter()
+            .map(String::as_str)
+            .filter(|c| c.contains("worktree remove"))
+            .collect();
+        assert_eq!(removes.len(), 2, "{removes:?}");
+        assert!(!removes[0].contains("--force"), "{removes:?}");
+        assert!(
+            removes[1].contains("worktree remove --force"),
+            "{removes:?}"
+        );
+        assert!(
+            calls.iter().any(|c| c.contains("worktree prune")),
+            "{calls:?}"
+        );
+        let updated = read_manifest(&sdir).unwrap().unwrap();
+        assert!(updated.members[0].removed);
+    }
+
+    #[test]
+    fn clean_member_non_submodule_refusal_does_not_retry_with_force() {
+        let (_dir, sdir) = setup_member_manifest("backlot-mem-err");
+
+        let mut calls = Vec::new();
+        let mut git = |argv: &[&str], _cwd: &str| {
+            let joined = argv.join(" ");
+            calls.push(joined.clone());
+            if joined.contains("status --porcelain") {
+                return out(0, "", "");
+            }
+            if joined.contains("worktree remove") {
+                return out(128, "", "fatal: permission denied\n");
+            }
+            out(0, "", "")
+        };
+
+        let steps = delete_workspace_members(&mut git, &sdir, false, false).unwrap();
+        assert_eq!(
+            steps,
+            vec![Step::KeptWorktree(
+                "workspace/web".into(),
+                "fatal: permission denied".into()
+            )]
+        );
+        let removes: Vec<&str> = calls
+            .iter()
+            .map(String::as_str)
+            .filter(|c| c.contains("worktree remove"))
+            .collect();
+        assert_eq!(removes.len(), 1, "{removes:?}");
+        assert!(!removes[0].contains("--force"), "{removes:?}");
+        let updated = read_manifest(&sdir).unwrap().unwrap();
+        assert!(!updated.members[0].removed);
+    }
 }

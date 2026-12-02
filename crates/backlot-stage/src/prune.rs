@@ -24,7 +24,7 @@ use crate::cli::Fail;
 use crate::driver::MachineDriver;
 use crate::prune_paths::{shown, under};
 use crate::store;
-use crate::workareas::{GitRun, err_line};
+use crate::workareas::{GitRun, err_line, remove_worktree};
 
 pub(crate) use crate::prune_report::{PruneReport, PruneStudioReport, Step};
 
@@ -201,12 +201,7 @@ pub(crate) fn prune_studio_tree(
             steps.push(Step::RemovedWorktree(label));
             continue;
         }
-        let mut argv = vec!["-C", repo, "worktree", "remove"];
-        if dirty {
-            argv.push("--force");
-        }
-        argv.push(&path);
-        let out = git(&argv, repo);
+        let out = remove_worktree(git, repo, &path, dirty);
         if out.code == 0 {
             steps.push(Step::RemovedWorktree(label));
         } else {
