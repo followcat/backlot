@@ -312,6 +312,8 @@ fn is_person_only_kind(kind: &EventKind) -> bool {
     matches!(
         kind,
         EventKind::StudioCast { .. }
+            | EventKind::StudioMemberAdded { .. }
+            | EventKind::StudioConverted { .. }
             | EventKind::StudioKindSet { .. }
             | EventKind::StudioCoach { .. }
             | EventKind::StudioReopened { .. }

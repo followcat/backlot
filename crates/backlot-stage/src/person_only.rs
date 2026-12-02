@@ -79,7 +79,7 @@ pub(crate) const ENTRIES: &[PersonOnlyEntry] = &[
     },
     PersonOnlyEntry {
         kind: GuardKind::StudioMember,
-        bullet: "Add a repository to a running workspace studio (`backlot studio member add --member /home/user/repo --reason <r>`; use `--new-repo <name>` to create it).",
+        bullet: "Add a repository to a workspace studio, or continue a finished single-repository studio with another repository (`backlot studio member add --member /home/user/repo --reason <r>`; use `--new-repo <name>` to create it).",
     },
     PersonOnlyEntry {
         kind: GuardKind::StudioCoach,

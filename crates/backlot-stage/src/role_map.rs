@@ -352,10 +352,18 @@ pub fn to_action(cmd: &Cmd, task: Option<String>) -> Result<RoleAction, Fail> {
             note: note.clone(),
             false_positive: *false_positive,
         },
-        Cmd::RepoNote(RepoNoteCmd::Propose { id, text, why }) => RoleAction::RepoNotePropose {
+        Cmd::RepoNote(RepoNoteCmd::Propose {
+            id,
+            text,
+            why,
+            member,
+            repo,
+        }) => RoleAction::RepoNotePropose {
             id: id.clone(),
             text: text.clone(),
             why: why.clone(),
+            member: member.clone(),
+            repo: repo.clone(),
         },
         Cmd::Priority { level } => RoleAction::Priority {
             task,

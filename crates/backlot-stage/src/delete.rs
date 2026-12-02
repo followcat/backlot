@@ -236,8 +236,34 @@ pub(crate) async fn execute(
         }
         Plan::Repos(repos) => repos,
     };
-    for repo in repos {
-        let label = (!cfg.members.is_empty()).then(|| prune::member_leaf(&repo));
+    let mut targets: Vec<(String, Option<String>)> = repos
+        .into_iter()
+        .map(|repo| {
+            let label = (!cfg.members.is_empty()).then(|| prune::member_leaf(&repo));
+            (repo, label)
+        })
+        .collect();
+    // A member whose `workspace/<name>` worktree an earlier, blocked delete
+    // already removed still owns its `work/` trees and `backlot/<studio>/*`
+    // branches in its source repository: prune them there, through the
+    // common dir the manifest recorded, or a `--force` retry deletes nothing.
+    if let Some(m) = manifest.as_ref() {
+        for mp in &cfg.members {
+            let leaf = prune::member_leaf(mp);
+            if targets
+                .iter()
+                .any(|(_, l)| l.as_deref() == Some(leaf.as_str()))
+            {
+                continue;
+            }
+            if let Some(entry) = m.members.iter().find(|e| e.name == leaf)
+                && Path::new(&entry.source_repo).exists()
+            {
+                targets.push((entry.source_repo.clone(), Some(leaf)));
+            }
+        }
+    }
+    for (repo, label) in targets {
         let remote = cfg.machine.is_some();
         match prune::prune_studio_tree(
             git,
@@ -252,7 +278,7 @@ pub(crate) async fn execute(
             Ok(more) => steps.extend(more),
             Err(e) if cfg.members.is_empty() => return Err(e),
             Err(e) => steps.push(Step::KeptRepo(
-                prune::member_leaf(&repo),
+                label.clone().unwrap_or_else(|| prune::member_leaf(&repo)),
                 e.message().to_string(),
             )),
         }

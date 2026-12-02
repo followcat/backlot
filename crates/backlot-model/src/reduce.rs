@@ -160,6 +160,40 @@ pub fn apply(state: &mut StudioState, event: &Event) {
             state.cast_card = card.clone();
             state.targets.insert(seq, SeqTarget::Studio);
         }
+        EventKind::StudioConverted {
+            workspace,
+            name,
+            path,
+            source,
+            base_sha,
+            reason,
+            card,
+        } => {
+            if let Some(cfg) = state.studio.as_mut() {
+                cfg.repo = workspace.clone();
+                cfg.members = vec![path.clone()];
+                for remote in &mut cfg.push.remotes {
+                    if remote.repo.is_none() {
+                        remote.repo = Some(path.clone());
+                    }
+                }
+            }
+            for role in state.roles.values_mut() {
+                role.session_id = None;
+                role.prompt_hash = None;
+            }
+            state.converted_from = Some(crate::state::ConvertedRecord {
+                seq,
+                workspace: workspace.clone(),
+                name: name.clone(),
+                path: path.clone(),
+                source: source.clone(),
+                base_sha: base_sha.clone(),
+                reason: reason.clone(),
+                card: card.clone(),
+            });
+            state.targets.insert(seq, SeqTarget::Studio);
+        }
         EventKind::StudioMemberAdded {
             name,
             path,

@@ -11,6 +11,8 @@ use backlot_model::state::StudioState;
 
 use crate::cli::{Caller, Env, Fail};
 use crate::member_add_ops::{AddedMemberSpec, materialize_added_member};
+use crate::member_convert_ops::materialize_conversion;
+use crate::member_convert_preflight::preflight as preflight_conversion;
 use crate::store::{self, Pending};
 use crate::verbs::require_studio_dir;
 use backlot_model::members::{MemberSpec, NewRepoSpec};
@@ -40,10 +42,15 @@ fn started_tasks(state: &StudioState, sdir: &Path) -> Vec<String> {
     out
 }
 
-fn check_state(state: &StudioState, studio: &str) -> Result<(), Fail> {
-    if state.finished.is_some() {
-        return Err(Fail::refused("studio is already finished"));
-    }
+fn growth_calm(state: &StudioState) -> bool {
+    state.tasks.values().all(|t| t.status.is_terminal())
+        && state
+            .roles
+            .values()
+            .all(|r| !r.live && !r.held && r.restart.is_none())
+}
+
+fn check_workspace_state(state: &StudioState) -> Result<(), Fail> {
     let cfg = state
         .studio
         .as_ref()
@@ -58,10 +65,10 @@ fn check_state(state: &StudioState, studio: &str) -> Result<(), Fail> {
             "studio member add is not available on --machine studios",
         ));
     }
-    if cfg.members.is_empty() {
-        return Err(Fail::refused(format!(
-            "studio '{studio}' is bound to a single repository; to grow repositories over time, create it with `backlot studio new --member <path>`"
-        )));
+    if state.finished.is_some() && !growth_calm(state) {
+        return Err(Fail::refused(
+            "studio member add on a finished studio requires every task terminal and no role live, held or restarting",
+        ));
     }
     if !cfg.checks.is_empty() {
         return Err(Fail::refused(
@@ -196,6 +203,7 @@ pub(crate) fn run(
     caller: &Caller,
     member: Option<MemberSpec>,
     new_repo: Option<NewRepoSpec>,
+    repo_name: Option<String>,
     reason: String,
     dry_run: bool,
     json: bool,
@@ -209,7 +217,20 @@ pub(crate) fn run(
     let dir = store::studio_dir(base, &caller.studio);
     require_studio_dir(&dir, &caller.studio)?;
     let state = store::load_state(&dir).map_err(crate::hwood::store_fail)?;
-    check_state(&state, &caller.studio)?;
+    let converting = state
+        .studio
+        .as_ref()
+        .is_some_and(|cfg| cfg.members.is_empty());
+    if !converting {
+        if repo_name.is_some() {
+            return Err(Fail::usage(
+                "--repo-name is only for converting a single-repository studio",
+            ));
+        }
+        check_workspace_state(&state)?;
+    } else {
+        crate::member_convert_preflight::state_gate(&state, &dir, &caller.studio)?;
+    }
     let tasks = started_tasks(&state, &dir);
     let mut git = crate::gitcmd::real_git;
 
@@ -217,7 +238,6 @@ pub(crate) fn run(
         (Some(raw), None) => {
             let member = canonical_member(&raw)?;
             check_member_collision(&state, env, &member, &mut git)?;
-            check_branch_collisions(&mut git, &member, &caller.studio, &tasks)?;
             (
                 AddedMemberSpec::Member(member.clone()),
                 vec![member],
@@ -237,6 +257,33 @@ pub(crate) fn run(
         AddedMemberSpec::NewRepo(nr) => nr.name.as_str(),
     };
     check_target_and_manifest(base, &caller.studio, spec_name)?;
+    let conversion = if converting {
+        let pre = preflight_conversion(
+            &state,
+            &dir,
+            &caller.studio,
+            repo_name.as_deref(),
+            spec_name,
+            &mut git,
+        )?;
+        if let AddedMemberSpec::Member(m) = &spec {
+            let old_common =
+                crate::members::git_common_dir(&mut git, Path::new(&pre.source), &pre.old_name)?;
+            let new_common = crate::members::git_common_dir(&mut git, Path::new(&m.path), &m.name)?;
+            if old_common == new_common {
+                return Err(Fail::refused(format!(
+                    "member '{}' shares a git repository with the original member '{}'",
+                    m.name, pre.old_name
+                )));
+            }
+        }
+        Some(pre)
+    } else {
+        None
+    };
+    if let AddedMemberSpec::Member(m) = &spec {
+        check_branch_collisions(&mut git, m, &caller.studio, &tasks)?;
+    }
 
     if dry_run {
         let plan = crate::members::inspect_plan(&mut git, &plan_members, &plan_new_repos)?;
@@ -251,10 +298,23 @@ pub(crate) fn run(
                 "member": { "name": name, "source": source, "new_repo": new_repo_flag },
                 "plan": plan,
                 "tasks": tasks,
+                "conversion": conversion.as_ref().map(|pre| serde_json::json!({
+                    "workspace": crate::members::workspace_dir(base, &caller.studio),
+                    "original_member": pre.old_name,
+                    "source": pre.source,
+                    "base_sha": pre.base_sha,
+                    "terminal_tasks": pre.terminal_tasks,
+                })),
             }))
             .map_err(|e| Fail::refused(e.to_string()));
         }
         let mut out = format!("dry run: studio member add {}\n", caller.studio);
+        if let Some(pre) = &conversion {
+            out.push_str(&format!(
+                "  convert original repository {} as member {}\n",
+                pre.source, pre.old_name
+            ));
+        }
         for line in plan {
             out.push_str(&format!("  {line}\n"));
         }
@@ -263,6 +323,85 @@ pub(crate) fn run(
             tasks.len()
         ));
         return Ok(out.trim_end().to_string());
+    }
+
+    if let Some(pre) = conversion {
+        let (facts, mut guard) =
+            materialize_conversion(base, &caller.studio, &pre, &spec, &mut git)?;
+        let push_remotes = crate::guard_git::probe_remotes(
+            &facts.added.path,
+            std::slice::from_ref(&facts.added.path),
+            false,
+        );
+        let by = caller.by();
+        let event_reason = reason.clone();
+        let event_facts = facts.added.clone();
+        let conversion_facts = facts.clone();
+        let events = store::append_many(&dir, move |_, _| {
+            Ok::<Vec<Pending>, Fail>(vec![
+                Pending {
+                    event: NewEvent::new(
+                        by.clone(),
+                        EventKind::StudioConverted {
+                            workspace: conversion_facts.workspace,
+                            name: conversion_facts.old_name,
+                            path: conversion_facts.old_path,
+                            source: conversion_facts.source,
+                            base_sha: conversion_facts.base_sha,
+                            reason: event_reason.clone(),
+                            card: None,
+                        },
+                    ),
+                    files: Vec::new(),
+                },
+                Pending {
+                    event: NewEvent::new(
+                        by,
+                        EventKind::StudioMemberAdded {
+                            name: event_facts.name,
+                            path: event_facts.path,
+                            source: event_facts.source,
+                            git_ref: event_facts.git_ref,
+                            base_sha: event_facts.base_sha,
+                            new_repo: event_facts.new_repo,
+                            push_remotes,
+                            reason: event_reason,
+                            card: None,
+                        },
+                    ),
+                    files: Vec::new(),
+                },
+            ])
+        })?;
+        guard.commit();
+        if json {
+            return serde_json::to_string_pretty(&serde_json::json!({
+                "studio": caller.studio,
+                "dry_run": false,
+                "seq": events[0].seq,
+                "member_add_seq": events[1].seq,
+                "conversion": {
+                    "workspace": facts.workspace,
+                    "original_member": facts.old_name,
+                    "path": facts.old_path,
+                    "source": facts.source,
+                    "base_sha": facts.base_sha,
+                },
+                "member": {
+                    "name": facts.added.name,
+                    "path": facts.added.path,
+                    "source": facts.added.source,
+                    "git_ref": facts.added.git_ref,
+                    "base_sha": facts.added.base_sha,
+                    "new_repo": facts.added.new_repo,
+                },
+            }))
+            .map_err(|e| Fail::refused(e.to_string()));
+        }
+        return Ok(format!(
+            "event {}: studio.converted {}; event {}: studio.member_added {}",
+            events[0].seq, facts.old_name, events[1].seq, facts.added.name
+        ));
     }
 
     let (facts, mut guard) =

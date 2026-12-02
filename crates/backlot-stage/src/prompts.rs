@@ -511,7 +511,10 @@ pub fn prepare(
     let prompts = dir.join("prompts");
     fs::create_dir_all(&prompts)?;
     let repo_notes_snapshot = if matches!(start.kind, RoleKind::Director | RoleKind::Writer) {
-        crate::repo_note::sync_studio_snapshot(dir, &start.repo)?
+        crate::repo_note::sync_studio_snapshot(
+            dir,
+            &crate::repo_note_members::snapshot_repos(state, dir, &start.repo),
+        )?
     } else {
         None
     };

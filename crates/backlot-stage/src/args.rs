@@ -283,10 +283,12 @@ pub enum Cmd {
     AttentionClear {
         target: u64,
     },
-    /// `studio member add`: add one repository to a running workspace studio.
+    /// `studio member add`: add one repository to a running workspace studio,
+    /// or convert a finished single-repository studio while adding it.
     StudioMemberAdd {
         member: Option<backlot_model::members::MemberSpec>,
         new_repo: Option<backlot_model::members::NewRepoSpec>,
+        repo_name: Option<String>,
         reason: String,
         dry_run: bool,
         json: bool,
@@ -544,12 +546,16 @@ pub enum RepoNoteCmd {
         id: String,
         text: String,
         why: String,
+        member: Option<String>,
+        repo: Option<String>,
     },
     Show {
+        member: Option<String>,
         repo: Option<String>,
     },
     Remove {
         id: String,
+        member: Option<String>,
         repo: Option<String>,
     },
 }

@@ -126,7 +126,10 @@ pub fn check(state: &StudioState, new: &NewEvent) -> Result<(), Refusal> {
     }
     // Adding a repository records outward-push facts and is therefore
     // the person's alone on every layer, exactly like changing the cast.
-    if let EventKind::StudioMemberAdded { .. } = &new.kind {
+    if matches!(
+        &new.kind,
+        EventKind::StudioMemberAdded { .. } | EventKind::StudioConverted { .. }
+    ) {
         return if role == "user" {
             Ok(())
         } else {
@@ -399,6 +402,7 @@ fn who_can(kind: &EventKind) -> &'static str {
         EventKind::StudioCreated { .. }
         | EventKind::StudioCast { .. }
         | EventKind::StudioMemberAdded { .. }
+        | EventKind::StudioConverted { .. }
         | EventKind::StudioDeleted { .. } => "the user",
         EventKind::RoleStarted { .. }
         | EventKind::RoleLost { .. }

@@ -1512,7 +1512,10 @@ impl Stage {
                 if start.resume.is_some()
                     && matches!(start.kind, RoleKind::Director | RoleKind::Writer)
                 {
-                    let _ = crate::repo_note::sync_studio_snapshot(dir, &start.repo);
+                    let _ = crate::repo_note::sync_studio_snapshot(
+                        dir,
+                        &crate::repo_note_members::snapshot_repos(state, dir, &start.repo),
+                    );
                 }
                 let grants: Vec<backlot_model::event::PermitRecord> =
                     backlot_model::permit::grants_for(

@@ -233,6 +233,7 @@ pub(crate) fn studio_member(common: &mut Common, it: &mut It) -> Result<(Common,
     }
     let mut member = None;
     let mut new_repo = None;
+    let mut repo_name = None;
     let mut reason = None;
     let mut dry_run = false;
     let mut json = false;
@@ -262,6 +263,10 @@ pub(crate) fn studio_member(common: &mut Common, it: &mut It) -> Result<(Common,
                     eq(&arg, "--new-repo").unwrap_or_default(),
                 )?);
             }
+            "--repo-name" => repo_name = Some(it.value("--repo-name", U_STUDIO)?),
+            _ if eq(&arg, "--repo-name").is_some() => {
+                repo_name = eq(&arg, "--repo-name").map(String::from)
+            }
             "--reason" => reason = Some(it.value("--reason", U_STUDIO)?),
             _ if eq(&arg, "--reason").is_some() => reason = eq(&arg, "--reason").map(String::from),
             "--dry-run" => dry_run = true,
@@ -288,6 +293,7 @@ pub(crate) fn studio_member(common: &mut Common, it: &mut It) -> Result<(Common,
         Cmd::StudioMemberAdd {
             member,
             new_repo,
+            repo_name,
             reason,
             dry_run,
             json,

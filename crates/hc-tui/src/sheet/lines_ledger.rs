@@ -105,12 +105,24 @@ pub(super) fn deliveries(sheet: &Sheet, out: &mut Vec<SheetLine>) {
 /// `<sha40>..<sha40>` → `abcd1234..ef567890` — the full hashes never
 /// fit the sheet's column; the first eight each name the range.
 fn short_commits(commits: &str) -> String {
+    fn short_range(range: &str) -> String {
+        range
+            .split("..")
+            .filter(|side| !side.is_empty())
+            .map(|side| side.get(..8).unwrap_or(side))
+            .collect::<Vec<_>>()
+            .join("..")
+    }
     commits
-        .split('.')
-        .filter(|side| !side.is_empty())
-        .map(|side| side.get(..8).unwrap_or(side))
+        .split(',')
+        .map(str::trim)
+        .filter(|part| !part.is_empty())
+        .map(|part| match part.split_once(':') {
+            Some((member, range)) => format!("{}:{}", member, short_range(range)),
+            None => short_range(part),
+        })
         .collect::<Vec<_>>()
-        .join("..")
+        .join(",")
 }
 
 /// One delivery's head line: `d2 <runner>/<model> · <commits> ·

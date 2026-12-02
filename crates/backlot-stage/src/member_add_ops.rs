@@ -92,7 +92,7 @@ impl Drop for AddedMemberGuard {
     }
 }
 
-fn write_manifest_bytes(path: &Path, manifest: &WorkspaceManifest) -> Result<(), Fail> {
+pub(crate) fn write_manifest_bytes(path: &Path, manifest: &WorkspaceManifest) -> Result<(), Fail> {
     let json = serde_json::to_string_pretty(manifest)
         .map_err(|e| Fail::refused(format!("cannot encode workspace manifest: {e}")))?;
     fs::write(path, format!("{json}\n"))
@@ -211,6 +211,7 @@ pub(crate) fn materialize_added_member(
                 Some(MaterializedMember {
                     name: name.clone(),
                     source_repo: common,
+                    source_path: Some(m.path.clone()),
                     removed: false,
                 }),
             )

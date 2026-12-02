@@ -748,6 +748,21 @@ pub struct RoleLastEvent {
     pub kind: String,
 }
 
+/// The `studio.converted` fact retained for repo-note lookup, `repos`,
+/// audit and repair. The member itself lives on `StudioConfig.members`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ConvertedRecord {
+    pub seq: u64,
+    pub workspace: String,
+    pub name: String,
+    pub path: String,
+    pub source: String,
+    pub base_sha: String,
+    pub reason: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub card: Option<String>,
+}
+
 /// One `studio.member_added` fact retained for notices, audit and
 /// card idempotence. The member itself lives on `StudioConfig.members`;
 /// this record carries the event-local metadata the reducer otherwise
@@ -831,6 +846,9 @@ pub struct StudioState {
     /// carried the change out — the gate's "already done" key.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cast_card: Option<String>,
+    /// The single-repository conversion fact, when this studio was converted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub converted_from: Option<ConvertedRecord>,
     /// Repositories added after creation, in ledger order.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub member_additions: Vec<MemberAddedRecord>,

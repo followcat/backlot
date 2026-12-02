@@ -821,6 +821,12 @@ pub fn owed(state: &StudioState, dir: &Path) -> Vec<Notice> {
     }
     if state.finished.is_none() {
         for added in &state.member_additions {
+            // A member added while the studio was finished stays quiet when
+            // that same studio is reopened: its seq predates the reopen, so
+            // it is not a new post-reopen fact.
+            if state.reopened.as_ref().is_some_and(|r| added.seq < r.seq) {
+                continue;
+            }
             let body = format!(
                 "# repository added\n\n`{}` joined this studio at `{}`. Work in `work/<task>/{}` alongside the existing members; commit, check and deliver every member you changed. Reason: {}\n",
                 added.name, added.path, added.name, added.reason
