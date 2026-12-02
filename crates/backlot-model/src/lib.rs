@@ -36,6 +36,7 @@ mod hollywood_state;
 mod hollywood_summary;
 pub mod hollywood_switch;
 mod hollywood_validate;
+pub mod house_rules;
 pub mod limits;
 pub mod members;
 pub mod metrics;
@@ -127,6 +128,8 @@ mod hollywood_switch_tests;
 mod hollywood_tests;
 #[cfg(test)]
 mod hollywood_validate_tests;
+#[cfg(test)]
+mod house_rules_tests;
 #[cfg(test)]
 mod limits_tests;
 #[cfg(test)]

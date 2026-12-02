@@ -367,6 +367,12 @@ pub fn check(state: &StudioState, new: &NewEvent) -> Result<(), Refusal> {
             return Err(cannot(role, who_can(&new.kind)));
         }
         EventKind::MessageQueued {
+            purpose: Some(purpose),
+            ..
+        } if purpose == "house_rules" && role != "stage" => {
+            return Err(cannot(role, who_can(&new.kind)));
+        }
+        EventKind::MessageQueued {
             for_role: Some(_), ..
         } if role != "stage" => {
             return Err(cannot(role, who_can(&new.kind)));
@@ -441,6 +447,8 @@ fn who_can(kind: &EventKind) -> &'static str {
                 "the user, the producer or the director"
             } else if purpose.as_deref() == Some("coach") {
                 "hollywood"
+            } else if purpose.as_deref() == Some("house_rules") {
+                "the stage"
             } else {
                 "the producer or the stage"
             }

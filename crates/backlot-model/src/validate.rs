@@ -243,6 +243,20 @@ pub fn validate(state: &StudioState, new: &NewEvent) -> Result<(), Refusal> {
             source_seq,
             ..
         } if purpose == "coach" => crate::coach::validate_coach(state, to, *source_seq),
+        EventKind::MessageQueued {
+            to,
+            file,
+            purpose: Some(purpose),
+            ..
+        } if purpose == "house_rules" => {
+            require_studio(state)?;
+            if to == "user" || file.as_deref().is_none_or(|f| f.trim().is_empty()) {
+                return Err(Refusal::InvalidOutward(
+                    "a house_rules message targets a studio role with a payload file".into(),
+                ));
+            }
+            Ok(())
+        }
         EventKind::MessageQueued { .. } => {
             require_studio(state)?;
             Ok(())
