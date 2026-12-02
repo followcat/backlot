@@ -181,3 +181,108 @@ async fn stop_hook_appends_usage_once_at_turn_end() {
     assert_eq!(line["cache_read_tokens"], 7);
     assert!(!text.contains("private"));
 }
+
+fn agy_identity() -> ActorIdentity {
+    ActorIdentity {
+        runner: "agy".into(),
+        runner_version: None,
+        model: "model-a".into(),
+        effort: None,
+        permission_profile: "standard".into(),
+    }
+}
+
+fn write_agy_fixture(home: &std::path::Path) {
+    let path =
+        home.join(".gemini/antigravity-cli/brain/sess-agy/.system_generated/logs/transcript.jsonl");
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(
+        path,
+        concat!(
+            "{\"type\":\"USER_INPUT\",\"step_index\":0,\"created_at\":\"2026-01-02T03:04:00Z\",\"content\":\"private prompt\"}\n",
+            "{\"type\":\"PLANNER_RESPONSE\",\"status\":\"DONE\",\"step_index\":1,\"created_at\":\"2026-01-02T03:04:05Z\",\"model\":\"model-a\",\"input_tokens\":100,\"output_tokens\":20,\"cache_read_tokens\":7,\"content\":\"private\"}\n",
+            "{\"type\":\"PLANNER_RESPONSE\",\"status\":\"DONE\",\"step_index\":2,\"created_at\":\"2026-01-02T03:04:06Z\",\"model\":\"model-a\",\"input_tokens\":30,\"output_tokens\":5,\"cache_read_tokens\":2,\"content\":\"private\"}\n"
+        ),
+    )
+    .unwrap();
+}
+
+#[tokio::test]
+async fn agy_duplicate_stops_capture_one_full_turn_record() {
+    let tmp = TestDir::new("usage-agy-stage");
+    let dir = tmp.path().join("studio");
+    let home = tmp.path().join("home");
+    write_agy_fixture(&home);
+    store::append(&dir, |_, _| {
+        Ok::<_, std::convert::Infallible>(Pending {
+            event: NewEvent::new(EventBy::role("user"), studio_kind()),
+            files: Vec::new(),
+        })
+    })
+    .unwrap();
+    store::append(&dir, |_, _| {
+        Ok::<_, std::convert::Infallible>(Pending {
+            event: NewEvent::new(
+                EventBy::role("stage"),
+                EventKind::RoleStarted {
+                    role: "producer".into(),
+                    terminal: Some("bl-acme-shop-producer".into()),
+                    actor: Some(agy_identity()),
+                    session_id: Some("sess-agy".into()),
+                    reason: None,
+                    prompt_hash: None,
+                },
+            ),
+            files: Vec::new(),
+        })
+    })
+    .unwrap();
+    let role_dir = dir.join("roles/producer");
+    fs::create_dir_all(&role_dir).unwrap();
+    // The two Stop-like signals agy sends for one turn: PostInvocation then Stop,
+    // with different timestamps. Both must resolve to one usage record.
+    fs::write(
+        role_dir.join("signals.jsonl"),
+        "{\"ts_ms\":3500,\"session_id\":\"sess-agy\",\"event\":\"UserPromptSubmit\"}\n\
+         {\"ts_ms\":4000,\"session_id\":\"sess-agy\",\"event\":\"Stop\"}\n\
+         {\"ts_ms\":4003,\"session_id\":\"sess-agy\",\"event\":\"Stop\"}\n",
+    )
+    .unwrap();
+
+    let mut stage = stage().await;
+    stage
+        .env_vars
+        .insert("HOME".into(), home.to_string_lossy().into_owned());
+    let state = store::load_state(&dir).unwrap();
+    let term = LiveTerminal {
+        name: "bl-acme-shop-producer".into(),
+        address: "producer".into(),
+        argv: Vec::new(),
+        cwd: "/home/user/repo".into(),
+        labels: BTreeMap::new(),
+        ..Default::default()
+    };
+    let watched = Watched {
+        dir: &dir,
+        state: &state,
+        role: "producer",
+        runner: "agy",
+        term: &term,
+    };
+    for now in [5_000, 6_000] {
+        stage.sample_work("acme-shop", &watched, now).await.unwrap();
+    }
+
+    let text = fs::read_to_string(role_dir.join("usage.jsonl")).unwrap();
+    assert_eq!(text.lines().count(), 1, "{text}");
+    let line: Value = serde_json::from_str(text.trim()).unwrap();
+    // The record uses the turn's first planner-row timestamp, not either stop.
+    assert_eq!(line["ts_ms"], 1_767_323_045_000u64);
+    assert_eq!(line["session"], "sess-agy");
+    assert_eq!(line["model"], "model-a");
+    assert_eq!(line["input_tokens"], 130);
+    assert_eq!(line["output_tokens"], 25);
+    assert_eq!(line["cache_read_tokens"], 9);
+    assert_eq!(line["cache_write_tokens"], Value::Null);
+    assert!(!text.contains("private"));
+}

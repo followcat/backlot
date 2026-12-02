@@ -175,6 +175,7 @@ impl Stage {
             && matches!(sig.event.as_str(), "Stop" | "StopFailure")
             && let Some(sid) = session
             && let Some(home) = self.env_vars.get("HOME").map(std::path::Path::new)
+            && self.usage_stop.borrow().get(&pair).copied() != Some(sig.ts_ms)
         {
             let fallback_model = w
                 .state
@@ -182,7 +183,7 @@ impl Stage {
                 .get(w.role)
                 .and_then(|r| r.actor.as_ref())
                 .map_or("", |a| a.model.as_str());
-            crate::usage_readers::append_turn_usage(
+            let settled = crate::usage_readers::append_turn_usage(
                 w.dir,
                 w.role,
                 w.runner,
@@ -192,6 +193,11 @@ impl Stage {
                 fallback_model,
                 sig.ts_ms,
             );
+            // An incomplete read leaves the stop unmarked so a flush retry
+            // can capture it; only a settled turn skips later resamples.
+            if settled {
+                self.usage_stop.borrow_mut().insert(pair.clone(), sig.ts_ms);
+            }
         }
         match &signal {
             Some(s) => self

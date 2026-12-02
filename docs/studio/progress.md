@@ -1,5 +1,46 @@
 # Studio progress
 
+## S0b-agy: agy usage reader (2026-12-03)
+
+- Done — AD-3 for agy: a new `backlot-stage/src/usage_agy.rs` reads only
+  `<home>/.gemini/antigravity-cli/brain/<session>/.system_generated/logs/transcript.jsonl` (the
+  session id the stage already recorded) and appends the same `usage.jsonl` schema as S0b. A user
+  turn is the sum of `PLANNER_RESPONSE` rows with `step_index` greater than the latest `USER_INPUT`
+  step; `CHECKPOINT` rows never count, a `CANCELED` planner response still counts, and
+  `status == "DONE"` is not required. Each counted row needs integer `step_index`, `input_tokens`,
+  `output_tokens`, `cache_read_tokens`, a parseable `created_at` and a non-empty `model`;
+  `input_tokens` stays uncached input (cache reads are not subtracted), and agy has no cache-write
+  bucket, so `cache_write_tokens` is `null`, never `0`. A mixed-model turn is unavailable rather
+  than priced as one model (the record has a single `model`). Malformed/truncated JSONL, no
+  current-turn rows, a missing numeric field or an unreadable file write nothing, so a flush retry
+  can capture the turn later. Because agy emits both `PostInvocation` and `Stop` for one turn, the
+  record's `ts_ms` is the turn's first planner-row `created_at` — stable as later rows flush — so
+  `(ts_ms, session)` dedupes both signals; a later, more complete read of the same turn replaces the
+  partial record atomically instead of appending a duplicate. The stage also remembers the newest
+  settled stop per role, so an idle role no longer re-reads a large transcript once per second.
+  `metrics` attributes and prices these rows like every other runner with no change.
+- AD-1 reading — not measurable on real state in-role (live studio role files are outside the actor
+  work area and are not inspected; the binary needs Zig to build). The worked example is pinned in
+  tests: one user input followed by planner rows `(input 100, output 20, cache-read 7)` and
+  `(input 30, output 5, cache-read 2)` yields one record with input 130, output 25, cache-read 9 and
+  cache-write `null` — not zero and not two records. A real fleet before/after reading is due
+  outside the role at install (P2).
+- Measured: `usage_agy_tests` cover the worked example and exact output keys (no field beyond
+  `ts_ms`/`session`/`model` and the four counters leaves the reader; no transcript text or path is
+  copied), pre-first-user-input planner rows excluded, canceled rows counted, checkpoints excluded,
+  mixed models unavailable, a missing numeric field unavailable, malformed JSONL unavailable then
+  readable after flush, no current-turn rows writing nothing, duplicate stops with different
+  timestamps writing one record, a later complete read replacing a partial record, and the
+  `created_at` → epoch-millisecond parser. A fake-core stage test proves `PostInvocation` + `Stop`
+  signals capture one full-turn record and a resample adds none. The stage `usage_` suite runs 53
+  tests (10 new agy unit tests plus the existing reader/stage/CLI ones) and all pass;
+  `cargo test -p backlot-model` passes 435; `fmt`, `clippy`
+  (`-p backlot-model -p backlot-stage --all-targets -- -D warnings`) and `model-tests` are green
+  through `backlot check-run`.
+- Not verified: hook delivery still depends on agy flushing numeric rows before the stop; a turn
+  sampled mid-flush writes nothing and retries, and if a runner never flushes, that turn stays
+  `null`. Machine studios still do not read usage files across the machine boundary.
+
 ## S0c: design-quality counters and reader-first tolerance (2026-12-02)
 
 - Done — a new `backlot-model/src/metrics_design.rs` puts a `design` bucket on every studio and on
