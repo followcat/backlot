@@ -166,11 +166,11 @@ fn compute_studio(
     hstate: &hollywood::HollywoodState,
     since_ms: Option<u64>,
     now_ms: u64,
-    superseded_ads: usize,
+    superseded_seqs: &[u64],
 ) -> (StudioMetrics, timing::StudioTimingSamples) {
     let state = state::replay(&input.events);
     let supervision = supervision::compute_supervision(&input.events, &state, since_ms);
-    let design = design_metrics::compute_design(&input.events, &state, since_ms, superseded_ads);
+    let design = design_metrics::compute_design(&input.events, &state, since_ms, superseded_seqs);
     let unknown_events = input
         .events
         .iter()
@@ -505,22 +505,26 @@ pub fn compute_metrics(input: &MetricsInput) -> MetricsReport {
     compute_metrics_with_decisions(input, &BTreeMap::new())
 }
 
-/// Like [`compute_metrics`], but with each studio's superseded-AD count.
+/// Like [`compute_metrics`], but with each studio's AD supersessions.
 ///
 /// The AD supersession relation lives only in a decision message's body, so
 /// a caller that can read the ledger directory parses it with
-/// [`crate::decisions::collect_decisions`] and passes the counts here. A
-/// missing studio reads as `0`.
+/// [`crate::decisions::collect_decisions`] and passes the seq of each
+/// superseding message here. The model keeps only those after the studio's
+/// first sign-off and inside the window. A missing studio reads as `0`.
 pub fn compute_metrics_with_decisions(
     input: &MetricsInput,
-    superseded_ads: &BTreeMap<String, usize>,
+    superseded_seqs: &BTreeMap<String, Vec<u64>>,
 ) -> MetricsReport {
     let hstate = hollywood::replay(&input.hollywood_events);
     let mut pairs: Vec<(StudioMetrics, timing::StudioTimingSamples)> = input
         .studios
         .iter()
         .map(|s| {
-            let superseded = superseded_ads.get(&s.studio).copied().unwrap_or(0);
+            let superseded = superseded_seqs
+                .get(&s.studio)
+                .map(Vec::as_slice)
+                .unwrap_or(&[]);
             compute_studio(s, &hstate, input.since_ms, input.now_ms, superseded)
         })
         .collect();

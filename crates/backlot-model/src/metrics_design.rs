@@ -6,7 +6,13 @@
 //! Everything derives from the ledger this build already reads. The AD
 //! supersession relation only lives in the decision message body, so the
 //! caller parses it with [`crate::decisions::collect_decisions`] and passes
-//! the count in; no new event is emitted.
+//! the superseding message seqs in; no new event is emitted.
+//!
+//! "After sign" means after the studio's **earliest** `design.signed`, not
+//! after the latest one: a later sign must not erase escapes that already
+//! happened after an earlier sign-off.
+
+use std::collections::BTreeMap;
 
 use serde::Serialize;
 
@@ -20,7 +26,8 @@ use super::{in_window, ratio};
 ///
 /// Raw counts sit beside every rate (D8). `rounds_to_sign_*` and
 /// `person_inputs` count signed designs only; the `*_after_sign` counters
-/// bound at the latest `design.signed` seq in the ledger.
+/// bound at the earliest `design.signed` seq in the ledger, so a later sign
+/// never hides an earlier escape.
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
 pub struct DesignMetrics {
     /// Signed design records counted (the current one plus history).
@@ -38,13 +45,14 @@ pub struct DesignMetrics {
     /// `person_inputs / rounds_to_sign_total`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub person_inputs_per_round: Option<f64>,
-    /// ADs superseded by a `decision` message (the caller parses the bodies).
+    /// ADs superseded by a `decision` message after the first sign-off and in
+    /// the window (the caller parses the bodies and passes the message seqs).
     pub superseded_ads: usize,
-    /// `studio.halted` events after the latest sign-off.
+    /// `studio.halted` events after the first sign-off, in the window.
     pub halts_after_sign: usize,
-    /// `req.version` events after the latest sign-off.
+    /// `req.version` events after the first sign-off, in the window.
     pub req_version_after_sign: usize,
-    /// Design entries recorded after the latest sign-off.
+    /// Design entries recorded after the first sign-off, in the window.
     pub revisions_after_sign: usize,
 }
 
@@ -81,24 +89,26 @@ fn is_person_input(entry: &DesignEntryRecord) -> bool {
 }
 
 /// Compute the design-quality counters for one studio.
+///
+/// `superseded_seqs` are the seqs of the `decision` messages that supersede an
+/// AD; only those after the first sign-off and inside the window count.
 pub(crate) fn compute_design(
     events: &[Event],
     state: &StudioState,
     since_ms: Option<u64>,
-    superseded_ads: usize,
+    superseded_seqs: &[u64],
 ) -> DesignMetrics {
-    let mut out = DesignMetrics {
-        superseded_ads,
-        ..Default::default()
-    };
+    let mut out = DesignMetrics::default();
 
     let mut designs: Vec<&DesignState> = state.design.iter().collect();
     designs.extend(state.design_history.values());
 
+    // The earliest sign-off is the studio's post-sign boundary: a later sign
+    // must not erase escapes that already happened after an earlier one.
     let mut after_sign_seq: Option<u64> = None;
     for d in designs.iter().filter(|d| d.phase == DesignPhase::Signed) {
         if let Some(seq) = d.signed_seq {
-            after_sign_seq = Some(after_sign_seq.map_or(seq, |b| b.max(seq)));
+            after_sign_seq = Some(after_sign_seq.map_or(seq, |b| b.min(seq)));
         }
         if !d.signed_ts_ms.is_some_and(|ts| in_window(ts, since_ms)) {
             continue;
@@ -123,6 +133,17 @@ pub(crate) fn compute_design(
                 _ => {}
             }
         }
+
+        let ts_by_seq: BTreeMap<u64, u64> = events.iter().map(|e| (e.seq, e.ts_ms)).collect();
+        out.superseded_ads = superseded_seqs
+            .iter()
+            .filter(|seq| {
+                **seq > boundary
+                    && ts_by_seq
+                        .get(seq)
+                        .is_some_and(|ts| in_window(*ts, since_ms))
+            })
+            .count();
     }
 
     out.recompute_rates();

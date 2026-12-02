@@ -144,13 +144,13 @@ fn load_acceptance_texts(sdir: &Path, events: &[Event]) -> BTreeMap<String, Stri
     out
 }
 
-/// Count the ADs a `decision` message supersedes. The relation lives only in
-/// each message body, so it is parsed from the ledger directory.
-fn load_superseded_ads(sdir: &Path, events: &[Event]) -> usize {
+/// The seq of every `decision` message that supersedes an AD. The relation
+/// lives only in each message body, so it is parsed from the ledger directory.
+fn load_superseded_seqs(sdir: &Path, events: &[Event]) -> Vec<u64> {
     let state = backlot_model::state::replay(events);
     let (_, superseded_by) =
         collect_decisions(&state, |rel| fs::read_to_string(sdir.join(rel)).ok());
-    superseded_by.len()
+    superseded_by.values().map(|(_, seq)| *seq).collect()
 }
 
 fn is_remote_studio(events: &[Event]) -> bool {
@@ -249,12 +249,12 @@ pub(crate) fn metrics(
     };
 
     let mut studios = Vec::with_capacity(names.len());
-    let mut superseded_ads = BTreeMap::new();
+    let mut superseded_seqs = BTreeMap::new();
     for name in &names {
         let events = load_studio_events(&resolved, name)?;
         let signals = load_studio_signals(&resolved, name, &events, since_ms)?;
         let sdir = store::studio_dir(&resolved, name);
-        superseded_ads.insert(name.clone(), load_superseded_ads(&sdir, &events));
+        superseded_seqs.insert(name.clone(), load_superseded_seqs(&sdir, &events));
         studios.push(StudioEventsInput {
             studio: name.clone(),
             events,
@@ -281,7 +281,7 @@ pub(crate) fn metrics(
             since_ms,
             now_ms,
         },
-        &superseded_ads,
+        &superseded_seqs,
     );
 
     if json {

@@ -51,8 +51,25 @@ fn req(version: u32) -> EventKind {
     }
 }
 
-/// One signed design in round 1, then a halt, a requirement bump and two
-/// design entries after the sign-off.
+fn decision(seq: u64, ad: u32) -> EventKind {
+    EventKind::MessageQueued {
+        to: "producer".into(),
+        file: Some(format!("messages/{seq}-ad-{ad}.md")),
+        purpose: Some("decision".into()),
+        source_seq: None,
+        about: None,
+        for_role: None,
+    }
+}
+
+fn halt(reason: &str) -> EventKind {
+    EventKind::StudioHalted {
+        reason: reason.into(),
+    }
+}
+
+/// One signed design in round 1, then a decision, a halt, a requirement bump
+/// and two design entries after the sign-off.
 fn signed_ledger() -> Vec<Event> {
     vec![
         ev(1, "user", studio_kind()),
@@ -72,22 +89,21 @@ fn signed_ledger() -> Vec<Event> {
             entry(1, 1, DesignSlot::UserInput, Some(EntrySource::ProducerNote)),
         ),
         ev(9, "user", signed(1, 1)),
-        ev(
-            10,
-            "director",
-            EventKind::StudioHalted {
-                reason: "line stop".into(),
-            },
-        ),
+        ev(10, "director", halt("line stop")),
         ev(11, "producer", req(2)),
         ev(12, "writer", entry(2, 1, DesignSlot::Supplement, None)),
         ev(13, "director", entry(2, 1, DesignSlot::Supplement, None)),
+        ev(14, "director", decision(14, 2)),
     ]
 }
 
-fn report(events: Vec<Event>, superseded: usize) -> crate::metrics::MetricsReport {
+fn report(
+    events: Vec<Event>,
+    superseded: &[u64],
+    since_ms: Option<u64>,
+) -> crate::metrics::MetricsReport {
     let mut map = BTreeMap::new();
-    map.insert("acme-shop".to_string(), superseded);
+    map.insert("acme-shop".to_string(), superseded.to_vec());
     compute_metrics_with_decisions(
         &MetricsInput {
             studios: vec![StudioEventsInput {
@@ -98,7 +114,7 @@ fn report(events: Vec<Event>, superseded: usize) -> crate::metrics::MetricsRepor
             hollywood_events: Vec::new(),
             hollywood_include_unscoped: false,
             hollywood_signals: None,
-            since_ms: None,
+            since_ms,
             now_ms: 100_000,
         },
         &map,
@@ -107,7 +123,7 @@ fn report(events: Vec<Event>, superseded: usize) -> crate::metrics::MetricsRepor
 
 #[test]
 fn design_quality_counters_count_the_signed_round() {
-    let metrics = report(signed_ledger(), 2);
+    let metrics = report(signed_ledger(), &[14], None);
     let d = &metrics.studios[0].design;
 
     assert_eq!(d.signed_designs, 1);
@@ -117,7 +133,7 @@ fn design_quality_counters_count_the_signed_round() {
     // The producer's relay note is not a person input.
     assert_eq!(d.person_inputs, 1);
     assert_eq!(d.person_inputs_per_round, Some(1.0));
-    assert_eq!(d.superseded_ads, 2);
+    assert_eq!(d.superseded_ads, 1);
     assert_eq!(d.halts_after_sign, 1);
     assert_eq!(d.req_version_after_sign, 1);
     assert_eq!(d.revisions_after_sign, 2);
@@ -125,7 +141,7 @@ fn design_quality_counters_count_the_signed_round() {
     // The aggregate pools the same raw counts.
     assert_eq!(metrics.all.design.rounds_to_sign_total, 1);
     assert_eq!(metrics.all.design.person_inputs_per_round, Some(1.0));
-    assert_eq!(metrics.all.design.superseded_ads, 2);
+    assert_eq!(metrics.all.design.superseded_ads, 1);
 }
 
 #[test]
@@ -149,7 +165,7 @@ fn rounds_to_sign_counts_every_round() {
         entry(1, 2, DesignSlot::UserInput, Some(EntrySource::Hook)),
     ));
 
-    let metrics = report(events, 0);
+    let metrics = report(events, &[], None);
     let d = &metrics.studios[0].design;
     assert_eq!(d.signed_designs, 1);
     assert_eq!(d.rounds_to_sign_total, 2);
@@ -158,6 +174,81 @@ fn rounds_to_sign_counts_every_round() {
     assert_eq!(d.person_inputs_per_round, Some(0.5));
     // An entry after the sign is a revision, not a person input to a design.
     assert_eq!(d.revisions_after_sign, 1);
+}
+
+#[test]
+fn escapes_before_sign_are_excluded() {
+    let events = vec![
+        ev(1, "user", studio_kind()),
+        ev(2, "producer", req(1)),
+        ev(3, "producer", opened(1, 1)),
+        ev(4, "writer", entry(1, 1, DesignSlot::Proposal, None)),
+        ev(5, "director", entry(1, 1, DesignSlot::Buildability, None)),
+        ev(6, "producer", entry(1, 1, DesignSlot::Summary, None)),
+        // Before sign-off: not an escape.
+        ev(7, "director", halt("before sign")),
+        ev(8, "user", signed(1, 1)),
+        // After sign-off: an escape.
+        ev(9, "director", halt("after sign")),
+    ];
+
+    let d = &report(events, &[], None).studios[0].design;
+    assert_eq!(d.halts_after_sign, 1);
+}
+
+#[test]
+fn a_later_sign_does_not_erase_earlier_escapes() {
+    let events = vec![
+        ev(1, "user", studio_kind()),
+        ev(2, "producer", req(1)),
+        ev(3, "producer", opened(1, 1)),
+        ev(4, "writer", entry(1, 1, DesignSlot::Proposal, None)),
+        ev(5, "director", entry(1, 1, DesignSlot::Buildability, None)),
+        ev(6, "producer", entry(1, 1, DesignSlot::Summary, None)),
+        ev(7, "user", signed(1, 1)),
+        ev(8, "director", halt("escape of v1")),
+        ev(9, "producer", req(2)),
+        ev(10, "producer", opened(2, 1)),
+        ev(11, "writer", entry(2, 1, DesignSlot::Proposal, None)),
+        ev(12, "director", entry(2, 1, DesignSlot::Buildability, None)),
+        ev(13, "producer", entry(2, 1, DesignSlot::Summary, None)),
+        ev(14, "user", signed(2, 1)),
+        ev(15, "director", halt("escape of v2")),
+    ];
+
+    let d = &report(events, &[], None).studios[0].design;
+    assert_eq!(d.signed_designs, 2);
+    // The halt after the first sign survives the second sign.
+    assert_eq!(d.halts_after_sign, 2);
+    assert_eq!(d.req_version_after_sign, 1);
+}
+
+#[test]
+fn superseded_ads_filter_by_sign_and_window() {
+    // A pre-sign decision and a post-sign decision.
+    let events = vec![
+        ev(1, "user", studio_kind()),
+        ev(2, "producer", req(1)),
+        ev(3, "director", decision(3, 1)),
+        ev(4, "producer", opened(1, 1)),
+        ev(5, "writer", entry(1, 1, DesignSlot::Proposal, None)),
+        ev(6, "director", entry(1, 1, DesignSlot::Buildability, None)),
+        ev(7, "producer", entry(1, 1, DesignSlot::Summary, None)),
+        ev(8, "user", signed(1, 1)),
+        ev(9, "director", decision(9, 2)),
+        ev(10, "director", halt("after sign")),
+    ];
+
+    // Only the post-sign decision counts.
+    let d = &report(events.clone(), &[3, 9], None).studios[0].design;
+    assert_eq!(d.superseded_ads, 1);
+    assert_eq!(d.halts_after_sign, 1);
+
+    // A window that starts after the post-sign decision excludes it; the halt
+    // at seq 10 (ts 10000) is still inside.
+    let d = &report(events, &[3, 9], Some(9_500)).studios[0].design;
+    assert_eq!(d.superseded_ads, 0);
+    assert_eq!(d.halts_after_sign, 1);
 }
 
 #[test]
