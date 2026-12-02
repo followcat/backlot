@@ -653,49 +653,64 @@ permission_profile = "worktree"
 
 /// Every first word the parser accepts is registered in `COMMANDS` —
 /// a missing one falls through `maybe_run` into the TUI's own
-/// parser, where it dies as an unexpected argument. `maybe_run` on
-/// the bare word is a usage refusal, never a `None`.
+/// parser, where it dies as an unexpected argument. The words come
+/// from `args::parse`'s own top-level match, so a verb added there
+/// can't be forgotten here: a hand-kept list missed `verdict`,
+/// `dispute` and `house-rule`, and the shipped binary refused all
+/// three.
 #[test]
 fn every_command_word_is_registered() {
-    for word in [
-        "studio",
-        "halt",
-        "resume",
-        "req",
-        "plan",
-        "dispatch",
-        "report",
-        "ask",
-        "tell",
-        "decide",
-        "repo-note",
-        "msg",
-        "task",
-        "cast",
-        "priority",
-        "reopen",
-        "close",
-        "approve",
-        "permit",
-        "attention",
-        "deliver",
-        "block",
-        "review",
-        "finding",
-        "correct",
-        "status",
-        "records",
-        "metrics",
-        "digest",
-        "scorecard",
-        "stage",
-        "guide",
-    ] {
+    let words = parser_command_words();
+    assert!(words.len() >= 40, "parsed only {words:?}");
+    for word in ["verdict", "dispute", "house-rule", "deliver", "status"] {
         assert!(
-            crate::cli::maybe_run(&[word.to_string()]).is_some(),
-            "{word} is missing from COMMANDS"
+            words.contains(&word.to_string()),
+            "{word} not found in args::parse"
         );
     }
+    let missing: Vec<&String> = words
+        .iter()
+        .filter(|w| !crate::cli::COMMANDS.contains(&w.as_str()))
+        .collect();
+    assert!(missing.is_empty(), "missing from COMMANDS: {missing:?}");
+}
+
+/// The binary hands the three verbs that were missing to the studio
+/// CLI: `--help` on each succeeds instead of the TUI's "unexpected
+/// argument".
+#[test]
+fn the_binary_routes_verdict_dispute_and_house_rule() {
+    for word in ["verdict", "dispute", "house-rule"] {
+        let args: Vec<String> = [word, "--help"].map(String::from).to_vec();
+        assert_eq!(
+            crate::cli::maybe_run(&args),
+            Some(std::process::ExitCode::SUCCESS),
+            "{word} --help"
+        );
+    }
+}
+
+/// The first words `args::parse` matches at the top level: the arms of
+/// its `match word.as_str()`, one indent level in.
+fn parser_command_words() -> Vec<String> {
+    let src = include_str!("args.rs");
+    let start = src
+        .find("pub fn parse(args: &[String])")
+        .expect("args::parse");
+    let body = &src[start..];
+    let end = body[1..].find("\npub fn ").map_or(body.len(), |e| e + 1);
+    body[..end]
+        .lines()
+        .filter_map(|l| l.strip_prefix("        \""))
+        .filter_map(|l| l.split_once(" =>").map(|(arm, _)| arm))
+        .flat_map(|arm| {
+            format!("\"{arm}")
+                .split('|')
+                .map(|w| w.trim().trim_matches('"').to_string())
+                .collect::<Vec<_>>()
+        })
+        .filter(|w| !w.starts_with('-'))
+        .collect()
 }
 
 /// `report show` (G3) streams a studio artifact to stdout. The happy

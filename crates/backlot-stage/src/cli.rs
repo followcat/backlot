@@ -19,7 +19,7 @@ use crate::store::{self, StoreError};
 
 /// First argument words handled by the studio layer. Anything else is
 /// left for the TUI's own argument parsing.
-const COMMANDS: &[&str] = &[
+pub(crate) const COMMANDS: &[&str] = &[
     "studio",
     "halt",
     "resume",
@@ -31,11 +31,14 @@ const COMMANDS: &[&str] = &[
     "tell",
     "decide",
     "repo-note",
+    "house-rule",
     "msg",
     "progress",
     "task",
     "cast",
     "deliver",
+    "verdict",
+    "dispute",
     "block",
     "review",
     "correct",
