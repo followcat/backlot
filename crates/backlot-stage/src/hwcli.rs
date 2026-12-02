@@ -117,6 +117,16 @@ const COMMANDS: &[Cmd] = &[
         subst: &[],
     },
     Cmd {
+        pick: "backlot house-rule list",
+        usage: U_HOUSE_RULE,
+        subst: &[],
+    },
+    Cmd {
+        pick: "backlot house-rule show",
+        usage: U_HOUSE_RULE,
+        subst: &[],
+    },
+    Cmd {
         pick: "backlot guide",
         usage: U_GUIDE,
         subst: &[],

@@ -134,6 +134,10 @@ pub(crate) fn card_apply(
             let current = crate::repo_note::entry_digest(base, repo, entry_id);
             hollywood::stale_repo_note(&card.action, &card.base, current.as_deref())
         }
+        CardAction::HouseRule { id, .. } => {
+            let current = crate::house_rule::rule_revision(base, id);
+            hollywood::stale_house_rule(&card.action, &card.base, current)
+        }
         _ => {
             let sstate = studio_state(base, card.action.studio())?;
             hollywood::stale(&card.action, &card.base, sstate.as_ref())

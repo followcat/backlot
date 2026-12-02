@@ -752,6 +752,7 @@ pub fn build(caller: &Caller, cmd: Cmd, env: &Env, base: &Path) -> Result<Pendin
         }
         Cmd::Hollywood(..)
         | Cmd::Card(..)
+        | Cmd::HouseRule(..)
         | Cmd::Design(..)
         | Cmd::Decide { .. }
         | Cmd::RepoNote(..) => {

@@ -88,6 +88,10 @@ pub(crate) fn resolve_action(
             backlot_model::repo_notes::check_text_safe(text).map_err(Fail::refused)?;
             Ok(action.clone())
         }
+        CardAction::HouseRule { .. } => {
+            crate::house_rule::dry_run_action(base, action)?;
+            Ok(action.clone())
+        }
         CardAction::StudioNew {
             studio,
             title,
@@ -309,6 +313,10 @@ pub(crate) fn card_base(base: &Path, action: &CardAction, env: &Env) -> Result<C
                 entry_id: entry_id.clone(),
             })
         }
+        CardAction::HouseRule { id, .. } => Ok(CardBase::HouseRuleRevision {
+            id: id.clone(),
+            prev_revision: crate::house_rule::rule_revision(base, id),
+        }),
     }
 }
 /// Validate and normalize the studio scope `--about` names.

@@ -372,7 +372,7 @@ pub(crate) fn write_events_file(events_path: &Path, buf: &[u8]) -> io::Result<()
     f.sync_data()
 }
 
-fn now_ms() -> u64 {
+pub(crate) fn now_ms() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_millis() as u64)

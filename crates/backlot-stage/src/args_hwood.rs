@@ -4,13 +4,15 @@
 
 use std::path::PathBuf;
 
-use backlot_model::event::ActorIdentity;
+use backlot_model::event::{ActorIdentity, StudioKind};
 use backlot_model::hollywood::CardAction;
+use backlot_model::house_rules::HouseRuleOp;
 
 use crate::args::*;
 use crate::args_card::parse_answers;
 use crate::args_studio::repo_path;
 use crate::args_task;
+use crate::args_usage::U_HOUSE_RULE;
 use crate::cli::Fail;
 use crate::config::HollywoodCfg;
 
@@ -28,6 +30,7 @@ pub enum HollywoodCmd {
         action: CardAction,
         why: String,
         answers: Vec<u64>,
+        house_rule_op_explicit: bool,
     },
     /// `hollywood report "<headline>" [--ask] [--body <file>] [--answers <seqs>]`.
     Report {
@@ -73,9 +76,9 @@ pub(crate) const U_HOLLYWOOD: &str = "usage:
   backlot hollywood propose <action> [--studio <s>] [--task <t>] [--person <role>] \
 [--level low|normal|high] [--runner <r>] [--model <m>] [--effort <e>] \
 [--title <t>] [--repo <path>] [--member [<name>=]<path>[#<ref>]] [--new-repo <name>[#<branch>]] \
-[--id <slug>] [--text <text>] [--cast <f>] [--brief <f>] [--fresh] [--file <f>]
+[--id <slug>] [--text <text>] [--op add|update|retire] [--roles <roles>] [--kinds <kinds>] [--cast <f>] [--brief <f>] [--fresh] [--file <f>]
 [--answers <seqs>] --why <line>
-       actions: studio-new | close | reopen | reopen-studio | finish-studio | priority | pause | resume | abandon | recast | restart | cast | setup | repo-note
+       actions: studio-new | close | reopen | reopen-studio | finish-studio | priority | pause | resume | abandon | recast | restart | cast | setup | repo-note | house-rule
   backlot hollywood report \"<headline>\" [--ask] [--body <f>] [--answers <seqs>]
   backlot hollywood withdraw <card> --reason <text>
   backlot hollywood coach --studio <s> --to producer|director|writer --about <seq> --signal <name> (--text <t> | --file <f> | --stdin)
@@ -123,6 +126,9 @@ pub(crate) fn propose(common: &mut Common, it: &mut It) -> Result<(Common, Cmd),
     let mut repo = None;
     let mut entry_id = None;
     let mut text = None;
+    let mut op: Option<HouseRuleOp> = None;
+    let mut roles: Vec<String> = Vec::new();
+    let mut kinds: Option<Vec<StudioKind>> = None;
     let mut cast = None;
     let mut brief = None;
     let mut runner = None;
@@ -165,6 +171,22 @@ pub(crate) fn propose(common: &mut Common, it: &mut It) -> Result<(Common, Cmd),
             _ if eq(&arg, "--id").is_some() => entry_id = eq(&arg, "--id").map(String::from),
             "--text" => text = Some(it.value("--text", U_HOLLYWOOD)?),
             _ if eq(&arg, "--text").is_some() => text = eq(&arg, "--text").map(String::from),
+            "--op" => op = Some(parse_hr_op(&it.value("--op", U_HOLLYWOOD)?)?),
+            _ if eq(&arg, "--op").is_some() => {
+                op = Some(parse_hr_op(eq(&arg, "--op").unwrap_or_default())?)
+            }
+            "--roles" => push_roles(&mut roles, &it.value("--roles", U_HOLLYWOOD)?),
+            _ if eq(&arg, "--roles").is_some() => {
+                push_roles(&mut roles, eq(&arg, "--roles").unwrap_or_default())
+            }
+            "--kinds" => {
+                let target = kinds.get_or_insert_with(Vec::new);
+                push_kinds(target, &it.value("--kinds", U_HOLLYWOOD)?)?;
+            }
+            _ if eq(&arg, "--kinds").is_some() => {
+                let target = kinds.get_or_insert_with(Vec::new);
+                push_kinds(target, eq(&arg, "--kinds").unwrap_or_default())?;
+            }
             "--cast" => cast = Some(PathBuf::from(it.value("--cast", U_HOLLYWOOD)?)),
             _ if eq(&arg, "--cast").is_some() => cast = eq(&arg, "--cast").map(PathBuf::from),
             "--brief" => brief = Some(PathBuf::from(it.value("--brief", U_HOLLYWOOD)?)),
@@ -353,6 +375,30 @@ pub(crate) fn propose(common: &mut Common, it: &mut It) -> Result<(Common, Cmd),
             text: text.ok_or_else(|| usage("missing --text", U_HOLLYWOOD))?,
             source_seq: None,
         },
+        "house-rule" => {
+            let resolved_op = op.unwrap_or(HouseRuleOp::Add);
+            let is_retire = op == Some(HouseRuleOp::Retire);
+            let id = entry_id.ok_or_else(|| usage("missing --id", U_HOLLYWOOD))?;
+            if roles.is_empty() && !is_retire {
+                return Err(usage("missing --roles", U_HOLLYWOOD));
+            }
+            let rule_text = match text {
+                Some(t) => t,
+                None if is_retire => String::new(),
+                None => return Err(usage("missing --text", U_HOLLYWOOD)),
+            };
+            let why_line = why
+                .clone()
+                .ok_or_else(|| usage("missing --why", U_HOLLYWOOD))?;
+            CardAction::HouseRule {
+                id,
+                op: resolved_op,
+                roles,
+                kinds,
+                text: rule_text,
+                why: why_line,
+            }
+        }
         other => return Err(usage(format!("unknown card action '{other}'"), U_HOLLYWOOD)),
     };
     Ok((
@@ -361,6 +407,7 @@ pub(crate) fn propose(common: &mut Common, it: &mut It) -> Result<(Common, Cmd),
             action,
             why: why.ok_or_else(|| usage("missing --why", U_HOLLYWOOD))?,
             answers,
+            house_rule_op_explicit: op.is_some(),
         }),
     ))
 }
@@ -593,4 +640,107 @@ fn coach(common: &mut Common, it: &mut It) -> Result<(Common, Cmd), Fail> {
             source,
         }),
     ))
+}
+
+fn parse_hr_op(raw: &str) -> Result<HouseRuleOp, Fail> {
+    match raw {
+        "add" => Ok(HouseRuleOp::Add),
+        "update" => Ok(HouseRuleOp::Update),
+        "retire" => Ok(HouseRuleOp::Retire),
+        _ => Err(usage(
+            format!("invalid --op '{raw}' (expected add, update, or retire)"),
+            U_HOLLYWOOD,
+        )),
+    }
+}
+
+fn push_roles(out: &mut Vec<String>, raw: &str) {
+    for part in raw.split(',') {
+        let p = part.trim();
+        if !p.is_empty() {
+            out.push(p.to_string());
+        }
+    }
+}
+
+fn push_kinds(out: &mut Vec<StudioKind>, raw: &str) -> Result<(), Fail> {
+    for part in raw.split(',') {
+        let p = part.trim();
+        if p.is_empty() {
+            continue;
+        }
+        let kind = backlot_model::correct::parse_studio_kind(p).ok_or_else(|| {
+            usage(
+                format!(
+                    "invalid studio kind '{p}' (expected fix, feature, investigate, or review)"
+                ),
+                U_HOLLYWOOD,
+            )
+        })?;
+        out.push(kind);
+    }
+    Ok(())
+}
+
+/// `backlot house-rule list|show|disable|enable|remove`.
+pub(crate) fn house_rule(common: &mut Common, it: &mut It) -> Result<(Common, Cmd), Fail> {
+    let Some(sub) = it.next() else {
+        return Err(usage("missing house-rule subcommand", U_HOUSE_RULE));
+    };
+    if sub == "-h" || sub == "--help" {
+        return Ok((std::mem::take(common), Cmd::Help(U_HOUSE_RULE)));
+    }
+    match sub.as_str() {
+        "list" => {
+            let mut json = false;
+            while let Some(arg) = it.next() {
+                if arg == "-h" || arg == "--help" {
+                    return Ok((std::mem::take(common), Cmd::Help(U_HOUSE_RULE)));
+                }
+                if common_flag(it, common, &arg, U_HOUSE_RULE)? {
+                    continue;
+                }
+                match arg.as_str() {
+                    "--json" => json = true,
+                    _ => return Err(usage(format!("unexpected argument '{arg}'"), U_HOUSE_RULE)),
+                }
+            }
+            Ok((
+                std::mem::take(common),
+                Cmd::HouseRule(HouseRuleCmd::List { json }),
+            ))
+        }
+        "show" | "disable" | "enable" | "remove" => {
+            let mut id = None;
+            let mut json = false;
+            while let Some(arg) = it.next() {
+                if arg == "-h" || arg == "--help" {
+                    return Ok((std::mem::take(common), Cmd::Help(U_HOUSE_RULE)));
+                }
+                if common_flag(it, common, &arg, U_HOUSE_RULE)? {
+                    continue;
+                }
+                match arg.as_str() {
+                    "--json" if sub == "show" => json = true,
+                    "--id" => id = Some(it.value("--id", U_HOUSE_RULE)?),
+                    _ if eq(&arg, "--id").is_some() => id = eq(&arg, "--id").map(String::from),
+                    _ if !arg.starts_with('-') && id.is_none() => id = Some(arg),
+                    _ => return Err(usage(format!("unexpected argument '{arg}'"), U_HOUSE_RULE)),
+                }
+            }
+            let id = id.ok_or_else(|| usage("missing <id>", U_HOUSE_RULE))?;
+            let hcmd = match sub.as_str() {
+                "show" => HouseRuleCmd::Show { id, json },
+                "disable" => HouseRuleCmd::Disable { id },
+                "enable" => HouseRuleCmd::Enable { id },
+                "remove" => HouseRuleCmd::Remove { id },
+                _ => unreachable!(),
+            };
+            Ok((std::mem::take(common), Cmd::HouseRule(hcmd)))
+        }
+        _ => Err(usage(
+            format!("unknown house-rule subcommand '{sub}'"),
+            U_HOUSE_RULE,
+        )),
+    }
 }

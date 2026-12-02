@@ -93,6 +93,7 @@ mod hlife;
 mod hnotice;
 mod hnotice_stale;
 pub mod hook;
+mod house_rule;
 mod hrender;
 mod hrender_accounts;
 mod hsetup;
@@ -393,6 +394,8 @@ mod hnotice_tests;
 mod hook_agy_tests;
 #[cfg(test)]
 mod hook_tests;
+#[cfg(test)]
+mod house_rule_tests;
 #[cfg(test)]
 mod hsetup_tests;
 #[cfg(test)]

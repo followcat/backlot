@@ -99,6 +99,7 @@ fn propose(
     action: &CardAction,
     why: &str,
     answers: &[u64],
+    house_rule_op_explicit: bool,
 ) -> Result<String, Fail> {
     let r = role(common, env);
     if r != "hollywood" {
@@ -107,9 +108,13 @@ fn propose(
         )));
     }
     let base = base_of(common, env)?;
-    // A recast's identity is completed and checked before the card
-    // exists; every other action passes through unchanged.
-    let action = crate::hwood_base::resolve_action(&base, action, env)?;
+    let action = if matches!(action, CardAction::HouseRule { .. }) {
+        crate::house_rule::resolve_propose(&base, action.clone(), house_rule_op_explicit)?
+    } else {
+        // A recast's identity is completed and checked before the card
+        // exists; every other action passes through unchanged.
+        crate::hwood_base::resolve_action(&base, action, env)?
+    };
     // Files are resolved now, and a missing one is refused now.
     let files = crate::hcard_snapshot::resolve(&action)?;
     // The dry run against the resolved files: a card that would fail to
@@ -471,7 +476,8 @@ pub fn run(common: Common, cmd: Cmd, env: &Env) -> Result<String, Fail> {
             ref action,
             ref why,
             ref answers,
-        }) => propose(&common, env, action, why, answers),
+            house_rule_op_explicit,
+        }) => propose(&common, env, action, why, answers, house_rule_op_explicit),
         Cmd::Hollywood(HollywoodCmd::Report {
             ref headline,
             ref body,

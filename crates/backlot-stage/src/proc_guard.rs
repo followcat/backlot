@@ -55,6 +55,7 @@ pub(crate) enum CliVerb<'a> {
     StudioCheck,
     StudioCoach,
     RepoNoteAdmin,
+    HouseRuleAdmin,
     Approve { person: &'a str },
 }
 
@@ -265,6 +266,12 @@ pub(crate) fn check_cli_gate_with(
             anc.as_ref(),
             common,
             "reading or removing repo-notes is the user's call",
+        ),
+        CliVerb::HouseRuleAdmin => enforce_user_only_gate(
+            env_role,
+            anc.as_ref(),
+            common,
+            "modifying house rules is the user's call",
         ),
         CliVerb::Approve { person } => {
             if let Some(a) = anc {

@@ -626,6 +626,8 @@ fn hollywood_prompt_commands_parse_and_stay_preallowed() {
             "backlot hollywood coach" => {
                 "backlot hollywood coach --studio s --to director --about 1 --signal other --text x"
             }
+            "backlot house-rule list" => "backlot house-rule list",
+            "backlot house-rule show" => "backlot house-rule show r1",
             // The guide's own reading forms: the listing, a topic and
             // a grep.
             "backlot guide" => "backlot guide guide --grep permission",
@@ -643,6 +645,9 @@ fn hollywood_prompt_commands_parse_and_stay_preallowed() {
             | args::Cmd::Scorecard { .. }
             | args::Cmd::Design(args::DesignCmd::Show { .. })
             | args::Cmd::Hollywood(_)
+            | args::Cmd::HouseRule(
+                args::HouseRuleCmd::List { .. } | args::HouseRuleCmd::Show { .. },
+            )
             | args::Cmd::Guide { .. }
             | args::Cmd::Progress { .. }
             | args::Cmd::StudioHold { .. }
@@ -663,7 +668,9 @@ fn hollywood_prompt_commands_parse_and_stay_preallowed() {
             "backlot msg show"
             | "backlot report show"
             | "backlot scorecard"
-            | "backlot design show" => prefix,
+            | "backlot design show"
+            | "backlot house-rule list"
+            | "backlot house-rule show" => prefix,
             "backlot tell" => "backlot tell producer",
             "backlot progress" => "backlot progress",
             "backlot studio new" => "backlot studio new --dry-run",

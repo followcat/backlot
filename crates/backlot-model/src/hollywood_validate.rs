@@ -184,6 +184,30 @@ fn base_fits(action: &CardAction, base: &CardBase) -> Result<(), HRefusal> {
             crate::repo_notes::check_text_safe(text).map_err(HRefusal::BadCard)
         }
         (
+            CardAction::HouseRule {
+                id,
+                roles,
+                kinds,
+                text,
+                why,
+                ..
+            },
+            CardBase::HouseRuleRevision { id: base_id, .. },
+        ) => {
+            if id != base_id {
+                return Err(HRefusal::BadCard("invalid house-rule card base".into()));
+            }
+            if !crate::repo_notes::valid_entry_id(id) {
+                return Err(HRefusal::BadCard(format!(
+                    "invalid house-rule id '{id}' (expected [a-z0-9_-]{{1,40}})"
+                )));
+            }
+            crate::house_rules::validate_roles(roles).map_err(HRefusal::BadCard)?;
+            crate::house_rules::validate_kinds(kinds.as_deref()).map_err(HRefusal::BadCard)?;
+            crate::house_rules::check_text_safe(text).map_err(HRefusal::BadCard)?;
+            crate::house_rules::check_why_safe(why).map_err(HRefusal::BadCard)
+        }
+        (
             CardAction::RemoteAccess {
                 studio,
                 role,
@@ -254,6 +278,7 @@ fn base_kind(base: &CardBase) -> &'static str {
         CardBase::RepoNoteEntry { .. } => "repo_note_entry",
         CardBase::MissingRemoteGrants => "missing_remote_grants",
         CardBase::DisputePending { .. } => "dispute_pending",
+        CardBase::HouseRuleRevision { .. } => "house_rule_revision",
     }
 }
 
@@ -276,6 +301,7 @@ fn action_kind(action: &CardAction) -> &'static str {
         CardAction::RepoNote { .. } => "repo_note",
         CardAction::RemoteAccess { .. } => "remote_access",
         CardAction::Dispute { .. } => "dispute",
+        CardAction::HouseRule { .. } => "house_rule",
     }
 }
 

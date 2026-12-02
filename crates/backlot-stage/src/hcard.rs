@@ -107,7 +107,7 @@ fn already_done(card: &Card, s: &StudioState) -> bool {
         CardAction::Setup { .. } => false,
         CardAction::Outward { .. } => s.has_outward_completion(card.seq),
         CardAction::RemoteAccess { .. } => s.has_outward_completion(card.seq),
-        CardAction::RepoNote { .. } => false,
+        CardAction::RepoNote { .. } | CardAction::HouseRule { .. } => false,
         CardAction::Dispute {
             task, audit_task, ..
         } => s
@@ -237,6 +237,11 @@ impl Stage {
             self.finish_card_step(hdir, None, card, step)?;
             return Ok(None);
         }
+        if matches!(&card.action, CardAction::HouseRule { .. }) {
+            let step = self.house_rule_step(card);
+            self.finish_card_step(hdir, None, card, step)?;
+            return Ok(None);
+        }
         if matches!(&card.action, CardAction::Setup { .. }) {
             self.setup_step(hdir, card)?;
             return Ok(None);
@@ -268,7 +273,9 @@ impl Stage {
         Ok(match &card.action {
             CardAction::StudioNew { .. } => self.studio_new_step(hdir, sdir, card, sstate),
             CardAction::FinishStudio { .. } => self.finish_studio_step(hdir, card, sstate),
-            CardAction::RepoNote { .. } | CardAction::Setup { .. } => unreachable!(),
+            CardAction::RepoNote { .. }
+            | CardAction::HouseRule { .. }
+            | CardAction::Setup { .. } => unreachable!(),
             CardAction::Cast { .. } => self.cast_step(hdir, sdir, card, sstate),
             CardAction::RemoteAccess { .. } => self.remote_access_step(sdir, card, sstate),
             _ => match &sstate {
@@ -308,6 +315,23 @@ impl Stage {
             return Step::Stale(reason);
         }
         match crate::repo_note::apply_card(&self.base, repo, entry_id, card.seq, text) {
+            Ok(_) => Step::Done,
+            Err(e) => Step::Fail(e.message().to_string()),
+        }
+    }
+
+    fn house_rule_step(&self, card: &Card) -> Step {
+        let CardAction::HouseRule { id, .. } = &card.action else {
+            return Step::Fail("not a house-rule card".into());
+        };
+        if crate::house_rule::has_card_applied(&self.base, card.seq) {
+            return Step::Done;
+        }
+        let current = crate::house_rule::rule_revision(&self.base, id);
+        if let Some(reason) = hollywood::stale_house_rule(&card.action, &card.base, current) {
+            return Step::Stale(reason);
+        }
+        match crate::house_rule::apply_card(&self.base, card.seq, &card.action, store::now_ms()) {
             Ok(_) => Step::Done,
             Err(e) => Step::Fail(e.message().to_string()),
         }
@@ -615,6 +639,7 @@ fn action_kind(card: &Card) -> Result<EventKind, String> {
         CardAction::Outward { .. } => Err("outward is handled apart".into()),
         CardAction::RemoteAccess { .. } => Err("remote-access is handled apart".into()),
         CardAction::RepoNote { .. } => Err("repo-note is handled apart".into()),
+        CardAction::HouseRule { .. } => Err("house-rule is handled apart".into()),
         CardAction::Dispute {
             task,
             audit_task,
