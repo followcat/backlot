@@ -16,6 +16,27 @@ use crate::chrome::palette::Palette;
 /// The client-wide animation quantum: spinners, queued cues and the
 /// one-time opening card all advance on this ≤4 Hz clock.
 pub(crate) const ANIMATION_TICK: std::time::Duration = std::time::Duration::from_millis(250);
+
+#[cfg(test)]
+static PANEL_SPIN_OVERRIDE_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+#[cfg(test)]
+pub(crate) fn set_panel_spin_override_ms(ms: u64) {
+    PANEL_SPIN_OVERRIDE_MS.store(ms, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// The panel spinner interval. Tests can temporarily restore the
+/// pre-round-2 cadence so the same harness can measure before/after.
+pub(crate) fn panel_spin_interval() -> std::time::Duration {
+    #[cfg(test)]
+    {
+        let override_ms = PANEL_SPIN_OVERRIDE_MS.load(std::sync::atomic::Ordering::Relaxed);
+        if override_ms != 0 {
+            return std::time::Duration::from_millis(override_ms);
+        }
+    }
+    ANIMATION_TICK
+}
 const SPINNER: [&str; 10] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
 
 /// The lot pill's own mark — the studio header's pill uses it.

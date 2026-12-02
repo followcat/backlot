@@ -65,6 +65,34 @@ fn copy_sheet_cache(buf: &mut Buffer, cache: &crate::sheet::SheetFrameCache) {
     }
 }
 
+/// The wall clock all cached studio chrome uses for one frame. Tests
+/// use Hollywood's existing injected clock; production uses system time.
+fn overlay_now_ms(app: &App) -> u64 {
+    app.hollywood
+        .now_ms
+        .unwrap_or_else(crate::update_state::now_ms)
+}
+
+/// The coarsest correct time bucket for cached age text. A publish's
+/// embedded timestamps cannot be newer than its `updated_ms`; while that
+/// publish itself is under a minute old, sub-second/minute labels such as
+/// `12s` may still be visible and the bucket must advance every second.
+/// Once the newest publish is older than a minute every embedded age is
+/// minute-grained or coarser, so the saving keeps a one-minute bucket.
+fn overlay_time_bucket(machines: &[crate::panel::data::MachineSummary], now_ms: u64) -> u64 {
+    let newest = machines
+        .iter()
+        .map(|machine| machine.summary.updated_ms)
+        .max()
+        .unwrap_or(0);
+    let granularity = if newest != 0 && now_ms.saturating_sub(newest) < 60_000 {
+        1_000
+    } else {
+        60_000
+    };
+    now_ms / granularity
+}
+
 /// Draws every overlay over the pane surfaces, resolves `want_cursor`
 /// and returns the mode bar rect and the any-overlay-painted flag.
 #[allow(clippy::too_many_arguments)]
@@ -80,6 +108,8 @@ pub(super) fn render_overlays_and_cursor(
     pane_overlay_flatten: bool,
 ) -> (Option<Rect>, bool) {
     let mut overlay_painted = false;
+    let overlay_now_ms = overlay_now_ms(app);
+    let overlay_time_bucket = overlay_time_bucket(machines, overlay_now_ms);
     if pane_overlay_flatten {
         for cell in &mut buf.content {
             cell.modifier = Modifier::from_bits_truncate(cell.modifier.bits() & !0xf000);
@@ -251,13 +281,15 @@ pub(super) fn render_overlays_and_cursor(
         let panel_started = Instant::now();
         let key = crate::app::composition_cache::CompositionKey {
             revision: app.sched.revision(),
+            time_bucket: overlay_time_bucket,
             buffer: buf.area,
             area: rect,
         };
         let spin = app.panel.spin;
         let mut cache = std::mem::take(&mut app.panel_frame_cache);
-        let now_ms = crate::update_state::now_ms();
-        let use_cache = app.sched.dirty_kind() != crate::app::sched::DirtyKind::None;
+        let now_ms = overlay_now_ms;
+        let use_cache = app.sched.dirty_kind() != crate::app::sched::DirtyKind::None
+            && crate::app::composition_cache::composition_cache_enabled();
         let (rendered_panel, cache_hit) = if use_cache {
             cache.render(key, spin, buf, |scratch| {
                 crate::panel::render(
@@ -340,12 +372,14 @@ pub(super) fn render_overlays_and_cursor(
         let hollywood_started = Instant::now();
         let key = crate::app::composition_cache::CompositionKey {
             revision: app.sched.revision(),
+            time_bucket: overlay_time_bucket,
             buffer: buf.area,
             area: call_sheet_band,
         };
         let spin = app.hollywood.spin;
         let mut cache = std::mem::take(&mut app.hollywood_frame_cache);
-        let use_cache = app.sched.dirty_kind() != crate::app::sched::DirtyKind::None;
+        let use_cache = app.sched.dirty_kind() != crate::app::sched::DirtyKind::None
+            && crate::app::composition_cache::composition_cache_enabled();
         let (rendered_hollywood, cache_hit) = if use_cache {
             cache.render(key, spin, buf, |scratch| {
                 crate::hollywood::render(
@@ -407,7 +441,7 @@ pub(super) fn render_overlays_and_cursor(
         // Arm only when nothing is pending — a redraw before the
         // deadline must not push it out or the spin starves.
         app.panel_anim_deadline
-            .get_or_insert(_now + super::super::panel::PANEL_SPIN);
+            .get_or_insert(_now + crate::studio::glyphs::panel_spin_interval());
     } else {
         app.panel_anim_deadline = None;
     }

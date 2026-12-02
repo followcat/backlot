@@ -7,6 +7,26 @@
 use ratatui::buffer::{Buffer, Cell};
 use ratatui::layout::Rect;
 
+#[cfg(test)]
+static COMPOSITION_CACHE_ENABLED: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(true);
+
+#[cfg(test)]
+pub(crate) fn set_composition_cache_enabled(enabled: bool) {
+    COMPOSITION_CACHE_ENABLED.store(enabled, std::sync::atomic::Ordering::Relaxed);
+}
+
+pub(crate) fn composition_cache_enabled() -> bool {
+    #[cfg(test)]
+    {
+        COMPOSITION_CACHE_ENABLED.load(std::sync::atomic::Ordering::Relaxed)
+    }
+    #[cfg(not(test))]
+    {
+        true
+    }
+}
+
 /// The working glyph cycle in `studio::glyphs`.
 pub(crate) const SPIN_PHASES: usize = 10;
 
@@ -15,6 +35,10 @@ pub(crate) const SPIN_PHASES: usize = 10;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct CompositionKey {
     pub revision: u64,
+    /// Wall-clock bucket for displayed age/elapsed text. The caller
+    /// chooses a one-second bucket while freshly published sub-minute
+    /// ages may be visible, then the coarsest correct one-minute bucket.
+    pub time_bucket: u64,
     pub buffer: Rect,
     pub area: Rect,
 }
@@ -98,6 +122,7 @@ mod tests {
         let area = Rect::new(0, 0, 3, 1);
         let key = CompositionKey {
             revision: 1,
+            time_bucket: 0,
             buffer: area,
             area,
         };
@@ -126,6 +151,7 @@ mod tests {
         let area = Rect::new(0, 0, 2, 1);
         let first = CompositionKey {
             revision: 1,
+            time_bucket: 0,
             buffer: area,
             area,
         };

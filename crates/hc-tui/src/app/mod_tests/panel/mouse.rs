@@ -2,6 +2,44 @@
 //! the scrollbar drag and the working-mark deadline.
 use super::*;
 
+/// Age text is wall-clock state even when the only redraw reason is the
+/// shared spinner. Ten spinner steps return to the same cached phase;
+/// crossing a minute boundary must still invalidate that composition and
+/// redraw the advanced age instead of reusing the stale cells.
+#[tokio::test]
+async fn animation_only_frames_advance_age_text_across_a_minute_boundary() {
+    let mut app = app_with_panel_doc();
+    app.area = (120, 24);
+    open_panel(&mut app);
+    let now_ms = 179_000;
+    let mut doc = summary_json();
+    doc["updated_ms"] = serde_json::json!(60_000);
+    doc["studios"][0]["roles"][0]["since_ms"] = serde_json::json!(60_000);
+    app.view.documents_mut().insert(
+        doc_key(),
+        Document {
+            value: doc,
+            ..Document::default()
+        }
+        .into(),
+    );
+    app.hollywood.now_ms = Some(now_ms);
+
+    app.sched.mark_animation_dirty(std::time::Instant::now());
+    let first = screen_lines(&draw_to(&mut app, 120, 24)).join("\n");
+    assert!(first.contains("working 1m"), "first frame:\n{first}");
+
+    // Same spinner phase after a full ten-glyph cycle, but now the age
+    // is exactly two minutes. A cache keyed only on content revision
+    // would copy the prior phase and freeze at `working 1m`.
+    app.panel.spin += 10;
+    app.hollywood.now_ms = Some(now_ms + 1_000);
+    app.sched.mark_animation_dirty(std::time::Instant::now());
+    let second = screen_lines(&draw_to(&mut app, 120, 24)).join("\n");
+    assert!(second.contains("working 2m"), "second frame:\n{second}");
+    assert!(!second.contains("working 1m"), "stale frame:\n{second}");
+}
+
 #[tokio::test]
 async fn a_title_click_flips_collapsed_and_expanded() {
     let mut app = app_with_panel_doc();
