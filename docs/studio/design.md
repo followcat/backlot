@@ -168,11 +168,14 @@ If an actor goes quiet without delivering, the stage reminds it once and then ra
   `terminal.send` can hold for minutes, so it is spawned off the stage loop and collected on a later tick.
   `report.sent` to a role delivers the same way. The stage's own notices (see ledger.md `source_seq`) queue as
   ordinary messages with a generated body file under `messages/`.
-- **The producer's routine progress inbox is quiet (S1-c).** A `delivered`, `verdict` or `supervision` notice
-  addressed to the producer is small: it is routine task progress, never a person-needed decision. While any
+- **The producer's routine progress inbox is quiet (S1-c).** A `verdict` notice addressed to the producer is small:
+  it is routine task progress with no person-needed decision or owed step. A producer-bound `delivered` notice is the
+  light-path review request itself, and a producer-bound `supervision` changes-requested notice carries the one-time
+  dispute opening, so both are needs-you mail and stay immediate. While any
   non-audit task is open the stage recomputes but does not queue a small notice, so its arrival cannot wake or start
   the producer by itself. It rides an already-owed producer turn — user mail, a report-chain item, or any non-small
-  notice — without delaying that item; a send already on the wire cannot be joined, so it does not count as a ride.
+  notice — without delaying that item; a send already on the wire or mail the stale sweep will drop cannot be joined,
+  so neither counts as a ride.
   Otherwise, when every non-audit task is terminal, one close epoch queues the
   accumulated small notices together; `<studio>/producer-inbox` records that epoch so later audit/check bookkeeping
   stays held for a real producer turn rather than buying extra routine wakes. Audit tasks neither gate nor open the

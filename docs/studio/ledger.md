@@ -216,11 +216,13 @@ terminal. `message.delivered` marks the target — a message or a report — onl
 reports sent. A crash between the send and the record can send the same line twice on restart;
 that is harmless.
 
-Producer routine progress notices use inbox discipline (S1-c). A `delivered`, `verdict` or `supervision` notice
-addressed to the producer is small. While any non-audit task is open it is recomputed from its source event but not
-yet given a `message.queued` event, so it cannot wake the producer by itself and is never lost across a restart. It
+Producer routine progress notices use inbox discipline (S1-c). A `verdict` notice addressed to the producer is
+small: it is factual and carries no person-only decision or owed step. Producer-bound `delivered` review requests and
+`supervision` changes-requested dispute openings are needs-you mail, not small. While any non-audit task is open a
+small notice is recomputed from its source event but not yet given a `message.queued` event, so it cannot wake the
+producer by itself and is never lost across a restart. It
 queues early only when an undelivered user/role message, report, or non-small producer notice already owes the
-producer a turn and is not already on the wire — a send in flight cannot be joined. Otherwise the first pass on
+producer a turn and is neither already on the wire nor stale under the send-time drop decision. Otherwise the first pass on
 which every non-audit task is terminal queues the accumulated small
 notices in one batch and writes the close epoch to the studio-local `producer-inbox` marker. The marker is not a
 ledger fact; it only prevents later audit/check/supervision bookkeeping from buying further routine wakes. Small

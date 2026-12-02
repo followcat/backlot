@@ -2,38 +2,32 @@
 
 ## S1-c: producer inbox discipline (2026-12-03)
 
-- Done — routine producer task-progress notices are small notices: producer-addressed `delivered`, `verdict` and
-  `supervision` notices (the delivery notice already carries the stage-check completion facts). While any non-audit
-  task is open, `producer_inbox::select` recomputes those notices from their source events but keeps them out of
-  `message.queued`, so arrival alone cannot wake or start the producer. They queue early only with an already-owed
-  producer turn (user/role mail, a report-chain item, or a non-small notice) whose send is not already on the wire.
-  When every non-audit task is terminal, one close epoch queues the accumulated batch; the studio-local
-  `producer-inbox` marker consumes that epoch so later
-  audit/check/supervision bookkeeping remains held for a real producer turn instead of causing more routine wakes.
-  Audit tasks neither gate nor open the epoch. Producer digests keep needs-you items first, then small notices in
-  source-event order, with both queue and source seqs in each small heading. Producer small copies are exempt from
-  the old `delivered`/`supervision` stale-drop rows because their delay is now deliberate; dead-role mail still drops.
-  Director and actor notice routing and ordering are unchanged.
+- Done — the small producer set is deliberately narrow: only producer-addressed `verdict` notices are routine
+  progress copies with no person-only decision or owed step. Producer-bound `delivered` notices are light-path
+  review requests, and producer-bound `supervision` changes-requested notices carry the one-time dispute opening;
+  both remain immediate needs-you mail. While any non-audit task is open, `producer_inbox::select` recomputes small
+  verdict notices from their source events but keeps them out of `message.queued`, so arrival alone cannot wake or
+  start the producer. They queue early only with an already-owed producer turn whose send is neither already on the
+  wire nor stale under the send-time drop decision. When every non-audit task is terminal, one close epoch queues the
+  accumulated batch; the studio-local `producer-inbox` marker consumes that epoch so later bookkeeping remains held
+  for a real producer turn. Audit tasks neither gate nor open the epoch. Producer digests keep needs-you items first,
+  then small notices in source-event order with queue and source seqs. Queued producer supervision notices are not
+  silently dropped when rework makes their source non-recomputable. Director and actor routing are unchanged.
 - AD-1 reading — not measurable on real state in-role: live studio ledgers are outside the actor work area and are
-  not inspected. Two neutral fixtures pin the counts. In the terminal-batch fixture, three build tasks produce two
-  delivery and two verdict small notices while the third task runs, with no user mail. Under the pre-S1-c
-  queue-on-arrival rule, with one send opportunity per notice, that is **4 routine producer wakes out of 4 small
-  notices**. After S1-c it is **0 routine wakes while the third task is open** and **1** terminal digest wake
-  carrying all **4/4** small notices: raw routine/total producer-wake count **4 → 1**. In the no-delay fixture, the
-  first two smalls are ready when one user tell arrives and two more arrive after that tell's send completed. Before
-  S1-c the count is **4** routine wakes plus **1** immediate user-tell wake: **5 total**. After S1-c the user tell
-  still wakes immediately and carries the first **2/4** smalls, the later **2/4** stay held, and **1** terminal wake
-  carries them: **2 total**. Raw routine count **4 → 1**; raw total count **5 → 2**. These are fixture wake counts,
-  not a live fleet rate; the real before/after reading remains due outside the role at install (P2).
-- Measured: thirteen no-git producer-inbox tests cover the worked example through the real notice generator (four
-  producer smalls held, then one producer outbound carrying all four in source order), the split user-tell fixture,
-  riding a user turn, in-flight sends not counting as rides, immediate needs-you batching, one-release epoch behavior
-  including an empty terminal pass and a late small joining a still-queued batch, audit exclusion, producer-cast
-  delivery routing, digest source order and
-  source headings. The `stale_tests::a_delivered_notice_drops_once_the_delivery_moves_on` regression proves a
-  producer small copy survives review/supersession/closure while the director copy keeps the old drop behavior.
-- Not verified: no live-runner or real-fleet run in-role. Exact declared-check and targeted-test command results are
-  recorded in the delivery report.
+  not inspected. The corrected neutral fixture uses four review-outcome small notices while another build task runs.
+  Under the pre-S1-c queue-on-arrival rule, with one send opportunity per notice, that is **4 routine producer wakes
+  out of 4 small notices**. After S1-c it is **0 routine wakes while the other task is open** and **1** terminal
+  digest wake carrying all **4/4** small notices: raw routine/total producer-wake count **4 → 1**. In the no-delay
+  fixture, two smalls are ready when one user tell arrives and two more arrive after that send completed. Before
+  S1-c: **4** routine wakes plus **1** immediate user-tell wake, **5 total**. After S1-c: the user tell carries the
+  first **2/4** smalls and **1** terminal wake carries the later **2/4**, **2 total**. These are fixture counts, not
+  a live fleet rate; real before/after measurement remains due outside the role at install (P2).
+- Measured: focused no-git producer-inbox tests cover verdict batching and source order through the real notice
+  generator, the split user-tell fixture, riding a user turn, in-flight and stale immediates not counting as rides,
+  immediate needs-you batching, the producer review request staying immediate, supervision changes-requested staying
+  immediate with dispute instructions and surviving rework once queued, one-release epoch behavior, audit exclusion,
+  and digest source headings. Exact counts and command results are recorded in the delivery report.
+- Not verified: no live-runner or real-fleet run in-role.
 
 ## S0b-agy: agy usage reader (2026-12-03)
 
