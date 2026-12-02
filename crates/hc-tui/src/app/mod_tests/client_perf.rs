@@ -294,12 +294,10 @@ async fn measure_scene(label: &'static str, legacy: bool) -> SceneMeasurement {
 /// test, not a wall-clock assertion.
 #[test]
 fn studio_chrome_animation_clock_is_shared_and_capped() {
-    assert_eq!(crate::app::panel::PANEL_SPIN, crate::opening::FRAME);
-    assert_eq!(
-        crate::app::panel::PANEL_SPIN,
-        crate::studio::glyphs::ANIMATION_TICK
-    );
-    assert!(crate::app::panel::PANEL_SPIN >= std::time::Duration::from_millis(250));
+    let panel_spin = crate::studio::glyphs::panel_spin_interval();
+    assert_eq!(panel_spin, crate::opening::FRAME);
+    assert_eq!(panel_spin, crate::studio::glyphs::ANIMATION_TICK);
+    assert!(panel_spin >= std::time::Duration::from_millis(250));
 }
 
 #[tokio::test(flavor = "current_thread")]

@@ -17,7 +17,7 @@ mod select;
 pub(crate) mod sheet;
 mod sheet_nav;
 
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use hc_proto::endpoint::Endpoint;
 
@@ -25,10 +25,6 @@ use super::App;
 use crate::machine_versions::Backlot;
 use crate::panel::data::MachineSummary;
 use crate::panel::{self, PanelConfig, PanelMode, Target};
-
-/// The working-mark spin interval (4 fps); the deadline is a one-shot
-/// that re-arms only while a working mark is drawn.
-pub(crate) const PANEL_SPIN: Duration = crate::studio::glyphs::ANIMATION_TICK;
 
 /// The collapsed strip's fixed width.
 pub(crate) const COLLAPSED_WIDTH: u16 = 16;

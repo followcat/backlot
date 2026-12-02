@@ -265,7 +265,7 @@ async fn a_redraw_does_not_push_the_spin_deadline_out() {
     app.area = (120, 24);
     open_panel(&mut app);
     let t0 = std::time::Instant::now();
-    let due = t0 + crate::app::panel::PANEL_SPIN;
+    let due = t0 + crate::studio::glyphs::panel_spin_interval();
     // Frames every 16 ms draw a working mark each time; the armed
     // deadline must stay put instead of moving with every redraw.
     for i in 0..8u64 {
@@ -286,7 +286,7 @@ async fn a_redraw_does_not_push_the_spin_deadline_out() {
     draw_at(&mut app, 120, 24, later);
     assert_eq!(
         app.panel_anim_deadline,
-        Some(later + crate::app::panel::PANEL_SPIN)
+        Some(later + crate::studio::glyphs::panel_spin_interval())
     );
 }
 
