@@ -65,7 +65,7 @@ impl App {
         .then_some(nav)
     }
 
-    pub(super) fn on_key(&mut self, key: TerminalKey, width: u16) {
+    pub(super) fn on_key(&mut self, key: TerminalKey, width: u16) -> bool {
         if let Some(text) = self.host_text_commit(&key) {
             // `prepare_committed_text`: committed text retires the word
             // gesture and clears a retained selection.
@@ -77,7 +77,7 @@ impl App {
             }
             self.reset_displayed_scroll();
             self.pane.input_encoded(text.into_bytes());
-            return;
+            return false;
         }
         let mut key = self.host_erase_key(key);
         if key.input.action == Action::Press {
@@ -122,13 +122,14 @@ impl App {
                     target,
                 );
                 self.execute_repeat(lease_key, key, plan, width);
+                true
             }
             Action::Repeat => {
                 let context = self.key_context();
                 let plan = self
                     .pane_leases
                     .plan_repeat(lease_key, &key, Some(&context));
-                self.execute_repeat(lease_key, key, plan, width);
+                self.execute_repeat(lease_key, key, plan, width)
             }
             Action::Release => {
                 // The release of a press the image bridge or a float
@@ -142,6 +143,7 @@ impl App {
                     popup.pane.key(&key);
                 }
                 self.release_pane_lease(&key);
+                false
             }
         }
     }
@@ -611,7 +613,7 @@ impl App {
         key: TerminalKey,
         plan: RepeatPlan<Context, u64>,
         width: u16,
-    ) {
+    ) -> bool {
         match plan {
             RepeatPlan::Forwarded(target) => {
                 let route = self
@@ -626,12 +628,14 @@ impl App {
                     self.reset_displayed_scroll();
                     self.pane.key(&key);
                 }
+                false
             }
             RepeatPlan::Reprocess {
                 context,
                 repetitions,
                 tracked,
             } => {
+                let mut ui_changed = false;
                 for _ in 0..repetitions {
                     let current = self.key_context();
                     if !self.pane_leases.reprocess_allowed(
@@ -643,15 +647,17 @@ impl App {
                         break;
                     }
                     let repeated = key.clone().with_action(Action::Repeat);
-                    if self.route_key_press(&repeated, width).is_some()
-                        && !self.pane_page_scroll(&repeated)
-                    {
+                    let target = self.route_key_press(&repeated, width);
+                    if target.is_some() && !self.pane_page_scroll(&repeated) {
                         self.reset_displayed_scroll();
                         self.pane.key(&repeated);
+                    } else {
+                        ui_changed = true;
                     }
                 }
+                ui_changed
             }
-            RepeatPlan::Ignore => {}
+            RepeatPlan::Ignore => false,
         }
     }
 
