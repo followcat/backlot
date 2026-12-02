@@ -218,6 +218,62 @@ fn load_studio_signals(
     Ok(Some(roles))
 }
 
+fn load_usage_lines(
+    dir: &Path,
+    since_ms: Option<u64>,
+) -> Option<Vec<backlot_model::metrics::RoleUsageLine>> {
+    let roles = dir.join("roles");
+    let entries = match fs::read_dir(&roles) {
+        Ok(rd) => rd,
+        Err(e) if e.kind() == ErrorKind::NotFound => return Some(Vec::new()),
+        Err(_) => return None,
+    };
+    let mut out = Vec::new();
+    for entry in entries {
+        let Ok(entry) = entry else { continue };
+        let path = entry.path();
+        if !path.is_dir() {
+            continue;
+        }
+        let role = entry.file_name().to_string_lossy().into_owned();
+        let records = crate::usage_readers::stream_usage_file(
+            &crate::usage_readers::usage_path(dir, &role),
+            since_ms,
+        )?;
+        out.extend(
+            records
+                .into_iter()
+                .map(|r| backlot_model::metrics::RoleUsageLine {
+                    role: role.clone(),
+                    ts_ms: r.ts_ms,
+                    session: r.session,
+                    model: r.model,
+                    input_tokens: r.input_tokens,
+                    output_tokens: r.output_tokens,
+                    cache_read_tokens: r.cache_read_tokens,
+                }),
+        );
+    }
+    Some(out)
+}
+
+/// Stream per-role usage counts for hub studios. Machine studios keep role
+/// files on the worker, so their usage is unavailable (`None`) rather than zero.
+fn load_studio_usage(
+    base: &Path,
+    name: &str,
+    events: &[backlot_model::event::Event],
+    since_ms: Option<u64>,
+) -> Result<Option<Vec<backlot_model::metrics::RoleUsageLine>>, Fail> {
+    if is_remote_studio(events) {
+        return Ok(None);
+    }
+    let dir = store::studio_dir(base, name);
+    load_usage_lines(&dir, since_ms)
+        .map(Some)
+        .ok_or_else(|| Fail::refused(format!("read {}", dir.join("roles").display())))
+}
+
 /// Execute `backlot metrics [--studio <id> | --all] [--since <dur>] [--json]`.
 pub(crate) fn metrics(
     common: &Common,
@@ -242,10 +298,12 @@ pub(crate) fn metrics(
     for name in &names {
         let events = load_studio_events(&resolved, name)?;
         let signals = load_studio_signals(&resolved, name, &events, since_ms)?;
+        let usage = load_studio_usage(&resolved, name, &events, since_ms)?;
         studios.push(StudioEventsInput {
             studio: name.clone(),
             events,
             signals,
+            usage,
         });
     }
     let hollywood_events = load_hollywood_events(&resolved)?;
@@ -264,6 +322,7 @@ pub(crate) fn metrics(
         hollywood_events,
         hollywood_include_unscoped: scope_all,
         hollywood_signals,
+        prices: crate::config_prices::prices(env)?,
         since_ms,
         now_ms,
     });

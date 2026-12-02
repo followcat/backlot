@@ -133,6 +133,7 @@ mod members_ops;
 mod metrics_cli;
 mod metrics_digest_render;
 mod metrics_render;
+mod metrics_tokens_render;
 mod migrate;
 mod msg_show;
 mod msg_show_fmt;
@@ -460,6 +461,8 @@ mod loop_cmd_tests;
 mod metrics_cli_tests;
 #[cfg(test)]
 mod metrics_digest_cli_tests;
+#[cfg(test)]
+mod metrics_usage_cli_tests;
 #[cfg(test)]
 mod migrate_tests;
 #[cfg(test)]

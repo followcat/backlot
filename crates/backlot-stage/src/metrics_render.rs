@@ -70,7 +70,7 @@ pub(crate) fn trunc_width(s: &str, max_width: usize) -> String {
     out
 }
 
-fn pad_left_col(s: &str, width: usize) -> String {
+pub(crate) fn pad_left_col(s: &str, width: usize) -> String {
     let fitted = trunc_width(s, width);
     let pad = width.saturating_sub(UnicodeWidthStr::width(fitted.as_str()));
     format!("{fitted}{}", " ".repeat(pad))
@@ -430,6 +430,7 @@ pub(crate) fn render_metrics_table(report: &MetricsReport, since: Option<&str>) 
     }
 
     push_calls_section(&mut out, report);
+    crate::metrics_tokens_render::push_tokens_section(&mut out, report);
     out
 }
 
