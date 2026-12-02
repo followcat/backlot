@@ -290,7 +290,8 @@ fn rewrite_notice_paths(body: &str, pairs: &[(String, String)]) -> String {
 /// more merge into `messages/digest-<top seq>.md` behind a single
 /// `stage → <role>` line naming the file and the count — the items
 /// inside sit in the digest's priority order (`digest::rank`), ties
-/// by seq.
+/// by seq. A producer digest keeps every needs-you item in that order,
+/// then lists small routine notices by source-event arrival order.
 #[cfg_attr(not(test), allow(dead_code))]
 pub fn outbox(state: &StudioState, dir: &Path) -> Vec<Outbound> {
     outbox_named(state, dir, dir)
@@ -322,7 +323,19 @@ pub fn outbox_named(state: &StudioState, dir: &Path, name_dir: &Path) -> Vec<Out
     by_role
         .into_iter()
         .map(|(role, mut items)| {
-            items.sort_by_key(|it| (digest::rank(it), it.seq()));
+            if role == "producer" {
+                // Needs-you items keep the digest's priority order. Small
+                // routine notices follow them in source-event arrival order,
+                // so a batch says what happened in the order it happened.
+                items.sort_by_key(|it| match it {
+                    OutItem::Message(m) if crate::producer_inbox::small_message(m) => {
+                        (1, m.source_seq.unwrap_or(m.seq), m.seq)
+                    }
+                    _ => (0, u64::from(digest::rank(it)), it.seq()),
+                });
+            } else {
+                items.sort_by_key(|it| (digest::rank(it), it.seq()));
+            }
             let (text, digest) = match items.as_slice() {
                 [one] => (item_line(one, dir, name_dir), None),
                 many => {
@@ -634,7 +647,9 @@ impl Stage {
             state
         };
 
-        for n in notices::owed(state, dir) {
+        let inbox = crate::producer_inbox::select(state, dir, notices::owed(state, dir));
+        let terminal_release = inbox.terminal_release;
+        for n in inbox.queue {
             let Some(body) = self
                 .mirror_body(
                     dir,
@@ -670,6 +685,13 @@ impl Stage {
                 },
             )?;
             grew = true;
+        }
+        // Consume the terminal epoch only after every notice selected
+        // for this pass has its body file and queue event. A crash or
+        // write failure can then retry the batch rather than strand it.
+        if let Some(close) = terminal_release {
+            crate::producer_inbox::mark_released(dir, close)
+                .map_err(|e| Fail::refused(format!("producer inbox marker: {e}")))?;
         }
         let hr_base = (!self.base.as_os_str().is_empty())
             .then(|| self.base.clone())

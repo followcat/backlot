@@ -163,6 +163,15 @@ fn a_delivered_notice_drops_once_the_delivery_moves_on() {
     );
     apply(&mut all, &ev(7, "actor-t1-c1", delivered("t1", 2, "a", 1)));
     assert_eq!(stale_reason(&all, &m), Some("delivery reviewed"));
+
+    // Inbox discipline holds the producer's copy deliberately, so its
+    // factual progress record survives every one of those moves. The
+    // director's copy keeps the stale-drop behavior asserted above.
+    let mut producer_copy = m.clone();
+    producer_copy.to = "producer".into();
+    for state in [&seen, &twice, &closed, &all] {
+        assert_eq!(stale_reason(state, &producer_copy), None);
+    }
 }
 
 /// A `rework` notice dies when a newer delivery exists (`superseded`)
