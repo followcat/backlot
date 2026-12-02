@@ -6,6 +6,8 @@ use hc_proto::terminal::Status;
 
 const NOON: u64 = 86_400_000 * 20_000 + 12 * 3_600_000;
 const PANEL: &str = include_str!("../tests/fixtures/devin/usage-panel.txt");
+const DEVIN_BANNER: &str = include_str!("../tests/fixtures/devin/start-banner.txt");
+const AGY_PANEL: &str = include_str!("../tests/fixtures/agy/quota-panel.txt");
 
 fn reporting(state: &str) -> LiveTerminal {
     LiveTerminal {
@@ -47,4 +49,38 @@ fn devin_usage_panel_at_100_is_a_limit_with_the_full_reset() {
     let hit =
         limited(&reporting("done"), &full, Work::Waiting, NOON).expect("a 100% meter is the limit");
     assert_eq!(hit.reset_at_ms, Some(NOON + (4 * 60 + 14) * 60_000));
+}
+
+/// Devin 3000.16 prints `Pro · 78% remaining (resets in 16h 43m)` at
+/// every start. A freshly started role's screen is short, so the banner
+/// sits in the fresh tail; it is information, not a limit.
+#[test]
+fn devin_start_banner_is_not_a_limit() {
+    assert_eq!(
+        limited(&reporting("done"), DEVIN_BANNER, Work::Waiting, NOON),
+        None
+    );
+    let empty = DEVIN_BANNER.replace("78% remaining", "0% remaining");
+    assert!(limited(&reporting("done"), &empty, Work::Waiting, NOON).is_some());
+}
+
+/// agy's `Models & Quota` panel names weekly limits in its labels and
+/// footer while every meter is far from empty: no limit, no escalation.
+/// A meter at 0 % is the limit; a weekly one escalates at once.
+#[test]
+fn agy_quota_panel_is_not_a_limit_until_a_meter_is_empty() {
+    assert_eq!(
+        limited(&reporting("idle"), AGY_PANEL, Work::Waiting, NOON),
+        None
+    );
+
+    let five_hour = AGY_PANEL.replace("97.69%", "0%");
+    let hit = limited(&reporting("idle"), &five_hour, Work::Waiting, NOON)
+        .expect("an empty five-hour meter is a limit");
+    assert!(!hit.escalate_now, "a five-hour meter is not a weekly limit");
+
+    let weekly = AGY_PANEL.replace("98.84%", "0.00%");
+    let hit = limited(&reporting("idle"), &weekly, Work::Waiting, NOON)
+        .expect("an empty weekly meter is a limit");
+    assert!(hit.escalate_now, "an empty weekly meter goes to the person");
 }

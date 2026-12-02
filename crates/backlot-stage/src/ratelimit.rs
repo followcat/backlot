@@ -188,9 +188,14 @@ fn auto_continue(text: &str) -> bool {
     text.to_lowercase().contains("continuing automatically at")
 }
 
-/// Whether `text` names a multi-day quota.
+/// Whether `text` names a multi-day quota. An open agy quota panel
+/// names weekly limits in its labels and footer; there only a weekly
+/// or monthly meter at 0 % counts.
 fn long_limit(text: &str) -> bool {
     let lower = text.to_lowercase();
+    if let Some(panel) = meter::quota_panel(&lower) {
+        return panel.long_empty;
+    }
     LONG_LIMIT_WORDS.iter().any(|w| lower.contains(w))
 }
 
@@ -237,9 +242,14 @@ fn limit_line(line: &str) -> bool {
 }
 
 /// Whether the screen carries a limit line — checked per line, so a
-/// usage meter beside real limit text never hides that text.
+/// usage meter beside real limit text never hides that text. An open
+/// agy quota panel covers the screen and is read as a whole: it is a
+/// limit only when one of its meters is at 0 %.
 fn limit_text(screen: &str) -> bool {
     let lower = screen.to_lowercase();
+    if let Some(panel) = meter::quota_panel(&lower) {
+        return panel.empty;
+    }
     lower.lines().any(limit_line)
 }
 
