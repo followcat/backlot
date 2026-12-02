@@ -35,7 +35,7 @@ pub(crate) struct CardView {
 
 /// What the mouse needs: the box's rect, the scrollable body, the
 /// scrollbar track when the text overflows, and header nav / action chip / compose rects.
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 pub(crate) struct ViewRender {
     pub area: Rect,
     pub body: Rect,

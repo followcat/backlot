@@ -23,7 +23,7 @@ pub(crate) use super::draw_chips::{CHIP_GAP, paint_wait_chips};
 /// `STUDIOS N` focus label, the frames/chips and band rows with their
 /// targets, the input line, the waiting list's scroll metrics and the
 /// open view's map.
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub(crate) struct HollywoodRender {
     /// The band's rect — the click boundary (ends right below the marquee sill).
     pub area: Rect,

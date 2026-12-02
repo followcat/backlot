@@ -11,6 +11,7 @@ mod agent_ops;
 mod agent_presentation;
 mod cast_focus;
 mod closing;
+mod composition_cache;
 mod context_menu;
 mod copy_keys;
 pub(crate) mod copy_mode;
@@ -594,6 +595,9 @@ pub struct App {
     view: View,
     /// Incremental per-endpoint projection cache for `refresh_projection`.
     project_cache: crate::project::cache::ProjectCache,
+    /// Sparse spinner-phase compositions for the Lot dock and Hollywood layer.
+    panel_frame_cache: composition_cache::CompositionCache<crate::panel::PanelRender>,
+    hollywood_frame_cache: composition_cache::CompositionCache<crate::hollywood::HollywoodRender>,
     /// View version cursor for `changed_since`.
     seen: u64,
     /// The area the pane was last allocated (for spec sizing).

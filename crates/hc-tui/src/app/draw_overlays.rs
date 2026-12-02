@@ -249,29 +249,81 @@ pub(super) fn render_overlays_and_cursor(
         app.panel.update = app.update_hint();
         app.panel.plain_chrome = !app.shell.studio_chrome;
         let panel_started = Instant::now();
-        let rendered_panel = crate::panel::render(
-            buf,
-            rect,
-            machines,
-            |machine| crate::panel::stage_running(&app.view, machine),
-            |machine| app.machine_reachable(machine),
-            &app.panel,
-            app.panel_mode_at(area.width),
-            app.studio.current.as_ref(),
-            mark,
-            cast_entries,
-            Some(crate::project::LOCAL_LABEL),
-            &app.panel_config.keys,
-            app.hollywood_key
-                .filter(|key| key.direct.is_some() || key.chord.is_some())
-                .map(|key| key.label(&crate::config::format_prefix_combos(&app.live.prefix))),
-            !app.panel_beside(area.width),
-            app.pane.input_refused(),
-            panel_active_surface,
-            &app.actions,
-            &app.shell.palette,
-            crate::update_state::now_ms(),
-        );
+        let key = crate::app::composition_cache::CompositionKey {
+            revision: app.sched.revision(),
+            buffer: buf.area,
+            area: rect,
+        };
+        let spin = app.panel.spin;
+        let mut cache = std::mem::take(&mut app.panel_frame_cache);
+        let now_ms = crate::update_state::now_ms();
+        let use_cache = app.sched.dirty_kind() != crate::app::sched::DirtyKind::None;
+        let (rendered_panel, cache_hit) = if use_cache {
+            cache.render(key, spin, buf, |scratch| {
+                crate::panel::render(
+                    scratch,
+                    rect,
+                    machines,
+                    |machine| crate::panel::stage_running(&app.view, machine),
+                    |machine| app.machine_reachable(machine),
+                    &app.panel,
+                    app.panel_mode_at(area.width),
+                    app.studio.current.as_ref(),
+                    mark,
+                    cast_entries,
+                    Some(crate::project::LOCAL_LABEL),
+                    &app.panel_config.keys,
+                    app.hollywood_key
+                        .filter(|key| key.direct.is_some() || key.chord.is_some())
+                        .map(|key| {
+                            key.label(&crate::config::format_prefix_combos(&app.live.prefix))
+                        }),
+                    !app.panel_beside(area.width),
+                    app.pane.input_refused(),
+                    panel_active_surface,
+                    &app.actions,
+                    &app.shell.palette,
+                    now_ms,
+                )
+            })
+        } else {
+            (
+                crate::panel::render(
+                    buf,
+                    rect,
+                    machines,
+                    |machine| crate::panel::stage_running(&app.view, machine),
+                    |machine| app.machine_reachable(machine),
+                    &app.panel,
+                    app.panel_mode_at(area.width),
+                    app.studio.current.as_ref(),
+                    mark,
+                    cast_entries,
+                    Some(crate::project::LOCAL_LABEL),
+                    &app.panel_config.keys,
+                    app.hollywood_key
+                        .filter(|key| key.direct.is_some() || key.chord.is_some())
+                        .map(|key| {
+                            key.label(&crate::config::format_prefix_combos(&app.live.prefix))
+                        }),
+                    !app.panel_beside(area.width),
+                    app.pane.input_refused(),
+                    panel_active_surface,
+                    &app.actions,
+                    &app.shell.palette,
+                    now_ms,
+                ),
+                false,
+            )
+        };
+
+        app.panel_frame_cache = cache;
+        let slot = if cache_hit {
+            &app.probe.panel_cache_hits
+        } else {
+            &app.probe.panel_cache_misses
+        };
+        slot.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         add_probe(app, &app.probe.panel_ns, panel_started);
         rendered_panel
     } else {
@@ -286,21 +338,60 @@ pub(super) fn render_overlays_and_cursor(
     {
         overlay_painted |= app.hollywood.expanded();
         let hollywood_started = Instant::now();
-        let rendered_hollywood = crate::hollywood::render(
-            buf,
-            call_sheet_band,
-            machines,
-            Some(crate::project::LOCAL_LABEL),
-            &crate::hollywood::status_of(&app.view),
-            &app.hollywood,
-            crate::hollywood::LayerOpts {
-                agent: app.has_hollywood_cfg,
-                mobile: app.area.0 <= app.shell.mobile_width_threshold,
-                suppress_highlights: !active_surface,
-                no_shadow: true,
-            },
-            &app.shell.palette,
-        );
+        let key = crate::app::composition_cache::CompositionKey {
+            revision: app.sched.revision(),
+            buffer: buf.area,
+            area: call_sheet_band,
+        };
+        let spin = app.hollywood.spin;
+        let mut cache = std::mem::take(&mut app.hollywood_frame_cache);
+        let use_cache = app.sched.dirty_kind() != crate::app::sched::DirtyKind::None;
+        let (rendered_hollywood, cache_hit) = if use_cache {
+            cache.render(key, spin, buf, |scratch| {
+                crate::hollywood::render(
+                    scratch,
+                    call_sheet_band,
+                    machines,
+                    Some(crate::project::LOCAL_LABEL),
+                    &crate::hollywood::status_of(&app.view),
+                    &app.hollywood,
+                    crate::hollywood::LayerOpts {
+                        agent: app.has_hollywood_cfg,
+                        mobile: app.area.0 <= app.shell.mobile_width_threshold,
+                        suppress_highlights: !active_surface,
+                        no_shadow: true,
+                    },
+                    &app.shell.palette,
+                )
+            })
+        } else {
+            (
+                crate::hollywood::render(
+                    buf,
+                    call_sheet_band,
+                    machines,
+                    Some(crate::project::LOCAL_LABEL),
+                    &crate::hollywood::status_of(&app.view),
+                    &app.hollywood,
+                    crate::hollywood::LayerOpts {
+                        agent: app.has_hollywood_cfg,
+                        mobile: app.area.0 <= app.shell.mobile_width_threshold,
+                        suppress_highlights: !active_surface,
+                        no_shadow: true,
+                    },
+                    &app.shell.palette,
+                ),
+                false,
+            )
+        };
+
+        app.hollywood_frame_cache = cache;
+        let slot = if cache_hit {
+            &app.probe.hollywood_cache_hits
+        } else {
+            &app.probe.hollywood_cache_misses
+        };
+        slot.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         add_probe(app, &app.probe.hollywood_ns, hollywood_started);
         rendered_hollywood
     } else {

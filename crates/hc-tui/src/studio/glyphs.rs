@@ -13,6 +13,9 @@ use crate::chrome::palette::Palette;
 
 /// Spinner frames for a `working` mark (~8.3 fps at the 120 ms
 /// tick). Every other state is static.
+/// The client-wide animation quantum: spinners, queued cues and the
+/// one-time opening card all advance on this ≤4 Hz clock.
+pub(crate) const ANIMATION_TICK: std::time::Duration = std::time::Duration::from_millis(250);
 const SPINNER: [&str; 10] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
 
 /// The lot pill's own mark — the studio header's pill uses it.

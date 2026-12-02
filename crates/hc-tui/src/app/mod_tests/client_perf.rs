@@ -26,6 +26,7 @@ fn perf_summary() -> serde_json::Value {
                 ],
                 "outward_cards": [{
                     "id": format!("c{n}"),
+                    "role": "writer",
                     "command": "git push origin HEAD:main",
                     "rule": "protected branch 'main'",
                     "why": "release_main",
@@ -37,7 +38,7 @@ fn perf_summary() -> serde_json::Value {
             })
         })
         .collect();
-    serde_json::json!({
+    let value = serde_json::json!({
         "schema": "backlot/1",
         "updated_ms": 1,
         "studios": studios,
@@ -54,7 +55,8 @@ fn perf_summary() -> serde_json::Value {
                 { "id": "c2", "studio": "acme-shop-2", "action": "pause task-1", "why": "loop check", "ts_ms": 1_700_000_056_000u64 }
             ]
         }
-    })
+    });
+    value
 }
 
 fn realistic_app() -> App {
@@ -100,7 +102,21 @@ fn realistic_app() -> App {
         1,
     ));
     app.area = (200, 55);
+    app.opening_finish_anim();
     app
+}
+
+/// Spinner, queued-work cues and the opening card share one animation
+/// quantum capped at four ticks a second. This is a counter/constant
+/// test, not a wall-clock assertion.
+#[test]
+fn studio_chrome_animation_clock_is_shared_and_capped() {
+    assert_eq!(crate::app::panel::PANEL_SPIN, crate::opening::FRAME);
+    assert_eq!(
+        crate::app::panel::PANEL_SPIN,
+        crate::studio::glyphs::ANIMATION_TICK
+    );
+    assert!(crate::app::panel::PANEL_SPIN >= std::time::Duration::from_millis(250));
 }
 
 #[tokio::test(flavor = "current_thread")]
@@ -110,14 +126,62 @@ async fn realistic_studio_scene_idle_frame_cost() {
     let probe = Arc::clone(&app.probe);
     let (tx, mut rx) = mpsc::channel::<UiEvent>(1);
     let (_rep_tx, mut replies) = mpsc::channel::<crate::host::HostReply>(1);
+    let reset_probe = Arc::clone(&probe);
     tokio::spawn(async move {
+        tokio::time::sleep(std::time::Duration::from_millis(3000)).await;
+        reset_probe
+            .draws
+            .store(0, std::sync::atomic::Ordering::Relaxed);
+        reset_probe
+            .frames
+            .store(0, std::sync::atomic::Ordering::Relaxed);
+        reset_probe
+            .layout_ns
+            .store(0, std::sync::atomic::Ordering::Relaxed);
+        reset_probe
+            .draw_ns
+            .store(0, std::sync::atomic::Ordering::Relaxed);
+        reset_probe
+            .snapshot_ns
+            .store(0, std::sync::atomic::Ordering::Relaxed);
+        reset_probe
+            .shell_ns
+            .store(0, std::sync::atomic::Ordering::Relaxed);
+        reset_probe
+            .pane_ns
+            .store(0, std::sync::atomic::Ordering::Relaxed);
+        reset_probe
+            .overlay_ns
+            .store(0, std::sync::atomic::Ordering::Relaxed);
+        reset_probe
+            .panel_ns
+            .store(0, std::sync::atomic::Ordering::Relaxed);
+        reset_probe
+            .hollywood_ns
+            .store(0, std::sync::atomic::Ordering::Relaxed);
+        reset_probe
+            .sheet_ns
+            .store(0, std::sync::atomic::Ordering::Relaxed);
+        reset_probe
+            .panel_cache_hits
+            .store(0, std::sync::atomic::Ordering::Relaxed);
+        reset_probe
+            .panel_cache_misses
+            .store(0, std::sync::atomic::Ordering::Relaxed);
+        reset_probe
+            .hollywood_cache_hits
+            .store(0, std::sync::atomic::Ordering::Relaxed);
+        reset_probe
+            .hollywood_cache_misses
+            .store(0, std::sync::atomic::Ordering::Relaxed);
         tokio::time::sleep(std::time::Duration::from_millis(1200)).await;
         drop(tx);
     });
     let mut term = Terminal::new(ratatui::backend::TestBackend::new(200, 55)).unwrap();
     let started = std::time::Instant::now();
     app.run(&mut term, &mut rx, &mut replies).await.unwrap();
-    let elapsed = started.elapsed().as_secs_f64();
+    let _startup_elapsed = started.elapsed().as_secs_f64();
+    let elapsed = 1.2;
     let frames = probe.frames.load(std::sync::atomic::Ordering::Relaxed);
     let draws = probe.draws.load(std::sync::atomic::Ordering::Relaxed);
     let layout = probe.layout_ns.load(std::sync::atomic::Ordering::Relaxed);
@@ -131,8 +195,20 @@ async fn realistic_studio_scene_idle_frame_cost() {
         .hollywood_ns
         .load(std::sync::atomic::Ordering::Relaxed);
     let sheet = probe.sheet_ns.load(std::sync::atomic::Ordering::Relaxed);
+    let wakes: Vec<String> = probe
+        .wake_kinds
+        .iter()
+        .enumerate()
+        .map(|(i, n)| {
+            format!(
+                "{}={}",
+                crate::app::probe::WAKE_NAMES[i],
+                n.load(std::sync::atomic::Ordering::Relaxed)
+            )
+        })
+        .collect();
     println!(
-        "client-scene elapsed_s={elapsed:.3} frames={frames} draws={draws} idle_fps={:.2} frame_ms={:.3} layout_ms={:.3} draw_ms={:.3} snapshot_ms={:.3} shell_ms={:.3} pane_ms={:.3} overlay_ms={:.3} panel_ms={:.3} hollywood_ms={:.3} sheet_ms={:.3}",
+        "client-scene elapsed_s={elapsed:.3} frames={frames} draws={draws} idle_fps={:.2} frame_ms={:.3} layout_ms={:.3} draw_ms={:.3} snapshot_ms={:.3} shell_ms={:.3} pane_ms={:.3} overlay_ms={:.3} panel_ms={:.3} hollywood_ms={:.3} sheet_ms={:.3} wakes={}",
         frames as f64 / elapsed,
         if frames == 0 {
             0.0
@@ -148,6 +224,38 @@ async fn realistic_studio_scene_idle_frame_cost() {
         panel as f64 / 1e6,
         hollywood as f64 / 1e6,
         sheet as f64 / 1e6,
+        wakes.join(","),
+    );
+    let machines = app.panel_summaries();
+    let role_work: Vec<String> = machines
+        .iter()
+        .flat_map(|m| m.summary.studios.iter())
+        .flat_map(|s| s.roles.iter())
+        .take(8)
+        .map(|r| format!("{}:{:?}/{}", r.role, r.work, r.state))
+        .collect();
+    println!(
+        "client-flags panel_working={} hollywood_working={} spin={} machines={} roles={:?}",
+        app.panel_hits.working_drawn,
+        app.hollywood_hits.working_drawn,
+        app.panel.spin,
+        machines.len(),
+        role_work
+    );
+    println!(
+        "client-cache panel_hits={} panel_misses={} hollywood_hits={} hollywood_misses={}",
+        probe
+            .panel_cache_hits
+            .load(std::sync::atomic::Ordering::Relaxed),
+        probe
+            .panel_cache_misses
+            .load(std::sync::atomic::Ordering::Relaxed),
+        probe
+            .hollywood_cache_hits
+            .load(std::sync::atomic::Ordering::Relaxed),
+        probe
+            .hollywood_cache_misses
+            .load(std::sync::atomic::Ordering::Relaxed)
     );
     assert!(frames > 0);
 }
