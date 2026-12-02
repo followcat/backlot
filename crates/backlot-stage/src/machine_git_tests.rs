@@ -771,3 +771,470 @@ async fn delete_prunes_machine_worktrees_through_machine_exec() {
         "a machine worktree was removed: {calls:?}"
     );
 }
+
+#[tokio::test]
+async fn machine_audit_task_branches_at_delivery_end_and_falls_back_on_missing_sha() {
+    // Case A: delivery end commit resolves on the machine -> worktree branches at that commit.
+    {
+        let root = tmp("audit-end");
+        let dir = studio_dir(&root, "acme");
+        std::fs::create_dir_all(&dir).unwrap();
+        let sup_actor = ActorIdentity {
+            model: "model-s".into(),
+            ..actor()
+        };
+        let created = EventKind::StudioCreated {
+            studio_kind: None,
+            title: "acme".into(),
+            repo: "/home/user/acme-shop".into(),
+            members: Vec::new(),
+            no_git: false,
+            mode: backlot_model::event::StudioMode::Standard,
+            roles: Box::new(backlot_model::event::RoleConfigs {
+                producer: actor(),
+                director: actor(),
+                writer: actor(),
+                supervisor: Some(backlot_model::event::SupervisorConfig {
+                    actor: sup_actor,
+                    consult_cap: 2,
+                    review: Default::default(),
+                }),
+            }),
+            candidates: vec![backlot_model::event::Candidate {
+                name: "actor-a".into(),
+                runner: actor().runner,
+                runner_version: None,
+                model: actor().model,
+                effort: actor().effort,
+                permission_profile: actor().permission_profile,
+                long_job: false,
+            }],
+            rework_cap: 2,
+            stall_limit_s: 600,
+            nudge_after_s: 180,
+            escalate_after_s: 600,
+            check_env: Vec::new(),
+            checks: Vec::new(),
+            task_budget_s: None,
+            limits: Default::default(),
+            max_actors: backlot_model::event::default_max_actors(),
+            push: Default::default(),
+            design_gate: backlot_model::event::DesignGate::Off,
+            machine: Some("host-b".into()),
+            compaction: Default::default(),
+        };
+        let plan_dir = dir.join("plan");
+        std::fs::create_dir_all(&plan_dir).unwrap();
+        std::fs::write(plan_dir.join("t2-acc.md"), "# Audit\n").unwrap();
+        let end_sha = "1111111111111111111111111111111111111111";
+        for (role, kind) in [
+            ("user", created),
+            (
+                "producer",
+                EventKind::ReqVersion {
+                    version: 1,
+                    file: "req/v1.md".into(),
+                    summary: "first".into(),
+                },
+            ),
+            (
+                "director",
+                backlot_model::testkit::task_created("t1", "feature", 1),
+            ),
+            (
+                "director",
+                EventKind::TaskCast {
+                    task: "t1".into(),
+                    candidate: "actor-a".into(),
+                    actor: actor(),
+                    reason: "picked".into(),
+                    priority: None,
+                },
+            ),
+            (
+                "actor-t1-c1",
+                EventKind::TaskDelivered {
+                    task: "t1".into(),
+                    delivery: 1,
+                    actor: actor(),
+                    commits: format!("0000000000000000000000000000000000000000..{end_sha}"),
+                    report: "reports/t1-d1.md".into(),
+                    requirement_version: 1,
+                    checks: Vec::new(),
+                    usage: None,
+                },
+            ),
+            (
+                "director",
+                EventKind::TaskReviewed {
+                    task: "t1".into(),
+                    delivery: 1,
+                    reviewer: "director".into(),
+                    verdict: backlot_model::event::Verdict::Accepted,
+                    conclusion: "ok".into(),
+                    findings: Vec::new(),
+                    upstream_changes: Vec::new(),
+                    supervised: true,
+                },
+            ),
+            (
+                "stage",
+                EventKind::TaskCreated {
+                    task: "t2".into(),
+                    title: "Supervise t1 d1".into(),
+                    task_kind: "audit".into(),
+                    requirement_version: 1,
+                    acceptance: "plan/t2-acc.md".into(),
+                    dependencies: Vec::new(),
+                },
+            ),
+            (
+                "stage",
+                EventKind::TaskCast {
+                    task: "t2".into(),
+                    candidate: "supervisor".into(),
+                    actor: ActorIdentity {
+                        model: "model-s".into(),
+                        permission_profile: "readonly".into(),
+                        ..actor()
+                    },
+                    reason: "supervise t1 delivery 1".into(),
+                    priority: None,
+                },
+            ),
+            (
+                "stage",
+                EventKind::SupervisionStarted {
+                    task: "t1".into(),
+                    delivery: 1,
+                    review_seq: 6,
+                    audit_task: "t2".into(),
+                },
+            ),
+        ] {
+            crate::store::append(&dir, |_, _| {
+                Ok::<_, std::convert::Infallible>(crate::store::Pending {
+                    event: NewEvent::new(EventBy::role(role), kind),
+                    files: Vec::new(),
+                })
+            })
+            .unwrap();
+        }
+
+        let core = FakeHcCore::spawn(root.join("hc.sock"), "core-a");
+        // Branches do not exist yet (`rev-parse --verify --quiet refs/heads/...` returns 1).
+        for br in ["integration", "t2"] {
+            core.script_exec(ExecScript {
+                on: Some("host-b".into()),
+                argv_prefix: Some(vec![
+                    "git".into(),
+                    "-C".into(),
+                    "/home/user/.local/state/backlot/remote/acme/repo".into(),
+                    "rev-parse".into(),
+                    "--verify".into(),
+                    "--quiet".into(),
+                    format!("refs/heads/backlot/acme/{br}"),
+                ]),
+                line: None,
+                stdout: String::new(),
+                stderr: String::new(),
+                code: 1,
+                timed_out: false,
+                truncated: false,
+                once: false,
+            });
+        }
+        // `worktree list` reports none yet, and the commit verify succeeds.
+        core.script_exec(ExecScript {
+            on: Some("host-b".into()),
+            argv_prefix: Some(vec![
+                "git".into(),
+                "-C".into(),
+                "/home/user/.local/state/backlot/remote/acme/repo".into(),
+                "worktree".into(),
+                "list".into(),
+            ]),
+            line: None,
+            stdout: String::new(),
+            stderr: String::new(),
+            code: 0,
+            timed_out: false,
+            truncated: false,
+            once: false,
+        });
+        script_machine(&core, "/home/user/.local/state");
+        let stage = stage_on(&core, &root).await;
+
+        act_start(&stage, &dir, "actor-t2-c1").await;
+
+        let runs = core.calls_to("terminal.run");
+        assert_eq!(runs.len(), 1);
+        let execs = core.execs();
+        assert!(
+            execs.iter().any(|e| {
+                e.on.as_deref() == Some("host-b")
+                    && e.argv
+                        == vec![
+                            "git",
+                            "-C",
+                            "/home/user/.local/state/backlot/remote/acme/repo",
+                            "worktree",
+                            "add",
+                            "-b",
+                            "backlot/acme/t2",
+                            "/home/user/.local/state/backlot/remote/acme/work/t2",
+                            end_sha,
+                        ]
+            }),
+            "expected machine audit worktree add at {end_sha}, got: {execs:?}"
+        );
+    }
+
+    // Case B: missing delivery commit on the machine falls back to integration and notes it in mirrored acceptance.
+    {
+        let root = tmp("audit-fallback");
+        let dir = studio_dir(&root, "acme");
+        std::fs::create_dir_all(&dir).unwrap();
+        let sup_actor = ActorIdentity {
+            model: "model-s".into(),
+            ..actor()
+        };
+        let created = EventKind::StudioCreated {
+            studio_kind: None,
+            title: "acme".into(),
+            repo: "/home/user/acme-shop".into(),
+            members: Vec::new(),
+            no_git: false,
+            mode: backlot_model::event::StudioMode::Standard,
+            roles: Box::new(backlot_model::event::RoleConfigs {
+                producer: actor(),
+                director: actor(),
+                writer: actor(),
+                supervisor: Some(backlot_model::event::SupervisorConfig {
+                    actor: sup_actor,
+                    consult_cap: 2,
+                    review: Default::default(),
+                }),
+            }),
+            candidates: vec![backlot_model::event::Candidate {
+                name: "actor-a".into(),
+                runner: actor().runner,
+                runner_version: None,
+                model: actor().model,
+                effort: actor().effort,
+                permission_profile: actor().permission_profile,
+                long_job: false,
+            }],
+            rework_cap: 2,
+            stall_limit_s: 600,
+            nudge_after_s: 180,
+            escalate_after_s: 600,
+            check_env: Vec::new(),
+            checks: Vec::new(),
+            task_budget_s: None,
+            limits: Default::default(),
+            max_actors: backlot_model::event::default_max_actors(),
+            push: Default::default(),
+            design_gate: backlot_model::event::DesignGate::Off,
+            machine: Some("host-b".into()),
+            compaction: Default::default(),
+        };
+        let plan_dir = dir.join("plan");
+        std::fs::create_dir_all(&plan_dir).unwrap();
+        std::fs::write(
+            plan_dir.join("t2-acc.md"),
+            "# Audit\nWorktree checkout: delivery end commit\n",
+        )
+        .unwrap();
+        let bad_sha = "deadbeefdeadbeefdeadbeefdeadbeefdeadbeef";
+        for (role, kind) in [
+            ("user", created),
+            (
+                "producer",
+                EventKind::ReqVersion {
+                    version: 1,
+                    file: "req/v1.md".into(),
+                    summary: "first".into(),
+                },
+            ),
+            (
+                "director",
+                backlot_model::testkit::task_created("t1", "feature", 1),
+            ),
+            (
+                "director",
+                EventKind::TaskCast {
+                    task: "t1".into(),
+                    candidate: "actor-a".into(),
+                    actor: actor(),
+                    reason: "picked".into(),
+                    priority: None,
+                },
+            ),
+            (
+                "actor-t1-c1",
+                EventKind::TaskDelivered {
+                    task: "t1".into(),
+                    delivery: 1,
+                    actor: actor(),
+                    commits: format!("0000000000000000000000000000000000000000..{bad_sha}"),
+                    report: "reports/t1-d1.md".into(),
+                    requirement_version: 1,
+                    checks: Vec::new(),
+                    usage: None,
+                },
+            ),
+            (
+                "director",
+                EventKind::TaskReviewed {
+                    task: "t1".into(),
+                    delivery: 1,
+                    reviewer: "director".into(),
+                    verdict: backlot_model::event::Verdict::Accepted,
+                    conclusion: "ok".into(),
+                    findings: Vec::new(),
+                    upstream_changes: Vec::new(),
+                    supervised: true,
+                },
+            ),
+            (
+                "stage",
+                EventKind::TaskCreated {
+                    task: "t2".into(),
+                    title: "Supervise t1 d1".into(),
+                    task_kind: "audit".into(),
+                    requirement_version: 1,
+                    acceptance: "plan/t2-acc.md".into(),
+                    dependencies: Vec::new(),
+                },
+            ),
+            (
+                "stage",
+                EventKind::TaskCast {
+                    task: "t2".into(),
+                    candidate: "supervisor".into(),
+                    actor: ActorIdentity {
+                        model: "model-s".into(),
+                        permission_profile: "readonly".into(),
+                        ..actor()
+                    },
+                    reason: "supervise t1 delivery 1".into(),
+                    priority: None,
+                },
+            ),
+            (
+                "stage",
+                EventKind::SupervisionStarted {
+                    task: "t1".into(),
+                    delivery: 1,
+                    review_seq: 6,
+                    audit_task: "t2".into(),
+                },
+            ),
+        ] {
+            crate::store::append(&dir, |_, _| {
+                Ok::<_, std::convert::Infallible>(crate::store::Pending {
+                    event: NewEvent::new(EventBy::role(role), kind),
+                    files: Vec::new(),
+                })
+            })
+            .unwrap();
+        }
+
+        let core = FakeHcCore::spawn(root.join("hc.sock"), "core-a");
+        for br in ["integration", "t2"] {
+            core.script_exec(ExecScript {
+                on: Some("host-b".into()),
+                argv_prefix: Some(vec![
+                    "git".into(),
+                    "-C".into(),
+                    "/home/user/.local/state/backlot/remote/acme/repo".into(),
+                    "rev-parse".into(),
+                    "--verify".into(),
+                    "--quiet".into(),
+                    format!("refs/heads/backlot/acme/{br}"),
+                ]),
+                line: None,
+                stdout: String::new(),
+                stderr: String::new(),
+                code: 1,
+                timed_out: false,
+                truncated: false,
+                once: false,
+            });
+        }
+        core.script_exec(ExecScript {
+            on: Some("host-b".into()),
+            argv_prefix: Some(vec![
+                "git".into(),
+                "-C".into(),
+                "/home/user/.local/state/backlot/remote/acme/repo".into(),
+                "rev-parse".into(),
+                "--verify".into(),
+                "--quiet".into(),
+                "--end-of-options".into(),
+                format!("{bad_sha}^{{commit}}"),
+            ]),
+            line: None,
+            stdout: String::new(),
+            stderr: "fatal: Needed a single revision\n".into(),
+            code: 128,
+            timed_out: false,
+            truncated: false,
+            once: false,
+        });
+        core.script_exec(ExecScript {
+            on: Some("host-b".into()),
+            argv_prefix: Some(vec![
+                "git".into(),
+                "-C".into(),
+                "/home/user/.local/state/backlot/remote/acme/repo".into(),
+                "worktree".into(),
+                "list".into(),
+            ]),
+            line: None,
+            stdout: String::new(),
+            stderr: String::new(),
+            code: 0,
+            timed_out: false,
+            truncated: false,
+            once: false,
+        });
+        script_machine(&core, "/home/user/.local/state");
+        let stage = stage_on(&core, &root).await;
+
+        act_start(&stage, &dir, "actor-t2-c1").await;
+
+        let runs = core.calls_to("terminal.run");
+        assert_eq!(runs.len(), 1);
+        let execs = core.execs();
+        assert!(
+            execs.iter().any(|e| {
+                e.on.as_deref() == Some("host-b")
+                    && e.argv
+                        == vec![
+                            "git",
+                            "-C",
+                            "/home/user/.local/state/backlot/remote/acme/repo",
+                            "worktree",
+                            "add",
+                            "-b",
+                            "backlot/acme/t2",
+                            "/home/user/.local/state/backlot/remote/acme/work/t2",
+                            "backlot/acme/integration",
+                        ]
+            }),
+            "expected machine audit worktree fallback to integration, got: {execs:?}"
+        );
+        let mirrored_acc = core
+            .writes()
+            .into_iter()
+            .find(|w| w.path.ends_with("/studio/plan/t2-acc.md"))
+            .expect("mirrored audit acceptance");
+        let text = String::from_utf8(mirrored_acc.body).unwrap();
+        assert!(
+            text.to_lowercase().contains("fell back to integration") && text.contains(bad_sha),
+            "mirrored acceptance must note fallback:\n{text}"
+        );
+    }
+}

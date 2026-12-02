@@ -225,7 +225,7 @@ Normal path:
 4. The producer dispatches to the director.
 5. The director splits the work into tasks that can each be delivered on their own, and casts actors from the candidates.
 6. Each actor works in its own area and delivers.
-7. The director reviews against the plan and acceptance list, requests rework or accepts, and integrates. When `[supervisor]` carries `review` (`all`, `high`, or `requested` matching the task), an accepting review moves the task to `pending_supervision`, spawns a read-only `--kind audit` task audited via `backlot verdict` (`pass` completes acceptance; `changes-requested` returns to rework unless disputed via `backlot dispute` and overruled on a `Dispute` card).
+7. The director reviews against the plan and acceptance list, requests rework or accepts, and integrates. When `[supervisor]` carries `review` (`all`, `high`, or `requested` matching the task), an accepting review moves the task to `pending_supervision`, spawns a read-only `--kind audit` task audited via `backlot verdict` (`pass` completes acceptance; `changes-requested` returns to rework unless disputed via `backlot dispute` and overruled on a `Dispute` card). The audit worktree starts at the target delivery's end commit (per delivered member in a workspace, falling back to integration if unresolvable) so files and tests in its working directory hold the delivered code.
 8. At nodes, the director reports to the producer, and the producer reports to the user.
 
 Light path: the producer dispatches one task directly to one actor, or does the job itself — `task new`, `cast` and

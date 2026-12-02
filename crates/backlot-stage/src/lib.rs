@@ -243,6 +243,8 @@ mod ask_answer_tests;
 #[cfg(test)]
 mod ask_tests;
 #[cfg(test)]
+mod audit_worktree_tests;
+#[cfg(test)]
 mod budget_cmd_tests;
 #[cfg(test)]
 mod cards_hardening_steps_tests;

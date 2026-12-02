@@ -11,9 +11,10 @@
 //! person keeps their folder. Worktrees stay after a task closes —
 //! reopening needs them.
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
-use backlot_model::state::actor_task;
+use backlot_model::state::{StudioState, actor_task};
 
 use crate::reconcile::{RoleKind, Start};
 
@@ -400,11 +401,179 @@ fn distinct_members<'a>(git: &mut GitRun<'_>, members: &'a [String]) -> Vec<&'a 
     kept.into_iter().map(|(_, m, _)| m).collect()
 }
 
+/// Branch base resolution plan for an automated supervision audit task
+/// (`audit_for = Some(target)`).
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct AuditBase {
+    /// Target end commit for a single-repository studio.
+    pub single: Option<String>,
+    /// Per-member target end commit for a workspace studio, keyed by member
+    /// leaf (`Some(sha)` for a parsed range, `None` for an unparseable range).
+    /// Members absent from this map were untouched by the delivery and branch
+    /// from integration normally.
+    pub members: BTreeMap<String, Option<String>>,
+    /// Fallback reasons already known from the ledger (missing delivery,
+    /// empty/unparseable range, or unknown workspace member).
+    pub unresolvable: Vec<String>,
+}
+
+/// Result of ensuring a role's work area.
+#[derive(Debug, Clone, PartialEq)]
+pub struct EnsureOutcome {
+    /// Working directory path for the role.
+    pub path: PathBuf,
+    /// Fallback reasons encountered while branching an audit task (empty when
+    /// all target commits resolved or an existing branch was reused).
+    pub fallbacks: Vec<String>,
+}
+
+/// Parse a target delivery's recorded `commits` range into an [`AuditBase`],
+/// reusing [`crate::checkwork::end_sha`].
+///
+/// In a single-repository studio (`members.is_empty()`), `commits` is a single
+/// `A..B` range. In a workspace studio (`!members.is_empty()`), `commits` is a
+/// comma-separated list of `<member>:A..B` parts as recorded by
+/// [`crate::range::check_range_with`].
+pub fn delivery_audit_base(commits: Option<&str>, members: &[String]) -> AuditBase {
+    let mut base = AuditBase::default();
+    let Some(raw) = commits else {
+        base.unresolvable
+            .push("target delivery record not found".into());
+        return base;
+    };
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        base.unresolvable.push("delivery records no commits".into());
+        return base;
+    }
+    if members.is_empty() {
+        match crate::checkwork::end_sha(trimmed) {
+            Some(sha) => base.single = Some(sha.to_string()),
+            None => base.unresolvable.push(format!(
+                "could not parse delivery end commit from '{trimmed}'"
+            )),
+        }
+        return base;
+    }
+
+    let known: BTreeSet<String> = members.iter().map(|m| member_leaf(m)).collect();
+    parse_workspace_commits(trimmed, &known, &mut base);
+    base
+}
+
+fn parse_workspace_commits(trimmed: &str, known: &BTreeSet<String>, base: &mut AuditBase) {
+    for raw_part in trimmed.split(',') {
+        let part = raw_part.trim();
+        if part.is_empty() {
+            base.unresolvable
+                .push(format!("malformed workspace delivery range '{trimmed}'"));
+            continue;
+        }
+        let Some((m, range)) = part.split_once(':') else {
+            base.unresolvable
+                .push(format!("malformed workspace delivery range part '{part}'"));
+            continue;
+        };
+        let leaf = m.trim();
+        if leaf.is_empty() || range.contains(':') {
+            base.unresolvable
+                .push(format!("malformed workspace delivery range part '{part}'"));
+            continue;
+        }
+        if !known.contains(leaf) {
+            base.unresolvable
+                .push(format!("delivery member '{leaf}' is not in workspace"));
+            continue;
+        }
+        match crate::checkwork::end_sha(range) {
+            Some(sha) => {
+                base.members.insert(leaf.to_string(), Some(sha.to_string()));
+            }
+            None => {
+                base.members.insert(leaf.to_string(), None);
+                base.unresolvable.push(format!(
+                    "member '{leaf}': could not parse delivery end commit from '{range}'"
+                ));
+            }
+        }
+    }
+}
+
+/// Derive the [`AuditBase`] for `task_id` from `state` when the task is an
+/// automated supervision audit (`audit_for = Some(target)`) in a git studio.
+pub fn audit_base_for_task(state: &StudioState, task_id: &str) -> Option<AuditBase> {
+    let task = state.tasks.get(task_id)?;
+    let target = task.audit_for.as_ref()?;
+    let cfg = state.studio.as_ref()?;
+    if cfg.no_git {
+        return None;
+    }
+    let commits = state
+        .tasks
+        .get(&target.task)
+        .and_then(|bt| bt.deliveries.iter().find(|d| d.n == target.delivery))
+        .map(|d| d.commits.as_str());
+    Some(delivery_audit_base(commits, &cfg.members))
+}
+
+enum BranchBase<'a> {
+    Head,
+    Integration(&'a str),
+    Audit {
+        sha: Option<&'a str>,
+        integration: &'a str,
+        member_label: Option<&'a str>,
+    },
+}
+
+fn resolve_start_point<'a>(
+    git: &mut GitRun<'_>,
+    repo: &str,
+    base: BranchBase<'a>,
+) -> (&'a str, Option<String>) {
+    match base {
+        BranchBase::Head => ("HEAD", None),
+        BranchBase::Integration(integ) => (integ, None),
+        BranchBase::Audit {
+            sha: None,
+            integration,
+            ..
+        } => (integration, None),
+        BranchBase::Audit {
+            sha: Some(sha),
+            integration,
+            member_label,
+        } => {
+            let spec = format!("{sha}^{{commit}}");
+            let check = git(
+                &[
+                    "-C",
+                    repo,
+                    "rev-parse",
+                    "--verify",
+                    "--quiet",
+                    "--end-of-options",
+                    &spec,
+                ],
+                repo,
+            );
+            if check.code == 0 {
+                return (sha, None);
+            }
+            let msg = match member_label {
+                Some(m) => format!("member '{m}': could not resolve delivery commit '{sha}'"),
+                None => format!("could not resolve delivery commit '{sha}'"),
+            };
+            (integration, Some(msg))
+        }
+    }
+}
+
 /// One worktree, creating its branch when needed. `path_name` is the
 /// directory under `work/`; `branch_name` is the `backlot/<studio>/`
 /// suffix — for a workspace member the two differ, since every member
-/// shares one branch naming scheme. `base` is the branch point for a
-/// new branch (`HEAD` for the integration one).
+/// shares one branch naming scheme. `base` chooses the branch point for
+/// a new branch (never moved if the worktree or branch already exists).
 fn ensure_worktree(
     git: &mut GitRun<'_>,
     studio: &str,
@@ -412,14 +581,14 @@ fn ensure_worktree(
     dir: &Path,
     path_name: &str,
     branch_name: &str,
-    base: Option<&str>,
-) -> Result<PathBuf, AreaFail> {
+    base: BranchBase<'_>,
+) -> Result<(PathBuf, bool, Option<String>), AreaFail> {
     let work = dir.join("work").join(path_name);
     let branch = format!("backlot/{studio}/{branch_name}");
     let list = git(&["-C", repo, "worktree", "list", "--porcelain"], repo);
     fail_on(&list)?;
     if worktree_listed(&list.stdout, &work, &branch) {
-        return Ok(work);
+        return Ok((work, false, None));
     }
     let heads = format!("refs/heads/{branch}");
     let verify = git(
@@ -427,27 +596,71 @@ fn ensure_worktree(
         repo,
     );
     let work_s = work.to_string_lossy().into_owned();
-    let add = if verify.code == 0 {
+    let (add, fallback) = if verify.code == 0 {
         // The branch already exists — a recast or a pruned worktree:
         // attach it, work continues on top.
-        git(&["-C", repo, "worktree", "add", &work_s, &branch], repo)
+        (
+            git(&["-C", repo, "worktree", "add", &work_s, &branch], repo),
+            None,
+        )
     } else {
-        git(
-            &[
-                "-C",
+        let (start_point, fallback) = resolve_start_point(git, repo, base);
+        (
+            git(
+                &[
+                    "-C",
+                    repo,
+                    "worktree",
+                    "add",
+                    "-b",
+                    &branch,
+                    &work_s,
+                    start_point,
+                ],
                 repo,
-                "worktree",
-                "add",
-                "-b",
-                &branch,
-                &work_s,
-                base.unwrap_or("HEAD"),
-            ],
-            repo,
+            ),
+            fallback,
         )
     };
     fail_on(&add)?;
-    Ok(work)
+    Ok((work, verify.code != 0, fallback))
+}
+
+/// Inputs to [`ensure_with_audit`].
+pub struct EnsureSpec<'a> {
+    pub studio: &'a str,
+    pub repo: &'a str,
+    pub members: &'a [String],
+    pub no_git: bool,
+    pub dir: &'a Path,
+    pub area: &'a Area,
+    pub audit_base: Option<&'a AuditBase>,
+}
+
+/// Test convenience wrapper for [`ensure_with_audit`] with `audit_base = None`.
+#[cfg(test)]
+pub fn ensure(
+    git: &mut GitRun<'_>,
+    studio: &str,
+    repo: &str,
+    members: &[String],
+    no_git: bool,
+    dir: &Path,
+    area: &Area,
+) -> Result<PathBuf, AreaFail> {
+    ensure_with_audit(
+        git,
+        EnsureSpec {
+            studio,
+            repo,
+            members,
+            no_git,
+            dir,
+            area,
+            audit_base: None,
+        },
+    )
+    .map(|o| o.path)
 }
 
 /// Make sure the area exists and answer the cwd the terminal gets.
@@ -459,18 +672,28 @@ fn ensure_worktree(
 /// `work/<area>` directory itself (D10). Members naming one
 /// repository twice — a checkout and its linked worktrees — count
 /// once, preferring the main checkout. A studio bound with no git
-/// shares the bound path between every role.
-pub fn ensure(
+/// shares the bound path between every role. When `audit_base` is
+/// supplied (`audit_for = Some(target)`), new branches start at the
+/// target delivery's end commit (per member in a workspace), falling
+/// back to integration if unresolvable.
+pub fn ensure_with_audit(
     git: &mut GitRun<'_>,
-    studio: &str,
-    repo: &str,
-    members: &[String],
-    no_git: bool,
-    dir: &Path,
-    area: &Area,
-) -> Result<PathBuf, AreaFail> {
+    spec: EnsureSpec<'_>,
+) -> Result<EnsureOutcome, AreaFail> {
+    let EnsureSpec {
+        studio,
+        repo,
+        members,
+        no_git,
+        dir,
+        area,
+        audit_base,
+    } = spec;
     if matches!(area, Area::Repo) || no_git {
-        return Ok(PathBuf::from(repo));
+        return Ok(EnsureOutcome {
+            path: PathBuf::from(repo),
+            fallbacks: Vec::new(),
+        });
     }
     let repos: Vec<&str> = match members.is_empty() {
         true => vec![repo],
@@ -494,27 +717,67 @@ pub fn ensure(
             true => format!("integration/{}", member_leaf(member)),
             false => "integration".to_string(),
         };
-        ensure_worktree(git, studio, member, dir, &path, "integration", None)?;
+        ensure_worktree(
+            git,
+            studio,
+            member,
+            dir,
+            &path,
+            "integration",
+            BranchBase::Head,
+        )?;
     }
     match area {
-        Area::Integration => Ok(dir.join("work").join("integration")),
+        Area::Integration => Ok(EnsureOutcome {
+            path: dir.join("work").join("integration"),
+            fallbacks: Vec::new(),
+        }),
         Area::Task(task) => {
+            let integ = format!("backlot/{studio}/integration");
+            let mut fallbacks = Vec::new();
+            let mut created_any = false;
             for member in &repos {
+                let leaf = member_leaf(member);
                 let path = match workspace {
-                    true => format!("{task}/{}", member_leaf(member)),
+                    true => format!("{task}/{leaf}"),
                     false => task.clone(),
                 };
-                ensure_worktree(
-                    git,
-                    studio,
-                    member,
-                    dir,
-                    &path,
-                    task,
-                    Some(&format!("backlot/{studio}/integration")),
-                )?;
+                let base = match audit_base {
+                    None => BranchBase::Integration(&integ),
+                    Some(ab) if !workspace => BranchBase::Audit {
+                        sha: ab.single.as_deref(),
+                        integration: &integ,
+                        member_label: None,
+                    },
+                    Some(ab) => match ab.members.get(&leaf) {
+                        Some(maybe_sha) => BranchBase::Audit {
+                            sha: maybe_sha.as_deref(),
+                            integration: &integ,
+                            member_label: Some(&leaf),
+                        },
+                        None => BranchBase::Integration(&integ),
+                    },
+                };
+                let (_, created, fallback) =
+                    ensure_worktree(git, studio, member, dir, &path, task, base)?;
+                if created {
+                    created_any = true;
+                }
+                if let Some(msg) = fallback {
+                    fallbacks.push(msg);
+                }
             }
-            Ok(dir.join("work").join(task))
+            if created_any && let Some(ab) = audit_base {
+                for msg in &ab.unresolvable {
+                    if !fallbacks.contains(msg) {
+                        fallbacks.push(msg.clone());
+                    }
+                }
+            }
+            Ok(EnsureOutcome {
+                path: dir.join("work").join(task),
+                fallbacks,
+            })
         }
         Area::Repo => unreachable!(),
     }

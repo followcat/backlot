@@ -10,6 +10,12 @@ v0.1.20), see [hc-tui's changelog](https://github.com/followcat/hc-tui/blob/main
 
 ## Unreleased
 
+### Fixed
+
+- **The server and TUI use far less CPU on large studios.** Studio and Hollywood ledgers now replay incrementally from the bytes appended since the last read instead of reparsing whole `events.jsonl` files for every pass and append; unchanged ledgers are reused. The TUI also batches queued keyboard repeats into one input turn, so held keys no longer pay one frame per repeat.
+
+## 0.6.8 — 2026-12-02
+
 ### Added
 
 - **`backlot check-run [<name>]` runs declared `[[checks]]` on demand in a role's work area.** Actors in `work/<task>` and the director in `work/integration` can run all declared checks or one named check under the stage's `check_env` and `timeout_s` (refused outside a work area), saving raw logs under `roles/<role>/check-runs/<unix-ms>-<name>.log` (20 newest kept), printing at most 6 KB per check (status, duration, up to 40 failure-marker lines, last 60 lines, and log path), exiting non-zero on failure, and recording nothing in `events.jsonl`. Pre-allowed on every runner allowlist and in permission auto-approval without allowing arbitrary `-- <cmd>` execution.
@@ -21,7 +27,12 @@ v0.1.20), see [hc-tui's changelog](https://github.com/followcat/hc-tui/blob/main
 
 ### Fixed
 
-- **The server and TUI use far less CPU on large studios.** Studio and Hollywood ledgers now replay incrementally from the bytes appended since the last read instead of reparsing whole `events.jsonl` files for every pass and append; unchanged ledgers are reused. The TUI also batches queued keyboard repeats into one input turn, so held keys no longer pay one frame per repeat.
+- The floating terminal is wider: a percentage size is now a share of the whole window, so `80%` covers
+  80 % of it and may cover the sidebars. A size in cells still means exactly that many cells.
+- The mouse wheel scrolls the floating terminal's history, unless the program in it reads the mouse itself.
+- Selecting text in the floating terminal is fast. Dragging past its top or bottom edge scrolls, and the selection
+  stays on the same text when new output arrives.
+- **Supervisor audits now look at the delivered code.** Before, the files and tests in an audit task's folder were the pre-delivery integration version, so an audit only saw the new code through git diffs; the audit folder now starts at the delivery's end commit (per changed member in a workspace, falling back to integration if unresolvable).
 
 ## 0.6.7 — 2026-12-02
 
