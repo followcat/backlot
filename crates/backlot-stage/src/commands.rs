@@ -781,6 +781,7 @@ pub fn build(caller: &Caller, cmd: Cmd, env: &Env, base: &Path) -> Result<Pendin
         // appends its own events with the diff in hand.
         | Cmd::StudioCast(_)
         | Cmd::StudioCheck(_)
+        | Cmd::CheckRun { .. }
         | Cmd::PermsRevoke { .. }
         | Cmd::Permit(_)
         | Cmd::Server(..)

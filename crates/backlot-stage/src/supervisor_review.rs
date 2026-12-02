@@ -67,6 +67,8 @@ pub(crate) fn audit_actor(state: &StudioState, cast: &ActorIdentity) -> ActorIde
 
 fn format_audit_acceptance(
     dir: &Path,
+    members: &[String],
+    no_git: bool,
     target: &Task,
     pending: &PendingSupervision,
     audit_id: &str,
@@ -84,6 +86,29 @@ fn format_audit_acceptance(
         fs::read_to_string(dir.join(report_rel)).unwrap_or_default()
     };
 
+    let worktree_line = if no_git {
+        None
+    } else {
+        let base =
+            crate::workareas::delivery_audit_base(delivery.map(|d| d.commits.as_str()), members);
+        if !base.unresolvable.is_empty() {
+            Some(format!(
+                "Worktree checkout: fell back to integration ({})\n",
+                base.unresolvable.join("; ")
+            ))
+        } else if members.is_empty() {
+            Some(
+                "Worktree checkout: delivery end commit (touched files and tests in cwd are the delivered code)\n"
+                    .to_string(),
+            )
+        } else {
+            Some(
+                "Worktree checkout: each delivered member at its delivery end commit; untouched members at integration\n"
+                    .to_string(),
+            )
+        }
+    };
+
     let mut out = format!(
         "# Supervision audit {audit_id}: {} delivery {}\n\n\
          Target task: `{}` — {}\n\
@@ -99,6 +124,9 @@ fn format_audit_acceptance(
         pending.verdict,
         pending.conclusion.trim(),
     );
+    if let Some(line) = worktree_line {
+        out.push_str(&line);
+    }
     if !report_rel.is_empty() {
         out.push_str(&format!("Build report file: `{report_rel}`\n"));
     }
@@ -122,6 +150,52 @@ fn format_audit_acceptance(
     out
 }
 
+/// Update an audit task's acceptance brief on disk if branch setup had to fall
+/// back to integration (for example, an unresolvable commit SHA in git).
+pub(crate) fn record_audit_fallback(dir: &Path, acceptance_rel: &str, fallbacks: &[String]) {
+    if fallbacks.is_empty() || acceptance_rel.is_empty() {
+        return;
+    }
+    let path = dir.join(acceptance_rel);
+    let Ok(existing) = fs::read_to_string(&path) else {
+        return;
+    };
+    let missing: Vec<&str> = fallbacks
+        .iter()
+        .map(String::as_str)
+        .filter(|msg| !existing.contains(*msg))
+        .collect();
+    if missing.is_empty() {
+        return;
+    }
+    let note = format!(
+        "Worktree checkout: fell back to integration ({})",
+        missing.join("; ")
+    );
+    let updated = if let Some(line) = existing
+        .lines()
+        .find(|l| l.starts_with("Worktree checkout:"))
+        .map(str::to_string)
+    {
+        if line.contains("fell back to integration") {
+            let trimmed = line.strip_suffix(')').unwrap_or(&line);
+            let merged = if trimmed.len() < line.len() {
+                format!("{trimmed}; {})", missing.join("; "))
+            } else {
+                format!("{line}; {}", missing.join("; "))
+            };
+            existing.replacen(&line, &merged, 1)
+        } else {
+            existing.replacen(&line, &note, 1)
+        }
+    } else if existing.ends_with('\n') {
+        format!("{existing}\n{note}\n")
+    } else {
+        format!("{existing}\n\n{note}\n")
+    };
+    let _ = fs::write(&path, updated);
+}
+
 fn start_audit(
     dir: &Path,
     state: &StudioState,
@@ -133,7 +207,13 @@ fn start_audit(
         return Ok(false);
     };
     let audit_id_preview = format!("t{}", audit_id_hint + 1);
-    let body = format_audit_acceptance(dir, target, pending, &audit_id_preview);
+    let members = state
+        .studio
+        .as_ref()
+        .map(|s| s.members.as_slice())
+        .unwrap_or(&[]);
+    let no_git = state.studio.as_ref().is_some_and(|s| s.no_git);
+    let body = format_audit_acceptance(dir, members, no_git, target, pending, &audit_id_preview);
     let temp = TempAcceptanceFile::write(&body)?;
 
     let target_owned = target_id.to_string();
@@ -213,11 +293,18 @@ fn start_audit(
 /// Advance supervision audits for one studio: start audits for newly accepted
 /// deliveries, retry once on audit failure with a fresh cast, and complete with
 /// `supervision skipped` on abandon, removal, or second failure.
-pub(crate) fn pass(dir: &Path, _now_ms: u64) -> Result<bool, Fail> {
+#[cfg(test)]
+pub(crate) fn pass(dir: &Path, now_ms: u64) -> Result<bool, Fail> {
     let state = match store::load_state(dir) {
         Ok(s) => s,
         Err(_) => return Ok(false),
     };
+    pass_with_state(dir, &state, now_ms)
+}
+
+/// `pass` with the caller's already-current tick state, so the stage's
+/// once-per-tick reduced state is shared instead of replayed here.
+pub(crate) fn pass_with_state(dir: &Path, state: &StudioState, _now_ms: u64) -> Result<bool, Fail> {
     if state.studio.is_none() || state.finished.is_some() {
         return Ok(false);
     }

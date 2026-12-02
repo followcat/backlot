@@ -25,6 +25,16 @@ pub(crate) fn propose_disputes_for_studio(base: &Path, studio_name: &str) -> Res
         return Ok(false);
     };
     let hstate = store::load_hstate(&hdir).unwrap_or_else(|_| HollywoodState::default());
+    propose_disputes_for_state(base, studio_name, &state, &hstate)
+}
+
+fn propose_disputes_for_state(
+    base: &Path,
+    studio_name: &str,
+    state: &backlot_model::state::StudioState,
+    hstate: &HollywoodState,
+) -> Result<bool, Fail> {
+    let hdir = store::hollywood_dir(base);
 
     let mut proposed = false;
     for t in state.tasks.values() {
@@ -104,7 +114,12 @@ impl Stage {
         let names = store::studios(&self.base).map_err(|e| Fail::refused(e.to_string()))?;
         let mut any = false;
         for name in names {
-            if propose_disputes_for_studio(&self.base, &name)? {
+            if let Some(state) = self.cached.get(&name) {
+                let hstate = self.hstate.borrow().clone();
+                if propose_disputes_for_state(&self.base, &name, state, &hstate)? {
+                    any = true;
+                }
+            } else if propose_disputes_for_studio(&self.base, &name)? {
                 any = true;
             }
         }

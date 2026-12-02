@@ -96,7 +96,13 @@ fn commands(cmds: &[&str]) -> String {
 #[test]
 fn the_role_rules_are_allowed() {
     let dir = tmp("allow");
-    for cmd in ["backlot status", "git diff HEAD~1", "cargo test --lib"] {
+    for cmd in [
+        "backlot status",
+        "backlot check-run",
+        "backlot check-run unit",
+        "git diff HEAD~1",
+        "cargo test --lib",
+    ] {
         let (cancel, msg, signals) = run(&dir, &commands(&[cmd]));
         assert!(!cancel, "{cmd}: {msg}");
         assert!(signals.contains("\"decision\":\"allow\""), "{signals}");
@@ -108,7 +114,7 @@ fn the_role_rules_are_allowed() {
     // Several allowed commands in one call are one decision.
     let (cancel, _, signals) = run(&dir, &commands(&["backlot status", "git status"]));
     assert!(!cancel);
-    assert_eq!(signals.lines().count(), 4, "{signals}");
+    assert_eq!(signals.lines().count(), 6, "{signals}");
 }
 
 /// Anything outside the rules is cancelled, and the message says the

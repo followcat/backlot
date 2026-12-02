@@ -7,11 +7,70 @@
 
 use super::*;
 
+fn add_probe(_app: &App, slot: &std::sync::atomic::AtomicU64, started: Instant) {
+    slot.fetch_add(
+        started.elapsed().as_nanos().min(u64::MAX as u128) as u64,
+        std::sync::atomic::Ordering::Relaxed,
+    );
+}
+
+fn sheet_key(
+    band: Rect,
+    sheet: &crate::sheet::Sheet,
+    summary: Option<&backlot_model::summary::StudioSummary>,
+    palette: &crate::chrome::palette::Palette,
+    shadow: bool,
+) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    (band.x, band.y, band.width, band.height, shadow).hash(&mut hasher);
+    (
+        &sheet.studio.machine,
+        &sheet.studio.id,
+        &sheet.task,
+        sheet.tab,
+        sheet.sel,
+        sheet.scroll,
+        sheet.epoch,
+        sheet.view_epoch,
+    )
+        .hash(&mut hasher);
+    serde_json::to_string(&sheet.status).ok().hash(&mut hasher);
+    serde_json::to_string(&sheet.records).ok().hash(&mut hasher);
+    sheet
+        .view
+        .as_ref()
+        .map(|view| {
+            format!(
+                "{:?}{:?}{}{:?}{:?}",
+                view.title, view.lines, view.scroll, view.meta, view.tell
+            )
+        })
+        .hash(&mut hasher);
+    serde_json::to_string(&summary).ok().hash(&mut hasher);
+    format!("{palette:?}").hash(&mut hasher);
+    hasher.finish()
+}
+
+fn copy_sheet_cache(buf: &mut Buffer, cache: &crate::sheet::SheetFrameCache) {
+    let frame = cache.render.frame;
+    let width = usize::from(buf.area.width);
+    let x1 = frame.x.saturating_add(frame.width).min(buf.area.width);
+    let y1 = frame.y.saturating_add(frame.height).min(buf.area.height);
+    for y in frame.y..y1 {
+        for x in frame.x..x1 {
+            let index = usize::from(y) * width + usize::from(x);
+            buf.content[index] = cache.buf.content[index].clone();
+        }
+    }
+}
+
 /// Draws every overlay over the pane surfaces, resolves `want_cursor`
 /// and returns the mode bar rect and the any-overlay-painted flag.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn render_overlays_and_cursor(
     app: &mut App,
+    machines: &[crate::panel::data::MachineSummary],
     buf: &mut Buffer,
     area: Rect,
     layout: &crate::chrome::snapshot::ClientShellLayout,
@@ -120,10 +179,9 @@ pub(super) fn render_overlays_and_cursor(
     let band_over_page = app.hollywood.expanded();
     let call_sheet_band = app.call_sheet_band(area);
     let (bar_h, bar_shadow) = if band_over_page && app.opening.ready() {
-        let machines = app.panel_summaries();
         crate::hollywood::expanded_extent(
             call_sheet_band,
-            &machines,
+            machines,
             &crate::hollywood::status_of(&app.view),
             &app.hollywood,
             crate::hollywood::LayerOpts {
@@ -171,14 +229,13 @@ pub(super) fn render_overlays_and_cursor(
             }) => Some(*chip),
             _ => None,
         };
-        let machines = app.panel_summaries();
         // wide-01: `↑↓ role` only has somewhere to go while the
         // current studio cycles ≥2 live members (roles + shells).
         let cast_entries = app
             .studio
-            .current_index(&machines)
+            .current_index(machines)
             .map(|index| {
-                let studios = crate::panel::data::studios(&machines);
+                let studios = crate::panel::data::studios(machines);
                 let studio = studios[index];
                 crate::studio::cast_order(studio.studio)
                     .iter()
@@ -191,10 +248,11 @@ pub(super) fn render_overlays_and_cursor(
         // one dim line at the foot of the lot (the row model reads it).
         app.panel.update = app.update_hint();
         app.panel.plain_chrome = !app.shell.studio_chrome;
-        crate::panel::render(
+        let panel_started = Instant::now();
+        let rendered_panel = crate::panel::render(
             buf,
             rect,
-            &machines,
+            machines,
             |machine| crate::panel::stage_running(&app.view, machine),
             |machine| app.machine_reachable(machine),
             &app.panel,
@@ -213,7 +271,9 @@ pub(super) fn render_overlays_and_cursor(
             &app.actions,
             &app.shell.palette,
             crate::update_state::now_ms(),
-        )
+        );
+        add_probe(app, &app.probe.panel_ns, panel_started);
+        rendered_panel
     } else {
         crate::panel::PanelRender::default()
     };
@@ -225,11 +285,11 @@ pub(super) fn render_overlays_and_cursor(
         && (band_over_page || !app.opening_visible())
     {
         overlay_painted |= app.hollywood.expanded();
-        let machines = app.panel_summaries();
-        crate::hollywood::render(
+        let hollywood_started = Instant::now();
+        let rendered_hollywood = crate::hollywood::render(
             buf,
             call_sheet_band,
-            &machines,
+            machines,
             Some(crate::project::LOCAL_LABEL),
             &crate::hollywood::status_of(&app.view),
             &app.hollywood,
@@ -240,7 +300,9 @@ pub(super) fn render_overlays_and_cursor(
                 no_shadow: true,
             },
             &app.shell.palette,
-        )
+        );
+        add_probe(app, &app.probe.hollywood_ns, hollywood_started);
+        rendered_hollywood
     } else {
         crate::hollywood::HollywoodRender::default()
     };
@@ -616,19 +678,52 @@ pub(super) fn render_overlays_and_cursor(
                 None,
             );
         }
-        let machines = app.panel_summaries();
         let summary = machines
             .iter()
             .flat_map(|m| m.summary.studios.iter())
             .find(|s| s.id == sheet.studio.id);
-        crate::sheet::render_with_shadow(
-            buf,
-            app.backlot_modal_surface(area, layout, 64),
+        let sheet_started = Instant::now();
+        let band = app.backlot_modal_surface(area, layout, 64);
+        let key = sheet_key(
+            band,
             sheet,
             summary,
             &app.shell.palette,
             app.shell.popup_shadow,
-        )
+        );
+        let rendered_sheet = {
+            let hit = sheet
+                .render_cache
+                .borrow()
+                .as_ref()
+                .is_some_and(|cache| cache.key == key && cache.buf.area == buf.area);
+            if hit {
+                let cache = sheet.render_cache.borrow();
+                let cache = cache.as_ref().unwrap();
+                copy_sheet_cache(buf, cache);
+                cache.render
+            } else {
+                let mut cached_buf = Buffer::empty(buf.area);
+                let rendered = crate::sheet::render_with_shadow(
+                    &mut cached_buf,
+                    band,
+                    sheet,
+                    summary,
+                    &app.shell.palette,
+                    app.shell.popup_shadow,
+                );
+                *sheet.render_cache.borrow_mut() = Some(crate::sheet::SheetFrameCache {
+                    key,
+                    buf: cached_buf,
+                    render: rendered,
+                });
+                let cache = sheet.render_cache.borrow();
+                copy_sheet_cache(buf, cache.as_ref().unwrap());
+                rendered
+            }
+        };
+        add_probe(app, &app.probe.sheet_ns, sheet_started);
+        rendered_sheet
     } else {
         crate::sheet::SheetRender::default()
     };

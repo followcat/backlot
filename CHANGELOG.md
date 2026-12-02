@@ -12,11 +12,40 @@ v0.1.20), see [hc-tui's changelog](https://github.com/followcat/hc-tui/blob/main
 
 ### Added
 
-- Add a repository to a running workspace studio with user-only `backlot studio member add`: one repository per command, additive materialization, scoped rollback, `studio.member_added`, notices, prompt/status member surfacing, and person-only guard coverage.
+- **Add a repository to a running studio.** `backlot studio member add --member <path> --reason <why>` (or `--new-repo <name>`)
+  adds one repository to a studio started with `--member`, without restarting anything: running tasks, the director and
+  the integration area get it at once, and the roles are told. Only you can run it. If any step fails, only what the
+  command created is removed. A studio started with `--repo` still can't take a second repository.
 
 ### Fixed
 
-- `studio cast set` and `studio check add` no longer accept `[[checks]]` on workspace or no-git studios, where the stage cannot run them.
+- `studio cast set` and `studio check add` now refuse `[[checks]]` in multi-repository and no-git studios, where the stage can't run them.
+
+## 0.6.9 — 2026-12-02
+
+### Fixed
+
+- **The server and TUI use far less CPU on large studios.** Studio and Hollywood ledgers now replay incrementally from the bytes appended since the last read instead of reparsing whole `events.jsonl` files for every pass and append; unchanged ledgers are reused. The TUI also batches queued keyboard repeats into one input turn, so held keys no longer pay one frame per repeat.
+
+## 0.6.8 — 2026-12-02
+
+### Added
+
+- **`backlot check-run [<name>]` runs declared `[[checks]]` on demand in a role's work area.** Actors in `work/<task>` and the director in `work/integration` can run all declared checks or one named check under the stage's `check_env` and `timeout_s` (refused outside a work area), saving raw logs under `roles/<role>/check-runs/<unix-ms>-<name>.log` (20 newest kept), printing at most 6 KB per check (status, duration, up to 40 failure-marker lines, last 60 lines, and log path), exiting non-zero on failure, and recording nothing in `events.jsonl`. Pre-allowed on every runner allowlist and in permission auto-approval without allowing arbitrary `-- <cmd>` execution.
+- **Prompts now teach `backlot check-run` and compact task sizing.** Actors see `backlot check-run` whenever a studio declares `[[checks]]`, and the director sees `backlot check-run` for integration checks plus concise task-sizing guidance (~200 tool calls, 4–6 files, shared prerequisite tasks via `--depends-on`, and targeted test commands).
+
+### Changed
+
+- **Role prompts and studio docs now ask for `backlot progress "<what>"` only before long or multi-step work, and once at the end of a turn in which no other `backlot` command ran**, replacing the old step-boundary rule across every role prompt (including `hollywood.md`, removing its conflicting rule) and studio documentation.
+
+### Fixed
+
+- The floating terminal is wider: a percentage size is now a share of the whole window, so `80%` covers
+  80 % of it and may cover the sidebars. A size in cells still means exactly that many cells.
+- The mouse wheel scrolls the floating terminal's history, unless the program in it reads the mouse itself.
+- Selecting text in the floating terminal is fast. Dragging past its top or bottom edge scrolls, and the selection
+  stays on the same text when new output arrives.
+- **Supervisor audits now look at the delivered code.** Before, the files and tests in an audit task's folder were the pre-delivery integration version, so an audit only saw the new code through git diffs; the audit folder now starts at the delivery's end commit (per changed member in a workspace, falling back to integration if unresolvable).
 
 ## 0.6.7 — 2026-12-02
 

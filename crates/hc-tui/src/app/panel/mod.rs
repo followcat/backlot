@@ -56,7 +56,6 @@ impl App {
     pub(crate) fn panel_summaries(&self) -> Vec<MachineSummary> {
         panel::data::summaries(&self.view)
     }
-
     /// Whether the `›` line owns the keys — `Compose`: the panel is
     /// focused, the selection sits on a `Input` row and the explicit
     /// `panel.editing` latch is set (R3-B2). `Resting` on the same

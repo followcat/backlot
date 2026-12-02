@@ -78,6 +78,8 @@ pub fn render(template: &str, fields: &BTreeMap<String, String>) -> String {
     out = apply_block(&out, "writable", !readonly);
     let has_supervisor = fields.get("supervisor").map(String::as_str) == Some("yes");
     out = apply_block(&out, "supervisor", has_supervisor);
+    let has_checks = fields.get("has_checks").map(String::as_str) == Some("yes");
+    out = apply_block(&out, "checks", has_checks);
     // A role with no playbook section gets no heading and no stray
     // blank line: the whole block drops out.
     let has_kind_playbook = fields
@@ -280,6 +282,15 @@ fn fields_with_paths(
         ("work".into(), work),
         ("branch".into(), branch),
         ("checks".into(), checks),
+        (
+            "has_checks".into(),
+            if !readonly && !declared.is_empty() {
+                "yes"
+            } else {
+                "no"
+            }
+            .into(),
+        ),
         (
             "consult_cap".into(),
             state

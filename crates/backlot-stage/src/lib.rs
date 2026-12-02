@@ -19,6 +19,7 @@ mod args_task;
 mod args_usage;
 mod ask_answer;
 pub(crate) mod catalog_doc;
+mod check_cmd;
 mod checkrun;
 mod checks;
 mod checks_preflight;
@@ -133,6 +134,8 @@ mod nudge;
 mod paths;
 #[cfg(test)]
 mod paths_tests;
+#[cfg(test)]
+mod perf_tests;
 mod permission;
 mod permit;
 mod permit_auto;
@@ -246,6 +249,8 @@ mod ask_answer_tests;
 #[cfg(test)]
 mod ask_tests;
 #[cfg(test)]
+mod audit_worktree_tests;
+#[cfg(test)]
 mod budget_cmd_tests;
 #[cfg(test)]
 mod cards_hardening_steps_tests;
@@ -255,6 +260,8 @@ mod cards_hardening_tests;
 mod cast_card_tests;
 #[cfg(test)]
 mod cast_effect_tests;
+#[cfg(test)]
+mod check_cmd_tests;
 #[cfg(test)]
 mod checkrun_tests;
 #[cfg(test)]

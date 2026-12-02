@@ -68,10 +68,15 @@ impl App {
     /// `watcher.view()` shares the publish's `Arc`s — the clone is a
     /// handful of refcount bumps, not a tree copy.
     pub(super) fn on_view(&mut self) {
+        let started = std::time::Instant::now();
         self.view = self.watcher.view();
         self.seen = self.view.version;
         self.retain_confirmed_layout();
         self.reconcile_published_view();
+        self.probe.snapshot_ns.fetch_add(
+            started.elapsed().as_nanos().min(u64::MAX as u128) as u64,
+            std::sync::atomic::Ordering::Relaxed,
+        );
     }
 
     /// Everything `on_view` does after the view lands — split out so

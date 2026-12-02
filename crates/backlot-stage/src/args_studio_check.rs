@@ -3,7 +3,7 @@
 use std::path::PathBuf;
 
 use crate::args::{Common, It, common_flag, eq, usage};
-use crate::args_usage::U_STUDIO_CHECK;
+use crate::args_usage::{U_CHECK_RUN, U_STUDIO_CHECK};
 use crate::cli::Fail;
 
 /// Subcommands under `backlot studio check`.
@@ -151,4 +151,37 @@ fn parse_u64(raw: &str, flag: &str) -> Result<u64, Fail> {
 fn parse_u32(raw: &str, flag: &str) -> Result<u32, Fail> {
     raw.parse::<u32>()
         .map_err(|_| usage(format!("bad {flag} '{raw}'"), U_STUDIO_CHECK))
+}
+
+/// Parse `backlot check-run [<name>]`. Refuses `-- <cmd>` (arbitrary commands are never allowed).
+pub(crate) fn check_run(
+    common: &mut Common,
+    it: &mut It,
+) -> Result<(Common, crate::args::Cmd), Fail> {
+    let mut name: Option<String> = None;
+    while let Some(arg) = it.next() {
+        if arg == "-h" || arg == "--help" {
+            return Ok((std::mem::take(common), crate::args::Cmd::Help(U_CHECK_RUN)));
+        }
+        if common_flag(it, common, &arg, U_CHECK_RUN)? {
+            continue;
+        }
+        if arg == "--" {
+            return Err(usage(
+                "arbitrary commands (-- <cmd>) are not allowed; only declared [[checks]] can run",
+                U_CHECK_RUN,
+            ));
+        }
+        if arg.starts_with('-') {
+            return Err(usage(format!("unexpected flag '{arg}'"), U_CHECK_RUN));
+        }
+        if name.is_some() {
+            return Err(usage(format!("unexpected argument '{arg}'"), U_CHECK_RUN));
+        }
+        if arg.trim().is_empty() {
+            return Err(usage("check name must not be empty", U_CHECK_RUN));
+        }
+        name = Some(arg);
+    }
+    Ok((std::mem::take(common), crate::args::Cmd::CheckRun { name }))
 }

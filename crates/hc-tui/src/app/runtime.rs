@@ -14,6 +14,7 @@ impl App {
         if !self.sched.due_now(now) {
             return Ok(());
         }
+        let layout_started = std::time::Instant::now();
         // One shared geometry: the attach allocation IS the paintable
         // inner rect — no clipped last column, row or cursor.
         let size = term.size()?;
@@ -91,7 +92,7 @@ impl App {
                 lease.allocated(inner.width.max(1), inner.height.max(1));
             }
         }
-        self.sync_popup_geometry(layout.pane_surface);
+        self.sync_popup_geometry();
         for lease in self.size_leases.values_mut() {
             lease.on_view(&self.view);
         }
@@ -100,10 +101,22 @@ impl App {
         // and apply, so `flush` can emit it inside the synchronized
         // block — `term.draw` would expose no hook between them.
         term.autoresize()?;
+        self.probe.layout_ns.fetch_add(
+            layout_started.elapsed().as_nanos().min(u64::MAX as u128) as u64,
+            std::sync::atomic::Ordering::Relaxed,
+        );
+        let draw_started = std::time::Instant::now();
         {
             let mut frame = term.get_frame();
             draw::draw(self, &mut frame, now);
         }
+        self.probe.draw_ns.fetch_add(
+            draw_started.elapsed().as_nanos().min(u64::MAX as u128) as u64,
+            std::sync::atomic::Ordering::Relaxed,
+        );
+        self.probe
+            .frames
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         term.backend_mut()
             .set_frame_cursor(self.resolve_host_cursor());
         term.apply_buffer_with_cursor(None)?;
@@ -214,9 +227,10 @@ impl App {
             tokio::select! {
                 biased;
                 ev = events.recv() => match ev {
-                    Some(ev) => {
-                        self.on_input(ev, self.area.0);
-                        dirty = true;
+                    Some(first) => {
+                        for ev in wake::drain_inputs(events, first) {
+                            dirty |= self.on_input(ev, self.area.0);
+                        }
                         kind = WakeKind::Input;
                     }
                     None => break, // input source ended: clean exit

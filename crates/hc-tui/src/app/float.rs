@@ -140,7 +140,7 @@ impl App {
     /// it Active when the owner is still focused, parked hidden when a
     /// switch raced the run.
     fn spawn_float_run(&mut self, command: &CustomCommandKeybind, key: FloatKey) {
-        let geometry = resolve_popup_geometry(command.width, command.height, self.frame_area());
+        let geometry = resolve_popup_geometry(command.width, command.height, self.float_area());
         let machine = self
             .focused
             .as_deref()
@@ -228,7 +228,7 @@ impl App {
         let key = popup.key.expect("persistent popups carry a key");
         let (width, height) = self.float_size(&key.command, popup.width, popup.height);
         let mut pane = popup.pane;
-        if let Some(geometry) = resolve_popup_geometry(width, height, self.frame_area()) {
+        if let Some(geometry) = resolve_popup_geometry(width, height, self.float_area()) {
             popup_fit(&mut pane, geometry);
         }
         pane.want(Some(Spec {
@@ -266,7 +266,7 @@ impl App {
             .size_leases
             .remove(&entry.terminal)
             .unwrap_or_else(|| self.new_pane());
-        if let Some(geometry) = resolve_popup_geometry(width, height, self.frame_area()) {
+        if let Some(geometry) = resolve_popup_geometry(width, height, self.float_area()) {
             popup_fit(&mut pane, geometry);
         }
         pane.want(Some(Spec {
@@ -301,7 +301,7 @@ impl App {
     ) {
         let (width, height) = self.float_size(&key.command, width, height);
         let mut pane = self.new_pane();
-        if let Some(geometry) = resolve_popup_geometry(width, height, self.frame_area()) {
+        if let Some(geometry) = resolve_popup_geometry(width, height, self.float_area()) {
             popup_fit(&mut pane, geometry);
         }
         pane.want(Some(Spec {
@@ -336,7 +336,7 @@ impl App {
         entry.width = width;
         entry.height = height;
         let mut lease = self.new_pane();
-        let (cols, rows) = resolve_popup_geometry(width, height, self.frame_area())
+        let (cols, rows) = resolve_popup_geometry(width, height, self.float_area())
             .map(|geometry| (geometry.terminal_cols, geometry.terminal_rows))
             .or_else(|| {
                 self.view

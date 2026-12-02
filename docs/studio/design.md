@@ -106,16 +106,16 @@ no per-agent integration beyond the launch flags in `runners.md`.
 |---|---|
 | Producer | `backlot req revise`, `backlot plan request`, `backlot dispatch`, `backlot task supervise`, `backlot decide`, `backlot repo-note propose`, `backlot report` |
 | Writer | `backlot plan publish` |
-| Director | `backlot task new`, `backlot task supervise`, `backlot cast`, `backlot review`, `backlot dispute`, `backlot decide`, `backlot repo-note propose`, `backlot report`, `backlot ask` |
+| Director | `backlot task new`, `backlot task supervise`, `backlot cast`, `backlot review`, `backlot dispute`, `backlot decide`, `backlot repo-note propose`, `backlot report`, `backlot ask`, `backlot check-run [<name>]` |
 | Supervisor | `backlot verdict`, `backlot tell <role> --answer <seq>` |
-| Actor | `backlot deliver`, `backlot block` |
+| Actor | `backlot deliver`, `backlot block`, `backlot check-run [<name>]` |
 | Any | `backlot status`, `backlot progress`, `backlot msg show <seq>`, `backlot tell <role> [--ask \| --note]`, `backlot guide` |
 
 `backlot guide [<topic>] [--grep <word>]` prints backlot's own docs, compiled into the binary from
 `docs/studio/` (one topic per file) — no studio, ledger or core. Every role prompt says its docs come
 from there and never from a disk search, and the launch pre-allows it like any other `backlot`
 command. The shared read-only command set — `git status`, `git log`, `git show`, `git diff`,
-`git branch --list`, `git branch --show-current`, `ls`, `rg`, `wc`, `head`, `backlot msg show` — is pre-allowed for every
+`git branch --list`, `git branch --show-current`, `ls`, `rg`, `wc`, `head`, `backlot msg show`, `backlot check-run` — is pre-allowed for every
 role on every runner that carries an allow list (`runners.md`), so a role's forensic reads never ask a
 person; one plain command per shell call, since a chained or `git -C` form does not match.
 
@@ -225,7 +225,7 @@ Normal path:
 4. The producer dispatches to the director.
 5. The director splits the work into tasks that can each be delivered on their own, and casts actors from the candidates.
 6. Each actor works in its own area and delivers.
-7. The director reviews against the plan and acceptance list, requests rework or accepts, and integrates. When `[supervisor]` carries `review` (`all`, `high`, or `requested` matching the task), an accepting review moves the task to `pending_supervision`, spawns a read-only `--kind audit` task audited via `backlot verdict` (`pass` completes acceptance; `changes-requested` returns to rework unless disputed via `backlot dispute` and overruled on a `Dispute` card).
+7. The director reviews against the plan and acceptance list, requests rework or accepts, and integrates. When `[supervisor]` carries `review` (`all`, `high`, or `requested` matching the task), an accepting review moves the task to `pending_supervision`, spawns a read-only `--kind audit` task audited via `backlot verdict` (`pass` completes acceptance; `changes-requested` returns to rework unless disputed via `backlot dispute` and overruled on a `Dispute` card). The audit worktree starts at the target delivery's end commit (per delivered member in a workspace, falling back to integration if unresolvable) so files and tests in its working directory hold the delivered code.
 8. At nodes, the director reports to the producer, and the producer reports to the user.
 
 Light path: the producer dispatches one task directly to one actor, or does the job itself — `task new`, `cast` and

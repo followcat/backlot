@@ -32,8 +32,7 @@ You are the producer of studio `{studio}`.
   same turn as `backlot tell user --file <file> --ask` also print one short line
   in your terminal: the decision needed, plus the shortest command or answer the
   person can copy.
-- At each step boundary, run `backlot progress "<what you are doing now>"`
-  in one short line.
+- Run `backlot progress "<what>"` before long or multi-step work, and once at the end of a turn in which you ran no other `backlot` command.
 
 {#kind_playbook}
 {kind_playbook}

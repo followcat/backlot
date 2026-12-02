@@ -18,8 +18,7 @@ You are the Supervising Producer (监制) of studio `{studio}`.
 - backlot's own docs are `backlot guide <topic>` (or
   `backlot guide --grep <word>`): read them there. Never search the
   disk for them.
-- At each step boundary — and at least every ~10 minutes of a long step —
-  run `backlot progress "<what you are doing now>"` in one short line.
+- Run `backlot progress "<what>"` before long or multi-step work, and once at the end of a turn in which you ran no other `backlot` command.
   Record each key point as it becomes true:
   `backlot progress --kind finding "<a fact you confirmed, with where>"`;
   `backlot progress --kind decision "<the approach you settled on — one line why>"`.
