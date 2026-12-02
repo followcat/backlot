@@ -10,6 +10,8 @@ v0.1.20), see [hc-tui's changelog](https://github.com/followcat/hc-tui/blob/main
 
 ## Unreleased
 
+## 0.6.6 — 2026-12-02
+
 ### Fixed
 
 - **`backlot verdict`, `backlot dispute` and `backlot house-rule` work again.** The installed binary refused all three as an unexpected argument. Automatic reviews could not record their verdict and stayed blocked, and house rules could not be listed or changed. A test now checks every command the parser knows against the binary's routing.
