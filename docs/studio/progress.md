@@ -6,25 +6,30 @@
   `supervision` notices (the delivery notice already carries the stage-check completion facts). While any non-audit
   task is open, `producer_inbox::select` recomputes those notices from their source events but keeps them out of
   `message.queued`, so arrival alone cannot wake or start the producer. They queue early only with an already-owed
-  producer turn (user/role mail, a report-chain item, or a non-small notice). When every non-audit task is terminal,
-  one close epoch queues the accumulated batch; the studio-local `producer-inbox` marker consumes that epoch so later
+  producer turn (user/role mail, a report-chain item, or a non-small notice) whose send is not already on the wire.
+  When every non-audit task is terminal, one close epoch queues the accumulated batch; the studio-local
+  `producer-inbox` marker consumes that epoch so later
   audit/check/supervision bookkeeping remains held for a real producer turn instead of causing more routine wakes.
   Audit tasks neither gate nor open the epoch. Producer digests keep needs-you items first, then small notices in
   source-event order, with both queue and source seqs in each small heading. Producer small copies are exempt from
   the old `delivered`/`supervision` stale-drop rows because their delay is now deliberate; dead-role mail still drops.
   Director and actor notice routing and ordering are unchanged.
 - AD-1 reading — not measurable on real state in-role: live studio ledgers are outside the actor work area and are
-  not inspected. The neutral worked-example fixture has three build tasks, two delivery notices and two verdict
-  notices while the third task runs, plus one user tell in the middle; the fixture clock places each small notice in
-  its own pre-change send opportunity. Under the pre-S1-c queue-on-arrival rule that schedule is **4 routine producer
-  wakes out of 4 small notices**, plus **1** immediate user-tell wake: **5 total**. After S1-c the same schedule is
-  **0 routine wakes while the third task is open**, **1** immediate user-tell wake, and **1** terminal digest wake
-  carrying all **4/4** small notices: **2 total**. Raw routine count: **4 → 1**; raw total count: **5 → 2**. These
-  are fixture wake counts, not a live fleet rate; the real before/after reading remains due outside the role at
-  install (P2).
-- Measured: ten no-git `producer_inbox_tests` cover the worked example (four notices held, then one producer
-  outbound carrying all four in source order), riding a user turn, immediate needs-you batching, one-release epoch
-  behavior including an empty terminal pass and a late small joining a still-queued batch, audit exclusion, producer-cast delivery routing, digest source order and
+  not inspected. Two neutral fixtures pin the counts. In the terminal-batch fixture, three build tasks produce two
+  delivery and two verdict small notices while the third task runs, with no user mail. Under the pre-S1-c
+  queue-on-arrival rule, with one send opportunity per notice, that is **4 routine producer wakes out of 4 small
+  notices**. After S1-c it is **0 routine wakes while the third task is open** and **1** terminal digest wake
+  carrying all **4/4** small notices: raw routine/total producer-wake count **4 → 1**. In the no-delay fixture, the
+  first two smalls are ready when one user tell arrives and two more arrive after that tell's send completed. Before
+  S1-c the count is **4** routine wakes plus **1** immediate user-tell wake: **5 total**. After S1-c the user tell
+  still wakes immediately and carries the first **2/4** smalls, the later **2/4** stay held, and **1** terminal wake
+  carries them: **2 total**. Raw routine count **4 → 1**; raw total count **5 → 2**. These are fixture wake counts,
+  not a live fleet rate; the real before/after reading remains due outside the role at install (P2).
+- Measured: thirteen no-git producer-inbox tests cover the worked example through the real notice generator (four
+  producer smalls held, then one producer outbound carrying all four in source order), the split user-tell fixture,
+  riding a user turn, in-flight sends not counting as rides, immediate needs-you batching, one-release epoch behavior
+  including an empty terminal pass and a late small joining a still-queued batch, audit exclusion, producer-cast
+  delivery routing, digest source order and
   source headings. The `stale_tests::a_delivered_notice_drops_once_the_delivery_moves_on` regression proves a
   producer small copy survives review/supersession/closure while the director copy keeps the old drop behavior.
 - Not verified: no live-runner or real-fleet run in-role. Exact declared-check and targeted-test command results are

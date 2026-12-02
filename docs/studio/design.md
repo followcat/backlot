@@ -172,7 +172,8 @@ If an actor goes quiet without delivering, the stage reminds it once and then ra
   addressed to the producer is small: it is routine task progress, never a person-needed decision. While any
   non-audit task is open the stage recomputes but does not queue a small notice, so its arrival cannot wake or start
   the producer by itself. It rides an already-owed producer turn — user mail, a report-chain item, or any non-small
-  notice — without delaying that item. Otherwise, when every non-audit task is terminal, one close epoch queues the
+  notice — without delaying that item; a send already on the wire cannot be joined, so it does not count as a ride.
+  Otherwise, when every non-audit task is terminal, one close epoch queues the
   accumulated small notices together; `<studio>/producer-inbox` records that epoch so later audit/check bookkeeping
   stays held for a real producer turn rather than buying extra routine wakes. Audit tasks neither gate nor open the
   epoch. No fact is erased: the notice's source event still dedups it, its body file is written when it queues, and

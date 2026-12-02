@@ -220,7 +220,8 @@ Producer routine progress notices use inbox discipline (S1-c). A `delivered`, `v
 addressed to the producer is small. While any non-audit task is open it is recomputed from its source event but not
 yet given a `message.queued` event, so it cannot wake the producer by itself and is never lost across a restart. It
 queues early only when an undelivered user/role message, report, or non-small producer notice already owes the
-producer a turn. Otherwise the first pass on which every non-audit task is terminal queues the accumulated small
+producer a turn and is not already on the wire — a send in flight cannot be joined. Otherwise the first pass on
+which every non-audit task is terminal queues the accumulated small
 notices in one batch and writes the close epoch to the studio-local `producer-inbox` marker. The marker is not a
 ledger fact; it only prevents later audit/check/supervision bookkeeping from buying further routine wakes. Small
 notices after that epoch remain recompute-held until a real producer turn can carry them. Needs-you mail and the
