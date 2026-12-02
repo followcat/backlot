@@ -10,10 +10,10 @@
 //! A session that sent nothing yet has no signal state — the
 //! screen answers alone.
 
+use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
 
 use backlot_model::state::StudioState;
@@ -51,28 +51,36 @@ pub struct TailReadStats {
     pub bytes_read: u64,
 }
 
-static TAIL_CACHE_ENABLED: AtomicBool = AtomicBool::new(true);
-static TAIL_READS: AtomicU64 = AtomicU64::new(0);
-static TAIL_HITS: AtomicU64 = AtomicU64::new(0);
-static TAIL_BYTES_READ: AtomicU64 = AtomicU64::new(0);
+// Per thread, not per process: the cache switch and the counters exist
+// for tests and the perf harness, and libtest runs tests on parallel
+// threads that all call `tail` — global counters made the cache tests
+// count each other's reads.
+thread_local! {
+    static TAIL_CACHE_ENABLED: Cell<bool> = const { Cell::new(true) };
+    static TAIL_STATS: Cell<TailReadStats> = const {
+        Cell::new(TailReadStats { reads: 0, hits: 0, bytes_read: 0 })
+    };
+}
+
+fn tail_stats(f: impl FnOnce(&mut TailReadStats)) {
+    TAIL_STATS.with(|cell| {
+        let mut stats = cell.get();
+        f(&mut stats);
+        cell.set(stats);
+    });
+}
 
 #[cfg(test)]
 pub fn tail_cache_set_enabled(enabled: bool) {
-    TAIL_CACHE_ENABLED.store(enabled, Ordering::Relaxed);
+    TAIL_CACHE_ENABLED.with(|c| c.set(enabled));
 }
 
 pub fn tail_perf_reset() {
-    TAIL_READS.store(0, Ordering::Relaxed);
-    TAIL_HITS.store(0, Ordering::Relaxed);
-    TAIL_BYTES_READ.store(0, Ordering::Relaxed);
+    TAIL_STATS.with(|c| c.set(TailReadStats::default()));
 }
 
 pub fn tail_perf_snapshot() -> TailReadStats {
-    TailReadStats {
-        reads: TAIL_READS.load(Ordering::Relaxed),
-        hits: TAIL_HITS.load(Ordering::Relaxed),
-        bytes_read: TAIL_BYTES_READ.load(Ordering::Relaxed),
-    }
+    TAIL_STATS.with(Cell::get)
 }
 
 /// The last line a session sent — the fields the stage uses.
@@ -128,21 +136,21 @@ impl Signal {
 /// dropped. A missing or unreadable file reads as empty.
 pub fn tail(path: &Path) -> String {
     use std::io::{Read, Seek, SeekFrom};
-    TAIL_READS.fetch_add(1, Ordering::Relaxed);
+    tail_stats(|s| s.reads += 1);
     let Ok(meta) = std::fs::metadata(path) else {
         return String::new();
     };
     let len = meta.len();
     let mtime_ns = meta.mtime().max(0) * 1_000_000_000 + meta.mtime_nsec().max(0);
     let ctime_ns = meta.ctime().max(0) * 1_000_000_000 + meta.ctime_nsec().max(0);
-    if TAIL_CACHE_ENABLED.load(Ordering::Relaxed)
+    if TAIL_CACHE_ENABLED.with(Cell::get)
         && let Ok(cache) = tail_cache().lock()
         && let Some(cached) = cache.get(path)
         && cached.len == len
         && cached.mtime_ns == mtime_ns
         && cached.ctime_ns == ctime_ns
     {
-        TAIL_HITS.fetch_add(1, Ordering::Relaxed);
+        tail_stats(|s| s.hits += 1);
         return cached.text.clone();
     }
 
@@ -154,7 +162,7 @@ pub fn tail(path: &Path) -> String {
     if f.seek(SeekFrom::Start(start)).is_err() || f.read_to_end(&mut buf).is_err() {
         return String::new();
     }
-    TAIL_BYTES_READ.fetch_add(buf.len() as u64, Ordering::Relaxed);
+    tail_stats(|s| s.bytes_read += buf.len() as u64);
     let text = String::from_utf8_lossy(&buf);
     let text = if start == 0 {
         text.into_owned()
@@ -164,7 +172,7 @@ pub fn tail(path: &Path) -> String {
             None => String::new(),
         }
     };
-    if TAIL_CACHE_ENABLED.load(Ordering::Relaxed)
+    if TAIL_CACHE_ENABLED.with(Cell::get)
         && let Ok(mut cache) = tail_cache().lock()
     {
         cache.insert(
