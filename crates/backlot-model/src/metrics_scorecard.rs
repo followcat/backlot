@@ -40,11 +40,40 @@ pub struct Scorecard {
 }
 
 /// First-pass acceptance and rework rounds over delivered tasks.
+///
+/// `first_pass_accept_rate` keeps its key and its value: it is the
+/// director-only rate, now also named `director_first_pass_rate` (AD-1,
+/// no measured quantity silently redefined). The AD-2 measure is
+/// `first_pass_rate`: a first delivery the director accepted with no
+/// standing supervision `changes_requested` (an overruled dispute does
+/// not count against it). `rework_rounds_*` count the task's total
+/// across casts, so a re-cast after a send-back never resets it.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct FirstPassMetrics {
     pub delivered_tasks: usize,
     pub first_delivery_accepted: usize,
     pub first_pass_accept_rate: Option<f64>,
+    /// Today's director-only rate under its explicit name (AD-2).
+    #[serde(default)]
+    pub director_first_pass_rate: Option<f64>,
+    /// Delivery 1 accepted and no supervision `changes_requested` standing.
+    #[serde(default)]
+    pub first_pass_accepted: usize,
+    /// `first_pass_accepted / delivered_tasks` (AD-2).
+    #[serde(default)]
+    pub first_pass_rate: Option<f64>,
+    /// Delivery 1 received a standing supervision `changes_requested`.
+    #[serde(default)]
+    pub send_back_tasks: usize,
+    /// `send_back_tasks / delivered_tasks`.
+    #[serde(default)]
+    pub send_back_rate: Option<f64>,
+    /// `supervision.skipped` events.
+    #[serde(default)]
+    pub supervision_skipped: usize,
+    /// Delivery-1 `changes_requested` later overruled by a dispute.
+    #[serde(default)]
+    pub overruled_disputes: usize,
     pub rework_rounds_mean: Option<f64>,
     pub rework_rounds_max: Option<u32>,
 }
@@ -246,6 +275,13 @@ pub fn compute_scorecard(input: &ScorecardInput) -> Scorecard {
             delivered_tasks: sm.quality.delivered_tasks,
             first_delivery_accepted: sm.quality.first_delivery_accepted,
             first_pass_accept_rate: sm.quality.first_delivery_pass_rate,
+            director_first_pass_rate: sm.supervision.director_first_pass_rate,
+            first_pass_accepted: sm.supervision.first_pass_accepted,
+            first_pass_rate: sm.supervision.first_pass_rate,
+            send_back_tasks: sm.supervision.send_back_tasks,
+            send_back_rate: sm.supervision.send_back_rate,
+            supervision_skipped: sm.supervision.skipped,
+            overruled_disputes: sm.supervision.overruled_disputes,
             rework_rounds_mean,
             rework_rounds_max,
         },

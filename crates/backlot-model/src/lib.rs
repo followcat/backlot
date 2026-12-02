@@ -140,6 +140,8 @@ mod member_add_tests;
 #[cfg(test)]
 mod metrics_scorecard_tests;
 #[cfg(test)]
+mod metrics_supervision_tests;
+#[cfg(test)]
 mod metrics_test_fx;
 #[cfg(test)]
 mod metrics_tests;

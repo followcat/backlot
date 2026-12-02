@@ -114,6 +114,32 @@ pub(crate) fn render_table(sc: &Scorecard) -> String {
         ),
     );
 
+    row(
+        &mut out,
+        "supervision 1st pass",
+        format!(
+            "director 1st {} ({}/{})  AD-2 1st {} ({}/{})",
+            fmt_pct(fp.director_first_pass_rate),
+            fp.first_delivery_accepted,
+            fp.delivered_tasks,
+            fmt_pct(fp.first_pass_rate),
+            fp.first_pass_accepted,
+            fp.delivered_tasks,
+        ),
+    );
+    row(
+        &mut out,
+        "supervision send-back",
+        format!(
+            "delivery-1 send-backs {} ({}/{})  skipped {}  overruled {}",
+            fmt_pct(fp.send_back_rate),
+            fp.send_back_tasks,
+            fp.delivered_tasks,
+            fp.supervision_skipped,
+            fp.overruled_disputes,
+        ),
+    );
+
     let i = &sc.interventions;
     row(
         &mut out,
@@ -223,9 +249,26 @@ fn render_md(sc: &Scorecard) -> String {
         fmt_pct(fp.first_pass_accept_rate)
     ));
     out.push_str(&format!(
-        "- Rework rounds per task: mean {}, max {}\n\n",
+        "- Rework rounds per task (across casts): mean {}, max {}\n",
         fmt_ratio(fp.rework_rounds_mean),
         opt_or_dash(fp.rework_rounds_max)
+    ));
+    out.push_str(&format!(
+        "- Supervision-aware first pass (AD-2): {} ({}/{}), director-only {} ({}/{})\n",
+        fmt_pct(fp.first_pass_rate),
+        fp.first_pass_accepted,
+        fp.delivered_tasks,
+        fmt_pct(fp.director_first_pass_rate),
+        fp.first_delivery_accepted,
+        fp.delivered_tasks
+    ));
+    out.push_str(&format!(
+        "- Delivery-1 supervision send-backs: {} ({}/{}), skipped {}, overruled disputes {}\n\n",
+        fmt_pct(fp.send_back_rate),
+        fp.send_back_tasks,
+        fp.delivered_tasks,
+        fp.supervision_skipped,
+        fp.overruled_disputes
     ));
     out.push_str("## Person interventions\n\n");
     out.push_str(&format!(
