@@ -13,7 +13,7 @@ pub struct RoleUsageLine {
     pub model: String,
     pub input_tokens: u64,
     pub output_tokens: u64,
-    pub cache_read_tokens: u64,
+    pub cache_read_tokens: Option<u64>,
     /// Separately reported cache-write tokens. `None` means the runner
     /// does not expose a separate write bucket; it is never a fabricated zero.
     pub cache_write_tokens: Option<u64>,
@@ -24,9 +24,9 @@ pub struct RoleUsageLine {
 pub struct TokenPrice {
     pub input: f64,
     pub output: f64,
-    pub cache: f64,
-    /// Cache-write price. When omitted it falls back to `cache`.
-    pub cache_write: f64,
+    pub cache_read: Option<f64>,
+    /// Cache-write price. Missing means nonzero write usage is unpriced.
+    pub cache_write: Option<f64>,
 }
 
 /// Numeric token totals for one role or role bucket. Count fields are null
@@ -54,7 +54,7 @@ impl TokenUsageBucket {
         &mut self,
         input: u64,
         output: u64,
-        cache_read: u64,
+        cache_read: Option<u64>,
         cache_write: Option<u64>,
         cost: Option<u64>,
     ) {
@@ -63,13 +63,15 @@ impl TokenUsageBucket {
         };
         add_opt(&mut self.input_tokens, input);
         add_opt(&mut self.output_tokens, output);
-        add_opt(&mut self.cache_read_tokens, cache_read);
+        if let Some(cache_read) = cache_read {
+            add_opt(&mut self.cache_read_tokens, cache_read);
+        }
         if let Some(cache_write) = cache_write {
             add_opt(&mut self.cache_write_tokens, cache_write);
         }
         let total = input
             .saturating_add(output)
-            .saturating_add(cache_read)
+            .saturating_add(cache_read.unwrap_or(0))
             .saturating_add(cache_write.unwrap_or(0));
         add_opt(&mut self.total_tokens, total);
         self.turns += 1;

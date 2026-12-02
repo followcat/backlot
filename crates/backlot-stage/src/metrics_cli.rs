@@ -9,7 +9,8 @@ use backlot_model::event::{Event, EventKind};
 use backlot_model::hollywood::HollywoodEvent;
 use backlot_model::metrics::{
     CallTurnCounts, DigestInput, MetricsInput, RoleSignalCounts, SignalKind, StudioDigestInput,
-    StudioEventsInput, classify_signal_line, compute_digest, compute_metrics,
+    StudioEventsInput, classify_signal_activity, classify_signal_line, compute_digest,
+    compute_metrics,
 };
 
 use crate::args::{Common, DigestFormat};
@@ -155,7 +156,10 @@ fn is_remote_studio(events: &[Event]) -> bool {
 
 /// Stream a whole `signals.jsonl` line by line (never `signals::tail`'s 16 KB cap)
 /// and accumulate tool calls and prompt turns within `since_ms`.
-fn stream_signals_file(path: &Path, since_ms: Option<u64>) -> Result<Option<CallTurnCounts>, Fail> {
+fn stream_signals_file(
+    path: &Path,
+    since_ms: Option<u64>,
+) -> Result<Option<(CallTurnCounts, usize)>, Fail> {
     let file = match fs::File::open(path) {
         Ok(f) => f,
         Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
@@ -164,6 +168,7 @@ fn stream_signals_file(path: &Path, since_ms: Option<u64>) -> Result<Option<Call
     let mut reader = BufReader::new(file);
     let mut raw = Vec::new();
     let mut counts = CallTurnCounts::default();
+    let mut activity = 0usize;
     loop {
         raw.clear();
         let n = reader
@@ -173,13 +178,16 @@ fn stream_signals_file(path: &Path, since_ms: Option<u64>) -> Result<Option<Call
             break;
         }
         let line = String::from_utf8_lossy(&raw);
+        if classify_signal_activity(&line, since_ms) {
+            activity += 1;
+        }
         match classify_signal_line(&line, since_ms) {
             Some(SignalKind::ToolCall) => counts.tool_calls += 1,
             Some(SignalKind::Turn) => counts.turns += 1,
             None => {}
         }
     }
-    Ok(Some(counts))
+    Ok(Some((counts, activity)))
 }
 
 fn load_studio_signals(
@@ -206,11 +214,14 @@ fn load_studio_signals(
             continue;
         }
         let role = entry.file_name().to_string_lossy().into_owned();
-        if let Some(counts) = stream_signals_file(&path.join("signals.jsonl"), since_ms)? {
+        if let Some((counts, activity)) =
+            stream_signals_file(&path.join("signals.jsonl"), since_ms)?
+        {
             roles.push(RoleSignalCounts {
                 role,
                 tool_calls: counts.tool_calls,
                 turns: counts.turns,
+                activity,
             });
         }
     }
@@ -313,7 +324,11 @@ pub(crate) fn metrics(
             &store::hollywood_dir(&resolved),
             backlot_model::hollywood::HOLLYWOOD,
         );
-        Some(stream_signals_file(&hw_signals_path, since_ms)?.unwrap_or_default())
+        Some(
+            stream_signals_file(&hw_signals_path, since_ms)?
+                .map(|(counts, _)| counts)
+                .unwrap_or_default(),
+        )
     } else {
         None
     };

@@ -55,11 +55,13 @@ fn input(usage: Option<Vec<RoleUsageLine>>, prices: BTreeMap<String, TokenPrice>
                     role: "director".into(),
                     tool_calls: 3,
                     turns: 1,
+                    activity: 1,
                 },
                 RoleSignalCounts {
                     role: "producer".into(),
                     tool_calls: 2,
                     turns: 1,
+                    activity: 1,
                 },
             ]),
             usage,
@@ -81,7 +83,7 @@ fn usage_line() -> RoleUsageLine {
         model: "cmd-model".into(),
         input_tokens: 100,
         output_tokens: 20,
-        cache_read_tokens: 7,
+        cache_read_tokens: Some(7),
         cache_write_tokens: Some(3),
     }
 }
@@ -94,8 +96,8 @@ fn tokens_are_per_role_and_priced_without_inventing_missing_zeros() {
         TokenPrice {
             input: 1.0,
             output: 2.0,
-            cache: 0.5,
-            cache_write: 0.5,
+            cache_read: Some(0.5),
+            cache_write: Some(0.5),
         },
     );
     let report = compute_metrics(&input(Some(vec![usage_line()]), prices));
@@ -157,4 +159,54 @@ fn metrics_json_contains_no_runner_text_fields() {
     let json = serde_json::to_string(&report).unwrap();
     assert!(!json.contains("session"));
     assert!(!json.contains("cmd-model"));
+}
+
+#[test]
+fn active_hookless_roles_are_missing_and_block_complete_cost() {
+    let mut prices = BTreeMap::new();
+    prices.insert(
+        "cmd/cmd-model".into(),
+        TokenPrice {
+            input: 1.0,
+            output: 2.0,
+            cache_read: Some(0.5),
+            cache_write: Some(0.5),
+        },
+    );
+    let mut inp = input(Some(vec![usage_line()]), prices);
+    // Producer is active in the ledger (`RoleStarted`) but has no signals
+    // file at all; a cmd/codex-style Stop-only role is represented by the
+    // director signal count below. Either kind of activity makes usage
+    // expected without requiring UserPromptSubmit.
+    inp.studios[0].signals = Some(vec![RoleSignalCounts {
+        role: "director".into(),
+        tool_calls: 0,
+        turns: 0,
+        activity: 1,
+    }]);
+    let report = compute_metrics(&inp);
+    let tokens = report.studios[0].tokens.as_ref().unwrap();
+    assert_eq!(tokens.roles["producer"].roles_missing, 1);
+    assert_eq!(tokens.roles["producer"].input_tokens, None);
+    assert_eq!(tokens.total.cost_micros_usd, None);
+    assert_eq!(tokens.director.cost_micros_usd, Some(145));
+}
+
+#[test]
+fn nonzero_cache_without_a_cache_price_is_unpriced_not_zero_cost() {
+    let mut prices = BTreeMap::new();
+    prices.insert(
+        "cmd/cmd-model".into(),
+        TokenPrice {
+            input: 1.0,
+            output: 2.0,
+            cache_read: None,
+            cache_write: None,
+        },
+    );
+    let report = compute_metrics(&input(Some(vec![usage_line()]), prices));
+    let director = &report.studios[0].tokens.as_ref().unwrap().director;
+    assert_eq!(director.input_tokens, Some(100));
+    assert_eq!(director.cost_micros_usd, None);
+    assert_eq!(director.unpriced_turns, 1);
 }

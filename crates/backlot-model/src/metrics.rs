@@ -92,6 +92,20 @@ pub fn classify_signal_line(line: &str, since_ms: Option<u64>) -> Option<SignalK
     }
 }
 
+/// Whether a line is any parseable in-window hook activity. This is wider
+/// than call/turn counting so runners without `UserPromptSubmit` still
+/// prove that a role was active and therefore expected to report usage.
+pub fn classify_signal_activity(line: &str, since_ms: Option<u64>) -> bool {
+    let trimmed = line.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    let Ok(parsed) = serde_json::from_str::<SignalLine<'_>>(trimmed) else {
+        return false;
+    };
+    in_window(parsed.ts_ms, since_ms) && !parsed.event.is_empty()
+}
+
 fn add_counts(dst: &mut CallTurnCounts, tool_calls: usize, turns: usize) {
     dst.tool_calls += tool_calls;
     dst.turns += turns;

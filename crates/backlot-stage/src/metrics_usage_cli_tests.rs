@@ -78,17 +78,13 @@ fn metrics_reads_usage_files_and_prices_cost_with_null_for_missing_runner() {
     .unwrap();
     fs::write(
         director.join("signals.jsonl"),
-        "{\"ts_ms\":3500,\"event\":\"UserPromptSubmit\",\"session_id\":\"s-cmd\"}\n",
+        "{\"ts_ms\":3500,\"event\":\"Stop\",\"session_id\":\"s-cmd\"}\n",
     )
     .unwrap();
-    let producer = studio.join("roles/producer");
-    fs::create_dir_all(&producer).unwrap();
-    fs::write(
-        producer.join("signals.jsonl"),
-        "{\"ts_ms\":3500,\"event\":\"UserPromptSubmit\",\"session_id\":\"s-agy\"}\n",
-    )
-    .unwrap();
-
+    // Producer has no signals or usage file at all. Its in-window
+    // RoleStarted ledger event still makes usage expected; before activity
+    // was broadened beyond UserPromptSubmit this role disappeared instead
+    // of being reported missing.
     let config_home = scratch.files.join("config");
     fs::create_dir_all(config_home.join("backlot")).unwrap();
     fs::write(

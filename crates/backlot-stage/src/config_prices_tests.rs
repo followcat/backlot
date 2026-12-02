@@ -20,12 +20,13 @@ input = 3
     let cmd = prices["cmd/provider/model-a"];
     assert_eq!(cmd.input, 1.5);
     assert_eq!(cmd.output, 2.0);
-    assert_eq!(cmd.cache, 0.25);
-    assert_eq!(cmd.cache_write, 0.8);
+    assert_eq!(cmd.cache_read, Some(0.25));
+    assert_eq!(cmd.cache_write, Some(0.8));
     let devin = prices["devin/model-b"];
     assert_eq!(devin.input, 3.0);
     assert_eq!(devin.output, 0.0);
-    assert_eq!(devin.cache_write, devin.cache);
+    assert_eq!(devin.cache_read, None);
+    assert_eq!(devin.cache_write, None);
 }
 
 #[test]

@@ -52,6 +52,9 @@ pub struct RoleSignalCounts {
     pub role: String,
     pub tool_calls: usize,
     pub turns: usize,
+    /// Any parseable hook event, including runners whose hooks have no
+    /// `UserPromptSubmit` (`Stop`, `SessionStart`, notifications, ...).
+    pub activity: usize,
 }
 
 /// Tool call and prompt-turn totals for a role bucket.

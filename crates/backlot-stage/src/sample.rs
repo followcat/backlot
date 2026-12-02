@@ -165,8 +165,13 @@ impl Stage {
         // append-only and idempotent because the same tail is resampled
         // while the role idles; unsupported or unreadable runners simply
         // leave no record, which metrics reports as null rather than zero.
+        // A trailing idle_prompt notification is a chime, not a new turn,
+        // so capture reads the newest non-Notification signal instead.
+        let turn_end = session
+            .zip(signal_tail.as_deref())
+            .and_then(|(sid, tail)| signals::last_non_notification(tail, sid));
         if machine.is_none()
-            && let Some(sig) = &signal
+            && let Some(sig) = &turn_end
             && matches!(sig.event.as_str(), "Stop" | "StopFailure")
             && let Some(sid) = session
             && let Some(home) = self.env_vars.get("HOME").map(std::path::Path::new)

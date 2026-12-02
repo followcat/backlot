@@ -323,51 +323,61 @@ fn calls_classification_buckets_percentiles_and_remote_handling() {
             role: "actor-t1-c1".into(),
             tool_calls: 10,
             turns: 2,
+            activity: 1,
         },
         RoleSignalCounts {
             role: "actor-t1-c2".into(),
             tool_calls: 20,
             turns: 3,
+            activity: 1,
         },
         RoleSignalCounts {
             role: "actor-t2-c1".into(),
             tool_calls: 10,
             turns: 1,
+            activity: 1,
         },
         RoleSignalCounts {
             role: "actor-t3-c1".into(),
             tool_calls: 100,
             turns: 5,
+            activity: 1,
         },
         RoleSignalCounts {
             role: "actor-t-open-c1".into(),
             tool_calls: 999,
             turns: 9,
+            activity: 1,
         },
         RoleSignalCounts {
             role: "actor-t-audit-c1".into(),
             tool_calls: 7,
             turns: 2,
+            activity: 1,
         },
         RoleSignalCounts {
             role: "producer".into(),
             tool_calls: 4,
             turns: 2,
+            activity: 1,
         },
         RoleSignalCounts {
             role: "director".into(),
             tool_calls: 6,
             turns: 3,
+            activity: 1,
         },
         RoleSignalCounts {
             role: "writer".into(),
             tool_calls: 8,
             turns: 4,
+            activity: 1,
         },
         RoleSignalCounts {
             role: "supervisor".into(),
             tool_calls: 2,
             turns: 1,
+            activity: 1,
         },
     ];
 

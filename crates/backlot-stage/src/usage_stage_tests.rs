@@ -130,7 +130,8 @@ async fn stop_hook_appends_usage_once_at_turn_end() {
     fs::create_dir_all(&role_dir).unwrap();
     fs::write(
         role_dir.join("signals.jsonl"),
-        "{\"ts_ms\":4000,\"session_id\":\"sess-1\",\"event\":\"Stop\"}\n",
+        "{\"ts_ms\":4000,\"session_id\":\"sess-1\",\"event\":\"Stop\"}\n\
+         {\"ts_ms\":4100,\"session_id\":\"sess-1\",\"event\":\"Notification\",\"notification_type\":\"idle_prompt\"}\n",
     )
     .unwrap();
 
@@ -154,7 +155,18 @@ async fn stop_hook_appends_usage_once_at_turn_end() {
         runner: "devin",
         term: &term,
     };
-    for now in [5_000, 6_000, 7_000] {
+    // The first sample sees the transcript mid-flush. Nothing is written;
+    // once numeric usage lands the unchanged Stop (despite the trailing
+    // idle notification) is retried and then deduplicated.
+    let transcript = home.join(".local/share/devin/cli/transcripts/sess-1.json");
+    fs::write(&transcript, "{\"session_id\":\"sess-1\",\"steps\":[").unwrap();
+    stage
+        .sample_work("acme-shop", &watched, 5_000)
+        .await
+        .unwrap();
+    assert!(!role_dir.join("usage.jsonl").exists());
+    write_devin_fixture(&home);
+    for now in [6_000, 7_000] {
         stage.sample_work("acme-shop", &watched, now).await.unwrap();
     }
 

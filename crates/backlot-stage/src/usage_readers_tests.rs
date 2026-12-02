@@ -112,7 +112,7 @@ fn devin_reads_numeric_current_turn_only_and_never_copies_text() {
     let usage = read_turn_usage("devin", &home, "/home/user/repo", "sess-1", "fallback").unwrap();
     assert_eq!(usage.input_tokens, 111);
     assert_eq!(usage.output_tokens, 13);
-    assert_eq!(usage.cache_read_tokens, 9);
+    assert_eq!(usage.cache_read_tokens, Some(9));
     assert_eq!(usage.cache_write_tokens, None);
     assert_eq!(usage.model.as_deref(), Some("model-a"));
 
@@ -161,7 +161,7 @@ fn cmd_reads_numeric_current_turn_and_ignores_tool_results_as_boundary() {
     let usage = read_turn_usage("cmd", &home, cwd, "sess-1", "fallback").unwrap();
     assert_eq!(usage.input_tokens, 105);
     assert_eq!(usage.output_tokens, 13);
-    assert_eq!(usage.cache_read_tokens, 9);
+    assert_eq!(usage.cache_read_tokens, Some(9));
     assert_eq!(usage.cache_write_tokens, Some(6));
     assert_eq!(usage.model.as_deref(), Some("model-b"));
 }
@@ -176,7 +176,7 @@ fn claude_reads_nested_numeric_current_turn_usage() {
     let usage = read_turn_usage("claude", &home, cwd, "sess-1", "fallback").unwrap();
     assert_eq!(usage.input_tokens, 120);
     assert_eq!(usage.output_tokens, 13);
-    assert_eq!(usage.cache_read_tokens, 9);
+    assert_eq!(usage.cache_read_tokens, Some(9));
     assert_eq!(usage.cache_write_tokens, Some(6));
     assert_eq!(usage.model.as_deref(), Some("model-c"));
 }
@@ -190,7 +190,7 @@ fn codex_sums_response_deltas_in_current_turn_not_cumulative_turn_totals() {
     let usage = read_turn_usage("codex", &home, "/home/user/repo", "sess-1", "fallback").unwrap();
     assert_eq!(usage.input_tokens, 111);
     assert_eq!(usage.output_tokens, 13);
-    assert_eq!(usage.cache_read_tokens, 9);
+    assert_eq!(usage.cache_read_tokens, Some(9));
     assert_eq!(usage.cache_write_tokens, None);
     assert_eq!(usage.model.as_deref(), Some("model-d"));
 }
@@ -341,4 +341,140 @@ fn stream_usage_filters_malformed_and_out_of_window_lines() {
             .unwrap()
             .is_empty()
     );
+}
+
+fn devin_step(prompt: u64, completion: u64, cached: u64, cache_write: Option<u64>) -> Value {
+    let mut step = json!({
+        "source": "agent",
+        "model_name": "model-a",
+        "metrics": {"prompt_tokens": prompt, "completion_tokens": completion, "cached_tokens": cached},
+        "private": "text"
+    });
+    if let Some(cache_write) = cache_write {
+        step["metrics"]["extra"] = json!({"cache_creation_input_tokens": cache_write});
+    }
+    step
+}
+
+#[test]
+fn devin_system_prompt_first_turn_and_cache_write_are_counted() {
+    let tmp = TestDir::new("usage-devin-system");
+    let home = tmp.path().join("home");
+    let transcript = json!({
+        "session_id": "sess-system",
+        "steps": [
+            {"source": "system", "content": "private prompt file"},
+            devin_step(100, 20, 7, Some(5)),
+            devin_step(20, 1, 2, Some(1))
+        ]
+    });
+    write(
+        &home.join(".local/share/devin/cli/transcripts/sess-system.json"),
+        &transcript.to_string(),
+    );
+    let usage = read_turn_usage("devin", &home, "", "sess-system", "fallback").unwrap();
+    assert_eq!(usage.input_tokens, 105);
+    assert_eq!(usage.output_tokens, 21);
+    assert_eq!(usage.cache_read_tokens, Some(9));
+    assert_eq!(usage.cache_write_tokens, Some(6));
+}
+
+#[test]
+fn devin_user_boundary_excludes_system_first_turn_after_followup() {
+    let tmp = TestDir::new("usage-devin-followup");
+    let home = tmp.path().join("home");
+    let transcript = json!({
+        "session_id": "sess-follow",
+        "steps": [
+            {"source": "system", "content": "private prompt file"},
+            devin_step(100, 20, 7, Some(5)),
+            {"source": "user", "content": "private followup"},
+            devin_step(10, 5, 0, None)
+        ]
+    });
+    write(
+        &home.join(".local/share/devin/cli/transcripts/sess-follow.json"),
+        &transcript.to_string(),
+    );
+    let usage = read_turn_usage("devin", &home, "", "sess-follow", "fallback").unwrap();
+    assert_eq!(usage.input_tokens, 10);
+    assert_eq!(usage.output_tokens, 5);
+    assert_eq!(usage.cache_read_tokens, Some(0));
+    assert_eq!(usage.cache_write_tokens, None);
+}
+
+fn claude_usage_row(id: &str, input: u64, output: u64, read: u64, write: u64) -> Value {
+    json!({
+        "type": "assistant",
+        "requestId": format!("req-{id}"),
+        "message": {
+            "id": id,
+            "role": "assistant",
+            "model": "model-c",
+            "content": [{"type": "text", "text": "private answer"}],
+            "usage": {
+                "input_tokens": input,
+                "output_tokens": output,
+                "cache_read_input_tokens": read,
+                "cache_creation_input_tokens": write
+            }
+        }
+    })
+}
+
+#[test]
+fn claude_stream_duplicates_count_once_and_meta_rows_do_not_move_boundary() {
+    let tmp = TestDir::new("usage-claude-dupe");
+    let home = tmp.path().join("home");
+    let cwd = "/home/user/repo";
+    let lines = [
+        json!({"type":"user", "message":{"role":"user", "content":[{"type":"text","text":"private prompt"}]}}),
+        claude_usage_row("msg-1", 30, 6, 1, 2),
+        claude_usage_row("msg-1", 35, 7, 3, 4),
+        json!({"type":"user", "isMeta":true, "message":{"role":"user", "content":[{"type":"text","text":"synthetic"}]}}),
+        json!({"type":"user", "isCompactSummary":true, "message":{"role":"user", "content":[{"type":"text","text":"compact"}]}}),
+        claude_usage_row("msg-2", 10, 2, 0, 0),
+    ];
+    let text = lines
+        .iter()
+        .map(|v| v.to_string())
+        .collect::<Vec<_>>()
+        .join("\n")
+        + "\n";
+    write(
+        &home.join(".claude/projects/-home-user-repo/sess-claude.jsonl"),
+        &text,
+    );
+    let usage = read_turn_usage("claude", &home, cwd, "sess-claude", "fallback").unwrap();
+    assert_eq!(usage.input_tokens, 45);
+    assert_eq!(usage.output_tokens, 9);
+    assert_eq!(usage.cache_read_tokens, Some(3));
+    assert_eq!(usage.cache_write_tokens, Some(4));
+}
+
+#[test]
+fn malformed_runner_jsonl_waits_for_complete_rewrite() {
+    let tmp = TestDir::new("usage-jsonl-flush");
+    let home = tmp.path().join("home");
+    let cwd = "/home/user/repo";
+    let good = [
+        json!({"type":"message", "message":{"role":"user", "content":[{"type":"text","text":"private prompt"}]}}),
+        json!({"type":"message", "model":"model-b", "message":{"role":"assistant", "content":[{"type":"text","text":"private"}]}, "usage":{"inputTokens":20, "outputTokens":5, "cacheReadTokens":1, "cacheWriteTokens":3}}),
+    ]
+    .iter()
+    .map(|v| v.to_string())
+    .collect::<Vec<_>>()
+    .join("\n");
+    let path = home
+        .join(".commandcode/projects")
+        .join(crate::runners::cmd::slug(cwd))
+        .join("sess-flush.jsonl");
+    write(&path, &format!("{good}\n{{\"message\":"));
+    assert!(read_turn_usage("cmd", &home, cwd, "sess-flush", "fallback").is_none());
+    write(&path, &format!("{good}\n"));
+    let usage = read_turn_usage("cmd", &home, cwd, "sess-flush", "fallback").unwrap();
+    assert_eq!(usage.input_tokens, 16);
+    assert_eq!(usage.output_tokens, 5);
+    assert_eq!(usage.cache_read_tokens, Some(1));
+    assert_eq!(usage.cache_write_tokens, Some(3));
 }

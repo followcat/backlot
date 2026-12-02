@@ -4,7 +4,7 @@
 //! runners remain missing, so their token fields serialize as null rather
 //! than a fabricated zero.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::event::{Event, EventKind};
 use crate::state::{self, actor_task};
@@ -63,10 +63,14 @@ fn line_cost(
     let price = prices.get(&key)?;
     // Values are USD per million tokens. Because one dollar is 1e6 micros,
     // the same number is micro-USD per token.
-    let micros = line.input_tokens as f64 * price.input
-        + line.output_tokens as f64 * price.output
-        + line.cache_read_tokens as f64 * price.cache
-        + line.cache_write_tokens.unwrap_or(0) as f64 * price.cache_write;
+    let mut micros =
+        line.input_tokens as f64 * price.input + line.output_tokens as f64 * price.output;
+    if let Some(n) = line.cache_read_tokens.filter(|n| *n > 0) {
+        micros += n as f64 * price.cache_read?;
+    }
+    if let Some(n) = line.cache_write_tokens.filter(|n| *n > 0) {
+        micros += n as f64 * price.cache_write?;
+    }
     (micros.is_finite() && micros >= 0.0).then(|| micros.round() as u64)
 }
 
@@ -108,6 +112,35 @@ fn add_missing_role(tokens: &mut StudioTokensMetrics, role: &str) {
     );
 }
 
+/// Roles whose activity in the window means usage was expected, independent
+/// of whether the runner has a `UserPromptSubmit` hook. Ledger lifecycle
+/// events cover hookless runners; role-written ledger events cover active
+/// roles whose usage files are unreadable or unsupported.
+fn ledger_active_roles(
+    events: &[Event],
+    state: &state::StudioState,
+    since_ms: Option<u64>,
+) -> BTreeSet<String> {
+    let mut out = BTreeSet::new();
+    for event in events {
+        if !super::in_window(event.ts_ms, since_ms) {
+            continue;
+        }
+        match &event.kind {
+            EventKind::RoleStarted { role, .. }
+            | EventKind::RoleResumed { role, .. }
+            | EventKind::RoleSession { role, .. } => {
+                out.insert(role.clone());
+            }
+            _ => {}
+        }
+        if state.roles.contains_key(&event.by.role) {
+            out.insert(event.by.role.clone());
+        }
+    }
+    out
+}
+
 /// Compute per-role and role-bucket token metrics for one studio.
 pub(super) fn compute_tokens(
     events: &[Event],
@@ -136,12 +169,16 @@ pub(super) fn compute_tokens(
         );
     }
 
+    let mut expected = ledger_active_roles(events, state, since_ms);
     if let Some(signals) = signals {
         for sig in signals {
-            if sig.turns > 0 {
-                add_missing_role(&mut out, &sig.role);
+            if sig.turns > 0 || sig.tool_calls > 0 || sig.activity > 0 {
+                expected.insert(sig.role.clone());
             }
         }
+    }
+    for role in expected {
+        add_missing_role(&mut out, &role);
     }
 
     // Fold each literal role exactly once into its bucket and the total.
