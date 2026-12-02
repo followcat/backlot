@@ -1,5 +1,49 @@
 # Studio progress
 
+## S1-b: actor orientation note (2026-12-03)
+
+- Done — `actor.md` now has one contiguous `{orientation}` insertion point immediately after the
+  member lines and before the actor rules. Writable build actors render a compact `## Studio
+  orientation` section there; producer, director, writer, supervisor, audit and read-only actor
+  prompts do not gain it. The section names the acceptance/requirement entry points, `backlot
+  status`, `backlot guide <topic>`, small conventional commits, declared checks by exact name and
+  exact `backlot check-run <name>` form, the no-private-data rule with neutral names, and the four
+  studio traps: stale shared build caches, private data, env-prefixed absolute-path build commands
+  triggering Command Code permission prompts, and toolchain-pin evidence. The Rust pin and shared
+  `CARGO_TARGET_DIR` are read from declared check commands when present, so non-Rust studios do not
+  inherit a hard-coded backlot-only pin. Approved repo notes are read from the machine-local approved
+  note store for the studio's real source repositories (workspace members resolve to their sources),
+  flattened as `- repo/entry: text`, whitespace-compacted, and inlined once. Machine actors read the
+  hub note store while their visible work/studio paths remain machine paths.
+- Cap and rendering — the whole `## Studio orientation` section, including its heading, fixed
+  guidance, declared-check list and approved notes, is capped at 2,000 bytes. Notes use the remaining
+  budget after the fixed/dynamic guidance rather than pasting unboundedly; large fixtures end with
+  `…[truncated]`, truncation is UTF-8-safe, check-list and extracted assignment values have their own
+  small caps, and curly braces in note text are flattened to parentheses so note content cannot become
+  a prompt placeholder. Director/writer prompts keep their existing `repo-notes.md` snapshot pointer;
+  actors neither paste the raw markdown file nor name that path.
+- Hash — the visible orientation field is hashed in a note-free canonical form. Adding or editing
+  approved repo notes therefore leaves `prompt_hash` unchanged under S1-a, while the fixed orientation
+  text, declared-check data, actor template bytes and non-notice-backed rendered inputs still move it.
+  Member and decision exclusions, the `# repository added` notice, and existing notice text are
+  unchanged.
+- AD-1 reading — post-install before/after evidence is unavailable in-role: live studio ledgers are
+  outside the actor work area and this binary is not the installed fleet binary. No real p50/p90
+  build-call reading is claimed here. The target remains p50 ≤ 135 and p90 ≤ 240 build calls per task
+  over the next post-install window; this entry uses only neutral fixtures. A real reading is due
+  outside the role after install/merge.
+- Measured: nine focused `actor_orientation_tests` pass, covering entry points, exact declared-check
+  names/commands, conventions, all four traps, the large-notes cap/truncation fixture, long dynamic
+  assignment values, UTF-8-safe truncation, placeholder-injection flattening, note-hash neutrality,
+  check-data hash movement, machine actors, non-actor regression and visible section placement. The
+  focused `prompts_tests` suite passes 48 of 48, including the S1-a member/decision/hash regressions,
+  the `# repository added` notice regression and non-actor prompt coverage. `backlot check-run fmt`,
+  `backlot check-run clippy` and `backlot check-run model-tests` are green.
+- Not verified: no live post-install AD-1 window exists yet. The broader user-approval `repo_note_tests`
+  flow still refuses user-only card application when run from inside an actor terminal (the intended
+  role guard); its new actor-rendering expectation is compile-covered and the same behavior is directly
+  covered by the git-free orientation and prompt fixtures above.
+
 ## S0b-agy: agy usage reader (2026-12-03)
 
 - Done — AD-3 for agy: a new `backlot-stage/src/usage_agy.rs` reads only
