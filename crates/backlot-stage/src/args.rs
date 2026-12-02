@@ -290,6 +290,11 @@ pub enum Cmd {
     /// `studio check add|remove`: user-only addition or removal of a
     /// single stage check on `studio.cast`.
     StudioCheck(crate::args_studio_check::CheckCmd),
+    /// `check-run [<name>]`: run the studio's declared `[[checks]]`
+    /// inside the caller's work area without appending to `events.jsonl`.
+    CheckRun {
+        name: Option<String>,
+    },
     StudioCoach {
         muted: bool,
         reason: Option<String>,
@@ -903,6 +908,7 @@ pub fn parse(args: &[String]) -> Result<(Common, Cmd), Fail> {
         "skill" => args_skill::skill(&mut common, &mut it),
         "runners" => args_studio::runners(&mut common, &mut it),
         "repos" => args_studio::repos(&mut common, &mut it),
+        "check-run" => crate::args_studio_check::check_run(&mut common, &mut it),
         other => Err(usage(format!("unknown command '{other}'"), U_STATUS)),
     }
 }

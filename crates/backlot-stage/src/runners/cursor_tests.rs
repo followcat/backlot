@@ -61,6 +61,7 @@ fn rules_per_role() {
         "Shell(wc)",
         "Shell(head)",
         "Shell(backlot msg show)",
+        "Shell(backlot check-run)",
     ];
     let director: Vec<String> = std::iter::once("Shell(backlot)".to_string())
         .chain(read_only.iter().map(|r| r.to_string()))

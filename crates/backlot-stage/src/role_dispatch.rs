@@ -101,6 +101,7 @@ fn verb_name(cmd: &Cmd) -> &'static str {
         Cmd::Digest { .. } => "digest",
         Cmd::Runners { .. } => "runners",
         Cmd::Repos { .. } => "repos",
+        Cmd::CheckRun { .. } => "check-run",
         Cmd::StudioList { .. } => "studio list",
         Cmd::StudioMigrate { .. } => "studio migrate",
         _ => "this command",
