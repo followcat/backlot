@@ -21,6 +21,12 @@ v0.1.20), see [hc-tui's changelog](https://github.com/followcat/hc-tui/blob/main
 
 - `studio cast set` and `studio check add` now refuse `[[checks]]` in multi-repository and no-git studios, where the stage can't run them.
 
+## 0.6.10 — 2026-12-02
+
+### Fixed
+
+- **The stage and server no longer crash on a clock followed by non-ASCII text on a role's screen.** Screen normalisation sliced two bytes after a clock such as `17:52 已完成` to look for `AM`/`PM`, which panicked inside a multi-byte character and ended the whole server.
+
 ## 0.6.9 — 2026-12-02
 
 ### Fixed

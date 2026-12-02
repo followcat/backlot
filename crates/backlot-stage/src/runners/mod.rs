@@ -29,6 +29,8 @@ mod fake;
 pub(crate) mod hook_files;
 pub(crate) mod normalise;
 mod normalise_strip;
+#[cfg(test)]
+mod normalise_strip_tests;
 pub mod opencode;
 mod probe;
 pub(crate) mod prompt;
