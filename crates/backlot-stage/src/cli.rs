@@ -504,6 +504,11 @@ pub(crate) fn exec_event(
             "a recast is the user's — BACKLOT_ROLE is set",
         ));
     }
+    if matches!(cmd, Cmd::StudioMemberAdd { .. }) && env.get("BACKLOT_ROLE").is_some() {
+        return Err(Fail::refused(
+            "adding a repository to a studio is the user's — BACKLOT_ROLE is set",
+        ));
+    }
     let caller = match &cmd {
         // `studio new` runs before any role terminal exists; the user
         // records it (`--as`/`BACKLOT_ROLE` may still override).
@@ -511,6 +516,7 @@ pub(crate) fn exec_event(
         | Cmd::Recast { .. }
         | Cmd::StudioCast(crate::args::CastCmd::Set { .. })
         | Cmd::StudioCheck(_)
+        | Cmd::StudioMemberAdd { .. }
         | Cmd::StudioCoach { .. }
         | Cmd::StudioHold { .. }
         | Cmd::StudioUnhold
@@ -803,6 +809,15 @@ pub(crate) fn exec_event(
             base, env, &caller, &file, dry_run, json,
         )?)),
         Cmd::StudioCheck(ccmd) => Some(crate::studio_check::run(base, env, &caller, ccmd)?),
+        Cmd::StudioMemberAdd {
+            member,
+            new_repo,
+            reason,
+            dry_run,
+            json,
+        } => Some(crate::studio_member::run(
+            base, env, &caller, member, new_repo, reason, dry_run, json,
+        )?),
         Cmd::TaskState { change, reason }
             if matches!(
                 change,

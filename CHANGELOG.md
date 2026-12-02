@@ -10,6 +10,17 @@ v0.1.20), see [hc-tui's changelog](https://github.com/followcat/hc-tui/blob/main
 
 ## Unreleased
 
+### Added
+
+- **Add a repository to a running studio.** `backlot studio member add --member <path> --reason <why>` (or `--new-repo <name>`)
+  adds one repository to a studio started with `--member`, without restarting anything: running tasks, the director and
+  the integration area get it at once, and the roles are told. Only you can run it. If any step fails, only what the
+  command created is removed. A studio started with `--repo` still can't take a second repository.
+
+### Fixed
+
+- `studio cast set` and `studio check add` now refuse `[[checks]]` in multi-repository and no-git studios, where the stage can't run them.
+
 ## 0.6.10 — 2026-12-02
 
 ### Fixed

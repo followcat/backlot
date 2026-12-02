@@ -120,6 +120,7 @@ mod liveness_work;
 mod machine_backlot;
 mod machine_install;
 mod machine_line;
+mod member_add_ops;
 mod members;
 mod members_ops;
 mod metrics_cli;
@@ -205,6 +206,11 @@ mod studio_cast;
 mod studio_check;
 mod studio_fmt;
 mod studio_list;
+mod studio_member;
+#[cfg(test)]
+mod studio_member_task_tests;
+#[cfg(test)]
+mod studio_member_tests;
 mod studio_mirror;
 mod sub_thread;
 mod supervise;

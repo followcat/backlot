@@ -748,6 +748,27 @@ pub struct RoleLastEvent {
     pub kind: String,
 }
 
+/// One `studio.member_added` fact retained for notices, audit and
+/// card idempotence. The member itself lives on `StudioConfig.members`;
+/// this record carries the event-local metadata the reducer otherwise
+/// could not expose.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MemberAddedRecord {
+    pub seq: u64,
+    pub name: String,
+    pub path: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub git_ref: Option<String>,
+    pub base_sha: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub new_repo: bool,
+    pub reason: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub card: Option<String>,
+}
+
 /// A whole studio folded from its log.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct StudioState {
@@ -810,6 +831,9 @@ pub struct StudioState {
     /// carried the change out — the gate's "already done" key.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cast_card: Option<String>,
+    /// Repositories added after creation, in ledger order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub member_additions: Vec<MemberAddedRecord>,
     /// seq → what the event touched, for corrections and links.
     #[serde(default)]
     pub targets: BTreeMap<u64, SeqTarget>,

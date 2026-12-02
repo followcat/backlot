@@ -367,6 +367,7 @@ fn backlot_person_only_rule(args: &[String]) -> Option<&'static str> {
     match (sub, action) {
         ("server", "run" | "start" | "stop" | "adopt" | "service") => Some("server control"),
         ("machine", "install") => Some("machine install"),
+        ("studio", "member") => Some("studio member add"),
         _ => None,
     }
 }

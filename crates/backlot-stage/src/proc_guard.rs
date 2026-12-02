@@ -53,6 +53,7 @@ pub(crate) enum CliVerb<'a> {
     HollywoodControl,
     DesignSign,
     StudioCheck,
+    StudioMember,
     StudioCoach,
     RepoNoteAdmin,
     HouseRuleAdmin,
@@ -255,6 +256,12 @@ pub(crate) fn check_cli_gate_with(
             common,
             "changing studio checks is the user's call",
         ),
+        CliVerb::StudioMember => enforce_user_only_gate(
+            env_role,
+            anc.as_ref(),
+            common,
+            "adding a repository to a studio is the user's call",
+        ),
         CliVerb::StudioCoach => enforce_user_only_gate(
             env_role,
             anc.as_ref(),
@@ -430,6 +437,9 @@ fn check_backlot_args(args: &[String], role: Option<&str>) -> Option<String> {
             Some("switching hollywood is the person's (backlot hollywood switch|setup)".into())
         }
         ["design", "sign", ..] => Some("self-approval blocked (backlot design sign)".into()),
+        ["studio", "member", ..] => {
+            Some("adding a repository to a studio is the person's (backlot studio member)".into())
+        }
         ["approve", ..] => {
             if !matches!(role, Some("producer" | "director")) {
                 return Some("self-approval blocked (backlot approve)".into());

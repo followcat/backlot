@@ -1184,6 +1184,9 @@ pub fn build(caller: &Caller, cmd: Cmd, env: &Env, base: &Path) -> Result<Pendin
         // terminal, naming them. A studio with no requirement and no
         // tasks refuses unless `--force` — an accidental finish of a
         // just-made studio (L5).
+        Cmd::StudioMemberAdd { .. } => {
+            Err(Fail::refused("internal: studio member add is handled before commands::build"))
+        }
         Cmd::StudioFinish { reason, force } => studio_finish_build(by, reason, force),
         Cmd::StudioReopen { reason } => {
             // Reopening is the person's: a role terminal cannot do it,
