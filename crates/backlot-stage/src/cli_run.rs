@@ -365,6 +365,9 @@ pub(crate) fn run_stdin_with_host(
     if let Some(out) = crate::hwood_read::read(&common, &cmd, env, &base) {
         return out;
     }
+    if let Cmd::CheckRun { name } = cmd {
+        return crate::check_cmd::run(&common, env, &base, name.as_deref());
+    }
     exec_event(common, cmd, env, &base)
 }
 

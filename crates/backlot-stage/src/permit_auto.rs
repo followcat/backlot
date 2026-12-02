@@ -96,10 +96,13 @@ pub(crate) fn covering_shell_grants_in(
     for segment in derived {
         // Step 2's provably read-only classifier owns the fixed shell
         // readers now: their file arguments must stay inside the role's
-        // roots. `backlot msg show` is the one remaining fixed command —
-        // it is backlot's own ledger reader, not a filesystem glob.
+        // roots. `backlot msg show` and `backlot check-run` are the remaining
+        // fixed commands — backlot's own ledger reader and declared-check runner.
         if fixed_covers(&segment.rule)
-            && crate::permit_cmd::strip_git_location(&segment.rule) == "backlot msg show"
+            && matches!(
+                crate::permit_cmd::strip_git_location(&segment.rule).as_str(),
+                "backlot msg show" | "backlot check-run"
+            )
         {
             continue;
         }

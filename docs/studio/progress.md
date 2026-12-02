@@ -1,5 +1,31 @@
 # Studio progress
 
+## Slice 2a: check-run, progress timing rule, and director task sizing (2026-12-02)
+
+- **Done — `backlot check-run [<name>]` (`check_cmd.rs`):** runs all declared `[[checks]]` in
+  declared order, or one named check, inside the caller's work area (`work/<task>` for actors,
+  `work/integration` for the director; refused outside a work area) reusing `checkrun` (`sh -c`,
+  TERM → 5s KILL) and `checks::env_for` (`check_env`) plus `expect`/`min_matches` validation. Full
+  raw output is written to `roles/<role>/check-runs/<unix-ms>-<name>.log` with per-role rotation
+  keeping the 20 newest logs; printed output per check stays within 6 KB (status, duration, up to
+  40 matching failure lines on failure, last 60 lines, and full log path); non-zero exit if any
+  check fails; zero ledger writes (`events.jsonl` untouched). Added `"check-run"` to `COMMANDS` and
+  `"backlot check-run"` to `runners::READ_ONLY` + `permit_auto::covering_shell_grants_in` (so Claude
+  Code, Cursor, Command Code, Cline, and Devin pre-allow it without adding an arbitrary `-- <cmd>`
+  escape).
+- **Done — prompts (`actor.md`, `director.md`, `producer.md`, `writer.md`, `supervisor.md`,
+  `hollywood.md`, `prompts.rs`):**
+  - Added `{#checks}` conditional section in `actor.md` (shown only to writable actors when
+    `[[checks]]` are declared) and integration guidance in `director.md` pointing roles at
+    `backlot check-run`.
+  - Replaced `"at each step boundary"` everywhere (including `hollywood.md`, removing its internal
+    contradiction) with `"Run `backlot progress \"<what>\"` before long or multi-step work, and
+    once at the end of a turn in which you ran no other `backlot` command."` Because any other
+    `backlot` call updates `state.last_by_role`, `wanted::tell_holds`, nudges (`nudge.rs`), stall
+    detection (`stall.rs`), and `steps` remain intact while cutting redundant `progress` calls.
+  - Added three-sentence task sizing guidance to `director.md` (~200 tool calls, 4–6 files,
+    small shared prerequisite tasks via `--depends-on`, and exact targeted test commands).
+
 ## Sx: the producer hears every review verdict (2026-11-30)
 
 - Done: every `task.reviewed` whose reviewer is not the producer now owes the producer a

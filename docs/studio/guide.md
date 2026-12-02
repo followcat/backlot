@@ -211,7 +211,7 @@ timeout_s = 120
 | `mode` | Optional. `standard` is the default. `experimental` (R14) marks the studio an experimental production — `backlot studio new --mode` overrides it, the wizard and the New Studio dialog offer both, each role's prompt gains research-level guidance (hypotheses, competing variants, honest negatives), a task may be created with no recorded requirement for direct-to-task exploration, and `status` plus the dock/sheet flag it `[experimental]`/`exp`. |
 | `design_gate` | Optional opening design policy: `"required"` (the default for new studios) or `"off"`. Historical studios whose `studio.created` event predates `design_gate` keep `"off"`; set `design_gate = "off"` in `cast.toml` or apply it later with `backlot studio cast set` to skip the opening design discussion for a studio. |
 | `check_env` | Optional list of stage environment names a check may see, valued from the stage's own environment. Names that could carry identity or credentials — `BACKLOT_*`, `HC_*`, proxies — are refused at `studio new`. |
-| `[[checks]]` | One table per check the stage runs itself on every delivery: `name`, the `run` command (`sh -c` in a detached worktree at the delivery's tip, under a stripped environment), `timeout_s` — past it the run is TERM'd, then KILL'd five seconds later — plus optional `expect` (regex) and `min_matches` (`>= 1`, default `1` when `expect` is set) so exit-0 no-ops record `expect_failed` instead of a false green. Results land as `task.checked`; an accepting review waits for them and names each failure in its conclusion. Checks can also be proposed at opening design (`design write --checks-file`) and activated atomically on sign-off (`design sign`), or added/removed live via `studio check add|remove` (`origin = "user"`). A single-repository feature — refused on a workspace or no-git studio. |
+| `[[checks]]` | One table per check the stage runs itself on every delivery: `name`, the `run` command (`sh -c` in a detached worktree at the delivery's tip, under a stripped environment), `timeout_s` — past it the run is TERM'd, then KILL'd five seconds later — plus optional `expect` (regex) and `min_matches` (`>= 1`, default `1` when `expect` is set) so exit-0 no-ops record `expect_failed` instead of a false green. Actors (in `work/<task>`) and the director (in `work/integration`) can run declared checks directly with `backlot check-run [<name>]` without appending to the ledger. Results of delivery checks land as `task.checked`; an accepting review waits for them and names each failure in its conclusion. Checks can also be proposed at opening design (`design write --checks-file`) and activated atomically on sign-off (`design sign`), or added/removed live via `studio check add|remove` (`origin = "user"`). A single-repository feature — refused on a workspace or no-git studio. |
 | `[push]` | Optional outward push policy (`policy = "recorded" | "any" | "none"`, `protected_branches`, `allow_remotes`, `allow_tags`, `allow_gh_pr`; overrides also via `--push-*` flags or `[push]` in user config). Under the default `recorded` mode, non-protected branch pushes to remotes recorded at `studio new` pass directly, while protected branches, tags, other remotes, and `gh pr create` propose a user card; force pushes and `core.*` overrides stay refused. |
 
 The three fixed roles and every `[[candidates]]` entry each need `runner`, `model` and
@@ -543,7 +543,7 @@ backlot --remote host-b --session work status --studio acme-shop --json
 read forwarding; the remote command uses the endpoint's remote `--session` and never carries
 the local caller's `--as`, `--via` or `--server` flags.
 
-For each working role, `backlot status` adds `(live) · working <dur> · "<progress>" <age> ago · <running> <dur>` (omitting missing parts); `backlot status --json` includes `progress` (`{ text, kind, ts_ms }`), `recent_progress` (the role's newest five notes, newest first) and live descendant `running` (`{ cmd, since_ms }`) per working role while leaving `doing` unchanged for older clients. Agents running inside a role terminal (`BACKLOT_ROLE` + `BACKLOT_STUDIO`, or `BACKLOT_ROLE=hollywood` onto `hollywood/events.jsonl`) can update their quoted `<progress>` note voluntarily at step boundaries — never required, never audited — via `backlot progress "running the parity suite"` (or `--file /home/user/note.md`, `--text "running the parity suite"`, or `--stdin`); calling `backlot progress "note"` outside a role environment fails with exit code 2 naming `BACKLOT_ROLE` / `BACKLOT_STUDIO`.
+For each working role, `backlot status` adds `(live) · working <dur> · "<progress>" <age> ago · <running> <dur>` (omitting missing parts); `backlot status --json` includes `progress` (`{ text, kind, ts_ms }`), `recent_progress` (the role's newest five notes, newest first) and live descendant `running` (`{ cmd, since_ms }`) per working role while leaving `doing` unchanged for older clients. Agents running inside a role terminal (`BACKLOT_ROLE` + `BACKLOT_STUDIO`, or `BACKLOT_ROLE=hollywood` onto `hollywood/events.jsonl`) can update their quoted `<progress>` note voluntarily before long or multi-step work, and once at the end of a turn in which they ran no other `backlot` command — never required, never audited — via `backlot progress "running the parity suite"` (or `--file /home/user/note.md`, `--text "running the parity suite"`, or `--stdin`); calling `backlot progress "note"` outside a role environment fails with exit code 2 naming `BACKLOT_ROLE` / `BACKLOT_STUDIO`.
 
 `backlot progress --kind finding|decision|milestone` says what the note is: a fact the role confirmed, the approach it settled on, or a milestone it reached. The kind defaults to `note` and a plain note writes no kind at all, so older ledgers and readers are unchanged. The studio document keeps each role's newest five notes as `recent_progress` and resets that trail when the role is recast or restarted fresh; the Lot shows it under the selected role row, with `◆` for a finding, `■` for a decision and `▣` for a milestone.
 
@@ -619,6 +619,15 @@ backlot design note --from user --text "Go with Option B" --studio acme-shop --a
 backlot design next --studio acme-shop --as producer
 backlot studio check add --name lint --run "cargo clippy -- -D warnings" --timeout 120 --preflight --studio acme-shop --as user
 ```
+
+Roles can also run declared checks directly before `deliver` or after merging in `work/integration`:
+
+```sh
+backlot check-run
+backlot check-run <name>
+```
+
+`backlot check-run [<name>]` runs all declared `[[checks]]` in order (or one named check) in the caller's work area (`work/<task>` for an actor, `work/integration` for the director; refused outside a work area) using `check_env`, `sh -c`, and `timeout_s`. It writes each raw log to `roles/<role>/check-runs/<unix-ms>-<name>.log` (keeping the 20 newest per role), prints at most 6 KB per check (name, status, duration, up to 40 matching failure lines on failure, last 60 lines, and full log path), exits non-zero if any check fails, and records nothing in `events.jsonl`.
 
 3. **Turn the gate off per studio:** Existing studios whose ledgers predate `design_gate` stay
    `"off"` unchanged. To disable the gate on a new or existing studio, set `design_gate = "off"` in
@@ -880,7 +889,7 @@ in the state directory.
   routed to you after a one-minute grace (see below).
 
 Read-only commands do not prompt at all: `git status`, `git log`, `git show`, `git diff`,
-`git branch --list`, `git branch --show-current`, `ls`, `rg`, `wc`, `head` and `backlot msg show`
+`git branch --list`, `git branch --show-current`, `ls`, `rg`, `wc`, `head`, `backlot msg show` and `backlot check-run`
 are pre-allowed for every role on every runner that has an allow list (`runners.md` says which). One plain command per
 shell call: a `cd x && git log`, a pipe or `git -C` does not match the rule and prompts.
 
@@ -1345,6 +1354,7 @@ archived studio, `studio restore` brings it back finished and it reopens the sam
 | `studio cast set --file <f> [--dry-run]` | Validates a cast file with `studio new --dry-run`'s runnable rules and, unless `--dry-run`, records it (preserving `design`/`user` origins on matching checks). A fixed role whose identity moved is recast in the same apply. | `studio.cast` (plus a `role.recast` per moved role) appended; the earlier events keep what they recorded. |
 | `studio check add --name <n> --run <cmd> [--timeout <s>] [--expect <re>] [--min-matches <k>] [--preflight]` | User-only (`--as user`, single-repo studios): adds a check with `origin = "user"` (or replaces/errors per name uniqueness; runs optional stripped-env preflight when `--preflight` is set). | `studio.cast` appended with the added check (`origin = "user"`). |
 | `studio check remove --name <n>` | User-only (`--as user`): removes a declared check by name from the studio's active checks. | `studio.cast` appended without the removed check. |
+| `check-run [<name>]` | Actor (in `work/<task>`) or director (in `work/integration`): runs all declared `[[checks]]` or `<name>` under `check_env` and `timeout_s`; prints <= 6 KB per check (status, duration, <= 40 failure lines, last 60 lines, log path), exits non-zero on failure. Refuses outside a work area. | Nothing appended to `events.jsonl`; raw logs rotated under `roles/<role>/check-runs/` (20 kept). |
 
 `studio restore` recreates no work areas: the studio comes back `finished` and `reopen` works from
 there. `prune` stays what it was — it never touches the ledger.

@@ -1244,29 +1244,43 @@ fn prompts_forbid_on_screen_questions() {
     assert!(HOLLYWOOD.contains("`backlot tell producer --file <file>`"));
 }
 
-/// D5: every role prompt instructs roles at each step boundary to run
-/// `backlot progress "<what you are doing now>"`, and every runner's base
-/// rules permit `backlot progress` for both studio roles and Hollywood.
+/// Every role prompt carries the turn-start / turn-end `backlot progress`
+/// rule, nothing keeps the obsolete "step boundary" phrasing, and every
+/// runner's base rules permit `backlot progress`.
 #[test]
 fn prompts_and_runners_cover_backlot_progress() {
+    const PROGRESS_RULE: &str = "Run `backlot progress \"<what>\"` before long or multi-step work, and once at the end of a turn in which you ran no other `backlot` command.";
     for (kind, name) in [
         (RoleKind::Producer, "producer"),
         (RoleKind::Writer, "writer"),
         (RoleKind::Director, "director"),
         (RoleKind::Actor, "actor"),
+        (RoleKind::Supervisor, "supervisor"),
     ] {
         let text = template(kind);
+        let flat = text.split_whitespace().collect::<Vec<_>>().join(" ");
         assert!(
-            text.contains("`backlot progress \"<what you are doing now>\"`"),
-            "{name}.md misses backlot progress sentence"
+            flat.contains(PROGRESS_RULE),
+            "{name}.md misses updated backlot progress sentence:\n{text}"
         );
         assert!(
-            text.contains("step boundary"),
-            "{name}.md misses step boundary wording"
+            !text.to_lowercase().contains("step boundary"),
+            "{name}.md must not keep step boundary wording"
         );
     }
-    assert!(HOLLYWOOD.contains("`backlot progress \"<what you are doing now>\"`"));
-    assert!(HOLLYWOOD.contains("step boundary"));
+    let hw_flat = HOLLYWOOD.split_whitespace().collect::<Vec<_>>().join(" ");
+    assert!(
+        hw_flat.contains(PROGRESS_RULE),
+        "hollywood.md misses updated backlot progress sentence"
+    );
+    assert!(
+        !HOLLYWOOD.to_lowercase().contains("step boundary"),
+        "hollywood.md must not keep step boundary wording"
+    );
+    assert!(
+        !HOLLYWOOD.contains("only before multi-step"),
+        "hollywood.md must not contradict its progress rule"
+    );
 
     // The writer, the director and the supervisor record findings and
     // decisions at key moments; an actor records milestones.
@@ -1560,7 +1574,7 @@ fn state_with_gate(design_gate: backlot_model::event::DesignGate) -> StudioState
 #[test]
 fn actor_template_and_render_stay_byte_identical_across_design_gates() {
     let raw = template(RoleKind::Actor);
-    assert_eq!(raw.len(), 5527, "actor.md size drifted");
+    assert_eq!(raw.len(), 5769, "actor.md size drifted");
     assert!(raw.contains(
         "Before `backlot deliver --report <file>` — especially after your session compacted — re-read `{acceptance}` and open again every `Binding: #<seq>` whose exact rule you rely on."
     ));
@@ -1671,19 +1685,19 @@ fn design_gate_off_omits_design_section_byte_identically() {
         (
             RoleKind::Producer,
             "producer",
-            10250usize,
+            10295usize,
             "`--false-positive` when the stop was a false alarm).\n",
         ),
         (
             RoleKind::Writer,
             "writer",
-            4360usize,
+            4352usize,
             "(`backlot tell user --text <note> --note`).\n",
         ),
         (
             RoleKind::Director,
             "director",
-            10210usize,
+            10619usize,
             "`--false-positive` if the alarm was false).\n",
         ),
     ] {
@@ -2023,5 +2037,101 @@ fn supervisor_trouble_prompts_render_with_supervisor_and_vanish_without() {
     assert!(
         sup_text.contains("backlot tell <role> --answer <seq> --file <file>"),
         "{sup_text}"
+    );
+}
+
+#[test]
+fn actor_check_run_appears_only_when_checks_declared() {
+    const LINE: &str = "Run the studio's checks with `backlot check-run` (or `backlot check-run <name>`): it prints a short result and saves the full log; open the log only for the part you need.";
+    let dir = tmp();
+
+    let no_checks_state = state_with_gate(backlot_model::event::DesignGate::Off);
+    let mut with_checks_state = state_with_gate(backlot_model::event::DesignGate::Off);
+    with_checks_state.studio.as_mut().unwrap().checks = vec![backlot_model::event::CheckDecl {
+        name: "unit".into(),
+        run: "cargo test".into(),
+        timeout_s: 300,
+        expect: None,
+        min_matches: None,
+        origin: backlot_model::event::CheckOrigin::Cast,
+    }];
+
+    let writable = start(RoleKind::Actor, "actor-t1-c1", Some("t1"));
+    let mut readonly = start(RoleKind::Actor, "actor-t2-c1", Some("t2"));
+    readonly.actor.permission_profile = "readonly".into();
+
+    let no_checks_text =
+        fs::read_to_string(prepare(&dir, "acme-shop", &writable, &no_checks_state).unwrap())
+            .unwrap();
+    assert!(
+        !no_checks_text.contains("backlot check-run"),
+        "check-less actor prompt must omit check-run: {no_checks_text}"
+    );
+    assert!(!no_checks_text.contains("{#checks}") && !no_checks_text.contains("{/checks}"));
+
+    let with_checks_text =
+        fs::read_to_string(prepare(&dir, "acme-shop", &writable, &with_checks_state).unwrap())
+            .unwrap();
+    let flat = with_checks_text
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    assert!(
+        flat.contains(LINE),
+        "checked actor prompt missing check-run instruction:\n{with_checks_text}"
+    );
+    assert!(!with_checks_text.contains("{#checks}") && !with_checks_text.contains("{/checks}"));
+
+    let readonly_text =
+        fs::read_to_string(prepare(&dir, "acme-shop", &readonly, &with_checks_state).unwrap())
+            .unwrap();
+    assert!(
+        !readonly_text.contains("backlot check-run"),
+        "readonly actor prompt must omit check-run: {readonly_text}"
+    );
+}
+
+#[test]
+fn director_prompt_covers_check_run_and_task_sizing() {
+    let dir = tmp();
+    let st = start(RoleKind::Director, "director", None);
+    let no_checks = state_with_gate(backlot_model::event::DesignGate::Off);
+    let bare = fs::read_to_string(prepare(&dir, "acme-shop", &st, &no_checks).unwrap()).unwrap();
+    assert!(
+        !bare.contains("backlot check-run"),
+        "check-less director prompt must omit check-run: {bare}"
+    );
+    assert!(!bare.contains("{#checks}") && !bare.contains("{/checks}"));
+    let mut state = state_with_gate(backlot_model::event::DesignGate::Off);
+    state.studio.as_mut().unwrap().checks = vec![backlot_model::event::CheckDecl {
+        name: "unit".into(),
+        run: "cargo test".into(),
+        timeout_s: 300,
+        expect: None,
+        min_matches: None,
+        origin: backlot_model::event::CheckOrigin::Cast,
+    }];
+    let text = fs::read_to_string(prepare(&dir, "acme-shop", &st, &state).unwrap()).unwrap();
+    assert!(!text.contains("{#checks}") && !text.contains("{/checks}"));
+    let flat = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    assert!(
+        flat.contains("Run the studio's checks with `backlot check-run` (or `backlot check-run <name>`): it prints a short result and saves the full log; open the log only for the part you need."),
+        "director misses check-run guidance:\n{text}"
+    );
+    assert!(
+        flat.contains("200 tool calls"),
+        "misses ~200 tool calls: {text}"
+    );
+    assert!(
+        flat.contains("4–6 files") || flat.contains("4-6 files"),
+        "misses 4-6 files guidance: {text}"
+    );
+    assert!(
+        flat.contains("--depends-on"),
+        "misses --depends-on prerequisite guidance: {text}"
+    );
+    assert!(
+        flat.contains("targeted test command"),
+        "misses targeted test command guidance: {text}"
     );
 }

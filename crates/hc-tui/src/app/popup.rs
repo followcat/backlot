@@ -19,6 +19,16 @@ pub(super) fn popup_fit(pane: &mut Pane, geometry: crate::popup_size::PopupResol
     pane.allocated(geometry.terminal_cols, geometry.terminal_rows);
 }
 
+fn vt_scroll_metrics(vt: &hc_vt::Vt) -> Option<crate::chrome::scroll::ScrollMetrics> {
+    let state = vt.scrollbar()?;
+    let maximum = state.total.saturating_sub(state.len) as usize;
+    Some(crate::chrome::scroll::ScrollMetrics {
+        offset_from_bottom: maximum.saturating_sub(state.offset as usize),
+        max_offset_from_bottom: maximum,
+        viewport_rows: state.len as usize,
+    })
+}
+
 fn popup_dimensions(
     live: &crate::config::LiveKeybindConfig,
     popup: &PopupState,
@@ -294,6 +304,21 @@ impl App {
         self.chrome_layout(self.area.0, self.area.1).pane_surface
     }
 
+    /// The whole host window. Persistent floats deliberately resolve and
+    /// center their geometry here, so a percentage is a share of the
+    /// window and the float may cover the sidebar and tab chrome.
+    pub(super) fn float_area(&self) -> Rect {
+        Rect::new(0, 0, self.area.0, self.area.1)
+    }
+
+    fn popup_geometry_area(&self, persistent: bool) -> Rect {
+        if persistent {
+            self.float_area()
+        } else {
+            self.frame_area()
+        }
+    }
+
     /// Close the popup: detach and kill the owned terminal — the
     /// reference's `close_popup_pane` drops the runtime; the core's
     /// equivalent is `terminal.kill` on the `hc-tui.popup` child.
@@ -431,8 +456,15 @@ impl App {
     /// Keep the shown popup and hidden float leases matched to `area` and
     /// the current bindings; clears popup selection only when the shown
     /// popup's terminal size changes.
-    pub(super) fn sync_popup_geometry(&mut self, area: Rect) {
+    pub(super) fn sync_popup_geometry(&mut self) {
+        let frame_area = self.frame_area();
+        let float_area = self.float_area();
         if let Some(popup) = self.popup.as_mut() {
+            let area = if popup.persistent {
+                float_area
+            } else {
+                frame_area
+            };
             let (width, height) = popup_dimensions(&self.live, popup);
             popup.width = width;
             popup.height = height;
@@ -444,15 +476,14 @@ impl App {
                 }
             }
         }
-        self.floats_resize(area);
+        self.floats_resize(float_area);
     }
 
     /// Re-resolve geometry on a host resize or config reload and refit
     /// both the shown popup and hidden float leases.
     pub(super) fn popup_resize(&mut self) {
         self.popup_selection = None;
-        let area = self.frame_area();
-        self.sync_popup_geometry(area);
+        self.sync_popup_geometry();
     }
 
     /// Send a host mouse event to the popup terminal — the reference's
@@ -562,7 +593,65 @@ impl App {
                     | MouseEventKind::ScrollDown
                     | MouseEventKind::ScrollLeft
                     | MouseEventKind::ScrollRight => {
-                        self.send_popup_mouse(&hit, *mouse);
+                        let persistent = self
+                            .popup
+                            .as_ref()
+                            .is_some_and(|popup| popup.persistent && popup.terminal == hit.pane_id);
+                        let mut report = true;
+                        let mut key = None;
+                        let mut delta = 0isize;
+                        if persistent {
+                            report = false;
+                            if let Some(vt) = self
+                                .popup
+                                .as_ref()
+                                .filter(|popup| popup.terminal == hit.pane_id)
+                                .and_then(|popup| popup.pane.vt_ref())
+                            {
+                                if vt.mouse_tracking() {
+                                    report = true;
+                                } else if vt.alt_screen().unwrap_or(false)
+                                    && vt.mode(1007).unwrap_or(false)
+                                {
+                                    key = match mouse.kind {
+                                        MouseEventKind::ScrollUp => Some(hc_vt::Key::ArrowUp),
+                                        MouseEventKind::ScrollDown => Some(hc_vt::Key::ArrowDown),
+                                        _ => None,
+                                    };
+                                } else {
+                                    delta = match mouse.kind {
+                                        MouseEventKind::ScrollUp => {
+                                            -(self.shell.mouse_scroll_lines as isize)
+                                        }
+                                        MouseEventKind::ScrollDown => {
+                                            self.shell.mouse_scroll_lines as isize
+                                        }
+                                        _ => 0,
+                                    };
+                                }
+                            }
+                        }
+                        if report {
+                            self.send_popup_mouse(&hit, *mouse);
+                        } else if let Some(key) = key {
+                            if let Some(popup) = self.popup.as_mut() {
+                                popup
+                                    .pane
+                                    .key(&super::input::TerminalKey::new(hc_vt::KeyInput {
+                                        key,
+                                        mods: hc_vt::Mods::NONE,
+                                        action: hc_vt::Action::Press,
+                                    }));
+                            }
+                        } else if delta != 0
+                            && let Some(vt) = self
+                                .popup
+                                .as_mut()
+                                .filter(|popup| popup.terminal == hit.pane_id)
+                                .and_then(|popup| popup.pane.vt())
+                        {
+                            vt.scroll_delta(delta);
+                        }
                     }
                     MouseEventKind::Up(_) | MouseEventKind::Drag(_) | MouseEventKind::Moved => {}
                 }
@@ -729,14 +818,15 @@ impl App {
                 }
             }
         }
+        let persistent = self.popup.as_ref().is_some_and(|p| p.persistent);
         let frame_area = self.frame_area();
+        let geometry_area = self.popup_geometry_area(persistent);
         let Some(geometry) = self.popup.as_ref().and_then(|p| {
             let (width, height) = popup_dimensions(&self.live, p);
-            resolve_popup_geometry(width, height, frame_area)
+            resolve_popup_geometry(width, height, geometry_area)
         }) else {
             return;
         };
-        let persistent = self.popup.as_ref().is_some_and(|p| p.persistent);
         if !dimmed_full {
             if persistent {
                 dim_backdrop_in(buf, frame_area, &self.shell.palette, backdrop, None);
@@ -753,7 +843,7 @@ impl App {
         paint_frame_clipped(
             buf,
             frame_geom,
-            frame_area,
+            geometry_area,
             border_fg,
             PopupChrome::Terminal,
             &self.shell.palette,
@@ -803,14 +893,27 @@ impl App {
             cell.modifier = Modifier::from_bits_truncate(cell.modifier.bits() & !0xf000);
         }
         let popup_terminal = popup.terminal.clone();
+        let scroll = popup.pane.vt_ref().and_then(vt_scroll_metrics);
         self.hit_map.popup = Some(crate::chrome::render::PaneHit {
             rect: geometry.outer,
-            inner_rect: inner,
+            inner_rect: if persistent { surface } else { inner },
             scrollbar_rect: None,
-            scroll: None,
-            pane_id: popup_terminal,
+            scroll,
+            pane_id: popup_terminal.clone(),
         });
-        self.render_popup_selection(buf, inner);
+        if persistent {
+            crate::chrome::selection_highlight::render_selection_highlight(
+                self.selection.as_ref(),
+                buf,
+                &popup_terminal,
+                surface,
+                scroll,
+                &self.shell.palette,
+                &self.host_facts.theme,
+            );
+        } else {
+            self.render_popup_selection(buf, inner);
+        }
         // The returned wish is surface-relative; shift into frame cells.
         self.want_cursor = super::draw::CursorWish {
             pos: wish.pos.map(|(x, y)| (surface.x + x, surface.y + y)),
