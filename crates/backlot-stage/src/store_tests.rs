@@ -116,6 +116,69 @@ fn torn_last_line_is_ignored_and_truncated() {
     assert_eq!(events[1].seq, 2);
 }
 
+/// A large clean ledger does not pay a whole-file read merely to prove
+/// its tail is newline-terminated: the append path scans only the last
+/// chunk. A torn tail in that same large ledger is still truncated.
+#[test]
+fn append_scans_only_the_tail_chunk_on_a_large_ledger() {
+    let dir = tmp();
+    seed_studio(&dir);
+    let path = dir.join("events.jsonl");
+    let mut log = String::from_utf8(fs::read(&path).unwrap()).unwrap();
+    let pad = "x".repeat(9000);
+    let mut seq = 2u64;
+    while log.len() < 1024 * 1024 {
+        log.push_str(&format!(
+            "{{\"v\":1,\"seq\":{seq},\"ts_ms\":1,\"by\":{{\"role\":\"writer\"}},\"kind\":\"message.queued\",\"to\":\"director\",\"about\":\"{pad}\"}}\n"
+        ));
+        seq += 1;
+    }
+    fs::write(&path, &log).unwrap();
+
+    ledger_perf_reset();
+    let event = append::<(), _>(&dir, |_, _seq| {
+        Ok(Pending {
+            event: msg("clean-large"),
+            files: Vec::new(),
+        })
+    })
+    .unwrap();
+    assert_eq!(event.seq, seq);
+    let scanned: u64 = ledger_perf_snapshot()
+        .values()
+        .map(|stats| stats.tail_scan_bytes)
+        .sum();
+    assert!(
+        scanned <= 64 * 1024,
+        "clean append scanned {scanned} bytes of a >1 MiB ledger"
+    );
+
+    // The same bound holds when the tail really is torn, and the partial
+    // bytes are removed before the next event is written.
+    let mut torn = String::from_utf8(fs::read(&path).unwrap()).unwrap();
+    torn.push_str("{\"seq\":999,partial");
+    fs::write(&path, torn).unwrap();
+    ledger_perf_reset();
+    let event = append::<(), _>(&dir, |_, _seq| {
+        Ok(Pending {
+            event: msg("torn-large"),
+            files: Vec::new(),
+        })
+    })
+    .unwrap();
+    assert_eq!(event.seq, seq + 1);
+    let scanned: u64 = ledger_perf_snapshot()
+        .values()
+        .map(|stats| stats.tail_scan_bytes)
+        .sum();
+    assert!(
+        scanned <= 64 * 1024,
+        "torn append scanned {scanned} bytes of a >1 MiB ledger"
+    );
+    let bytes = fs::read(&path).unwrap();
+    assert!(!bytes.windows(13).any(|w| w == b"\"seq\":999,partial"));
+}
+
 #[test]
 fn torn_first_line_truncates_to_empty() {
     let dir = tmp();

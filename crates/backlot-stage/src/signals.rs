@@ -11,7 +11,10 @@
 //! screen answers alone.
 
 use std::collections::BTreeMap;
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Mutex, OnceLock};
 
 use backlot_model::state::StudioState;
 use backlot_model::summary::Work;
@@ -25,6 +28,51 @@ pub const TAIL_BYTES: u64 = 16 * 1024;
 /// `--file`.
 pub fn signals_path(dir: &Path, role: &str) -> PathBuf {
     dir.join("roles").join(role).join("signals.jsonl")
+}
+
+#[derive(Debug, Clone)]
+struct TailCacheEntry {
+    len: u64,
+    mtime_ns: i64,
+    ctime_ns: i64,
+    text: String,
+}
+
+fn tail_cache() -> &'static Mutex<BTreeMap<PathBuf, TailCacheEntry>> {
+    static CACHE: OnceLock<Mutex<BTreeMap<PathBuf, TailCacheEntry>>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(BTreeMap::new()))
+}
+
+/// Test/measurement counters for the local tail cache.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct TailReadStats {
+    pub reads: u64,
+    pub hits: u64,
+    pub bytes_read: u64,
+}
+
+static TAIL_CACHE_ENABLED: AtomicBool = AtomicBool::new(true);
+static TAIL_READS: AtomicU64 = AtomicU64::new(0);
+static TAIL_HITS: AtomicU64 = AtomicU64::new(0);
+static TAIL_BYTES_READ: AtomicU64 = AtomicU64::new(0);
+
+#[cfg(test)]
+pub fn tail_cache_set_enabled(enabled: bool) {
+    TAIL_CACHE_ENABLED.store(enabled, Ordering::Relaxed);
+}
+
+pub fn tail_perf_reset() {
+    TAIL_READS.store(0, Ordering::Relaxed);
+    TAIL_HITS.store(0, Ordering::Relaxed);
+    TAIL_BYTES_READ.store(0, Ordering::Relaxed);
+}
+
+pub fn tail_perf_snapshot() -> TailReadStats {
+    TailReadStats {
+        reads: TAIL_READS.load(Ordering::Relaxed),
+        hits: TAIL_HITS.load(Ordering::Relaxed),
+        bytes_read: TAIL_BYTES_READ.load(Ordering::Relaxed),
+    }
 }
 
 /// The last line a session sent — the fields the stage uses.
@@ -80,25 +128,56 @@ impl Signal {
 /// dropped. A missing or unreadable file reads as empty.
 pub fn tail(path: &Path) -> String {
     use std::io::{Read, Seek, SeekFrom};
+    TAIL_READS.fetch_add(1, Ordering::Relaxed);
+    let Ok(meta) = std::fs::metadata(path) else {
+        return String::new();
+    };
+    let len = meta.len();
+    let mtime_ns = meta.mtime().max(0) * 1_000_000_000 + meta.mtime_nsec().max(0);
+    let ctime_ns = meta.ctime().max(0) * 1_000_000_000 + meta.ctime_nsec().max(0);
+    if TAIL_CACHE_ENABLED.load(Ordering::Relaxed)
+        && let Ok(cache) = tail_cache().lock()
+        && let Some(cached) = cache.get(path)
+        && cached.len == len
+        && cached.mtime_ns == mtime_ns
+        && cached.ctime_ns == ctime_ns
+    {
+        TAIL_HITS.fetch_add(1, Ordering::Relaxed);
+        return cached.text.clone();
+    }
+
     let Ok(mut f) = std::fs::File::open(path) else {
         return String::new();
     };
-    let start = f
-        .metadata()
-        .map(|m| m.len().saturating_sub(TAIL_BYTES))
-        .unwrap_or(0);
+    let start = len.saturating_sub(TAIL_BYTES);
     let mut buf = Vec::new();
     if f.seek(SeekFrom::Start(start)).is_err() || f.read_to_end(&mut buf).is_err() {
         return String::new();
     }
+    TAIL_BYTES_READ.fetch_add(buf.len() as u64, Ordering::Relaxed);
     let text = String::from_utf8_lossy(&buf);
-    if start == 0 {
-        return text.into_owned();
+    let text = if start == 0 {
+        text.into_owned()
+    } else {
+        match text.find('\n') {
+            Some(i) => text[i + 1..].to_string(),
+            None => String::new(),
+        }
+    };
+    if TAIL_CACHE_ENABLED.load(Ordering::Relaxed)
+        && let Ok(mut cache) = tail_cache().lock()
+    {
+        cache.insert(
+            path.to_path_buf(),
+            TailCacheEntry {
+                len,
+                mtime_ns,
+                ctime_ns,
+                text: text.clone(),
+            },
+        );
     }
-    match text.find('\n') {
-        Some(i) => text[i + 1..].to_string(),
-        None => String::new(),
-    }
+    text
 }
 
 /// A machine signals read's verdict (B4 slice 4).

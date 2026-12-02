@@ -429,6 +429,7 @@ pub(crate) struct LedgerReadStats {
     pub bytes_read: u64,
     pub events_parsed: u64,
     pub events_reduced: u64,
+    pub tail_scan_bytes: u64,
     pub nanos: u64,
 }
 
@@ -472,6 +473,54 @@ fn ledger_perf_record(
         stats.events_reduced += reduced as u64;
         stats.nanos += started.elapsed().as_nanos().min(u64::MAX as u128) as u64;
     });
+}
+
+fn ledger_perf_tail_scan(site: &Location<'_>, bytes: usize) {
+    LEDGER_PERF.with(|perf| {
+        let mut perf = perf.borrow_mut();
+        let stats = perf
+            .entry(format!("{}:{}", site.file(), site.line()))
+            .or_default();
+        stats.tail_scan_bytes += bytes as u64;
+    });
+}
+
+const APPEND_TAIL_SCAN_CHUNK: u64 = 64 * 1024;
+
+/// The length of the complete-line prefix and the bytes inspected to
+/// prove it. Normal ledger lines are far below one chunk; a pathological
+/// line longer than the chunk walks backwards so truncation keeps its
+/// old exact semantics.
+fn complete_prefix_len(path: &Path) -> io::Result<(u64, usize)> {
+    let mut file = match File::open(path) {
+        Ok(file) => file,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok((0, 0)),
+        Err(e) => return Err(e),
+    };
+    let len = file.metadata()?.len();
+    if len == 0 {
+        return Ok((0, 0));
+    }
+    let mut end = len;
+    let mut scanned = 0usize;
+    loop {
+        let start = end.saturating_sub(APPEND_TAIL_SCAN_CHUNK);
+        let take = (end - start) as usize;
+        file.seek(io::SeekFrom::Start(start))?;
+        let mut bytes = vec![0; take];
+        file.read_exact(&mut bytes)?;
+        scanned += take;
+        if bytes.ends_with(b"\n") {
+            return Ok((len, scanned));
+        }
+        if let Some(pos) = bytes.iter().rposition(|b| *b == b'\n') {
+            return Ok((start + pos as u64 + 1, scanned));
+        }
+        if start == 0 {
+            return Ok((0, scanned));
+        }
+        end = start;
+    }
 }
 
 /// Load a ledger's reduced state through the process-local append-only
@@ -749,22 +798,13 @@ where
     fs::create_dir_all(dir)?;
     let _lock = take_lock(dir)?;
     let events_path = dir.join("events.jsonl");
-    let bytes = match fs::read(&events_path) {
-        Ok(b) => b,
-        Err(e) if e.kind() == io::ErrorKind::NotFound => Vec::new(),
-        Err(e) => return Err(StoreError::Io(e)),
-    };
-    // Truncate a torn tail before anything else uses the log.
-    let keep = if bytes.is_empty() || bytes.ends_with(b"\n") {
-        bytes.len() as u64
-    } else {
-        bytes
-            .iter()
-            .rposition(|b| *b == b'\n')
-            .map(|p| (p + 1) as u64)
-            .unwrap_or(0)
-    };
-    if keep < bytes.len() as u64 {
+    // Truncate a torn tail before anything else uses the log, inspecting
+    // only the tail window in the ordinary case rather than the whole log.
+    let scan_site = Location::caller();
+    let (keep, scanned) = complete_prefix_len(&events_path)?;
+    ledger_perf_tail_scan(scan_site, scanned);
+    let len = fs::metadata(&events_path).map(|m| m.len()).unwrap_or(0);
+    if keep < len {
         OpenOptions::new()
             .write(true)
             .open(&events_path)?
