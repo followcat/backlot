@@ -153,6 +153,15 @@ fn in_use(base: Option<&Path>) -> std::collections::BTreeMap<PathBuf, String> {
                 map.insert(canonical, name.clone());
             }
         }
+        // Conversion and member addition keep the materialized paths in
+        // `cfg`, while the person's real source checkouts live in the
+        // conversion/member-add facts and the workspace manifest. Those
+        // sources are still bound and must not be offered as free repos.
+        for source in crate::repo_note_members::member_sources(&state, &dir).values() {
+            if let Ok(canonical) = PathBuf::from(source).canonicalize() {
+                map.insert(canonical, name.clone());
+            }
+        }
     }
     map
 }

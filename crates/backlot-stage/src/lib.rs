@@ -121,6 +121,9 @@ mod machine_backlot;
 mod machine_install;
 mod machine_line;
 mod member_add_ops;
+mod member_convert_guard;
+mod member_convert_ops;
+mod member_convert_preflight;
 mod members;
 mod members_ops;
 mod metrics_cli;
@@ -171,6 +174,7 @@ mod relabel;
 mod remote_git;
 pub mod render;
 mod repo_note;
+mod repo_note_members;
 mod repos;
 mod restore;
 mod role_client;
@@ -204,6 +208,16 @@ mod stdin_stage;
 pub mod store;
 mod studio_cast;
 mod studio_check;
+#[cfg(test)]
+mod studio_convert_push_tests;
+#[cfg(test)]
+mod studio_convert_refusal_tests;
+#[cfg(test)]
+mod studio_convert_rollback_tests;
+#[cfg(test)]
+mod studio_convert_testkit;
+#[cfg(test)]
+mod studio_convert_tests;
 mod studio_fmt;
 mod studio_list;
 mod studio_member;

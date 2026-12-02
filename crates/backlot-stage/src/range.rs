@@ -132,6 +132,8 @@ pub fn check_range_with(
         };
         let members: Vec<String> = match &member {
             Some(m) => vec![m.clone()],
+            // A new delivery's bare range is probed in every member's task
+            // worktree; what gets recorded is always `<member>:<sha>`.
             None => cfg
                 .members
                 .iter()
@@ -364,14 +366,19 @@ pub fn check_dependencies_with(
         };
         for part in commits.split(',') {
             let (member, end) = range_part(part);
-            let work = match member {
+            // Bare legacy ranges belong to the original repository, kept as
+            // the first workspace member by conversion.
+            let member = member
+                .map(str::to_string)
+                .or_else(|| cfg.members.first().map(|m| leaf(m)));
+            let work = match member.as_deref() {
                 Some(m) => dir.join("work").join("integration").join(m),
                 None => dir.join("work").join("integration"),
             };
             let area = if work.is_dir() {
                 work
             } else {
-                match member {
+                match member.as_deref() {
                     Some(m) => cfg
                         .members
                         .iter()

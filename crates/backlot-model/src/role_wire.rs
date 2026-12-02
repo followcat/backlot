@@ -662,6 +662,10 @@ pub enum RoleAction {
         id: String,
         text: String,
         why: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        member: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        repo: Option<String>,
     },
     /// `priority --task <t> --level <l>`.
     Priority {
@@ -838,6 +842,8 @@ mod tests {
                 id: "build-cmd".into(),
                 text: "run the farm first".into(),
                 why: "seen failing".into(),
+                member: None,
+                repo: None,
             },
             RoleAction::Priority {
                 task: Some("t1".into()),

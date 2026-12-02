@@ -457,11 +457,17 @@ pub fn delivery_audit_base(commits: Option<&str>, members: &[String]) -> AuditBa
     }
 
     let known: BTreeSet<String> = members.iter().map(|m| member_leaf(m)).collect();
-    parse_workspace_commits(trimmed, &known, &mut base);
+    let first = members.first().map(|m| member_leaf(m));
+    parse_workspace_commits(trimmed, &known, first.as_deref(), &mut base);
     base
 }
 
-fn parse_workspace_commits(trimmed: &str, known: &BTreeSet<String>, base: &mut AuditBase) {
+fn parse_workspace_commits(
+    trimmed: &str,
+    known: &BTreeSet<String>,
+    first_member: Option<&str>,
+    base: &mut AuditBase,
+) {
     for raw_part in trimmed.split(',') {
         let part = raw_part.trim();
         if part.is_empty() {
@@ -469,13 +475,27 @@ fn parse_workspace_commits(trimmed: &str, known: &BTreeSet<String>, base: &mut A
                 .push(format!("malformed workspace delivery range '{trimmed}'"));
             continue;
         }
-        let Some((m, range)) = part.split_once(':') else {
-            base.unresolvable
-                .push(format!("malformed workspace delivery range part '{part}'"));
-            continue;
+        let (leaf, range) = match part.split_once(':') {
+            Some((m, range)) if !range.contains(':') => (m.trim(), range),
+            Some(_) => {
+                base.unresolvable
+                    .push(format!("malformed workspace delivery range part '{part}'"));
+                continue;
+            }
+            None => {
+                // Bare ranges are legacy single-repository deliveries; after
+                // conversion the original repository is the first member.
+                match first_member {
+                    Some(first) => (first, part),
+                    None => {
+                        base.unresolvable
+                            .push(format!("malformed workspace delivery range part '{part}'"));
+                        continue;
+                    }
+                }
+            }
         };
-        let leaf = m.trim();
-        if leaf.is_empty() || range.contains(':') {
+        if leaf.is_empty() {
             base.unresolvable
                 .push(format!("malformed workspace delivery range part '{part}'"));
             continue;

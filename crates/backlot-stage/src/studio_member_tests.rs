@@ -217,8 +217,7 @@ fn refusal_cases_are_person_facing() {
         &env,
         &format!("studio member add --member {beta} --reason grow"),
     );
-    assert!(msg.contains("bound to a single repository"), "{msg}");
-    assert!(msg.contains("backlot studio new --member <path>"), "{msg}");
+    assert!(msg.contains("finish it first"), "{msg}");
     assert!(usage(&env, "studio member add --reason grow").contains("exactly one"));
     assert!(
         usage(&env, &format!("studio member add --member {beta}")).contains("missing --reason")
@@ -358,17 +357,43 @@ fn no_git_finished_and_machine_studios_are_refused() {
     );
     assert!(msg.contains("no-git"), "{msg}");
 
-    // finished workspace
+    // A finished workspace grows only while it is calm: a live role
+    // refuses, and with none the member is added.
     let (scratch, env) = crate::cli_testkit::scratch();
     workspace(&scratch, &env);
     ok(&env, "studio finish --force --as user");
     let outside = crate::test_support::TestDir::new("backlot-member-src");
     let beta = repo_at(&outside, "beta");
+    let dir = sdir(&scratch);
+    let live = EventKind::RoleStarted {
+        role: "director".into(),
+        terminal: None,
+        actor: None,
+        session_id: None,
+        reason: None,
+        prompt_hash: None,
+    };
+    crate::store::append(&dir, move |_, _| {
+        Ok::<_, std::convert::Infallible>(crate::store::Pending {
+            event: backlot_model::NewEvent::new(backlot_model::EventBy::role("user"), live),
+            files: Vec::new(),
+        })
+    })
+    .unwrap();
     let msg = refused(
         &env,
         &format!("studio member add --member {beta} --reason grow"),
     );
-    assert!(msg.contains("finished"), "{msg}");
+    assert!(msg.contains("no role live, held or restarting"), "{msg}");
+    let (scratch, env) = crate::cli_testkit::scratch();
+    workspace(&scratch, &env);
+    ok(&env, "studio finish --force --as user");
+    let out = ok(
+        &env,
+        &format!("studio member add --member {beta} --reason grow"),
+    );
+    assert!(out.contains("studio.member_added beta"), "{out}");
+    assert!(sdir(&scratch).join("workspace/beta").is_dir());
 
     // A machine workspace cannot be made through the parser, so seed the
     // ledger shape directly: the command must still refuse it.

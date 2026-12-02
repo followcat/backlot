@@ -509,9 +509,12 @@ backlot decide --id AD-2 --file /home/user/ad2.md --supersedes AD-1 --notify dir
 backlot repo-note propose --id build-cmd --text "Run scripts/farm-test.sh before review." --why "seen failing without farm script" --studio acme-shop --as director
 backlot repo-note show --studio acme-shop
 backlot repo-note remove --id build-cmd --studio acme-shop
+# In a workspace studio, name the member (or pass an explicit --repo):
+backlot repo-note propose --id build-cmd --text "Run scripts/farm-test.sh before review." --why "seen failing" --member api --studio acme-shop --as director
+backlot repo-note show --member api --studio acme-shop
 ```
 
-When approved repo notes exist for the studio's repository, each `director` or `writer` start/resume
+When approved repo notes exist for the studio's repository — every member's real source checkout in a workspace — each `director` or `writer` start/resume
 copies them into `<studio_dir>/repo-notes.md` (mode `0400`) and adds a prompt line pointing there.
 The studio file is a disposable snapshot — editing it changes nothing, and the next start rewrites
 it from `<state_dir>/repo-notes/<hash>.md`.
@@ -1063,12 +1066,13 @@ terminal and worktree (see [Changing who plays a role](#changing-who-plays-a-rol
 
 The cast file you give `backlot studio new` only **initializes** the studio. The roles, the
 `[[candidates]]`, the `[limits]`, the `max_actors`, the checks and the timings can all change
-afterwards. The binding (`repo`, `no_git`, `mode`) does not; a workspace studio's `members` and
-repo-scoped push remotes can grow, one repository at a time, when the person runs
+afterwards. The binding (`repo`, `no_git`, `mode`) ordinarily does not; a workspace studio's
+`members` and repo-scoped push remotes can grow, one repository at a time, when the person runs
 `backlot studio member add (--member <spec> | --new-repo <spec>) --reason <r>`. `--dry-run`
 performs the validation and prints the materialization plan without writing; `--json` prints the
-structured result. Single-repository, no-git, machine and finished studios are refused — start with
-`studio new --member <path>` when later growth is expected.
+structured result. A finished single-repository studio is the one binding exception: the same
+command converts it to a workspace while adding the repository (see below). No-git, machine and
+checks-bearing studios remain refused.
 
 `backlot studio cast show` prints the cast the studio **plays now** as a cast file: the fixed
 roles as their newest recast has them, everything else as last set. Pipe it to a file, edit it, and
@@ -1662,4 +1666,6 @@ backlot studio member add --member <path> --reason <why>
 backlot studio member add --new-repo <name> --reason <why>
 ```
 
-The command validates first (`--dry-run` prints the plan without writes), materializes only the new member, creates its integration and already-started task worktrees, records `studio.member_added`, and notices the live cast. It is person-only. Single-repository, no-git, machine and finished studios are refused; checks still require a single repository.
+The command validates first (`--dry-run` prints the plan without writes), materializes only the new member, creates its integration and already-started task worktrees, records `studio.member_added`, and notices the live cast. It is person-only. Checks still require a single repository.
+
+A **finished** workspace studio can take another member when every task is terminal and no role is live, held for reopening, or restarting. A finished single-repository studio can also continue with another repository: `studio member add` converts it in the same atomic ledger append. The original checkout is never adopted or moved; it is represented by a detached linked worktree at `workspace/<name>` (the checkout's leaf name, or `--repo-name <name>`), `work/integration` becomes `work/integration/<original>` through a staging move, a second integration worktree is created for the added member, clean terminal task worktrees are pruned, and every `backlot/<studio>/*` branch is retained. The two ledger events are `studio.converted` followed by `studio.member_added`; if materialization or the append fails, the conversion guard restores the prior layout. Pre-conversion bare delivery ranges (`a..b`) resolve against the original member. No-git, machine, unfinished, active-role, dirty-worktree and checks-bearing studios refuse before writing anything; for checks the refusal names the reopen → `studio check remove` → finish path.

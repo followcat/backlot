@@ -812,11 +812,12 @@ pub(crate) fn exec_event(
         Cmd::StudioMemberAdd {
             member,
             new_repo,
+            repo_name,
             reason,
             dry_run,
             json,
         } => Some(crate::studio_member::run(
-            base, env, &caller, member, new_repo, reason, dry_run, json,
+            base, env, &caller, member, new_repo, repo_name, reason, dry_run, json,
         )?),
         Cmd::TaskState { change, reason }
             if matches!(
@@ -844,9 +845,21 @@ pub(crate) fn exec_event(
             supersedes.as_deref(),
             notify.as_deref(),
         )?),
-        Cmd::RepoNote(crate::args::RepoNoteCmd::Propose { id, text, why }) => Some(
-            crate::repo_note::propose_in_studio(base, &caller, &id, &text, &why)?,
-        ),
+        Cmd::RepoNote(crate::args::RepoNoteCmd::Propose {
+            id,
+            text,
+            why,
+            member,
+            repo,
+        }) => Some(crate::repo_note::propose_in_studio(
+            base,
+            &caller,
+            &id,
+            &text,
+            &why,
+            member.as_deref(),
+            repo.as_deref(),
+        )?),
         Cmd::TaskNew {
             title,
             task_kind,

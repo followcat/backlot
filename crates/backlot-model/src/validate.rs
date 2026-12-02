@@ -11,6 +11,27 @@ fn require_studio(state: &StudioState) -> Result<&crate::state::StudioConfig, Re
     state.studio.as_ref().ok_or(Refusal::NoStudio)
 }
 
+/// The strict calm required before a finished studio may grow: every
+/// task terminal, and no role live, held for reopen, or owed a restart.
+fn finished_growth_calm(state: &StudioState) -> bool {
+    state.tasks.values().all(|t| t.status.is_terminal())
+        && state
+            .roles
+            .values()
+            .all(|r| !r.live && !r.held && r.restart.is_none())
+}
+
+fn valid_member_name(name: &str) -> bool {
+    !name.is_empty()
+        && name
+            .chars()
+            .next()
+            .is_some_and(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
+        && name
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '_' | '-'))
+}
+
 fn state_name(state: &StudioState) -> &str {
     // StudioState does not carry the directory name; the CLI names it in
     // its own refusal. Validation still keeps the actionable workspace hint.
@@ -117,6 +138,69 @@ pub fn validate(state: &StudioState, new: &NewEvent) -> Result<(), Refusal> {
                 design_gate: *design_gate,
             },
         ),
+        EventKind::StudioConverted {
+            workspace,
+            name,
+            path,
+            source,
+            base_sha,
+            reason,
+            card: _,
+        } => {
+            let cfg = require_studio(state)?;
+            if state.finished.is_none() {
+                return Err(Refusal::InvalidOutward(
+                    "studio conversion requires a finished studio".into(),
+                ));
+            }
+            if !finished_growth_calm(state) {
+                return Err(Refusal::InvalidOutward(
+                    "studio conversion requires every task terminal and no role live, held or restarting"
+                        .into(),
+                ));
+            }
+            if cfg.no_git {
+                return Err(Refusal::InvalidOutward(
+                    "studio conversion requires a git studio".into(),
+                ));
+            }
+            if cfg.machine.is_some() {
+                return Err(Refusal::InvalidOutward(
+                    "studio conversion is not available on --machine studios".into(),
+                ));
+            }
+            if !cfg.members.is_empty() {
+                return Err(Refusal::InvalidOutward(
+                    "only a single-repository studio can be converted".into(),
+                ));
+            }
+            if !cfg.checks.is_empty() {
+                return Err(Refusal::InvalidOutward(
+                    "[[checks]] need a single git repository — remove them before converting"
+                        .into(),
+                ));
+            }
+            if !valid_member_name(name) {
+                return Err(Refusal::InvalidOutward(format!("bad member name '{name}'")));
+            }
+            if workspace.trim().is_empty()
+                || source.trim().is_empty()
+                || base_sha.trim().is_empty()
+                || reason.trim().is_empty()
+            {
+                return Err(Refusal::InvalidOutward(
+                    "studio.converted requires workspace, source, base_sha and reason".into(),
+                ));
+            }
+            let want = format!("{}/{}", workspace.trim_end_matches('/'), name);
+            if path != &want {
+                return Err(Refusal::InvalidOutward(
+                    "studio.converted path must be the named member directly inside workspace"
+                        .into(),
+                ));
+            }
+            Ok(())
+        }
         EventKind::StudioMemberAdded {
             name,
             path,
@@ -129,7 +213,7 @@ pub fn validate(state: &StudioState, new: &NewEvent) -> Result<(), Refusal> {
             card: _,
         } => {
             let cfg = require_studio(state)?;
-            if state.finished.is_some() {
+            if state.finished.is_some() && !finished_growth_calm(state) {
                 return Err(Refusal::AlreadyFinished);
             }
             if cfg.no_git {
@@ -153,15 +237,7 @@ pub fn validate(state: &StudioState, new: &NewEvent) -> Result<(), Refusal> {
                     "[[checks]] need a single git repository — a workspace or no-git studio cannot run them".into(),
                 ));
             }
-            let valid_name = !name.is_empty()
-                && name
-                    .chars()
-                    .next()
-                    .is_some_and(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
-                && name.chars().all(|c| {
-                    c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '_' | '-')
-                });
-            if !valid_name {
+            if !valid_member_name(name) {
                 return Err(Refusal::InvalidOutward(format!("bad member name '{name}'")));
             }
             if path.trim().is_empty() || base_sha.trim().is_empty() || reason.trim().is_empty() {
@@ -1045,6 +1121,15 @@ pub fn validate(state: &StudioState, new: &NewEvent) -> Result<(), Refusal> {
                         target: *target,
                         key: key.clone(),
                     });
+                }
+                if matches!(target_ref, SeqTarget::Studio)
+                    && key == "repo"
+                    && !studio.members.is_empty()
+                {
+                    return Err(Refusal::InvalidOutward(
+                        "cannot correct repo on a workspace studio; correct the member path instead"
+                            .into(),
+                    ));
                 }
                 if !correction_value_ok(key, value) {
                     return Err(Refusal::BadCorrectionValue {

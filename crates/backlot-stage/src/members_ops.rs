@@ -33,6 +33,11 @@ pub(crate) struct WorkspaceManifest {
 pub(crate) struct MaterializedMember {
     pub name: String,
     pub source_repo: String,
+    /// The checkout the member was bound from, when it differs from the
+    /// common git dir. Repo-note lookup reads the notes there, never in
+    /// the materialized linked worktree.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_path: Option<String>,
     #[serde(default)]
     pub removed: bool,
 }
@@ -158,6 +163,7 @@ pub(crate) fn materialize(
         manifest.members.push(MaterializedMember {
             name: m.name.clone(),
             source_repo: common_dir,
+            source_path: Some(m.path.clone()),
             removed: false,
         });
     }
@@ -401,6 +407,7 @@ mod tests {
             members: vec![MaterializedMember {
                 name: "web".into(),
                 source_repo: src.to_string_lossy().into_owned(),
+                source_path: None,
                 removed: false,
             }],
             new_repos: Vec::new(),

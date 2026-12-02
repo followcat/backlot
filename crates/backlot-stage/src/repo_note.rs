@@ -99,17 +99,29 @@ fn write_atomic_mode(path: &Path, bytes: &[u8], _mode: u32) -> std::io::Result<(
 /// no approved notes exist for `repo`.
 pub(crate) fn sync_studio_snapshot(
     studio_dir: &Path,
-    repo: &str,
+    repos: &[String],
 ) -> std::io::Result<Option<PathBuf>> {
     let snap = studio_dir.join("repo-notes.md");
-    let Some(src) = existing_notes_path_for_studio_dir(studio_dir, repo) else {
+    let mut parts = Vec::new();
+    for repo in repos {
+        if let Some(src) = existing_notes_path_for_studio_dir(studio_dir, repo) {
+            let text = String::from_utf8_lossy(&fs::read(&src)?)
+                .trim_end()
+                .to_string();
+            if !text.is_empty() {
+                parts.push(text);
+            }
+        }
+    }
+    if parts.is_empty() {
         if snap.exists() {
             let _ = fs::remove_file(&snap);
         }
         return Ok(None);
-    };
-    let bytes = fs::read(&src)?;
-    write_atomic_mode(&snap, &bytes, 0o400)?;
+    }
+    let mut bytes = parts.join("\n\n");
+    bytes.push('\n');
+    write_atomic_mode(&snap, bytes.as_bytes(), 0o400)?;
     Ok(Some(snap))
 }
 
@@ -187,6 +199,8 @@ pub(crate) fn propose_in_studio(
     entry_id: &str,
     text: &str,
     why: &str,
+    member: Option<&str>,
+    repo_arg: Option<&str>,
 ) -> Result<String, Fail> {
     if !matches!(caller.role.as_str(), "director" | "producer" | "user") {
         return Err(Fail::refused(format!(
@@ -207,10 +221,10 @@ pub(crate) fn propose_in_studio(
     let dir = store::studio_dir(base, &caller.studio);
     require_studio_dir(&dir, &caller.studio)?;
     let state = load_studio(&dir)?;
-    let Some(studio_cfg) = &state.studio else {
+    if state.studio.is_none() {
         return Err(Fail::refused(format!("no studio '{}'", caller.studio)));
-    };
-    let repo = canonical_repo(&studio_cfg.repo);
+    }
+    let repo = resolve_note_repo(&state, &dir, member, repo_arg, "propose")?;
     let payload = RepoNoteRequest {
         repo,
         entry_id: entry_id.to_string(),
@@ -254,12 +268,46 @@ pub(crate) fn propose_in_studio(
     Ok(crate::render::confirm(&event))
 }
 
+fn resolve_note_repo(
+    state: &backlot_model::state::StudioState,
+    sdir: &Path,
+    member: Option<&str>,
+    repo_arg: Option<&str>,
+    verb: &str,
+) -> Result<String, Fail> {
+    if member.is_some() && repo_arg.is_some() {
+        return Err(Fail::usage("pick one of --member or --repo"));
+    }
+    if let Some(raw) = repo_arg {
+        crate::args_studio::check_repo_absolute(raw)?;
+        return Ok(canonical_repo(raw));
+    }
+    let cfg = state
+        .studio
+        .as_ref()
+        .ok_or_else(|| Fail::refused("no studio recorded yet"))?;
+    if cfg.members.is_empty() {
+        return Ok(canonical_repo(&cfg.repo));
+    }
+    let Some(member) = member else {
+        return Err(Fail::refused(format!(
+            "repo-note {verb} in a workspace studio requires --member <name> (or --repo <path>)"
+        )));
+    };
+    crate::repo_note_members::resolve_member(state, sdir, member)
+}
+
 fn resolve_repo_for_admin(
     common: &Common,
     env: &Env,
     base: &Path,
+    member: Option<&str>,
     repo_arg: Option<&str>,
+    verb: &str,
 ) -> Result<String, Fail> {
+    if member.is_some() && repo_arg.is_some() {
+        return Err(Fail::usage("pick one of --member or --repo"));
+    }
     if let Some(raw) = repo_arg {
         crate::args_studio::check_repo_absolute(raw)?;
         return Ok(canonical_repo(raw));
@@ -269,11 +317,7 @@ fn resolve_repo_for_admin(
     let sdir = store::studio_dir(&resolved, &studio);
     require_studio_dir(&sdir, &studio)?;
     let state = load_studio(&sdir)?;
-    let cfg = state
-        .studio
-        .as_ref()
-        .ok_or_else(|| Fail::refused(format!("no studio '{studio}'")))?;
-    Ok(canonical_repo(&cfg.repo))
+    resolve_note_repo(&state, &sdir, member, None, verb)
 }
 
 /// User-only `backlot repo-note show|remove`.
@@ -284,8 +328,15 @@ pub(crate) fn admin(
 ) -> Result<String, Fail> {
     let base = cli_base(env, common)?;
     match cmd {
-        crate::args::RepoNoteCmd::Show { repo } => {
-            let canon = resolve_repo_for_admin(common, env, &base, repo.as_deref())?;
+        crate::args::RepoNoteCmd::Show { member, repo } => {
+            let canon = resolve_repo_for_admin(
+                common,
+                env,
+                &base,
+                member.as_deref(),
+                repo.as_deref(),
+                "show",
+            )?;
             let path = notes_path(&base, &canon);
             match fs::read_to_string(&path) {
                 Ok(text) => Ok(text.trim_end().to_string()),
@@ -298,13 +349,20 @@ pub(crate) fn admin(
                 ))),
             }
         }
-        crate::args::RepoNoteCmd::Remove { id, repo } => {
+        crate::args::RepoNoteCmd::Remove { id, member, repo } => {
             if !valid_entry_id(&id) {
                 return Err(Fail::refused(format!(
                     "invalid --id '{id}' (expected [a-z0-9_-]{{1,40}})"
                 )));
             }
-            let canon = resolve_repo_for_admin(common, env, &base, repo.as_deref())?;
+            let canon = resolve_repo_for_admin(
+                common,
+                env,
+                &base,
+                member.as_deref(),
+                repo.as_deref(),
+                "remove",
+            )?;
             let path = notes_path(&base, &canon);
             let existing = fs::read_to_string(&path)
                 .map_err(|_| Fail::refused(format!("no repo notes for '{canon}'")))?;

@@ -456,9 +456,23 @@ pub async fn execute_action(
                 },
             )
         }
-        RoleAction::RepoNotePropose { id, text, why } => {
+        RoleAction::RepoNotePropose {
+            id,
+            text,
+            why,
+            member,
+            repo,
+        } => {
             caller.task = request_task(role, None, env);
-            crate::repo_note::propose_in_studio(&stage.base, &caller, &id, &text, &why)
+            crate::repo_note::propose_in_studio(
+                &stage.base,
+                &caller,
+                &id,
+                &text,
+                &why,
+                member.as_deref(),
+                repo.as_deref(),
+            )
         }
         RoleAction::Priority { task, level } => {
             caller.task = request_task(role, task, env);

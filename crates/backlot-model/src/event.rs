@@ -629,6 +629,21 @@ pub enum EventKind {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         card: Option<String>,
     },
+    /// `studio.converted`: a finished single-repository studio became a
+    /// one-member workspace. `workspace` replaces `cfg.repo`; `path` is the
+    /// materialized original repository under it; `source` is the checkout
+    /// the studio was bound to before conversion.
+    #[serde(rename = "studio.converted")]
+    StudioConverted {
+        workspace: String,
+        name: String,
+        path: String,
+        source: String,
+        base_sha: String,
+        reason: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        card: Option<String>,
+    },
     /// `studio.kind`: the studio's kind changed after creation. The
     /// person or the producer records it; the producer chooses it
     /// without asking. The reduced state keeps the newest kind.
@@ -1241,6 +1256,7 @@ impl EventKind {
             EventKind::StudioCreated { .. } => "studio.created",
             EventKind::StudioCast { .. } => "studio.cast",
             EventKind::StudioMemberAdded { .. } => "studio.member_added",
+            EventKind::StudioConverted { .. } => "studio.converted",
             EventKind::StudioKindSet { .. } => "studio.kind",
             EventKind::StudioWorker { .. } => "studio.worker",
             EventKind::RoleStarted { .. } => "role.started",
