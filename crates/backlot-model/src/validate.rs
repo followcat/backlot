@@ -11,6 +11,16 @@ fn require_studio(state: &StudioState) -> Result<&crate::state::StudioConfig, Re
     state.studio.as_ref().ok_or(Refusal::NoStudio)
 }
 
+fn state_name(state: &StudioState) -> &str {
+    // StudioState does not carry the directory name; the CLI names it in
+    // its own refusal. Validation still keeps the actionable workspace hint.
+    state
+        .studio
+        .as_ref()
+        .map(|_| "this studio")
+        .unwrap_or("studio")
+}
+
 fn require_task<'a>(state: &'a StudioState, id: &str) -> Result<&'a crate::state::Task, Refusal> {
     state
         .tasks
@@ -107,6 +117,85 @@ pub fn validate(state: &StudioState, new: &NewEvent) -> Result<(), Refusal> {
                 design_gate: *design_gate,
             },
         ),
+        EventKind::StudioMemberAdded {
+            name,
+            path,
+            source,
+            git_ref: _,
+            base_sha,
+            new_repo,
+            push_remotes,
+            reason,
+            card: _,
+        } => {
+            let cfg = require_studio(state)?;
+            if state.finished.is_some() {
+                return Err(Refusal::AlreadyFinished);
+            }
+            if cfg.no_git {
+                return Err(Refusal::InvalidOutward(
+                    "studio member add requires a git workspace; a no-git studio has no member repositories".into(),
+                ));
+            }
+            if cfg.machine.is_some() {
+                return Err(Refusal::InvalidOutward(
+                    "studio member add is not available on --machine studios".into(),
+                ));
+            }
+            if cfg.members.is_empty() {
+                return Err(Refusal::InvalidOutward(format!(
+                    "studio '{}' is bound to a single repository; to grow repositories over time, create it with `backlot studio new --member <path>`",
+                    state_name(state)
+                )));
+            }
+            if !cfg.checks.is_empty() {
+                return Err(Refusal::InvalidOutward(
+                    "[[checks]] need a single git repository — a workspace or no-git studio cannot run them".into(),
+                ));
+            }
+            let valid_name = !name.is_empty()
+                && name
+                    .chars()
+                    .next()
+                    .is_some_and(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
+                && name.chars().all(|c| {
+                    c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '_' | '-')
+                });
+            if !valid_name {
+                return Err(Refusal::InvalidOutward(format!("bad member name '{name}'")));
+            }
+            if path.trim().is_empty() || base_sha.trim().is_empty() || reason.trim().is_empty() {
+                return Err(Refusal::InvalidOutward(
+                    "studio.member_added requires path, base_sha and reason".into(),
+                ));
+            }
+            if (*new_repo && source.is_some()) || (!*new_repo && source.is_none()) {
+                return Err(Refusal::InvalidOutward(
+                    "studio.member_added source must be present exactly for --member".into(),
+                ));
+            }
+            let duplicate = cfg.members.iter().any(|m| {
+                m == path
+                    || std::path::Path::new(m)
+                        .file_name()
+                        .is_some_and(|leaf| leaf == std::ffi::OsStr::new(name))
+            });
+            if duplicate {
+                return Err(Refusal::InvalidOutward(format!(
+                    "duplicate studio member '{name}'"
+                )));
+            }
+            if push_remotes
+                .iter()
+                .any(|r| r.repo.as_deref() != Some(path.as_str()))
+            {
+                return Err(Refusal::InvalidOutward(
+                    "studio.member_added push remotes must be scoped to the added member path"
+                        .into(),
+                ));
+            }
+            Ok(())
+        }
         EventKind::RoleStarted { .. }
         | EventKind::RoleLost { .. }
         | EventKind::RoleResumed { .. }

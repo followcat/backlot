@@ -160,6 +160,36 @@ pub fn apply(state: &mut StudioState, event: &Event) {
             state.cast_card = card.clone();
             state.targets.insert(seq, SeqTarget::Studio);
         }
+        EventKind::StudioMemberAdded {
+            name,
+            path,
+            source,
+            git_ref,
+            base_sha,
+            new_repo,
+            push_remotes,
+            reason,
+            card,
+        } => {
+            if let Some(cfg) = state.studio.as_mut() {
+                if !cfg.members.contains(path) {
+                    cfg.members.push(path.clone());
+                }
+                cfg.push.remotes.extend(push_remotes.clone());
+            }
+            state.member_additions.push(MemberAddedRecord {
+                seq,
+                name: name.clone(),
+                path: path.clone(),
+                source: source.clone(),
+                git_ref: git_ref.clone(),
+                base_sha: base_sha.clone(),
+                new_repo: *new_repo,
+                reason: reason.clone(),
+                card: card.clone(),
+            });
+            state.targets.insert(seq, SeqTarget::Studio);
+        }
         EventKind::StudioKindSet { studio_kind, .. } => {
             state.kind = Some(*studio_kind);
         }
