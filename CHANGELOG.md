@@ -10,6 +10,8 @@ v0.1.20), see [hc-tui's changelog](https://github.com/followcat/hc-tui/blob/main
 
 ## Unreleased
 
+## 0.6.7 — 2026-12-02
+
 ### Added
 
 - **Role sessions compact at a set size, so long tasks stop re-reading huge contexts.** Set `[compaction]` in a studio cast file (`actor`, `writer`, `supervisor`, `director`, `producer`, in `64000..=1000000`) or `[hollywood] compact_tokens` in `config.toml` — defaults are `160000` for actors, `180000` for writer/supervisor, and `220000` for director/producer/hollywood — forwarded to `agy`, `codex`, and `claude` sessions while leaving unsupported runners flagged with a note. Updating `[compaction]` takes effect on the next start or resume without restarting or recasting live roles.
