@@ -4,6 +4,7 @@
 use super::*;
 use crate::app::input::UiEvent;
 use hc_proto::watch::{DocKey, Document};
+use std::time::Duration;
 
 fn key(app: &mut App, k: hc_vt::Key) {
     app.on_input(
