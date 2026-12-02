@@ -2,7 +2,7 @@
 //! work is open, ride immediate producer turns, batch once at the
 //! terminal boundary, and keep source order inside the producer digest.
 
-use backlot_model::event::{EventKind, Verdict};
+use backlot_model::event::{EventKind, TaskStateChange, Verdict};
 use backlot_model::state::{Message, StudioState, apply, replay};
 use backlot_model::testkit::*;
 
@@ -100,6 +100,51 @@ fn small_notices_ride_an_already_owed_user_turn() {
     assert_eq!(selection.terminal_release, None);
 }
 
+/// The no-delay fixture: a user tell is itself immediate, ready smalls
+/// ride that one outbound, and smalls arriving after the tell was
+/// delivered wait for the terminal batch rather than buying a wake.
+#[test]
+fn a_user_tell_carries_ready_smalls_and_later_smalls_wait() {
+    let dir = tmp();
+    let mut state = running_state();
+    state
+        .messages
+        .push(message(30, "producer", Some("messages/30-tell.md"), None));
+    let riding = select(
+        &state,
+        &dir,
+        vec![notice(5, "delivered"), notice(6, "verdict")],
+    );
+    assert_eq!(riding.queue.len(), 2, "{riding:?}");
+    for (ix, n) in riding.queue.iter().enumerate() {
+        state
+            .messages
+            .push(small_message(31 + ix as u64, n.source_seq, n.label));
+    }
+    let out = outbox(&state, &dir);
+    assert_eq!(out.len(), 1, "{out:?}");
+    assert_eq!(out[0].items.len(), 3);
+    for m in &mut state.messages {
+        m.delivered = true;
+    }
+
+    let later = vec![notice(7, "delivered"), notice(8, "verdict")];
+    let held = select(&state, &dir, later.clone());
+    assert!(held.queue.is_empty(), "{held:?}");
+    assert_eq!(held.held.len(), 2);
+    apply(
+        &mut state,
+        &ev(
+            9,
+            "user",
+            task_state("t1", TaskStateChange::Abandoned, "cut"),
+        ),
+    );
+    let released = select(&state, &dir, later);
+    assert_eq!(released.queue.len(), 2, "{released:?}");
+    assert_eq!(released.terminal_release, Some(9));
+}
+
 /// A needs-you notice in the same computed batch is immediate and
 /// carries the small notices with it; none is delayed or dropped.
 #[test]
@@ -144,21 +189,23 @@ fn the_terminal_batch_releases_once_and_later_bookkeeping_holds() {
     assert_eq!(later.terminal_release, None);
 }
 
-/// The acceptance worked example: two tasks' delivery and verdict
+/// The acceptance worked example: two tasks' real delivery and verdict
 /// notices arrive while a third build task is running. They cause no
 /// queue entry; when the third task closes, the one terminal batch
-/// carries all four in source-event arrival order.
+/// carries all four in source-event arrival order. The first two tasks
+/// are producer-cast so their delivery notices are producer-addressed,
+/// while the director's reviews produce the verdict notices.
 #[test]
 fn the_worked_example_batches_four_small_notices_at_the_final_close() {
     let dir = tmp();
     let mut events = base_events();
     events.push(ev(4, "director", task_created("t2", "feature", 1)));
     events.push(ev(5, "director", task_created("t3", "feature", 1)));
-    events.push(ev(6, "director", cast("t1", "actor-a", "a")));
-    events.push(ev(7, "director", cast("t2", "actor-b", "a")));
-    events.push(ev(8, "director", cast("t3", "actor-c", "a")));
+    events.push(ev(6, "producer", cast("t1", "actor-a", "a")));
+    events.push(ev(7, "producer", cast("t2", "actor-b", "b")));
+    events.push(ev(8, "director", cast("t3", "actor-a", "a")));
     events.push(ev(9, "actor-t1-c1", delivered("t1", 1, "a", 1)));
-    events.push(ev(10, "actor-t2-c1", delivered("t2", 1, "a", 1)));
+    events.push(ev(10, "actor-t2-c1", delivered("t2", 1, "b", 1)));
     events.push(ev(
         11,
         "director",
@@ -172,44 +219,49 @@ fn the_worked_example_batches_four_small_notices_at_the_final_close() {
     let mut state = replay(&events);
     assert_eq!(terminal_close(&state), None);
 
-    let smalls = vec![
-        notice(9, "delivered"),
-        notice(10, "delivered"),
-        notice(11, "verdict"),
-        notice(12, "verdict"),
-    ];
-    let held = select(&state, &dir, smalls.clone());
+    let owed_open = notices::owed(&state, &dir);
+    assert_eq!(
+        owed_open
+            .iter()
+            .filter(|n| producer_inbox::small_notice(n))
+            .map(|n| (n.source_seq, n.label))
+            .collect::<Vec<_>>(),
+        vec![
+            (9, "delivered"),
+            (11, "verdict"),
+            (10, "delivered"),
+            (12, "verdict")
+        ],
+        "the generator owes the four producer smalls before ordering"
+    );
+    let held = select(&state, &dir, owed_open);
     assert!(held.queue.is_empty(), "{held:?}");
     assert_eq!(held.held.len(), 4);
 
     apply(
         &mut state,
-        &ev(13, "actor-t3-c1", delivered("t3", 1, "a", 1)),
+        &ev(
+            13,
+            "user",
+            task_state("t3", TaskStateChange::Abandoned, "cut"),
+        ),
     );
-    apply(
-        &mut state,
-        &ev(14, "director", reviewed("t3", 1, Verdict::Accepted, vec![])),
-    );
-    assert_eq!(terminal_close(&state), Some(14));
-    let released = select(&state, &dir, smalls);
+    assert_eq!(terminal_close(&state), Some(13));
+    let released = select(&state, &dir, notices::owed(&state, &dir));
     assert!(released.held.is_empty(), "{released:?}");
-    assert_eq!(released.terminal_release, Some(14));
+    assert_eq!(released.terminal_release, Some(13));
     assert_eq!(
         released
             .queue
             .iter()
-            .map(|n| (n.source_seq, n.label))
+            .map(|n| n.source_seq)
             .collect::<Vec<_>>(),
-        vec![
-            (9, "delivered"),
-            (10, "delivered"),
-            (11, "verdict"),
-            (12, "verdict")
-        ]
+        vec![9, 10, 11, 12]
     );
 
     // Those four queue entries make one producer outbound: the digest
-    // is the single terminal wake the worked example allows.
+    // is the single terminal wake the worked example allows, and the
+    // digest restores source-event order across the task boundary.
     for (ix, n) in released.queue.iter().enumerate() {
         state
             .messages
@@ -218,7 +270,17 @@ fn the_worked_example_batches_four_small_notices_at_the_final_close() {
     let out = outbox(&state, &dir);
     assert_eq!(out.len(), 1, "{out:?}");
     assert_eq!(out[0].role, "producer");
-    assert_eq!(out[0].items.len(), 4);
+    assert_eq!(
+        out[0]
+            .items
+            .iter()
+            .map(|it| match it {
+                digest::OutItem::Message(m) => m.source_seq.unwrap_or(0),
+                digest::OutItem::Report(_) => 0,
+            })
+            .collect::<Vec<_>>(),
+        vec![9, 10, 11, 12]
+    );
 }
 
 /// A late small fact may join a terminal batch that is queued but not

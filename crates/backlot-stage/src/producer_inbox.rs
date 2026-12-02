@@ -10,6 +10,7 @@
 //! close whose small-notice batch was already released; without it a
 //! late audit/check fact could buy a second routine wake.
 
+use std::collections::BTreeSet;
 use std::fs;
 use std::io;
 use std::path::Path;
@@ -99,21 +100,23 @@ pub(crate) fn mark_released(dir: &Path, close: u64) -> io::Result<()> {
     Ok(())
 }
 
-/// An undelivered message or report already owes the producer a turn.
-/// A still-queued small notice counts too: it is evidence that the
+/// An undelivered message or report that is not already on the wire
+/// owes the producer a turn a small notice can still join. A
+/// still-queued small notice counts too: it is evidence that the
 /// terminal batch (or an earlier ride) is already going to the producer,
 /// so a late small can join that send without buying another wake. Once
 /// every queued small is delivered it no longer releases anything.
-fn immediate_pending(state: &StudioState) -> bool {
+fn immediate_pending(state: &StudioState, in_flight: &BTreeSet<u64>) -> bool {
     state.messages.iter().any(|m| {
         m.to == "producer"
             && !m.delivered
             && !m.dropped
+            && !in_flight.contains(&m.seq)
             && m.purpose.as_deref() != Some("repo_note")
     }) || state
         .reports
         .iter()
-        .any(|r| r.to == "producer" && !r.delivered)
+        .any(|r| r.to == "producer" && !r.delivered && !in_flight.contains(&r.seq))
 }
 
 /// What the notice pass does with one freshly computed notice list.
@@ -134,7 +137,19 @@ pub(crate) struct Selection {
 /// when the build wave is terminal and its one routine batch has not
 /// been released. Later audit/check/supervision bookkeeping stays held
 /// for a real producer turn instead of buying extra routine wakes.
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn select(state: &StudioState, dir: &Path, owed: Vec<Notice>) -> Selection {
+    select_with_in_flight(state, dir, owed, &BTreeSet::new())
+}
+
+/// [`select`] with the producer's send-in-flight seqs: those cannot be
+/// joined any more, so they are not a turn a small notice can ride.
+pub(crate) fn select_with_in_flight(
+    state: &StudioState,
+    dir: &Path,
+    owed: Vec<Notice>,
+    in_flight: &BTreeSet<u64>,
+) -> Selection {
     let mut queue = Vec::new();
     let mut small = Vec::new();
     let mut immediate_in_batch = false;
@@ -146,11 +161,12 @@ pub(crate) fn select(state: &StudioState, dir: &Path, owed: Vec<Notice>) -> Sele
             queue.push(notice);
         }
     }
+    small.sort_by_key(|n| n.source_seq);
 
     let close = terminal_close(state);
     let released = released_close(dir);
     let terminal_open = close.is_some_and(|c| released.is_none_or(|r| c > r));
-    let release = immediate_in_batch || immediate_pending(state) || terminal_open;
+    let release = immediate_in_batch || immediate_pending(state, in_flight) || terminal_open;
     if !release {
         return Selection {
             queue,

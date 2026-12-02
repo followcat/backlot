@@ -492,6 +492,8 @@ mod permit_tests;
 #[cfg(test)]
 mod priority_cmd_tests;
 #[cfg(test)]
+mod producer_inbox_inflight_tests;
+#[cfg(test)]
 mod producer_inbox_tests;
 #[cfg(test)]
 mod progress_cmd_tests;

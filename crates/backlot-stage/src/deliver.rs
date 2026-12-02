@@ -513,9 +513,10 @@ impl Stage {
         dir: &Path,
         state: &StudioState,
         now_ms: u64,
-    ) -> Result<(), Fail> {
+    ) -> Result<bool, Fail> {
         let machine = state.studio.as_ref().and_then(|s| s.machine.as_deref());
         let done = take_finished(&mut self.sending.borrow_mut(), studio);
+        let collected = !done.is_empty();
         for (pair, f) in done {
             self.sent_ms.borrow_mut().insert(pair.clone(), now_ms);
             match f.handle.await {
@@ -539,7 +540,7 @@ impl Stage {
                 }
             }
         }
-        Ok(())
+        Ok(collected)
     }
 
     /// Mirror any hub paths named in a stage-generated body to the machine's
@@ -575,7 +576,8 @@ impl Stage {
         live: &[LiveTerminal],
         now_ms: u64,
     ) -> Result<(), Fail> {
-        self.collect_finished_deliveries(studio, dir, state, now_ms)
+        let collected = self
+            .collect_finished_deliveries(studio, dir, state, now_ms)
             .await?;
         let machine_name = state.studio.as_ref().and_then(|s| s.machine.as_deref());
         if self.is_machine_down(machine_name) {
@@ -647,7 +649,26 @@ impl Stage {
             state
         };
 
-        let inbox = crate::producer_inbox::select(state, dir, notices::owed(state, dir));
+        let after_send_settle;
+        let inbox_state = if collected {
+            after_send_settle = crate::daemon::load_studio(dir)?;
+            &after_send_settle
+        } else {
+            state
+        };
+        let producer_in_flight: BTreeSet<u64> = self
+            .sending
+            .borrow()
+            .iter()
+            .filter(|(k, _)| k.0 == studio && k.1 == "producer")
+            .flat_map(|(_, f)| f.seqs.iter().copied())
+            .collect();
+        let inbox = crate::producer_inbox::select_with_in_flight(
+            inbox_state,
+            dir,
+            notices::owed(inbox_state, dir),
+            &producer_in_flight,
+        );
         let terminal_release = inbox.terminal_release;
         for n in inbox.queue {
             let Some(body) = self
