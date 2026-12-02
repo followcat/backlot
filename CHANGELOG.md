@@ -15,8 +15,11 @@ v0.1.20), see [hc-tui's changelog](https://github.com/followcat/hc-tui/blob/main
 - **Role sessions compact at a set size, so long tasks stop re-reading huge contexts.** Set `[compaction]` in a studio cast file (`actor`, `writer`, `supervisor`, `director`, `producer`, in `64000..=1000000`) or `[hollywood] compact_tokens` in `config.toml` — defaults are `160000` for actors, `180000` for writer/supervisor, and `220000` for director/producer/hollywood — forwarded to `agy`, `codex`, and `claude` sessions while leaving unsupported runners flagged with a note. Updating `[compaction]` takes effect on the next start or resume without restarting or recasting live roles.
 - **`backlot metrics` shows tool calls per role.** Each hub studio and the `--all` report now stream `signals.jsonl` in full across `--since` to report tool calls and prompt turns per role bucket (`build_actor`, `audit_actor`, fixed roles, and `hollywood` in the core-wide view) along with `p50`/`p90`/`max` build-actor calls per accepted task, while remote machine studios report `n/a` / `null`.
 
+## 0.6.6 — 2026-12-02
+
 ### Fixed
 
+- **`backlot verdict`, `backlot dispute` and `backlot house-rule` work again.** The installed binary refused all three as an unexpected argument. Automatic reviews could not record their verdict and stayed blocked, and house rules could not be listed or changed. A test now checks every command the parser knows against the binary's routing.
 - **Recasting the supervisor now also changes who runs its automatic reviews.** Audit tasks kept using the supervisor the studio was created with; they now use the supervisor's current runner and model. A delivery made under the recast supervisor's identity is also no longer sent to it for review.
 
 ## 0.6.5 — 2026-12-02
