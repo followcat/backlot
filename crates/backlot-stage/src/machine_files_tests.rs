@@ -81,6 +81,7 @@ fn seed(dir: &Path, machine: Option<&str>, repo: &str, worker: Option<&str>) {
         push: Default::default(),
         design_gate: backlot_model::event::DesignGate::Off,
         machine: machine.map(String::from),
+        compaction: Default::default(),
     };
     let mut kinds: Vec<(&str, EventKind)> = vec![
         ("user", created),
@@ -172,6 +173,7 @@ fn seed_no_git_with(dir: &Path, repo: &str, machine: Option<&str>, worker: Optio
         push: Default::default(),
         design_gate: backlot_model::event::DesignGate::Off,
         machine: machine.map(String::from),
+        compaction: Default::default(),
     };
     let mut kinds: Vec<(&str, EventKind)> = vec![
         ("user", created),

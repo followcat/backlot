@@ -65,7 +65,14 @@ pub(crate) fn format_cast_set(res: &crate::studio_cast::CastSetOutput) -> String
     if res.json {
         return serde_json::to_string_pretty(res).unwrap_or_default();
     }
-    cast_set_text(&res.studio, res.dry_run, res.seq, &res.diff, &res.recasts)
+    cast_set_text(
+        &res.studio,
+        res.dry_run,
+        res.seq,
+        &res.diff,
+        &res.recasts,
+        &res.notes,
+    )
 }
 
 /// The same text from the server queue's typed result.
@@ -76,7 +83,14 @@ pub(crate) fn format_cast_set_result(
     if json {
         return serde_json::to_string_pretty(res).unwrap_or_default();
     }
-    cast_set_text(&res.studio, res.dry_run, res.seq, &res.diff, &res.recasts)
+    cast_set_text(
+        &res.studio,
+        res.dry_run,
+        res.seq,
+        &res.diff,
+        &res.recasts,
+        &res.notes,
+    )
 }
 
 fn cast_set_text(
@@ -85,6 +99,7 @@ fn cast_set_text(
     seq: Option<u64>,
     diff: &backlot_model::cast::CastDiff,
     recasts: &[(String, u64)],
+    notes: &[String],
 ) -> String {
     let lines = diff.lines();
     let mut out = if dry_run {
@@ -104,6 +119,9 @@ fn cast_set_text(
         for line in lines {
             out.push_str(&format!("  {line}\n"));
         }
+    }
+    for note in notes {
+        out.push_str(&format!("note: {note}\n"));
     }
     out.trim_end().to_string()
 }

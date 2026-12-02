@@ -36,6 +36,7 @@ fn cfg(key: Option<&str>) -> HollywoodCfg {
         effort: Some("high".into()),
         key: key.map(str::to_string),
         default_cast: None,
+        compact_tokens: None,
     }
 }
 

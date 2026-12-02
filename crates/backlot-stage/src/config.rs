@@ -225,6 +225,17 @@ pub struct HollywoodCfg {
     pub effort: Option<String>,
     pub key: Option<String>,
     pub default_cast: Option<String>,
+    /// Explicit `[hollywood] compact_tokens` (`64000..=1000000`), or `None`
+    /// to use the built-in default (220000, overridable via `[runner_env]`).
+    pub compact_tokens: Option<u32>,
+}
+
+impl HollywoodCfg {
+    /// Effective compaction threshold when `[runner_env]` does not override it.
+    pub fn effective_compact_tokens(&self) -> u32 {
+        self.compact_tokens
+            .unwrap_or(backlot_model::compaction::DEFAULT_HOLLYWOOD_TOKENS)
+    }
 }
 
 /// The `[stage]` section: the stage daemon's own switches. Today only
@@ -306,12 +317,36 @@ fn hollywood_in(text: &str) -> Result<Option<HollywoodCfg>, String> {
         string("model")?.ok_or_else(|| "config.toml: hollywood.model is required".to_string())?;
     let effort = string("effort")?;
     effort_rule(&runner, effort.as_deref()).map_err(|e| format!("config.toml: {e}"))?;
+    let compact_tokens = match table.get("compact_tokens") {
+        None => None,
+        Some(v) => {
+            let raw = v.as_integer().ok_or_else(|| {
+                format!(
+                    "config.toml: hollywood.compact_tokens must be an integer between {} and {}",
+                    backlot_model::compaction::MIN_COMPACT_TOKENS,
+                    backlot_model::compaction::MAX_COMPACT_TOKENS
+                )
+            })?;
+            let tokens = u32::try_from(raw)
+                .ok()
+                .filter(|&n| backlot_model::compaction::validate_tokens(n))
+                .ok_or_else(|| {
+                    format!(
+                        "config.toml: hollywood.compact_tokens must be between {} and {} (got {raw})",
+                        backlot_model::compaction::MIN_COMPACT_TOKENS,
+                        backlot_model::compaction::MAX_COMPACT_TOKENS
+                    )
+                })?;
+            Some(tokens)
+        }
+    };
     Ok(Some(HollywoodCfg {
         runner,
         model,
         effort,
         key: string("key")?,
         default_cast: string("default_cast")?,
+        compact_tokens,
     }))
 }
 
@@ -604,6 +639,7 @@ mod tests {
                 effort: Some("high".into()),
                 key: Some("alt+y".into()),
                 default_cast: Some("/home/user/cast.toml".into()),
+                compact_tokens: None,
             }
         );
     }
@@ -869,5 +905,32 @@ mod tests {
         )
         .unwrap();
         assert!(hollywood_coach_layered(Some(&state), &env).is_err());
+    }
+
+    #[test]
+    fn hollywood_compact_tokens_parses_defaults_and_validates() {
+        let base = "[hollywood]\nrunner = \"agy\"\nmodel = \"m\"\neffort = \"high\"\n";
+        let cfg = hollywood_in(base).unwrap().unwrap();
+        assert_eq!(cfg.compact_tokens, None);
+        assert_eq!(cfg.effective_compact_tokens(), 220_000);
+
+        for ok_val in [64_000u32, 260_000, 1_000_000] {
+            let text = format!("{base}compact_tokens = {ok_val}\n");
+            let parsed = hollywood_in(&text).unwrap().unwrap();
+            assert_eq!(parsed.compact_tokens, Some(ok_val));
+            assert_eq!(parsed.effective_compact_tokens(), ok_val);
+        }
+
+        for bad_val in [-1i64, 0, 63_999, 1_000_001] {
+            let text = format!("{base}compact_tokens = {bad_val}\n");
+            let err = hollywood_in(&text).unwrap_err();
+            assert!(
+                err.contains("hollywood.compact_tokens") && err.contains("64000"),
+                "{bad_val}: {err}"
+            );
+        }
+        let non_int = format!("{base}compact_tokens = \"220000\"\n");
+        let err = hollywood_in(&non_int).unwrap_err();
+        assert!(err.contains("hollywood.compact_tokens"), "{err}");
     }
 }

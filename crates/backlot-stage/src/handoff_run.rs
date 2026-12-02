@@ -69,6 +69,7 @@ impl Stage {
                     self.start_handoff_candidate(
                         hdir,
                         &mut rec,
+                        cfg.and_then(|c| c.compact_tokens),
                         terminals,
                         finished,
                         real_slot_free,
@@ -90,6 +91,7 @@ impl Stage {
                     self.start_handoff_candidate(
                         hdir,
                         &mut rec,
+                        cfg.and_then(|c| c.compact_tokens),
                         terminals,
                         finished,
                         real_slot_free,
@@ -223,10 +225,12 @@ impl Stage {
         format_fallback_tail(scroll.as_deref(), &ledger_lines)
     }
 
+    #[allow(clippy::too_many_arguments)]
     async fn start_handoff_candidate(
         &self,
         hdir: &Path,
         rec: &mut HandoffRecord,
+        compact_tokens: Option<u32>,
         terminals: &[LiveTerminal],
         finished: &[LiveTerminal],
         real_slot_free: &mut bool,
@@ -288,6 +292,7 @@ impl Stage {
                 checks: &[],
                 answer_trust: self.stage_cfg.get().answer_trust,
                 machine: false,
+                compact_tokens,
             },
         );
         match runners::decide_start(
@@ -324,6 +329,7 @@ impl Stage {
                     &self.exe_dir,
                     &self.path_env,
                     &cand_name,
+                    compact_tokens.map(|t| (&cand_actor, t)),
                 );
                 let mut env = env;
                 env.insert("BACKLOT_HANDOFF_ID".into(), rec.id.clone());

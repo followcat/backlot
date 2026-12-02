@@ -145,6 +145,7 @@ fn setup_local_app(with_hollywood: bool) -> App {
         effort: None,
         key: None,
         default_cast: None,
+        compact_tokens: None,
     });
     app.set_hollywood(Ok(cfg), Path::new("config.toml"));
     app.area = (140, 32);

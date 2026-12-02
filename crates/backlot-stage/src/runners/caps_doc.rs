@@ -4,7 +4,8 @@
 //! rewrites the file in place.
 
 use backlot_model::caps::{
-    self, Discovery, Effort, FirstPrompt, FolderTrust, Model, PromptDetection, Resume, StatusSource,
+    self, CompactionControl, Discovery, Effort, FirstPrompt, FolderTrust, Model, PromptDetection,
+    Resume, StatusSource,
 };
 
 pub(crate) const CAPS_BEGIN: &str = "<!-- BEGIN GENERATED runner-caps -->";
@@ -113,16 +114,26 @@ fn hooks_cell(hooks: &[&str]) -> String {
     }
 }
 
+fn compaction_cell(compaction: CompactionControl) -> String {
+    match compaction {
+        CompactionControl::EnvTokens(var) | CompactionControl::EnvPct(var) => {
+            format!("env `{var}`")
+        }
+        CompactionControl::FlagTokens(flag) => format!("`{flag}<tokens>`"),
+        CompactionControl::None => "no compaction control".to_string(),
+    }
+}
+
 /// The capability table: one row per runner.
 pub(crate) fn capabilities_table() -> String {
     let mut out = String::from(
         "| Runner | Effort | Model | First prompt | Resume | Session discovery | \
-         Folder trust | Prompt detection | Allow | Deny | Status source | Hooks |\n\
-         |---|---|---|---|---|---|---|---|---|---|---|---|\n",
+         Folder trust | Prompt detection | Allow | Deny | Status source | Compaction | Hooks |\n\
+         |---|---|---|---|---|---|---|---|---|---|---|---|---|\n",
     );
     for caps in caps::ALL {
         out.push_str(&format!(
-            "| {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} |\n",
+            "| {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} |\n",
             caps.label.trim_matches('`'),
             effort_cell(caps.effort),
             model_cell(caps.model),
@@ -134,6 +145,7 @@ pub(crate) fn capabilities_table() -> String {
             key_cell(caps.approval_allow, "none sent"),
             key_cell(caps.approval_deny, "none sent"),
             status_cell(caps.status_source),
+            compaction_cell(caps.compaction),
             hooks_cell(caps.hooks),
         ));
     }

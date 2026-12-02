@@ -374,3 +374,130 @@ fn long_job_candidate_floors_diff_and_toml() {
     assert!(!after.is_long_job_role("actor-t1-c1"));
     assert_eq!(after.stall_limit_ms("actor-t1-c1"), s_base);
 }
+
+#[test]
+fn compaction_parses_validates_renders_diffs_and_never_recasts() {
+    use crate::compaction;
+
+    // Sparse default: absent `[compaction]` stays empty in state and TOML output.
+    let base_cast = base();
+    assert!(base_cast.compaction.is_empty());
+    let base_toml = cast::to_toml(&base_cast);
+    assert!(!base_toml.contains("[compaction]"), "{base_toml}");
+
+    // Role-kind defaults & explicit resolution.
+    assert_eq!(compaction::role_kind("actor-t1-c1"), "actor");
+    assert_eq!(compaction::role_kind("writer"), "writer");
+    assert_eq!(compaction::role_kind("supervisor"), "supervisor");
+    assert_eq!(compaction::role_kind("director"), "director");
+    assert_eq!(compaction::role_kind("producer"), "producer");
+    assert_eq!(compaction::role_kind("hollywood"), "hollywood");
+    assert_eq!(compaction::default_for_role("actor-t9-c2"), 160_000);
+    assert_eq!(compaction::default_for_role("writer"), 180_000);
+    assert_eq!(compaction::default_for_role("supervisor"), 180_000);
+    assert_eq!(compaction::default_for_role("director"), 220_000);
+    assert_eq!(compaction::default_for_role("producer"), 220_000);
+    assert_eq!(compaction::default_for_role("hollywood"), 220_000);
+
+    // Explicit entries resolve cleanly, round-trip into StudioConfig, and emit TOML.
+    let mut events = base_events();
+    let mut next = base_cast.clone();
+    next.compaction = BTreeMap::from([("actor".into(), 140_000), ("producer".into(), 260_000)]);
+    assert!(cast::diff(&base_cast, &next).moved_roles().next().is_none());
+    let d = cast::diff(&base_cast, &next);
+    let lines = d.lines();
+    assert!(
+        lines.iter().any(|l| l == "compaction + actor 140000"),
+        "{lines:?}"
+    );
+    assert!(
+        lines.iter().any(|l| l == "compaction + producer 260000"),
+        "{lines:?}"
+    );
+
+    events.push(ev(4, "user", next.event_kind(None)));
+    let state = replay(&events);
+    let stored = state.studio.as_ref().unwrap();
+    assert_eq!(stored.compaction, next.compaction);
+    assert_eq!(
+        compaction::explicit_for_role(&stored.compaction, "actor-t1-c1"),
+        Some(140_000)
+    );
+    assert_eq!(
+        compaction::explicit_for_role(&stored.compaction, "director"),
+        None
+    );
+    assert_eq!(
+        compaction::resolve_for_role(&stored.compaction, "director"),
+        220_000
+    );
+
+    // Unsupported-runner comment appears when a `[compaction]` key targets an
+    // unsupported runner (`devin`), and stays absent when all named roles support it (`agy`).
+    let mut devin_cast = next.clone();
+    devin_cast.roles.producer.runner = "devin".into();
+    devin_cast.roles.director.runner = "agy".into();
+    devin_cast.roles.writer.runner = "agy".into();
+    for c in &mut devin_cast.candidates {
+        c.runner = "agy".into();
+    }
+    let rendered = cast::to_toml(&devin_cast);
+    assert!(rendered.contains("[compaction]"), "{rendered}");
+    assert!(
+        rendered.contains("producer = 260000 # no compaction control on producer (devin)"),
+        "{rendered}"
+    );
+    assert!(
+        rendered.contains("actor = 140000\n"),
+        "supported actor has no comment: {rendered}"
+    );
+
+    // Modify & remove diffs.
+    let mut updated = next.clone();
+    updated.compaction.insert("actor".into(), 190_000);
+    updated.compaction.remove("producer");
+    let lines2 = cast::diff(&next, &updated).lines();
+    assert!(
+        lines2
+            .iter()
+            .any(|l| l == "compaction actor 140000 → 190000"),
+        "{lines2:?}"
+    );
+    assert!(
+        lines2.iter().any(|l| l == "compaction - producer 260000"),
+        "{lines2:?}"
+    );
+
+    // Validation & boundary enforcement: 64_000..=1_000_000, valid kinds only.
+    let mut valid_bounds = base_cast.clone();
+    valid_bounds.compaction =
+        BTreeMap::from([("actor".into(), 64_000), ("supervisor".into(), 1_000_000)]);
+    assert_eq!(
+        validate(&state, &new_ev("user", valid_bounds.event_kind(None))),
+        Ok(())
+    );
+
+    for bad_kind in ["stage", "hollywood", "unknown"] {
+        let mut bad = base_cast.clone();
+        bad.compaction = BTreeMap::from([(bad_kind.into(), 180_000)]);
+        assert_eq!(
+            validate(&state, &new_ev("user", bad.event_kind(None))),
+            Err(Refusal::CastBadCompactionKind {
+                kind: bad_kind.into()
+            }),
+            "{bad_kind}"
+        );
+    }
+    for bad_val in [0, 63_999, 1_000_001] {
+        let mut bad = base_cast.clone();
+        bad.compaction = BTreeMap::from([("actor".into(), bad_val)]);
+        assert_eq!(
+            validate(&state, &new_ev("user", bad.event_kind(None))),
+            Err(Refusal::CastBadCompactionValue {
+                kind: "actor".into(),
+                tokens: bad_val,
+            }),
+            "{bad_val}"
+        );
+    }
+}

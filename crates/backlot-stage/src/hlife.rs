@@ -196,6 +196,7 @@ impl Stage {
                             &mut actor,
                             None,
                             recast_from,
+                            cfg.and_then(|c| c.compact_tokens),
                             real_slot_free,
                         )
                         .await?
@@ -232,6 +233,7 @@ impl Stage {
                             &mut actor,
                             resume.as_deref(),
                             None,
+                            cfg.and_then(|c| c.compact_tokens),
                             real_slot_free,
                         )
                         .await?
@@ -321,6 +323,7 @@ impl Stage {
                             &mut actor,
                             resume.as_deref(),
                             None,
+                            cfg.and_then(|c| c.compact_tokens),
                             real_slot_free,
                         )
                         .await?
@@ -384,6 +387,7 @@ impl Stage {
     /// `-next`/`-g<k>` name while a `hollywood-previous` tombstone stays in
     /// `finished`) in `hollywood/` with no `backlot.studio` label and no
     /// `BACKLOT_STUDIO`.
+    #[allow(clippy::too_many_arguments)]
     async fn hrun(
         &self,
         hdir: &Path,
@@ -391,6 +395,7 @@ impl Stage {
         actor: &mut ActorIdentity,
         resume: Option<&str>,
         recast_from: Option<&ActorIdentity>,
+        compact_tokens: Option<u32>,
         real_slot_free: &mut bool,
     ) -> Result<HRun, Fail> {
         let cwd = hdir.to_string_lossy().into_owned();
@@ -415,6 +420,7 @@ impl Stage {
                 checks: &[],
                 answer_trust: self.stage_cfg.get().answer_trust,
                 machine: false,
+                compact_tokens,
             },
         )
         .map(|mut launch| {
@@ -484,6 +490,7 @@ impl Stage {
                             &self.exe_dir,
                             &self.path_env,
                             term_name,
+                            compact_tokens.map(|t| (&*actor, t)),
                         ),
                         labels,
                         term_name,
@@ -603,6 +610,7 @@ pub(crate) fn hrole_env(
         exe_dir,
         path_env,
         HOLLYWOOD_TERMINAL,
+        None,
     )
 }
 
@@ -613,11 +621,15 @@ pub(crate) fn hrole_env_named(
     exe_dir: &str,
     path_env: &str,
     terminal_name: &str,
+    compaction_override: Option<(&ActorIdentity, u32)>,
 ) -> BTreeMap<String, String> {
     let signals_file = adapter_env.get("BACKLOT_SIGNALS_FILE").cloned();
     let mut env = adapter_env;
     let configured_path = runner_env.get("PATH").cloned();
     env.extend(runner_env);
+    if let Some((actor, tokens)) = compaction_override {
+        runners::apply_compaction_override(&mut env, actor, Some(tokens));
+    }
     env.insert("BACKLOT_ROLE".into(), HOLLYWOOD.into());
     env.insert("BACKLOT_TERMINAL".into(), terminal_name.into());
     env.insert("BACKLOT_STATE_DIR".into(), state_dir.into());

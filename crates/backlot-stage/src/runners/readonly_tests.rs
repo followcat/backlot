@@ -43,6 +43,7 @@ fn per_runner_plan_configures_readonly_native_settings() {
         checks: &[],
         answer_trust: true,
         machine: false,
+        compact_tokens: None,
     };
 
     // No runner emits plan flags (`plan`, `--plan`) or `read-only` / `auto` modes on `readonly`:

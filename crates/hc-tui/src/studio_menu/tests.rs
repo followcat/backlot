@@ -312,6 +312,7 @@ fn every_items_key_hint_is_unique_within_its_menu() {
         effort: Some("high".into()),
         key: None,
         default_cast: None,
+        compact_tokens: None,
     };
     let unconfigured = labels(&StudioMenu::hollywood_title(None));
     assert_eq!(unconfigured, vec!["Switch agent…"]);

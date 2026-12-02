@@ -58,6 +58,7 @@ fn first_prompt_carries_recast_takeover_for_inline_and_devin() {
         effort: None,
         key: None,
         default_cast: None,
+        compact_tokens: None,
     });
     let new = identity(&HollywoodCfg {
         runner: "claude".into(),
@@ -65,6 +66,7 @@ fn first_prompt_carries_recast_takeover_for_inline_and_devin() {
         effort: Some("xhigh".into()),
         key: None,
         default_cast: None,
+        compact_tokens: None,
     });
 
     let inline = hfirst_prompt_recast(&hdir, "claude", None, Some((&old, &new))).unwrap();
@@ -83,6 +85,7 @@ fn first_prompt_carries_recast_takeover_for_inline_and_devin() {
         effort: None,
         key: None,
         default_cast: None,
+        compact_tokens: None,
     });
     hprepare_launch_recast(&hdir, "devin", None, Some((&old, &devin_new))).unwrap();
     let devin_prompt =

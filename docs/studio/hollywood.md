@@ -220,12 +220,15 @@ and the input line's text.
 runner = "claude"
 model = "claude-sonnet-5-5"
 effort = "high"
+# compact_tokens = 220000     # optional (64000..=1000000, default 220000)
 # key = "alt+y"               # optional
 # default_cast = "/home/user/cast.toml"  # optional: the cast a studio draft starts from
 ```
 
 `runner` and `model` are required, and the runner must be one backlot supports. `effort` follows
-the cast file's rule: `cursor`, `devin` and `cmd` take none; every other runner needs one.
+the cast file's rule: `cursor`, `devin` and `cmd` take none; every other runner needs one. Optional
+`compact_tokens` (`64000..=1000000`, default `220000`) overrides `[runner_env.<runner>]` when set
+and reaches `agy`, `codex`, and `claude` launches ([`limits.md`](limits.md#the-stages-loop)).
 
 The section does not have to be written by hand:
 

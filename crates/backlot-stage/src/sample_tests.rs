@@ -232,6 +232,7 @@ fn studio_with_limit(dir: &Path, stall_limit_s: u32) {
                     push: Default::default(),
                     design_gate: backlot_model::event::DesignGate::Off,
                     machine: None,
+                    compaction: Default::default(),
                 },
             ),
             files: Vec::new(),
@@ -1903,6 +1904,7 @@ async fn shared_cwd_agy_writer_reads_working_after_producer_rewrites_hooks_while
         push: Default::default(),
         design_gate: backlot_model::event::DesignGate::Off,
         machine: None,
+        compaction: Default::default(),
     };
     for (by, kind) in [
         ("user", created),
@@ -1954,6 +1956,7 @@ async fn shared_cwd_agy_writer_reads_working_after_producer_rewrites_hooks_while
                 checks: &[],
                 answer_trust: true,
                 machine: false,
+                compact_tokens: None,
             },
         )
         .unwrap()
@@ -2002,6 +2005,7 @@ async fn shared_cwd_agy_writer_reads_working_after_producer_rewrites_hooks_while
             "/usr/bin",
             writer_launch.env.clone(),
             BTreeMap::new(),
+            None,
             None,
         ),
     };

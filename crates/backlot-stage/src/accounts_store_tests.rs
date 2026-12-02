@@ -61,6 +61,7 @@ fn studio_dir_with_started_role(base: &Path, name: &str, role: &str, runner: &st
                     push: Default::default(),
                     design_gate: backlot_model::event::DesignGate::Off,
                     machine: None,
+                    compaction: Default::default(),
                 },
             ),
             files: Vec::new(),
@@ -362,6 +363,7 @@ async fn summary_view_populates_shared_accounts_and_role_fields() {
         effort: None,
         key: None,
         default_cast: None,
+        compact_tokens: None,
     });
     stage.work.borrow_mut().insert(
         ("acme-web".into(), "actor-t2-c1".into()),

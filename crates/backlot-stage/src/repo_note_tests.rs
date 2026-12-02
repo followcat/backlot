@@ -577,6 +577,7 @@ fn repo_note_show_remove_user_only_and_injects_only_when_present_for_director_an
         checks: &[],
         answer_trust: false,
         machine: false,
+        compact_tokens: None,
     };
     for runner in [
         "claude", "cmd", "cursor", "cline", "devin", "agy", "codex", "opencode", "fake",

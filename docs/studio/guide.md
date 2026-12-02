@@ -137,6 +137,12 @@ check_env = ["CI"]      # stage env names a check may see — optional
 claude = 3
 devin = 1
 
+# Auto-compaction threshold in tokens per role kind (64000..=1000000) —
+# optional; omitted roles use built-in defaults.
+[compaction]
+actor = 160000
+director = 220000
+
 [producer]
 runner = "claude"
 model = "claude-sonnet-5-5"
@@ -195,6 +201,7 @@ timeout_s = 120
 | `escalate_after_s` | Seconds after that nudge was delivered, or after the owner's last qualifying ledger write if that is later, during which the step may stay owed and the owner idle before an `owed` attention raises (scaled 10x for actors cast from a `long_job = true` candidate). Optional; default 600. Must be at least 1. |
 | `task_budget_s` | Running-time budget per task in seconds, counted from the task's first actor `role.started` to its close, leaving out paused stretches — a cast a `[limits]` cap still holds has used nothing. A running or delivered task past it raises one `over budget` attention — the director and the producer are told; nothing is killed or paused. Optional; unset means no budget. Must be at least 1. |
 | `[limits]` | Live-role cap per runner in this studio — `claude = 3` starts no fourth live role on `claude` until a slot frees. Fixed roles and actors count alike, a role being started counts, and a runner with no entry is unlimited. Held starts go producer, director, writer, supervisor, then actors by task priority and seq, and the waiting role shows `waiting for a <runner> slot`. Per studio: two studios on one account each count only their own roles. A `0` is refused — a runner is limited by a real number or absent. The cap must seat its fixed roles first — the producer and the director stay live for the studio's whole run — so `studio new` refuses a cap under their count on the runner, or at their count while the writer, the supervisor or a candidate shares it: nobody else could ever sit. |
+| `[compaction]` | Optional auto-compaction threshold in tokens per role kind (`actor`, `writer`, `supervisor`, `director`, `producer`), each in `64000..=1000000`. Built-in defaults when omitted: `actor = 160000`, `writer = 180000`, `supervisor = 180000`, `director = 220000`, `producer = 220000` (and Hollywood uses `[hollywood] compact_tokens`, default `220000`). Honoured by `agy` (`AGY_CLI_AUTO_COMPACT_OVERRIDE`), `codex` (`-c model_auto_compact_token_limit=<tokens>`), and `claude` (`CLAUDE_AUTOCOMPACT_PCT_OVERRIDE` rounded & clamped `50..=95` of a 200 K or 1 M `[1m]` window); other runners ignore it (`cast show` and `--dry-run` note it). Explicit entries beat `[runner_env.<runner>]`, which beats built-in defaults. |
 | `max_actors` | The studio-wide actor cap: how many actors play at once. Optional; default 4. Only actors count — the fixed roles never fill an actor slot — and an actor being started counts too. A wanted actor past the cap waits (`waiting for an actor slot`, separate from a `[limits]` runner wait) and starts the tick one actor closes. A candidate is a *kind* of actor: one candidate can be cast to several tasks at once, so several actors share its identity. Must be at least 1 — a studio with no actor slot can never cast. `backlot status` shows `actors <live>/<cap>`. |
 | `runner` | The agent CLI that fills the role: `claude`, `codex`, `devin`, `opencode`, `cursor`, `cmd`, `cline` or `agy`. (`fake` is the test runner shipped for the suite — never put it in a real cast file.) |
 | `model` | The model name, passed to the runner's own flag. A `cline` model must be a `cline-pass/<model>` id: the provider is taken from it, and any other id is refused. |
@@ -1080,6 +1087,8 @@ same apply: the stage closes the old terminal (reason `recast`) and starts a fre
   actor already cast from it is untouched.
 - **New limits apply to the next start.** A role that is already live is never stopped by a new
   cap; it takes effect as slots free and new roles are wanted.
+- **New `[compaction]` thresholds apply on the next start or resume.** Changing `[compaction]` alone
+  records `studio.cast`, emits no `role.recast`, and stops or restarts nobody already running.
 - **New checks run on the next delivery.** A delivery made before the check existed is not
   rechecked; the next one is.
 - **New timings** — the rework cap, the stall and nudge limits, the task budget — apply from the

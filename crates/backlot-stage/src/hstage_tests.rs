@@ -18,6 +18,7 @@ fn cfg(runner: &str) -> HollywoodCfg {
         effort: Some("high".into()),
         key: None,
         default_cast: None,
+        compact_tokens: None,
     }
 }
 
@@ -323,6 +324,7 @@ fn devin_hollywood_launch_writes_and_passes_a_prompt_file() {
             checks: &[],
             answer_trust: true,
             machine: false,
+            compact_tokens: None,
         },
     )
     .expect("devin plan");
@@ -356,6 +358,7 @@ fn devin_hollywood_launch_writes_and_passes_a_prompt_file() {
             checks: &[],
             answer_trust: true,
             machine: false,
+            compact_tokens: None,
         },
     )
     .expect("devin resume plan");
@@ -617,4 +620,94 @@ async fn resume_inside_previous_retention_window_picks_free_terminal_name() {
         .clone()
         .expect("terminal.run launched");
     assert_eq!(name, "bl-hollywood-g1");
+}
+
+#[tokio::test]
+async fn hollywood_launch_carries_compact_tokens_and_beats_runner_env() {
+    use hc_proto::client::Client;
+    use hc_proto::codec::Reader;
+    use hc_proto::frame::{Frame, Kind};
+    use serde_json::{Value, json};
+    use tokio::io::AsyncWriteExt;
+
+    let tmp = crate::test_support::TestDir::new("bl-hcompact-env");
+    let cfg_dir = tmp.join("cfg/backlot");
+    std::fs::create_dir_all(&cfg_dir).unwrap();
+    std::fs::write(
+        cfg_dir.join("config.toml"),
+        "[hollywood]\nrunner = \"agy\"\nmodel = \"m\"\neffort = \"high\"\ncompact_tokens = 260000\n\n[runner_env.agy]\nAGY_CLI_AUTO_COMPACT_OVERRIDE = \"190000\"\n",
+    )
+    .unwrap();
+    let hdir = crate::store::hollywood_dir(tmp.path());
+    std::fs::create_dir_all(&hdir).unwrap();
+
+    let captured_env: std::sync::Arc<std::sync::Mutex<Option<Value>>> =
+        std::sync::Arc::new(std::sync::Mutex::new(None));
+    let captured_copy = captured_env.clone();
+
+    let (core_side, client_side) = tokio::io::duplex(64 * 1024);
+    tokio::spawn(async move {
+        let (read, mut write) = tokio::io::split(core_side);
+        let mut reader = Reader::new(read);
+        let _ = reader.read_line().await.unwrap().unwrap();
+        write
+            .write_all(
+                serde_json::to_string(&json!({
+                    "jsonrpc": "2.0", "id": 0,
+                    "result": {
+                        "generation": 1, "version": "fake-core 0.0",
+                        "framed": true,
+                        "core": {"id": "core-fake-1", "name": "fake-core"},
+                        "methods": ["terminal.run", "terminal.read"],
+                        "features": [],
+                    }
+                }))
+                .unwrap()
+                .as_bytes(),
+            )
+            .await
+            .unwrap();
+        write.write_all(b"\n").await.unwrap();
+        while let Ok(Some(frame)) = reader.read_frame().await {
+            if frame.channel != 0 || frame.kind != Kind::Data {
+                continue;
+            }
+            let req: Value = serde_json::from_slice(&frame.payload).unwrap();
+            if req["method"] == "terminal.run" {
+                *captured_copy.lock().unwrap() = Some(req["params"]["env"].clone());
+                let name = req["params"]["name"].as_str().unwrap_or("").to_string();
+                let reply = serde_json::to_vec(&json!({
+                    "jsonrpc": "2.0",
+                    "id": req["id"],
+                    "result": { "terminal": { "address": "t-h1", "name": name } }
+                }))
+                .unwrap();
+                write
+                    .write_all(&Frame::data(0, reply).encode())
+                    .await
+                    .unwrap();
+            }
+        }
+    });
+    let (read, write) = tokio::io::split(client_side);
+    let client = Client::open(Box::pin(read), Box::pin(write), None)
+        .await
+        .unwrap();
+
+    let mut stage = crate::daemon::Stage::for_test(client);
+    stage.base = tmp.path().to_path_buf();
+    stage.env_vars.insert(
+        "XDG_CONFIG_HOME".into(),
+        tmp.join("cfg").to_string_lossy().into_owned(),
+    );
+
+    let mut free = true;
+    stage.hollywood(&[], &[], &mut free, 1_000).await.unwrap();
+
+    let env = captured_env
+        .lock()
+        .unwrap()
+        .clone()
+        .expect("terminal.run captured env");
+    assert_eq!(env["AGY_CLI_AUTO_COMPACT_OVERRIDE"], "260000");
 }

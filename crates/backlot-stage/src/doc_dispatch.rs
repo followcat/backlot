@@ -234,6 +234,7 @@ pub(crate) fn dispatch_action(base: &Path, env: &Env, action: ReqAction) -> Resu
                 effort,
                 key,
                 default_cast,
+                compact_tokens: None,
             };
             let (res, _) =
                 verbs_hwood::hollywood_setup_checked(Some(base), env, &cfg, force_offline)?;

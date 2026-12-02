@@ -288,6 +288,8 @@ pub struct StudioCastSetResult {
     pub diff: crate::cast::CastDiff,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub recasts: Vec<(String, u64)>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub notes: Vec<String>,
 }
 
 /// A destructive commit that arrived without the dry run's token.

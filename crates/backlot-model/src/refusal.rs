@@ -221,6 +221,15 @@ pub enum Refusal {
     /// A `studio.cast` setting `max_actors` below one — a studio with
     /// no actor slot can never cast.
     CastBadMaxActors,
+    /// A `[compaction]` entry names an unknown role kind.
+    CastBadCompactionKind {
+        kind: String,
+    },
+    /// A `[compaction]` entry sets a threshold outside `64000..=1000000`.
+    CastBadCompactionValue {
+        kind: String,
+        tokens: u32,
+    },
     /// A `role.progress` text that is empty, too long, or holds control characters.
     BadProgress(String),
     /// An invalid `outward.requested` or `outward.completed` payload.
@@ -541,6 +550,16 @@ impl fmt::Display for Refusal {
                 write!(f, "limits.{runner} must be at least 1")
             }
             Refusal::CastBadMaxActors => write!(f, "max_actors must be at least 1"),
+            Refusal::CastBadCompactionKind { kind } => write!(
+                f,
+                "unknown compaction role kind '{kind}' (expected actor, writer, supervisor, director, or producer)"
+            ),
+            Refusal::CastBadCompactionValue { kind, tokens } => write!(
+                f,
+                "compaction.{kind} must be between {} and {} (got {tokens})",
+                crate::compaction::MIN_COMPACT_TOKENS,
+                crate::compaction::MAX_COMPACT_TOKENS,
+            ),
             Refusal::BadProgress(msg)
             | Refusal::InvalidOutward(msg)
             | Refusal::InvalidDesign(msg)

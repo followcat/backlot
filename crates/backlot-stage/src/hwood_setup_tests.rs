@@ -279,6 +279,7 @@ fn card_apply_checks_setup_staleness_and_hplan_tracks_full_identity() {
         effort: Some("high".into()),
         key: None,
         default_cast: None,
+        compact_tokens: None,
     };
     let mut state = backlot_model::hollywood::HollywoodState::default();
     let old_actor = identity(&HollywoodCfg {
@@ -287,6 +288,7 @@ fn card_apply_checks_setup_staleness_and_hplan_tracks_full_identity() {
         effort: Some("high".into()),
         key: None,
         default_cast: None,
+        compact_tokens: None,
     });
     apply(
         &mut state,

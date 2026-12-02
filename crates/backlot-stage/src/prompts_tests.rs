@@ -118,6 +118,7 @@ fn studio_config(checks: Vec<CheckDecl>) -> StudioConfig {
         design_gate: backlot_model::event::DesignGate::Off,
         machine: None,
         worker_dir: None,
+        compaction: Default::default(),
     }
 }
 
@@ -557,6 +558,7 @@ fn hollywood_prompt_commands_parse_and_stay_preallowed() {
             checks: &[],
             answer_trust: true,
             machine: false,
+            compact_tokens: None,
         },
     )
     .unwrap();
@@ -1558,7 +1560,10 @@ fn state_with_gate(design_gate: backlot_model::event::DesignGate) -> StudioState
 #[test]
 fn actor_template_and_render_stay_byte_identical_across_design_gates() {
     let raw = template(RoleKind::Actor);
-    assert_eq!(raw.len(), 5345, "actor.md size drifted");
+    assert_eq!(raw.len(), 5527, "actor.md size drifted");
+    assert!(raw.contains(
+        "Before `backlot deliver --report <file>` — especially after your session compacted — re-read `{acceptance}` and open again every `Binding: #<seq>` whose exact rule you rely on."
+    ));
     assert!(raw.contains("job: <what is running, how far>"));
     assert!(raw.contains(
         "never ask the person to run commands for you or print credentials.\n{/writable}"
@@ -1573,6 +1578,9 @@ fn actor_template_and_render_stay_byte_identical_across_design_gates() {
 
     let off_file = prepare(&dir, "acme-shop", &st, &off_state).unwrap();
     let off_text = fs::read(&off_file).unwrap();
+    let off_str = String::from_utf8_lossy(&off_text);
+    assert!(off_str.contains("especially after your session compacted"));
+    assert!(off_str.contains("open again every `Binding: #<seq>`"));
     let req_file = prepare(&dir, "acme-shop", &st, &req_state).unwrap();
     let req_text = fs::read(&req_file).unwrap();
     assert_eq!(off_text, req_text, "actor prompt must ignore design_gate");

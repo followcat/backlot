@@ -25,6 +25,7 @@ fn compose_fixture_app() -> App {
             effort: Some("high".into()),
             key: None,
             default_cast: None,
+            compact_tokens: None,
         })),
         std::path::Path::new("config.toml"),
     );

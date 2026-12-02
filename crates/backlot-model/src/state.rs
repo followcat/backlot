@@ -51,6 +51,9 @@ pub struct StudioConfig {
     /// Runner name → maximum live roles in this studio (S9e).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub limits: BTreeMap<String, u32>,
+    /// Role kind → compaction threshold in tokens (`[compaction]`).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub compaction: BTreeMap<String, u32>,
     /// At most this many actors live at once; fixed roles never count.
     #[serde(default = "default_max_actors")]
     pub max_actors: u32,

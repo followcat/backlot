@@ -101,6 +101,7 @@ async fn m_on_title_opens_menu_to_switch_hollywood_agent_via_unified_picker() {
             effort: Some("high".into()),
             key: Some("alt+y".into()),
             default_cast: Some("/home/user/cast.toml".into()),
+            compact_tokens: None,
         })),
         std::path::Path::new("config.toml"),
     );

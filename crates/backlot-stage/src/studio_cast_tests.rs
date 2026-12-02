@@ -437,3 +437,88 @@ fn long_job_candidate_round_trips_toggles_and_keeps_old_cast_compatible() {
     let shown_off = ok(&env, "studio cast show");
     assert!(!shown_off.contains("long_job"), "{shown_off}");
 }
+
+#[test]
+fn compaction_round_trips_diffs_warns_refuses_and_never_recasts() {
+    let (scratch, env) = scratch();
+    studio(&scratch, &env);
+
+    // Absent `[compaction]` stays absent in `studio cast show`.
+    let initial = ok(&env, "studio cast show");
+    assert!(!initial.contains("[compaction]"), "{initial}");
+
+    // Unknown kind and out-of-range thresholds fail cleanly without mutating the ledger.
+    let bad_kind = fixture(
+        &scratch,
+        "bad-compaction-kind.toml",
+        &format!("{REAL_CAST}\n[compaction]\nhollywood = 200000\n"),
+    );
+    let err_kind = usage(&env, &format!("studio cast set --file {bad_kind}"));
+    assert!(
+        err_kind.contains("unknown compaction role kind") && err_kind.contains("hollywood"),
+        "{err_kind}"
+    );
+
+    for bad_val in [63_999u32, 1_000_001] {
+        let bad = fixture(
+            &scratch,
+            &format!("bad-compaction-{bad_val}.toml"),
+            &format!("{REAL_CAST}\n[compaction]\nactor = {bad_val}\n"),
+        );
+        let err = usage(&env, &format!("studio cast set --file {bad}"));
+        assert!(
+            err.contains("64000") && err.contains("1000000"),
+            "{bad_val}: {err}"
+        );
+    }
+
+    // Dry run prints compaction diff + unsupported-runner note without writing events.
+    let before_count = events(&scratch).len();
+    let with_compaction = format!("{REAL_CAST}\n[compaction]\nactor = 64000\ndirector = 1000000\n");
+    let comp_toml = fixture(&scratch, "compaction.toml", &with_compaction);
+    let dry = ok(
+        &env,
+        &format!("studio cast set --file {comp_toml} --dry-run"),
+    );
+    assert!(dry.contains("compaction + actor 64000"), "{dry}");
+    assert!(dry.contains("compaction + director 1000000"), "{dry}");
+    assert!(dry.contains("no compaction control"), "{dry}");
+    assert_eq!(events(&scratch).len(), before_count);
+
+    // Apply: records `studio.cast` and ZERO `role.recast` events, shows note on set.
+    let applied = ok(&env, &format!("studio cast set --file {comp_toml}"));
+    assert!(applied.contains("studio.cast"), "{applied}");
+    assert!(applied.contains("no compaction control"), "{applied}");
+    assert!(
+        !events(&scratch)
+            .iter()
+            .any(|e| matches!(e.kind, backlot_model::EventKind::RoleRecast { .. })),
+        "changing [compaction] must never emit role.recast"
+    );
+
+    // `cast show` includes `[compaction]` + unsupported comment and re-parses cleanly;
+    // `cast show --json` includes `"compaction"`.
+    let shown = ok(&env, "studio cast show");
+    assert!(shown.contains("[compaction]"), "{shown}");
+    assert!(
+        shown.contains("actor = 64000 # no compaction control on actor-a (fake), actor-b (fake)"),
+        "{shown}"
+    );
+    assert!(
+        shown.contains("director = 1000000 # no compaction control on director (fake)"),
+        "{shown}"
+    );
+    let parsed = crate::commands::read_cast(std::path::Path::new(&fixture(
+        &scratch,
+        "shown-compaction.toml",
+        &shown,
+    )))
+    .expect("printed cast with [compaction] parses cleanly");
+    assert_eq!(parsed.compaction.get("actor").copied(), Some(64_000));
+    assert_eq!(parsed.compaction.get("director").copied(), Some(1_000_000));
+
+    let shown_json: serde_json::Value =
+        serde_json::from_str(&ok(&env, "studio cast show --json")).unwrap();
+    assert_eq!(shown_json["compaction"]["actor"], 64_000);
+    assert_eq!(shown_json["compaction"]["director"], 1_000_000);
+}

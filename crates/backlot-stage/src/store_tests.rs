@@ -64,6 +64,7 @@ fn seed_studio(dir: &Path) {
         push: Default::default(),
         design_gate: DesignGate::Off,
         machine: None,
+        compaction: Default::default(),
     };
     append::<(), _>(dir, |_, _| {
         Ok(Pending {

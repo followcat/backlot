@@ -61,6 +61,7 @@ async fn w_opens_unified_picker_refuses_unchanged_and_highlights_alt_on_quota() 
             effort: Some("high".into()),
             key: Some("alt+y".into()),
             default_cast: None,
+            compact_tokens: None,
         })),
         std::path::Path::new("config.toml"),
     );

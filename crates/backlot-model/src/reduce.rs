@@ -62,6 +62,7 @@ pub fn apply(state: &mut StudioState, event: &Event) {
             checks,
             task_budget_s,
             limits,
+            compaction,
             max_actors,
             push,
             design_gate,
@@ -84,6 +85,7 @@ pub fn apply(state: &mut StudioState, event: &Event) {
                 checks: checks.clone(),
                 task_budget_s: *task_budget_s,
                 limits: limits.clone(),
+                compaction: compaction.clone(),
                 max_actors: *max_actors,
                 push: push.clone(),
                 design_gate: *design_gate,
@@ -122,6 +124,7 @@ pub fn apply(state: &mut StudioState, event: &Event) {
             checks,
             task_budget_s,
             limits,
+            compaction,
             max_actors,
             push,
             design_gate,
@@ -138,6 +141,7 @@ pub fn apply(state: &mut StudioState, event: &Event) {
                 cfg.checks = checks.clone();
                 cfg.task_budget_s = *task_budget_s;
                 cfg.limits = limits.clone();
+                cfg.compaction = compaction.clone();
                 cfg.max_actors = *max_actors;
                 // The knobs come from the event; the recorded remote
                 // URLs are facts from the bound repository and stay.

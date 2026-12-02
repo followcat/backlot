@@ -49,6 +49,7 @@ fn seed_state() -> StudioState {
         checks: Vec::new(),
         task_budget_s: None,
         limits: BTreeMap::new(),
+        compaction: BTreeMap::new(),
         max_actors: 2,
         push: PushPolicy {
             protected_branches: vec!["main".into()],

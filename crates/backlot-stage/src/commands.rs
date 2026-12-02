@@ -98,6 +98,10 @@ pub(crate) struct CastFile {
     /// studio; a runner with no entry is unlimited.
     #[serde(default)]
     pub(crate) limits: std::collections::BTreeMap<String, u32>,
+    /// `[compaction]` — role kind → compaction threshold in tokens;
+    /// absent kinds use built-in defaults.
+    #[serde(default)]
+    pub(crate) compaction: std::collections::BTreeMap<String, u32>,
     /// The studio-wide actor cap: at most this many actors live at
     /// once; fixed roles never count.
     #[serde(default)]
@@ -134,27 +138,59 @@ pub(crate) fn read_cast(path: &Path) -> Result<CastFile, Fail> {
         must_exist(path, "--cast")?;
         fs::read_to_string(path).map_err(|e| Fail::usage(format!("--cast: {e}")))?
     };
-    if let Ok(value) = toml::from_str::<toml::Table>(&text)
-        && let Some(table) = value.get("supervisor").and_then(toml::Value::as_table)
-    {
-        for key in table.keys() {
-            if !matches!(
-                key.as_str(),
-                "runner" | "model" | "effort" | "permission_profile" | "consult_cap" | "review"
-            ) {
-                return Err(Fail::usage(format!("unknown supervisor key '{key}'")));
+    if let Ok(value) = toml::from_str::<toml::Table>(&text) {
+        if let Some(table) = value.get("supervisor").and_then(toml::Value::as_table) {
+            for key in table.keys() {
+                if !matches!(
+                    key.as_str(),
+                    "runner" | "model" | "effort" | "permission_profile" | "consult_cap" | "review"
+                ) {
+                    return Err(Fail::usage(format!("unknown supervisor key '{key}'")));
+                }
+            }
+            if let Some(raw) = table.get("review") {
+                let s = raw.as_str().ok_or_else(|| {
+                    Fail::usage("supervisor.review must be a string (all, high, requested, or off)")
+                })?;
+                s.parse::<backlot_model::supervise::ReviewMode>()
+                    .map_err(Fail::usage)?;
             }
         }
-        if let Some(raw) = table.get("review") {
-            let s = raw.as_str().ok_or_else(|| {
-                Fail::usage("supervisor.review must be a string (all, high, requested, or off)")
-            })?;
-            s.parse::<backlot_model::supervise::ReviewMode>()
-                .map_err(Fail::usage)?;
+        if let Some(comp) = value.get("compaction") {
+            let table = comp
+                .as_table()
+                .ok_or_else(|| Fail::usage("compaction must be a table"))?;
+            for (key, val) in table {
+                if !backlot_model::compaction::is_valid_role_kind(key) {
+                    return Err(Fail::usage(
+                        backlot_model::Refusal::CastBadCompactionKind { kind: key.clone() }
+                            .to_string(),
+                    ));
+                }
+                let raw = val.as_integer().ok_or_else(|| {
+                    Fail::usage(format!(
+                        "compaction.{key} must be an integer between {} and {}",
+                        backlot_model::compaction::MIN_COMPACT_TOKENS,
+                        backlot_model::compaction::MAX_COMPACT_TOKENS
+                    ))
+                })?;
+                if !u32::try_from(raw)
+                    .ok()
+                    .is_some_and(backlot_model::compaction::validate_tokens)
+                {
+                    return Err(Fail::usage(format!(
+                        "compaction.{key} must be between {} and {} (got {raw})",
+                        backlot_model::compaction::MIN_COMPACT_TOKENS,
+                        backlot_model::compaction::MAX_COMPACT_TOKENS
+                    )));
+                }
+            }
         }
     }
     let cast: CastFile = toml::from_str(&text)
         .map_err(|e| Fail::usage(format!("--cast {}: {e}", path.display())))?;
+    backlot_model::compaction::validate_map(&cast.compaction)
+        .map_err(|e| Fail::usage(e.to_string()))?;
     // Zero stalls every waiting screen at once — the limit needs a
     // real number like every other cast value.
     if cast.stall_limit_s == Some(0) {
@@ -653,6 +689,7 @@ pub(crate) fn build_studio_new(
                 checks,
                 task_budget_s: cast.task_budget_s,
                 limits: cast.limits,
+                compaction: cast.compaction,
                 max_actors: cast.max_actors.unwrap_or_else(default_max_actors),
                 push,
                 design_gate: cast

@@ -2,14 +2,14 @@
 
 use std::collections::BTreeMap;
 use std::fs;
-use std::io::ErrorKind;
+use std::io::{BufRead, BufReader, ErrorKind};
 use std::path::{Component, Path, PathBuf};
 
 use backlot_model::event::{Event, EventKind};
 use backlot_model::hollywood::HollywoodEvent;
 use backlot_model::metrics::{
-    DigestInput, MetricsInput, StudioDigestInput, StudioEventsInput, compute_digest,
-    compute_metrics,
+    CallTurnCounts, DigestInput, MetricsInput, RoleSignalCounts, SignalKind, StudioDigestInput,
+    StudioEventsInput, classify_signal_line, compute_digest, compute_metrics,
 };
 
 use crate::args::{Common, DigestFormat};
@@ -143,6 +143,81 @@ fn load_acceptance_texts(sdir: &Path, events: &[Event]) -> BTreeMap<String, Stri
     out
 }
 
+fn is_remote_studio(events: &[Event]) -> bool {
+    events
+        .iter()
+        .find_map(|e| match &e.kind {
+            EventKind::StudioCreated { machine, .. } => Some(machine.is_some()),
+            _ => None,
+        })
+        .unwrap_or(false)
+}
+
+/// Stream a whole `signals.jsonl` line by line (never `signals::tail`'s 16 KB cap)
+/// and accumulate tool calls and prompt turns within `since_ms`.
+fn stream_signals_file(path: &Path, since_ms: Option<u64>) -> Result<Option<CallTurnCounts>, Fail> {
+    let file = match fs::File::open(path) {
+        Ok(f) => f,
+        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(Fail::refused(format!("read {}: {e}", path.display()))),
+    };
+    let mut reader = BufReader::new(file);
+    let mut raw = Vec::new();
+    let mut counts = CallTurnCounts::default();
+    loop {
+        raw.clear();
+        let n = reader
+            .read_until(b'\n', &mut raw)
+            .map_err(|e| Fail::refused(format!("read {}: {e}", path.display())))?;
+        if n == 0 {
+            break;
+        }
+        let line = String::from_utf8_lossy(&raw);
+        match classify_signal_line(&line, since_ms) {
+            Some(SignalKind::ToolCall) => counts.tool_calls += 1,
+            Some(SignalKind::Turn) => counts.turns += 1,
+            None => {}
+        }
+    }
+    Ok(Some(counts))
+}
+
+fn load_studio_signals(
+    base: &Path,
+    name: &str,
+    events: &[Event],
+    since_ms: Option<u64>,
+) -> Result<Option<Vec<RoleSignalCounts>>, Fail> {
+    if is_remote_studio(events) {
+        return Ok(None);
+    }
+    let roles_dir = store::studio_dir(base, name).join("roles");
+    let entries = match fs::read_dir(&roles_dir) {
+        Ok(rd) => rd,
+        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(Some(Vec::new())),
+        Err(e) => return Err(Fail::refused(format!("read {}: {e}", roles_dir.display()))),
+    };
+    let mut roles = Vec::new();
+    for entry in entries {
+        let entry =
+            entry.map_err(|e| Fail::refused(format!("read {}: {e}", roles_dir.display())))?;
+        let path = entry.path();
+        if !path.is_dir() {
+            continue;
+        }
+        let role = entry.file_name().to_string_lossy().into_owned();
+        if let Some(counts) = stream_signals_file(&path.join("signals.jsonl"), since_ms)? {
+            roles.push(RoleSignalCounts {
+                role,
+                tool_calls: counts.tool_calls,
+                turns: counts.turns,
+            });
+        }
+    }
+    roles.sort_by(|a, b| a.role.cmp(&b.role));
+    Ok(Some(roles))
+}
+
 /// Execute `backlot metrics [--studio <id> | --all] [--since <dur>] [--json]`.
 pub(crate) fn metrics(
     common: &Common,
@@ -165,17 +240,30 @@ pub(crate) fn metrics(
 
     let mut studios = Vec::with_capacity(names.len());
     for name in &names {
+        let events = load_studio_events(&resolved, name)?;
+        let signals = load_studio_signals(&resolved, name, &events, since_ms)?;
         studios.push(StudioEventsInput {
             studio: name.clone(),
-            events: load_studio_events(&resolved, name)?,
+            events,
+            signals,
         });
     }
     let hollywood_events = load_hollywood_events(&resolved)?;
+    let hollywood_signals = if scope_all {
+        let hw_signals_path = crate::signals::signals_path(
+            &store::hollywood_dir(&resolved),
+            backlot_model::hollywood::HOLLYWOOD,
+        );
+        Some(stream_signals_file(&hw_signals_path, since_ms)?.unwrap_or_default())
+    } else {
+        None
+    };
 
     let report = compute_metrics(&MetricsInput {
         studios,
         hollywood_events,
         hollywood_include_unscoped: scope_all,
+        hollywood_signals,
         since_ms,
         now_ms,
     });

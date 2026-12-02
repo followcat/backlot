@@ -2,9 +2,14 @@
 //!
 //! Pure functions only: callers load events and pass wall-clock `now_ms`.
 
+use std::borrow::Cow;
+use std::collections::BTreeMap;
+
+use serde::Deserialize;
+
 use crate::event::{EventKind, Verdict};
 use crate::hollywood;
-use crate::state::{self, actor_task};
+use crate::state::{self, TaskStatus, actor_task};
 
 #[path = "metrics_detail.rs"]
 mod detail;
@@ -32,12 +37,112 @@ pub use digest_types::{
     RateLimitOpenItem, ReturnedItem, StudioDigest, StudioDigestInput, WaitingOnUser,
 };
 pub use types::{
-    AggregateMetrics, AggregateTimingMetrics, ApprovalMetrics, AttentionByClass,
-    AttentionClassBucket, AttentionMetrics, ChecksCounts, ContinuityMetrics, CountOpenMs,
-    FindingsMetrics, HaltMetrics, HollywoodMetrics, METRICS_SCHEMA_VERSION, MetricsInput,
-    MetricsReport, QualityMetrics, RateLimitedMetrics, RefusedMetrics, RefusedRuleCounts,
-    StudioChecksMetrics, StudioEventsInput, StudioMetrics, StudioTimingMetrics,
+    AggregateCallsMetrics, AggregateMetrics, AggregateTimingMetrics, ApprovalMetrics,
+    AttentionByClass, AttentionClassBucket, AttentionMetrics, BuildActorTaskCalls, CallTurnCounts,
+    ChecksCounts, ContinuityMetrics, CountOpenMs, FindingsMetrics, HaltMetrics, HollywoodMetrics,
+    METRICS_SCHEMA_VERSION, MetricsInput, MetricsReport, QualityMetrics, RateLimitedMetrics,
+    RefusedMetrics, RefusedRuleCounts, RoleSignalCounts, StudioCallsMetrics, StudioChecksMetrics,
+    StudioEventsInput, StudioMetrics, StudioTimingMetrics,
 };
+
+/// Classification of one line in a role's `signals.jsonl`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SignalKind {
+    /// One tool invocation (`PreToolUse` or cursor's `beforeShellExecution`).
+    ToolCall,
+    /// One prompt turn (`UserPromptSubmit`).
+    Turn,
+}
+
+#[derive(Deserialize)]
+struct SignalLine<'a> {
+    #[serde(default)]
+    ts_ms: u64,
+    #[serde(borrow, default)]
+    event: Cow<'a, str>,
+}
+
+/// Classify a single `signals.jsonl` line within `since_ms`. Ignores
+/// `PermitAutoAllow`, `Stop` (agy writes two per turn), blank lines, and
+/// malformed trailing lines.
+pub fn classify_signal_line(line: &str, since_ms: Option<u64>) -> Option<SignalKind> {
+    let trimmed = line.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let parsed: SignalLine<'_> = serde_json::from_str(trimmed).ok()?;
+    if !in_window(parsed.ts_ms, since_ms) {
+        return None;
+    }
+    match parsed.event.as_ref() {
+        "PreToolUse" | "beforeShellExecution" => Some(SignalKind::ToolCall),
+        "UserPromptSubmit" => Some(SignalKind::Turn),
+        _ => None,
+    }
+}
+
+fn add_counts(dst: &mut CallTurnCounts, tool_calls: usize, turns: usize) {
+    dst.tool_calls += tool_calls;
+    dst.turns += turns;
+}
+
+fn summarize_task_calls(samples: &[u64]) -> BuildActorTaskCalls {
+    BuildActorTaskCalls {
+        samples: samples.len(),
+        p50: timing::percentile_ms(samples, 0.50),
+        p90: timing::percentile_ms(samples, 0.90),
+        max: samples.iter().copied().max(),
+    }
+}
+
+fn compute_studio_calls(
+    signals: Option<&[RoleSignalCounts]>,
+    state: &state::StudioState,
+    since_ms: Option<u64>,
+) -> (Option<StudioCallsMetrics>, Vec<u64>) {
+    let Some(role_counts) = signals else {
+        return (None, Vec::new());
+    };
+    let mut out = StudioCallsMetrics::default();
+    let mut by_task: BTreeMap<&str, u64> = BTreeMap::new();
+    for entry in role_counts {
+        match entry.role.as_str() {
+            "producer" => add_counts(&mut out.producer, entry.tool_calls, entry.turns),
+            "director" => add_counts(&mut out.director, entry.tool_calls, entry.turns),
+            "writer" => add_counts(&mut out.writer, entry.tool_calls, entry.turns),
+            "supervisor" => add_counts(&mut out.supervisor, entry.tool_calls, entry.turns),
+            other => {
+                let Some(task_id) = actor_task(other) else {
+                    continue;
+                };
+                if state
+                    .tasks
+                    .get(task_id)
+                    .is_some_and(|t| t.is_readonly_or_audit())
+                {
+                    add_counts(&mut out.audit_actor, entry.tool_calls, entry.turns);
+                } else {
+                    add_counts(&mut out.build_actor, entry.tool_calls, entry.turns);
+                    *by_task.entry(task_id).or_default() += entry.tool_calls as u64;
+                }
+            }
+        }
+        add_counts(&mut out.total, entry.tool_calls, entry.turns);
+    }
+
+    let mut task_samples = Vec::new();
+    for t in state.tasks.values() {
+        if t.status == TaskStatus::Accepted
+            && !t.is_readonly_or_audit()
+            && t.closed_ts_ms.is_some_and(|ts| in_window(ts, since_ms))
+            && let Some(&calls) = by_task.get(t.id.as_str())
+        {
+            task_samples.push(calls);
+        }
+    }
+    out.build_actor_per_accepted_task = summarize_task_calls(&task_samples);
+    (Some(out), task_samples)
+}
 
 /// Check whether `ts_ms` falls at or after `since_ms`.
 pub(crate) fn in_window(ts_ms: u64, since_ms: Option<u64>) -> bool {
@@ -147,7 +252,11 @@ fn compute_studio(
         tells_per_task: ratio(tells, quality.created_tasks),
     };
 
-    let (timing_metrics, timing_samples) = timing::compute_timing(&state, &input.events, since_ms);
+    let (timing_metrics, mut timing_samples) =
+        timing::compute_timing(&state, &input.events, since_ms);
+    let (calls, build_task_calls) =
+        compute_studio_calls(input.signals.as_deref(), &state, since_ms);
+    timing_samples.build_task_calls = build_task_calls;
     let metrics = StudioMetrics {
         studio: input.studio.clone(),
         events_total,
@@ -163,6 +272,7 @@ fn compute_studio(
         hollywood: detail::compute_hollywood(hstate, Some(&input.studio), since_ms),
         timing: timing_metrics,
         halts: detail::compute_halts(&state, since_ms, now_ms),
+        calls,
     };
     (metrics, timing_samples)
 }
@@ -172,6 +282,7 @@ fn aggregate(
     samples: &[timing::StudioTimingSamples],
     hstate: &hollywood::HollywoodState,
     hollywood_include_unscoped: bool,
+    hollywood_signals: Option<CallTurnCounts>,
     since_ms: Option<u64>,
 ) -> AggregateMetrics {
     let mut all = AggregateMetrics {
@@ -297,7 +408,80 @@ fn aggregate(
     all.timing.task_wall_clock_samples = wall_ms.len();
     all.timing.task_wall_clock_p50_ms = timing::percentile_ms(&wall_ms, 0.50);
     all.halts.false_positive_share = ratio(all.halts.false_positives, all.halts.resumes);
+    all.calls = aggregate_calls(studios, samples, hollywood_signals);
     all
+}
+
+fn aggregate_calls(
+    studios: &[StudioMetrics],
+    samples: &[timing::StudioTimingSamples],
+    hollywood: Option<CallTurnCounts>,
+) -> Option<AggregateCallsMetrics> {
+    let mut studios_available = 0usize;
+    let mut studios_unavailable = 0usize;
+    let mut total = CallTurnCounts::default();
+    let mut build_actor = CallTurnCounts::default();
+    let mut audit_actor = CallTurnCounts::default();
+    let mut producer = CallTurnCounts::default();
+    let mut director = CallTurnCounts::default();
+    let mut writer = CallTurnCounts::default();
+    let mut supervisor = CallTurnCounts::default();
+    let mut task_samples = Vec::new();
+
+    for (s, smp) in studios.iter().zip(samples.iter()) {
+        let Some(calls) = &s.calls else {
+            studios_unavailable += 1;
+            continue;
+        };
+        studios_available += 1;
+        add_counts(&mut total, calls.total.tool_calls, calls.total.turns);
+        add_counts(
+            &mut build_actor,
+            calls.build_actor.tool_calls,
+            calls.build_actor.turns,
+        );
+        add_counts(
+            &mut audit_actor,
+            calls.audit_actor.tool_calls,
+            calls.audit_actor.turns,
+        );
+        add_counts(
+            &mut producer,
+            calls.producer.tool_calls,
+            calls.producer.turns,
+        );
+        add_counts(
+            &mut director,
+            calls.director.tool_calls,
+            calls.director.turns,
+        );
+        add_counts(&mut writer, calls.writer.tool_calls, calls.writer.turns);
+        add_counts(
+            &mut supervisor,
+            calls.supervisor.tool_calls,
+            calls.supervisor.turns,
+        );
+        task_samples.extend_from_slice(&smp.build_task_calls);
+    }
+
+    if studios_available == 0 && hollywood.is_none() {
+        return None;
+    }
+
+    let available = studios_available > 0;
+    Some(AggregateCallsMetrics {
+        studios_available,
+        studios_unavailable,
+        total: available.then_some(total),
+        build_actor: available.then_some(build_actor),
+        audit_actor: available.then_some(audit_actor),
+        producer: available.then_some(producer),
+        director: available.then_some(director),
+        writer: available.then_some(writer),
+        supervisor: available.then_some(supervisor),
+        hollywood,
+        build_actor_per_accepted_task: available.then(|| summarize_task_calls(&task_samples)),
+    })
 }
 
 /// Compute exact metrics across one or more studios and Hollywood's ledger.
@@ -312,11 +496,15 @@ pub fn compute_metrics(input: &MetricsInput) -> MetricsReport {
 
     let studios: Vec<StudioMetrics> = pairs.iter().map(|(m, _)| m.clone()).collect();
     let samples: Vec<timing::StudioTimingSamples> = pairs.into_iter().map(|(_, s)| s).collect();
+    let hw_signals = input
+        .hollywood_include_unscoped
+        .then_some(input.hollywood_signals.unwrap_or_default());
     let all = aggregate(
         &studios,
         &samples,
         &hstate,
         input.hollywood_include_unscoped,
+        hw_signals,
         input.since_ms,
     );
 

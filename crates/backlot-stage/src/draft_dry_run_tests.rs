@@ -164,3 +164,82 @@ permission_profile = "worktree"
     let clean = write_and_run_dry(&scratch, &env, &repo_dir, "distinct-a", distinct_cast);
     assert!(!clean.contains("note:"), "{clean}");
 }
+
+#[test]
+fn studio_new_dry_run_notes_compaction_on_unsupported_runners() {
+    let (scratch, base_env) = scratch();
+    let repo_dir = repo(&scratch);
+    let env = stub_runners(&scratch, &base_env, &["devin", "agy", "codex", "claude"]);
+
+    let unsupported_cast = r#"
+[producer]
+runner = "devin"
+model = "m-p"
+permission_profile = "standard"
+
+[director]
+runner = "agy"
+model = "m-d"
+effort = "high"
+permission_profile = "standard"
+
+[writer]
+runner = "codex"
+model = "m-w"
+effort = "medium"
+permission_profile = "standard"
+
+[[candidates]]
+name = "actor-a"
+runner = "claude"
+model = "m-c"
+effort = "high"
+permission_profile = "standard"
+
+[compaction]
+producer = 200000
+director = 240000
+"#;
+    let out = write_and_run_dry(&scratch, &env, &repo_dir, "comp-warn", unsupported_cast);
+    assert!(
+        out.contains("note:") && out.contains("producer") && out.contains("no compaction control"),
+        "{out}"
+    );
+    assert!(
+        !out.contains("director"),
+        "agy supports compaction, should not appear in note: {out}"
+    );
+
+    let supported_cast = r#"
+[producer]
+runner = "claude"
+model = "m-p"
+effort = "high"
+permission_profile = "standard"
+
+[director]
+runner = "agy"
+model = "m-d"
+effort = "high"
+permission_profile = "standard"
+
+[writer]
+runner = "codex"
+model = "m-w"
+effort = "medium"
+permission_profile = "standard"
+
+[[candidates]]
+name = "actor-a"
+runner = "codex"
+model = "m-c"
+effort = "high"
+permission_profile = "standard"
+
+[compaction]
+actor = 150000
+producer = 200000
+"#;
+    let clean = write_and_run_dry(&scratch, &env, &repo_dir, "comp-ok", supported_cast);
+    assert!(!clean.contains("note:"), "{clean}");
+}

@@ -111,6 +111,7 @@ fn two_studio_focus_app(has_ask_in_acme: bool) -> App {
             effort: Some("high".into()),
             key: None,
             default_cast: None,
+            compact_tokens: None,
         })),
         std::path::Path::new("config.toml"),
     );

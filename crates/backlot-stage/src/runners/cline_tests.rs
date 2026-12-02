@@ -39,6 +39,7 @@ pub(super) fn ctx<'a>(
         checks: &[],
         answer_trust: true,
         machine: false,
+        compact_tokens: None,
     }
 }
 

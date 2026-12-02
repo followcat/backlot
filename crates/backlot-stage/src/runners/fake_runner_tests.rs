@@ -64,6 +64,7 @@ fn ctx<'a>(env: &'a BTreeMap<String, String>) -> LaunchCtx<'a> {
         checks: &[],
         answer_trust: true,
         machine: false,
+        compact_tokens: None,
     }
 }
 

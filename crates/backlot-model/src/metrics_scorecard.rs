@@ -113,9 +113,11 @@ pub fn compute_scorecard(input: &ScorecardInput) -> Scorecard {
         studios: vec![StudioEventsInput {
             studio: input.studio.clone(),
             events: events.clone(),
+            signals: None,
         }],
         hollywood_events: Vec::new(),
         hollywood_include_unscoped: false,
+        hollywood_signals: None,
         since_ms: None,
         now_ms,
     });

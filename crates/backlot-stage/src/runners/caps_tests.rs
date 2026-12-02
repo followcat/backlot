@@ -182,3 +182,40 @@ fn agy_caps_and_doc_say_launch_handles_for_folder_trust() {
         "expected launch handles in agy row: {agy_row}"
     );
 }
+
+#[test]
+fn compaction_caps_and_doc_agree() {
+    assert_eq!(
+        caps::CLAUDE.compaction,
+        caps::CompactionControl::EnvPct("CLAUDE_AUTOCOMPACT_PCT_OVERRIDE")
+    );
+    assert_eq!(
+        caps::CODEX.compaction,
+        caps::CompactionControl::FlagTokens("-c model_auto_compact_token_limit=")
+    );
+    assert_eq!(
+        caps::AGY.compaction,
+        caps::CompactionControl::EnvTokens("AGY_CLI_AUTO_COMPACT_OVERRIDE")
+    );
+    for caps in caps::ALL {
+        let supported = matches!(caps.name, "claude" | "codex" | "agy");
+        assert_eq!(caps.supports_compaction(), supported, "{}", caps.name);
+        if !supported {
+            assert_eq!(
+                caps.compaction,
+                caps::CompactionControl::None,
+                "{}",
+                caps.name
+            );
+        }
+    }
+    let table = super::caps_doc::capabilities_table();
+    let devin_row = table
+        .lines()
+        .find(|line| line.starts_with("| Devin |"))
+        .expect("Devin row in generated capabilities table");
+    assert!(
+        devin_row.contains("| no compaction control |"),
+        "{devin_row}"
+    );
+}

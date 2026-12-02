@@ -91,6 +91,7 @@ pub(super) fn s5_app() -> App {
             effort: None,
             key: None,
             default_cast: None,
+            compact_tokens: None,
         })),
         std::path::Path::new("config.toml"),
     );

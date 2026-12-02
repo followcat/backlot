@@ -8,7 +8,7 @@ use backlot_model::event::{
     RefusalDisposition, TaskStateChange, Verdict,
 };
 use backlot_model::hollywood::{HollywoodEvent, HollywoodKind, NewHollywoodEvent};
-use backlot_model::testkit::{actor, studio_kind};
+use backlot_model::testkit::{actor, cast, delivered, reviewed, studio_kind, task_created};
 
 use crate::cli_testkit::*;
 
@@ -398,4 +398,249 @@ fn metrics_and_digest_validate_flags() {
     assert!(usage(&env, "metrics --since invalid").contains("duration"));
     assert!(usage(&env, "digest --format xml").contains("md|json"));
     assert!(usage(&env, "digest --all --studio acme-shop").contains("--all"));
+}
+
+#[test]
+fn metrics_calls_streams_full_signals_and_marks_remote_unavailable() {
+    let (scratch, env) = scratch();
+    let now = now_ms();
+    let in_win = now.saturating_sub(300_000); // 5m ago
+    let old_ts = now.saturating_sub(2 * 3_600_000); // 2h ago (outside `--since 1h`)
+
+    // Hub studio: build tasks t1 (two casts c1+c2), t2, t3 (all accepted) + audit task t4.
+    let mut events = vec![
+        studio_ev(1, old_ts, "Shop", "/repo", Vec::new()),
+        evt(
+            2,
+            old_ts + 500,
+            "producer",
+            EventKind::ReqVersion {
+                version: 1,
+                file: "req/v1.md".into(),
+                summary: "spec v1".into(),
+            },
+        ),
+        evt(
+            3,
+            old_ts + 1_000,
+            "director",
+            task_created("t1", "feature", 1),
+        ),
+        evt(4, in_win, "director", task_created("t2", "feature", 1)),
+        evt(
+            5,
+            in_win + 100,
+            "director",
+            task_created("t3", "feature", 1),
+        ),
+        evt(6, in_win + 200, "director", task_created("t4", "audit", 1)),
+    ];
+    let mut seq = 7u64;
+    for (task, role_ts) in [
+        ("t1", in_win + 1_000),
+        ("t2", in_win + 2_000),
+        ("t3", in_win + 3_000),
+        ("t4", in_win + 4_000),
+    ] {
+        events.push(evt(seq, role_ts, "director", cast(task, "actor-a", "a")));
+        events.push(evt(
+            seq + 1,
+            role_ts + 200,
+            "actor",
+            delivered(task, 1, "a", 1),
+        ));
+        events.push(evt(
+            seq + 2,
+            role_ts + 500,
+            "director",
+            reviewed(task, 1, Verdict::Accepted, Vec::new()),
+        ));
+        seq += 3;
+    }
+    let acme_dir = crate::store::studio_dir(&scratch.dir, "acme-shop");
+    write_events(&acme_dir, &events, None);
+
+    // Build a `signals.jsonl` > 20 KB for `actor-t1-c1` so `signals::tail` (16 KB) would lose
+    // the leading records, proving `backlot metrics` streams the entire file line by line.
+    let pad = "x".repeat(200);
+    let mut large_sig = String::new();
+    // 10 old PreToolUse lines outside `--since 1h` (inside total window!)
+    for i in 0..10 {
+        large_sig.push_str(&format!(
+            "{{\"ts_ms\":{},\"event\":\"PreToolUse\",\"tool_name\":\"bash\",\"pad\":\"{pad}\"}}\n",
+            old_ts + i
+        ));
+    }
+    // 100 in-window PreToolUse + 5 UserPromptSubmit + 10 double Stop + 5 PermitAutoAllow (> 24 KB total)
+    for i in 0..100 {
+        large_sig.push_str(&format!(
+            "{{\"ts_ms\":{},\"event\":\"PreToolUse\",\"tool_name\":\"bash\",\"pad\":\"{pad}\"}}\n",
+            in_win + 10 + i
+        ));
+    }
+    for i in 0..5 {
+        large_sig.push_str(&format!(
+            "{{\"ts_ms\":{},\"event\":\"UserPromptSubmit\"}}\n",
+            in_win + 200 + i
+        ));
+        // agy double Stop — must NOT be counted as turns or tool calls!
+        large_sig.push_str(&format!(
+            "{{\"ts_ms\":{},\"event\":\"Stop\"}}\n",
+            in_win + 210 + i
+        ));
+        large_sig.push_str(&format!(
+            "{{\"ts_ms\":{},\"event\":\"Stop\"}}\n",
+            in_win + 211 + i
+        ));
+        large_sig.push_str(&format!(
+            "{{\"ts_ms\":{},\"event\":\"PermitAutoAllow\",\"command\":\"ls\"}}\n",
+            in_win + 212 + i
+        ));
+    }
+    assert!(
+        large_sig.len() > crate::signals::TAIL_BYTES as usize,
+        "fixture must exceed 16 KB tail limit (got {})",
+        large_sig.len()
+    );
+    let write_sig = |dir: &Path, role: &str, content: &str| {
+        let p = crate::signals::signals_path(dir, role);
+        fs::create_dir_all(p.parent().unwrap()).unwrap();
+        fs::write(p, content).unwrap();
+    };
+    write_sig(&acme_dir, "actor-t1-c1", &large_sig);
+    // actor-t1-c2 adds 10 cursor `beforeShellExecution` calls (sum over casts for t1 = 120 total / 110 in 1h).
+    let mut c2_sig = String::new();
+    for i in 0..10 {
+        c2_sig.push_str(&format!(
+            "{{\"ts_ms\":{},\"event\":\"beforeShellExecution\"}}\n",
+            in_win + 300 + i
+        ));
+    }
+    write_sig(&acme_dir, "actor-t1-c2", &c2_sig);
+    // t2 = 10 calls; t3 = 30 calls. Sorted accepted in `--since 1h`: [10, 30, 110] -> p50=30, p90=94, max=110.
+    write_sig(
+        &acme_dir,
+        "actor-t2-c1",
+        &(0..10)
+            .map(|i| format!("{{\"ts_ms\":{},\"event\":\"PreToolUse\"}}\n", in_win + i))
+            .collect::<String>(),
+    );
+    write_sig(
+        &acme_dir,
+        "actor-t3-c1",
+        &(0..30)
+            .map(|i| format!("{{\"ts_ms\":{},\"event\":\"PreToolUse\"}}\n", in_win + i))
+            .collect::<String>(),
+    );
+    // Audit task t4 goes into `audit_actor`.
+    write_sig(
+        &acme_dir,
+        "actor-t4-c1",
+        &format!(
+            "{{\"ts_ms\":{},\"event\":\"UserPromptSubmit\"}}\n{{\"ts_ms\":{},\"event\":\"PreToolUse\"}}\n{{\"ts_ms\":{},\"event\":\"PreToolUse\"}}\n",
+            in_win,
+            in_win + 1,
+            in_win + 2
+        ),
+    );
+    write_sig(
+        &acme_dir,
+        "director",
+        &format!(
+            "{{\"ts_ms\":{},\"event\":\"UserPromptSubmit\"}}\n{{\"ts_ms\":{},\"event\":\"PreToolUse\"}}\n",
+            in_win,
+            in_win + 1
+        ),
+    );
+
+    // Remote machine studio (`machine: Some("host-b")`) -> must report `null` / `n/a`, never `0`.
+    let mut remote_created = studio_ev(1, in_win, "Remote", "/repo", Vec::new());
+    if let EventKind::StudioCreated { machine, .. } = &mut remote_created.kind {
+        *machine = Some("host-b".into());
+    }
+    write_events(
+        &crate::store::studio_dir(&scratch.dir, "remote-box"),
+        &[remote_created],
+        None,
+    );
+
+    // Hollywood `signals.jsonl` on hub -> included in `--all`, excluded in `--studio`.
+    write_sig(
+        &crate::store::hollywood_dir(&scratch.dir),
+        backlot_model::hollywood::HOLLYWOOD,
+        &format!(
+            "{{\"ts_ms\":{},\"event\":\"UserPromptSubmit\"}}\n{{\"ts_ms\":{},\"event\":\"PreToolUse\"}}\n{{\"ts_ms\":{},\"event\":\"Stop\"}}\n{{\"ts_ms\":{},\"event\":\"Stop\"}}\n",
+            in_win,
+            in_win + 1,
+            in_win + 2,
+            in_win + 3
+        ),
+    );
+
+    // 1. Full window on acme-shop: all 110 PreToolUse + 10 beforeShellExecution in t1 (total t1=120; t2=10; t3=30 -> [10, 30, 120] p50=30 p90=102 max=120).
+    let full_json: serde_json::Value =
+        serde_json::from_str(&ok(&env, "metrics --studio acme-shop --json")).unwrap();
+    let full_calls = &full_json["studios"][0]["calls"];
+    assert_eq!(full_calls["build_actor"]["tool_calls"], 160);
+    assert_eq!(full_calls["build_actor"]["turns"], 5);
+    assert_eq!(full_calls["audit_actor"]["tool_calls"], 2);
+    assert_eq!(full_calls["audit_actor"]["turns"], 1);
+    assert_eq!(full_calls["director"]["tool_calls"], 1);
+    assert_eq!(full_calls["director"]["turns"], 1);
+    assert_eq!(full_calls["total"]["tool_calls"], 163);
+    assert_eq!(full_calls["total"]["turns"], 7);
+    assert_eq!(full_calls["build_actor_per_accepted_task"]["samples"], 3);
+    assert_eq!(full_calls["build_actor_per_accepted_task"]["p50"], 30);
+    assert_eq!(full_calls["build_actor_per_accepted_task"]["p90"], 102);
+    assert_eq!(full_calls["build_actor_per_accepted_task"]["max"], 120);
+    assert!(full_json["all"]["calls"]["hollywood"].is_null());
+
+    // 2. `--since 1h` excludes the 10 `old_ts` PreToolUse records ([10, 30, 110] -> p50=30 p90=94 max=110).
+    let win_json: serde_json::Value =
+        serde_json::from_str(&ok(&env, "metrics --studio acme-shop --since 1h --json")).unwrap();
+    let win_calls = &win_json["studios"][0]["calls"];
+    assert_eq!(win_calls["build_actor"]["tool_calls"], 150);
+    assert_eq!(win_calls["build_actor_per_accepted_task"]["p50"], 30);
+    assert_eq!(win_calls["build_actor_per_accepted_task"]["p90"], 94);
+    assert_eq!(win_calls["build_actor_per_accepted_task"]["max"], 110);
+
+    // 3. Single remote machine studio: null in JSON, n/a in text, never 0.
+    let mut no_studio_vars = env.vars.clone();
+    no_studio_vars.remove("BACKLOT_STUDIO");
+    let no_studio_env = crate::cli::Env {
+        vars: no_studio_vars,
+    };
+    let remote_json: serde_json::Value =
+        serde_json::from_str(&ok(&no_studio_env, "metrics --studio remote-box --json")).unwrap();
+    assert!(remote_json["studios"][0]["calls"].is_null());
+    assert!(remote_json["all"]["calls"].is_null());
+    let remote_text = ok(&no_studio_env, "metrics --studio remote-box");
+    let calls_section = remote_text
+        .split("calls (tool/turns")
+        .nth(1)
+        .expect("calls section present");
+    assert!(calls_section.contains("n/a"), "{calls_section}");
+    assert!(
+        !calls_section
+            .lines()
+            .any(|l| l.starts_with("remote-box") && l.contains('0')),
+        "remote studio must never show 0 calls: {calls_section}"
+    );
+
+    // 4. `--all` includes Hollywood's signals.jsonl and fits <= 100 columns.
+    let all_json: serde_json::Value =
+        serde_json::from_str(&ok(&env, "metrics --all --json")).unwrap();
+    assert_eq!(all_json["all"]["calls"]["studios_available"], 1);
+    assert_eq!(all_json["all"]["calls"]["studios_unavailable"], 1);
+    assert_eq!(all_json["all"]["calls"]["hollywood"]["tool_calls"], 1);
+    assert_eq!(all_json["all"]["calls"]["hollywood"]["turns"], 1);
+    let all_text = ok(&env, "metrics --all");
+    assert!(all_text.contains("hollywood (all): 1/1"), "{all_text}");
+    for line in all_text.lines() {
+        assert!(
+            line.chars().count() <= 100,
+            "line > 100 chars ({}): {line}",
+            line.chars().count()
+        );
+    }
 }

@@ -23,17 +23,17 @@ One row per runner, generated from `RunnerCaps` in `backlot-model` — the stage
 and the docs test fails when this drifts.
 
 <!-- BEGIN GENERATED runner-caps -->
-| Runner | Effort | Model | First prompt | Resume | Session discovery | Folder trust | Prompt detection | Allow | Deny | Status source | Hooks |
-|---|---|---|---|---|---|---|---|---|---|---|---|
-| Claude Code | required (low, medium, high, xhigh, max) | `--model` | positional | --session-id, -r (keeps prompt) | argv | stage answers | screen block, hook, structured status | `enter` | `esc` | fork inference | UserPromptSubmit, PreToolUse, PostToolUse, PostToolUseFailure, PermissionRequest, Notification, Stop, StopFailure |
-| Codex | required (low, medium, high, xhigh, max, ultra) | `-m` | positional | `resume <id>` (keeps prompt) | files | launch handles | screen block, structured status | `enter` | `esc` | fork inference | SessionStart, PreToolUse, PostToolUse, Stop |
-| Devin | optional (ignored) | `--model` | `--prompt-file` (file) | `-r` (prompt after open; id not read from argv) | `devin list --format json` | launch handles | screen block, hook, structured status | `enter` | `esc` | native 7501 | SessionStart, UserPromptSubmit, PreToolUse, PostToolUse, PermissionRequest, Stop, SessionEnd |
-| OpenCode | optional (ignored) | `OPENCODE_CONFIG_CONTENT` | `--prompt` | -s (keeps prompt) | argv | not applicable | structured status | none sent | none sent | fork inference | SessionStart, PreToolUse, PostToolUse, Stop |
-| cursor-agent | none | `--model` | positional | `--resume` (keeps prompt; id not read from argv) | files | launch handles | screen block, structured status | `y` | none sent | fork inference | SessionStart, PreToolUse, PostToolUse, Stop |
-| cmd | none | `-m` | positional | -r, --resume, --session (prompt after open) | files | launch handles | screen block, structured status | `enter` | `esc` | fork inference | SessionStart, PreToolUse, PostToolUse, Stop |
-| cline | required (none, low, medium, high, xhigh) | `-P cline-pass -m` | positional | --id (prompt after open) | files | not applicable | screen block | none sent | none sent | screen only | PreToolUse |
-| agy | required (low, medium, high, xhigh, max) | `--model` | `-i` | --conversation (prompt after open) | cwd map, then sqlite | launch handles | screen block, structured status | none sent | none sent | native 7501 | SessionStart, PreInvocation, PreToolUse, PostToolUse, PostInvocation, Stop |
-| fake | required (low, medium, high) | `FAKE_MODEL` | not carried | none | terminal name | stage answers | screen block, hook | `enter` | `esc` | screen only | UserPromptSubmit, PreToolUse, PostToolUse, PostToolUseFailure, PermissionRequest, Notification, Stop, StopFailure |
+| Runner | Effort | Model | First prompt | Resume | Session discovery | Folder trust | Prompt detection | Allow | Deny | Status source | Compaction | Hooks |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| Claude Code | required (low, medium, high, xhigh, max) | `--model` | positional | --session-id, -r (keeps prompt) | argv | stage answers | screen block, hook, structured status | `enter` | `esc` | fork inference | env `CLAUDE_AUTOCOMPACT_PCT_OVERRIDE` | UserPromptSubmit, PreToolUse, PostToolUse, PostToolUseFailure, PermissionRequest, Notification, Stop, StopFailure |
+| Codex | required (low, medium, high, xhigh, max, ultra) | `-m` | positional | `resume <id>` (keeps prompt) | files | launch handles | screen block, structured status | `enter` | `esc` | fork inference | `-c model_auto_compact_token_limit=<tokens>` | SessionStart, PreToolUse, PostToolUse, Stop |
+| Devin | optional (ignored) | `--model` | `--prompt-file` (file) | `-r` (prompt after open; id not read from argv) | `devin list --format json` | launch handles | screen block, hook, structured status | `enter` | `esc` | native 7501 | no compaction control | SessionStart, UserPromptSubmit, PreToolUse, PostToolUse, PermissionRequest, Stop, SessionEnd |
+| OpenCode | optional (ignored) | `OPENCODE_CONFIG_CONTENT` | `--prompt` | -s (keeps prompt) | argv | not applicable | structured status | none sent | none sent | fork inference | no compaction control | SessionStart, PreToolUse, PostToolUse, Stop |
+| cursor-agent | none | `--model` | positional | `--resume` (keeps prompt; id not read from argv) | files | launch handles | screen block, structured status | `y` | none sent | fork inference | no compaction control | SessionStart, PreToolUse, PostToolUse, Stop |
+| cmd | none | `-m` | positional | -r, --resume, --session (prompt after open) | files | launch handles | screen block, structured status | `enter` | `esc` | fork inference | no compaction control | SessionStart, PreToolUse, PostToolUse, Stop |
+| cline | required (none, low, medium, high, xhigh) | `-P cline-pass -m` | positional | --id (prompt after open) | files | not applicable | screen block | none sent | none sent | screen only | no compaction control | PreToolUse |
+| agy | required (low, medium, high, xhigh, max) | `--model` | `-i` | --conversation (prompt after open) | cwd map, then sqlite | launch handles | screen block, structured status | none sent | none sent | native 7501 | env `AGY_CLI_AUTO_COMPACT_OVERRIDE` | SessionStart, PreInvocation, PreToolUse, PostToolUse, PostInvocation, Stop |
+| fake | required (low, medium, high) | `FAKE_MODEL` | not carried | none | terminal name | stage answers | screen block, hook | `enter` | `esc` | screen only | no compaction control | UserPromptSubmit, PreToolUse, PostToolUse, PostToolUseFailure, PermissionRequest, Notification, Stop, StopFailure |
 <!-- END GENERATED runner-caps -->
 
 ## Pre-tool hook allow decisions

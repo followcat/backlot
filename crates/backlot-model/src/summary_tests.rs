@@ -1367,6 +1367,7 @@ fn summary_exposes_current_requirement_file_when_present() {
         checks: Vec::new(),
         task_budget_s: None,
         limits: BTreeMap::new(),
+        compaction: BTreeMap::new(),
         max_actors: crate::event::default_max_actors(),
         push: Default::default(),
         design_gate: crate::event::DesignGate::Off,

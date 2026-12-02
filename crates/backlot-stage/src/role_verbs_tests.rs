@@ -1212,6 +1212,7 @@ fn parity_ask_run_matches_local_outward_requested() {
             },
             design_gate: backlot_model::event::DesignGate::Off,
             machine: machine.map(String::from),
+            compaction: Default::default(),
         };
         let mut init_events = vec![("user", created)];
         if let Some(ref b) = mbase {

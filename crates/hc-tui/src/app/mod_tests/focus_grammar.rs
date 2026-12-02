@@ -515,6 +515,7 @@ async fn call_sheet_zone_syncs_with_waiting_hollywood_studios_tab_ring_and_openi
         effort: Some("high".into()),
         key: None,
         default_cast: None,
+        compact_tokens: None,
     }));
 
     // 1. With a blocking wait (`!B > 0`), `Alt+Y` opens into `CallSheetZone::Waiting`.

@@ -332,6 +332,21 @@ re-raise one `stall_limit_s` later.
   task budget (the clock opens at the first `role.started`), owes no step, draws no nudge and no
   `owed` attention; once the role starts, an owed step ages from the later of its ordinary
   `since` and that start.
+- **`[compaction]` (and `[hollywood] compact_tokens`) sets each role kind's auto-compaction threshold.**
+  The cast table `[compaction]` maps a role kind (`actor`, `writer`, `supervisor`, `director`,
+  `producer`) to a token limit in `64000..=1000000` (unknown kinds and out-of-range values are
+  refused). Omitted entries keep the built-in defaults (`actor = 160000`, `writer = 180000`,
+  `supervisor = 180000`, `director = 220000`, `producer = 220000`); Hollywood reads optional
+  `[hollywood] compact_tokens` in `config.toml` (default `220000`, range `64000..=1000000`).
+  Only three adapters honour a threshold at launch (`agy` via `AGY_CLI_AUTO_COMPACT_OVERRIDE=<tokens>`;
+  `codex` via `-c model_auto_compact_token_limit=<tokens>`; `claude` via
+  `CLAUDE_AUTOCOMPACT_PCT_OVERRIDE=<pct>` computed against a `200000` window or `1000000` when the
+  model name ends with `[1m]`, rounded, never below 100000 tokens and never above 95 %). All other runners (`devin`,
+  `opencode`, `cursor`, `cmd`, `cline`) ignore it — `studio cast show` comments and `--dry-run`
+  notes call out any `[compaction]` entry targeting an unsupported runner. Precedence is explicit
+  cast / `[hollywood] compact_tokens`, then `[runner_env.<runner>]`, then built-in default. Changing
+  `[compaction]` via `studio cast set` never emits `role.recast` and never stops or restarts any live
+  role; new starts and resumes pick up the new threshold.
 - **The summary document is written at most once every two seconds** and only when it changed —
   `backlot status` reads the ledger, but the panel can be a couple of seconds behind it.
 - **The summary document has a 1 MiB hard limit.** A live studio is written even past the 64 KiB

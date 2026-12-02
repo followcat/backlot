@@ -486,6 +486,7 @@ fn plan_carries_its_prep() {
         checks: &[check("unit", "cargo test")],
         answer_trust: true,
         machine: false,
+        compact_tokens: None,
     };
     let ident = ActorIdentity {
         runner: "cmd".into(),
@@ -540,6 +541,7 @@ fn prepare_for_a_studio_role_writes_the_studio_dir() {
         checks: &[],
         answer_trust: true,
         machine: false,
+        compact_tokens: None,
     };
     let l = plan(&ident, &ctx).unwrap();
     let Some(Prep::Cmd(p)) = l.prep else {
@@ -589,6 +591,7 @@ fn prepare_for_hollywood_names_the_studios_dir() {
         checks: &[],
         answer_trust: true,
         machine: false,
+        compact_tokens: None,
     };
     let l = plan(&ident, &ctx).unwrap();
     let Some(Prep::Cmd(p)) = l.prep else {

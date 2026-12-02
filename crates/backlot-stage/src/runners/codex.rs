@@ -42,6 +42,7 @@ pub fn plan(identity: &ActorIdentity, ctx: &LaunchCtx) -> Result<Launch, PlanErr
     if let Some(id) = ctx.resume {
         argv.extend(["resume".into(), id.to_string()]);
     }
+    let compact_tokens = super::compact_tokens_for(ctx);
     argv.extend([
         "-m".into(),
         identity.model.clone(),
@@ -50,6 +51,8 @@ pub fn plan(identity: &ActorIdentity, ctx: &LaunchCtx) -> Result<Launch, PlanErr
             "model_reasoning_effort={}",
             identity.effort.as_deref().unwrap_or_default()
         ),
+        "-c".into(),
+        format!("model_auto_compact_token_limit={compact_tokens}"),
         "-c".into(),
         format!("projects={{\"{}\"={{trust_level=\"trusted\"}}}}", ctx.cwd),
         "-s".into(),

@@ -258,6 +258,23 @@ pub(crate) fn live_exe(
     if exists(&stripped) { stripped } else { path }
 }
 
+/// Convert a token compaction threshold into `CLAUDE_AUTOCOMPACT_PCT_OVERRIDE`,
+/// using a 1 M window for `[1m]` models and 200 K otherwise. The floor is
+/// 100 K tokens, not a fixed percentage — 50 % on a 200 K model, 10 % on a
+/// 1 M one — so a `[1m]` actor still compacts near its threshold; the cap is
+/// 95 %.
+pub(crate) fn compact_pct(model: &str, tokens: u32) -> u32 {
+    let window: f64 = if model.ends_with("[1m]") {
+        1_000_000.0
+    } else {
+        200_000.0
+    };
+    let floor = (100_000.0 * 100.0 / window).ceil();
+    ((f64::from(tokens) * 100.0) / window)
+        .round()
+        .clamp(floor, 95.0) as u32
+}
+
 pub fn plan(identity: &ActorIdentity, ctx: &LaunchCtx) -> Result<Launch, PlanError> {
     let readonly = identity.permission_profile == "readonly";
     let worktree = identity.permission_profile == "worktree";
@@ -311,9 +328,11 @@ pub fn plan(identity: &ActorIdentity, ctx: &LaunchCtx) -> Result<Launch, PlanErr
     if let Some(p) = ctx.prompt {
         argv.push(p.into());
     }
+    let pct = compact_pct(&identity.model, super::compact_tokens_for(ctx));
+    let env = BTreeMap::from([("CLAUDE_AUTOCOMPACT_PCT_OVERRIDE".into(), pct.to_string())]);
     Ok(Launch {
         argv,
-        env: BTreeMap::new(),
+        env,
         session: Session::Chosen(session),
         hooks: Some(hooks),
         prep: None,
