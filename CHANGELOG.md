@@ -10,6 +10,14 @@ v0.1.20), see [hc-tui's changelog](https://github.com/followcat/hc-tui/blob/main
 
 ## Unreleased
 
+### Added
+
+- Add a repository to a running workspace studio with user-only `backlot studio member add`: one repository per command, additive materialization, scoped rollback, `studio.member_added`, notices, prompt/status member surfacing, and person-only guard coverage.
+
+### Fixed
+
+- `studio cast set` and `studio check add` no longer accept `[[checks]]` on workspace or no-git studios, where the stage cannot run them.
+
 ## 0.6.7 — 2026-12-02
 
 ### Added

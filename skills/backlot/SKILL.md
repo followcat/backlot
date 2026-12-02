@@ -76,13 +76,15 @@ backlot task takeover --task t1 --reason "the actor is stuck" --studio acme-shop
 backlot task abandon --task t1 --reason "no longer needed" --studio acme-shop --as user
 backlot studio hold --studio acme-shop --reason "keep it for now" --as user
 backlot studio unhold --studio acme-shop --as user
+backlot studio member add --member api=/home/user/acme-api --reason "add the API repository" --studio acme-shop --as user
 ```
 
 Run `studio new` without `--dry-run` only when the person asked for that studio. `--ask`
 queues the person's first message; `--dry-run` validates and records nothing. A studio's
-repositories are fixed when it is created: `--member [<name>=]<path>[#<ref>]` joins each existing
-repository as a worktree (at `<remote>/<branch>` when given), `--new-repo <name>` creates an empty
-one, so list every repository the work will touch. A role's verbs
+binding is chosen when it is created: use `--member [<name>=]<path>[#<ref>]` when the work may
+span repositories, even with one first repository. Each member joins as a worktree (at
+`<remote>/<branch>` when given), `--new-repo <name>` creates an empty one, and a person can add
+one repository later with `studio member add`. A role's verbs
 — `task new`, `cast`, `plan publish`, `dispatch`, `deliver`, `review`, `ask` — are that
 role's own work: `tell` the role and let it run them in its terminal.
 
@@ -96,6 +98,7 @@ file, a dry-run command or the card request text, and tell the person.
 - Apply or cancel cards (`backlot card apply c<n>`, `backlot card cancel c<n>`).
 - Change the studio cast, recast any role or actor, or restart Hollywood (`backlot studio cast set --file <file>` without `--dry-run`, `backlot recast --person <role> --runner <r> --model <m> --reason <r>`, `backlot restart --person hollywood --reason <r>`).
 - Add or remove studio checks (`backlot studio check add --name <n> --run <r>`, `backlot studio check remove --name <n>`).
+- Add a repository to a running workspace studio (`backlot studio member add --member /home/user/repo --reason <r>`; use `--new-repo <name>` to create it).
 - Mute or unmute Hollywood coaching on a studio (`backlot studio coach --mute --reason <r>`, `backlot studio coach --unmute`).
 - Sign off or skip opening design (`backlot design sign`, including `--skip` and `--no-checks`).
 - Finish, reopen, delete, or restore a studio (`backlot studio finish --reason <r>`, `backlot studio reopen --reason <r>`, `backlot studio delete`, `backlot studio restore <archived-name>`).
