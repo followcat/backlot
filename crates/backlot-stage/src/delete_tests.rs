@@ -227,3 +227,188 @@ fn studio_delete_refuses_open_task_without_touching_worktree_or_archiving() {
     assert!(store::studio_dir(&scratch.dir, "acme-shop").exists());
     assert!(store::archived_studios(&scratch.dir).unwrap().is_empty());
 }
+
+fn git_repo_with_submodule(files: &Path, name: &str) -> PathBuf {
+    let sub_bare = files.join("sub.git");
+    if !sub_bare.exists() {
+        fs::create_dir_all(&sub_bare).unwrap();
+        git(&sub_bare, &["init", "--bare", "-b", "main"]);
+        let sub_seed = files.join("sub-seed");
+        fs::create_dir_all(&sub_seed).unwrap();
+        git(&sub_seed, &["init", "-b", "main"]);
+        fs::write(sub_seed.join("lib.txt"), "sub\n").unwrap();
+        git(&sub_seed, &["add", "."]);
+        git(&sub_seed, &["commit", "-m", "sub init"]);
+        git(
+            &sub_seed,
+            &["remote", "add", "origin", sub_bare.to_str().unwrap()],
+        );
+        git(&sub_seed, &["push", "origin", "main"]);
+    }
+    let sub_sha = git(&sub_bare, &["rev-parse", "HEAD"]);
+
+    let repo = files.join(name);
+    fs::create_dir_all(&repo).unwrap();
+    git(&repo, &["init", "-b", "main"]);
+    fs::write(repo.join("README.md"), "base\n").unwrap();
+    let modules = format!(
+        "[submodule \"vendor/sub\"]\n\tpath = vendor/sub\n\turl = {}\n",
+        sub_bare.display()
+    );
+    fs::write(repo.join(".gitmodules"), modules).unwrap();
+    fs::create_dir_all(repo.join("vendor/sub")).unwrap();
+    git(&repo, &["add", "README.md", ".gitmodules"]);
+    git(
+        &repo,
+        &[
+            "update-index",
+            "--add",
+            "--cacheinfo",
+            &format!("160000,{sub_sha},vendor/sub"),
+        ],
+    );
+    git(&repo, &["commit", "-m", "base with submodule"]);
+    repo
+}
+
+fn setup_submodule_worktree(
+    scratch: &Scratch,
+    env: &Env,
+    repo: &Path,
+    studio_name: &str,
+    init_submodule: bool,
+) -> PathBuf {
+    let cast = fixture(
+        scratch,
+        &format!("cast-{studio_name}.toml"),
+        &format!("design_gate = \"off\"\n{CAST_TOML}"),
+    );
+    ok(
+        env,
+        &format!(
+            "studio new --studio {studio_name} --title {studio_name} --repo {} --cast {cast}",
+            repo.display()
+        ),
+    );
+    let work = store::studio_dir(&scratch.dir, studio_name).join("work/t1");
+    fs::create_dir_all(work.parent().unwrap()).unwrap();
+    let branch = format!("backlot/{studio_name}/t1");
+    git(
+        repo,
+        &["worktree", "add", "-b", &branch, work.to_str().unwrap()],
+    );
+    if init_submodule {
+        git(
+            &work,
+            &[
+                "-c",
+                "protocol.file.allow=always",
+                "submodule",
+                "update",
+                "--init",
+            ],
+        );
+    }
+    work
+}
+
+#[test]
+fn studio_delete_removes_clean_uninitialized_submodule_worktree() {
+    let (scratch, env) = scratch();
+    let repo = git_repo_with_submodule(&scratch.files, "repo-uninit");
+    let work = setup_submodule_worktree(&scratch, &env, &repo, "acme-shop", false);
+
+    let out = ok(&env, "studio delete acme-shop --json --as user");
+    let v: serde_json::Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(v["archived"], true, "{out}");
+    assert_eq!(
+        v["removed_worktrees"],
+        serde_json::json!(["work/t1"]),
+        "{out}"
+    );
+    assert_eq!(
+        v["deleted_branches"],
+        serde_json::json!(["backlot/acme-shop/t1"]),
+        "{out}"
+    );
+    assert!(v["kept"].as_array().unwrap().is_empty(), "{out}");
+    assert!(!work.exists());
+    assert!(git(&repo, &["branch", "--list", "backlot/acme-shop/*"]).is_empty());
+}
+
+#[test]
+fn studio_delete_removes_clean_initialized_submodule_worktree() {
+    let (scratch, env) = scratch();
+    let repo = git_repo_with_submodule(&scratch.files, "repo-init");
+    let work = setup_submodule_worktree(&scratch, &env, &repo, "acme-shop", true);
+
+    let dry = ok(&env, "studio delete acme-shop --dry-run --json --as user");
+    let dry_v: serde_json::Value = serde_json::from_str(&dry).unwrap();
+    assert_eq!(dry_v["archived"], false, "{dry}");
+    assert_eq!(
+        dry_v["removed_worktrees"],
+        serde_json::json!(["work/t1"]),
+        "{dry}"
+    );
+    assert!(work.exists(), "dry-run must not remove worktree");
+
+    let out = ok(&env, "studio delete acme-shop --json --as user");
+    let v: serde_json::Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(v["archived"], true, "{out}");
+    assert_eq!(
+        v["removed_worktrees"],
+        serde_json::json!(["work/t1"]),
+        "{out}"
+    );
+    assert_eq!(
+        v["deleted_branches"],
+        serde_json::json!(["backlot/acme-shop/t1"]),
+        "{out}"
+    );
+    assert!(v["kept"].as_array().unwrap().is_empty(), "{out}");
+    assert!(!work.exists());
+    assert!(git(&repo, &["branch", "--list", "backlot/acme-shop/*"]).is_empty());
+}
+
+fn assert_dirty_submodule_kept_until_force(scratch: &Scratch, env: &Env, work: &Path) {
+    let err = refused(env, "studio delete acme-shop --json --as user");
+    let v: serde_json::Value = serde_json::from_str(&err).unwrap();
+    assert_eq!(v["archived"], false, "{err}");
+    let kept = v["kept"].as_array().unwrap();
+    assert_eq!(
+        kept[0], "kept worktree work/t1 — uncommitted changes",
+        "{err}"
+    );
+    assert!(
+        kept[1]
+            .as_str()
+            .unwrap()
+            .starts_with("kept branch backlot/acme-shop/t1 —"),
+        "{err}"
+    );
+    assert!(work.exists());
+    assert!(store::studio_dir(&scratch.dir, "acme-shop").exists());
+
+    let out = ok(env, "studio delete acme-shop --force --json --as user");
+    let v: serde_json::Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(v["archived"], true, "{out}");
+    assert!(!work.exists());
+}
+
+#[test]
+fn studio_delete_keeps_dirty_worktree_in_submodule_repo_until_force() {
+    let (scratch, env) = scratch();
+    let repo = git_repo_with_submodule(&scratch.files, "repo-sub-dirty");
+    let work = setup_submodule_worktree(&scratch, &env, &repo, "acme-shop", true);
+    fs::write(work.join("vendor/sub/dirty.txt"), "uncommitted\n").unwrap();
+    assert_dirty_submodule_kept_until_force(&scratch, &env, &work);
+}
+
+#[test]
+fn studio_delete_keeps_dirty_uninitialized_submodule_worktree_until_force() {
+    let (scratch, env) = scratch();
+    let repo = git_repo_with_submodule(&scratch.files, "repo-sub-uninit-dirty");
+    let work = setup_submodule_worktree(&scratch, &env, &repo, "acme-shop", false);
+    fs::write(work.join("dirty.txt"), "uncommitted\n").unwrap();
+    assert_dirty_submodule_kept_until_force(&scratch, &env, &work);
+}

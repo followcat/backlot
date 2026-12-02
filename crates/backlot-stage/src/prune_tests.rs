@@ -8,6 +8,16 @@ use std::path::Path;
 use crate::prune::{Step, prune_studio};
 use crate::test_support::TestDir;
 
+/// How `Fake` answers `git worktree remove`.
+#[derive(Clone, Copy)]
+enum RemoveMode {
+    Ok,
+    Fail(&'static str),
+    /// Fail plain `worktree remove` with `first`, then answer `retry`
+    /// when `--force` is passed.
+    RefuseThen(&'static str, Result<(), &'static str>),
+}
+
 /// A recording fake git for the planning tests.
 struct Fake {
     calls: Vec<String>,
@@ -15,7 +25,7 @@ struct Fake {
     dirty: Vec<String>,
     branches: Vec<String>,
     merged: Vec<String>,
-    fail_remove: bool,
+    remove: RemoveMode,
 }
 
 impl Fake {
@@ -38,10 +48,20 @@ impl Fake {
             return Self::out(0, if dirty { " M f\n" } else { "" }, "");
         }
         if joined.contains("worktree remove") {
-            return if self.fail_remove {
-                Self::out(1, "", "fatal: could not remove\n")
-            } else {
-                Self::out(0, "", "")
+            let forced = argv.contains(&"--force");
+            return match self.remove {
+                RemoveMode::Ok => Self::out(0, "", ""),
+                RemoveMode::Fail(err) => Self::out(1, "", err),
+                RemoveMode::RefuseThen(first, retry) => {
+                    if !forced {
+                        Self::out(128, "", first)
+                    } else {
+                        match retry {
+                            Ok(()) => Self::out(0, "", ""),
+                            Err(err) => Self::out(1, "", err),
+                        }
+                    }
+                }
             };
         }
         if joined.ends_with("worktree prune") {
@@ -147,7 +167,7 @@ fn safe_and_dry_run_plans() {
             "other/keep".into(),
         ],
         merged: vec!["backlot/s/integration".into()],
-        fail_remove: false,
+        remove: RemoveMode::Ok,
     };
     let repo_s = tree(&repo);
 
@@ -265,7 +285,7 @@ fn missing_trees_are_pruned_and_foreign_refs_left_alone() {
             "feature/x".into(),
         ],
         merged: Vec::new(),
-        fail_remove: false,
+        remove: RemoveMode::Ok,
     };
     let repo_s = tree(&repo);
     let steps = {
@@ -337,7 +357,7 @@ fn a_symlinked_state_dir_still_matches_existing_and_missing_trees() {
             dirty: Vec::new(),
             branches: Vec::new(),
             merged: Vec::new(),
-            fail_remove: false,
+            remove: RemoveMode::Ok,
         };
         let mut git = git_closure(&mut fake);
         prune_studio(&mut git, "s", &dir, &tree(&repo), None, true, false).unwrap()
@@ -382,7 +402,7 @@ fn a_refused_remove_is_kept_with_gits_line() {
         dirty: Vec::new(),
         branches: Vec::new(),
         merged: Vec::new(),
-        fail_remove: true,
+        remove: RemoveMode::Fail("fatal: could not remove\n"),
     };
     let steps = {
         let mut git = git_closure(&mut fake);
@@ -395,6 +415,206 @@ fn a_refused_remove_is_kept_with_gits_line() {
             "fatal: could not remove".into()
         )]
     );
+    let removes: Vec<&str> = fake
+        .calls
+        .iter()
+        .map(|c| argv(c))
+        .filter(|c| c.contains("worktree remove"))
+        .collect();
+    assert_eq!(
+        removes.len(),
+        1,
+        "non-submodule error must not retry: {removes:?}"
+    );
+    assert!(!removes[0].contains("--force"), "{removes:?}");
+}
+
+/// A clean worktree whose plain `git worktree remove` fails because of
+/// submodules retries once with `--force` and deletes the branch; a
+/// dry run still issues no mutating git calls.
+#[test]
+fn clean_submodule_worktree_retries_once_with_force() {
+    let dir = TestDir::new("backlot-prune-sub");
+    let work = dir.join("work");
+    fs::create_dir_all(work.join("t1")).unwrap();
+    let repo = dir.join("repo");
+    let mut fake = Fake {
+        calls: Vec::new(),
+        list: listing(&[(tree(&work.join("t1")), "backlot/s/t1".into())]),
+        dirty: Vec::new(),
+        branches: vec!["backlot/s/t1".into()],
+        merged: vec!["backlot/s/t1".into()],
+        remove: RemoveMode::RefuseThen(
+            "fatal: working trees containing submodules cannot be moved or removed\n",
+            Ok(()),
+        ),
+    };
+    let repo_s = tree(&repo);
+
+    let dry = {
+        let mut git = git_closure(&mut fake);
+        prune_studio(&mut git, "s", &dir, &repo_s, None, true, false).unwrap()
+    };
+    assert_eq!(
+        dry,
+        vec![
+            Step::RemovedWorktree("work/t1".into()),
+            Step::DeletedBranch("backlot/s/t1".into()),
+        ]
+    );
+    assert!(
+        !fake
+            .calls
+            .iter()
+            .map(|c| argv(c))
+            .any(|c| c.contains("worktree remove") || c.contains("branch -d")),
+        "dry run ran mutating calls: {:?}",
+        fake.calls
+    );
+
+    fake.calls.clear();
+    let steps = {
+        let mut git = git_closure(&mut fake);
+        prune_studio(&mut git, "s", &dir, &repo_s, None, false, false).unwrap()
+    };
+    assert_eq!(
+        steps,
+        vec![
+            Step::RemovedWorktree("work/t1".into()),
+            Step::DeletedBranch("backlot/s/t1".into()),
+        ]
+    );
+    let removes: Vec<&str> = fake
+        .calls
+        .iter()
+        .map(|c| argv(c))
+        .filter(|c| c.contains("worktree remove"))
+        .collect();
+    assert_eq!(removes.len(), 2, "{removes:?}");
+    assert!(!removes[0].contains("--force"), "{removes:?}");
+    assert!(
+        removes[1].contains("worktree remove --force"),
+        "{removes:?}"
+    );
+}
+
+/// If the `--force` retry after a submodule refusal also fails, the
+/// worktree and branch stay kept with git's error line and no third
+/// attempt is made.
+#[test]
+fn submodule_retry_failure_keeps_worktree_without_second_retry() {
+    let dir = TestDir::new("backlot-prune-subf");
+    let work = dir.join("work");
+    fs::create_dir_all(work.join("t1")).unwrap();
+    let repo = dir.join("repo");
+    let mut fake = Fake {
+        calls: Vec::new(),
+        list: listing(&[(tree(&work.join("t1")), "backlot/s/t1".into())]),
+        dirty: Vec::new(),
+        branches: vec!["backlot/s/t1".into()],
+        merged: Vec::new(),
+        remove: RemoveMode::RefuseThen(
+            "fatal: working trees containing submodules cannot be moved or removed\n",
+            Err("fatal: could not force remove\n"),
+        ),
+    };
+    let steps = {
+        let mut git = git_closure(&mut fake);
+        prune_studio(&mut git, "s", &dir, &tree(&repo), None, false, false).unwrap()
+    };
+    assert_eq!(
+        steps,
+        vec![
+            Step::KeptWorktree("work/t1".into(), "fatal: could not force remove".into()),
+            Step::KeptBranch(
+                "backlot/s/t1".into(),
+                "error: the branch 'backlot/s/t1' is not fully merged".into()
+            ),
+        ]
+    );
+    let removes: Vec<&str> = fake
+        .calls
+        .iter()
+        .map(|c| argv(c))
+        .filter(|c| c.contains("worktree remove"))
+        .collect();
+    assert_eq!(removes.len(), 2, "{removes:?}");
+    assert!(!removes[0].contains("--force"), "{removes:?}");
+    assert!(
+        removes[1].contains("worktree remove --force"),
+        "{removes:?}"
+    );
+}
+
+/// A non-English git refusal still retries once with `--force` when the
+/// worktree root has a `.gitmodules` file, and does not retry without one.
+#[test]
+fn localized_refusal_retries_only_when_gitmodules_exists() {
+    let zh_err = "fatal: 不能移动或删除包含子模组的工作区\n";
+    let run_case = |prefix: &str, with_gitmodules: bool| {
+        let dir = TestDir::new(prefix);
+        let wt = dir.join("work/t1");
+        fs::create_dir_all(&wt).unwrap();
+        if with_gitmodules {
+            fs::write(wt.join(".gitmodules"), "").unwrap();
+        }
+        let repo = dir.join("repo");
+        let mut fake = Fake {
+            calls: Vec::new(),
+            list: listing(&[(tree(&wt), "backlot/s/t1".into())]),
+            dirty: Vec::new(),
+            branches: vec!["backlot/s/t1".into()],
+            merged: if with_gitmodules {
+                vec!["backlot/s/t1".into()]
+            } else {
+                Vec::new()
+            },
+            remove: RemoveMode::RefuseThen(zh_err, Ok(())),
+        };
+        let steps = {
+            let mut git = git_closure(&mut fake);
+            prune_studio(&mut git, "s", &dir, &tree(&repo), None, false, false).unwrap()
+        };
+        let removes: Vec<String> = fake
+            .calls
+            .iter()
+            .map(|c| argv(c).to_string())
+            .filter(|c| c.contains("worktree remove"))
+            .collect();
+        (steps, removes)
+    };
+
+    let (steps, removes) = run_case("backlot-prune-zh-gm", true);
+    assert_eq!(
+        steps,
+        vec![
+            Step::RemovedWorktree("work/t1".into()),
+            Step::DeletedBranch("backlot/s/t1".into()),
+        ]
+    );
+    assert_eq!(removes.len(), 2, "{removes:?}");
+    assert!(!removes[0].contains("--force"), "{removes:?}");
+    assert!(
+        removes[1].contains("worktree remove --force"),
+        "{removes:?}"
+    );
+
+    let (steps2, removes2) = run_case("backlot-prune-zh-nogm", false);
+    assert_eq!(
+        steps2,
+        vec![
+            Step::KeptWorktree(
+                "work/t1".into(),
+                "fatal: 不能移动或删除包含子模组的工作区".into()
+            ),
+            Step::KeptBranch(
+                "backlot/s/t1".into(),
+                "error: the branch 'backlot/s/t1' is not fully merged".into()
+            ),
+        ]
+    );
+    assert_eq!(removes2.len(), 1, "{removes2:?}");
+    assert!(!removes2[0].contains("--force"), "{removes2:?}");
 }
 
 // ---------- which repositories the binding names ----------

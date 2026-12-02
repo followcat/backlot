@@ -237,6 +237,49 @@ fn fail_on(out: &GitOut) -> Result<(), AreaFail> {
     }
 }
 
+/// Whether `git worktree remove` failed because git refuses worktrees
+/// containing submodules (`fatal: working trees containing submodules
+/// cannot be moved or removed`).
+fn is_submodule_worktree_error(out: &GitOut) -> bool {
+    out.stderr
+        .contains("working trees containing submodules cannot be moved or removed")
+}
+
+/// Whether a failed plain `git worktree remove` should retry once with
+/// `--force`: either the worktree root has a `.gitmodules` file (so
+/// localized git messages still retry) or git emitted its English
+/// submodule-refusal message.
+fn should_retry_submodule_remove(worktree: &str, out: &GitOut) -> bool {
+    Path::new(worktree).join(".gitmodules").is_file() || is_submodule_worktree_error(out)
+}
+
+/// Remove a linked worktree via `git worktree remove`.
+///
+/// Passes `--force` up front only when `dirty` is true (after the
+/// caller's `--force` gate). When a clean worktree fails plain removal
+/// and either `.gitmodules` is present at the worktree root or git
+/// reports submodules, retries once with `--force`.
+pub(crate) fn remove_worktree(
+    git: &mut GitRun<'_>,
+    repo: &str,
+    worktree: &str,
+    dirty: bool,
+) -> GitOut {
+    let mut argv = vec!["-C", repo, "worktree", "remove"];
+    if dirty {
+        argv.push("--force");
+    }
+    argv.push(worktree);
+    let out = git(&argv, repo);
+    if !dirty && out.code != 0 && should_retry_submodule_remove(worktree, &out) {
+        return git(
+            &["-C", repo, "worktree", "remove", "--force", worktree],
+            repo,
+        );
+    }
+    out
+}
+
 /// `worktree list --porcelain` holds a block per worktree: the
 /// `worktree <dir>` head then `branch refs/heads/<name>`. Reuse asks
 /// for both — a dir checked out on another branch is not this area.
