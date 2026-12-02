@@ -1020,8 +1020,7 @@ fn live_notice_idle_gated_per_role_and_no_repeat_after_restart() {
             Some("messages/house-rules-rev1-director.md"),
             "{queued_hr:?}"
         );
-        // Simulate stage restart AND missing .notified.json -> payload path dedups without repeating!
-        let _ = fs::remove_file(house_rule::rules_dir(&base).join(".notified.json"));
+        // Simulate stage restart -> must NOT repeat!
         let restarted = fake_send_stage(&base, sent.clone()).await;
         restarted
             .work
@@ -1111,6 +1110,26 @@ fn live_notice_idle_gated_per_role_and_no_repeat_after_restart() {
         assert_eq!(dir_msgs.len(), 2, "{dir_msgs:?}");
         assert!(dir_msgs[1].1.contains("House rules changed (revision 2):"));
         assert!(dir_msgs[1].1.contains("dir-only"));
+
+        // Verify payload-path dedup prevents re-queuing even if .notified.json is lost.
+        let sstate_after_rev2 = store::load_state(&sdir).unwrap();
+        let rev2_hr: Vec<_> = sstate_after_rev2
+            .messages
+            .iter()
+            .filter(|m| {
+                m.purpose.as_deref() == Some("house_rules")
+                    && m.file.as_deref() == Some("messages/house-rules-rev2-director.md")
+            })
+            .collect();
+        assert_eq!(rev2_hr.len(), 1, "{rev2_hr:?}");
+        assert_eq!(rev2_hr[0].source_seq, None);
+        house_rule::record_studio_role_revision(&base, "acme-shop", "director", 1).unwrap();
+        assert!(
+            house_rule::owed_studio_notices(&base, "acme-shop", &sstate_after_rev2, &terms)
+                .unwrap()
+                .is_empty(),
+            "payload path messages/house-rules-rev2-director.md should dedup"
+        );
 
         // Hollywood live notice check across idle gate & restart: add a hollywood rule at rev 3.
         house_rule::apply_card(
