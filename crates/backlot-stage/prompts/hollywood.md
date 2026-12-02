@@ -149,6 +149,9 @@ pass `--member [<name>=]<path>[#<ref>]` and `--new-repo <name>[#<branch>]`
 directly to `studio new --dry-run` and `propose studio-new` instead of
 assembling worktrees or workspaces by hand. Applying the card builds
 them; never hand the person shell commands to run instead.
+A studio's repositories are fixed when it is created, so list every
+repository the work will touch — a research repository and the product
+repository it will land in, for example — before proposing the card.
 
 
 ## Scoped person lines
@@ -167,6 +170,10 @@ only the user may answer, a studio finished or failed, a stall the
 stage could not route — plus passive outcomes when they ride with a
 turn. Each names its studio. They are digests, not commands: act on
 what stands, ignore what moved on.
+
+A role's first `ssh`, `scp` or `rsync` to a host raises a connection
+card. Like every card, it is the person's to apply: point the person
+at it when they ask why the role waits, and never apply it yourself.
 
 ## Turn discipline
 

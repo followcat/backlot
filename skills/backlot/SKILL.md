@@ -64,6 +64,7 @@ Only what the person does — every one `--as user`:
 
 ```sh
 backlot studio new --studio acme-shop --title "Shop" --repo /home/user/acme-shop --cast /home/user/cast.toml --ask "Build the checkout flow" --dry-run --as user
+backlot studio new --studio acme-shop --title "Shop" --member web=/home/user/acme-web --member api=/home/user/acme-api#origin/dev --new-repo docs --cast /home/user/cast.toml --ask-file /home/user/ask.md --dry-run --as user
 backlot stage start --as user
 backlot tell producer --text "Please add search." --studio acme-shop --as user
 backlot tell director --file /home/user/note.md --studio acme-shop --as user
@@ -78,7 +79,10 @@ backlot studio unhold --studio acme-shop --as user
 ```
 
 Run `studio new` without `--dry-run` only when the person asked for that studio. `--ask`
-queues the person's first message; `--dry-run` validates and records nothing. A role's verbs
+queues the person's first message; `--dry-run` validates and records nothing. A studio's
+repositories are fixed when it is created: `--member [<name>=]<path>[#<ref>]` joins each existing
+repository as a worktree (at `<remote>/<branch>` when given), `--new-repo <name>` creates an empty
+one, so list every repository the work will touch. A role's verbs
 — `task new`, `cast`, `plan publish`, `dispatch`, `deliver`, `review`, `ask` — are that
 role's own work: `tell` the role and let it run them in its terminal.
 
