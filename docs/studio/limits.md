@@ -412,7 +412,7 @@ re-raise one `stall_limit_s` later.
   `records`. During `backlot design write --slot buildability --checks-file <toml>`, Gate 2
   preflight runs in `roles/director` worktree under the same stripped `checks::env_for` environment
   wrapped in the director's outward-action guard (`roles/director/bin` + `core.hooksPath`, 120 s cap),
-  so accidental `git push` or outside-worktree `git` calls refuse cleanly as `role.refused`. A check is
+  so accidental `git push` or outside-worktree `git` calls refuse cleanly as `role.refused`. `backlot check-run [<name>]` lets actors (in `work/<task>`) and the director (in `work/integration`) run the same declared `[[checks]]` locally under `checks::env_for` and each check's `timeout_s` with zero ledger writes, keeping each raw log under `roles/<role>/check-runs/<unix-ms>-<name>.log` (rotated to the newest 20 files per role) and capping terminal output per check at 6 KB (up to 40 failure-marker lines and the last 60 lines). A check is
   actor-written or director-proposed code run as the user with a stripped environment and a timeout
   — it is not a sandbox. Processes a check leaves behind are killed by their group or, when their tree is
   swept, by a `/proc/<pid>/cwd` scan of the user's own processes; on a platform without

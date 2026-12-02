@@ -208,6 +208,7 @@ fn the_read_only_set_lands_in_permissions_allow() {
         "Exec(wc)",
         "Exec(head)",
         "Exec(backlot msg show)",
+        "Exec(backlot check-run)",
     ] {
         assert!(
             listed.iter().any(|r| r.as_str() == Some(want)),
