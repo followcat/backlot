@@ -10,7 +10,7 @@ v0.1.20), see [hc-tui's changelog](https://github.com/followcat/hc-tui/blob/main
 
 ## Unreleased
 
-## 0.6.4 — 2026-12-02
+## 0.6.5 — 2026-12-02
 
 ### Fixed
 
