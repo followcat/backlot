@@ -422,7 +422,7 @@ async fn the_opening_plays_once_and_then_arms_nothing() {
     assert_eq!(app.opening_anim_deadline, Some(t0 + crate::opening::FRAME));
     let mut now = t0;
     for _ in 1..crate::opening::OPENING_FRAMES {
-        now += Duration::from_millis(80);
+        now += crate::opening::FRAME;
         app.tick_opening(now);
         let _ = app.opening_frame();
         app.arm_opening_anim(now);
