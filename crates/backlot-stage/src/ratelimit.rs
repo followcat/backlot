@@ -53,9 +53,6 @@ const LIMIT_WORDS: &[&str] = &[
     "weekly limit",
     "monthly limit",
     "upgrade your plan",
-    "try again at",
-    "try again in",
-    "retry after",
 ];
 const RESET_WORDS: &[&str] = &["resets at", "resets in", "reset at", "reset in"];
 
@@ -233,10 +230,12 @@ pub(crate) fn fresh_tail(screen: &str) -> &str {
 pub(crate) const CLINE_LIMIT_WORDS: &[&str] = &[];
 
 /// Whether one line carries limit evidence. Explicit limit wording
-/// always counts; a bare reset clause counts only when it is not an
+/// always counts; a `try again`/`retry after` phrase counts only with
+/// a wait after it; a bare reset clause counts only when it is not an
 /// under-100% usage meter's informational countdown.
 fn limit_line(line: &str) -> bool {
     LIMIT_WORDS.iter().any(|w| line.contains(w))
+        || meter::timed_retry_on(line)
         || CLINE_LIMIT_WORDS.iter().any(|w| line.contains(w))
         || (RESET_WORDS.iter().any(|w| line.contains(w)) && meter::reset_counts_on(line))
 }

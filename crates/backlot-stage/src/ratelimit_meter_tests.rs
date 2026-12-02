@@ -8,6 +8,7 @@ const NOON: u64 = 86_400_000 * 20_000 + 12 * 3_600_000;
 const PANEL: &str = include_str!("../tests/fixtures/devin/usage-panel.txt");
 const DEVIN_BANNER: &str = include_str!("../tests/fixtures/devin/start-banner.txt");
 const AGY_PANEL: &str = include_str!("../tests/fixtures/agy/quota-panel.txt");
+const DEVIN_PROSE: &str = include_str!("../tests/fixtures/devin/retry-prose.txt");
 
 fn reporting(state: &str) -> LiveTerminal {
     LiveTerminal {
@@ -83,4 +84,17 @@ fn agy_quota_panel_is_not_a_limit_until_a_meter_is_empty() {
     let hit = limited(&reporting("idle"), &weekly, Work::Waiting, NOON)
         .expect("an empty weekly meter is a limit");
     assert!(hit.escalate_now, "an empty weekly meter goes to the person");
+}
+
+/// A Devin actor's delivery summary said "retry after flush". The way-out
+/// phrase in prose is not a limit: the idle role is not held, and no
+/// `continue` goes to it.
+#[test]
+fn devin_prose_with_retry_after_is_not_a_limit() {
+    assert_eq!(
+        limited(&reporting("done"), DEVIN_PROSE, Work::Waiting, NOON),
+        None
+    );
+    let banner = format!("{DEVIN_PROSE}\n Rate limit reached. Retry after 30s\n");
+    assert!(limited(&reporting("done"), &banner, Work::Waiting, NOON).is_some());
 }
