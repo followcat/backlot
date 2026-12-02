@@ -2188,7 +2188,16 @@ fn machine_view_with_notes(
 #[test]
 fn member_data_is_excluded_from_the_prompt_hash_but_still_rendered() {
     let dir = tmp();
-    let st = start(RoleKind::Actor, "actor-t1-c1", Some("t1"));
+    // Production populates `Start.members` from the studio config, so the
+    // exclusion must hold for the start's member list too, not just the
+    // `{members}` field (S1-a rework S1).
+    let member_start = |name: &str| {
+        let mut st = start(RoleKind::Actor, "actor-t1-c1", Some("t1"));
+        st.members = vec![format!(
+            "/home/user/state/studios/acme-shop/workspace/{name}"
+        )];
+        st
+    };
     let member_state = |name: &str| {
         let mut state = state_with_task();
         let mut cfg = studio_config(Vec::new());
@@ -2199,14 +2208,18 @@ fn member_data_is_excluded_from_the_prompt_hash_but_still_rendered() {
         state
     };
 
-    let alpha = member_state("alpha");
-    let beta = member_state("beta");
-    let ha = prepare_hashed(&dir, "acme-shop", &st, &alpha).unwrap();
-    let hb = prepare_hashed(&dir, "acme-shop", &st, &beta).unwrap();
+    let alpha = member_start("alpha");
+    let beta = member_start("beta");
+    let ha = prepare_hashed(&dir, "acme-shop", &alpha, &member_state("alpha")).unwrap();
+    let hb = prepare_hashed(&dir, "acme-shop", &beta, &member_state("beta")).unwrap();
 
     assert_eq!(ha.hash, hb.hash, "member data must not change the hash");
     let text = fs::read_to_string(&hb.file).unwrap();
     assert!(text.contains("member repositories are: beta"), "{text}");
+    assert!(
+        text.contains("one worktree per member repository"),
+        "{text}"
+    );
 }
 
 /// The repo-notes reference has its own notice, so the hash ignores its
@@ -2317,27 +2330,74 @@ fn member_addition_notice_still_fires() {
 }
 
 /// A template edit that only moves or removes an excluded placeholder still
-/// changes the canonical hash input, because the input always carries the
-/// template bytes; the excluded field's *value* does not (S1-a rework D1).
+/// changes the hash, because the input always carries the template bytes; the
+/// excluded field's *value* does not (S1-a rework D1).
 #[test]
-fn moving_an_excluded_placeholder_changes_the_canonical_hash_input() {
-    let fields = BTreeMap::from([("members".to_string(), "alpha".to_string())]);
-    let before = canonical_hash_input("head\n{members}\ntail", &fields, "", "", "");
-    let moved = canonical_hash_input("head\n\ntail {members}", &fields, "", "", "");
-    let removed = canonical_hash_input("head\n\ntail", &fields, "", "", "");
+fn moving_an_excluded_placeholder_changes_the_prompt_hash() {
+    let state = state_with_task();
+    let st = start(RoleKind::Actor, "actor-t1-c1", Some("t1"));
+    let view = machine_view_with_notes(&st, &state, None);
+    let hashed = |tpl: &str| prompt_hash_for_template(tpl, "acme-shop", &st, &state, &view);
+
+    let before = hashed("head\n{members}\ntail");
     assert_ne!(
-        before, moved,
-        "moving an excluded placeholder must change the input"
+        before,
+        hashed("head\n\ntail {members}"),
+        "moving an excluded placeholder must change the hash"
     );
     assert_ne!(
-        before, removed,
-        "removing an excluded placeholder must change the input"
+        before,
+        hashed("head\n\ntail"),
+        "removing an excluded placeholder must change the hash"
+    );
+}
+
+/// A field placeholder inside a stripped `{#tag}` block is not rendered, so a
+/// change to its value must not move the hash (S1-a rework S2).
+#[test]
+fn a_stripped_block_field_does_not_change_the_prompt_hash() {
+    let base = state_with_task();
+    let mut changed = state_with_task();
+    changed.requirement_version = 3;
+    let st = start(RoleKind::Director, "director", None);
+    let hash = |tpl: &str, state: &StudioState| {
+        let view = machine_view_with_notes(&st, state, None);
+        prompt_hash_for_template(tpl, "acme-shop", &st, state, &view)
+    };
+
+    // `director.md` keeps `{design_file}` inside `{#design_gate}`, which is off
+    // here, so a requirement bump moves `design_file` without rendering it.
+    let gated = "intro\n{#design_gate}design {design_file}{/design_gate}\nend";
+    assert_eq!(
+        hash(gated, &base),
+        hash(gated, &changed),
+        "an unrendered block field must not change the hash"
     );
 
-    let beta = BTreeMap::from([("members".to_string(), "beta".to_string())]);
+    let rendered = "intro\ndesign {design_file}\nend";
+    assert_ne!(
+        hash(rendered, &base),
+        hash(rendered, &changed),
+        "the same field must change the hash when it is rendered"
+    );
+}
+
+/// The real director template keeps the design file inside `{#design_gate}`,
+/// which is off by default, so a requirement bump moves only unrendered fields
+/// and must leave the hash equal (S1-a rework S2).
+#[test]
+fn requirement_bump_does_not_move_a_director_hash_when_design_gate_is_off() {
+    let base = state_with_task();
+    let mut changed = state_with_task();
+    changed.requirement_version = 3;
+    let st = start(RoleKind::Director, "director", None);
+    let hash = |state: &StudioState| {
+        let view = machine_view_with_notes(&st, state, None);
+        prompt_hash("acme-shop", &st, state, &view)
+    };
     assert_eq!(
-        before,
-        canonical_hash_input("head\n{members}\ntail", &beta, "", "", ""),
-        "the excluded field's value must not change the input"
+        hash(&base),
+        hash(&changed),
+        "req/design fields are unrendered here, so the hash must not move"
     );
 }

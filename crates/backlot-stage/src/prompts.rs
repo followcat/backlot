@@ -68,9 +68,10 @@ fn apply_block(template: &str, tag: &str, keep: bool) -> String {
     out
 }
 
-/// `{name}` → the field's value. An unknown placeholder stays
-/// literal so a template typo is visible, not silently dropped.
-pub fn render(template: &str, fields: &BTreeMap<String, String>) -> String {
+/// Select the `{#tag}...{/tag}` blocks a role's fields keep, before field
+/// substitution. Shared by the visible render and the canonical hash input so
+/// both evaluate the same conditions.
+fn apply_blocks(template: &str, fields: &BTreeMap<String, String>) -> String {
     let required = fields.get("design_gate").map(String::as_str) == Some("required");
     let readonly = fields.get("permission_profile").map(String::as_str) == Some("readonly");
     let mut out = apply_block(template, "design_gate", required);
@@ -86,10 +87,14 @@ pub fn render(template: &str, fields: &BTreeMap<String, String>) -> String {
         .get("kind_playbook")
         .is_some_and(|v| !v.trim().is_empty());
     out = apply_block(&out, "kind_playbook", has_kind_playbook);
-    for (k, v) in fields {
-        out = out.replace(&format!("{{{k}}}"), v);
-    }
     out
+}
+
+/// `{name}` → the field's value. An unknown placeholder stays
+/// literal so a template typo is visible, not silently dropped.
+#[cfg(test)]
+pub fn render(template: &str, fields: &BTreeMap<String, String>) -> String {
+    substitute(&apply_blocks(template, fields), fields)
 }
 
 /// The rendered prompt fields that already carry their own stage notice, so
@@ -444,14 +449,20 @@ pub(crate) fn machine_view(
     }
 }
 
-/// The pieces a role's prompt is assembled from, kept together so one render
-/// feeds both the visible prompt and the canonical hash input.
+/// The pieces a role's prompt is assembled from, built once so the visible
+/// render and the canonical hash input see the same template, fields and
+/// sections.
 struct PromptParts {
-    template: &'static str,
+    raw_template: &'static str,
+    active_template: String,
     fields: BTreeMap<String, String>,
-    recast: String,
+    recast: bool,
+    active_recast: String,
     mode: &'static str,
-    house: String,
+    house: Option<String>,
+    /// `{work}` without the `start.members` worktree-list suffix, so adding a
+    /// workspace member does not change the hash.
+    canonical_work: String,
 }
 
 /// Build a prompt's pieces from its `view`.
@@ -461,6 +472,7 @@ fn prompt_parts(
     state: &StudioState,
     view: &PromptView,
 ) -> PromptParts {
+    let canonical_work = view.work.clone();
     let mut fields = fields_with_paths(
         studio,
         view.studio_dir.clone(),
@@ -479,7 +491,7 @@ fn prompt_parts(
             ),
         );
     }
-    let template = if start
+    let raw_template = if start
         .task
         .as_deref()
         .and_then(|id| state.tasks.get(id))
@@ -493,86 +505,136 @@ fn prompt_parts(
     // over: it must read the state it inherits before acting. An actor's
     // identity moved if its task's newest cast was rewritten by a `role.recast`
     // of the actor key.
-    let recast = if state.recasts.iter().any(|r| r.role == start.role)
+    let recast = state.recasts.iter().any(|r| r.role == start.role)
         && state
             .roles
             .get(&start.role)
             .and_then(|r| r.actor.as_ref())
-            .is_some_and(|old| !backlot_model::recast::same_identity(old, &start.actor))
-    {
-        render(RECAST, &fields)
+            .is_some_and(|old| !backlot_model::recast::same_identity(old, &start.actor));
+    let active_template = apply_blocks(raw_template, &fields);
+    let active_recast = if recast {
+        apply_blocks(RECAST, &fields)
     } else {
         String::new()
     };
     let house = match crate::repo_note::state_dir_from_studio_dir(&view.hub_studio_dir) {
         Some(base) => match crate::house_rule::prompt_section(&base, start.kind.name(), state.kind)
         {
-            Ok((section, _)) if !section.is_empty() => section,
-            _ => String::new(),
+            Ok((section, _)) if !section.is_empty() => Some(section),
+            _ => None,
         },
-        None => String::new(),
+        None => None,
     };
     PromptParts {
-        template,
+        raw_template,
+        active_template,
         fields,
         recast,
+        active_recast,
         mode: mode_guidance(start.kind, state),
         house,
+        canonical_work,
     }
 }
 
-/// Assemble the text a role reads from `parts`.
-fn assemble_prompt(parts: &PromptParts) -> String {
-    let mut text = render(parts.template, &parts.fields);
-    text.push_str(&parts.recast);
-    text.push_str(parts.mode);
-    if !parts.house.is_empty() {
-        if !text.ends_with('\n') {
-            text.push('\n');
+impl PromptParts {
+    /// The exact text a role reads.
+    fn text(&self) -> String {
+        let mut text = substitute(&self.active_template, &self.fields);
+        if self.recast {
+            text.push_str(&substitute(&self.active_recast, &self.fields));
         }
-        text.push('\n');
-        text.push_str(&parts.house);
+        text.push_str(self.mode);
+        if let Some(house) = &self.house {
+            if !text.ends_with('\n') {
+                text.push('\n');
+            }
+            text.push('\n');
+            text.push_str(house);
+        }
+        text
     }
-    text
+
+    /// The canonical hash input for `raw_template` as a domain-separated,
+    /// length-prefixed byte buffer, so no template, repo, member or task text
+    /// can be confused with its structure. It always carries the raw template
+    /// (any edit, including moving an excluded placeholder, changes the hash)
+    /// and the block-applied template (conditional sections), then the
+    /// non-excluded fields that the role actually renders. `members` and
+    /// `repo_notes` are skipped by value only; `work` is hashed without its
+    /// member-list suffix.
+    fn hash_with_template(&self, raw_template: &str) -> String {
+        let active = apply_blocks(raw_template, self.fields_map());
+        let active_recast = if self.recast {
+            apply_blocks(RECAST, self.fields_map())
+        } else {
+            String::new()
+        };
+        let mut buf = Vec::new();
+        buf.extend_from_slice(b"backlot.prompt_hash.v1\0");
+        push_frame(&mut buf, "template", raw_template.as_bytes());
+        push_frame(&mut buf, "active_template", active.as_bytes());
+        if self.recast {
+            push_frame(&mut buf, "recast_template", RECAST.as_bytes());
+            push_frame(&mut buf, "active_recast", active_recast.as_bytes());
+        }
+        push_frame(&mut buf, "mode", self.mode.as_bytes());
+        if let Some(house) = &self.house {
+            push_frame(&mut buf, "house_rules", house.as_bytes());
+        }
+        for (key, value) in &self.fields {
+            if EXCLUDED_FIELDS.contains(&key.as_str()) {
+                continue;
+            }
+            let rendered = active.contains(&format!("{{{key}}}"))
+                || active_recast.contains(&format!("{{{key}}}"));
+            if !rendered {
+                continue;
+            }
+            let value = if key == "work" {
+                &self.canonical_work
+            } else {
+                value
+            };
+            push_frame(&mut buf, "field", key.as_bytes());
+            push_frame(&mut buf, "value", value.as_bytes());
+        }
+        backlot_model::hollywood::sha256_hex(&buf)
+    }
+
+    fn fields_map(&self) -> &BTreeMap<String, String> {
+        &self.fields
+    }
+}
+
+/// `{name}` → the field's value in a block-applied template, keeping the
+/// `render` substitution order (`BTreeMap`).
+fn substitute(template: &str, fields: &BTreeMap<String, String>) -> String {
+    let mut out = template.to_string();
+    for (k, v) in fields {
+        out = out.replace(&format!("{{{k}}}"), v);
+    }
+    out
+}
+
+/// Append a `tag ':' u64-le-length bytes` frame to `buf`.
+fn push_frame(buf: &mut Vec<u8>, tag: &str, bytes: &[u8]) {
+    buf.extend_from_slice(tag.as_bytes());
+    buf.push(b':');
+    buf.extend_from_slice(&(bytes.len() as u64).to_le_bytes());
+    buf.extend_from_slice(bytes);
 }
 
 /// Render the role's prompt text — no file written — from its `view`:
 /// exactly what the role reads.
+#[cfg(test)]
 pub(crate) fn render_prompt(
     studio: &str,
     start: &Start,
     state: &StudioState,
     view: &PromptView,
 ) -> String {
-    assemble_prompt(&prompt_parts(studio, start, state, view))
-}
-
-/// The canonical prompt hash input: the raw template bytes (so a template edit
-/// that only adds, removes or moves a placeholder still changes it), every
-/// rendered field that has no notice of its own, and the recast, mode and
-/// house-rule sections. A field in [`EXCLUDED_FIELDS`] is left out by value
-/// only; its placeholder stays in the template text, so moving it is still a
-/// template byte change.
-pub(crate) fn canonical_hash_input(
-    template: &str,
-    fields: &BTreeMap<String, String>,
-    recast: &str,
-    mode: &str,
-    house: &str,
-) -> Vec<u8> {
-    let kept: BTreeMap<&str, &str> = fields
-        .iter()
-        .filter(|(key, _)| !EXCLUDED_FIELDS.contains(&key.as_str()))
-        .map(|(key, value)| (key.as_str(), value.as_str()))
-        .collect();
-    serde_json::to_vec(&serde_json::json!({
-        "template": template,
-        "fields": kept,
-        "recast": recast,
-        "mode": mode,
-        "house_rules": house,
-    }))
-    .unwrap_or_default()
+    prompt_parts(studio, start, state, view).text()
 }
 
 /// Lowercase hex SHA-256 of the canonical prompt hash input. This is the
@@ -582,6 +644,7 @@ pub(crate) fn canonical_hash_input(
 /// role instructions, runner/cast/model data, task/brief content, house rules
 /// or any other rendered input changes it. Decisions/AD text never reaches a
 /// prompt, so it cannot change it.
+#[cfg(test)]
 pub(crate) fn prompt_hash(
     studio: &str,
     start: &Start,
@@ -589,14 +652,20 @@ pub(crate) fn prompt_hash(
     view: &PromptView,
 ) -> String {
     let parts = prompt_parts(studio, start, state, view);
-    let input = canonical_hash_input(
-        parts.template,
-        &parts.fields,
-        &parts.recast,
-        parts.mode,
-        &parts.house,
-    );
-    backlot_model::hollywood::sha256_hex(&input)
+    parts.hash_with_template(parts.raw_template)
+}
+
+/// The production hash function with a caller-supplied template, so tests can
+/// prove a template edit (not just a field change) moves the hash (S1-a D1).
+#[cfg(test)]
+pub(crate) fn prompt_hash_for_template(
+    raw_template: &str,
+    studio: &str,
+    start: &Start,
+    state: &StudioState,
+    view: &PromptView,
+) -> String {
+    prompt_parts(studio, start, state, view).hash_with_template(raw_template)
 }
 
 /// A rendered prompt on disk and the identity hash recorded for it.
@@ -624,8 +693,9 @@ pub(crate) fn prepare_hashed(
         None
     };
     let view = hub_view(dir, start, state, repo_notes_snapshot.as_deref());
-    let text = render_prompt(studio, start, state, &view);
-    let hash = prompt_hash(studio, start, state, &view);
+    let parts = prompt_parts(studio, start, state, &view);
+    let text = parts.text();
+    let hash = parts.hash_with_template(parts.raw_template);
     let file = prompts.join(format!("{}.md", start.role));
     fs::write(&file, text)?;
     Ok(PreparedPrompt { file, hash })
@@ -680,8 +750,9 @@ pub(crate) fn prepare_machine(
         let hub = view.hub_studio_dir.join(rel);
         let _ = mirror.copy_if_present(&hub, rel)?;
     }
-    let text = render_prompt(studio, start, state, view);
-    let hash = prompt_hash(studio, start, state, view);
+    let parts = prompt_parts(studio, start, state, view);
+    let text = parts.text();
+    let hash = parts.hash_with_template(parts.raw_template);
     driver.create_dir_all(role_dir)?;
     let path = role_dir.join("prompt.md");
     driver.write_file(&path, text.as_bytes())?;
