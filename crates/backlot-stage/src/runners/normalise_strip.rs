@@ -47,19 +47,18 @@ fn match_clock_at(s: &str, allow_ampm: bool) -> Option<usize> {
     if allow_ampm {
         let ws = leading_ws(&s[len..]);
         let tail = &s[len + ws..];
-        if tail.len() >= 2 {
-            let ampm = &tail[..2];
-            if ampm.eq_ignore_ascii_case("am") || ampm.eq_ignore_ascii_case("pm") {
-                let after = &tail[2..];
-                if after
-                    .chars()
-                    .next()
-                    .is_none_or(|c| !c.is_alphanumeric() && c != '_')
-                    && (1..=12).contains(&hh)
-                {
-                    len += ws + 2;
-                }
-            }
+        // `get`, not `[..2]`: the text after a clock may start with a
+        // multi-byte character (`17:52 已完成`), and byte 2 is then not a
+        // char boundary.
+        if let Some(ampm) = tail.get(..2)
+            && (ampm.eq_ignore_ascii_case("am") || ampm.eq_ignore_ascii_case("pm"))
+            && tail[2..]
+                .chars()
+                .next()
+                .is_none_or(|c| !c.is_alphanumeric() && c != '_')
+            && (1..=12).contains(&hh)
+        {
+            len += ws + 2;
         }
     }
     let next = s[len..].chars().next();

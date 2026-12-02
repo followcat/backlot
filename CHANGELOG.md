@@ -12,6 +12,7 @@ v0.1.20), see [hc-tui's changelog](https://github.com/followcat/hc-tui/blob/main
 
 ### Fixed
 
+- **The stage and server no longer crash on a clock followed by non-ASCII text on a role's screen.** Screen normalisation sliced two bytes after a clock such as `17:52 已完成` to look for `AM`/`PM`, which panicked inside a multi-byte character and ended the whole server.
 - **The server and TUI use far less CPU on large studios.** Studio and Hollywood ledgers now replay incrementally from the bytes appended since the last read instead of reparsing whole `events.jsonl` files for every pass and append; unchanged ledgers are reused. The TUI also batches queued keyboard repeats into one input turn, so held keys no longer pay one frame per repeat.
 
 ## 0.6.8 — 2026-12-02
