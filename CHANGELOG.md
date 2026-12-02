@@ -19,6 +19,10 @@ v0.1.20), see [hc-tui's changelog](https://github.com/followcat/hc-tui/blob/main
 
 - **Role prompts and studio docs now ask for `backlot progress "<what>"` only before long or multi-step work, and once at the end of a turn in which no other `backlot` command ran**, replacing the old step-boundary rule across every role prompt (including `hollywood.md`, removing its conflicting rule) and studio documentation.
 
+### Fixed
+
+- **The server and TUI use far less CPU on large studios.** Studio and Hollywood ledgers now replay incrementally from the bytes appended since the last read instead of reparsing whole `events.jsonl` files for every pass and append; unchanged ledgers are reused. The TUI also batches queued keyboard repeats into one input turn, so held keys no longer pay one frame per repeat.
+
 ## 0.6.7 — 2026-12-02
 
 ### Added

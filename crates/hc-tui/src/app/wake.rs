@@ -103,6 +103,25 @@ pub(super) fn drain_replies(
     batch
 }
 
+/// `first` plus every UI event already queued, handled in order in
+/// one select turn. Held-key repeats therefore share one redraw instead
+/// of each event reaching `maybe_draw` on its own turn. The bound keeps
+/// an endless producer from starving every other arm; leftovers stay in
+/// order for the next turn.
+pub(super) fn drain_inputs(events: &mut mpsc::Receiver<UiEvent>, first: UiEvent) -> Vec<UiEvent> {
+    const LIMIT: usize = 64;
+    let mut batch = Vec::with_capacity(LIMIT.min(16));
+    batch.push(first);
+    while batch.len() < LIMIT {
+        match events.try_recv() {
+            Ok(event) => batch.push(event),
+            Err(TryRecvError::Empty) => break,
+            Err(TryRecvError::Disconnected) => break,
+        }
+    }
+    batch
+}
+
 impl App {
     /// The earliest armed wake across pane retries, the draw
     /// scheduler and every ticking UI clock.

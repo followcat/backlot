@@ -31,6 +31,7 @@ mod hollywood;
 mod image_paste;
 mod image_paste_off_loop;
 mod image_paste_upload;
+mod input_batch;
 mod install_card;
 mod layout;
 mod layout_regressions;

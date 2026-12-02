@@ -47,6 +47,13 @@ pub struct Probe {
     pub host_facts: AtomicU64,
     /// Projection rebuilds actually run for a publish or focus change.
     pub projections: AtomicU64,
+    /// Frames composed, whether or not the backend emitted a diff.
+    pub frames: AtomicU64,
+    /// Aggregate time applying watcher publishes, laying frames out and
+    /// composing them, in nanoseconds.
+    pub snapshot_ns: AtomicU64,
+    pub layout_ns: AtomicU64,
+    pub draw_ns: AtomicU64,
     /// VT cells copied into pane surfaces across all draws.
     pub cells_painted: AtomicU64,
     /// Select-loop wakes by kind, indexed like `WAKE_NAMES`.
