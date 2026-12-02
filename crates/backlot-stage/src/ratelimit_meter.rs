@@ -6,6 +6,10 @@
 //! `/usage` panel) and `<n>% remaining (resets in …)` (the banner Devin
 //! 3000.16 prints at every start). agy's `Models & Quota` panel is a
 //! third, multi-line shape handled by [`quota_panel`].
+//!
+//! The way-out phrases (`try again in`, `retry after`) are just as
+//! common in an agent's own prose ("retry after flush"), so they count
+//! only with a wait right after them: [`timed_retry_on`].
 
 use std::sync::OnceLock;
 
@@ -54,6 +58,24 @@ pub(crate) fn reset_counts_on(line: &str) -> bool {
         }
     }
     !metered
+}
+
+fn timed_retry_regex() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| {
+        Regex::new(
+            r"\b(?:try again (?:at|in)|retry after)\s+(?:~\s*|about\s+|approximately\s+)?(?:\d|an?\s+(?:few|couple|moment|minute|hour|second|bit|while)\b)",
+        )
+        .expect("timed retry regex compiles")
+    })
+}
+
+/// Whether `line` (lowercased) carries `try again at/in` or `retry
+/// after` followed by a wait: a number (`30s`, `3:00 pm`) or a spoken
+/// one (`a few minutes`, `an hour`). Prose that only uses the words
+/// ("retry after flush", "try again in the next cycle") is not a limit.
+pub(crate) fn timed_retry_on(line: &str) -> bool {
+    timed_retry_regex().is_match(line)
 }
 
 /// What an open agy `Models & Quota` panel says.
@@ -112,7 +134,31 @@ pub(crate) fn quota_panel(lower: &str) -> Option<QuotaPanel> {
 
 #[cfg(test)]
 mod tests {
-    use super::{QuotaPanel, quota_panel, reset_counts_on};
+    use super::{QuotaPanel, quota_panel, reset_counts_on, timed_retry_on};
+
+    #[test]
+    fn retry_phrases_count_only_with_a_wait() {
+        for limit in [
+            "rate limit reached, try again in 90s",
+            "429, try again in 30s",
+            "retry after 2h",
+            "please try again at 3:00 pm",
+            "too busy. try again in a few minutes",
+            "retry after ~ 5 minutes",
+            "try again in about 10 minutes",
+            "try again in an hour",
+        ] {
+            assert!(timed_retry_on(limit), "{limit}");
+        }
+        for prose in [
+            "implements the fixes: strict handling, retry after flush, cache-write extraction",
+            "if it fails, try again in the next cycle",
+            "i'll retry after the review",
+            "we try again at delivery time",
+        ] {
+            assert!(!timed_retry_on(prose), "{prose}");
+        }
+    }
 
     #[test]
     fn meter_reset_counts_only_at_100() {

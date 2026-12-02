@@ -10,6 +10,10 @@ v0.1.20), see [hc-tui's changelog](https://github.com/followcat/hc-tui/blob/main
 
 ## Unreleased
 
+### Fixed
+
+- **An agent's own prose no longer reads as a rate limit.** `try again in`, `try again at` and `retry after` now count only with a wait right after them (`30s`, `3:00 pm`, `a few minutes`). A Devin actor whose delivery summary said "retry after flush" was held as rate limited and would have been sent `continue` after it had delivered.
+
 ## 0.6.13 — 2026-12-02
 
 ### Fixed
