@@ -349,6 +349,7 @@ fn append_entry(
         DesignSlot::Summary => "summary",
         DesignSlot::UserInput => "user_input",
         DesignSlot::Supplement => "supplement",
+        DesignSlot::Unknown => "unknown",
     };
     let event = store::append(&dir, move |state, seq| {
         let version = state.requirement_version;

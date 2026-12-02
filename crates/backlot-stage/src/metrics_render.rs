@@ -322,6 +322,43 @@ fn render_supervision_section(out: &mut String, report: &MetricsReport) {
     );
 }
 
+fn push_design_row(out: &mut String, name: &str, d: &backlot_model::metrics::DesignMetrics) {
+    let line = format!(
+        "{}  {:>5}  {:>6}  {:>7}  {:>6}  {:>6}  {:>6}  {:>6}",
+        pad_left_col(name, 16),
+        d.signed_designs,
+        d.rounds_to_sign_total,
+        fmt_ratio(d.person_inputs_per_round),
+        d.superseded_ads,
+        d.halts_after_sign,
+        d.revisions_after_sign,
+        d.req_version_after_sign,
+    );
+    push_line(out, &line);
+}
+
+fn render_design_section(out: &mut String, report: &MetricsReport) {
+    push_line(out, "");
+    push_line(
+        out,
+        &format!(
+            "{}  {:>5}  {:>6}  {:>7}  {:>6}  {:>6}  {:>6}  {:>6}",
+            pad_left_col("studio", 16),
+            "sign",
+            "rounds",
+            "in/round",
+            "supAD",
+            "halt/s",
+            "rev/s",
+            "req/s"
+        ),
+    );
+    for s in &report.studios {
+        push_design_row(out, &s.studio, &s.design);
+    }
+    push_design_row(out, "ALL", &report.all.design);
+}
+
 /// Render `MetricsReport` as compact tables strictly fitting in `<= 100` columns.
 pub(crate) fn render_metrics_table(report: &MetricsReport, since: Option<&str>) -> String {
     let mut out = String::new();
@@ -350,6 +387,7 @@ pub(crate) fn render_metrics_table(report: &MetricsReport, since: Option<&str>) 
     render_all_quality(&mut out, &report.all);
 
     render_supervision_section(&mut out, report);
+    render_design_section(&mut out, report);
 
     push_line(&mut out, "");
     push_line(

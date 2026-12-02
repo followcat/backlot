@@ -49,6 +49,19 @@ fn require_task<'a>(state: &'a StudioState, id: &str) -> Result<&'a crate::state
         .ok_or_else(|| Refusal::NoTask(id.into()))
 }
 
+/// Reader-first folds an unrecognized cause into [`Cause::Unknown`] so an
+/// old build replays a newer ledger, but no write may emit it: a review,
+/// finding or verdict carrying it is refused (AD-5, symmetric with an
+/// unknown design slot).
+fn check_causes(findings: &[Finding]) -> Result<(), Refusal> {
+    match findings.iter().find(|f| f.cause == Cause::Unknown) {
+        Some(f) => Err(Refusal::UnknownCause {
+            finding: f.id.clone(),
+        }),
+        None => Ok(()),
+    }
+}
+
 /// Two role keys resolve to one terminal name when both are actors on
 /// the same task — a recast reuses `bl-<studio>-<task>`. Any other
 /// pairing produces different names.
@@ -1000,10 +1013,12 @@ pub fn validate(state: &StudioState, new: &NewEvent) -> Result<(), Refusal> {
             delivery,
             verdict,
             conclusion,
+            findings,
             upstream_changes,
             supervised,
             ..
         } => {
+            check_causes(findings)?;
             let studio = require_studio(state)?;
             let t = require_task(state, task)?;
             if t.is_readonly_or_audit() && !upstream_changes.is_empty() {
@@ -1049,7 +1064,12 @@ pub fn validate(state: &StudioState, new: &NewEvent) -> Result<(), Refusal> {
         }
         // A finding may be recorded on any task that has that
         // delivery, including closed tasks; it never changes status.
-        EventKind::TaskFinding { task, delivery, .. } => {
+        EventKind::TaskFinding {
+            task,
+            delivery,
+            findings,
+        } => {
+            check_causes(findings)?;
             require_studio(state)?;
             let t = require_task(state, task)?;
             if !t.deliveries.iter().any(|d| d.n == *delivery) {
@@ -1273,6 +1293,7 @@ pub fn validate(state: &StudioState, new: &NewEvent) -> Result<(), Refusal> {
             findings,
             ..
         } => {
+            check_causes(findings)?;
             require_studio(state)?;
             let at = require_task(state, task)?;
             if at.audit_for.is_none() {

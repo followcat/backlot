@@ -339,6 +339,20 @@ fn read_json<T: for<'de> Deserialize<'de>>(path: &Path, flag: &str) -> Result<T,
     serde_json::from_str(&text).map_err(|e| Fail::usage(format!("{flag} {}: {e}", path.display())))
 }
 
+/// `--findings` from a file: reader-first folds an unrecognized cause into
+/// `Cause::Unknown`, but a write may not emit it — reject it here so the
+/// role hears the misspelling at once instead of the cause silently dying.
+fn read_findings(path: &Path, flag: &str) -> Result<Vec<Finding>, Fail> {
+    let findings: Vec<Finding> = read_json(path, flag)?;
+    match findings.iter().find(|f| f.cause == Cause::Unknown) {
+        Some(f) => Err(Fail::usage(format!(
+            "{flag}: finding '{}' has an unknown cause; use one of the ledger causes",
+            f.id
+        ))),
+        None => Ok(findings),
+    }
+}
+
 /// Report goes director → producer → user (design.md flow).
 fn report_to(role: &str) -> Result<String, Fail> {
     match role {
@@ -1332,7 +1346,7 @@ pub fn build(caller: &Caller, cmd: Cmd, env: &Env, base: &Path) -> Result<Pendin
             upstream_changes,
         } => {
             let findings_data: Vec<Finding> = match &findings {
-                Some(f) => read_json(f, "--findings")?,
+                Some(f) => read_findings(f, "--findings")?,
                 None => Vec::new(),
             };
             let upstream_data: Vec<UpstreamChange> = match &upstream_changes {
@@ -1368,7 +1382,7 @@ pub fn build(caller: &Caller, cmd: Cmd, env: &Env, base: &Path) -> Result<Pendin
             }))
         }
         Cmd::Finding { delivery, findings } => {
-            let findings_data: Vec<Finding> = read_json(&findings, "--findings")?;
+            let findings_data: Vec<Finding> = read_findings(&findings, "--findings")?;
             let task = caller.task.clone().unwrap_or_default();
             Ok(Box::new(move |_, seq| {
                 let pf = copy_to("reports", seq, &findings, Some("finding"));
@@ -1391,7 +1405,7 @@ pub fn build(caller: &Caller, cmd: Cmd, env: &Env, base: &Path) -> Result<Pendin
         } => {
             must_exist(&report, "--report")?;
             let findings_data: Vec<Finding> = match &findings {
-                Some(f) => read_json(f, "--findings")?,
+                Some(f) => read_findings(f, "--findings")?,
                 None => Vec::new(),
             };
             let task = caller.task.clone().unwrap_or_default();

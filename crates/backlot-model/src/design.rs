@@ -45,7 +45,12 @@ impl fmt::Display for DesignGate {
 }
 
 /// Which slot a `design.entry` event writes into.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+///
+/// A newer ledger may carry a slot this build does not know. Reader-first
+/// tolerance (AD-5) folds it into [`DesignSlot::Unknown`] instead of failing
+/// the whole line; the reducer ignores an unknown entry and nothing in this
+/// build ever emits it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum DesignSlot {
     Proposal,
@@ -53,6 +58,21 @@ pub enum DesignSlot {
     Summary,
     UserInput,
     Supplement,
+    Unknown,
+}
+
+impl<'de> Deserialize<'de> for DesignSlot {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let raw = String::deserialize(deserializer)?;
+        Ok(match raw.as_str() {
+            "proposal" => DesignSlot::Proposal,
+            "buildability" => DesignSlot::Buildability,
+            "summary" => DesignSlot::Summary,
+            "user_input" => DesignSlot::UserInput,
+            "supplement" => DesignSlot::Supplement,
+            _ => DesignSlot::Unknown,
+        })
+    }
 }
 
 /// How a `UserInput` entry reached the opening design record.

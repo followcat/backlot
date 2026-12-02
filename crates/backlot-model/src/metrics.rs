@@ -11,6 +11,8 @@ use crate::event::{EventKind, Verdict};
 use crate::hollywood;
 use crate::state::{self, TaskStatus, actor_task};
 
+#[path = "metrics_design.rs"]
+mod design_metrics;
 #[path = "metrics_detail.rs"]
 mod detail;
 #[path = "metrics_digest.rs"]
@@ -26,6 +28,7 @@ mod timing;
 #[path = "metrics_types.rs"]
 mod types;
 
+pub use design_metrics::DesignMetrics;
 pub use supervision::SupervisionMetrics;
 
 pub use scorecard::{
@@ -163,9 +166,11 @@ fn compute_studio(
     hstate: &hollywood::HollywoodState,
     since_ms: Option<u64>,
     now_ms: u64,
+    superseded_seqs: &[u64],
 ) -> (StudioMetrics, timing::StudioTimingSamples) {
     let state = state::replay(&input.events);
     let supervision = supervision::compute_supervision(&input.events, &state, since_ms);
+    let design = design_metrics::compute_design(&input.events, &state, since_ms, superseded_seqs);
     let unknown_events = input
         .events
         .iter()
@@ -269,6 +274,7 @@ fn compute_studio(
         unknown_events,
         quality,
         supervision,
+        design,
         checks,
         findings,
         continuity,
@@ -312,6 +318,7 @@ fn aggregate(
         all.quality.created_tasks += s.quality.created_tasks;
         all.quality.early_tasks += s.quality.early_tasks;
         all.supervision.merge_from(&s.supervision);
+        all.design.merge_from(&s.design);
 
         all.checks.task_checked += s.checks.task_checked;
         all.checks.task_checked_passed += s.checks.task_checked_passed;
@@ -385,6 +392,7 @@ fn aggregate(
 
     all.checks_coverage_rate = ratio(all.studios_with_checks, all.studios_total);
     all.supervision.recompute_rates();
+    all.design.recompute_rates();
     all.quality.first_delivery_pass_rate = ratio(
         all.quality.first_delivery_accepted,
         all.quality.delivered_tasks,
@@ -494,11 +502,31 @@ fn aggregate_calls(
 
 /// Compute exact metrics across one or more studios and Hollywood's ledger.
 pub fn compute_metrics(input: &MetricsInput) -> MetricsReport {
+    compute_metrics_with_decisions(input, &BTreeMap::new())
+}
+
+/// Like [`compute_metrics`], but with each studio's AD supersessions.
+///
+/// The AD supersession relation lives only in a decision message's body, so
+/// a caller that can read the ledger directory parses it with
+/// [`crate::decisions::collect_decisions`] and passes the seq of each
+/// superseding message here. The model keeps only those after the studio's
+/// first sign-off and inside the window. A missing studio reads as `0`.
+pub fn compute_metrics_with_decisions(
+    input: &MetricsInput,
+    superseded_seqs: &BTreeMap<String, Vec<u64>>,
+) -> MetricsReport {
     let hstate = hollywood::replay(&input.hollywood_events);
     let mut pairs: Vec<(StudioMetrics, timing::StudioTimingSamples)> = input
         .studios
         .iter()
-        .map(|s| compute_studio(s, &hstate, input.since_ms, input.now_ms))
+        .map(|s| {
+            let superseded = superseded_seqs
+                .get(&s.studio)
+                .map(Vec::as_slice)
+                .unwrap_or(&[]);
+            compute_studio(s, &hstate, input.since_ms, input.now_ms, superseded)
+        })
         .collect();
     pairs.sort_by(|a, b| a.0.studio.cmp(&b.0.studio));
 

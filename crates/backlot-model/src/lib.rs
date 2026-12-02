@@ -138,6 +138,8 @@ mod loop_tests;
 #[cfg(test)]
 mod member_add_tests;
 #[cfg(test)]
+mod metrics_design_tests;
+#[cfg(test)]
 mod metrics_scorecard_tests;
 #[cfg(test)]
 mod metrics_supervision_tests;

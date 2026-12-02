@@ -285,6 +285,9 @@ fn render_version_markdown(
                     };
                     format!("### {anchor} Supplement · {} (#{})", e.by, e.seq)
                 }
+                DesignSlot::Unknown => {
+                    format!("### Unknown entry · {} (#{})", e.by, e.seq)
+                }
             };
             let _ = writeln!(out, "\n{heading}");
             if !e.refs.is_empty() {

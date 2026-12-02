@@ -429,7 +429,11 @@ pub enum Severity {
 }
 
 /// Why a defect happened (ledger.md cause table).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default, Serialize, Deserialize)]
+///
+/// A newer ledger may carry a cause this build does not know. Reader-first
+/// tolerance (AD-5) folds it into [`Cause::Unknown`] instead of failing the
+/// whole line; nothing in this build emits it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Cause {
     DeliveryDefect,
@@ -442,6 +446,24 @@ pub enum Cause {
     /// The default until there is evidence.
     #[default]
     Unattributed,
+    Unknown,
+}
+
+impl<'de> Deserialize<'de> for Cause {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let raw = String::deserialize(deserializer)?;
+        Ok(match raw.as_str() {
+            "delivery_defect" => Cause::DeliveryDefect,
+            "unresolved_rework" => Cause::UnresolvedRework,
+            "regression_from_fix" => Cause::RegressionFromFix,
+            "requirement_change" => Cause::RequirementChange,
+            "upstream_error" => Cause::UpstreamError,
+            "environment" => Cause::Environment,
+            "research_negative" => Cause::ResearchNegative,
+            "unattributed" => Cause::Unattributed,
+            _ => Cause::Unknown,
+        })
+    }
 }
 
 impl Cause {

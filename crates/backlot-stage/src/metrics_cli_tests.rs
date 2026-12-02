@@ -376,6 +376,110 @@ fn metrics_table_fits_100_cols_and_json_matches_ledger_read_only() {
 }
 
 #[test]
+fn metrics_counts_superseded_ads_from_decision_bodies() {
+    let (scratch, env) = scratch();
+    let now = now_ms();
+    let dir = crate::store::studio_dir(&scratch.dir, "acme-shop");
+    fs::create_dir_all(dir.join("messages")).unwrap();
+    fs::write(
+        dir.join("messages/8-ad-2.md"),
+        "# AD-2\nSupersedes: AD-1\n\nUse JSONB.\n",
+    )
+    .unwrap();
+
+    let design = |slot: backlot_model::design::DesignSlot| EventKind::DesignEntry {
+        version: 1,
+        round: 1,
+        slot,
+        file: "design/v1/r1.md".into(),
+        source: None,
+        refs: Vec::new(),
+        questions: Vec::new(),
+        checks: Vec::new(),
+    };
+    let events = vec![
+        studio_ev(
+            1,
+            now - 10_000,
+            "acme-shop",
+            "/home/user/acme-shop",
+            Vec::new(),
+        ),
+        evt(
+            2,
+            now - 9_000,
+            "producer",
+            EventKind::ReqVersion {
+                version: 1,
+                file: "req/v1.md".into(),
+                summary: "spec".into(),
+            },
+        ),
+        evt(
+            3,
+            now - 8_000,
+            "producer",
+            EventKind::DesignOpened {
+                version: 1,
+                round: 1,
+                suggest_skip: false,
+                reason: None,
+                doc_file: "design/v1.md".into(),
+            },
+        ),
+        evt(
+            4,
+            now - 7_000,
+            "writer",
+            design(backlot_model::design::DesignSlot::Proposal),
+        ),
+        evt(
+            5,
+            now - 6_000,
+            "director",
+            design(backlot_model::design::DesignSlot::Buildability),
+        ),
+        evt(
+            6,
+            now - 5_500,
+            "producer",
+            design(backlot_model::design::DesignSlot::Summary),
+        ),
+        evt(
+            7,
+            now - 5_250,
+            "user",
+            EventKind::DesignSigned {
+                version: 1,
+                round: 1,
+                mode: backlot_model::design::SignMode::Approved,
+                doc_file: "design/v1.md".into(),
+                note: None,
+            },
+        ),
+        // After sign-off: an AD supersession is an escape.
+        evt(
+            8,
+            now - 5_000,
+            "director",
+            EventKind::MessageQueued {
+                to: "producer".into(),
+                file: Some("messages/8-ad-2.md".into()),
+                purpose: Some("decision".into()),
+                source_seq: None,
+                about: None,
+                for_role: None,
+            },
+        ),
+    ];
+    write_events(&dir, &events, None);
+
+    let json_raw = ok(&env, "metrics --studio acme-shop --json");
+    let v: serde_json::Value = serde_json::from_str(&json_raw).unwrap();
+    assert_eq!(v["studios"][0]["design"]["superseded_ads"], 1, "{v}");
+}
+
+#[test]
 fn digest_md_and_json_render_matrix_and_checks_none() {
     let (scratch, env) = scratch();
     let now = now_ms();
