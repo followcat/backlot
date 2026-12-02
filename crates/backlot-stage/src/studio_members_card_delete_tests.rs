@@ -374,3 +374,146 @@ fn remote_server_studio_new_with_members_and_new_repo() {
     assert!(sdir.join("workspace/web").is_dir());
     assert!(sdir.join("workspace/proto/.git").is_dir());
 }
+
+fn init_repo_with_submodule(files: &Path, name: &str) -> std::path::PathBuf {
+    let sub_bare = files.join("sub.git");
+    if !sub_bare.exists() {
+        fs::create_dir_all(&sub_bare).unwrap();
+        git(&sub_bare, &["init", "--bare", "-b", "main"]);
+        let sub_seed = files.join("sub-seed");
+        fs::create_dir_all(&sub_seed).unwrap();
+        git(&sub_seed, &["init", "-b", "main"]);
+        fs::write(sub_seed.join("lib.txt"), "sub\n").unwrap();
+        git(&sub_seed, &["add", "."]);
+        git(&sub_seed, &["commit", "-m", "sub init"]);
+        git(
+            &sub_seed,
+            &["remote", "add", "origin", sub_bare.to_str().unwrap()],
+        );
+        git(&sub_seed, &["push", "origin", "main"]);
+    }
+    let sub_sha = git(&sub_bare, &["rev-parse", "HEAD"]);
+
+    let dir = files.join(name);
+    fs::create_dir_all(&dir).unwrap();
+    git(&dir, &["init", "-b", "main"]);
+    fs::write(dir.join("web.txt"), "v1\n").unwrap();
+    let modules = format!(
+        "[submodule \"vendor/sub\"]\n\tpath = vendor/sub\n\turl = {}\n",
+        sub_bare.display()
+    );
+    fs::write(dir.join(".gitmodules"), modules).unwrap();
+    fs::create_dir_all(dir.join("vendor/sub")).unwrap();
+    git(&dir, &["add", "web.txt", ".gitmodules"]);
+    git(
+        &dir,
+        &[
+            "update-index",
+            "--add",
+            "--cacheinfo",
+            &format!("160000,{sub_sha},vendor/sub"),
+        ],
+    );
+    git(&dir, &["commit", "-m", "init with submodule"]);
+    dir
+}
+
+fn setup_submodule_member_studio(
+    scratch: &crate::cli_testkit::Scratch,
+    env: &crate::cli::Env,
+    init_submodule: bool,
+) -> (std::path::PathBuf, std::path::PathBuf) {
+    let cast = fixture(scratch, "cast.toml", FAKE_CAST);
+    let web = init_repo_with_submodule(&scratch.files, "web");
+    ok(
+        env,
+        &format!(
+            "studio new --studio acme-shop --title Shop --member {} --cast {cast} --as user",
+            web.display(),
+        ),
+    );
+    let ws = store::studio_dir(&scratch.dir, "acme-shop").join("workspace");
+    if init_submodule {
+        git(
+            &ws.join("web"),
+            &[
+                "-c",
+                "protocol.file.allow=always",
+                "submodule",
+                "update",
+                "--init",
+            ],
+        );
+    }
+    (web, ws)
+}
+
+#[test]
+fn delete_removes_clean_member_worktree_with_uninitialized_submodule() {
+    let (scratch, env) = scratch();
+    let (web, ws) = setup_submodule_member_studio(&scratch, &env, false);
+    ok(
+        &env,
+        "studio finish --studio acme-shop --reason done --force --as user",
+    );
+    assert!(ws.join("web/vendor/sub").is_dir());
+
+    let out = ok(&env, "studio delete acme-shop --json --as user");
+    let v: Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(v["archived"], true, "{out}");
+    assert_eq!(v["removed_worktrees"], json!(["workspace/web"]), "{out}");
+    assert!(v["kept"].as_array().unwrap().is_empty(), "{out}");
+    assert_eq!(worktree_count(&web), 1);
+}
+
+#[test]
+fn delete_removes_clean_member_worktree_with_initialized_submodule() {
+    let (scratch, env) = scratch();
+    let (web, ws) = setup_submodule_member_studio(&scratch, &env, true);
+    ok(
+        &env,
+        "studio finish --studio acme-shop --reason done --force --as user",
+    );
+
+    let dry = ok(&env, "studio delete acme-shop --dry-run --json --as user");
+    let dry_v: Value = serde_json::from_str(&dry).unwrap();
+    assert_eq!(dry_v["archived"], false, "{dry}");
+    assert_eq!(
+        dry_v["removed_worktrees"],
+        json!(["workspace/web"]),
+        "{dry}"
+    );
+    assert!(ws.join("web").exists());
+
+    let out = ok(&env, "studio delete acme-shop --json --as user");
+    let v: Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(v["archived"], true, "{out}");
+    assert_eq!(v["removed_worktrees"], json!(["workspace/web"]), "{out}");
+    assert!(v["kept"].as_array().unwrap().is_empty(), "{out}");
+    assert_eq!(worktree_count(&web), 1);
+}
+
+#[test]
+fn delete_keeps_dirty_member_worktree_in_submodule_repo_until_force() {
+    let (scratch, env) = scratch();
+    let (web, ws) = setup_submodule_member_studio(&scratch, &env, true);
+    fs::write(ws.join("web/vendor/sub/dirty.txt"), "wip\n").unwrap();
+    ok(
+        &env,
+        "studio finish --studio acme-shop --reason done --force --as user",
+    );
+
+    let blocked = refused(&env, "studio delete acme-shop --json --as user");
+    let bv: Value = serde_json::from_str(&blocked).unwrap();
+    assert_eq!(bv["archived"], false, "{blocked}");
+    assert!(
+        blocked.contains("kept worktree workspace/web — uncommitted changes"),
+        "{blocked}"
+    );
+    assert!(ws.join("web").exists());
+
+    let out = ok(&env, "studio delete acme-shop --force --json --as user");
+    let v: Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(v["archived"], true, "{out}");
+    assert_eq!(worktree_count(&web), 1);
+}
