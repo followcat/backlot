@@ -1,0 +1,14 @@
+ ✓ backlot progress "supervisor consult #533 read after d2; core D1/D2 fixes already delivered, remaining advice noted for any review rework"
+ Read supervisor answer  #533  and recorded progress ( event 596 ).
+ It arrived after I had already delivered  t8 d2 . The delivered rework implements the central D1/D2 fixes: strict no-zero incomplete handling, retry after flush, cache-write extraction, disjoint
+ input/cache accounting, total semantics, regression tests, and docs.
+ Noted differences from the supervisor’s more expansive advice:
+   •  cache_read_tokens  is still non-optional for currently supported readers rather than nullable end-to-end.
+   •  cache_write  pricing currently falls back to  cache ; the supervisor recommends strict separate cache-read/cache-write price presence.
+   •  usage_readers.rs  is now over the approximate 400-line hygiene threshold.
+ I did not make post-delivery commits. If the director’s d2 review requests those stricter changes, I’ll apply them in the next rework cycle.
+ ● ~/acme-shop
+───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── Read and follow the actor-t8-c1 prompt … ─
+❭ Ask Devin to build features, fix bugs, or work on your code
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+SWE-2.1 Max · smart                                                                                                                                                               ctrl+o to expand edits

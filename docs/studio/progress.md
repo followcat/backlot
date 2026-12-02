@@ -35,6 +35,89 @@
 - Not verified: no live-runner or real-fleet run in-role. Exact declared-check and targeted-test command results are
   recorded in the delivery report.
 
+## S0b-agy: agy usage reader (2026-12-03)
+
+- Done — AD-3 for agy: a new `backlot-stage/src/usage_agy.rs` reads only
+  `<home>/.gemini/antigravity-cli/brain/<session>/.system_generated/logs/transcript.jsonl` (the
+  session id the stage already recorded) and appends the same `usage.jsonl` schema as S0b. A user
+  turn is the sum of `PLANNER_RESPONSE` rows with `step_index` greater than the latest `USER_INPUT`
+  step; `CHECKPOINT` rows never count, a `CANCELED` planner response still counts, and
+  `status == "DONE"` is not required. Each counted row needs integer `step_index`, `input_tokens`,
+  `output_tokens`, `cache_read_tokens`, a parseable `created_at` and a non-empty `model`;
+  `input_tokens` stays uncached input (cache reads are not subtracted), and agy has no cache-write
+  bucket, so `cache_write_tokens` is `null`, never `0`. A mixed-model turn is unavailable rather
+  than priced as one model (the record has a single `model`). Malformed/truncated JSONL, no
+  current-turn rows, a missing numeric field or an unreadable file write nothing, so a flush retry
+  can capture the turn later. Because agy emits both `PostInvocation` and `Stop` for one turn, the
+  record's `ts_ms` is the turn's first planner-row `created_at` — stable as later rows flush — so
+  `(ts_ms, session)` dedupes both signals; a later, more complete read of the same turn replaces the
+  partial record atomically instead of appending a duplicate. The stage also remembers the newest
+  settled stop per role, so an idle role no longer re-reads a large transcript once per second.
+  `metrics` attributes and prices these rows like every other runner with no change.
+- AD-1 reading — not measurable on real state in-role (live studio role files are outside the actor
+  work area and are not inspected; the binary needs Zig to build). The worked example is pinned in
+  tests: one user input followed by planner rows `(input 100, output 20, cache-read 7)` and
+  `(input 30, output 5, cache-read 2)` yields one record with input 130, output 25, cache-read 9 and
+  cache-write `null` — not zero and not two records. A real fleet before/after reading is due
+  outside the role at install (P2).
+- Measured: `usage_agy_tests` cover the worked example and exact output keys (no field beyond
+  `ts_ms`/`session`/`model` and the four counters leaves the reader; no transcript text or path is
+  copied), pre-first-user-input planner rows excluded, canceled rows counted, checkpoints excluded,
+  mixed models unavailable, a missing numeric field unavailable, malformed JSONL unavailable then
+  readable after flush, no current-turn rows writing nothing, duplicate stops with different
+  timestamps writing one record, a later complete read replacing a partial record, and the
+  `created_at` → epoch-millisecond parser. A fake-core stage test proves `PostInvocation` + `Stop`
+  signals capture one full-turn record and a resample adds none. The stage `usage_` suite runs 53
+  tests (10 new agy unit tests plus the existing reader/stage/CLI ones) and all pass;
+  `cargo test -p backlot-model` passes 435; `fmt`, `clippy`
+  (`-p backlot-model -p backlot-stage --all-targets -- -D warnings`) and `model-tests` are green
+  through `backlot check-run`.
+- Not verified: hook delivery still depends on agy flushing numeric rows before the stop; a turn
+  sampled mid-flush writes nothing and retries, and if a runner never flushes, that turn stays
+  `null`. Machine studios still do not read usage files across the machine boundary.
+## S1-a: `prompt_hash` exclusions (2026-12-02)
+
+- Baseline (before): `prompt_hash` was SHA-256 of the whole rendered `<role>.md`, so any byte change
+  moved it — including a workspace member-list change (the rendered `{members}` line) and the
+  repo-notes reference (the rendered `{repo_notes}` line). On resume that difference queued an extra
+  `prompt changed` notice even though the member-added notice or the repo-notes notice already told the
+  role what moved.
+- New behavior: the hash is SHA-256 of a structured canonical input, not the rendered file: the raw
+  template bytes (so any template edit, including one that only adds, removes or moves a placeholder,
+  changes the hash), every field the role actually renders that has no notice of its own, and the
+  recast/mode/house-rule sections. A field whose placeholder sits in a stripped `{#tag}` block is not
+  rendered, so its value no longer moves the hash (an unrendered-field change stays neutral). The two
+  notice-backed fields (`EXCLUDED_FIELDS = ["members", "repo_notes"]`) are omitted by *value* only, so
+  their changes keep the hash equal and send no prompt notice while their placeholders stay in the
+  template text. Workspace member data is also carried by the worktree-list suffix on `{work}` and by
+  `.members` inside the recast section; the hash uses `{work}` without that suffix and the recast
+  template with placeholders unsubstituted, so adding a member changes neither the hash nor the
+  `# repository added` notice. The visible prompt is unchanged, and the member/repo-notes notices are
+  untouched. Decisions/AD text is not a rendered prompt input at all (it reaches roles as
+  `purpose = decision` messages plus the derived `decisions/current.md`), so it is excluded by
+  construction and a byte change there cannot move the hash. House rules stay in the hash: a matching
+  rule edit changes it (the `house_rule_tests` stability test now asserts both the file hash and the
+  canonical hash). The `prompt_hash` event field is still an optional string; only its meaning is now
+  the canonical input hash.
+- AD-1 reading — not measurable on real state in-role, for the same reason as S0c: live studio ledgers
+  are outside the actor work area, and the new binary is not installed (P2). The before/after shape is
+  pinned on neutral fixtures instead: two production-shaped actor renders whose `Start.members` and
+  studio member sets differ (`alpha` vs `beta`) hash equal; two director renders with and without the
+  repo-notes reference hash equal; a `decisions/current.md` edit from `alpha` to `beta` leaves the hash
+  equal; a one-byte task-title change (`front page` vs `front pagf`) changes it; a `{design_file}`
+  change inside a stripped design block leaves it equal while the same change in a rendered position
+  differs. A real token/call reading for fewer resume re-reads is due outside the role after install.
+- Measured: seven focused `prompts_tests` (production-shaped member exclusion + still rendered,
+  repo-notes reference exclusion + still rendered, decision-file change neutral, non-excluded input
+  changes the hash, the `# repository added` notice still firing, the D1 regression: moving or
+  removing an excluded placeholder changes the hash while its value does not, and the S2 regressions:
+  a stripped-block field stays neutral while a rendered field differs and a real director template
+  keeps its hash across a requirement bump) plus the adapted `resume_prompt_tests` hashing contract
+  and the house-rule canonical-hash assertion. `cargo test -p backlot-stage --lib prompts_tests`
+  passes 48 of 48 in-role; the earlier `permit_cmd_tests`/`loop_cmd_tests` failures are unrelated —
+  the actor's `BACKLOT_ROLE` leaks into their `approve` calls in-role. Declared checks `fmt`, `clippy`
+  and `model-tests` are green.
+
 ## S0c: design-quality counters and reader-first tolerance (2026-12-02)
 
 - Done — a new `backlot-model/src/metrics_design.rs` puts a `design` bucket on every studio and on
