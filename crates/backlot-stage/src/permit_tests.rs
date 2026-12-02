@@ -1096,3 +1096,35 @@ fn prompt_block_on_agy() {
 
     assert_eq!(prompt_block("agy", idle), None);
 }
+
+#[test]
+fn backlot_check_run_is_pre_allowed_and_auto_covered() {
+    assert!(
+        crate::runners::READ_ONLY.contains(&"backlot check-run"),
+        "READ_ONLY misses `backlot check-run`"
+    );
+    assert!(
+        crate::runners::native_read_only().any(|c| c == "backlot check-run"),
+        "native_read_only misses `backlot check-run`"
+    );
+    assert!(crate::permit_cmd::fixed_covers("backlot check-run"));
+    let policy = backlot_model::push_policy::PushPolicy::default();
+    let env = crate::cli::Env {
+        vars: Default::default(),
+    };
+    let cwd = std::path::Path::new("/home/user/work");
+    assert!(
+        crate::permit_auto::covering_shell_grants_in(
+            &[],
+            "backlot check-run unit",
+            &policy,
+            cwd,
+            &env
+        )
+        .is_some()
+    );
+    assert!(
+        crate::permit_auto::covering_shell_grants_in(&[], "backlot check-run", &policy, cwd, &env)
+            .is_some()
+    );
+}

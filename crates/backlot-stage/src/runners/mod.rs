@@ -71,6 +71,7 @@ pub const READ_ONLY: &[&str] = &[
     "wc",
     "head",
     "backlot msg show",
+    "backlot check-run",
 ];
 
 /// Extra read-only diagnostic commands pre-allowed in the `"worktree"`
