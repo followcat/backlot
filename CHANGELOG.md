@@ -14,6 +14,8 @@ v0.1.20), see [hc-tui's changelog](https://github.com/followcat/hc-tui/blob/main
 
 - **Recasting the supervisor now also changes who runs its automatic reviews.** Audit tasks kept using the supervisor the studio was created with; they now use the supervisor's current runner and model. A delivery made under the recast supervisor's identity is also no longer sent to it for review.
 
+## 0.6.5 — 2026-12-02
+
 ### Added
 
 - **House rules let you correct a role's habits with no release needed.** When you give a lasting correction or the same coaching recurs across studios, Hollywood can propose a `house-rule` card scoped to the right roles and studio kinds; once you apply one, every matching role works with it immediately in its prompt and live idle roles receive one update notice. Run `backlot house-rule list` or `backlot house-rule show <id>` to read them, or `disable`, `enable`, and `remove` to manage them.
