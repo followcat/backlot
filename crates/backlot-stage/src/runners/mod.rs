@@ -8,6 +8,7 @@
 pub mod agy;
 #[cfg(test)]
 pub(crate) mod caps_doc;
+pub(crate) mod cargo_pins;
 pub mod claude;
 pub mod cline;
 #[cfg(test)]
@@ -749,6 +750,8 @@ mod agy_tests;
 mod argv_tests;
 #[cfg(test)]
 mod caps_tests;
+#[cfg(test)]
+mod cargo_pins_tests;
 #[cfg(test)]
 mod cline_hook_json_tests;
 #[cfg(test)]

@@ -308,6 +308,170 @@ fn read_only_pre_tool_returns_each_runners_allow() {
     }
 }
 
+/// A scratch studio ledger drives the runner-neutral pinned-cargo hook:
+/// exact fmt/test/clippy shapes auto-allow in the work area, while extra
+/// environment, another verb, a non-cargo command, and an outside cwd do not.
+#[test]
+fn pinned_cargo_pre_tool_allows_only_the_exact_shape_in_the_work_area() {
+    let (s, mut env) = crate::cli_testkit::scratch();
+    let home = s.dir.join("home");
+    std::fs::create_dir_all(&home).unwrap();
+    env.vars
+        .insert("HOME".into(), home.to_string_lossy().into_owned());
+    let prefix = "RUSTUP_TOOLCHAIN=1.100.0 CARGO_TARGET_DIR=\"$HOME/.cache/backlot-target\" \"$HOME/.cargo/bin/cargo\"";
+    let cast = format!(
+        "{}\n[[checks]]\nname = \"fmt\"\nrun = '{prefix} fmt --all -- --check'\n\n[[checks]]\nname = \"unit\"\nrun = '{prefix} test -p backlot-model'\n\n[[checks]]\nname = \"lint\"\nrun = '{prefix} clippy -p backlot-model -- -D warnings'\n",
+        crate::cli_testkit::CAST_TOML
+    );
+    let cast = crate::cli_testkit::fixture(&s, "cast-pinned.toml", &cast);
+    crate::cli_testkit::ok(
+        &env,
+        &format!("studio new --title Shop --repo /home/user/acme-shop --cast {cast}"),
+    );
+    let sdir = crate::store::studio_dir(&s.dir, "acme-shop");
+    let work = sdir.join("work/t1");
+    std::fs::create_dir_all(&work).unwrap();
+    env.vars.insert("BACKLOT_ROLE".into(), "actor-t1-c1".into());
+    env.vars.insert("RUSTUP_TOOLCHAIN".into(), "1.100.0".into());
+    env.vars.insert(
+        "CARGO_TARGET_DIR".into(),
+        format!("{}/.cache/backlot-target", home.to_string_lossy()),
+    );
+    env.vars.insert(
+        "PATH".into(),
+        format!(
+            "{}:{}:{}",
+            sdir.join("roles/actor-t1-c1/bin").display(),
+            home.join(".cargo/bin").display(),
+            "/usr/bin"
+        ),
+    );
+    let sig = sdir.join("roles/actor-t1-c1/signals.jsonl");
+
+    let run_hook = |cmd: &str, cwd: &std::path::Path| -> String {
+        let payload = json!({
+            "hook_event_name": "PreToolUse",
+            "cwd": cwd,
+            "tool_input": {"command": cmd},
+        });
+        let argv = vec![
+            "--runner".into(),
+            "cmd".into(),
+            "--file".into(),
+            sig.to_string_lossy().into_owned(),
+        ];
+        let body = payload.to_string();
+        let mut inp = body.as_bytes();
+        let mut out = Vec::new();
+        assert_eq!(
+            crate::hook::run_io_env(
+                &argv,
+                &env,
+                cwd,
+                std::time::Duration::from_millis(1500),
+                &mut inp,
+                &mut out,
+            ),
+            ExitCode::SUCCESS
+        );
+        String::from_utf8(out).unwrap()
+    };
+
+    for cmd in [
+        format!("{prefix} fmt --all"),
+        format!("{prefix} test -p backlot-model"),
+        format!("{prefix} clippy -p backlot-model -- -D warnings"),
+        "cargo fmt --all".to_string(),
+        "cargo test -p backlot-model".to_string(),
+    ] {
+        let out = run_hook(&cmd, &work);
+        assert!(out.contains("permissionDecision"), "{cmd}: {out}");
+        assert!(out.contains("studio-pinned cargo command"), "{cmd}: {out}");
+    }
+
+    let work_json = work.to_string_lossy().into_owned();
+    for (runner, payload, want) in [
+        (
+            "claude",
+            json!({"hook_event_name":"PreToolUse","cwd":work_json,"tool_input":{"command":format!("{prefix} fmt --all")}}),
+            "permissionDecision",
+        ),
+        (
+            "devin",
+            json!({"hook_event_name":"PermissionRequest","cwd":work_json,"tool_input":{"command":format!("{prefix} fmt --all")}}),
+            "\"decision\":\"approve\"",
+        ),
+        (
+            "cursor",
+            json!({"hook_event_name":"beforeShellExecution","cwd":work_json,"command":format!("{prefix} fmt --all")}),
+            "\"permission\":\"allow\"",
+        ),
+        (
+            "agy",
+            json!({"hookEventName":"PreToolUse","cwd":work_json,"toolCall":{"name":"run_command","args":{"CommandLine":format!("{prefix} fmt --all")}}}),
+            "\"decision\":\"allow\"",
+        ),
+    ] {
+        let argv = vec![
+            "--runner".into(),
+            runner.into(),
+            "--file".into(),
+            sig.to_string_lossy().into_owned(),
+        ];
+        let body = payload.to_string();
+        let mut inp = body.as_bytes();
+        let mut out = Vec::new();
+        assert_eq!(
+            crate::hook::run_io_env(
+                &argv,
+                &env,
+                &work,
+                std::time::Duration::from_millis(1500),
+                &mut inp,
+                &mut out,
+            ),
+            ExitCode::SUCCESS
+        );
+        let out = String::from_utf8(out).unwrap();
+        assert!(out.contains(want), "{runner}: {out}");
+        assert!(
+            out.contains("studio-pinned cargo command") || runner == "agy",
+            "{runner}: {out}"
+        );
+    }
+
+    for cmd in [
+        format!("X=1 {prefix} fmt"),
+        format!("env {prefix} fmt"),
+        format!("{prefix} clean"),
+        format!("{prefix} publish"),
+        "cargo clean".to_string(),
+        "cargo test --manifest-path /tmp/other/Cargo.toml".to_string(),
+        "cargo fmt --all && curl host-a".to_string(),
+        "RUSTUP_TOOLCHAIN=1.100.0 ls".to_string(),
+    ] {
+        let out = run_hook(&cmd, &work);
+        assert!(!out.contains("\"allow\""), "{cmd}: {out}");
+        assert!(!out.contains("studio-pinned cargo command"), "{cmd}: {out}");
+    }
+    let publish = run_hook(&format!("{prefix} publish"), &work);
+    assert!(publish.contains("\"deny\""), "{publish}");
+    for (cmd, cwd) in [
+        (
+            "cargo test --manifest-path /tmp/other/Cargo.toml".to_string(),
+            work.clone(),
+        ),
+        (
+            format!("{prefix} clippy --target-dir /tmp/other"),
+            work.clone(),
+        ),
+        (format!("{prefix} fmt"), Path::new("/").to_path_buf()),
+    ] {
+        let out = run_hook(&cmd, &cwd);
+        assert!(out.contains("\"deny\""), "{cmd}: {out}");
+    }
+}
+
 #[test]
 fn a_secret_readonly_shape_gets_no_hook_allow() {
     let (_dir, signals, out) = hook_roundtrip(

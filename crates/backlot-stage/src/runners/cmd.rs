@@ -183,6 +183,21 @@ fn allow_rules_for(
                 rules.push(format!("Shell({}:*)", check.run));
             }
         }
+        // The pinned cargo prefix is narrower than a declared check's full
+        // argv: it covers focused fmt/test/clippy invocations without making
+        // clean, publish, a wrapper, or any other env-prefixed command allowed.
+        // The plain subcommand prefixes cover the same verbs after the launch
+        // environment has pinned the toolchain, target dir, and cargo PATH.
+        if !readonly && let Some(pins) = super::cargo_pins::from_checks(checks) {
+            for stem in pins.command_stems() {
+                if expressible(&stem) {
+                    rules.push(format!("Shell({stem}:*)"));
+                }
+            }
+            for sub in ["fmt", "test", "clippy"] {
+                rules.push(format!("Shell(cargo {sub}:*)"));
+            }
+        }
     }
     rules
 }

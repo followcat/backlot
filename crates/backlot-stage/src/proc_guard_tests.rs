@@ -34,17 +34,47 @@ fn dummy_start(role: &str) -> Start {
 
 #[test]
 fn role_env_and_hrole_env_stamp_backlot_terminal() {
+    let adapter = BTreeMap::from([("HOME".into(), "/home/user".into())]);
     let r_env = role_env(
         "acme-shop",
         &dummy_start("actor-t1-c1"),
         "/state",
         "/exe",
         "/usr/bin",
-        BTreeMap::new(),
+        adapter,
         BTreeMap::new(),
     );
     assert_eq!(r_env["BACKLOT_ROLE"], "actor-t1-c1");
     assert_eq!(r_env["BACKLOT_TERMINAL"], "bl-acme-shop-actor-t1-c1");
+    let actor_parts: Vec<&str> = r_env["PATH"].split(':').collect();
+    assert_eq!(
+        actor_parts[0],
+        "/state/studios/acme-shop/roles/actor-t1-c1/bin"
+    );
+    let cargo_at = actor_parts
+        .iter()
+        .position(|p| *p == "/home/user/.cargo/bin")
+        .unwrap();
+    let usr_at = actor_parts.iter().position(|p| *p == "/usr/bin").unwrap();
+    assert!(cargo_at < usr_at, "{actor_parts:?}");
+
+    let mut fixed = dummy_start("director");
+    fixed.kind = RoleKind::Director;
+    fixed.task = None;
+    let fixed_env = role_env(
+        "acme-shop",
+        &fixed,
+        "/state",
+        "/exe",
+        "/usr/bin",
+        BTreeMap::from([("HOME".into(), "/home/user".into())]),
+        BTreeMap::new(),
+    );
+    assert!(
+        !fixed_env["PATH"]
+            .split(':')
+            .any(|p| p.ends_with("/.cargo/bin"))
+    );
 
     let h_env = hrole_env(
         BTreeMap::new(),

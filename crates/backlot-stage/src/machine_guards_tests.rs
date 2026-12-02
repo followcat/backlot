@@ -319,7 +319,8 @@ async fn machine_launch_uses_machine_path_and_skips_hub_runner_checks() {
         on: Some("host-b".into()),
         argv_prefix: None,
         line: Some(crate::guard_snapshot_sync::machine_path_probe_sh().into()),
-        stdout: "/machine/usr/bin:/machine/bin\n/m/home/.config/backlot/config.toml\n".into(),
+        stdout: "/machine/usr/bin:/machine/bin\n/m/home/.config/backlot/config.toml\n/m/home\n"
+            .into(),
         stderr: String::new(),
         code: 0,
         timed_out: false,
@@ -350,8 +351,11 @@ async fn machine_launch_uses_machine_path_and_skips_hub_runner_checks() {
     let path = env["PATH"].as_str();
     assert_eq!(
         path,
-        format!("{BASE}/roles/actor-t1-c1/bin:/machine/custom/bin:/machine/usr/bin")
+        format!(
+            "{BASE}/roles/actor-t1-c1/bin:/m/home/.cargo/bin:/machine/custom/bin:/machine/usr/bin"
+        )
     );
+    assert_eq!(env.get("HOME").map(String::as_str), Some("/m/home"));
     assert!(!path.contains("/hub/"), "{path}");
     assert_eq!(
         env.get("GIT_CONFIG_KEY_0").map(String::as_str),

@@ -232,12 +232,35 @@ pub(crate) fn role_env_with_token(
         env.insert("BACKLOT_ROLE_TOKEN".into(), token.into());
     }
     let role_dir = crate::guard::studio_role_dir(state_dir, studio, &start.role);
+    // Actors get the conventional rustup/cargo bin directory on PATH even
+    // when the stage itself was started without it. The role shim still
+    // leads, so plain `cargo` keeps the guard while the runner's existing
+    // benign cargo permission rule can match. Fixed roles keep the old PATH.
+    let mut actor_path_env = None;
+    let mut actor_configured_path = None;
+    if start.kind == RoleKind::Actor {
+        let home = env
+            .get("HOME")
+            .cloned()
+            .or_else(|| std::env::var("HOME").ok())
+            .filter(|h| h.starts_with('/') && !h.contains(':'));
+        if let Some(home) = home {
+            env.entry("HOME".into()).or_insert_with(|| home.clone());
+            if let Some(p) = configured_path.as_deref() {
+                actor_configured_path = runners::cargo_pins::path_with_cargo_bin(p, &home);
+            } else {
+                actor_path_env = runners::cargo_pins::path_with_cargo_bin(path_env, &home);
+            }
+        }
+    }
     crate::guard::apply_env(
         &mut env,
         &role_dir,
         exe_dir,
-        path_env,
-        configured_path.as_deref(),
+        actor_path_env.as_deref().unwrap_or(path_env),
+        actor_configured_path
+            .as_deref()
+            .or(configured_path.as_deref()),
     );
     env
 }
@@ -969,11 +992,26 @@ impl Stage {
                 if self.is_machine_down(Some(machine_name)) {
                     return Ok(false);
                 }
-                let machine_env = self
+                let mut machine_env = self
                     .machine_launch_env(machine_name, &start.actor.runner, now_ms)
                     .await;
                 if self.is_machine_down(Some(machine_name)) {
                     return Ok(false);
+                }
+                if start.kind == RoleKind::Actor
+                    && let Some(home) = machine_env.get("HOME").cloned()
+                {
+                    if let Some(cfg) = state.studio.as_ref() {
+                        runners::cargo_pins::overlay_launch_env(
+                            &mut machine_env,
+                            &cfg.checks,
+                            &home,
+                        );
+                    }
+                    let path = machine_env.get("PATH").cloned().unwrap_or_default();
+                    if let Some(path) = runners::cargo_pins::path_with_cargo_bin(&path, &home) {
+                        machine_env.insert("PATH".into(), path);
+                    }
                 }
                 role_env_machine(
                     studio,
@@ -1534,6 +1572,14 @@ impl Stage {
                 } else {
                     self.runner_env(&start.actor.runner)
                 };
+                let launch_runner_env = launch_runner_env.map(|mut env| {
+                    if start.kind == RoleKind::Actor
+                        && let Some(home) = self.env_vars.get("HOME")
+                    {
+                        runners::cargo_pins::overlay_launch_env(&mut env, ctx.checks, home);
+                    }
+                    env
+                });
                 match runners::decide_start(
                     planned,
                     &start.actor.runner,
