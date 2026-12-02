@@ -3,7 +3,7 @@ use super::*;
 
 impl App {
     /// One neutral input event.
-    pub(super) fn on_input(&mut self, ev: UiEvent, width: u16) {
+    pub(super) fn on_input(&mut self, ev: UiEvent, width: u16) -> bool {
         // While an image read is in flight, terminal-directed input —
         // keys, pastes, IME text — queues behind it in order; mouse,
         // resize and focus keep running. Replayed events from the
@@ -13,9 +13,10 @@ impl App {
             && let Some(read) = self.image_read.as_mut()
         {
             read.held.push_back(ev);
-            return;
+            return false;
         }
         let before = self.focused.clone();
+        let mut visible = true;
         match ev {
             UiEvent::Resize { cols, rows } => {
                 self.area = (cols, rows);
@@ -88,7 +89,7 @@ impl App {
                     }
                 }
             }
-            UiEvent::Key(key) => self.on_key(key, width),
+            UiEvent::Key(key) => visible = self.on_key(key, width),
             UiEvent::Text(text) => {
                 // IME/commit text: bytes only, never a UI binding.
                 if self.insert_copy_search_text(&text)
@@ -129,7 +130,9 @@ impl App {
         if self.focused != before && self.mode != Mode::Navigate {
             self.previous_pane = before;
             self.persist_focus();
+            visible = true;
         }
+        visible
     }
 
     /// Paste or IME text for the surfaces with a live `TextEditor`:

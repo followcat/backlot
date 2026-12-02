@@ -23,6 +23,7 @@ pub(crate) fn key() -> DocKey {
 /// machine's role terminals are stored machine-qualified
 /// (`host-b/t7`) so every reader compares them against the
 /// inventory's addresses directly.
+#[derive(Clone)]
 pub(crate) struct MachineSummary {
     pub machine: Option<String>,
     pub summary: Summary,

@@ -47,6 +47,19 @@ pub struct Probe {
     pub host_facts: AtomicU64,
     /// Projection rebuilds actually run for a publish or focus change.
     pub projections: AtomicU64,
+    /// Frames composed, whether or not the backend emitted a diff.
+    pub frames: AtomicU64,
+    /// Aggregate time applying watcher publishes, laying frames out and
+    /// composing them, in nanoseconds.
+    pub snapshot_ns: AtomicU64,
+    pub layout_ns: AtomicU64,
+    pub draw_ns: AtomicU64,
+    pub shell_ns: AtomicU64,
+    pub pane_ns: AtomicU64,
+    pub overlay_ns: AtomicU64,
+    pub panel_ns: AtomicU64,
+    pub hollywood_ns: AtomicU64,
+    pub sheet_ns: AtomicU64,
     /// VT cells copied into pane surfaces across all draws.
     pub cells_painted: AtomicU64,
     /// Visible-popup frame rebuilds and their cells for the legacy
