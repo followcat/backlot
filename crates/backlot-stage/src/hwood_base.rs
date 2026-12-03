@@ -225,7 +225,9 @@ pub(crate) fn card_base(base: &Path, action: &CardAction, env: &Env) -> Result<C
         }
         // A recast is born stale the moment the role's identity moves;
         // the proposal runs the same rule `backlot recast` does, so an
-        // invalid identity never becomes a card.
+        // invalid identity never becomes a card. A fixed role and a
+        // live actor key (`actor-<task>-c<n>`) both answer through the
+        // same rule, so a card may be proposed for either.
         CardAction::Recast {
             studio,
             person,
@@ -234,9 +236,11 @@ pub(crate) fn card_base(base: &Path, action: &CardAction, env: &Env) -> Result<C
             let s = require_studio(base, studio)?;
             backlot_model::recast::check(&s, person, actor)
                 .map_err(|e| Fail::refused(e.to_string()))?;
-            let current = s.fixed_identity(person).cloned().ok_or_else(|| {
-                Fail::refused(format!("no fixed role '{person}' in studio '{studio}'"))
-            })?;
+            let current = backlot_model::recast::current_identity(&s, person)
+                .map_err(|e| Fail::refused(e.to_string()))?
+                .ok_or_else(|| {
+                    Fail::refused(format!("no person '{person}' in studio '{studio}'"))
+                })?;
             Ok(CardBase::RoleIdentity { actor: current })
         }
         CardAction::Setup { .. } => {

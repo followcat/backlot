@@ -10,6 +10,10 @@ v0.1.20), see [hc-tui's changelog](https://github.com/followcat/hc-tui/blob/main
 
 ## Unreleased
 
+### Fixed
+
+- **A recast card can name a live actor again.** `backlot hollywood propose recast --person actor-<task>-c<n>` was refused with `no fixed role …` even though the guide documents actor keys for recast cards. It now accepts the actor the task's newest cast minted, the same rule `backlot recast --person actor-…` runs, and still refuses an unknown key.
+
 ## 0.6.15 — 2026-12-03
 
 ### Added

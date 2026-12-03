@@ -239,6 +239,61 @@ fn propose_checks_the_base_against_the_studio() {
     assert!(msg.contains("no studio 'no-shop'"), "{msg}");
 }
 
+/// A recast card takes a fixed role or a live actor key. `propose
+/// recast --person actor-<task>-c<n>` proposal is accepted for the
+/// actor actually on the task and refused for an unknown one — the same
+/// rule `backlot recast` runs.
+#[test]
+fn propose_recast_accepts_a_live_actor_key_and_refuses_an_unknown_one() {
+    let (scratch, env) = scratch();
+    // A cast whose runners all resolve on this machine.
+    let cast = fixture(
+        &scratch,
+        "cast.toml",
+        &format!(
+            "design_gate = \"off\"\n{}",
+            CAST_TOML
+                .replace("runner-p", "fake")
+                .replace("runner-d", "fake")
+                .replace("runner-w", "fake")
+                .replace("runner-a", "fake")
+                .replace("runner-b", "fake")
+        ),
+    );
+    ok(
+        &env,
+        &format!("studio new --title Shop --repo /home/user/acme-shop --cast {cast}"),
+    );
+    let req = fixture(&scratch, "req.md", "# req\n");
+    ok(
+        &env,
+        &format!("req revise --file {req} --summary s --as producer"),
+    );
+    let acc = fixture(&scratch, "acc.md", "# acc\n");
+    ok(
+        &env,
+        &format!("task new --title cart --kind feature --acceptance-file {acc} --as director"),
+    );
+    ok(&env, "cast --task t1 --actor actor-a --as director");
+
+    // The live actor key `actor-t1-c1` is accepted.
+    let out = ok(
+        &env,
+        "hollywood propose recast --studio acme-shop --person actor-t1-c1 \
+         --runner fake --model new-model --effort high --why quota --as hollywood",
+    );
+    assert!(out.contains("card.proposed"), "{out}");
+    assert!(out.contains("recast actor-t1-c1"), "{out}");
+
+    // An unknown actor key (no such task) is refused.
+    let msg = refused(
+        &env,
+        "hollywood propose recast --studio acme-shop --person actor-t9-c1 \
+         --runner fake --model new-model --effort high --why quota --as hollywood",
+    );
+    assert!(msg.contains("actor-t9-c1"), "{msg}");
+}
+
 #[test]
 fn hollywood_report_records_a_headline() {
     let (scratch, env) = scratch();
