@@ -2,6 +2,7 @@
 //! self-approval prevention across runner hooks (push-perms Hole 3).
 
 use std::collections::BTreeSet;
+use std::sync::Arc;
 
 use backlot_model::hollywood::is_hollywood_terminal_name;
 
@@ -61,7 +62,87 @@ pub(crate) enum CliVerb<'a> {
 }
 
 /// Ancestor-process reader seam: `(ppid, env_pairs)` for a PID.
-pub(crate) type AncestorRead<'a> = &'a dyn Fn(u32) -> Option<(u32, Vec<(String, String)>)>;
+pub(crate) type AncestorRead<'a> =
+    &'a (dyn Fn(u32) -> Option<(u32, Vec<(String, String)>)> + Send + Sync + 'a);
+
+type AncestorReader = dyn Fn(u32) -> Option<(u32, Vec<(String, String)>)> + Send + Sync;
+
+/// The process ancestry a CLI invocation checks. Production builds this from
+/// the real process tree once per invocation; tests pass an explicit injected
+/// chain instead, so no environment variable ever participates in the seam.
+#[derive(Clone)]
+pub(crate) struct ProcessAncestry {
+    read: Arc<AncestorReader>,
+    start_ppid: u32,
+}
+
+impl ProcessAncestry {
+    /// The production reader: this process's real parent and `/proc`/`ps`.
+    pub(crate) fn real() -> Self {
+        ProcessAncestry {
+            read: Arc::new(real_proc_entry),
+            start_ppid: current_ppid(),
+        }
+    }
+
+    /// A chain with no backlot role terminal in it.
+    #[cfg(test)]
+    pub(crate) fn no_role() -> Self {
+        Self::injected(100, Default::default())
+    }
+
+    /// A chain whose first inspected process belongs to `role`'s terminal.
+    #[cfg(test)]
+    pub(crate) fn role_terminal(role: &str) -> Self {
+        Self::injected(
+            100,
+            [(
+                100,
+                (
+                    1,
+                    vec![
+                        ("BACKLOT_ROLE".into(), role.into()),
+                        ("BACKLOT_STUDIO".into(), "acme-shop".into()),
+                        ("BACKLOT_TERMINAL".into(), format!("bl-acme-shop-{role}")),
+                    ],
+                ),
+            )]
+            .into_iter()
+            .collect(),
+        )
+    }
+
+    /// A caller-supplied process table. `start_ppid` is the first PID read;
+    /// each entry answers `(parent pid, BACKLOT_* pairs)` exactly like the
+    /// real reader. `None` (including an absent PID) ends the chain.
+    #[cfg(test)]
+    pub(crate) fn injected(
+        start_ppid: u32,
+        entries: std::collections::BTreeMap<u32, (u32, Vec<(String, String)>)>,
+    ) -> Self {
+        ProcessAncestry {
+            read: Arc::new(move |pid| entries.get(&pid).cloned()),
+            start_ppid,
+        }
+    }
+
+    pub(crate) fn check_cli_gate(
+        &self,
+        verb: CliVerb<'_>,
+        common: &Common,
+        env: &Env,
+    ) -> Result<(), Fail> {
+        check_cli_gate_with(verb, common, env, self.read.as_ref(), self.start_ppid)
+    }
+}
+
+impl std::fmt::Debug for ProcessAncestry {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ProcessAncestry")
+            .field("start_ppid", &self.start_ppid)
+            .finish_non_exhaustive()
+    }
+}
 
 #[cfg(target_os = "linux")]
 fn parse_linux_ppid(stat: &str) -> Option<u32> {
@@ -194,12 +275,6 @@ pub(crate) fn find_role_ancestor(start_ppid: u32, read: AncestorRead<'_>) -> Opt
         pid = ppid;
     }
     None
-}
-
-/// Enforce process-tree and `BACKLOT_ROLE` gates for `card apply|cancel`,
-/// `perms revoke`, and `approve`.
-pub(crate) fn check_cli_gate(verb: CliVerb<'_>, common: &Common, env: &Env) -> Result<(), Fail> {
-    check_cli_gate_with(verb, common, env, &real_proc_entry, current_ppid())
 }
 
 pub(crate) fn check_cli_gate_with(

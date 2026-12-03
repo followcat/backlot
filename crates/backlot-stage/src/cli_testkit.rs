@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use crate::cli::{Env, Fail, run};
+use crate::cli::{Env, Fail};
 use crate::test_support::TestDir;
 
 /// Serializes `temp_dir()/backlot-body-*` staging tests against `text_src_tests`'s
@@ -40,8 +40,48 @@ fn args(s: &str) -> Vec<String> {
     s.split(' ').map(String::from).collect()
 }
 
+/// Run a CLI command as a person shell: no role terminal appears in the
+/// explicitly injected process ancestry. This is the shared test harness's
+/// default because the real test process may itself run under a studio role.
+pub fn run_no_role_ancestor(args: &[String], env: &Env) -> Result<String, Fail> {
+    crate::cli::run_with_ancestry(args, env, &crate::proc_guard::ProcessAncestry::no_role())
+}
+
+/// Short alias used by the older direct-`cli::run` tests: same explicit
+/// no-role ancestry, never the test process's real parent chain.
+pub fn run(args: &[String], env: &Env) -> Result<String, Fail> {
+    run_no_role_ancestor(args, env)
+}
+
+/// Run a CLI command with `role` as its injected terminal ancestor.
+pub fn run_role_ancestor(args: &[String], env: &Env, role: &str) -> Result<String, Fail> {
+    crate::cli::run_with_ancestry(
+        args,
+        env,
+        &crate::proc_guard::ProcessAncestry::role_terminal(role),
+    )
+}
+
+/// `run_stdin` as a person shell, for tests that stage `--stdin` input.
+pub fn run_stdin_no_role_ancestor(
+    args: &[String],
+    env: &Env,
+    stdin: Option<&str>,
+) -> Result<String, Fail> {
+    crate::cli_run::run_stdin_with_ancestry(
+        args,
+        env,
+        stdin,
+        &crate::proc_guard::ProcessAncestry::no_role(),
+    )
+}
+
+fn run_person(env: &Env, s: &str) -> Result<String, Fail> {
+    run_no_role_ancestor(&args(s), env)
+}
+
 pub fn ok(env: &Env, s: &str) -> String {
-    match run(&args(s), env) {
+    match run_person(env, s) {
         Ok(out) => out,
         Err(Fail::Usage(m)) => panic!("usage error on '{s}': {m}"),
         Err(Fail::Refused(m) | Fail::Core(m) | Fail::Unavailable(m)) => {
@@ -51,14 +91,14 @@ pub fn ok(env: &Env, s: &str) -> String {
 }
 
 pub fn refused(env: &Env, s: &str) -> String {
-    match run(&args(s), env) {
+    match run_person(env, s) {
         Err(Fail::Refused(m)) => m,
         other => panic!("expected refusal on '{s}', got {other:?}"),
     }
 }
 
 pub fn usage(env: &Env, s: &str) -> String {
-    match run(&args(s), env) {
+    match run_person(env, s) {
         Err(Fail::Usage(m)) => m,
         other => panic!("expected usage error on '{s}', got {other:?}"),
     }

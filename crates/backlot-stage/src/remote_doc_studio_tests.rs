@@ -230,8 +230,11 @@ fn studio_finish_maps_and_stays_the_persons_verb() {
             repo.display()
         ),
     );
-    let err =
-        crate::cli::run(&words("studio finish --studio acme-shop --as writer"), &env).unwrap_err();
+    let err = crate::cli_testkit::run_no_role_ancestor(
+        &words("studio finish --studio acme-shop --as writer"),
+        &env,
+    )
+    .unwrap_err();
     assert_eq!(err.message(), crate::commands::FINISH_IS_THE_PERSONS_CALL);
 }
 

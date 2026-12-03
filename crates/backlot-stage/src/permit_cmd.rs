@@ -231,15 +231,16 @@ fn grantable_rules(
 /// `approve --scope role|studio`: append the grants and the approval in
 /// one locked batch. The grant seqs are deterministic (`p<seq>`), and
 /// fixed read-only coverage is not duplicated into the ledger.
-pub(crate) fn approve_scoped(
+pub(crate) fn approve_scoped_with_ancestry(
     common: &Common,
     env: &Env,
     base: &Path,
     person: &str,
     decision: ApprovalDecision,
     scope: ApprovalScope,
+    ancestry: &crate::proc_guard::ProcessAncestry,
 ) -> Result<String, Fail> {
-    crate::proc_guard::check_cli_gate(crate::proc_guard::CliVerb::Approve { person }, common, env)?;
+    ancestry.check_cli_gate(crate::proc_guard::CliVerb::Approve { person }, common, env)?;
     let caller = crate::cli::caller(common, env, false)?;
     approve_scoped_caller(base, env, &caller, person, decision, scope)
 }
@@ -551,13 +552,14 @@ pub(crate) fn permit_grant_base(
 }
 
 /// `permit list` / `permit revoke`.
-pub(crate) fn permit(
+pub(crate) fn permit_with_ancestry(
     common: &Common,
     env: &Env,
     base: &Path,
     cmd: &PermitCmd,
+    ancestry: &crate::proc_guard::ProcessAncestry,
 ) -> Result<String, Fail> {
-    crate::proc_guard::check_cli_gate(crate::proc_guard::CliVerb::PermsRevoke, common, env)?;
+    ancestry.check_cli_gate(crate::proc_guard::CliVerb::PermsRevoke, common, env)?;
     let caller = crate::cli::caller(common, env, false)?;
     if caller.role != "user" {
         return Err(Fail::refused("permit administration is the user's"));

@@ -402,7 +402,7 @@ fn supervised_all_accept_holds_creates_audit_and_pass_completes() {
         "actor-t3-c1",
     ]
     .map(String::from);
-    crate::cli::run_stdin(
+    crate::cli_testkit::run_stdin_no_role_ancestor(
         &pass_argv,
         &env,
         Some("# Audit Pass\nAll checks verified; advisory note only.\n"),

@@ -2,7 +2,7 @@
 //! `req revise`, and G1's `stage stop` parse. `run_stdin` is the
 //! stdin seam; the staged temp file must never survive a run.
 
-use crate::cli::{Env, run_stdin};
+use crate::cli::Env;
 use crate::cli_testkit::{
     CAST_TOML, STAGE_LOCK, fixture, ok, scratch, shared_area, shared_repo, usage,
 };
@@ -14,7 +14,7 @@ fn args(s: &str) -> Vec<String> {
 
 /// `run` with `input` as the stdin a `--stdin` command would read.
 fn run_in(env: &Env, s: &str, input: Option<&str>) -> Result<String, crate::cli::Fail> {
-    run_stdin(&args(s), env, input)
+    crate::cli_testkit::run_stdin_no_role_ancestor(&args(s), env, input)
 }
 
 fn studio(env: &Env, scratch: &crate::cli_testkit::Scratch) {
@@ -98,7 +98,7 @@ fn tell_refuses_two_sources_and_empty_text() {
         .into_iter()
         .map(String::from)
         .collect();
-    let err = run_stdin(&argv, &env, None).unwrap_err();
+    let err = crate::cli_testkit::run_stdin_no_role_ancestor(&argv, &env, None).unwrap_err();
     assert!(
         err.message().contains("must not be empty"),
         "{}",

@@ -797,15 +797,21 @@ fn cli_machine_install_runs_and_is_person_only() {
     };
 
     // 1. CLI installs onto the machine and is idempotent on repeat.
-    let out1 = crate::cli::run(&["machine".into(), "install".into(), "host-b".into()], &env)
-        .expect("backlot machine install succeeds");
+    let out1 = crate::cli_testkit::run_no_role_ancestor(
+        &["machine".into(), "install".into(), "host-b".into()],
+        &env,
+    )
+    .expect("backlot machine install succeeds");
     assert!(out1.contains("installed "), "{out1}");
     assert!(
         crate::machine_backlot::read_install_stamp(&root, "host-b").is_some(),
         "stamp recorded"
     );
-    let out2 = crate::cli::run(&["machine".into(), "install".into(), "host-b".into()], &env)
-        .expect("second install is idempotent");
+    let out2 = crate::cli_testkit::run_no_role_ancestor(
+        &["machine".into(), "install".into(), "host-b".into()],
+        &env,
+    )
+    .expect("second install is idempotent");
     assert!(out2.contains("already has matching"), "{out2}");
 
     // 2. Person-only across CLI gate, proc_guard, guard_rules, guard_shell, cline hook, skill & prompts,
@@ -814,7 +820,7 @@ fn cli_machine_install_runs_and_is_person_only() {
     role_vars.insert("BACKLOT_ROLE".into(), "producer".into());
     role_vars.insert("BACKLOT_STUDIO".into(), "acme-shop".into());
     let role_env = crate::cli::Env { vars: role_vars };
-    let role_err = crate::cli::run(
+    let role_err = crate::cli_testkit::run_no_role_ancestor(
         &["machine".into(), "install".into(), "host-b".into()],
         &role_env,
     )

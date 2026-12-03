@@ -1,7 +1,7 @@
 //! `--remote <host>` read forwarding against a scripted core endpoint:
 //! no ssh, no real host, and no local state directory fallback.
 
-use crate::cli::{self, Env};
+use crate::cli::Env;
 use crate::remote_test_core::RemoteCore;
 use crate::server_fake_core::base_env;
 use crate::test_support::TestDir;
@@ -48,7 +48,8 @@ fn remote_studio_list_forwards_plain_json_and_archived() {
         core.script_run(output, 0);
         let mut argv = vec!["--remote", "host-b", "studio", "list"];
         argv.extend(extra);
-        let out = cli::run(&args(&argv), &env).expect("remote studio list");
+        let out = crate::cli_testkit::run_no_role_ancestor(&args(&argv), &env)
+            .expect("remote studio list");
         assert_eq!(out, output);
     }
 
@@ -74,7 +75,7 @@ fn remote_status_records_and_msg_show_forward_with_the_remote_session() {
     let (_dir, core, env) = setup("blrr-reads");
 
     core.script_run("status-json", 0);
-    let out = cli::run(
+    let out = crate::cli_testkit::run_no_role_ancestor(
         &args(&[
             "--remote",
             "host-b",
@@ -95,7 +96,7 @@ fn remote_status_records_and_msg_show_forward_with_the_remote_session() {
     assert_eq!(out, "status-json");
 
     core.script_run("records-json", 0);
-    let out = cli::run(
+    let out = crate::cli_testkit::run_no_role_ancestor(
         &args(&[
             "records",
             "--studio=acme-shop",
@@ -111,7 +112,7 @@ fn remote_status_records_and_msg_show_forward_with_the_remote_session() {
     assert_eq!(out, "records-json");
 
     core.script_run("message-seven", 0);
-    let out = cli::run(
+    let out = crate::cli_testkit::run_no_role_ancestor(
         &args(&[
             "msg",
             "show",
@@ -130,7 +131,7 @@ fn remote_status_records_and_msg_show_forward_with_the_remote_session() {
     assert_eq!(out, "message-seven");
 
     core.script_run("remote status refusal", 2);
-    let err = cli::run(
+    let err = crate::cli_testkit::run_no_role_ancestor(
         &args(&[
             "status",
             "--studio",
@@ -180,7 +181,7 @@ fn remote_studio_cast_show_forwards() {
     let (_dir, core, env) = setup("blrr-cast");
     core.script_run("effective-cast", 0);
 
-    let out = cli::run(
+    let out = crate::cli_testkit::run_no_role_ancestor(
         &args(&[
             "studio",
             "cast",
@@ -213,7 +214,7 @@ fn remote_timeout_kills_and_removes_the_terminal() {
     let (_dir, core, env) = setup("blrr-timeout");
     core.script_timeout();
 
-    let err = cli::run(
+    let err = crate::cli_testkit::run_no_role_ancestor(
         &args(&[
             "status",
             "--studio",
@@ -236,7 +237,7 @@ fn remote_result_error_cleans_the_started_terminal() {
     let (_dir, core, env) = setup("blrr-runerr");
     core.script_error();
 
-    let err = cli::run(
+    let err = crate::cli_testkit::run_no_role_ancestor(
         &args(&[
             "status",
             "--studio",
@@ -263,7 +264,7 @@ fn remote_studio_delete_returns_output_and_failure_text() {
     let (_dir, core, env) = setup("blrr-delete");
 
     core.script_run("delete-report", 0);
-    let out = cli::run(
+    let out = crate::cli_testkit::run_no_role_ancestor(
         &args(&[
             "--remote",
             "host-b",
@@ -280,7 +281,7 @@ fn remote_studio_delete_returns_output_and_failure_text() {
     assert_eq!(out, "delete-report");
 
     core.script_run("delete failure text", 2);
-    let err = cli::run(
+    let err = crate::cli_testkit::run_no_role_ancestor(
         &args(&[
             "--remote",
             "host-b",
@@ -313,7 +314,7 @@ fn remote_studio_delete_returns_output_and_failure_text() {
 fn remote_tell_refuses_as_unsupported_without_a_remote_run() {
     let (_dir, core, env) = setup("blrr-tell");
 
-    let err = cli::run(
+    let err = crate::cli_testkit::run_no_role_ancestor(
         &args(&[
             "--remote",
             "host-b",
