@@ -113,7 +113,7 @@ impl App {
                 exe: Some(crate::live_exe::live_exe().to_string_lossy().into_owned()),
             },
             Some(machine) => {
-                let summaries = self.panel_summaries();
+                let summaries = self.panel_summaries_shared();
                 let doc = summaries
                     .iter()
                     .find(|ms| ms.machine.as_deref() == Some(machine))
@@ -154,7 +154,7 @@ impl App {
     /// `None` in plain mode, so Herdr's machines tree never sees it.
     pub(crate) fn machine_lines(&self) -> BTreeMap<ClientEndpointId, MachineLine> {
         let latest = self.latest_release();
-        let summaries = self.panel_summaries();
+        let summaries = self.panel_summaries_shared();
         let mut out = BTreeMap::new();
         for endpoint in &self.projection.endpoints {
             let line = match &endpoint.endpoint_id {

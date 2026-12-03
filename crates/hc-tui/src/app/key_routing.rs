@@ -56,7 +56,9 @@ impl App {
         &self,
         key: &crate::config::TerminalKey,
     ) -> Option<crate::panel::StudioNav> {
-        if !self.studio.active || crate::panel::data::studios(&self.panel_summaries()).is_empty() {
+        if !self.studio.active
+            || crate::panel::data::studios(&self.panel_summaries_shared()).is_empty()
+        {
             return None;
         }
         let nav = self.panel_config.keys.nav(key)?;

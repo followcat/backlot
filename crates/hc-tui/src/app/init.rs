@@ -151,6 +151,7 @@ impl App {
             peek: None,
             panel: crate::panel::Panel::new(),
             panel_config: crate::panel::PanelConfig::default(),
+            panel_summaries_cache: std::cell::RefCell::new(None),
             panel_config_path: std::path::PathBuf::new(),
             panel_key_combo: crate::config::parse_key_combo("y"),
             panel_hits: crate::panel::PanelRender::default(),
