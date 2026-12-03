@@ -5,7 +5,7 @@
 
 use backlot_model::event::*;
 
-use crate::cli::{Fail, run};
+use crate::cli::Fail;
 use crate::cli_testkit::*;
 
 /// `--mode experimental` on `studio new` records the experimental

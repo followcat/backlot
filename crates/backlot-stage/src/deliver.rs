@@ -290,7 +290,8 @@ fn rewrite_notice_paths(body: &str, pairs: &[(String, String)]) -> String {
 /// more merge into `messages/digest-<top seq>.md` behind a single
 /// `stage → <role>` line naming the file and the count — the items
 /// inside sit in the digest's priority order (`digest::rank`), ties
-/// by seq.
+/// by seq. A producer digest keeps every needs-you item in that order,
+/// then lists small routine notices by source-event arrival order.
 #[cfg_attr(not(test), allow(dead_code))]
 pub fn outbox(state: &StudioState, dir: &Path) -> Vec<Outbound> {
     outbox_named(state, dir, dir)
@@ -322,7 +323,19 @@ pub fn outbox_named(state: &StudioState, dir: &Path, name_dir: &Path) -> Vec<Out
     by_role
         .into_iter()
         .map(|(role, mut items)| {
-            items.sort_by_key(|it| (digest::rank(it), it.seq()));
+            if role == "producer" {
+                // Needs-you items keep the digest's priority order. Small
+                // routine notices follow them in source-event arrival order,
+                // so a batch says what happened in the order it happened.
+                items.sort_by_key(|it| match it {
+                    OutItem::Message(m) if crate::producer_inbox::small_message(m) => {
+                        (1, m.source_seq.unwrap_or(m.seq), m.seq)
+                    }
+                    _ => (0, u64::from(digest::rank(it)), it.seq()),
+                });
+            } else {
+                items.sort_by_key(|it| (digest::rank(it), it.seq()));
+            }
             let (text, digest) = match items.as_slice() {
                 [one] => (item_line(one, dir, name_dir), None),
                 many => {
@@ -465,6 +478,26 @@ pub fn settle(
     }
 }
 
+/// Producer message seqs a small notice cannot join: already on the
+/// wire, or stale under the same drop decision the send sweep will use.
+pub(crate) fn producer_unjoinable(
+    studio: &str,
+    state: &StudioState,
+    live: &[LiveTerminal],
+    mut unjoinable: BTreeSet<u64>,
+) -> BTreeSet<u64> {
+    for m in &state.messages {
+        if m.to == "producer"
+            && !m.delivered
+            && !m.dropped
+            && crate::stale::drop_reason(studio, state, live, m).is_some()
+        {
+            unjoinable.insert(m.seq);
+        }
+    }
+    unjoinable
+}
+
 /// An in-flight `terminal.send`: the seqs it carries (one item, or
 /// the digest's whole set) and the handle the tick collects on a
 /// later pass.
@@ -500,9 +533,10 @@ impl Stage {
         dir: &Path,
         state: &StudioState,
         now_ms: u64,
-    ) -> Result<(), Fail> {
+    ) -> Result<bool, Fail> {
         let machine = state.studio.as_ref().and_then(|s| s.machine.as_deref());
         let done = take_finished(&mut self.sending.borrow_mut(), studio);
+        let collected = !done.is_empty();
         for (pair, f) in done {
             self.sent_ms.borrow_mut().insert(pair.clone(), now_ms);
             match f.handle.await {
@@ -526,7 +560,7 @@ impl Stage {
                 }
             }
         }
-        Ok(())
+        Ok(collected)
     }
 
     /// Mirror any hub paths named in a stage-generated body to the machine's
@@ -562,7 +596,8 @@ impl Stage {
         live: &[LiveTerminal],
         now_ms: u64,
     ) -> Result<(), Fail> {
-        self.collect_finished_deliveries(studio, dir, state, now_ms)
+        let collected = self
+            .collect_finished_deliveries(studio, dir, state, now_ms)
             .await?;
         let machine_name = state.studio.as_ref().and_then(|s| s.machine.as_deref());
         if self.is_machine_down(machine_name) {
@@ -634,7 +669,30 @@ impl Stage {
             state
         };
 
-        for n in notices::owed(state, dir) {
+        let after_send_settle;
+        let inbox_state = if collected {
+            after_send_settle = crate::daemon::load_studio(dir)?;
+            &after_send_settle
+        } else {
+            state
+        };
+        let producer_in_flight: BTreeSet<u64> = self
+            .sending
+            .borrow()
+            .iter()
+            .filter(|(k, _)| k.0 == studio && k.1 == "producer")
+            .flat_map(|(_, f)| f.seqs.iter().copied())
+            .collect();
+        let producer_unjoinable =
+            producer_unjoinable(studio, inbox_state, live, producer_in_flight);
+        let inbox = crate::producer_inbox::select_with_unjoinable(
+            inbox_state,
+            dir,
+            notices::owed(inbox_state, dir),
+            &producer_unjoinable,
+        );
+        let terminal_release = inbox.terminal_release;
+        for n in inbox.queue {
             let Some(body) = self
                 .mirror_body(
                     dir,
@@ -670,6 +728,13 @@ impl Stage {
                 },
             )?;
             grew = true;
+        }
+        // Consume the terminal epoch only after every notice selected
+        // for this pass has its body file and queue event. A crash or
+        // write failure can then retry the batch rather than strand it.
+        if let Some(close) = terminal_release {
+            crate::producer_inbox::mark_released(dir, close)
+                .map_err(|e| Fail::refused(format!("producer inbox marker: {e}")))?;
         }
         let hr_base = (!self.base.as_os_str().is_empty())
             .then(|| self.base.clone())

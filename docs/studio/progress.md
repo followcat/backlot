@@ -64,6 +64,54 @@
   come from the source-backed boundary fixture plus the projection code, not from a live install.
   The panel renders against the default (slimmer) JSON in its tests but was not run live on it.
 
+## S1-f: stage-test process-ancestry hermeticity (2026-12-03)
+
+- Done — user-only CLI tests no longer depend on the real process ancestry of whichever role shell
+  launched the test binary. `proc_guard::ProcessAncestry` is an explicit reader/dependency carried
+  through `cli_run` into the card, approval, server-control, Hollywood, studio-check/member/coach,
+  repo-note, house-rule and permit gates. Production `cli::run` still builds the real `/proc`/`ps`
+  reader once per invocation; there is no new environment variable, hidden CLI flag or guard bypass.
+  CLI tests inject either a no-role chain (person shell) or a named role/Hollywood chain through
+  `cli_testkit`, including the direct-argv and `--stdin` helpers.
+- Measured — the pre-migration in-role manual `backlot check-run stage-tests` run failed 86 tests
+  with 1697 passed and 2 ignored (director log `1796248849745-stage-tests.log`); the same command in
+  this work area before the seam confirmed the remaining ancestry failures as 85 failed / 1698
+  passed / 2 ignored after the check TMPDIR correction. Focused CLI tests cover a person chain
+  allowing `server service --print`, producer/director/actor/Hollywood chains refusing it, per-call
+  isolation of injected chains, and production `cli::run` using the real reader in a spawned
+  role-ancestor process tree. Full check results are reported with the delivery.
+- Not done — the seam does not redesign the guard or change `BACKLOT_*` identity semantics; server
+  document-queue paths keep their existing caller validation. The unrelated tmpfs `/tmp` fixture
+  issue is upstream PR #359 and was not migrated here.
+## S1-c: producer inbox discipline (2026-12-03)
+
+- Done — the small producer set is deliberately narrow: only producer-addressed `verdict` notices are routine
+  progress copies with no person-only decision or owed step. Producer-bound `delivered` notices are light-path
+  review requests, and producer-bound `supervision` changes-requested notices carry the one-time dispute opening;
+  both remain immediate needs-you mail. While any non-audit task is open, `producer_inbox::select` recomputes small
+  verdict notices from their source events but keeps them out of `message.queued`, so arrival alone cannot wake or
+  start the producer. They queue early only with an already-owed producer turn whose send is neither already on the
+  wire nor stale under the send-time drop decision. When every non-audit task is terminal, one close epoch queues the
+  accumulated batch; the studio-local `producer-inbox` marker consumes that epoch so later bookkeeping remains held
+  for a real producer turn. Audit tasks neither gate nor open the epoch. Producer digests keep needs-you items first,
+  then small notices in source-event order with queue and source seqs. Queued producer supervision notices are not
+  silently dropped when rework makes their source non-recomputable. Director and actor routing are unchanged.
+- AD-1 reading — not measurable on real state in-role: live studio ledgers are outside the actor work area and are
+  not inspected. The corrected neutral fixture uses four review-outcome small notices while another build task runs.
+  Under the pre-S1-c queue-on-arrival rule, with one send opportunity per notice, that is **4 routine producer wakes
+  out of 4 small notices**. After S1-c it is **0 routine wakes while the other task is open** and **1** terminal
+  digest wake carrying all **4/4** small notices: raw routine/total producer-wake count **4 → 1**. In the no-delay
+  fixture, two smalls are ready when one user tell arrives and two more arrive after that send completed. Before
+  S1-c: **4** routine wakes plus **1** immediate user-tell wake, **5 total**. After S1-c: the user tell carries the
+  first **2/4** smalls and **1** terminal wake carries the later **2/4**, **2 total**. These are fixture counts, not
+  a live fleet rate; real before/after measurement remains due outside the role at install (P2).
+- Measured: focused no-git producer-inbox tests cover verdict batching and source order through the real notice
+  generator, the split user-tell fixture, riding a user turn, in-flight and stale immediates not counting as rides,
+  immediate needs-you batching, the producer review request staying immediate, supervision changes-requested staying
+  immediate with dispute instructions and surviving rework once queued, one-release epoch behavior, audit exclusion,
+  and digest source headings. Exact counts and command results are recorded in the delivery report.
+- Not verified: no live-runner or real-fleet run in-role.
+
 ## S0b-agy: agy usage reader (2026-12-03)
 
 - Done — AD-3 for agy: a new `backlot-stage/src/usage_agy.rs` reads only

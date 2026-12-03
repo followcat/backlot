@@ -3,7 +3,7 @@
 
 use std::fs;
 
-use crate::cli::{Env, run_stdin};
+use crate::cli::Env;
 use crate::cli_testkit::{git, scratch};
 use crate::store;
 
@@ -90,7 +90,12 @@ fn studio_new_dry_run_reads_a_stdin_cast_once_and_prints_notes() {
     let (scratch, env) = scratch();
     let (repo, env) = repo_and_env(&scratch, &env);
 
-    let out = run_stdin(&studio_new_args(&repo, true), &env, Some(DEVIN_CAST)).unwrap();
+    let out = crate::cli_testkit::run_stdin_no_role_ancestor(
+        &studio_new_args(&repo, true),
+        &env,
+        Some(DEVIN_CAST),
+    )
+    .unwrap();
 
     assert!(out.contains("dry run:"), "{out}");
     assert!(out.contains("nothing recorded"), "{out}");
@@ -108,7 +113,12 @@ fn studio_new_create_reads_a_stdin_cast_once_and_records_it() {
     let (scratch, env) = scratch();
     let (repo, env) = repo_and_env(&scratch, &env);
 
-    let out = run_stdin(&studio_new_args(&repo, false), &env, Some(DEVIN_CAST)).unwrap();
+    let out = crate::cli_testkit::run_stdin_no_role_ancestor(
+        &studio_new_args(&repo, false),
+        &env,
+        Some(DEVIN_CAST),
+    )
+    .unwrap();
 
     assert!(out.contains("studio.created"), "{out}");
     let state = store::load_state(&store::studio_dir(&scratch.dir, "acme-shop")).unwrap();

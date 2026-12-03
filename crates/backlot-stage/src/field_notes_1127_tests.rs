@@ -114,7 +114,7 @@ fn cmd_effort_is_refused_across_cast_and_hollywood_paths() {
     let hw_draft = store::hollywood_dir(&scratch.dir).join("drafts/acme-shop/bad-cast.toml");
     fs::create_dir_all(hw_draft.parent().unwrap()).unwrap();
     fs::write(&hw_draft, &bad_cast).unwrap();
-    let err = crate::cli::run(
+    let err = crate::cli_testkit::run_no_role_ancestor(
         &args(&format!(
             "hollywood propose cast --studio acme-shop --file {} --why test --as hollywood",
             hw_draft.display()
@@ -168,7 +168,7 @@ fn cmd_effort_is_refused_across_cast_and_hollywood_paths() {
         err.contains("cmd has no effort setting; drop --effort"),
         "propose recast: {err}"
     );
-    let err = crate::cli::run(
+    let err = crate::cli_testkit::run_no_role_ancestor(
         &args("hollywood setup --runner cmd --model deepseek/deepseek-v4.1-flash --effort high"),
         &path_env,
     )

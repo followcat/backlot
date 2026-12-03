@@ -3,9 +3,12 @@
 //! nudge — is checked against what that source says now. When the
 //! source has moved on, `message.dropped` is recorded and nothing is
 //! sent; the drop still counts as handled so the notice is never
-//! re-queued. A message with no `source_seq` (`tell`, `ask`,
-//! `dispatch`, the `plan` request) and reports are never checked —
-//! a person wrote them and the words stand.
+//! re-queued. Producer small notices are one exception: inbox
+//! discipline holds them deliberately, so review/closure cannot erase
+//! their facts before the batch rides a turn. A producer supervision
+//! dispute opening is the other. A message with no
+//! `source_seq` (`tell`, `ask`, `dispatch`, the `plan` request) and
+//! reports are never checked — a person wrote them and the words stand.
 
 use backlot_model::correct::SeqTarget;
 use backlot_model::design::{DesignGate, DesignPhase, DesignSlot, SignMode};
@@ -95,7 +98,16 @@ pub(crate) fn stale_reason(state: &StudioState, m: &Message) -> Option<&'static 
     {
         return Some("no longer wanted");
     }
-    match notices::label(m)? {
+    let label = notices::label(m)?;
+    // A producer small notice is a factual progress record held open
+    // deliberately until its batch rides a turn; a producer supervision
+    // notice carries the one-time dispute opening. Neither may be erased
+    // before it is sent; the dead-role check above still drops mail
+    // nobody can read.
+    if crate::producer_inbox::small_message(m) || (m.to == "producer" && label == "supervision") {
+        return None;
+    }
+    match label {
         // The attention family all die the same death: the raise
         // they point at cleared.
         "attention" | "question" | "stalled" | "lost" | "owed" | "over budget" => state

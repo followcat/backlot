@@ -6,7 +6,8 @@ use crate::cli_testkit::*;
 
 fn run_args(env: &crate::cli::Env, args: &[&str]) -> String {
     let owned: Vec<String> = args.iter().map(|s| (*s).to_string()).collect();
-    crate::cli::run(&owned, env).unwrap_or_else(|e| panic!("failed {args:?}: {e:?}"))
+    crate::cli_testkit::run_no_role_ancestor(&owned, env)
+        .unwrap_or_else(|e| panic!("failed {args:?}: {e:?}"))
 }
 
 fn setup_running_studio() -> (Scratch, crate::cli::Env) {

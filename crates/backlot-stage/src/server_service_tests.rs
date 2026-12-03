@@ -2,7 +2,7 @@
 
 use std::fs;
 
-use crate::cli::{self, Env, Fail};
+use crate::cli::{Env, Fail};
 use crate::server_fake_core::base_env;
 use crate::test_support::TestDir;
 
@@ -16,7 +16,9 @@ fn server_service_print_uses_restart_always_restart_sec_2_and_default_session_ba
     let env = Env {
         vars: base_env(&dir),
     };
-    let out = cli::run(&args(&["server", "service", "--print"]), &env).expect("service --print");
+    let out =
+        crate::cli_testkit::run_no_role_ancestor(&args(&["server", "service", "--print"]), &env)
+            .expect("service --print");
     assert!(out.contains("[Unit]"), "{out}");
     assert!(out.contains("Restart=always"), "{out}");
     assert!(out.contains("RestartSec=2"), "{out}");
@@ -32,7 +34,9 @@ fn server_service_write_writes_default_and_named_units_with_state_dir() {
         vars: base_env(&dir),
     };
 
-    let out = cli::run(&args(&["server", "service", "--write"]), &env).expect("service --write");
+    let out =
+        crate::cli_testkit::run_no_role_ancestor(&args(&["server", "service", "--write"]), &env)
+            .expect("service --write");
     let default_unit = dir.join("xdg-config/systemd/user/backlot-server.service");
     assert!(default_unit.is_file(), "missing {}", default_unit.display());
     assert!(
@@ -55,7 +59,7 @@ fn server_service_write_writes_default_and_named_units_with_state_dir() {
     // Custom session + BACKLOT_STATE_DIR override.
     let mut vars2 = base_env(&dir);
     vars2.insert("BACKLOT_STATE_DIR".into(), "/var/lib/backlot srv".into());
-    let out2 = cli::run(
+    let out2 = crate::cli_testkit::run_no_role_ancestor(
         &args(&["server", "service", "--write", "--session", "ci"]),
         &Env { vars: vars2 },
     )
@@ -84,12 +88,24 @@ fn server_service_refuses_bad_arguments_and_remote() {
         vars: base_env(&dir),
     };
 
-    let both = cli::run(&args(&["server", "service", "--print", "--write"]), &env).unwrap_err();
+    let both = crate::cli_testkit::run_no_role_ancestor(
+        &args(&["server", "service", "--print", "--write"]),
+        &env,
+    )
+    .unwrap_err();
     assert!(matches!(both, Fail::Usage(_)), "{both:?}");
 
-    let bad_sess = cli::run(&args(&["server", "service", "--session", "a/b"]), &env).unwrap_err();
+    let bad_sess = crate::cli_testkit::run_no_role_ancestor(
+        &args(&["server", "service", "--session", "a/b"]),
+        &env,
+    )
+    .unwrap_err();
     assert!(matches!(bad_sess, Fail::Usage(_)), "{bad_sess:?}");
 
-    let remote = cli::run(&args(&["server", "service", "--remote", "host-a"]), &env).unwrap_err();
+    let remote = crate::cli_testkit::run_no_role_ancestor(
+        &args(&["server", "service", "--remote", "host-a"]),
+        &env,
+    )
+    .unwrap_err();
     assert!(matches!(remote, Fail::Usage(_)), "{remote:?}");
 }

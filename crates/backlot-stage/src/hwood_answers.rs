@@ -84,12 +84,21 @@ pub(crate) fn mark_answers(
 /// `card apply|cancel` is the user's (D17a): a shell carrying
 /// `BACKLOT_ROLE` or descending from a role terminal is refused before
 /// the ledger is even read.
-fn card_gate(common: &Common, env: &Env) -> Result<(), Fail> {
-    crate::proc_guard::check_cli_gate(crate::proc_guard::CliVerb::CardMutate, common, env)
+fn card_gate(
+    common: &Common,
+    env: &Env,
+    ancestry: &crate::proc_guard::ProcessAncestry,
+) -> Result<(), Fail> {
+    ancestry.check_cli_gate(crate::proc_guard::CliVerb::CardMutate, common, env)
 }
 
-pub(crate) fn card_apply(common: &Common, env: &Env, id: u64) -> Result<String, Fail> {
-    card_gate(common, env)?;
+pub(crate) fn card_apply(
+    common: &Common,
+    env: &Env,
+    id: u64,
+    ancestry: &crate::proc_guard::ProcessAncestry,
+) -> Result<String, Fail> {
+    card_gate(common, env, ancestry)?;
     let base = base_of(common, env)?;
     let by = by_for(common, env);
     let res = crate::verbs_hwood::card_apply(&base, env, by, id)?;
@@ -101,8 +110,9 @@ pub(crate) fn card_cancel(
     env: &Env,
     id: u64,
     reason: &str,
+    ancestry: &crate::proc_guard::ProcessAncestry,
 ) -> Result<String, Fail> {
-    card_gate(common, env)?;
+    card_gate(common, env, ancestry)?;
     let base = base_of(common, env)?;
     let _ = role(common, env);
     let by = by_for(common, env);

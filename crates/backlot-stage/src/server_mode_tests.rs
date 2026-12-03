@@ -4,7 +4,7 @@
 use std::fs;
 use std::time::{Duration, Instant};
 
-use crate::cli::{self, Env, Fail};
+use crate::cli::{Env, Fail};
 use crate::cli_testkit::CAST_TOML;
 use crate::server_fake_core::{FakeHcCore, base_env};
 use crate::test_support::TestDir;
@@ -40,7 +40,7 @@ fn studio_new_with_remote_refuses_cleanly_naming_phase_2() {
         vec!["studio", "new", "--remote", "host-a"],
         vec!["--remote", "host-a", "studio", "new", "--interactive"],
     ] {
-        let err = cli::run(&args(&case), &env).unwrap_err();
+        let err = crate::cli_testkit::run_no_role_ancestor(&args(&case), &env).unwrap_err();
         let msg = err.message().to_string();
         assert_eq!(
             msg, "remote studio placement is Phase 2; create studios on the server host",
@@ -54,7 +54,8 @@ fn server_help_lists_subcommands() {
     let env = Env {
         vars: base_env(&TestDir::new("bls-help")),
     };
-    let out = cli::run(&args(&["server", "--help"]), &env).expect("server --help");
+    let out = crate::cli_testkit::run_no_role_ancestor(&args(&["server", "--help"]), &env)
+        .expect("server --help");
     for sub in ["run", "start", "stop", "adopt", "service"] {
         assert!(out.contains(sub), "help missing {sub}: {out}");
     }
@@ -73,7 +74,9 @@ fn server_run_locks_writes_lease_runs_loop_and_blocks_stage_and_second_server() 
     assert!(!vars.contains_key("BACKLOT_STAGE"));
 
     let bg_env = Env { vars: vars.clone() };
-    let handle = std::thread::spawn(move || cli::run(&args(&["server", "run"]), &bg_env));
+    let handle = std::thread::spawn(move || {
+        crate::cli_testkit::run_no_role_ancestor(&args(&["server", "run"]), &bg_env)
+    });
 
     let server_dir = dir.join("xdg-state/backlot/server");
     let lease_path = server_dir.join("server-lease.json");
@@ -106,7 +109,11 @@ fn server_run_locks_writes_lease_runs_loop_and_blocks_stage_and_second_server() 
 
     // Second `server run` refuses in any session on the same host.
     let env2 = Env { vars: vars.clone() };
-    let second = cli::run(&args(&["server", "run", "--session", "other"]), &env2).unwrap_err();
+    let second = crate::cli_testkit::run_no_role_ancestor(
+        &args(&["server", "run", "--session", "other"]),
+        &env2,
+    )
+    .unwrap_err();
     let msg2 = second.message();
     assert!(
         !msg2.contains('\n') && msg2.contains("backlot-server") && msg2.contains("backlot"),
@@ -114,7 +121,8 @@ fn server_run_locks_writes_lease_runs_loop_and_blocks_stage_and_second_server() 
     );
 
     // `stage start` in any local session refuses cleanly naming running server & session.
-    let stage_err = cli::run(&args(&["stage", "start"]), &env2).unwrap_err();
+    let stage_err =
+        crate::cli_testkit::run_no_role_ancestor(&args(&["stage", "start"]), &env2).unwrap_err();
     let stage_msg = stage_err.message();
     assert!(
         !stage_msg.contains('\n')
@@ -126,7 +134,11 @@ fn server_run_locks_writes_lease_runs_loop_and_blocks_stage_and_second_server() 
     // `stage run` with BACKLOT_STAGE=1 refuses identically.
     let mut vars_stage = vars.clone();
     vars_stage.insert("BACKLOT_STAGE".into(), "1".into());
-    let run_err = cli::run(&args(&["stage", "run"]), &Env { vars: vars_stage }).unwrap_err();
+    let run_err = crate::cli_testkit::run_no_role_ancestor(
+        &args(&["stage", "run"]),
+        &Env { vars: vars_stage },
+    )
+    .unwrap_err();
     assert!(
         run_err.message().contains("backlot-server") && run_err.message().contains("backlot"),
         "unexpected stage run error: {}",
@@ -161,7 +173,10 @@ fn server_run_honors_backlot_state_dir_and_ignores_stale_unlocked_lease() {
 
     let bg_env = Env { vars };
     let handle = std::thread::spawn(move || {
-        cli::run(&args(&["server", "run", "--session", "work"]), &bg_env)
+        crate::cli_testkit::run_no_role_ancestor(
+            &args(&["server", "run", "--session", "work"]),
+            &bg_env,
+        )
     });
 
     let deadline = Instant::now() + Duration::from_secs(5);
@@ -193,7 +208,8 @@ fn server_start_stop_mirrors_stage_start_stop_and_defaults_session_to_backlot() 
     vars.insert("HC_SOCKET".into(), core.socket.to_string_lossy().into());
     let env = Env { vars };
 
-    let started = cli::run(&args(&["server", "start"]), &env).expect("server start");
+    let started = crate::cli_testkit::run_no_role_ancestor(&args(&["server", "start"]), &env)
+        .expect("server start");
     assert!(started.contains("backlot-server"), "{started}");
     let ran = core.ran();
     assert_eq!(ran.len(), 1);
@@ -218,18 +234,21 @@ fn server_start_stop_mirrors_stage_start_stop_and_defaults_session_to_backlot() 
     );
 
     // Idempotent second `server start` on same session.
-    let again = cli::run(&args(&["server", "start"]), &env).expect("idempotent server start");
+    let again = crate::cli_testkit::run_no_role_ancestor(&args(&["server", "start"]), &env)
+        .expect("idempotent server start");
     assert!(again.contains("already running"), "{again}");
     assert_eq!(core.ran().len(), 1);
 
     // `server stop` kills & rms only `backlot-server`, leaving other terminals alone.
-    let stopped = cli::run(&args(&["server", "stop"]), &env).expect("server stop");
+    let stopped = crate::cli_testkit::run_no_role_ancestor(&args(&["server", "stop"]), &env)
+        .expect("server stop");
     assert!(stopped.contains("stopped"), "{stopped}");
     assert_eq!(core.killed(), vec!["t1"]);
     assert_eq!(core.rms(), vec!["t1"]);
     assert!(core.terminals().is_empty());
 
-    let stopped_again = cli::run(&args(&["server", "stop"]), &env).expect("idempotent stop");
+    let stopped_again = crate::cli_testkit::run_no_role_ancestor(&args(&["server", "stop"]), &env)
+        .expect("idempotent stop");
     assert!(stopped_again.contains("already stopped"), "{stopped_again}");
 }
 
@@ -241,7 +260,10 @@ fn server_start_with_custom_session_forwards_session() {
     vars.insert("HC_SOCKET".into(), core.socket.to_string_lossy().into());
     let env = Env { vars };
 
-    let res = cli::run(&args(&["server", "start", "--session", "ci"]), &env);
+    let res = crate::cli_testkit::run_no_role_ancestor(
+        &args(&["server", "start", "--session", "ci"]),
+        &env,
+    );
     assert!(res.is_ok(), "unexpected result: {res:?}");
     let ran = core.ran();
     assert_eq!(ran.len(), 1);
@@ -257,7 +279,8 @@ fn server_start_with_custom_session_forwards_session() {
     );
 
     // Calling stop on a stopped session returns Ok, while usage errors are rejected.
-    let bad = cli::run(&args(&["server", "stop", "--bogus"]), &env).unwrap_err();
+    let bad = crate::cli_testkit::run_no_role_ancestor(&args(&["server", "stop", "--bogus"]), &env)
+        .unwrap_err();
     assert!(matches!(bad, Fail::Usage(_)), "{bad:?}");
 }
 
@@ -286,7 +309,9 @@ fn server_run_refreshes_stale_skill_copies() {
     .unwrap();
 
     let bg_env = Env { vars };
-    let handle = std::thread::spawn(move || cli::run(&args(&["server", "run"]), &bg_env));
+    let handle = std::thread::spawn(move || {
+        crate::cli_testkit::run_no_role_ancestor(&args(&["server", "run"]), &bg_env)
+    });
     let want = format!("generated-by: backlot {}", env!("CARGO_PKG_VERSION"));
     let deadline = Instant::now() + Duration::from_secs(5);
     while !fs::read_to_string(&file)
