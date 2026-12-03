@@ -47,6 +47,60 @@
   immediate with dispute instructions and surviving rework once queued, one-release epoch behavior, audit exclusion,
   and digest source headings. Exact counts and command results are recorded in the delivery report.
 - Not verified: no live-runner or real-fleet run in-role.
+## S1-b: actor orientation note (2026-12-03)
+
+- Done — `actor.md` now has one contiguous `{orientation}` insertion point immediately after the
+  member lines and before the actor rules. Writable build actors render a compact `## Studio
+  orientation` section there; producer, director, writer, supervisor, audit and read-only actor
+  prompts do not gain it. The section names the acceptance/requirement entry points, `backlot
+  status`, `backlot guide <topic>`, small conventional commits, declared checks by exact name and
+  exact `backlot check-run <name>` form, the no-private-data rule with neutral names, and the four
+  studio traps: stale shared build caches, private data, env-prefixed absolute-path build commands
+  triggering Command Code permission prompts, and toolchain-pin evidence. The Rust pin and shared
+  `CARGO_TARGET_DIR` are read from declared check commands when present, so non-Rust studios do not
+  inherit a hard-coded backlot-only pin. Approved repo notes are read from the machine-local approved
+  note store for the studio's real source repositories (workspace members resolve to their sources),
+  flattened as `- repo/entry: text`, whitespace-compacted, and inlined once. Machine actors read the
+  hub note store while their visible work/studio paths remain machine paths.
+- Cap and rendering — the whole `## Studio orientation` section, including its heading, fixed
+  guidance, declared-check list and approved notes, is capped at 2,000 bytes. Notes use the remaining
+  budget after the fixed/dynamic guidance rather than pasting unboundedly; large fixtures end with
+  `…[truncated]`, truncation is UTF-8-safe, check-list and extracted assignment values have their own
+  small caps, and curly braces in note text are flattened to parentheses so note content cannot become
+  a prompt placeholder. Director/writer prompts keep their existing `repo-notes.md` snapshot pointer;
+  actors neither paste the raw markdown file nor name that path.
+- Hash — the visible orientation field is hashed in a note-free canonical form. Adding or editing
+  approved repo notes therefore leaves `prompt_hash` unchanged under S1-a, while the fixed orientation
+  text, declared-check data, actor template bytes and non-notice-backed rendered inputs still move it.
+  Member and decision exclusions, the `# repository added` notice, and existing notice text are
+  unchanged.
+- AD-1 reading — post-install before/after evidence is unavailable in-role: live studio ledgers are
+  outside the actor work area and this binary is not the installed fleet binary. No real p50/p90
+  build-call reading is claimed here. The target remains p50 ≤ 135 and p90 ≤ 240 build calls per task
+  over the next post-install window; this entry uses only neutral fixtures. A real reading is due
+  outside the role after install/merge.
+- Measured: ten focused `actor_orientation_tests` pass, covering entry points, exact declared-check
+  names/commands, conventions, all four traps, the large-notes cap/truncation fixture, long dynamic
+  assignment values, UTF-8-safe truncation, placeholder-injection flattening, note-hash neutrality,
+  check-data hash movement, machine actors, non-actor regression and visible section placement. One
+  multi-member regression writes approved notes for two real source checkouts plus decoy notes for a
+  materialized worktree and an unrelated repository, then asserts the exact ordered repo/entry/body
+  flattening from only the source checkouts. The focused `prompts_tests` suite passes 48 of 48,
+  including the S1-a member/decision/hash regressions, the `# repository added` notice regression and
+  non-actor prompt coverage. `backlot check-run fmt`, `backlot check-run clippy` and
+  `backlot check-run model-tests` are green.
+- Rework repair: delivery 1's updated end-to-end assertion had named the wrong fixture note
+  (`acme-shop/dev-setup: use the crate workspace.`); that test approves `Postgres runs on port 55442
+  in tests.` on a repository whose canonical checkout leaf is `repo`. The assertion now expects the
+  actual approved source entry (`repo/dev-setup: Postgres runs on port 55442 in tests.`), while the
+  new multi-member regression above pins source-versus-worktree repo selection and multi-entry
+  flattening. The cap/hash/privacy behavior is unchanged.
+- Not verified: no live post-install AD-1 window exists yet. The broader user-approval `repo_note_tests`
+  flow still refuses user-only card application when run from inside an actor terminal (the intended
+  role guard), and an in-role `check-run stage-tests` is therefore not a hermetic full-suite substitute.
+  The corrected end-to-end expectation is compile-covered, the same rendering behavior is directly
+  covered by the git-free orientation and prompt fixtures above, and the next delivery's stage-spawned
+  `stage-tests` run remains the authoritative full-suite check.
 
 ## S0b-agy: agy usage reader (2026-12-03)
 

@@ -6,6 +6,7 @@ mod accounts;
 mod accounts_store;
 mod accounts_summary;
 mod act;
+mod actor_orientation;
 pub mod args;
 mod args_card;
 mod args_decide;
@@ -267,6 +268,8 @@ mod workareas;
 
 #[cfg(test)]
 mod act_tests;
+#[cfg(test)]
+mod actor_orientation_tests;
 #[cfg(test)]
 mod ask_answer_guards_tests;
 #[cfg(test)]

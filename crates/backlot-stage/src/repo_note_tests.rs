@@ -543,7 +543,14 @@ fn repo_note_show_remove_user_only_and_injects_only_when_present_for_director_an
     assert!(wri_after.contains(&expected_prompt_line), "{wri_after}");
     assert!(!dir_after.contains(&state_notes_marker), "{dir_after}");
     assert!(!wri_after.contains(&state_notes_marker), "{wri_after}");
-    assert!(!act_after.contains("repo-notes.md"), "{act_after}");
+    assert!(
+        act_after.contains("- repo/dev-setup: Postgres runs on port 55442 in tests."),
+        "actor prompt inlines the flattened approved note:\n{act_after}"
+    );
+    assert!(
+        !act_after.contains("# Repo Notes:") && !act_after.contains("repo-notes.md"),
+        "actor prompt neither pastes the raw note file nor points at it:\n{act_after}"
+    );
 
     // Tampering with the snapshot does not affect `<state_dir>/repo-notes/<hash>.md`,
     // and the next `prompts::prepare` rewrites the snapshot from approved notes.
