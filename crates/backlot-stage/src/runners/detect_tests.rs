@@ -467,7 +467,7 @@ fn the_runners_json_lists_each_runners_catalog() {
             .unwrap_or_else(|| panic!("no row for {runner}:\n{out}"))
     };
     for runner in [
-        "claude", "codex", "cursor", "devin", "cline", "cmd", "opencode", "agy", "fake",
+        "claude", "codex", "cursor", "devin", "cline", "omp", "cmd", "opencode", "agy", "fake",
     ] {
         let models = row(runner)["models"].as_array().unwrap();
         assert!(!models.is_empty(), "{runner} lists no catalog");
@@ -482,6 +482,7 @@ fn the_runners_json_lists_each_runners_catalog() {
             "cursor" => "auto",
             "devin" => "swe-2-max",
             "cline" => "cline-pass/deepseek-v4.1-flash-1017",
+            "omp" => "cline-pass/cline-pass/deepseek-v4.1-flash-1017",
             "cmd" => "deepseek/deepseek-v4.1-flash",
             "opencode" => "anthropic/claude-sonnet-5-5",
             "agy" => "gemini-4-neon-high",

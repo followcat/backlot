@@ -32,6 +32,7 @@ pub(crate) mod normalise;
 mod normalise_strip;
 #[cfg(test)]
 mod normalise_strip_tests;
+pub mod omp;
 pub mod opencode;
 mod probe;
 pub(crate) mod prompt;
@@ -105,7 +106,7 @@ pub(crate) fn native_read_only() -> impl Iterator<Item = &'static str> {
 /// safe auto mode exists that keeps file writes inside the worktree
 /// (codex under `workspace-write`, opencode).
 pub(crate) const IDENTICAL_WORKTREE_RUNNERS: &[&str] =
-    &["devin", "agy", "cline", "codex", "opencode"];
+    &["devin", "agy", "cline", "omp", "codex", "opencode"];
 
 /// Worktree-scoped shell command stems pre-allowed in `"worktree"` for
 /// runners whose matcher splits compound commands per segment:
@@ -189,6 +190,8 @@ pub enum Prep {
     Cmd(cmd::CmdPrep),
     /// cline's work-area hook, its MCP mask file and signals file.
     Cline(cline::ClinePrep),
+    /// omp's per-role `--config` overlay and private session tree.
+    Omp(omp::OmpPrep),
     /// agy's workdir `.agy-settings.<role>.json` and `.agents/hooks.json`.
     Agy(agy::AgyPrep),
     /// devin's workdir `.devin/config.local.json`.
@@ -222,6 +225,7 @@ pub(crate) fn prepare_with(
         }
         Prep::Cmd(p) => cmd::prepare_with(driver, p, backlot),
         Prep::Cline(p) => cline::prepare_with(driver, p).map(|_| None),
+        Prep::Omp(p) => omp::prepare_with(driver, p).map(|_| None),
         Prep::Agy(p) => agy::prepare_with(driver, p, backlot),
         Prep::Devin(p) => devin::prepare_with(driver, p, backlot),
     }
@@ -236,6 +240,7 @@ pub(crate) fn prep_signals_file(prep: &Prep) -> Option<&std::path::Path> {
         Prep::Devin(p) => Some(&p.signals),
         Prep::Cursor(p) => Some(&p.signals),
         Prep::Cline(_) => None,
+        Prep::Omp(_) => None,
     }
 }
 
@@ -263,6 +268,7 @@ pub(crate) fn prep_failed_reason(prep: &Prep) -> &'static str {
         Prep::Cursor(_) => cursor::CURSOR_PREP_FAILED,
         Prep::Cmd(_) => cmd::CMD_PREP_FAILED,
         Prep::Cline(_) => cline::CLINE_PREP_FAILED,
+        Prep::Omp(_) => omp::OMP_PREP_FAILED,
         Prep::Agy(_) => agy::AGY_PREP_FAILED,
         Prep::Devin(_) => devin::DEVIN_PREP_FAILED,
     }
@@ -627,6 +633,7 @@ pub fn plan(identity: &ActorIdentity, ctx: &LaunchCtx) -> Result<Launch, PlanErr
         "cursor" => cursor::plan(identity, ctx),
         "cmd" => cmd::plan(identity, ctx),
         "cline" => cline::plan(identity, ctx),
+        "omp" => omp::plan(identity, ctx),
         "agy" => agy::plan(identity, ctx),
         other => Err(PlanError::runner(other, ctx)),
     }
@@ -776,6 +783,8 @@ mod dialog_tests;
 mod fake_runner_tests;
 #[cfg(test)]
 mod normalise_tests;
+#[cfg(test)]
+mod omp_tests;
 #[cfg(test)]
 mod permit_apply_tests;
 #[cfg(test)]

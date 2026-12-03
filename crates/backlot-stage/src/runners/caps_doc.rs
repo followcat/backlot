@@ -177,6 +177,10 @@ fn approval_note(runner: &str) -> &'static str {
              keys are a mode the stage must not change (S14a)"
         }
         "agy" => "Unmeasured — the attention stays open for the user",
+        "omp" => {
+            "No key is sent — the `--config` overlay auto-allows or denies bash before a prompt; \
+             a `tools.approval` prompt does not appear in this table"
+        }
         _ => "—",
     }
 }

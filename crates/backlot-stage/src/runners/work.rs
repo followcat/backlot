@@ -200,6 +200,12 @@ pub(crate) fn recognized_permission(runner: &str, screen: &str) -> bool {
         // theirs. Nothing is pressed either way (`permit`).
         "cline" => cline_approval(screen),
         "agy" => agy_trust_dialog(screen) || agy_command_picker(screen),
+        // omp's docked approval prompt. A denied bash command never
+        // reaches it — `bash.patterns` refuses it in the transcript
+        // (measured on 19.4.1) — so a prompt that does appear is a
+        // policy `prompt`, a restricted folder or a safety override,
+        // and the stage never answers it.
+        "omp" => omp_approval(screen),
         _ => false,
     }
 }
@@ -222,6 +228,26 @@ pub(crate) fn cline_approval(text: &str) -> bool {
     flat.contains("Cline needs permission") && flat.contains("Approve tool call?")
 }
 
+/// omp 19.4.1's docked approval prompt: the `Allow tool: <name>` box,
+/// its `❯ Approve` option and the `Deny` line. A bash command denied by
+/// `bash.patterns` is refused in the transcript and never shows this
+/// box, so a screen that has it is a prompt the stage must leave to
+/// the user.
+pub(crate) fn omp_approval(text: &str) -> bool {
+    let flat = joined(text);
+    flat.contains("Allow tool:") && flat.contains("❯ Approve") && flat.contains("Deny")
+}
+
+/// omp's mid-turn status row: `⎋ Working…` while the model streams and
+/// `⎋ Running <label>` during a tool (measured on 19.4.1). The idle
+/// composer starts `π >` instead, and a prompt's `⎋ deny` footer does
+/// not start a line.
+pub(crate) fn omp_working(screen: &str) -> bool {
+    screen
+        .lines()
+        .any(|line| line.trim_start().starts_with("⎋ ") && line.trim().len() > "⎋ ".len())
+}
+
 /// The runner's screen reads as mid-turn.
 fn working(runner: &str, screen: &str) -> bool {
     match runner {
@@ -242,6 +268,9 @@ fn working(runner: &str, screen: &str) -> bool {
         // of the line.
         "cline" => screen.contains("(esc to cancel)") || screen.lines().any(cline_spinner_line),
         "agy" => agy_working(screen),
+        // omp's status row: `⎋ Working…` while the model streams,
+        // `⎋ Running <label>` during a tool (measured on 19.4.1).
+        "omp" => omp_working(screen),
         "fake" => fake_state(screen) == Some(Work::Working),
         _ => false,
     }
