@@ -12,6 +12,7 @@ mod agent_presentation;
 mod cast_focus;
 mod closing;
 mod composition_cache;
+mod composition_inputs;
 mod context_menu;
 mod copy_keys;
 pub(crate) mod copy_mode;
@@ -298,6 +299,8 @@ pub struct App {
     panel: crate::panel::Panel,
     /// The `[panel]` config and the resolved toggle chord tail.
     panel_config: crate::panel::PanelConfig,
+    panel_summaries_cache:
+        std::cell::RefCell<Option<(u64, Arc<Vec<crate::panel::data::MachineSummary>>)>>,
     /// Backlot's own `config.toml` — the studio settings tab writes
     /// it; empty until cli hands it over.
     panel_config_path: std::path::PathBuf,

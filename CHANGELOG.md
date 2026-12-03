@@ -20,6 +20,7 @@ v0.1.20), see [hc-tui's changelog](https://github.com/followcat/hc-tui/blob/main
   `backlot ask --run --cwd <member> …` choose one member inside the role work area, card
   inspection and execution use that member's repository, cards name the member beside the
   remote and ref, and a bare push from the workspace root is refused with the valid forms.
+- Holding a key no longer freezes the screen, and the client uses far less CPU while agents work.
 
 ## 0.6.15 — 2026-12-03
 
