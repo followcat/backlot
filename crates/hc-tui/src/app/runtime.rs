@@ -239,6 +239,7 @@ impl App {
                             input_started.elapsed().as_nanos().min(u64::MAX as u128) as u64,
                             std::sync::atomic::Ordering::Relaxed,
                         );
+                        dirty |= self.drain_queued_pane_events(&mut pane_open);
                         kind = WakeKind::Input;
                     }
                     None => break, // input source ended: clean exit

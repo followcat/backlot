@@ -72,6 +72,8 @@ pub struct Probe {
     pub repeat_plan_ns: AtomicU64,
     /// Pane events handled and the time spent applying them.
     pub pane_events: AtomicU64,
+    /// Pane events drained inside an input turn by the fairness pass.
+    pub input_arm_pane_events: AtomicU64,
     pub pane_event_ns: AtomicU64,
     /// Wake housekeeping and post-draw synchronization time.
     pub housekeeping_ns: AtomicU64,
