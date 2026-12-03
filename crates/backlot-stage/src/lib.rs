@@ -604,6 +604,8 @@ mod store_tests;
 #[cfg(test)]
 mod studio_cast_tests;
 #[cfg(test)]
+mod studio_cast_tier_tests;
+#[cfg(test)]
 mod studio_kind_tests;
 #[cfg(test)]
 mod studio_members_card_delete_tests;
