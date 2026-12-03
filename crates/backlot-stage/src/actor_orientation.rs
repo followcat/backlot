@@ -137,7 +137,7 @@ fn render_with(
             ("verification_rule", verification_rule),
             ("orientation_notes", ""),
         ],
-    );
+    ) + "\n";
     let notes_budget = ORIENTATION_CAP_BYTES.saturating_sub(base.len());
     let notes_text = render_notes(notes, notes_budget);
     let out = substitute(
@@ -149,7 +149,7 @@ fn render_with(
             ("verification_rule", verification_rule),
             ("orientation_notes", &notes_text),
         ],
-    );
+    ) + "\n";
     if out.len() <= ORIENTATION_CAP_BYTES {
         out
     } else {

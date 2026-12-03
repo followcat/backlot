@@ -8,4 +8,3 @@ Conventions and traps: no private data in code, fixtures, docs, logs or reports 
 
 Approved repo notes:
 {orientation_notes}
-
