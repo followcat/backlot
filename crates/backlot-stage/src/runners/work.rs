@@ -19,6 +19,13 @@ pub(crate) fn work_state(runner: &str, screen: &str) -> Work {
     if runner == "agy" && agy_signing_in(screen) {
         return Work::Working;
     }
+    // A model or settings picker is neither a question nor a prompt:
+    // the person opened a menu, and the agent is not waiting on an
+    // approval. It reads idle, never blocked — even though its option
+    // list would otherwise match the generic dialog rule.
+    if settings_picker(screen) {
+        return Work::Waiting;
+    }
     if blocked(runner, screen) || super::dialog::generic_dialog(screen) {
         return Work::Blocked;
     }
@@ -26,6 +33,42 @@ pub(crate) fn work_state(runner: &str, screen: &str) -> Work {
         return Work::Working;
     }
     Work::Waiting
+}
+
+/// Whether `screen` is idle on the runner's own terms: no recognised
+/// permission prompt or question picker, no generic dialog, no modal
+/// picker, and the bottom input box is empty (or absent). A core that
+/// reports `blocked` over such a screen — an agent at rest after its
+/// turn, its last report above an empty composer — is idle, never a
+/// `permission prompt`.
+pub(crate) fn no_prompt_on_screen(runner: &str, screen: &str) -> bool {
+    !recognized_permission(runner, screen)
+        && !recognized_question(runner, screen)
+        && !settings_picker(screen)
+        && !super::dialog::generic_dialog(screen)
+        && super::dialog::bottom_composer_present(screen)
+        && !super::dialog::has_non_empty_draft(screen)
+}
+
+/// Whether `screen` is a model or settings picker — a menu titled
+/// `Switch Model` (or a model/effort equivalent) over a list of model
+/// options. Such a menu is the person's own choice, not a dialog the
+/// agent waits on: it is neither a `question` nor a `permission
+/// prompt`. Matching a title keeps it narrow, so an ordinary question
+/// whose options mention a model still reads as the dialog it is.
+pub(crate) fn settings_picker(screen: &str) -> bool {
+    let titled = screen.lines().any(|l| {
+        let t = l.trim().to_ascii_lowercase();
+        matches!(
+            t.as_str(),
+            "switch model"
+                | "select model"
+                | "choose model"
+                | "switch model & effort"
+                | "switch model and effort"
+        )
+    });
+    titled && super::dialog::has_option_cursor(screen)
 }
 
 /// The runner's captured screen line printed when a turn is interrupted
