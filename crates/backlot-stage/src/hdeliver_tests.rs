@@ -209,12 +209,20 @@ async fn person_lane_delivers_inline_merged_before_notices_with_footer() {
 
     let mut stage = Stage::for_test(client);
     stage.base = tmp.path().to_path_buf();
+    let wall = crate::live::now_ms();
     let mut s = StudioState::default();
-    s.attention.push(attention(1, "producer", true));
-    s.attention.push(attention(2, "actor-t1-c1", false));
+    // Two user-owned notices raised just now: a needs-you prompt and a
+    // producer stall — different labels, both owed at once and held by
+    // the 5 s notice defer (the push carries their raised time).
+    let mut p1 = attention(1, "producer", true);
+    p1.ts_ms = wall;
+    s.attention.push(p1);
+    let mut p2 = attention(2, "producer", true);
+    p2.reason = backlot_model::event::STALLED.into();
+    p2.ts_ms = wall;
+    s.attention.push(p2);
     stage.cached.insert("acme".into(), s);
 
-    let wall = crate::live::now_ms();
     let t_pass1 = wall + 1_000;
     open_stage_gate(&stage, 1_000, t_pass1);
     let terminals = live_terminals();
@@ -238,7 +246,7 @@ async fn person_lane_delivers_inline_merged_before_notices_with_footer() {
         "oldest-to-newest order required: {msg}"
     );
     assert!(
-        msg.contains("(+2 stage notices waiting: prompt, attention)"),
+        msg.contains("(+2 stage notices waiting: stalled, prompt)"),
         "expected waiting footer: {msg}"
     );
     assert!(
@@ -371,4 +379,76 @@ async fn answers_flag_marks_message_seen_and_skips_delivery() {
     assert_eq!(batches.len(), 1);
     assert!(batches[0].contains("follow up"));
     assert!(!batches[0].contains("answered out of band"));
+}
+
+/// §22: one attention is pushed to Hollywood at most once. Two stage
+/// ticks over the same open attention produce a single delivery, and the
+/// push carries the attention's raised time, not the tick's.
+#[tokio::test]
+async fn two_ticks_over_one_open_attention_push_it_once() {
+    let tmp = TestDir::new("backlot-hdeliver-attention-once");
+    let hdir = store::hollywood_dir(tmp.path());
+    let sent = Arc::new(Mutex::new(Vec::new()));
+    let client = serve_send(Arc::clone(&sent)).await;
+
+    write_hev(
+        &hdir,
+        1,
+        1_000,
+        "stage",
+        HollywoodKind::RoleState {
+            state: RoleMotion::Started,
+            terminal: Some("t-hw".into()),
+            actor: Some(started_actor()),
+            session_id: None,
+            reason: None,
+        },
+    );
+
+    let mut stage = Stage::for_test(client);
+    stage.base = tmp.path().to_path_buf();
+    let mut s = StudioState::default();
+    // One open needs-you prompt on the producer, raised at 08:55.
+    let raised_ms = 3_000_000_000_000; // a fixed raised time
+    let mut attn = attention(7, "producer", true);
+    attn.ts_ms = raised_ms;
+    s.attention.push(attn);
+    stage.cached.insert("acme".into(), s);
+
+    let terminals = live_terminals();
+    // Past the notice defer, so the fresh-prompt hold has elapsed.
+    let t1 = raised_ms + 6_000;
+    open_stage_gate(&stage, 1_000, t1);
+    stage.hdeliver(&hdir, &terminals, t1).await.unwrap();
+    tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    assert_eq!(
+        sent.lock().unwrap().len(),
+        1,
+        "the first tick pushed the attention once"
+    );
+
+    // A second tick well past the send gap, same open attention: no
+    // second push.
+    let t2 = t1 + 60_000;
+    open_stage_gate(&stage, 1_000, t2);
+    stage.hdeliver(&hdir, &terminals, t2).await.unwrap();
+    tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    assert_eq!(
+        sent.lock().unwrap().len(),
+        1,
+        "the second tick pushed the same attention again: {:?}",
+        *sent.lock().unwrap()
+    );
+
+    // The push carried the attention's raised time on the message.
+    let hs = store::load_hstate(&hdir).unwrap();
+    let pushed = hs
+        .messages
+        .iter()
+        .find(|m| m.to == "hollywood" && m.from == "stage" && m.source_seq == Some(7))
+        .expect("the attention's notice");
+    assert_eq!(
+        pushed.ts_ms, raised_ms,
+        "the push is stamped with the attention's raised time"
+    );
 }

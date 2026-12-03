@@ -997,6 +997,36 @@ where
     Ok(events.remove(0))
 }
 
+/// [`append_hollywood`] with a `ts_ms` override, so a push can be
+/// stamped with the time it is about (a notice carries its attention's
+/// raised time) rather than the tick's.
+#[track_caller]
+pub fn append_hollywood_at<E, F>(
+    dir: &Path,
+    now_override: Option<u64>,
+    build: F,
+) -> Result<HollywoodEvent, StoreError<E, HRefusal>>
+where
+    F: FnOnce(&HollywoodState, u64) -> Result<HPending, E>,
+{
+    let mut events = append_locked(
+        dir,
+        now_override,
+        |state, seq, _| build(state, seq).map(|p| vec![(p.event, p.files)]),
+        AppendOps {
+            reduce: hollywood::replay,
+            stamp: |new: NewHollywoodEvent, seq, ts| new.stamp(seq, ts),
+            check: hollywood::validate,
+            apply: hollywood::apply,
+            pre_copy: |_: &[HollywoodEvent], _: &[PendingFile]| Ok(()),
+            write_log: write_events_file,
+            post_copy: |_: &HollywoodState, _: &[HollywoodEvent]| {},
+            migrate: backlot_model::migrate::migrate_hollywood_value,
+        },
+    )?;
+    Ok(events.remove(0))
+}
+
 /// Several Hollywood events under one lock — a proposal and the
 /// `card.superseded` events that close the cards it replaces. Each
 /// event is validated against what its predecessors leave, so the pair

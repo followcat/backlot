@@ -540,7 +540,9 @@ The stage runs a **two-lane inbox** for Hollywood:
   `default_stall_limit_s` (10 minutes) before waking Hollywood (naming how long an overdue actor
   prompt waited and why), while `needs you` attentions and labelled notices (`finished`, `failed`,
   `card`, `prompt`, `recovered`) fire at once. Queued notices coalesce to `≤ 1` per `(studio, role, label)` and
-  `≤ 1` `recovered` (dropped on a fresh start/close, on outcome, or when a studio finishes).
+  `≤ 1` `recovered` (dropped on a fresh start/close, on outcome, or when a studio finishes). Each
+  attention `seq` is pushed at most once, and the push is stamped with the attention's raised time —
+  never the tick's — so a later tick never re-reads the same event as fresh.
   `card.done` and accepted reviews never wake an idle Hollywood on their own — they ride along once
   as `(context: …)` on the next delivery.
 - **`--answers <seq>[,<seq>]`.** Pass `--answers` on `hollywood propose` or `hollywood report` when
