@@ -66,7 +66,7 @@ fn hash_panel_state(app: &App, state: &mut impl Hasher) {
     hash_debug(state, &panel.closed_folds);
     hash_debug(state, &panel.finish_confirm);
     let mut drafts: Vec<_> = panel.drafts.iter().collect();
-    drafts.sort_by(|(a, _), (b, _)| a.cmp(b));
+    drafts.sort_by_key(|(key, _)| *key);
     for (key, editor) in drafts {
         hash_debug(state, key);
         hash_editor(state, editor);
