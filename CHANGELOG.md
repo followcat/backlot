@@ -10,6 +10,8 @@ v0.1.20), see [hc-tui's changelog](https://github.com/followcat/hc-tui/blob/main
 
 ## Unreleased
 
+## 0.6.18 — 2026-12-03
+
 ### Changed
 
 - **An account shows its quota state per runner and model group.** `agy:default` read `STALLED resets …` while its Gemini roles were limited and its Claude roles ran normally, so the whole account looked unusable. A `backlot status` account line now splits by model group — `agy:default/gemini STALLED`, `agy:default/claude ok` — from each role's own model id, in `status` and `status --all`.
