@@ -175,6 +175,8 @@ mod restart_tests;
 #[cfg(test)]
 mod roles_tests;
 #[cfg(test)]
+mod state_last_event_tests;
+#[cfg(test)]
 mod state_tests;
 #[cfg(test)]
 mod steps_tests;

@@ -19,6 +19,7 @@ fn bump_stage_touch(state: &mut StudioState, role: &str, seq: u64) {
 /// refused at append time is skipped rather than panicking on replay.
 pub fn apply(state: &mut StudioState, event: &Event) {
     state.last_seq = event.seq;
+    state.last_event_ts_ms = event.ts_ms;
     if let EventKind::Unknown { raw_kind } = &event.kind {
         state.unknown_kinds.insert(raw_kind.clone());
         return;
