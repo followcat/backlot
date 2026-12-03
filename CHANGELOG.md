@@ -10,6 +10,10 @@ v0.1.20), see [hc-tui's changelog](https://github.com/followcat/hc-tui/blob/main
 
 ## Unreleased
 
+### Changed
+
+- **An account shows its quota state per runner and model group.** `agy:default` read `STALLED resets …` while its Gemini roles were limited and its Claude roles ran normally, so the whole account looked unusable. A `backlot status` account line now splits by model group — `agy:default/gemini STALLED`, `agy:default/claude ok` — from each role's own model id, in `status` and `status --all`.
+
 ### Fixed
 
 - **The same attention is no longer pushed to Hollywood twice.** An attention already in `backlot status` was pushed again as `attention opened` on a later tick (each push wakes Hollywood for a paid turn). Each attention `seq` is now pushed at most once, and the push is stamped with the attention's raised time rather than the tick's, so a restart or a later tick never re-reads it as fresh.

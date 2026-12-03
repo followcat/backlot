@@ -455,6 +455,67 @@ fn is_zero_u32(v: &u32) -> bool {
     *v == 0
 }
 
+/// The quota group a model belongs to, from the model id's own family
+/// prefix — `gemini` for `gemini-4-hydrogen`, `claude` for
+/// `claude-opus-5-5`, `gpt-oss` for `gpt-oss-120b`. A runner whose
+/// models share one quota reports the group that names its family; an
+/// id with no recognised prefix reports `other`, which still keeps its
+/// stall state distinct from a named group.
+pub fn model_group(model: &str) -> &'static str {
+    let lower = model.to_ascii_lowercase();
+    if lower.starts_with("gemini") || lower.contains("orchestrator") {
+        "gemini"
+    } else if lower.starts_with("claude") {
+        "claude"
+    } else if lower.starts_with("gpt-oss")
+        || lower.starts_with("gpt-5")
+        || lower.starts_with("gpt-6")
+    {
+        "gpt"
+    } else if lower.starts_with("codex") {
+        "codex"
+    } else if lower.starts_with("swe") || lower.starts_with("devin") {
+        "devin"
+    } else {
+        "other"
+    }
+}
+
+/// One model group's shared quota state within an account — the group
+/// name and whether any role playing a model in it is stalled.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AccountQuotaGroup {
+    pub group: &'static str,
+    pub stalled: bool,
+    /// Roles on this group's models, live or not.
+    pub roles: u32,
+}
+
+impl AccountSummary {
+    /// The account's quota state split by model group. A runner whose
+    /// roles span groups (agy's Gemini and Claude) can be `STALLED` on
+    /// one and `ok` on another — the account line alone hides that, so
+    /// the quota view lists each group. Empty when every role shares one
+    /// group (the account line says it all).
+    pub fn quota_groups(&self) -> Vec<AccountQuotaGroup> {
+        use std::collections::BTreeMap;
+        let mut groups: BTreeMap<&'static str, (bool, u32)> = BTreeMap::new();
+        for role in &self.roles {
+            let entry = groups.entry(model_group(&role.model)).or_insert((false, 0));
+            entry.0 |= role.stalled;
+            entry.1 += 1;
+        }
+        groups
+            .into_iter()
+            .map(|(group, (stalled, roles))| AccountQuotaGroup {
+                group,
+                stalled,
+                roles,
+            })
+            .collect()
+    }
+}
+
 /// A live role idle at its prompt this long reads `idle <n>m` rather
 /// than `waiting` on `backlot status` and the dock.
 pub const IDLE_SHOWN_MS: u64 = 60_000;

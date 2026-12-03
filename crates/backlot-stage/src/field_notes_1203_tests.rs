@@ -121,3 +121,99 @@ fn a_permission_prompt_needs_approval_controls() {
     // prompt episode; the empty-input-after-turn screen is the case.
     assert_eq!(runners::work_state("agy", AGY_IDLE_LAUNCH), Work::Waiting);
 }
+
+/// §20: one account with a limited model group and a healthy one shows
+/// both — `agy:default/gemini STALLED`, `agy:default/claude ok` — so a
+/// person or Hollywood never reads the whole account as unusable when
+/// its Claude roles run normally.
+#[test]
+fn one_account_with_two_model_groups_shows_both_quota_states() {
+    use backlot_model::summary::{AccountRoleSummary, AccountSummary, QuotaWindow};
+    let role = |studio: &str, role: &str, model: &str, stalled: bool| AccountRoleSummary {
+        studio: studio.into(),
+        role: role.into(),
+        model: model.into(),
+        active: true,
+        working: false,
+        held: false,
+        stalled,
+    };
+    let t0 = 1_000_000_000_000u64;
+    let reset = t0 + 5 * 3_600_000;
+    let acct = AccountSummary {
+        id: "agy:default".into(),
+        runner: "agy".into(),
+        source: String::new(),
+        active: 3,
+        working: 1,
+        max_active: None,
+        room: None,
+        queued: 0,
+        stalled: true,
+        last_stall_ms: Some(t0),
+        reset_at_ms: Some(reset),
+        window: Some(QuotaWindow::Long),
+        roles: vec![
+            role("acme-shop", "producer", "gemini-4-hydrogen-xhigh", true),
+            // The same account's Claude roles work normally.
+            role("acme-shop", "director", "claude-opus-5-5-high", false),
+            role("acme-shop", "actor-t1-c1", "claude-opus-5-5-high", false),
+        ],
+    };
+
+    // The account's own quota view splits by group.
+    let groups = acct.quota_groups();
+    assert_eq!(groups.len(), 2, "{groups:?}");
+    let gemini = groups.iter().find(|g| g.group == "gemini").unwrap();
+    let claude = groups.iter().find(|g| g.group == "claude").unwrap();
+    assert!(gemini.stalled);
+    assert!(!claude.stalled);
+
+    // Single-studio `backlot status`'s account footer shows both groups.
+    let footer = crate::hrender_accounts::studio_accounts_footer(
+        "acme-shop",
+        std::slice::from_ref(&acct),
+        t0,
+    );
+    assert!(footer.contains("agy:default/gemini STALLED"), "{footer}");
+    assert!(footer.contains("agy:default/claude ok"), "{footer}");
+
+    // `status --all`'s accounts block shows both too.
+    let block = crate::hrender_accounts::accounts_block(&[acct], t0);
+    assert!(block.contains("agy:default/gemini STALLED"), "{block}");
+    assert!(block.contains("agy:default/claude ok"), "{block}");
+}
+
+/// An account whose roles share one model group keeps the plain
+/// one-line account state — the split appears only when it is meaningful.
+#[test]
+fn one_group_account_keeps_its_single_line() {
+    use backlot_model::summary::{AccountRoleSummary, AccountSummary};
+    let acct = AccountSummary {
+        id: "claude:default".into(),
+        runner: "claude".into(),
+        source: String::new(),
+        active: 1,
+        working: 0,
+        max_active: None,
+        room: None,
+        queued: 0,
+        stalled: false,
+        last_stall_ms: None,
+        reset_at_ms: None,
+        window: None,
+        roles: vec![AccountRoleSummary {
+            studio: "acme-shop".into(),
+            role: "producer".into(),
+            model: "claude-opus-5-5".into(),
+            active: true,
+            working: false,
+            held: false,
+            stalled: false,
+        }],
+    };
+    assert_eq!(acct.quota_groups().len(), 1);
+    let footer = crate::hrender_accounts::studio_accounts_footer("acme-shop", &[acct], 0);
+    assert!(footer.contains("claude:default: ok"), "{footer}");
+    assert!(!footer.contains("/claude "), "{footer}");
+}
