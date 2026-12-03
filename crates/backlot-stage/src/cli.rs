@@ -707,7 +707,8 @@ pub(crate) fn exec_event(
     } = &mut cmd
     {
         let state = load(&dir)?;
-        let (cmd_text, eff_cwd) = commands::validate_ask_run(&dir, &state, &caller, env, argv)?;
+        let (cmd_text, eff_cwd) =
+            commands::validate_ask_run(&dir, &state, &caller, env, cwd.as_deref(), argv)?;
         *cwd = Some(eff_cwd);
         *command = Some(cmd_text);
     }

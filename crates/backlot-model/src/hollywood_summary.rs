@@ -194,6 +194,8 @@ pub struct OutwardCardSummary {
     pub why: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub repo: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub repo_label: Option<String>,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub remote_url: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -210,8 +212,9 @@ pub fn studio_outward_cards(state: &HollywoodState, studio: &str) -> Vec<Outward
             let crate::hollywood::CardAction::Outward {
                 studio: card_studio,
                 role,
-                argv,
+                argv: _,
                 repo,
+                repo_label,
                 remote_url,
                 rule,
                 commits,
@@ -227,10 +230,11 @@ pub fn studio_outward_cards(state: &HollywoodState, studio: &str) -> Vec<Outward
             Some(OutwardCardSummary {
                 id: format!("c{}", c.seq),
                 role: cap(role),
-                command: cap_headline(&crate::redact::redact_command(&argv.join(" "))),
+                command: cap_headline(&c.action.label()),
                 rule: cap(rule),
                 why: cap_headline(&c.why),
                 repo: cap_headline(repo),
+                repo_label: repo_label.clone(),
                 remote_url: cap_headline(&crate::redact::redact_command(remote_url)),
                 commits: commits
                     .iter()

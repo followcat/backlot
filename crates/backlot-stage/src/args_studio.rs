@@ -1387,6 +1387,7 @@ pub(crate) fn ask(common: &mut Common, it: &mut It) -> Result<(Common, Cmd), Fai
     let mut run = false;
     let mut remote: Option<String> = None;
     let mut why = None;
+    let mut cwd = None;
     let mut raw_cmd = None;
     let mut run_argv = Vec::new();
     while let Some(arg) = it.next() {
@@ -1422,6 +1423,8 @@ pub(crate) fn ask(common: &mut Common, it: &mut It) -> Result<(Common, Cmd), Fai
             "--file" => file = Some(PathBuf::from(it.value("--file", U_ASK)?)),
             _ if eq(&arg, "--file").is_some() => file = eq(&arg, "--file").map(PathBuf::from),
             "--run" => run = true,
+            "--cwd" => cwd = Some(PathBuf::from(it.value("--cwd", U_ASK)?)),
+            _ if eq(&arg, "--cwd").is_some() => cwd = eq(&arg, "--cwd").map(PathBuf::from),
             "--why" => why = Some(it.value("--why", U_ASK)?),
             _ if eq(&arg, "--why").is_some() => why = eq(&arg, "--why").map(String::from),
             _ if run && raw_cmd.is_none() && !arg.starts_with('-') => raw_cmd = Some(arg),
@@ -1436,6 +1439,12 @@ pub(crate) fn ask(common: &mut Common, it: &mut It) -> Result<(Common, Cmd), Fai
         && w.trim().is_empty()
     {
         return Err(usage("--why must not be empty", U_ASK));
+    }
+    if matches!(cwd.as_deref(), Some(p) if p.as_os_str().is_empty()) {
+        return Err(usage("--cwd must not be empty", U_ASK));
+    }
+    if cwd.is_some() && !run {
+        return Err(usage("--cwd needs --run", U_ASK));
     }
     if let Some(raw_hosts) = remote {
         let mut set = std::collections::BTreeSet::new();
@@ -1485,7 +1494,7 @@ pub(crate) fn ask(common: &mut Common, it: &mut It) -> Result<(Common, Cmd), Fai
         Cmd::AskRun {
             argv,
             why,
-            cwd: None,
+            cwd,
             command: None,
         },
     ))

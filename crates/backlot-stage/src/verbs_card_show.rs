@@ -325,7 +325,7 @@ pub(crate) fn format_card_show(res: &CardShowResult) -> String {
             effort.as_deref(),
         ));
     }
-    crate::hcard_outward::append_outward_preview(&mut out, &res.action);
+    crate::hcard_outward::append_outward_preview(&mut out, &res.action, &res.base);
     crate::hcard_remote::append_remote_preview(&mut out, &res.action);
     if let CardAction::RepoNote {
         repo,
