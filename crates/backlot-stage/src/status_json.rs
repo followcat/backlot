@@ -7,7 +7,9 @@
 //! reader almost always wants the studio's *current* shape: the roles,
 //! the tasks and their deliveries, the open attention and the pending
 //! messages. [`slim`] keeps exactly that and drops pure bookkeeping
-//! history; every dropped field returns under `status --json --full`.
+//! history, including each role's multi-note progress trail (the role's
+//! latest `progress` note stays); every dropped field returns under
+//! `status --json --full`.
 //!
 //! The projection works on the serialized value, never on
 //! [`StudioState`]'s own serde: the ledger schema and every other
@@ -49,6 +51,13 @@ const DROPPED_TASK: &[&str] = &[
     "disputed_audits",
 ];
 
+/// Per-role keys the default view drops: the newest-note trail and the
+/// crash-loop history grow with how long a role has run, while the
+/// role's current shape — `progress` (its latest note), `live`,
+/// `closed`, `actor`, `session_id` — stays. The trail returns under
+/// `--full`.
+const DROPPED_ROLE: &[&str] = &["recent_progress", "losses"];
+
 /// The default `status --json` value for one studio: the state with
 /// bookkeeping history removed, `attention` narrowed to the open
 /// entries and `messages` to the undelivered ones. `full` returns the
@@ -78,6 +87,15 @@ pub fn slim(state: &StudioState, full: bool) -> serde_json::Value {
             if let Some(t) = task.as_object_mut() {
                 for key in DROPPED_TASK {
                     t.remove(*key);
+                }
+            }
+        }
+    }
+    if let Some(serde_json::Value::Object(roles)) = obj.get_mut("roles") {
+        for role in roles.values_mut() {
+            if let Some(r) = role.as_object_mut() {
+                for key in DROPPED_ROLE {
+                    r.remove(*key);
                 }
             }
         }

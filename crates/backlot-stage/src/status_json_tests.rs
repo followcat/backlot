@@ -75,6 +75,44 @@ fn boundary_studio(scratch: &crate::cli_testkit::Scratch, tasks: usize, pairs: u
                 reason: "neutral resume".into(),
             },
         );
+        // A real actor lifecycle: started with a terminal, actor and
+        // prompt hash, five progress notes (the newest-note trail the
+        // slim view drops), then closed. Closed roles keep their trail in
+        // the reduced state, so this is the many-role shape the default
+        // bound must hold for.
+        let role = format!("actor-t{t}-c1");
+        next(
+            &mut log,
+            "stage",
+            EventKind::RoleStarted {
+                role: role.clone(),
+                terminal: Some(format!("term-{t}")),
+                actor: Some(tk::actor("a")),
+                session_id: Some(format!("session-{t}")),
+                reason: None,
+                prompt_hash: Some(format!("{t:064x}")),
+            },
+        );
+        for n in 0..5 {
+            next(
+                &mut log,
+                &role,
+                EventKind::RoleProgress {
+                    role: role.clone(),
+                    task: Some(id.clone()),
+                    text: format!("neutral progress {n} on {id}"),
+                    progress_kind: backlot_model::progress::ProgressKind::Note,
+                },
+            );
+        }
+        next(
+            &mut log,
+            "stage",
+            EventKind::RoleClosed {
+                role,
+                reason: Some("neutral close".into()),
+            },
+        );
     }
     for p in 0..pairs {
         let role = format!("actor-t{}-c1", p % tasks.max(1));
@@ -246,6 +284,33 @@ fn dropped_fields_are_absent_by_default_and_present_with_full() {
     assert_eq!(default["requirement_version"], 1);
     assert_eq!(default["studio"]["repo"], "/home/user/acme-shop");
     assert!(default["roles"].is_object());
+
+    // The role's multi-note trail and crash history are gone by default;
+    // its latest `progress` note and current shape stay.
+    let default_roles = default["roles"].as_object().unwrap();
+    assert!(!default_roles.is_empty(), "fixture should create roles");
+    for (key, role) in default_roles {
+        assert!(
+            role.get("recent_progress").is_none(),
+            "default role {key} kept recent_progress: {role}"
+        );
+        assert!(
+            role.get("losses").is_none(),
+            "default role {key} kept losses"
+        );
+        assert!(role.get("live").is_some(), "default role {key} lost live");
+        assert!(
+            role.get("progress").is_some(),
+            "default role {key} lost its latest progress note"
+        );
+    }
+    let full_role = &full["roles"]["actor-t0-c1"];
+    assert!(
+        full_role["recent_progress"]
+            .as_array()
+            .is_some_and(|a| !a.is_empty()),
+        "full lost the role trail: {full_role}"
+    );
 }
 
 /// The default JSON is valid JSON and parses back into the same
@@ -262,15 +327,28 @@ fn default_json_deserializes_back_into_a_studio_state() {
     assert_eq!(state.requirement_version, 1);
 }
 
-/// A larger studio (many tasks, many roles) stays under the stated
-/// default bound; the full view is larger. The bound is 192 KiB — well
-/// under the design baseline (`status --json` 270–677 KB).
+/// A larger studio (60 tasks, 60 closed actor roles with full progress
+/// trails) stays under the stated default bound; the full view is
+/// larger. The bound is 192 KiB — well under the design baseline
+/// (`status --json` 270–677 KB).
 #[test]
 fn status_json_default_is_under_the_byte_bound() {
     let (scratch, env) = scratch();
     boundary_studio(&scratch, 60, 80);
     let default = ok(&env, "status --json");
     let full = ok(&env, "status --json --full");
+    let default_v: serde_json::Value = serde_json::from_str(&default).unwrap();
+    assert_eq!(
+        default_v["roles"].as_object().unwrap().len(),
+        60,
+        "the boundary fixture must carry many real roles"
+    );
+    assert!(
+        default_v["roles"]["actor-t0-c1"]
+            .get("recent_progress")
+            .is_none(),
+        "default must drop the role trail"
+    );
     const BOUND: usize = 192 * 1024;
     assert!(
         default.len() < BOUND,
