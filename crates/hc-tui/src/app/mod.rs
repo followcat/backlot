@@ -80,6 +80,7 @@ mod studio;
 mod studio_dialog;
 mod studio_menu;
 mod studio_notify;
+mod studio_peek;
 mod studio_shell;
 mod studio_tree;
 mod synthesize;

@@ -11,7 +11,7 @@ use crate::app::creation::program_env;
 use crate::config::{CustomCommandAction, CustomCommandKeybind};
 use crate::operations::Action;
 use crate::popup_size::{PopupSize, resolve_popup_geometry};
-use ratatui::layout::Rect;
+use ratatui::layout::{Position, Rect};
 use std::collections::BTreeMap;
 
 /// Fit an attach to resolved popup terminal cells.
@@ -138,6 +138,8 @@ pub(super) struct PeekState {
     /// Backlot studio role title (`<studio>[ · <machine>] · <role>`),
     /// `None` for Herdr's plain navigator peek (`R3-M14`).
     pub studio_title: Option<String>,
+    /// Client-side crop offsets for the Babylon studio peek window.
+    pub window: super::studio_peek::StudioPeekWindow,
 }
 
 impl App {
@@ -680,33 +682,32 @@ impl App {
         }
     }
 
-    /// Peek resolved geometry: Backlot studio role peeks center inside
-    /// `backlot_modal_surface` (`R3-M2`).
+    /// Herdr peek resolved geometry. Babylon studio role peeks use
+    /// `studio_peek_geometry` instead; this path remains the reference's
+    /// centered 80% rectangle.
     fn peek_geometry(&self) -> Option<crate::popup_size::PopupResolvedGeometry> {
-        let peek = self.peek.as_ref()?;
-        let area = self.frame_area();
-        let surface = if peek.studio_title.is_some() && !self.plain {
-            let layout = self.chrome_layout(area.width, area.height);
-            self.backlot_modal_surface(area, &layout, 64)
-        } else {
-            area
-        };
+        self.peek.as_ref()?;
         resolve_popup_geometry(
             Some(PopupSize::Percent(80)),
             Some(PopupSize::Percent(80)),
-            surface,
+            self.frame_area(),
         )
     }
 
     pub(super) fn peek_mouse(&mut self, mouse: &super::input::MouseInput) -> bool {
-        let Some(geom) = self.peek_geometry() else {
+        let studio = self.studio_peek_active();
+        let outer = if studio {
+            self.studio_peek_geometry().map(|geom| geom.outer)
+        } else {
+            self.peek_geometry().map(|geom| geom.outer)
+        };
+        let Some(outer) = outer else {
             return false;
         };
-        let outer = geom.outer;
-        let inside = mouse.col >= outer.x
-            && mouse.col < outer.x + outer.width
-            && mouse.row >= outer.y
-            && mouse.row < outer.y + outer.height;
+        let inside = outer.contains(Position::new(mouse.col, mouse.row));
+        if studio {
+            self.studio_peek_mouse(mouse.kind, inside);
+        }
         if !inside
             && matches!(
                 mouse.kind,
@@ -740,7 +741,11 @@ impl App {
         let backdrop = self.shell.popup_backdrop;
         let shadow = self.shell.popup_shadow;
         let mut dimmed_full = false;
-        if let Some(g) = self.peek_geometry() {
+        if let Some(g) = self.studio_peek_geometry() {
+            dim_backdrop(buf, &self.shell.palette, backdrop, None);
+            dimmed_full = true;
+            self.draw_studio_peek(buf, now, g);
+        } else if let Some(g) = self.peek_geometry() {
             dim_backdrop(buf, &self.shell.palette, backdrop, None);
             dimmed_full = true;
             let title = self
@@ -945,6 +950,7 @@ impl App {
             seen: true,
             prompt: None,
             studio_title: None,
+            window: Default::default(),
         });
     }
 
@@ -963,6 +969,9 @@ impl App {
             return false;
         }
         if key.input.action != hc_vt::Action::Press {
+            return true;
+        }
+        if self.studio_peek_scroll_key(key) {
             return true;
         }
         let prompt = self.peek.as_ref().and_then(|peek| peek.prompt.clone());
