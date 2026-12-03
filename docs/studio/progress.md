@@ -19,6 +19,34 @@
 - Not done — the seam does not redesign the guard or change `BACKLOT_*` identity semantics; server
   document-queue paths keep their existing caller validation. The unrelated tmpfs `/tmp` fixture
   issue is upstream PR #359 and was not migrated here.
+## S1-c: producer inbox discipline (2026-12-03)
+
+- Done — the small producer set is deliberately narrow: only producer-addressed `verdict` notices are routine
+  progress copies with no person-only decision or owed step. Producer-bound `delivered` notices are light-path
+  review requests, and producer-bound `supervision` changes-requested notices carry the one-time dispute opening;
+  both remain immediate needs-you mail. While any non-audit task is open, `producer_inbox::select` recomputes small
+  verdict notices from their source events but keeps them out of `message.queued`, so arrival alone cannot wake or
+  start the producer. They queue early only with an already-owed producer turn whose send is neither already on the
+  wire nor stale under the send-time drop decision. When every non-audit task is terminal, one close epoch queues the
+  accumulated batch; the studio-local `producer-inbox` marker consumes that epoch so later bookkeeping remains held
+  for a real producer turn. Audit tasks neither gate nor open the epoch. Producer digests keep needs-you items first,
+  then small notices in source-event order with queue and source seqs. Queued producer supervision notices are not
+  silently dropped when rework makes their source non-recomputable. Director and actor routing are unchanged.
+- AD-1 reading — not measurable on real state in-role: live studio ledgers are outside the actor work area and are
+  not inspected. The corrected neutral fixture uses four review-outcome small notices while another build task runs.
+  Under the pre-S1-c queue-on-arrival rule, with one send opportunity per notice, that is **4 routine producer wakes
+  out of 4 small notices**. After S1-c it is **0 routine wakes while the other task is open** and **1** terminal
+  digest wake carrying all **4/4** small notices: raw routine/total producer-wake count **4 → 1**. In the no-delay
+  fixture, two smalls are ready when one user tell arrives and two more arrive after that send completed. Before
+  S1-c: **4** routine wakes plus **1** immediate user-tell wake, **5 total**. After S1-c: the user tell carries the
+  first **2/4** smalls and **1** terminal wake carries the later **2/4**, **2 total**. These are fixture counts, not
+  a live fleet rate; real before/after measurement remains due outside the role at install (P2).
+- Measured: focused no-git producer-inbox tests cover verdict batching and source order through the real notice
+  generator, the split user-tell fixture, riding a user turn, in-flight and stale immediates not counting as rides,
+  immediate needs-you batching, the producer review request staying immediate, supervision changes-requested staying
+  immediate with dispute instructions and surviving rework once queued, one-release epoch behavior, audit exclusion,
+  and digest source headings. Exact counts and command results are recorded in the delivery report.
+- Not verified: no live-runner or real-fleet run in-role.
 
 ## S0b-agy: agy usage reader (2026-12-03)
 
