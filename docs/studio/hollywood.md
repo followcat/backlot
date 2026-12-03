@@ -541,8 +541,10 @@ The stage runs a **two-lane inbox** for Hollywood:
   prompt waited and why), while `needs you` attentions and labelled notices (`finished`, `failed`,
   `card`, `prompt`, `recovered`) fire at once. Queued notices coalesce to `≤ 1` per `(studio, role, label)` and
   `≤ 1` `recovered` (dropped on a fresh start/close, on outcome, or when a studio finishes). Each
-  attention `seq` is pushed at most once, and the push is stamped with the attention's raised time —
-  never the tick's — so a later tick never re-reads the same event as fresh.
+  attention `seq` is pushed at most once (`(studio, source_seq)` in Hollywood's ledger dedups a tick and a
+  restart alike), and the push names when the attention was raised and how long ago (`raised 08:55 (11m
+  ago)`) so a notice that lands after Hollywood already saw the attention in `status` reads as the old
+  event it is.
   `card.done` and accepted reviews never wake an idle Hollywood on their own — they ride along once
   as `(context: …)` on the next delivery.
 - **`--answers <seq>[,<seq>]`.** Pass `--answers` on `hollywood propose` or `hollywood report` when
@@ -561,7 +563,7 @@ notice's body, in the status commands it runs — carries the same shaping, from
 (`backlot_model::attention::AttentionClass`):
 
 - **its class:** `needs you`, `stuck` or `info`;
-- **its age:** `raised 2h ago`;
+- **its age:** `raised 14:02 (2h ago)`;
 - **for a screen snapshot,** when it was taken: `screen at 14:02, may be stale`.
 
 Each role line also carries its **current live work state** — `working`, `waiting` or

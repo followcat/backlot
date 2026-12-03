@@ -106,23 +106,7 @@ impl Stage {
             let token = n.token.clone();
             let signal = n.signal.map(str::to_string);
             let source = n.source_seq;
-            // A push is stamped with the moment it is about: an
-            // attention notice carries the attention's raised time, so a
-            // later tick never re-stamps (and re-reads) the same event
-            // as fresh.
-            let raised_ms = n
-                .studio
-                .as_deref()
-                .and_then(|studio_name| studios.get(studio_name))
-                .zip(n.source_seq)
-                .and_then(|(state, seq)| {
-                    state
-                        .attention
-                        .iter()
-                        .find(|a| a.seq == seq)
-                        .map(|a| a.ts_ms)
-                });
-            let event = store::append_hollywood_at(hdir, raised_ms, move |_, seq| {
+            let event = store::append_hollywood(hdir, move |_, seq| {
                 let dest = fixed_file.unwrap_or_else(|| format!("messages/{seq}-{label}.md"));
                 Ok::<HPending, std::convert::Infallible>(HPending {
                     event: NewHollywoodEvent::new(
