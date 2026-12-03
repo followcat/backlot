@@ -276,6 +276,17 @@ pub fn plan(identity: &ActorIdentity, ctx: &LaunchCtx) -> Result<Launch, PlanErr
     // minutes; direct fetches work). Bypass it for every omp role.
     env.insert("NO_PROXY".into(), "*".into());
     env.insert("no_proxy".into(), "*".into());
+    // Inside an hc terminal the login keyring is locked and
+    // `Bun.secrets` opens a libsecret Prompt that nobody answers, so
+    // startup sits in `discoverAuthStorage` forever (measured: the
+    // session bus shows `/org/freedesktop/secrets/prompt/...` and no
+    // further work). An unreachable bus makes the credential store
+    // skip the vault and keep its rows plain, the same as a headless
+    // host; the provider key already lives in `models.yml`.
+    env.insert(
+        "DBUS_SESSION_BUS_ADDRESS".into(),
+        "unix:path=/nonexistent".into(),
+    );
     let agent = if ctx.machine {
         None
     } else {
