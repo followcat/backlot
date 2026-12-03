@@ -18,10 +18,12 @@ use crate::store;
 /// Relative filename of the policy snapshot inside `<machine base>`.
 pub(crate) const SNAPSHOT_FILE: &str = "guard.json";
 
-/// Shell probe run via `machine.exec{on}` to fetch the machine's `$PATH` and
-/// optional user `[runner_env]` config path.
+/// Shell probe run via `machine.exec{on}` to fetch the machine's `$PATH`,
+/// optional user `[runner_env]` config path, and `$HOME` for launch-time
+/// toolchain preparation. Older probes may omit the third line; callers treat
+/// it as unknown rather than guessing with the hub's home.
 pub(crate) fn machine_path_probe_sh() -> &'static str {
-    r#"printf "%s\n%s" "$PATH" "${XDG_CONFIG_HOME:-$HOME/.config}/backlot/config.toml""#
+    r#"printf "%s\n%s\n%s" "$PATH" "${XDG_CONFIG_HOME:-$HOME/.config}/backlot/config.toml" "$HOME""#
 }
 
 /// Full path of `<machine base>/guard.json`.
@@ -126,8 +128,12 @@ impl Stage {
         let mut lines = text.lines();
         let machine_path = lines.next().unwrap_or("").trim().to_string();
         let cfg_path = lines.next().unwrap_or("").trim().to_string();
+        let machine_home = lines.next().unwrap_or("").trim().to_string();
         if !machine_path.is_empty() {
             out.insert("PATH".to_string(), machine_path);
+        }
+        if !machine_home.is_empty() {
+            out.insert("HOME".to_string(), machine_home);
         }
         if !cfg_path.is_empty()
             && let Ok(file) = self

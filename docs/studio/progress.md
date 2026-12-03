@@ -130,6 +130,30 @@
   passes 48 of 48 in-role; the earlier `permit_cmd_tests`/`loop_cmd_tests` failures are unrelated —
   the actor's `BACKLOT_ROLE` leaks into their `approve` calls in-role. Declared checks `fmt`, `clippy`
   and `model-tests` are green.
+## S1-e: pinned cargo permission prompts — implemented on t20 (2026-12-03)
+
+- AD-1 baseline, fixed from AD-10/#1027: **60 actor permission prompts**, all on Command Code actors
+  (`t3` 22, `t2` 18, `t15` 13, `t14` 7); the Devin lead had 0. The prompts were the AD-8 pinned cargo
+  shape: the leading environment assignments and absolute cargo path matched neither cmd's plain cargo
+  rules nor the declared check's longer argv.
+- Neutral scratch after-count (not a retrospective production count): **0 actor permission prompts**
+  for the pinned env-prefixed `cargo fmt`, targeted `cargo test`, and `cargo clippy` forms and for
+  plain `cargo fmt`/`cargo test` after the prepared actor launch. The same scratch matrix leaves
+  wrappers, extra env assignments, chains/backgrounding, `cargo clean`, `cargo publish`, non-cargo
+  commands, path/config selectors such as `--manifest-path` and `--target-dir`, and commands outside
+  the actor work area on the prompt/refuse path. An unpinned studio and a fixed role emit no hook
+  cargo decision at all, so their previous native prompt/allow behavior is unchanged; an actor running
+  plain cargo without the prepared launch environment remains denied. This is evidence for the new
+  mechanism only; future accepted-task prompt rates still have to be measured in AD-1 scorecards.
+- Implementation: one consistent Rust toolchain/target/cargo prefix is derived from the declared
+  checks. Actor launches receive that pinned environment and `$HOME/.cargo/bin` on `PATH` behind the
+  role guard shim; machine actors get the same preparation using the machine HOME/PATH probe. Fixed
+  roles receive neither the overlay nor narrowed cargo permission rules. Hook-capable runners
+  auto-allow only the exact pinned env-prefixed absolute-cargo shape, or plain pinned cargo under the
+  exact prepared environment, inside a hub actor work area. Command Code actors additionally receive
+  narrow native `Shell(<pinned cargo prefix>:*)` rules plus the plain `cargo fmt|test|clippy` verb
+  prefixes because its hook-allow path is not proven. Codex/OpenCode have no proven hook-allow
+  mechanism; cline already runs in its measured local-approval mode.
 
 ## S0c: design-quality counters and reader-first tolerance (2026-12-02)
 

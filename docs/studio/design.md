@@ -320,7 +320,7 @@ A permission prompt follows the approval policy. Rate-limit and connection-error
 Screen patterns are the fallback, not the source. A Claude role launches with
 `--settings roles/<role>/claude-settings.json` — one session-only settings layer holding `hooks` and a `permissions.deny`
 entry for `AskUserQuestion` (no env) — wiring eight events (`UserPromptSubmit`, `PreToolUse`, `PostToolUse`, `PostToolUseFailure`, `PermissionRequest`,
-`Notification`, `Stop`, `StopFailure`) to `backlot hook --file roles/<role>/signals.jsonl`. The command is the running
+`Notification`, `Stop`, `StopFailure`) to `backlot hook --runner claude --file roles/<role>/signals.jsonl`. The command is the running
 binary's own absolute path, shell-quoted, and both files are rewritten on every start and resume — the settings
 fresh, the signals truncated — so a moved binary or directory heals on the next launch. The sink appends one compact
 line per event — `ts_ms`, the event, `session_id`, the notification or error type, and for a `PermissionRequest` the

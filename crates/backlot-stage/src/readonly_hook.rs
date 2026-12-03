@@ -41,18 +41,18 @@ fn shell_command(runner: &str, payload: &serde_json::Value) -> Option<String> {
         .map(str::to_string)
 }
 
-fn allow_json(runner: &str) -> Option<String> {
+fn allow_json(runner: &str, reason: &str) -> Option<String> {
     let value = match runner {
         "agy" => serde_json::json!({"decision":"allow"}),
-        "devin" => serde_json::json!({"decision":"approve","reason":"provably read-only command"}),
+        "devin" => serde_json::json!({"decision":"approve","reason":reason}),
         "cursor" => {
-            serde_json::json!({"permission":"allow","user_message":"provably read-only command"})
+            serde_json::json!({"permission":"allow","user_message":reason})
         }
         "claude" | "cmd" => serde_json::json!({
             "hookSpecificOutput": {
                 "hookEventName": "PreToolUse",
                 "permissionDecision": "allow",
-                "permissionDecisionReason": "provably read-only command"
+                "permissionDecisionReason": reason
             }
         }),
         _ => return None,
@@ -60,7 +60,7 @@ fn allow_json(runner: &str) -> Option<String> {
     serde_json::to_string(&value).ok()
 }
 
-pub(crate) fn auto_line(command: &str, cwd: &Path, runner: &str, ts_ms: u64) -> String {
+fn auto_line_reason(command: &str, cwd: &Path, runner: &str, ts_ms: u64, reason: &str) -> String {
     let clean = backlot_model::redact::redact_command(command);
     serde_json::to_string(&serde_json::json!({
         "ts_ms": ts_ms,
@@ -68,11 +68,72 @@ pub(crate) fn auto_line(command: &str, cwd: &Path, runner: &str, ts_ms: u64) -> 
         "command": crate::hook::cut(&clean, 1800),
         "cwd": crate::hook::cut(&cwd.to_string_lossy(), 1800),
         "decision": "allow",
-        "reason": "provably read-only command",
+        "reason": reason,
         "runner": runner,
     }))
     .unwrap_or_default()
         + "\n"
+}
+
+pub(crate) fn auto_line(command: &str, cwd: &Path, runner: &str, ts_ms: u64) -> String {
+    auto_line_reason(command, cwd, runner, ts_ms, "provably read-only command")
+}
+
+fn is_actor_role(env: &crate::cli::Env) -> bool {
+    env.get("BACKLOT_ROLE")
+        .is_some_and(|role| backlot_model::state::actor_task(role).is_some())
+}
+
+/// A narrow pinned-cargo command the runner's native prefix rule must not
+/// allow: outside the actor work area, or carrying a path/config selector.
+/// cmd's documented deny hook is reliable even though its allow hook is not,
+/// so this refusal is the enforcement half of the narrow native rules.
+pub(crate) fn pinned_cargo_refusal(
+    runner: &str,
+    payload: &serde_json::Value,
+    env: &crate::cli::Env,
+) -> Option<&'static str> {
+    let command = shell_command(runner, payload)?;
+    let cwd = PathBuf::from(crate::hook::payload_cwd(payload)?.trim());
+    let info = crate::guard::load_studio_guard_info(env);
+    if info.readonly
+        || info.snapshot_error.is_some()
+        || crate::guard_machine::is_machine_role(env)
+        || !is_actor_role(env)
+    {
+        return None;
+    }
+    let studio_dir = crate::guard::studio_role_from_env(env)?.0;
+    let work_area = info.work_area.clone()?;
+    let home = env.get("HOME")?;
+    let checks = crate::store::load_state(Path::new(&studio_dir))
+        .ok()
+        .and_then(|state| state.studio.map(|s| s.checks))?;
+    crate::runners::cargo_pins::from_checks(&checks)?;
+    let toolchain = env.get("RUSTUP_TOOLCHAIN");
+    let target_dir = env.get("CARGO_TARGET_DIR");
+    let path = env.get("PATH");
+    if !crate::runners::cargo_pins::is_any_pinned_cargo_shape(
+        &command, &checks, home, toolchain, target_dir, path,
+    ) {
+        return None;
+    }
+    if !crate::runners::cargo_pins::inside_work_area(&cwd, &work_area) {
+        return Some("pinned cargo command outside the actor work area");
+    }
+    if crate::runners::cargo_pins::pinned_cargo_path_selector(
+        &command, &checks, home, toolchain, target_dir, path,
+    ) {
+        return Some("pinned cargo path or config selector");
+    }
+    if crate::runners::cargo_pins::is_plain_cargo_shape(&command)
+        && !crate::runners::cargo_pins::is_plain_pinned_command(
+            &command, &checks, home, toolchain, target_dir, path,
+        )
+    {
+        return Some("plain cargo without the pinned launch environment");
+    }
+    None
 }
 
 /// Assess one pre-tool payload. Guards classify first; only a plain
@@ -104,12 +165,41 @@ pub(crate) fn decision(
     ) {
         return None;
     }
+    let home = env.get("HOME").map(PathBuf::from);
+    // The pinned cargo shape is not read-only (compilation writes the pinned
+    // target cache), but it is a narrow studio-declared build invocation.
+    // It is auto-allowed only in the role's own work area; wrappers, other
+    // env assignments, chaining and cargo verbs outside fmt/test/clippy stay
+    // on the runner's normal permission path.
+    if !info.readonly
+        && !crate::guard_machine::is_machine_role(env)
+        && is_actor_role(env)
+        && let Some(home) = home.as_deref().and_then(|h| h.to_str())
+        && crate::runners::cargo_pins::inside_work_area(&cwd, &work_area)
+        && let Some(checks) = crate::store::load_state(Path::new(&studio_dir))
+            .ok()
+            .and_then(|state| state.studio.map(|s| s.checks))
+        && (crate::runners::cargo_pins::is_pinned_command(&command, &checks, home)
+            || crate::runners::cargo_pins::is_plain_pinned_command(
+                &command,
+                &checks,
+                home,
+                env.get("RUSTUP_TOOLCHAIN"),
+                env.get("CARGO_TARGET_DIR"),
+                env.get("PATH"),
+            ))
+    {
+        let reason = "studio-pinned cargo command";
+        return Some((
+            allow_json(runner, reason)?,
+            auto_line_reason(&command, &cwd, runner, ts_ms, reason),
+        ));
+    }
     let repo = info.repo_root.unwrap_or_else(|| PathBuf::from(&studio_dir));
     let roots = crate::readonly_cmd::roots(&studio_dir, &repo, &role_dir, &work_area);
-    let home = env.get("HOME").map(PathBuf::from);
     crate::readonly_cmd::check_command(&command, &cwd, &roots, home.as_deref()).ok()?;
     Some((
-        allow_json(runner)?,
+        allow_json(runner, "provably read-only command")?,
         auto_line(&command, &cwd, runner, ts_ms),
     ))
 }

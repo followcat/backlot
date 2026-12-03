@@ -184,6 +184,26 @@ fn allow_rules_for(
             }
         }
     }
+    // The pinned cargo prefix is narrower than a declared check's full
+    // argv: it covers focused fmt/test/clippy invocations without making
+    // clean, publish, a wrapper, or any other env-prefixed command allowed.
+    // The plain subcommand prefixes cover the same verbs after the launch
+    // environment has pinned the toolchain, target dir, and cargo PATH.
+    // These rules belong only to actors: fixed roles keep their previous
+    // permission surface, and readonly actors get no new build-command allow.
+    if is_actor
+        && !readonly
+        && let Some(pins) = super::cargo_pins::from_checks(checks)
+    {
+        for stem in pins.command_stems() {
+            if expressible(&stem) {
+                rules.push(format!("Shell({stem}:*)"));
+            }
+        }
+        for sub in ["fmt", "test", "clippy"] {
+            rules.push(format!("Shell(cargo {sub}:*)"));
+        }
+    }
     rules
 }
 
