@@ -544,7 +544,7 @@ fn repo_note_show_remove_user_only_and_injects_only_when_present_for_director_an
     assert!(!dir_after.contains(&state_notes_marker), "{dir_after}");
     assert!(!wri_after.contains(&state_notes_marker), "{wri_after}");
     assert!(
-        act_after.contains("- acme-shop/dev-setup: use the crate workspace."),
+        act_after.contains("- repo/dev-setup: Postgres runs on port 55442 in tests."),
         "actor prompt inlines the flattened approved note:\n{act_after}"
     );
     assert!(

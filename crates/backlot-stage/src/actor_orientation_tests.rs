@@ -7,7 +7,9 @@ use std::path::Path;
 use backlot_model::event::CheckDecl;
 use backlot_model::testkit;
 
-use crate::actor_orientation::{ApprovedNote, ORIENTATION_CAP_BYTES, render_section};
+use crate::actor_orientation::{
+    ApprovedNote, ORIENTATION_CAP_BYTES, load_approved_notes, render_section,
+};
 use crate::prompts;
 use crate::reconcile::{RoleKind, Start};
 use crate::test_support::TestDir;
@@ -179,18 +181,101 @@ fn fixture(
     (repo, state, sdir)
 }
 
-fn write_notes(base: &Path, repo: &str, body: &str) {
+fn write_notes_file(base: &Path, repo: &str, contents: &str) {
     let notes_dir = base.join("repo-notes");
     fs::create_dir_all(&notes_dir).unwrap();
     let path = notes_dir.join(format!(
         "{}.md",
         backlot_model::repo_notes::repo_hash_prefix(repo)
     ));
-    fs::write(
-        path,
-        format!("# Repo Notes: {repo}\n\n## dev-setup\n<!-- card c1 -->\n{body}\n"),
-    )
-    .unwrap();
+    fs::write(path, contents).unwrap();
+}
+
+fn write_notes(base: &Path, repo: &str, body: &str) {
+    write_notes_file(
+        base,
+        repo,
+        &format!("# Repo Notes: {repo}\n\n## dev-setup\n<!-- card c1 -->\n{body}\n"),
+    );
+}
+
+#[test]
+fn approved_notes_come_from_member_sources_with_their_selected_entries() {
+    let base = TestDir::new("backlot-orientation-note-selection-test");
+    let alpha_src_dir = base.join("alpha-src");
+    let beta_src_dir = base.join("beta-src");
+    let alpha_work_dir = base.join("workspace/alpha");
+    let beta_work_dir = base.join("workspace/beta");
+    for dir in [
+        &alpha_src_dir,
+        &beta_src_dir,
+        &alpha_work_dir,
+        &beta_work_dir,
+    ] {
+        fs::create_dir_all(dir).unwrap();
+    }
+    let alpha_src = crate::args_studio::canonical_repo(alpha_src_dir.to_str().unwrap());
+    let beta_src = crate::args_studio::canonical_repo(beta_src_dir.to_str().unwrap());
+    let alpha_work = crate::args_studio::canonical_repo(alpha_work_dir.to_str().unwrap());
+    let beta_work = crate::args_studio::canonical_repo(beta_work_dir.to_str().unwrap());
+
+    let mut state = testkit::base_state();
+    let studio = state.studio.as_mut().unwrap();
+    studio.members = vec![alpha_work.clone(), beta_work.clone()];
+    for (seq, name, path, source) in [
+        (10, "alpha", alpha_work.clone(), alpha_src.clone()),
+        (11, "beta", beta_work.clone(), beta_src.clone()),
+    ] {
+        state
+            .member_additions
+            .push(backlot_model::state::MemberAddedRecord {
+                seq,
+                name: name.into(),
+                path,
+                source: Some(source),
+                git_ref: None,
+                base_sha: String::new(),
+                new_repo: false,
+                reason: "test".into(),
+                card: None,
+            });
+    }
+    let sdir = base.join("studios/acme-shop");
+    fs::create_dir_all(&sdir).unwrap();
+
+    write_notes_file(
+        &base,
+        &alpha_src,
+        &format!(
+            "# Repo Notes: {alpha_src}\n\n## z-entry\n<!-- card c1 -->\nalpha z body\n\n## a-entry\n<!-- card c2 -->\nalpha a body\ncontinues here\n"
+        ),
+    );
+    write_notes_file(
+        &base,
+        &beta_src,
+        &format!("# Repo Notes: {beta_src}\n\n## beta-entry\n<!-- card c3 -->\nbeta body\n"),
+    );
+    write_notes(
+        &base,
+        &alpha_work,
+        "workspace worktree decoy must not be selected",
+    );
+    write_notes(&base, "/home/user/unrelated", "unrelated repo decoy");
+
+    let notes = load_approved_notes(&sdir, &state, "/home/user/fallback").unwrap();
+    let flattened: Vec<(&str, &str, &str)> = notes
+        .iter()
+        .map(|n| (n.repo.as_str(), n.entry_id.as_str(), n.body.as_str()))
+        .collect();
+    assert_eq!(
+        flattened,
+        vec![
+            ("alpha-src", "a-entry", "alpha a body continues here"),
+            ("alpha-src", "z-entry", "alpha z body"),
+            ("beta-src", "beta-entry", "beta body"),
+        ],
+        "member notes must come once from their real source repos, with each selected entry flattened"
+    );
 }
 
 fn render_actor(

@@ -32,17 +32,28 @@
   build-call reading is claimed here. The target remains p50 ≤ 135 and p90 ≤ 240 build calls per task
   over the next post-install window; this entry uses only neutral fixtures. A real reading is due
   outside the role after install/merge.
-- Measured: nine focused `actor_orientation_tests` pass, covering entry points, exact declared-check
+- Measured: ten focused `actor_orientation_tests` pass, covering entry points, exact declared-check
   names/commands, conventions, all four traps, the large-notes cap/truncation fixture, long dynamic
   assignment values, UTF-8-safe truncation, placeholder-injection flattening, note-hash neutrality,
-  check-data hash movement, machine actors, non-actor regression and visible section placement. The
-  focused `prompts_tests` suite passes 48 of 48, including the S1-a member/decision/hash regressions,
-  the `# repository added` notice regression and non-actor prompt coverage. `backlot check-run fmt`,
-  `backlot check-run clippy` and `backlot check-run model-tests` are green.
+  check-data hash movement, machine actors, non-actor regression and visible section placement. One
+  multi-member regression writes approved notes for two real source checkouts plus decoy notes for a
+  materialized worktree and an unrelated repository, then asserts the exact ordered repo/entry/body
+  flattening from only the source checkouts. The focused `prompts_tests` suite passes 48 of 48,
+  including the S1-a member/decision/hash regressions, the `# repository added` notice regression and
+  non-actor prompt coverage. `backlot check-run fmt`, `backlot check-run clippy` and
+  `backlot check-run model-tests` are green.
+- Rework repair: delivery 1's updated end-to-end assertion had named the wrong fixture note
+  (`acme-shop/dev-setup: use the crate workspace.`); that test approves `Postgres runs on port 55442
+  in tests.` on a repository whose canonical checkout leaf is `repo`. The assertion now expects the
+  actual approved source entry (`repo/dev-setup: Postgres runs on port 55442 in tests.`), while the
+  new multi-member regression above pins source-versus-worktree repo selection and multi-entry
+  flattening. The cap/hash/privacy behavior is unchanged.
 - Not verified: no live post-install AD-1 window exists yet. The broader user-approval `repo_note_tests`
   flow still refuses user-only card application when run from inside an actor terminal (the intended
-  role guard); its new actor-rendering expectation is compile-covered and the same behavior is directly
-  covered by the git-free orientation and prompt fixtures above.
+  role guard), and an in-role `check-run stage-tests` is therefore not a hermetic full-suite substitute.
+  The corrected end-to-end expectation is compile-covered, the same rendering behavior is directly
+  covered by the git-free orientation and prompt fixtures above, and the next delivery's stage-spawned
+  `stage-tests` run remains the authoritative full-suite check.
 
 ## S0b-agy: agy usage reader (2026-12-03)
 
