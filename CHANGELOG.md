@@ -10,6 +10,12 @@ v0.1.20), see [hc-tui's changelog](https://github.com/followcat/hc-tui/blob/main
 
 ## Unreleased
 
+## 0.6.22 — 2026-12-04
+
+### Fixed
+
+- **omp starts inside an hc terminal.** Startup sat in `discoverAuthStorage` while `Bun.secrets` opened a libsecret unlock prompt on the locked login keyring; an unreachable session bus (`DBUS_SESSION_BUS_ADDRESS=unix:path=/nonexistent`) makes omp skip the vault, so the role reaches its composer (measured in a fresh hc terminal: 20 s to a completed turn).
+
 ## 0.6.21 — 2026-12-04
 
 ### Fixed

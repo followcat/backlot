@@ -207,6 +207,13 @@ fn plan_sets_the_private_agent_dir_from_home() {
     let launch = plan(&identity, &ctx).unwrap();
     assert_eq!(launch.env.get("NO_PROXY").map(String::as_str), Some("*"));
     assert_eq!(
+        launch
+            .env
+            .get("DBUS_SESSION_BUS_ADDRESS")
+            .map(String::as_str),
+        Some("unix:path=/nonexistent")
+    );
+    assert_eq!(
         launch.env.get("PI_CODING_AGENT_DIR").map(String::as_str),
         Some("/home/user/state/studios/acme-shop/roles/producer/omp-agent")
     );
