@@ -172,6 +172,22 @@ fn pinned_cargo_prefix_rules_are_narrow() {
             "missing plain cargo {sub}: {rules:?}"
         );
     }
+
+    let director_rules = allow_rules("director", &checks);
+    for sub in ["fmt", "test", "clippy"] {
+        assert!(
+            !director_rules
+                .iter()
+                .any(|r| r == &format!("Shell(cargo {sub}:*)")),
+            "fixed roles get no new plain cargo {sub} rule: {director_rules:?}"
+        );
+        assert!(
+            !director_rules
+                .iter()
+                .any(|r| r == &format!("Shell({prefix} {sub}:*)")),
+            "fixed roles get no new pinned cargo {sub} prefix: {director_rules:?}"
+        );
+    }
     for bad in [
         format!("{prefix} clean"),
         format!("{prefix} publish"),

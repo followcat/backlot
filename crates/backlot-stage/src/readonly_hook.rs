@@ -79,6 +79,11 @@ pub(crate) fn auto_line(command: &str, cwd: &Path, runner: &str, ts_ms: u64) -> 
     auto_line_reason(command, cwd, runner, ts_ms, "provably read-only command")
 }
 
+fn is_actor_role(env: &crate::cli::Env) -> bool {
+    env.get("BACKLOT_ROLE")
+        .is_some_and(|role| backlot_model::state::actor_task(role).is_some())
+}
+
 /// A narrow pinned-cargo command the runner's native prefix rule must not
 /// allow: outside the actor work area, or carrying a path/config selector.
 /// cmd's documented deny hook is reliable even though its allow hook is not,
@@ -91,7 +96,10 @@ pub(crate) fn pinned_cargo_refusal(
     let command = shell_command(runner, payload)?;
     let cwd = PathBuf::from(crate::hook::payload_cwd(payload)?.trim());
     let info = crate::guard::load_studio_guard_info(env);
-    if info.readonly || info.snapshot_error.is_some() || crate::guard_machine::is_machine_role(env)
+    if info.readonly
+        || info.snapshot_error.is_some()
+        || crate::guard_machine::is_machine_role(env)
+        || !is_actor_role(env)
     {
         return None;
     }
@@ -101,6 +109,7 @@ pub(crate) fn pinned_cargo_refusal(
     let checks = crate::store::load_state(Path::new(&studio_dir))
         .ok()
         .and_then(|state| state.studio.map(|s| s.checks))?;
+    crate::runners::cargo_pins::from_checks(&checks)?;
     let toolchain = env.get("RUSTUP_TOOLCHAIN");
     let target_dir = env.get("CARGO_TARGET_DIR");
     let path = env.get("PATH");
@@ -164,6 +173,7 @@ pub(crate) fn decision(
     // on the runner's normal permission path.
     if !info.readonly
         && !crate::guard_machine::is_machine_role(env)
+        && is_actor_role(env)
         && let Some(home) = home.as_deref().and_then(|h| h.to_str())
         && crate::runners::cargo_pins::inside_work_area(&cwd, &work_area)
         && let Some(checks) = crate::store::load_state(Path::new(&studio_dir))

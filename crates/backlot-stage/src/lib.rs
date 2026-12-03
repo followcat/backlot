@@ -431,6 +431,8 @@ mod hnotice_tests;
 #[cfg(test)]
 mod hook_agy_tests;
 #[cfg(test)]
+mod hook_cargo_tests;
+#[cfg(test)]
 mod hook_tests;
 #[cfg(test)]
 mod house_rule_tests;
