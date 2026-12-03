@@ -932,6 +932,9 @@ pub struct StudioState {
     #[serde(skip)]
     pub event_seqs: std::collections::BTreeSet<u64>,
     pub last_seq: u64,
+    /// The final ledger event's timestamp in log order, rebuilt on replay.
+    #[serde(skip)]
+    pub last_event_ts_ms: u64,
 }
 
 /// Active explicit line stop (`studio.halted`).

@@ -291,6 +291,8 @@ mod cast_card_tests;
 #[cfg(test)]
 mod cast_effect_tests;
 #[cfg(test)]
+mod catalog_cache_tests;
+#[cfg(test)]
 mod check_cmd_env_tests;
 #[cfg(test)]
 mod check_cmd_tests;

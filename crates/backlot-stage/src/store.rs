@@ -255,23 +255,43 @@ pub fn parse_log<T: DeserializeOwned>(
 fn load<T: DeserializeOwned>(
     dir: &Path,
     migrate: MigrateFn,
+    site: &Location<'_>,
 ) -> Result<(Vec<T>, bool), StoreError<()>> {
+    let started = std::time::Instant::now();
     let path = dir.join("events.jsonl");
     match fs::read(&path) {
-        Ok(bytes) => parse_log(&bytes, migrate).map_err(StoreError::Corrupt),
-        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok((Vec::new(), false)),
+        Ok(bytes) => {
+            let parsed = parse_log(&bytes, migrate);
+            let events = parsed.as_ref().map(|(events, _)| events.len()).unwrap_or(0);
+            ledger_perf_record(site, false, false, 1, bytes.len(), events, 0, started);
+            parsed.map_err(StoreError::Corrupt)
+        }
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {
+            ledger_perf_record(site, false, false, 0, 0, 0, 0, started);
+            Ok((Vec::new(), false))
+        }
         Err(e) => Err(StoreError::Io(e)),
     }
 }
 
 /// Read a studio's `events.jsonl`.
+#[track_caller]
 pub fn load_events(dir: &Path) -> Result<(Vec<Event>, bool), StoreError<()>> {
-    load(dir, backlot_model::migrate::migrate_event_value)
+    load(
+        dir,
+        backlot_model::migrate::migrate_event_value,
+        Location::caller(),
+    )
 }
 
 /// Read Hollywood's `events.jsonl`.
+#[track_caller]
 pub fn load_hevents(dir: &Path) -> Result<(Vec<HollywoodEvent>, bool), StoreError<()>> {
-    load(dir, backlot_model::migrate::migrate_hollywood_value)
+    load(
+        dir,
+        backlot_model::migrate::migrate_hollywood_value,
+        Location::caller(),
+    )
 }
 
 /// The identity, length, mtime and trailing-byte fingerprint a cached
@@ -426,6 +446,7 @@ pub(crate) struct LedgerReadStats {
     pub cache_hits: u64,
     pub incremental_loads: u64,
     pub full_loads: u64,
+    pub opens: u64,
     pub bytes_read: u64,
     pub events_parsed: u64,
     pub events_reduced: u64,
@@ -450,10 +471,12 @@ pub(crate) fn ledger_perf_snapshot() -> LedgerPerfSnapshot {
     LEDGER_PERF.with(|perf| perf.borrow().clone())
 }
 
+#[allow(clippy::too_many_arguments)]
 fn ledger_perf_record(
     site: &Location<'_>,
     hit: bool,
     incremental: bool,
+    opens: u64,
     bytes: usize,
     parsed: usize,
     reduced: usize,
@@ -468,6 +491,7 @@ fn ledger_perf_record(
         stats.cache_hits += u64::from(hit);
         stats.incremental_loads += u64::from(incremental);
         stats.full_loads += u64::from(!hit && !incremental);
+        stats.opens += opens;
         stats.bytes_read += bytes as u64;
         stats.events_parsed += parsed as u64;
         stats.events_reduced += reduced as u64;
@@ -568,7 +592,7 @@ where
             && mark.mtime_ns == current.mtime_ns
             && mark.ctime_ns == current.ctime_ns
         {
-            ledger_perf_record(site, true, false, 0, 0, 0, started);
+            ledger_perf_record(site, true, false, 0, 0, 0, 0, started);
             return Ok((state, mark, next_seq));
         }
         if mark.len < current.len {
@@ -606,6 +630,7 @@ where
                     site,
                     false,
                     true,
+                    u64::from(mark.len > 0) + 1 + u64::from(grown.len > 0),
                     bytes.len(),
                     events.len(),
                     events.len(),
@@ -634,6 +659,7 @@ where
         site,
         false,
         false,
+        u64::from(!bytes.is_empty()) + u64::from(consumed > 0),
         bytes.len(),
         events.len(),
         events.len(),
