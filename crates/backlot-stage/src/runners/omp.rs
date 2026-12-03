@@ -14,7 +14,9 @@
 //! it prompts for every exec-tier tool the overlay did not name, and
 //! an unattended role then sits on the prompt. `eval` is denied on
 //! purpose — it spawns shells outside `bash.patterns` — and `ask` is
-//! denied because no one can answer it. The worktree is disposable
+//! denied because no one can answer it. A `readonly` role also denies
+//! the write tools (`write`, `edit`, `apply_patch`, `ast_edit`) and
+//! drops the actor's `git add`/`git commit` rules. The worktree is disposable
 //! and bash is the dangerous surface; path confinement of writes
 //! beyond the prompt's instruction is NOT yet enforced — a measured
 //! follow-up.
@@ -89,7 +91,7 @@ pub fn thinking(effort: Option<&str>) -> Result<Option<&'static str>, PlanError>
 /// the same policy as cline's [`super::cline::allow_commands`] plus
 /// the read-only set every role gets. Each rule becomes a `<cmd>*`
 /// prefix glob; the trailing `*` deny is added by [`config_yaml`].
-pub fn allow_patterns(role: &str, checks: &[CheckDecl]) -> Vec<String> {
+pub fn allow_patterns(role: &str, checks: &[CheckDecl], readonly: bool) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     let mut add = |cmd: &str| {
         if !cmd.is_empty() && !cmd.contains(['\'', '\n', '"']) {
@@ -99,7 +101,7 @@ pub fn allow_patterns(role: &str, checks: &[CheckDecl]) -> Vec<String> {
             }
         }
     };
-    for cmd in super::cline::allow_commands_for(role, checks, false) {
+    for cmd in super::cline::allow_commands_for(role, checks, readonly) {
         add(&cmd);
     }
     for cmd in super::native_read_only() {
@@ -117,12 +119,16 @@ pub fn allow_patterns(role: &str, checks: &[CheckDecl]) -> Vec<String> {
 /// `Blocked by bash pattern: *`, never a prompt). `eval` and `ask`
 /// are denied: `eval` can spawn a shell outside `bash.patterns`, and
 /// nobody can answer `ask` in an unattended role.
-pub fn config_yaml(role: &str, checks: &[CheckDecl]) -> String {
-    let mut yaml = String::from(
-        "tools:\n  approvalMode: yolo\n  approval:\n    eval: deny\n    ask: deny\n\
-         web_search:\n  enabled: false\nfetch:\n  enabled: false\nbash:\n  patterns:\n",
+pub fn config_yaml(role: &str, checks: &[CheckDecl], readonly: bool) -> String {
+    let denies = if readonly {
+        "    eval: deny\n    ask: deny\n    write: deny\n    edit: deny\n    apply_patch: deny\n    ast_edit: deny\n"
+    } else {
+        "    eval: deny\n    ask: deny\n"
+    };
+    let mut yaml = format!(
+        "tools:\n  approvalMode: yolo\n  approval:\n{denies}web_search:\n  enabled: false\nfetch:\n  enabled: false\nbash:\n  patterns:\n"
     );
-    for pat in allow_patterns(role, checks) {
+    for pat in allow_patterns(role, checks, readonly) {
         yaml.push_str(&format!("    - match: \"{pat}\"\n      approval: allow\n"));
     }
     yaml.push_str("    - match: \"*\"\n      approval: deny\n");
@@ -255,15 +261,21 @@ pub fn session_at(
 }
 
 pub fn plan(identity: &ActorIdentity, ctx: &LaunchCtx) -> Result<Launch, PlanError> {
-    match identity.permission_profile.as_str() {
-        "standard" | "worktree" => {}
+    let readonly = match identity.permission_profile.as_str() {
+        "standard" | "worktree" => false,
+        "readonly" => true,
         other => return Err(PlanError::profile(other)),
-    }
+    };
     let thinking = thinking(identity.effort.as_deref())?;
     let role_dir = Path::new(ctx.studio_dir).join("roles").join(ctx.role);
     let config = role_dir.join("omp-config.yml");
     let sessions = role_dir.join("omp-sessions");
     let mut env = std::collections::BTreeMap::new();
+    // omp's startup auth/model discovery hangs behind the inherited
+    // HTTP proxy (measured on 19.4.1: `discoverAuthStorage` for
+    // minutes; direct fetches work). Bypass it for every omp role.
+    env.insert("NO_PROXY".into(), "*".into());
+    env.insert("no_proxy".into(), "*".into());
     let agent = if ctx.machine {
         None
     } else {
@@ -307,7 +319,7 @@ pub fn plan(identity: &ActorIdentity, ctx: &LaunchCtx) -> Result<Launch, PlanErr
         hooks: None,
         prep: Some(Prep::Omp(OmpPrep {
             config,
-            config_content: config_yaml(ctx.role, ctx.checks),
+            config_content: config_yaml(ctx.role, ctx.checks, readonly),
             sessions,
             agent,
         })),
