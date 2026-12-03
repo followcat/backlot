@@ -84,6 +84,7 @@ mod hcard;
 mod hcard_cast;
 mod hcard_new;
 mod hcard_outward;
+mod hcard_outward_cwd;
 mod hcard_outward_env;
 mod hcard_outward_exec;
 mod hcard_outward_git;
@@ -480,6 +481,8 @@ mod nudge_tests;
 mod outward_card_tests;
 #[cfg(test)]
 mod outward_exec_tests;
+#[cfg(test)]
+mod outward_workspace_tests;
 #[cfg(test)]
 mod permit_cmd_tests;
 #[cfg(test)]

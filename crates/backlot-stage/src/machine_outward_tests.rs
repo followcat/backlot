@@ -413,7 +413,7 @@ fn machine_ask_run_refuses_drift_planted_config_and_broken_snapshot() {
     .iter()
     .map(|s| s.to_string())
     .collect();
-    assert!(crate::hcard_outward::validate_ask_run_machine(&menv, &planted).is_err());
+    assert!(crate::hcard_outward::validate_ask_run_machine(&menv, None, &planted).is_err());
 
     let saved = std::fs::read(mbase.join("guard.json")).unwrap();
     std::fs::remove_file(mbase.join("guard.json")).unwrap();
@@ -421,7 +421,7 @@ fn machine_ask_run_refuses_drift_planted_config_and_broken_snapshot() {
         .iter()
         .map(|s| s.to_string())
         .collect();
-    let err = crate::hcard_outward::validate_ask_run_machine(&menv, &ok_argv).unwrap_err();
+    let err = crate::hcard_outward::validate_ask_run_machine(&menv, None, &ok_argv).unwrap_err();
     assert!(err.message().contains("guard policy snapshot"), "{err:?}");
     std::fs::write(mbase.join("guard.json"), saved).unwrap();
 
