@@ -96,7 +96,7 @@ pub(super) fn draw_studio_peek(
 
     let above = y_offset;
     let below = geom.max_y.saturating_sub(y_offset);
-    draw_footer(buf, geom.border, prompt, &palette);
+    draw_footer(buf, geom.border, prompt, counter_width(below), &palette);
     draw_counter(buf, geom.border, true, above, &palette);
     draw_counter(buf, geom.border, false, below, &palette);
 }
@@ -183,6 +183,15 @@ fn muted_border_style(palette: &Palette) -> Style {
 
 /// Draw `▲ N` / `▼ N` into the right end of the corresponding border,
 /// preserving the two bars before the Deco corner shown in the design.
+/// Cells a `▲ N`/`▼ N` counter takes at the right of a border (`0` when
+/// none is drawn), so the footer can leave them free.
+fn counter_width(count: u16) -> usize {
+    if count == 0 {
+        return 0;
+    }
+    display_width(&format!("▲ {count}")) + 5
+}
+
 fn draw_counter(buf: &mut Buffer, border: Rect, top: bool, count: u16, palette: &Palette) {
     if count == 0 || border.width < 12 {
         return;
@@ -205,12 +214,13 @@ fn draw_counter(buf: &mut Buffer, border: Rect, top: bool, count: u16, palette: 
 /// The bottom-border key footer. The width ladder drops the scroll words
 /// first, then collapses to the one-letter prompt form (or the unbound
 /// open/close form) rather than cutting a word.
-fn draw_footer(buf: &mut Buffer, border: Rect, prompt: bool, palette: &Palette) {
+fn draw_footer(buf: &mut Buffer, border: Rect, prompt: bool, reserve: usize, palette: &Palette) {
     if border.width < 8 {
         return;
     }
-    // `╚══ ` + label + blank + at least one rule + `╝`.
-    let budget = usize::from(border.width.saturating_sub(7));
+    // `╚══ ` + label + blank + at least one rule + `╝`, leaving room for a
+    // `▼ N` counter drawn over the right end.
+    let budget = usize::from(border.width.saturating_sub(7)).saturating_sub(reserve);
     let tiers: &[&str] = if prompt {
         &[
             "y allow · d deny · ↑↓ scroll · ↵ open as tab · esc close",

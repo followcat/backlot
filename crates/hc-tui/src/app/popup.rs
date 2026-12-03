@@ -968,10 +968,15 @@ impl App {
         if self.peek.is_none() {
             return false;
         }
-        if key.input.action != hc_vt::Action::Press {
+        // A held scroll key repeats; every other peek key acts on its press.
+        if matches!(
+            key.input.action,
+            hc_vt::Action::Press | hc_vt::Action::Repeat
+        ) && self.studio_peek_scroll_key(key)
+        {
             return true;
         }
-        if self.studio_peek_scroll_key(key) {
+        if key.input.action != hc_vt::Action::Press {
             return true;
         }
         let prompt = self.peek.as_ref().and_then(|peek| peek.prompt.clone());

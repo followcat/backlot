@@ -360,3 +360,24 @@ async fn studio_peek_scrolls_clamps_and_stays_bottom_when_anchored() {
         "bottom anchoring follows fresh output"
     );
 }
+
+#[tokio::test]
+async fn studio_peek_held_arrow_repeats_and_footer_leaves_the_counter_room() {
+    let mut app = peek_app(50, 50, 60, 30, true, &numbered_cells());
+    let _ = draw_to(&mut app, 85, 31);
+    key(&mut app, Key::ArrowUp);
+    for _ in 0..2 {
+        app.on_input(
+            input::UiEvent::Key(term_key(Key::ArrowUp, Mods::NONE, Action::Repeat)),
+            120,
+        );
+    }
+    let drawn = draw_to(&mut app, 85, 31);
+    let border = deco_border(drawn.buffer()).unwrap();
+    let (_, bottom) = border_lines(drawn.buffer(), border);
+    assert!(bottom.contains("▼ 3"), "a held ↑ keeps scrolling: {bottom}");
+    assert!(
+        bottom.contains("y · d · ↵ · esc") || bottom.contains("esc close"),
+        "the footer stays whole beside the counter: {bottom}"
+    );
+}
