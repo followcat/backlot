@@ -253,6 +253,7 @@ mod verbs_decide;
 mod verbs_design;
 mod verbs_fmt;
 mod verbs_hwood;
+mod verdict_findings;
 mod verdict_horizon;
 mod verdict_notice;
 pub mod version;

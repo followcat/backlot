@@ -21,10 +21,26 @@ End this audit ONLY with `backlot verdict` (never `backlot deliver`):
   Summary of verified behavior and checks.
   EOF
   ```
-- When blocking defects remain:
-  ```sh
-  backlot verdict --verdict changes-requested --report report.md --findings findings.json
+- When blocking defects remain, name a findings file, or put one ` ```findings-json ` block in a stdin report (a stdin report carries at most one; `--findings` together with a block is refused, and a block in a file-backed `--report` is ordinary text):
+  ````sh
+  backlot verdict --verdict changes-requested --report - <<'EOF'
+  # audit verdict
+
+  The delivery is close, but one blocking contract is unmet.
+
+  ```findings-json
+  [
+    {
+      "id": "example-finding",
+      "summary": "short concrete finding",
+      "severity": "medium",
+      "cause": "delivery_defect",
+      "evidence": "acceptance requires X; code path Y does Z"
+    }
+  ]
   ```
+  EOF
+  ````
 
 ### Evidence rule
 
