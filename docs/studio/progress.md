@@ -60,6 +60,11 @@
   the bound. The 192 KiB bound is unchanged and now holds on that honest shape (164,078 bytes); the
   latest `progress` note and the rest of the role's current state stay, and the trail returns under
   `--full`.
+- Rework d3 (supervision S1D-CHECK-1, S1D-DOCS-1): the branch now merges integration, which carries
+  the process-ancestry hermeticity seam (S1-f, `f91a7c49`), so the declared `stage-tests` check runs
+  green in the actor shell instead of tripping the role-ancestry guard. The compiled guide text was
+  corrected: plain `status --json` now documents `progress` and `running`, and `recent_progress` is
+  documented as reachable through `status --json --full`, matching the default projection.
 - Not verified: live post-install byte counts are unavailable in-role, so the before/after numbers
   come from the source-backed boundary fixture plus the projection code, not from a live install.
   The panel renders against the default (slimmer) JSON in its tests but was not run live on it.
