@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use backlot_model::EventBy;
+use backlot_model::design::{DesignGate, DesignPhase};
 use backlot_model::event::{ActorIdentity, EventKind, NewEvent};
 use backlot_model::state::{PendingSupervision, StudioState, Task, TaskStatus};
 
@@ -326,6 +327,17 @@ pub(crate) fn pass_with_state(dir: &Path, state: &StudioState, _now_ms: u64) -> 
         })
         .collect();
 
+    // A design gate still waiting on the person's sign-off refuses every
+    // `task.created`/`task.cast` (`require_signed` in validate). Spawning or
+    // retrying an audit then can only fail, and the refusal would abort the
+    // studio's whole pass — deliveries, scans, launches included — so
+    // supervision waits for the signature instead: nothing is lost, the
+    // spawn happens on the first pass after it.
+    let design_blocked = state
+        .studio
+        .as_ref()
+        .is_some_and(|s| s.design_gate == DesignGate::Required)
+        && state.design_phase() != DesignPhase::Signed;
     let mut changed = false;
     for (target_id, pending) in pending_tasks {
         if !has_supervisor {
@@ -336,6 +348,9 @@ pub(crate) fn pass_with_state(dir: &Path, state: &StudioState, _now_ms: u64) -> 
         }
         match &pending.audit_task {
             None => {
+                if design_blocked {
+                    continue;
+                }
                 // Reload latest task count if earlier iterations created tasks.
                 let cur_state = if changed {
                     store::load_state(dir).unwrap_or_else(|_| state.clone())
@@ -352,7 +367,7 @@ pub(crate) fn pass_with_state(dir: &Path, state: &StudioState, _now_ms: u64) -> 
                         if skip_abandoned_audit(dir, &target_id, audit_id)? {
                             changed = true;
                         }
-                    } else if handle_audit_failure(dir, &target_id, audit_id)? {
+                    } else if !design_blocked && handle_audit_failure(dir, &target_id, audit_id)? {
                         changed = true;
                     }
                 }
