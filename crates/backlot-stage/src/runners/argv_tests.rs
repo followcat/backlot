@@ -234,14 +234,18 @@ fn claude_settings_file_is_hooks_only() {
             assert_eq!(hook["timeout"], 5, "{event}");
             assert_eq!(hook["command"], h.command, "{event}");
         }
-        assert!(h.command.contains(" hook --file "), "{}", h.command);
+        assert!(
+            h.command.contains(" hook --runner claude --file "),
+            "{}",
+            h.command
+        );
         assert!(h.command.ends_with("signals.jsonl'"), "{}", h.command);
     }
 }
 
 /// The hook command is shell-safe even when the studio directory
 /// holds a space and a quote: `sh` must word-split it back into the
-/// binary path, `hook --file`, and the literal signals path.
+/// binary path, `hook --runner claude --file`, and the literal signals path.
 #[test]
 #[cfg(unix)]
 fn hook_command_quotes_spaces_and_quotes() {
@@ -256,7 +260,7 @@ fn hook_command_quotes_spaces_and_quotes() {
     assert_eq!(
         h.command,
         format!(
-            "'{exe}' hook --file '/home/user/stu dio'\\''s/acme-shop/roles/producer/signals.jsonl'"
+            "'{exe}' hook --runner claude --file '/home/user/stu dio'\\''s/acme-shop/roles/producer/signals.jsonl'"
         ),
         "{}",
         h.command
@@ -271,7 +275,9 @@ fn hook_command_quotes_spaces_and_quotes() {
     assert!(out.status.success());
     assert_eq!(
         String::from_utf8(out.stdout).unwrap().trim(),
-        format!("{exe} hook --file /home/user/stu dio's/acme-shop/roles/producer/signals.jsonl")
+        format!(
+            "{exe} hook --runner claude --file /home/user/stu dio's/acme-shop/roles/producer/signals.jsonl"
+        )
     );
 }
 
