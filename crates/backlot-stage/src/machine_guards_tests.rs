@@ -389,7 +389,7 @@ fn machine_cli_new_and_cast_skip_hub_runner_checks() {
     let real_repo = root.join("real-repo");
     std::fs::create_dir_all(&real_repo).unwrap();
     git(&real_repo, &["init", "-b", "main"]);
-    let hub_err = crate::cli::run(
+    let hub_err = crate::cli_testkit::run_no_role_ancestor(
         &[
             "studio".into(),
             "new".into(),
@@ -408,7 +408,7 @@ fn machine_cli_new_and_cast_skip_hub_runner_checks() {
         hub_err.message().contains("codex"),
         "hub fails missing runner: {hub_err:?}"
     );
-    crate::cli::run(
+    crate::cli_testkit::run_no_role_ancestor(
         &[
             "studio".into(),
             "new".into(),
@@ -425,7 +425,7 @@ fn machine_cli_new_and_cast_skip_hub_runner_checks() {
         &cli_env,
     )
     .expect("machine studio --dry-run skips hub runner check");
-    crate::cli::run(
+    crate::cli_testkit::run_no_role_ancestor(
         &[
             "studio".into(),
             "new".into(),
@@ -445,7 +445,7 @@ fn machine_cli_new_and_cast_skip_hub_runner_checks() {
         !root.join("config.toml").exists(),
         "machine studio new must not write hub config.toml"
     );
-    crate::cli::run(
+    crate::cli_testkit::run_no_role_ancestor(
         &[
             "recast".into(),
             "--studio".into(),
@@ -471,7 +471,7 @@ fn machine_cli_new_and_cast_skip_hub_runner_checks() {
         "mode = \"standard\"\nrework_cap = 2\n[producer]\nrunner = \"codex\"\nmodel = \"gpt-5\"\neffort = \"high\"\npermission_profile = \"standard\"\n[director]\nrunner = \"codex\"\nmodel = \"gpt-5\"\neffort = \"high\"\npermission_profile = \"standard\"\n[writer]\nrunner = \"codex\"\nmodel = \"gpt-5\"\neffort = \"medium\"\npermission_profile = \"standard\"\n[[candidates]]\nname = \"c1\"\nrunner = \"codex\"\nmodel = \"gpt-5\"\neffort = \"high\"\npermission_profile = \"standard\"\n[[candidates]]\nname = \"c2\"\nrunner = \"codex\"\nmodel = \"gpt-5.1\"\neffort = \"medium\"\npermission_profile = \"standard\"\n",
     )
     .unwrap();
-    crate::cli::run(
+    crate::cli_testkit::run_no_role_ancestor(
         &[
             "studio".into(),
             "cast".into(),

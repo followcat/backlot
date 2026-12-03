@@ -6,7 +6,7 @@
 
 use backlot_model::hollywood::{CardBase, CardState, HollywoodKind};
 
-use crate::cli::{Env, run};
+use crate::cli::Env;
 use crate::cli_testkit::*;
 use crate::store;
 
@@ -15,7 +15,7 @@ use crate::store;
 /// shell's quoted string.
 pub(crate) fn argv(env: &Env, parts: &[&str]) -> Result<String, crate::cli::Fail> {
     let v: Vec<String> = parts.iter().map(|s| s.to_string()).collect();
-    run(&v, env)
+    crate::cli_testkit::run_no_role_ancestor(&v, env)
 }
 
 pub(crate) fn argv_ok(env: &Env, parts: &[&str]) -> String {

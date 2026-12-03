@@ -65,7 +65,7 @@ fn studio_kind_is_the_persons_or_the_producers() {
     .iter()
     .map(|s| s.to_string())
     .collect();
-    match crate::cli::run(&args, &env) {
+    match crate::cli_testkit::run_no_role_ancestor(&args, &env) {
         Ok(_) => {}
         Err(e) => panic!("producer studio kind refused: {e:?}"),
     }

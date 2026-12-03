@@ -7,13 +7,13 @@ use std::fs;
 use backlot_model::EventKind;
 use backlot_model::design::{DesignGate, DesignPhase, DesignSlot, EntrySource};
 
-use crate::cli::{Env, Fail, run, run_stdin};
+use crate::cli::{Env, Fail};
 use crate::cli_testkit::{CAST_TOML, Scratch, commit_in, fixture, ok, scratch, work_area};
 use crate::store;
 
 fn run_args(env: &Env, args: &[&str]) -> Result<String, Fail> {
     let owned: Vec<String> = args.iter().map(|s| (*s).to_string()).collect();
-    run(&owned, env)
+    crate::cli_testkit::run_no_role_ancestor(&owned, env)
 }
 
 fn ok_args(env: &Env, args: &[&str]) -> String {
@@ -116,7 +116,7 @@ fn seven_design_subcommands_end_to_end_and_show_formats() {
         .iter()
         .map(|s| (*s).to_string())
         .collect();
-    run_stdin(
+    crate::cli_testkit::run_stdin_no_role_ancestor(
         &note_args,
         &env,
         Some("Use SQLite and add Round 2 details.\n"),

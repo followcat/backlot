@@ -564,7 +564,9 @@ fn readonly_actor_delivers_report_from_heredoc_stdin_readable_everywhere() {
     .into_iter()
     .map(String::from)
     .collect();
-    let out = crate::cli::run_stdin(&deliver_argv, &env, Some(report_body)).unwrap();
+    let out =
+        crate::cli_testkit::run_stdin_no_role_ancestor(&deliver_argv, &env, Some(report_body))
+            .unwrap();
     assert!(out.contains("task.delivered t1 d1"), "{out}");
 
     // Worktree remains spotless and HEAD is unmoved (nothing written inside the repo).

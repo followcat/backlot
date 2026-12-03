@@ -155,6 +155,8 @@ mod person_only;
 mod playbook;
 mod proc_guard;
 #[cfg(test)]
+mod proc_guard_cli_tests;
+#[cfg(test)]
 #[cfg(target_os = "linux")]
 mod proc_guard_detach_tests;
 #[cfg(test)]

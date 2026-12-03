@@ -14,7 +14,7 @@ use hc_proto::codec::Reader;
 use serde_json::{Value, json};
 use tokio::io::AsyncWriteExt;
 
-use crate::cli::{Env, Fail, run};
+use crate::cli::{Env, Fail};
 use crate::cli_testkit::{CAST_TOML, Scratch, fixture, git, scratch};
 use crate::daemon::Stage;
 use crate::deliver::outbox;
@@ -24,7 +24,7 @@ use crate::store;
 
 fn run_args(env: &Env, args: &[&str]) -> Result<String, Fail> {
     let owned: Vec<String> = args.iter().map(|s| (*s).to_string()).collect();
-    run(&owned, env)
+    crate::cli_testkit::run_no_role_ancestor(&owned, env)
 }
 
 fn ok_args(env: &Env, args: &[&str]) -> String {

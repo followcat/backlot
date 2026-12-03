@@ -218,7 +218,7 @@ fn doc_dispatch_and_remote_cli_cover_start_round_sign_and_tell_producer() {
         };
         owned.push(file.to_string_lossy().into_owned());
         owned.extend(["--as".into(), role.into()]);
-        crate::cli::run(&owned, &env).unwrap();
+        crate::cli_testkit::run_no_role_ancestor(&owned, &env).unwrap();
     }
 
     // 2. Remote `ReqAction::Tell { role: "producer" }` in WaitingUser creates `DesignEntry(UserInput, Tell)`.
@@ -301,7 +301,7 @@ fn remote_design_sign_skip_works_on_suggest_skip_without_final_snapshot() {
     let (rt, env, base, core, stage, mut consumer) = setup_remote(&dir);
     let sdir = store::studio_dir(&base, "acme-shop");
 
-    crate::cli::run(
+    crate::cli_testkit::run_no_role_ancestor(
         &[
             "design".into(),
             "open".into(),

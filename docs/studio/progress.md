@@ -1,5 +1,25 @@
 # Studio progress
 
+## S1-f: stage-test process-ancestry hermeticity (2026-12-03)
+
+- Done — user-only CLI tests no longer depend on the real process ancestry of whichever role shell
+  launched the test binary. `proc_guard::ProcessAncestry` is an explicit reader/dependency carried
+  through `cli_run` into the card, approval, server-control, Hollywood, studio-check/member/coach,
+  repo-note, house-rule and permit gates. Production `cli::run` still builds the real `/proc`/`ps`
+  reader once per invocation; there is no new environment variable, hidden CLI flag or guard bypass.
+  CLI tests inject either a no-role chain (person shell) or a named role/Hollywood chain through
+  `cli_testkit`, including the direct-argv and `--stdin` helpers.
+- Measured — the pre-migration in-role manual `backlot check-run stage-tests` run failed 86 tests
+  with 1697 passed and 2 ignored (director log `1796248849745-stage-tests.log`); the same command in
+  this work area before the seam confirmed the remaining ancestry failures as 85 failed / 1698
+  passed / 2 ignored after the check TMPDIR correction. Focused CLI tests cover a person chain
+  allowing `server service --print`, producer/director/actor/Hollywood chains refusing it, per-call
+  isolation of injected chains, and production `cli::run` using the real reader in a spawned
+  role-ancestor process tree. Full check results are reported with the delivery.
+- Not done — the seam does not redesign the guard or change `BACKLOT_*` identity semantics; server
+  document-queue paths keep their existing caller validation. The unrelated tmpfs `/tmp` fixture
+  issue is upstream PR #359 and was not migrated here.
+
 ## S0b-agy: agy usage reader (2026-12-03)
 
 - Done — AD-3 for agy: a new `backlot-stage/src/usage_agy.rs` reads only

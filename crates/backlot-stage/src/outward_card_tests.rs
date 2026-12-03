@@ -186,7 +186,7 @@ fn role_refused_card_and_ask_run_create_deduped_outward_cards_without_hollywood(
         "ask --run --why release_branch -- git push origin HEAD:release/v1",
     );
     // Single-string form `backlot ask --run "git push origin main"` also parses and validates.
-    let single = crate::cli::run(
+    let single = crate::cli_testkit::run_no_role_ancestor(
         &["ask".into(), "--run".into(), "git push origin main".into()],
         &env,
     )
