@@ -392,6 +392,8 @@ mod facts_tests;
 #[cfg(test)]
 mod field_notes_1127_tests;
 #[cfg(test)]
+mod field_notes_1203_tests;
+#[cfg(test)]
 mod finish_guard_tests;
 #[cfg(test)]
 mod finish_sweep_tests;

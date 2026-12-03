@@ -222,7 +222,11 @@ re-raise one `stall_limit_s` later.
   `last_stall_ms` and prior `reset_at_ms` intact. `backlot status`, `backlot status --all`, and
   `backlot status --all --json` render shared account membership, active/working counts, last
   stall, and reset time, falling back locally to ledgers, config, and `accounts.json` when
-  `live.json` is absent or predates `accounts`.
+  `live.json` is absent or predates `accounts`. When an account's roles span more than one model
+  group — agy's Gemini and Claude on one account — the quota state is shown per group
+  (`agy:default/gemini STALLED`, `agy:default/claude ok`), so one limited group never reads as the
+  whole account stalled while the other works normally; the group is read from each role's model
+  id (`gemini-*`/orchestrators, `claude-*`, `gpt-*`, …).
 - **Stall detection tracks six evidence sources on one clock, with local-only OS probes.**
   Hook signals, activity revisions (for `revision_stalls` runners), per-runner normalised screens,
   local process trees (descendants of `term.pid`, `cutime+cstime`, and root CPU/I/O strictly

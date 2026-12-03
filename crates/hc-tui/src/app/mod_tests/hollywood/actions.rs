@@ -238,6 +238,51 @@ async fn the_input_line_sends_tell_hollywood_and_empty_sends_nothing() {
     assert_eq!(app.hollywood.mode, LayerMode::Collapsed);
 }
 
+/// A `tell hollywood` opened from a studio-scoped row carries that
+/// studio: the line goes out as `--about <studio>` so Hollywood reads
+/// it as `[<studio>] …` and never as a general instruction. A line
+/// composed from a general Hollywood row stays unprefixed.
+#[tokio::test]
+async fn a_tell_opened_from_a_studio_row_carries_its_studio() {
+    let mut app = app_with_hollywood();
+    let (recorded, runner) = recorder();
+    app.set_hollywood_runner(runner);
+    app.area = (120, 24);
+    alt_y(&mut app);
+
+    // `i` on the producer's role/prompt context scopes the line to acme-shop.
+    app.hollywood_select(Target::Prompt("acme-shop".into(), "producer".into()));
+    key(&mut app, hc_vt::Key::Char('i'));
+    for ch in "change all roles".chars() {
+        key(&mut app, hc_vt::Key::Char(ch));
+    }
+    key(&mut app, hc_vt::Key::Enter);
+    assert_eq!(
+        recorded.lock().unwrap().as_slice(),
+        &[vec![
+            "tell",
+            "hollywood",
+            "--about",
+            "acme-shop",
+            "change all roles",
+            "--as",
+            "user"
+        ]]
+    );
+
+    // A general Hollywood row (the title) stays unprefixed.
+    app.hollywood_select(Target::Title);
+    key(&mut app, hc_vt::Key::Char('i'));
+    for ch in "status".chars() {
+        key(&mut app, hc_vt::Key::Char(ch));
+    }
+    key(&mut app, hc_vt::Key::Enter);
+    assert_eq!(
+        recorded.lock().unwrap().as_slice()[1],
+        vec!["tell", "hollywood", "status", "--as", "user"]
+    );
+}
+
 /// The doc with a user-owned prompt on the producer — the fixture's
 /// card stays a card; this is the prompt-peek round's own state.
 fn app_with_prompt() -> App {

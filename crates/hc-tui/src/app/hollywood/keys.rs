@@ -214,6 +214,10 @@ impl App {
                 if self.hollywood.selected == Some(Target::HollywoodQuestion) {
                     self.hollywood.clear_reply();
                     self.hollywood.compose_target = crate::hollywood::ComposeTarget::Hollywood;
+                } else {
+                    // A line opened on a studio's row is about that
+                    // studio, so it leaves as `[<studio>] …`.
+                    self.scope_compose_to_selection();
                 }
                 self.hollywood_select(Target::Input);
                 self.hollywood.editing = true;

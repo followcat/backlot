@@ -30,7 +30,10 @@ pub const EPISODE_MIN_MS: u64 = 2_000;
 /// pass is already answering that one, so it neither starts nor
 /// holds an episode. `work` still reads `blocked` for the panel.
 pub fn in_episode(work: Work, screen: &str) -> bool {
-    work == Work::Blocked && !trust_dialog(screen) && !work::agy_signing_in(screen)
+    work == Work::Blocked
+        && !trust_dialog(screen)
+        && !work::agy_signing_in(screen)
+        && !work::settings_picker(screen)
 }
 
 /// The episode bookkeeping for one fresh sample: inside an episode

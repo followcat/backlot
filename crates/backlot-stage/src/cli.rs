@@ -503,13 +503,17 @@ pub(crate) fn exec_event(
     // A recast is the user's — a role terminal is refused before the
     // ledger or the discovery scan is touched, exactly like `card
     // apply`. So is a `studio cast set`: it changes who plays a role.
-    if matches!(
+    // A cast change's `--dry-run` writes nothing, so it stays open to
+    // any role — Hollywood's rules want the diff before a card.
+    let cast_set_writes = matches!(
         cmd,
-        Cmd::Recast { .. }
-            | Cmd::StudioCast(crate::args::CastCmd::Set { .. })
-            | Cmd::StudioCheck(_)
-            | Cmd::StudioCoach { .. }
-    ) && env.get("BACKLOT_ROLE").is_some()
+        Cmd::StudioCast(crate::args::CastCmd::Set { dry_run: false, .. })
+    );
+    if (matches!(
+        cmd,
+        Cmd::Recast { .. } | Cmd::StudioCheck(_) | Cmd::StudioCoach { .. }
+    ) || cast_set_writes)
+        && env.get("BACKLOT_ROLE").is_some()
     {
         return Err(Fail::refused(
             "a recast is the user's — BACKLOT_ROLE is set",
@@ -613,10 +617,16 @@ pub(crate) fn exec_event(
     // producer` (R26) — plus holding/unholding a studio's READY prompt
     // on the person's behalf. `ask` records the identical `tell` event,
     // so the command — not the ledger's role gate — is where the rest
-    // is refused, ahead of any state read or file copy.
+    // is refused, ahead of any state read or file copy. A cast change's
+    // `--dry-run` writes nothing and is a read, so Hollywood may run it
+    // before proposing a cast card.
     if caller.role == "hollywood"
         && !matches!(&cmd, Cmd::Tell { role, .. } if role == "producer")
         && !matches!(&cmd, Cmd::StudioHold { .. } | Cmd::StudioUnhold)
+        && !matches!(
+            &cmd,
+            Cmd::StudioCast(crate::args::CastCmd::Set { dry_run: true, .. })
+        )
     {
         return Err(Fail::refused(
             "role 'hollywood' cannot do this; in a studio it may only 'tell <studio> producer'",

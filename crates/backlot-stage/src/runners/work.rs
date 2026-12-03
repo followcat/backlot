@@ -19,6 +19,16 @@ pub(crate) fn work_state(runner: &str, screen: &str) -> Work {
     if runner == "agy" && agy_signing_in(screen) {
         return Work::Working;
     }
+    // A model or settings picker is neither a question nor a prompt, but
+    // it must hold deliveries: the stage only sends to a `Waiting` role,
+    // and typing into an open menu could filter it or press Enter on an
+    // option — switching a real agent's model can change the account
+    // default. `Blocked` holds the send; `question::in_episode` and
+    // `permit::in_episode` skip the picker, so it starts no attention,
+    // and `stall::eligible` never counts a `Blocked` role.
+    if settings_picker(screen) {
+        return Work::Blocked;
+    }
     if blocked(runner, screen) || super::dialog::generic_dialog(screen) {
         return Work::Blocked;
     }
@@ -26,6 +36,56 @@ pub(crate) fn work_state(runner: &str, screen: &str) -> Work {
         return Work::Working;
     }
     Work::Waiting
+}
+
+/// Whether a `blocked` report from the core over an empty input box is
+/// wrong for `runner` — an agent at rest after its turn, its last report
+/// above an empty composer. Only `agy` was seen to report the wrong word
+/// here; every other runner keeps its `blocked`, so an unrecognised
+/// prompt is never masked as idle and typed into.
+pub(crate) fn empty_composer_is_idle(runner: &str) -> bool {
+    runner == "agy"
+}
+
+/// Whether `screen` is idle on `runner`'s own terms: no recognised
+/// permission prompt or question picker, no generic dialog, no modal
+/// picker, and the bottom input box is empty (or absent). A core that
+/// reports `blocked` over such a screen — an agent at rest after its
+/// turn, its last report above an empty composer — is idle, never a
+/// `permission prompt`. The runner must be one whose report is known to
+/// be wrong here ([`empty_composer_is_idle`]).
+pub(crate) fn no_prompt_on_screen(runner: &str, screen: &str) -> bool {
+    empty_composer_is_idle(runner)
+        && !recognized_permission(runner, screen)
+        && !recognized_question(runner, screen)
+        && !settings_picker(screen)
+        && !super::dialog::generic_dialog(screen)
+        && super::dialog::bottom_composer_present(screen)
+        && !super::dialog::has_non_empty_draft(screen)
+}
+
+/// Whether `screen` is a model or settings picker — a menu titled
+/// `Switch Model` (or a model/effort equivalent) over a list of model
+/// options. Such a menu is the person's own choice, not a dialog the
+/// agent waits on: it is neither a `question` nor a `permission
+/// prompt`, and the stage must never type into it (typing filters the
+/// menu, and Enter can switch the model, even the account default). It
+/// reads `Blocked` so deliveries are held; both episodes skip it.
+/// Matching a title keeps it narrow, so an ordinary question whose
+/// options mention a model still reads as the dialog it is.
+pub(crate) fn settings_picker(screen: &str) -> bool {
+    let titled = screen.lines().any(|l| {
+        let t = l.trim().to_ascii_lowercase();
+        matches!(
+            t.as_str(),
+            "switch model"
+                | "select model"
+                | "choose model"
+                | "switch model & effort"
+                | "switch model and effort"
+        )
+    });
+    titled && super::dialog::has_option_cursor(screen)
 }
 
 /// The runner's captured screen line printed when a turn is interrupted

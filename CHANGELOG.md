@@ -10,6 +10,19 @@ v0.1.20), see [hc-tui's changelog](https://github.com/followcat/hc-tui/blob/main
 
 ## Unreleased
 
+### Changed
+
+- **An account shows its quota state per runner and model group.** `agy:default` read `STALLED resets …` while its Gemini roles were limited and its Claude roles ran normally, so the whole account looked unusable. A `backlot status` account line now splits by model group — `agy:default/gemini STALLED`, `agy:default/claude ok` — from each role's own model id, in `status` and `status --all`.
+
+### Fixed
+
+- **A read-only audit's delivery reaches the director in a studio that declares checks.** The director's `delivered` notice waited for a record of every declared check, but the stage never runs checks on a read-only audit (no commits), so the record never came: the notice was never sent and the studio sat idle with the audit unreviewed — `hc-tui`'s PR review waited two hours that way, with no attention raised. The notice now goes out at once and says the stage checks do not run on an audit.
+- **The attention push to Hollywood names when the attention was raised.** An attention already in `backlot status` was pushed again as `attention opened` on a later tick (each push wakes Hollywood for a paid turn), and the push carried a time that made it look fresh. Each attention `seq` is still pushed at most once, and the notice body now says when the attention was raised and how long ago (`raised 08:55 (11m ago)`), so a push that lands after Hollywood already saw it reads as the old event it is.
+- **A model picker no longer reads as "needs you" — and holds deliveries.** A `Switch Model` menu left open on a role's screen was recorded as `question: Orchestrator; needs the user`, and an agy role resting at an empty input box after its turn (its last report above) was recorded as `permission prompt — needs the user` with no command. A settings picker now holds the role's queued messages (the stage never types into the menu) without raising a question or a prompt; an empty input box reads idle. A permission prompt needs an approval control (an Allow/Deny or Yes/No choice) on screen; the empty-box correction is agy's only, so another runner's unrecognised prompt keeps its `blocked`.
+- **A reply about a studio keeps its studio.** A `tell hollywood` line opened on a studio's Call Sheet row (a role, prompt or card) now goes out as `--about <studio>`, so Hollywood reads it as `[<studio>] …` and acts on that studio instead of taking it as a general instruction. A line composed from a general Hollywood row stays unprefixed.
+- **A recast card can name a live actor again.** `backlot hollywood propose recast --person actor-<task>-c<n>` was refused with `no fixed role …` even though the guide documents actor keys for recast cards. It now accepts the actor the task's newest cast minted, the same rule `backlot recast --person actor-…` runs, and still refuses an unknown key.
+- **Hollywood can dry-run a cast change again.** `studio cast set --file … --dry-run` is read-only, so it is allowed from any role — Hollywood's rules want the diff before it proposes a cast card. Applying a cast change still refuses every non-person caller.
+
 ## 0.6.17 — 2026-12-03
 
 ### Changed

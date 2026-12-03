@@ -33,6 +33,7 @@ pub(crate) fn in_episode(
         || dialog::has_non_empty_draft(screen)
         || trust_dialog(screen)
         || request.is_some()
+        || work::settings_picker(screen)
         || work::recognized_permission(runner, screen)
     {
         return false;

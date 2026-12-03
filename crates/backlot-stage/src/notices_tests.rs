@@ -135,6 +135,31 @@ fn a_task_that_moved_on_gets_the_notice_anyway() {
     assert!(n.body.contains("- lint: no record"), "{}", n.body);
 }
 
+/// The stage never runs checks on a read-only audit (no commits), so
+/// its delivery notice must not wait for records that cannot come: the
+/// director would otherwise never hear of the audit and the studio sat
+/// idle with the delivery unreviewed.
+#[test]
+fn an_audit_delivery_notice_does_not_wait_for_checks_that_never_run() {
+    let mut base = checked_base();
+    base[2] = ev(3, "director", task_created("t1", "audit", 1));
+    let mut d = delivered("t1", 1, "a", 1);
+    if let EventKind::TaskDelivered { commits, .. } = &mut d {
+        commits.clear();
+    }
+    let state = state_with(
+        &base,
+        vec![("director", cast("t1", "actor-a", "a")), ("actor", d)],
+    );
+    let n = notices::owed(&state, dir())
+        .into_iter()
+        .find(|n| n.label == "delivered")
+        .expect("an audit delivery notice owed while declared checks are unrecorded");
+    assert_eq!(n.to, "director");
+    assert!(n.body.contains("Stage checks do not run"), "{}", n.body);
+    assert!(!n.body.contains("no record"), "{}", n.body);
+}
+
 /// With no checks declared the notice says so outright, and still
 /// separates the actor's own claims.
 #[test]

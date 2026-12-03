@@ -105,7 +105,8 @@ pub(crate) fn waiting_word(idle_since: Option<u64>, now_ms: u64) -> String {
 pub fn attention_fact(a: &Attention, now_ms: u64) -> String {
     let class = AttentionClass::of(&a.reason, a.needs_user).label();
     let mut fact = format!(
-        "{class} · raised {} ago",
+        "{class} · raised {} ({} ago)",
+        hh_mm(a.ts_ms),
         age_short(now_ms.saturating_sub(a.ts_ms))
     );
     if a.detail.contains("screen saved to attention/") {

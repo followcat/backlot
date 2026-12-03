@@ -38,6 +38,12 @@ pub(crate) fn effective_structured(
         {
             return Some(Work::Waiting);
         }
+        // A blocked report over an empty input box (the agent at rest
+        // after a turn) with no picker, question or prompt on screen is
+        // idle, never a `permission prompt`.
+        if work::no_prompt_on_screen(runner, screen) {
+            return Some(Work::Waiting);
+        }
     }
     Some(raw)
 }
