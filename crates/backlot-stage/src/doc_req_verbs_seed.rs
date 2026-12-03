@@ -10,7 +10,7 @@ use backlot_model::hollywood::{
 };
 use backlot_model::{EventBy, NewEvent};
 
-use crate::cli::{self, Env};
+use crate::cli::Env;
 use crate::hsetup;
 use crate::store::{self, HPending, Pending};
 use crate::test_support::TestDir;
@@ -400,5 +400,6 @@ pub(crate) fn seed_full_world(base: &Path, env: &Env) -> (u64, u64, u64, u64) {
 
 pub(crate) fn cli_ok(env: &Env, args: &[&str]) -> String {
     let owned: Vec<String> = args.iter().map(|s| (*s).to_string()).collect();
-    cli::run(&owned, env).unwrap_or_else(|e| panic!("CLI {:?} failed: {}", args, e.message()))
+    crate::cli_testkit::run_no_role_ancestor(&owned, env)
+        .unwrap_or_else(|e| panic!("CLI {:?} failed: {}", args, e.message()))
 }

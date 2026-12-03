@@ -5,7 +5,7 @@
 
 use std::collections::BTreeMap;
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use backlot_model::event::{ActorIdentity, CheckDecl, Priority, RoleConfigs, StudioMode};
 use backlot_model::state::{StudioConfig, StudioState, Task, TaskStatus};
@@ -203,8 +203,8 @@ fn render_fills_every_placeholder() {
 
     // Case 2: when approved repo notes exist for the studio's canonical repo,
     // `{repo_notes}` renders in `director` and `writer` pointing to
-    // `<studio_dir>/repo-notes.md` (mode 0400), while `producer` and `actor`
-    // stay untouched.
+    // `<studio_dir>/repo-notes.md` (mode 0400). The actor inlines a compact
+    // flattened form in its orientation instead; `producer` stays untouched.
     let base = tmp();
     let repo_dir = base.join("shop-repo");
     fs::create_dir_all(&repo_dir).unwrap();
@@ -245,6 +245,15 @@ fn render_fills_every_placeholder() {
             assert!(
                 rendered.contains(&expected_line),
                 "{role} misses `{expected_line}`:\n{rendered}"
+            );
+        } else if matches!(kind, RoleKind::Actor) {
+            assert!(
+                rendered.contains("- shop-repo/build-cmd: Run cargo test --lib."),
+                "actor misses the flattened approved note:\n{rendered}"
+            );
+            assert!(
+                !rendered.contains("repo-notes.md") && !rendered.contains("# Repo Notes:"),
+                "actor unexpectedly points at or pastes the raw notes file:\n{rendered}"
             );
         } else {
             assert!(
@@ -411,6 +420,27 @@ fn every_command_in_the_prompts_parses() {
         }
         assert!(found > 0, "{name}.md names no backlot command");
     }
+    // The actor-orientation section teaches commands too; every one must parse.
+    let mut found = 0;
+    for span in crate::actor_orientation::TEMPLATE
+        .split('`')
+        .skip(1)
+        .step_by(2)
+    {
+        let Some(cmd) = span.strip_prefix("backlot ") else {
+            continue;
+        };
+        found += 1;
+        let words: Vec<String> = shell_words(cmd)
+            .into_iter()
+            .map(|w| substitute_prompt_placeholder(&w))
+            .collect();
+        assert!(
+            args::parse(&words).is_ok(),
+            "actor_orientation.md: `backlot {cmd}` does not parse"
+        );
+    }
+    assert!(found >= 2, "actor_orientation.md names no backlot command");
     // The kind playbooks teach commands too; every one must parse.
     for (kind, text) in crate::playbook::ALL {
         let mut found = 0;
@@ -1597,7 +1627,7 @@ fn state_with_gate(design_gate: backlot_model::event::DesignGate) -> StudioState
 #[test]
 fn actor_template_and_render_stay_byte_identical_across_design_gates() {
     let raw = template(RoleKind::Actor);
-    assert_eq!(raw.len(), 5860, "actor.md size drifted");
+    assert_eq!(raw.len(), 5873, "actor.md size drifted");
     assert!(raw.contains(
         "Before `backlot deliver --report <file>` — especially after your session compacted — re-read `{acceptance}` and open again every `Binding: #<seq>` whose exact rule you rely on."
     ));
@@ -2164,5 +2194,241 @@ fn director_prompt_covers_check_run_and_task_sizing() {
     assert!(
         flat.contains("never a bare workspace test"),
         "misses workspace-test warning: {text}"
+    );
+}
+
+/// A machine view with explicit `repo_notes`, so a test controls whether the
+/// repo-notes reference renders (S1-a).
+fn machine_view_with_notes(
+    start: &Start,
+    state: &StudioState,
+    repo_notes: Option<String>,
+) -> PromptView {
+    machine_view(
+        Path::new("/home/user/sdir"),
+        "/home/user/work",
+        "/home/user/mirror/studio",
+        start,
+        state,
+        repo_notes,
+    )
+}
+
+/// Member data has its own `# repository added` notice, so the prompt hash
+/// ignores it — while the actor prompt still names the members (S1-a).
+#[test]
+fn member_data_is_excluded_from_the_prompt_hash_but_still_rendered() {
+    let dir = tmp();
+    // Production populates `Start.members` from the studio config, so the
+    // exclusion must hold for the start's member list too, not just the
+    // `{members}` field (S1-a rework S1).
+    let member_start = |name: &str| {
+        let mut st = start(RoleKind::Actor, "actor-t1-c1", Some("t1"));
+        st.members = vec![format!(
+            "/home/user/state/studios/acme-shop/workspace/{name}"
+        )];
+        st
+    };
+    let member_state = |name: &str| {
+        let mut state = state_with_task();
+        let mut cfg = studio_config(Vec::new());
+        cfg.members = vec![format!(
+            "/home/user/state/studios/acme-shop/workspace/{name}"
+        )];
+        state.studio = Some(cfg);
+        state
+    };
+
+    let alpha = member_start("alpha");
+    let beta = member_start("beta");
+    let ha = prepare_hashed(&dir, "acme-shop", &alpha, &member_state("alpha")).unwrap();
+    let hb = prepare_hashed(&dir, "acme-shop", &beta, &member_state("beta")).unwrap();
+
+    assert_eq!(ha.hash, hb.hash, "member data must not change the hash");
+    let text = fs::read_to_string(&hb.file).unwrap();
+    assert!(text.contains("member repositories are: beta"), "{text}");
+    assert!(
+        text.contains("one worktree per member repository"),
+        "{text}"
+    );
+}
+
+/// The repo-notes reference has its own notice, so the hash ignores its
+/// presence and path — while the role still reads the notes file (S1-a).
+#[test]
+fn repo_notes_reference_is_excluded_from_the_prompt_hash_but_still_rendered() {
+    let state = state_with_task();
+    let st = start(RoleKind::Director, "director", None);
+    let without = machine_view_with_notes(&st, &state, None);
+    let with = machine_view_with_notes(
+        &st,
+        &state,
+        Some("/home/user/mirror/studio/repo-notes.md".into()),
+    );
+
+    assert_eq!(
+        prompt_hash("acme-shop", &st, &state, &without),
+        prompt_hash("acme-shop", &st, &state, &with),
+        "the repo-notes reference must not change the hash"
+    );
+
+    let visible_with = render_prompt("acme-shop", &st, &state, &with);
+    assert!(
+        visible_with.contains("Repo notes approved by the person"),
+        "the role must still be told to read the notes: {visible_with}"
+    );
+    let visible_without = render_prompt("acme-shop", &st, &state, &without);
+    assert!(!visible_without.contains("Repo notes approved"));
+}
+
+/// Decisions/AD text is not a rendered prompt input: it reaches roles as
+/// `purpose = decision` messages and a derived `decisions/current.md`. A byte
+/// change there cannot move the hash, and the derived file keeps its own
+/// content (S1-a).
+#[test]
+fn a_decision_file_change_does_not_change_the_prompt_hash() {
+    let dir = tmp();
+    let decisions = dir.path().join("decisions/current.md");
+    fs::create_dir_all(decisions.parent().unwrap()).unwrap();
+    fs::write(&decisions, "# Decisions\n\n## AD-1\nalpha\n").unwrap();
+
+    let state = state_with_task();
+    let st = start(RoleKind::Director, "director", None);
+    let before = prepare_hashed(&dir, "acme-shop", &st, &state).unwrap().hash;
+
+    fs::write(&decisions, "# Decisions\n\n## AD-1\nbeta\n").unwrap();
+    let after = prepare_hashed(&dir, "acme-shop", &st, &state).unwrap().hash;
+
+    assert_eq!(before, after, "decisions/AD text is not a prompt input");
+    assert!(
+        fs::read_to_string(&decisions).unwrap().contains("beta"),
+        "the decision file and its message-based notice path are untouched"
+    );
+}
+
+/// A non-excluded rendered input — here the task title — still changes the
+/// hash, so the exclusion is not a blanket skip (S1-a).
+#[test]
+fn non_excluded_rendered_input_changes_the_prompt_hash() {
+    let base = state_with_task();
+    let mut changed = state_with_task();
+    changed.tasks.get_mut("t1").unwrap().title = "front pagf".into();
+    let st = start(RoleKind::Actor, "actor-t1-c1", Some("t1"));
+
+    let ha = prompt_hash(
+        "acme-shop",
+        &st,
+        &base,
+        &machine_view_with_notes(&st, &base, None),
+    );
+    let hb = prompt_hash(
+        "acme-shop",
+        &st,
+        &changed,
+        &machine_view_with_notes(&st, &changed, None),
+    );
+    assert_ne!(ha, hb, "task content is not excluded");
+}
+
+/// The member-data exclusion must not suppress the `# repository added`
+/// notice (S1-a).
+#[test]
+fn member_addition_notice_still_fires() {
+    let dir = tmp();
+    let mut state = state_with_task();
+    state.studio = Some(studio_config(Vec::new()));
+    state
+        .member_additions
+        .push(backlot_model::state::MemberAddedRecord {
+            seq: 42,
+            name: "beta".into(),
+            path: "/home/user/state/studios/acme-shop/workspace/beta".into(),
+            source: None,
+            git_ref: None,
+            base_sha: String::new(),
+            new_repo: false,
+            reason: "grow".into(),
+            card: None,
+        });
+    let owed = crate::notices::owed(&state, &dir);
+    let member: Vec<_> = owed.iter().filter(|n| n.label == "member").collect();
+    assert!(
+        member
+            .iter()
+            .any(|n| n.body.contains("# repository added") && n.body.contains("beta")),
+        "the repository-added notice must still fire: {member:?}"
+    );
+}
+
+/// A template edit that only moves or removes an excluded placeholder still
+/// changes the hash, because the input always carries the template bytes; the
+/// excluded field's *value* does not (S1-a rework D1).
+#[test]
+fn moving_an_excluded_placeholder_changes_the_prompt_hash() {
+    let state = state_with_task();
+    let st = start(RoleKind::Actor, "actor-t1-c1", Some("t1"));
+    let view = machine_view_with_notes(&st, &state, None);
+    let hashed = |tpl: &str| prompt_hash_for_template(tpl, "acme-shop", &st, &state, &view);
+
+    let before = hashed("head\n{members}\ntail");
+    assert_ne!(
+        before,
+        hashed("head\n\ntail {members}"),
+        "moving an excluded placeholder must change the hash"
+    );
+    assert_ne!(
+        before,
+        hashed("head\n\ntail"),
+        "removing an excluded placeholder must change the hash"
+    );
+}
+
+/// A field placeholder inside a stripped `{#tag}` block is not rendered, so a
+/// change to its value must not move the hash (S1-a rework S2).
+#[test]
+fn a_stripped_block_field_does_not_change_the_prompt_hash() {
+    let base = state_with_task();
+    let mut changed = state_with_task();
+    changed.requirement_version = 3;
+    let st = start(RoleKind::Director, "director", None);
+    let hash = |tpl: &str, state: &StudioState| {
+        let view = machine_view_with_notes(&st, state, None);
+        prompt_hash_for_template(tpl, "acme-shop", &st, state, &view)
+    };
+
+    // `director.md` keeps `{design_file}` inside `{#design_gate}`, which is off
+    // here, so a requirement bump moves `design_file` without rendering it.
+    let gated = "intro\n{#design_gate}design {design_file}{/design_gate}\nend";
+    assert_eq!(
+        hash(gated, &base),
+        hash(gated, &changed),
+        "an unrendered block field must not change the hash"
+    );
+
+    let rendered = "intro\ndesign {design_file}\nend";
+    assert_ne!(
+        hash(rendered, &base),
+        hash(rendered, &changed),
+        "the same field must change the hash when it is rendered"
+    );
+}
+
+/// The real director template keeps the design file inside `{#design_gate}`,
+/// which is off by default, so a requirement bump moves only unrendered fields
+/// and must leave the hash equal (S1-a rework S2).
+#[test]
+fn requirement_bump_does_not_move_a_director_hash_when_design_gate_is_off() {
+    let base = state_with_task();
+    let mut changed = state_with_task();
+    changed.requirement_version = 3;
+    let st = start(RoleKind::Director, "director", None);
+    let hash = |state: &StudioState| {
+        let view = machine_view_with_notes(&st, state, None);
+        prompt_hash("acme-shop", &st, state, &view)
+    };
+    assert_eq!(
+        hash(&base),
+        hash(&changed),
+        "req/design fields are unrendered here, so the hash must not move"
     );
 }

@@ -10,6 +10,21 @@ v0.1.20), see [hc-tui's changelog](https://github.com/followcat/hc-tui/blob/main
 
 ## Unreleased
 
+### Changed
+
+- **Roles read less.** `backlot status` is about half the size by default (`status --json` on a busy studio went
+  from about 300 KB to 160 KB), and `backlot guide <topic>` opens as a short outline; the full text and the recent
+  progress and losses are still under `--full`. Role prompts are leaner too, and notice-backed fields no longer
+  change a role's prompt hash, so a notice does not count as a prompt change.
+- **Fewer producer wake-ups.** Routine notices to the producer are batched into one wake, and verdict copies and
+  supervision disputes sent to it stay short.
+- **Fewer permission prompts for actors.** When the studio's declared checks pin a cargo toolchain and target
+  directory, an actor may run exactly that `cargo fmt`, `test` or `clippy` shape in its own worktree without a
+  prompt; anything else (wrappers, extra variables, chaining, path or config flags) asks as before. Declared checks
+  run through `backlot check-run` outside the role guard, never copied into the shell.
+- **A read-only audit hands in its findings over stdin**, so an audit role never needs to write a file to report.
+- **Usage for agy roles** is read per role.
+
 ## 0.6.16 — 2026-12-03
 
 ### Changed

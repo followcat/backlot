@@ -319,7 +319,8 @@ async fn machine_launch_uses_machine_path_and_skips_hub_runner_checks() {
         on: Some("host-b".into()),
         argv_prefix: None,
         line: Some(crate::guard_snapshot_sync::machine_path_probe_sh().into()),
-        stdout: "/machine/usr/bin:/machine/bin\n/m/home/.config/backlot/config.toml\n".into(),
+        stdout: "/machine/usr/bin:/machine/bin\n/m/home/.config/backlot/config.toml\n/m/home\n"
+            .into(),
         stderr: String::new(),
         code: 0,
         timed_out: false,
@@ -350,8 +351,11 @@ async fn machine_launch_uses_machine_path_and_skips_hub_runner_checks() {
     let path = env["PATH"].as_str();
     assert_eq!(
         path,
-        format!("{BASE}/roles/actor-t1-c1/bin:/machine/custom/bin:/machine/usr/bin")
+        format!(
+            "{BASE}/roles/actor-t1-c1/bin:/m/home/.cargo/bin:/machine/custom/bin:/machine/usr/bin"
+        )
     );
+    assert_eq!(env.get("HOME").map(String::as_str), Some("/m/home"));
     assert!(!path.contains("/hub/"), "{path}");
     assert_eq!(
         env.get("GIT_CONFIG_KEY_0").map(String::as_str),
@@ -389,7 +393,7 @@ fn machine_cli_new_and_cast_skip_hub_runner_checks() {
     let real_repo = root.join("real-repo");
     std::fs::create_dir_all(&real_repo).unwrap();
     git(&real_repo, &["init", "-b", "main"]);
-    let hub_err = crate::cli::run(
+    let hub_err = crate::cli_testkit::run_no_role_ancestor(
         &[
             "studio".into(),
             "new".into(),
@@ -408,7 +412,7 @@ fn machine_cli_new_and_cast_skip_hub_runner_checks() {
         hub_err.message().contains("codex"),
         "hub fails missing runner: {hub_err:?}"
     );
-    crate::cli::run(
+    crate::cli_testkit::run_no_role_ancestor(
         &[
             "studio".into(),
             "new".into(),
@@ -425,7 +429,7 @@ fn machine_cli_new_and_cast_skip_hub_runner_checks() {
         &cli_env,
     )
     .expect("machine studio --dry-run skips hub runner check");
-    crate::cli::run(
+    crate::cli_testkit::run_no_role_ancestor(
         &[
             "studio".into(),
             "new".into(),
@@ -445,7 +449,7 @@ fn machine_cli_new_and_cast_skip_hub_runner_checks() {
         !root.join("config.toml").exists(),
         "machine studio new must not write hub config.toml"
     );
-    crate::cli::run(
+    crate::cli_testkit::run_no_role_ancestor(
         &[
             "recast".into(),
             "--studio".into(),
@@ -471,7 +475,7 @@ fn machine_cli_new_and_cast_skip_hub_runner_checks() {
         "mode = \"standard\"\nrework_cap = 2\n[producer]\nrunner = \"codex\"\nmodel = \"gpt-5\"\neffort = \"high\"\npermission_profile = \"standard\"\n[director]\nrunner = \"codex\"\nmodel = \"gpt-5\"\neffort = \"high\"\npermission_profile = \"standard\"\n[writer]\nrunner = \"codex\"\nmodel = \"gpt-5\"\neffort = \"medium\"\npermission_profile = \"standard\"\n[[candidates]]\nname = \"c1\"\nrunner = \"codex\"\nmodel = \"gpt-5\"\neffort = \"high\"\npermission_profile = \"standard\"\n[[candidates]]\nname = \"c2\"\nrunner = \"codex\"\nmodel = \"gpt-5.1\"\neffort = \"medium\"\npermission_profile = \"standard\"\n",
     )
     .unwrap();
-    crate::cli::run(
+    crate::cli_testkit::run_no_role_ancestor(
         &[
             "studio".into(),
             "cast".into(),

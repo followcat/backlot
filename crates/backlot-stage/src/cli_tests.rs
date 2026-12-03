@@ -3,7 +3,7 @@
 use std::fs;
 use std::path::Path;
 
-use crate::cli::{Fail, run};
+use crate::cli::Fail;
 use crate::cli_testkit::*;
 
 #[test]

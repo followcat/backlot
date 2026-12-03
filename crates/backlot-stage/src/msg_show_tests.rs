@@ -7,13 +7,13 @@ use backlot_model::EventKind;
 use backlot_model::NewEvent;
 use backlot_model::event::EventBy;
 
-use crate::cli::{Env, Fail, run, run_stdin};
+use crate::cli::{Env, Fail};
 use crate::cli_testkit::{CAST_TOML, Scratch, fixture, scratch};
 use crate::store;
 
 pub(crate) fn run_args(env: &Env, args: &[&str]) -> Result<String, Fail> {
     let owned: Vec<String> = args.iter().map(|s| (*s).to_string()).collect();
-    run(&owned, env)
+    crate::cli_testkit::run_no_role_ancestor(&owned, env)
 }
 
 pub(crate) fn ok_args(env: &Env, args: &[&str]) -> String {
@@ -292,7 +292,7 @@ fn msg_show_reads_design_note_supplement_proposal_summary_and_signoff() {
         ],
     );
 
-    run_stdin(
+    crate::cli_testkit::run_stdin_no_role_ancestor(
         &[
             "design".into(),
             "note".into(),

@@ -168,6 +168,19 @@ If an actor goes quiet without delivering, the stage reminds it once and then ra
   `terminal.send` can hold for minutes, so it is spawned off the stage loop and collected on a later tick.
   `report.sent` to a role delivers the same way. The stage's own notices (see ledger.md `source_seq`) queue as
   ordinary messages with a generated body file under `messages/`.
+- **The producer's routine progress inbox is quiet (S1-c).** A `verdict` notice addressed to the producer is small:
+  it is routine task progress with no person-needed decision or owed step. A producer-bound `delivered` notice is the
+  light-path review request itself, and a producer-bound `supervision` changes-requested notice carries the one-time
+  dispute opening, so both are needs-you mail and stay immediate. While any
+  non-audit task is open the stage recomputes but does not queue a small notice, so its arrival cannot wake or start
+  the producer by itself. It rides an already-owed producer turn — user mail, a report-chain item, or any non-small
+  notice — without delaying that item; a send already on the wire or mail the stale sweep will drop cannot be joined,
+  so neither counts as a ride.
+  Otherwise, when every non-audit task is terminal, one close epoch queues the
+  accumulated small notices together; `<studio>/producer-inbox` records that epoch so later audit/check bookkeeping
+  stays held for a real producer turn rather than buying extra routine wakes. Audit tasks neither gate nor open the
+  epoch. No fact is erased: the notice's source event still dedups it, its body file is written when it queues, and
+  the producer digest lists small notices in source-event order with both queue and source seqs.
 - **Only what is still true is sent (S9d).** Before a send, every queued message carrying a `source_seq` — a stage
   notice or a nudge — is checked against the event it relays. An addressee check runs first: a notice to a role the
   ledger no longer wants live — a released writer, an actor whose task closed, every role once `studio.finished`
@@ -185,6 +198,13 @@ If an actor goes quiet without delivering, the stage reminds it once and then ra
   | `resumed` | the task is terminal | `task closed` |
   | `nudge` | the step keyed by `source_seq` is no longer in `next_steps` | `step done` |
   | `recovered`, `denied`, `req`, `verdict` | never | — |
+
+  Only the producer's small `verdict` notices are exempt from the label table: their delay is deliberate inbox
+  discipline, so review, supersession or task closure must not erase their facts before the batch is sent. A
+  producer-bound `delivered` review request and a producer-bound `supervision` dispute opening are not small copies
+  and take their rows like any other addressee — a `delivered` request drops when the delivery is reviewed or the
+  task closes, and a `supervision` opening drops `superseded` once newer work lands, since `backlot dispute` would
+  refuse a dead opening. The addressee/dead-role check applies to all of them.
 
   A dropped message counts as handled in the notices' dedup set — it is never re-queued — while staying out of the
   outbox and the nudge pass's idle count, and it is never marked `message.delivered`. Messages without a
@@ -303,7 +323,7 @@ A permission prompt follows the approval policy. Rate-limit and connection-error
 Screen patterns are the fallback, not the source. A Claude role launches with
 `--settings roles/<role>/claude-settings.json` — one session-only settings layer holding `hooks` and a `permissions.deny`
 entry for `AskUserQuestion` (no env) — wiring eight events (`UserPromptSubmit`, `PreToolUse`, `PostToolUse`, `PostToolUseFailure`, `PermissionRequest`,
-`Notification`, `Stop`, `StopFailure`) to `backlot hook --file roles/<role>/signals.jsonl`. The command is the running
+`Notification`, `Stop`, `StopFailure`) to `backlot hook --runner claude --file roles/<role>/signals.jsonl`. The command is the running
 binary's own absolute path, shell-quoted, and both files are rewritten on every start and resume — the settings
 fresh, the signals truncated — so a moved binary or directory heals on the next launch. The sink appends one compact
 line per event — `ts_ms`, the event, `session_id`, the notification or error type, and for a `PermissionRequest` the

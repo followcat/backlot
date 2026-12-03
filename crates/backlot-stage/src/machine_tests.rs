@@ -219,7 +219,7 @@ fn studio_new_machine_records_the_machine() {
 fn studio_new_machine_needs_a_name() {
     let (scratch, env) = scratch();
     let cast = fixture(&scratch, "cast.toml", CAST_TOML);
-    let err = crate::cli::run(
+    let err = crate::cli_testkit::run_no_role_ancestor(
         &[
             "studio".into(),
             "new".into(),
@@ -456,7 +456,7 @@ fn studio_new_refuses_a_bad_machine_name() {
     let (scratch, env) = scratch();
     let cast = fixture(&scratch, "cast.toml", CAST_TOML);
     for arg in ["--machine=", "--machine=host-b/t7"] {
-        let err = crate::cli::run(
+        let err = crate::cli_testkit::run_no_role_ancestor(
             &[
                 "studio".into(),
                 "new".into(),
@@ -502,7 +502,7 @@ fn studio_new_refuses_bin_for_machine_studio() {
         if dry {
             args.push("--dry-run".into());
         }
-        let err = crate::cli::run(&args, &env).unwrap_err();
+        let err = crate::cli_testkit::run_no_role_ancestor(&args, &env).unwrap_err();
         assert!(
             matches!(err, crate::cli::Fail::Refused(ref m) if m.contains("reserved")),
             "dry={dry}: {err:?}"
@@ -549,7 +549,7 @@ fn studio_new_machine_runs_handshake_and_install_flag() {
         mm_core.socket.to_string_lossy().into_owned(),
     );
 
-    let err = crate::cli::run(
+    let err = crate::cli_testkit::run_no_role_ancestor(
         &[
             "studio".into(),
             "new".into(),
@@ -572,7 +572,7 @@ fn studio_new_machine_runs_handshake_and_install_flag() {
     assert!(msg.contains("add --install"), "{msg}");
     assert!(msg.contains("backlot machine install host-b"), "{msg}");
 
-    let dry_err = crate::cli::run(
+    let dry_err = crate::cli_testkit::run_no_role_ancestor(
         &[
             "studio".into(),
             "new".into(),
@@ -591,7 +591,7 @@ fn studio_new_machine_runs_handshake_and_install_flag() {
     .unwrap_err();
     assert_eq!(dry_err.message(), msg);
 
-    let wiz_err = crate::cli::run(
+    let wiz_err = crate::cli_testkit::run_no_role_ancestor(
         &[
             "studio".into(),
             "new".into(),
@@ -620,7 +620,7 @@ fn studio_new_machine_runs_handshake_and_install_flag() {
         "HC_SOCKET".into(),
         miss_core.socket.to_string_lossy().into_owned(),
     );
-    let miss_err = crate::cli::run(
+    let miss_err = crate::cli_testkit::run_no_role_ancestor(
         &[
             "studio".into(),
             "new".into(),
@@ -645,7 +645,7 @@ fn studio_new_machine_runs_handshake_and_install_flag() {
         "HC_SOCKET".into(),
         ok_core.socket.to_string_lossy().into_owned(),
     );
-    crate::cli::run(
+    crate::cli_testkit::run_no_role_ancestor(
         &[
             "studio".into(),
             "new".into(),
@@ -764,7 +764,7 @@ fn studio_new_machine_runs_handshake_and_install_flag() {
             ),
         ]),
     };
-    crate::cli::run(
+    crate::cli_testkit::run_no_role_ancestor(
         &[
             "studio".into(),
             "new".into(),

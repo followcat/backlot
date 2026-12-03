@@ -144,8 +144,9 @@ fn format_audit_acceptance(
         "\n## Verdict command and evidence rule\n\n\
          Record your verdict ONLY with `backlot verdict` (never `backlot deliver`):\n\
          - Pass: `backlot verdict --verdict pass --report <file|->`\n\
-         - Changes requested: `backlot verdict --verdict changes-requested --report <file|-> --findings <findings.json>`\n\n\
-         Every blocking `changes-requested` verdict requires at least one finding in `--findings` carrying concrete `evidence` (`{command, output}`, `{check, output}`, `{reproduction}`, or `{acceptance, code}`). Advisory observations belong in `--report`.\n",
+         - Changes requested: `backlot verdict --verdict changes-requested --report <file|-> [--findings <findings.json>]`\n\
+         A `--report -` body may carry one fenced `findings-json` block instead of `--findings` (at most one; the two sources are exclusive; a block in a file-backed report is ordinary text).\n\n\
+         Every blocking `changes-requested` verdict requires at least one finding in `--findings` or that block carrying concrete `evidence` (`{command, output}`, `{check, output}`, `{reproduction}`, or `{acceptance, code}`). Advisory observations belong in `--report`.\n",
     );
     out
 }

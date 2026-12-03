@@ -109,7 +109,7 @@ fn an_actor_cannot_correct_a_verdict() {
         msg,
         "role 'actor-t2-c1' cannot do this; the user, the producer or the director can"
     );
-    let json = ok(&env, "status --json");
+    let json = ok(&env, "status --json --full");
     let v: serde_json::Value = serde_json::from_str(&json).unwrap();
     assert_eq!(v["corrections"].as_array().unwrap().len(), 0);
 }

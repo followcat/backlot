@@ -13,7 +13,7 @@ use backlot_model::state::replay;
 use backlot_model::summary::{RoleProgress, RoleRunning, Work};
 use backlot_model::testkit::*;
 
-use crate::cli::{Env, Fail, run};
+use crate::cli::{Env, Fail};
 use crate::cli_testkit::*;
 use crate::live::{LiveView, from_summary, read_fresh, write};
 use crate::liveness::{Evidence, ObserveInput};
@@ -27,7 +27,7 @@ fn args(s: &str) -> Vec<String> {
 
 fn argv_ok(env: &Env, argv: &[&str]) -> String {
     let owned: Vec<String> = argv.iter().map(|s| (*s).to_string()).collect();
-    match run(&owned, env) {
+    match crate::cli_testkit::run_no_role_ancestor(&owned, env) {
         Ok(out) => out,
         Err(Fail::Usage(m)) => panic!("usage error on '{argv:?}': {m}"),
         Err(Fail::Refused(m) | Fail::Core(m) | Fail::Unavailable(m)) => {
@@ -93,7 +93,7 @@ fn progress_cli_requires_role_env_and_appends_normalized_event() {
             base_env.vars["BACKLOT_STATE_DIR"].clone(),
         )]),
     };
-    let err = match run(&args("progress hi"), &no_env) {
+    let err = match crate::cli_testkit::run_no_role_ancestor(&args("progress hi"), &no_env) {
         Err(Fail::Usage(m)) => m,
         other => panic!("expected Fail::Usage outside role env, got {other:?}"),
     };
@@ -114,7 +114,7 @@ fn progress_cli_requires_role_env_and_appends_normalized_event() {
 
     // Only BACKLOT_ROLE set (non-hollywood) -> missing BACKLOT_STUDIO.
     no_env.vars.insert("BACKLOT_ROLE".into(), "producer".into());
-    let err = match run(&args("progress hi"), &no_env) {
+    let err = match crate::cli_testkit::run_no_role_ancestor(&args("progress hi"), &no_env) {
         Err(Fail::Usage(m)) => m,
         other => panic!("expected Fail::Usage without BACKLOT_STUDIO, got {other:?}"),
     };
@@ -520,7 +520,10 @@ fn progress_kind_flag_records_the_kind_and_refuses_an_unknown_one() {
     );
     assert!(out.contains("role.progress"), "{out}");
 
-    let err = match run(&args("progress --kind hunch hi"), &role_env) {
+    let err = match crate::cli_testkit::run_no_role_ancestor(
+        &args("progress --kind hunch hi"),
+        &role_env,
+    ) {
         Err(Fail::Usage(m)) => m,
         other => panic!("expected a usage error for an unknown kind, got {other:?}"),
     };
@@ -541,8 +544,9 @@ fn progress_kind_flag_records_the_kind_and_refuses_an_unknown_one() {
     ));
 }
 
-/// `status --json` carries the role's newest notes under
-/// `recent_progress`, newest first.
+/// `status --json --full` carries the role's newest notes under
+/// `recent_progress`, newest first; the default view drops that trail
+/// and keeps the role's latest `progress` note.
 #[test]
 fn status_json_carries_recent_progress() {
     let (scratch, base_env) = scratch();
@@ -588,7 +592,7 @@ fn status_json_carries_recent_progress() {
         &["progress", "--kind", "milestone", "tests pass"],
     );
 
-    let json = ok(&base_env, "status --json");
+    let json = ok(&base_env, "status --json --full");
     let v: serde_json::Value = serde_json::from_str(&json).unwrap();
     let trail = v["roles"]["producer"]["recent_progress"]
         .as_array()
@@ -603,4 +607,13 @@ fn status_json_carries_recent_progress() {
         trail[2].get("kind").is_none(),
         "a plain note writes no kind: {json}"
     );
+
+    // The default view drops the trail but keeps the latest note.
+    let plain = ok(&base_env, "status --json");
+    let p: serde_json::Value = serde_json::from_str(&plain).unwrap();
+    assert!(
+        p["roles"]["producer"].get("recent_progress").is_none(),
+        "default kept the trail: {plain}"
+    );
+    assert_eq!(p["roles"]["producer"]["progress"]["text"], "tests pass");
 }

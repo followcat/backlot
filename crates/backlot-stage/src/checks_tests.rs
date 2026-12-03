@@ -3,7 +3,7 @@
 //! duplicates, empty commands, zero timeouts and dangerous
 //! environment names are usage errors that create nothing.
 
-use crate::cli::{Env, Fail, run};
+use crate::cli::{Env, Fail};
 use crate::cli_testkit::*;
 use crate::store;
 use backlot_model::{Event, EventKind};
@@ -34,7 +34,7 @@ fn new_studio(env: &Env, scratch: &Scratch, cast: &str) -> Result<Vec<Event>, St
     .iter()
     .map(|s| s.to_string())
     .collect();
-    match run(&args, env) {
+    match crate::cli_testkit::run_no_role_ancestor(&args, env) {
         Ok(_) => {
             let (events, _) = store::load_events(&store::studio_dir(&scratch.dir, "acme-shop"))
                 .expect("load events");

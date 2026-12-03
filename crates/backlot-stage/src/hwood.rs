@@ -285,7 +285,23 @@ pub(crate) fn approve(
     decision: ApprovalDecision,
     scope: crate::args::ApprovalScope,
 ) -> Result<String, Fail> {
-    crate::proc_guard::check_cli_gate(
+    approve_with_ancestry(
+        common,
+        env,
+        decision,
+        scope,
+        &crate::proc_guard::ProcessAncestry::real(),
+    )
+}
+
+pub(crate) fn approve_with_ancestry(
+    common: &Common,
+    env: &Env,
+    decision: ApprovalDecision,
+    scope: crate::args::ApprovalScope,
+    ancestry: &crate::proc_guard::ProcessAncestry,
+) -> Result<String, Fail> {
+    ancestry.check_cli_gate(
         crate::proc_guard::CliVerb::Approve { person: HOLLYWOOD },
         common,
         env,
@@ -457,7 +473,12 @@ pub fn mirror_tell(base: &Path, by: &EventBy, studio: &str, file: &Path) -> Resu
 }
 
 /// `hollywood`/`card`/`tell hollywood` — the overseer-ledger commands.
-pub fn run(common: Common, cmd: Cmd, env: &Env) -> Result<String, Fail> {
+pub(crate) fn run_with_ancestry(
+    common: Common,
+    cmd: Cmd,
+    env: &Env,
+    ancestry: &crate::proc_guard::ProcessAncestry,
+) -> Result<String, Fail> {
     match cmd {
         Cmd::TellHollywood {
             ref source,
@@ -494,7 +515,7 @@ pub fn run(common: Common, cmd: Cmd, env: &Env) -> Result<String, Fail> {
         Cmd::Hollywood(HollywoodCmd::Setup {
             ref cfg,
             force_offline,
-        }) => crate::hsetup::hsetup(&common, env, cfg, force_offline),
+        }) => crate::hsetup::hsetup(&common, env, cfg, force_offline, ancestry),
         Cmd::Hollywood(HollywoodCmd::Switch {
             ref runner,
             ref model,
@@ -513,12 +534,13 @@ pub fn run(common: Common, cmd: Cmd, env: &Env) -> Result<String, Fail> {
             force,
             no_wait,
             json,
+            ancestry,
         ),
         Cmd::Hollywood(HollywoodCmd::SwitchCancel { json }) => {
-            crate::hswitch_verbs::cancel_local(&common, env, json)
+            crate::hswitch_verbs::cancel_local(&common, env, json, ancestry)
         }
         Cmd::Hollywood(HollywoodCmd::SwitchStatus { json }) => {
-            crate::hswitch_verbs::status_local(&common, env, json)
+            crate::hswitch_verbs::status_local(&common, env, json, ancestry)
         }
         Cmd::Hollywood(HollywoodCmd::Coach {
             to,
@@ -531,8 +553,10 @@ pub fn run(common: Common, cmd: Cmd, env: &Env) -> Result<String, Fail> {
         }
         Cmd::Card(CardCmd::List) => crate::hwood_read::card_list(&common, env),
         Cmd::Card(CardCmd::Show { id }) => crate::hwood_read::card_show(&common, env, id),
-        Cmd::Card(CardCmd::Apply { id }) => card_apply(&common, env, id),
-        Cmd::Card(CardCmd::Cancel { id, ref reason }) => card_cancel(&common, env, id, reason),
+        Cmd::Card(CardCmd::Apply { id }) => card_apply(&common, env, id, ancestry),
+        Cmd::Card(CardCmd::Cancel { id, ref reason }) => {
+            card_cancel(&common, env, id, reason, ancestry)
+        }
         _ => unreachable!("hwood::run handles only overseer commands"),
     }
 }

@@ -516,7 +516,7 @@ fn the_studio_name_rule_is_named() {
     let (_scratch, env) = scratch();
     let env = free(&env);
     // The refusal names the rule.
-    let err = crate::cli::run(
+    let err = crate::cli_testkit::run_no_role_ancestor(
         &[
             "studio".into(),
             "new".into(),
@@ -535,10 +535,14 @@ fn the_studio_name_rule_is_named() {
     assert!(err.message().contains("[a-z0-9_-]{1,16}"), "{err:?}");
 
     // `studio new`'s own help carries it.
-    let help = crate::cli::run(&["studio".into(), "new".into(), "--help".into()], &env).unwrap();
+    let help = crate::cli_testkit::run_no_role_ancestor(
+        &["studio".into(), "new".into(), "--help".into()],
+        &env,
+    )
+    .unwrap();
     assert!(help.contains("[a-z0-9_-]{1,16}"), "{help}");
     // `propose studio-new`'s help carries it.
-    let help = crate::cli::run(
+    let help = crate::cli_testkit::run_no_role_ancestor(
         &["hollywood".into(), "propose".into(), "--help".into()],
         &env,
     )

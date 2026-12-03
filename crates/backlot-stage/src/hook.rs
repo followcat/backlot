@@ -578,6 +578,19 @@ fn run_io_inner(
                 let _ = stdout.flush();
                 return ExitCode::SUCCESS;
             }
+            if let Some(reason) =
+                crate::readonly_hook::pinned_cargo_refusal(runner_name, &payload, env)
+            {
+                if let (Some(f), Some(l)) = (file, line) {
+                    append(&f, &l);
+                }
+                if let Some((f, l)) = capture {
+                    append(&f, &l);
+                }
+                let _ = writeln!(stdout, "{}", pre_tool_decision_json("deny", reason));
+                let _ = stdout.flush();
+                return ExitCode::SUCCESS;
+            }
             if crate::guard_shell::line_is_remote_only(cmd_line) {
                 if let (Some(f), Some(l)) = (file, line) {
                     append(&f, &l);

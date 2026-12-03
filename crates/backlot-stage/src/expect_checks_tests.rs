@@ -9,7 +9,7 @@ use std::time::Duration;
 use crate::checkrun;
 use crate::checks;
 use crate::checkwork;
-use crate::cli::{Env, Fail, run};
+use crate::cli::{Env, Fail};
 use crate::cli_testkit::*;
 use crate::store;
 

@@ -51,6 +51,33 @@ where the protocol or wiring is uncertain, backlot relies on the step-1 auto-ans
 | cursor-agent | `beforeShellExecution` in the workdir's `.cursor/hooks.json` | `{"permission":"allow","user_message":"provably read-only command"}` | Yes in the bundled hook implementation; auto-answer remains the fallback where project hooks are unavailable |
 | agy | `PreToolUse` in `.agents/hooks.json` | `{"decision":"allow"}` | Yes — measured hook protocol: empty stdout or this decision allows, while `deny` blocks. agy roles already run with `toolPermission: always-proceed`, so the important fail-safe is that backlot never emits `deny` for a read-only command |
 
+Declared cargo checks can also pin one Rust toolchain context. When every cargo `fmt`/`test`/`clippy`
+check that mentions `RUSTUP_TOOLCHAIN` and `CARGO_TARGET_DIR` agrees on the same values and cargo path,
+actor launches receive those two variables (with `$HOME` expanded) and the conventional `$HOME/.cargo/bin`
+directory on `PATH` after the role shim. Fixed roles receive neither the overlay nor any new cargo
+permission rule. Plain `cargo …` therefore keeps the shim and the runner's existing benign-cargo rule.
+The same derived context also recognizes the exact env-prefixed absolute-cargo form for `fmt`, `test`
+and `clippy` inside the actor work area; extra env assignments, wrappers, chained commands, other cargo
+verbs and non-cargo commands do not match.
+
+For hub actors, Claude Code, Command Code, Devin, cursor-agent and agy share the hook classifier that
+auto-allows only those exact pinned shapes, or plain pinned cargo under the exact prepared environment.
+Command Code additionally receives exact native `Shell(<pinned prefix>:*)` rules and plain
+`cargo fmt|test|clippy` verb prefixes because its hook-allow path is uncertain. Because cmd's native
+prefix rules cannot express a missing argument or a cwd, the cmd pre-tool hook refuses a recognized
+plain or pinned cargo shape outside the actor work area, with a path/config selector such as
+`--manifest-path` or `--target-dir`, or (for plain cargo) without the pinned launch environment. That
+hard refusal is the enforcement complement of cmd's cwd-blind native prefixes, not a user approval.
+It applies only to hub actor roles in a studio with one consistent pin: an unpinned studio, a fixed
+role, a readonly actor or a machine role gets no cargo decision from this hook and keeps its previous
+prompt/allow behavior. Claude's hook command passes `--runner claude`, so Claude shares both the
+auto-allow classifier and the same hard-refusal enforcement for recognized cargo shapes. Machine
+actors receive the same launch
+environment using the machine's own probed `HOME`, but exact-command hook auto-allow and refusal stay
+hub-only because a machine role has no local ledger. Codex and OpenCode have no proven permission-hook
+allow path in the table above; cline already runs its measured local-approval mode rather than
+interactive permission prompts.
+
 Screen detection exists only on the followcat core and covers each agent partially (`docs/screen-status.md` in that core).
 On official hc, an agent that does not report status has none, so the stage's own screen sampling matters there. Running
 backlot on official hc is intended but has not been verified.
