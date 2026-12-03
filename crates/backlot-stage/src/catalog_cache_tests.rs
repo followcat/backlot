@@ -7,10 +7,13 @@ use std::path::{Path, PathBuf};
 use backlot_model::event::{
     ActorIdentity, Candidate, DesignGate, EventKind, ProgressKind, RoleConfigs, StudioMode,
 };
+use backlot_model::req_wire::CAT_DOC_NAME;
 use backlot_model::{Event, EventBy, NewEvent};
 
-use crate::catalog_doc::build_catalog;
+use crate::catalog_doc::{Publisher, build_catalog};
 use crate::cli::Env;
+use crate::daemon::Stage;
+use crate::doc_req_fake_core::FakeCore;
 use crate::store::{self, LedgerPerfSnapshot, LedgerReadStats};
 use crate::studio_list::archived_for_base;
 use crate::test_support::TestDir;
@@ -364,4 +367,50 @@ fn archive_add_and_remove_change_membership_without_rereading_unchanged_ledgers(
     assert_eq!(stats.opens, 0);
     assert_eq!(stats.bytes_read, 0);
     assert_eq!(stats.events_parsed, 0);
+}
+
+#[tokio::test]
+async fn publisher_compares_content_and_cas_publishes_only_when_the_catalog_changes() {
+    let root = TestDir::new("backlot-cat-publish");
+    let base = root.join("state");
+    let env = env_for(&root);
+    seed_live(&base, "acme-live", "live", 2_000);
+
+    let core = FakeCore::spawn(root.join("hc.sock")).await;
+    let client = core.client().await;
+    let mut stage = Stage::for_test(client.clone());
+    stage.base = base.clone();
+    stage.state_dir = base.to_string_lossy().into_owned();
+    stage.env_vars = env.vars.clone();
+    let mut publisher = Publisher::with_runners("core-test".into(), Vec::new());
+
+    assert!(
+        publisher
+            .publish_if_changed(&client, &stage, 10_000)
+            .await
+            .unwrap()
+    );
+    assert_eq!(core.doc_writes(CAT_DOC_NAME), 1);
+    assert!(
+        !publisher
+            .publish_if_changed(&client, &stage, 11_000)
+            .await
+            .unwrap()
+    );
+    assert_eq!(core.doc_writes(CAT_DOC_NAME), 1);
+
+    seed_live(&base, "acme-newer", "newer", 3_000);
+    assert!(
+        publisher
+            .publish_if_changed(&client, &stage, 12_000)
+            .await
+            .unwrap()
+    );
+    assert_eq!(core.doc_writes(CAT_DOC_NAME), 2);
+    let (_, value) = core.doc(CAT_DOC_NAME).unwrap();
+    let published: backlot_model::req_wire::CatalogDoc = serde_json::from_value(value).unwrap();
+    assert_eq!(
+        published.default_cast.unwrap().producer.model,
+        "model-newer"
+    );
 }
