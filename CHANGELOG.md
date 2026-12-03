@@ -10,6 +10,10 @@ v0.1.20), see [hc-tui's changelog](https://github.com/followcat/hc-tui/blob/main
 
 ## Unreleased
 
+### Changed
+
+- **Studio role peeks open on the bottom of the live screen.** The read-only peek now uses the studio's Deco frame, shows the rows and columns that fit with scroll keys and wheel control, marks cut rows, and keeps prompt answers plus open-as-tab and close keys on its footer.
+
 ## 0.6.15 — 2026-12-03
 
 ### Added

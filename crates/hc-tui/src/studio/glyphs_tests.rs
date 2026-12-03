@@ -88,6 +88,15 @@ fn every_glyph_is_single_width() {
             "East_Asian_Width must stay Neutral (not Ambiguous) for {ch:?}"
         );
     }
+    // The peek scroll triangles are ambiguous-width geometric shapes, but
+    // the design pins their terminal cell width to one column.
+    for ch in ['▲', '▼'] {
+        assert_eq!(
+            UnicodeWidthChar::width(ch),
+            Some(1),
+            "peek scroll glyph {ch:?}"
+        );
+    }
 }
 
 /// Only `working` animates — every other state is fixed across all
