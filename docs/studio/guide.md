@@ -731,7 +731,12 @@ user-owned prompt, `t`/`i` (and `r` on open asks) start targeted inline compose 
 `/tell <role> `, `x` acknowledges an open ask, `w` recasts a quota/error role, `+`/`-` raise/lower a
 task's priority, `s`/`f` start the stage/finish the studio, `c` switches collapsed/expanded, `q`
 closes, `?` opens help, and `Esc` unwinds one level (`Compose` / `RowActions` → `InsideStudio` →
-`Studios` when ≥ 2 studios exist → `Terminal` or close over an overlay). Prefix chords (`Ctrl+B
+`Studios` when ≥ 2 studios exist → `Terminal` or close over an overlay). In studio chrome the
+role peek is one read-only Deco window sized to the live terminal and anchored on its bottom rows;
+`↑`/`↓`, `PgUp`/`PgDn`, `Home`/`End`, the wheel and (when columns are cut) `←`/`→` move that
+window, border counters count hidden rows above or below, a dim `›` marks a row cut at the right,
+and the bottom border carries the prompt/open/close keys. Plain and Herdr chrome keep the classic
+peek unchanged. Prefix chords (`Ctrl+B
 y/t/a`) and direct `Alt+L` / `Alt+Y` / `Alt+arrows` chords switch between regions cleanly without
 trapping.
 
