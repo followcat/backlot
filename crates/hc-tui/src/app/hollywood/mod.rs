@@ -342,6 +342,33 @@ impl App {
         }
     }
 
+    /// The studio a compose line opened from the current selection is
+    /// about — a role, prompt, card or other studio-scoped Call Sheet
+    /// row. `None` for a general Hollywood row, so a line composed with
+    /// no studio context stays unprefixed.
+    pub(crate) fn compose_studio_for_selection(&self) -> Option<crate::studio::StudioKey> {
+        let target = self.hollywood.selected.clone()?;
+        if let Target::Card(id) = &target {
+            let machines = self.panel_summaries();
+            return crate::hollywood::local_summary(&machines)
+                .and_then(|s| s.hollywood.as_ref())
+                .and_then(|h| h.cards.iter().find(|c| &c.id == id))
+                .map(|c| crate::studio::StudioKey::local(&c.studio));
+        }
+        target.studio().cloned()
+    }
+
+    /// Point the compose target at the studio the current selection is
+    /// about, so a `tell hollywood` opened from a studio row arrives
+    /// `[<studio>] …`. A general Hollywood row resets the target, so a
+    /// message composed with no studio context stays unprefixed.
+    pub(crate) fn scope_compose_to_selection(&mut self) {
+        self.hollywood.compose_target = match self.compose_studio_for_selection() {
+            Some(key) => crate::hollywood::ComposeTarget::Studio(key),
+            None => crate::hollywood::ComposeTarget::Hollywood,
+        };
+    }
+
     /// Sync `hollywood.history` from `HollywoodSummary.exchange`.
     pub(crate) fn sync_hollywood_history(&mut self) {
         let machines = self.panel_summaries();

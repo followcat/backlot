@@ -140,7 +140,9 @@ confirm and shows a notice saying `READY` comes back when the studio gets new wo
 studio's frame/chip, ready teal turns muted `held`, while `f` on the frame still arms finish); on a **decision** row `o` opens `design/v<N>.md` in the `Design` Reader (`backlot report show --file …`), `r`
 focuses producer reply (or runs `backlot design open` on `SuggestSkip`), and `a` opens the shared confirm
 dialog naming mode (`sign off` vs `skip`) + frozen file (`design/v<N>-final.md` / `design/v<N>.md`)
-before running `backlot design sign [--skip]`. `i` opens the `tell hollywood` line, `n` opens the new-studio wizard (the bar
+before running `backlot design sign [--skip]`. `i` opens the `tell hollywood` line — opened on a
+studio's row (a role, prompt or card) it is scoped to that studio and leaves as `[<studio>] …`, while
+a line opened from a general Hollywood row is unprefixed — `n` opens the new-studio wizard (the bar
 collapses first), `?` opens this help, `Esc` or the toggle collapses the bar. A prompt,
 stage or finish action on a remote machine runs there through the shared RPC connection —
 never SSH, never a local spawn; cards and `tell` run on the local core. The bar owns those
@@ -514,7 +516,8 @@ backlot tell hollywood --about acme-shop "change the producer runner"
 ```
 
 `--about <studio>` scopes your line to one existing studio, finished studios included; it is
-deliberately separate from `--studio`, so `BACKLOT_STUDIO` can never scope a line by accident. A
+deliberately separate from `--studio`, so `BACKLOT_STUDIO` can never scope a line by accident. The
+Call Sheet's own `i` line scopes itself the same way when it is opened on a studio's row. A
 studio on another machine is named `<machine>/<studio>` (for example `host-b/acme-shop`), the same
 machine-qualified form the client derives from the chip's `StudioKey`; the display spelling
 `acme-shop · host-b` is accepted too. `--about` is valid only for `tell hollywood`. A scoped line

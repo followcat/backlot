@@ -12,6 +12,7 @@ v0.1.20), see [hc-tui's changelog](https://github.com/followcat/hc-tui/blob/main
 
 ### Fixed
 
+- **A reply about a studio keeps its studio.** A `tell hollywood` line opened on a studio's Call Sheet row (a role, prompt or card) now goes out as `--about <studio>`, so Hollywood reads it as `[<studio>] …` and acts on that studio instead of taking it as a general instruction. A line composed from a general Hollywood row stays unprefixed.
 - **A recast card can name a live actor again.** `backlot hollywood propose recast --person actor-<task>-c<n>` was refused with `no fixed role …` even though the guide documents actor keys for recast cards. It now accepts the actor the task's newest cast minted, the same rule `backlot recast --person actor-…` runs, and still refuses an unknown key.
 - **Hollywood can dry-run a cast change again.** `studio cast set --file … --dry-run` is read-only, so it is allowed from any role — Hollywood's rules want the diff before it proposes a cast card. Applying a cast change still refuses every non-person caller.
 
