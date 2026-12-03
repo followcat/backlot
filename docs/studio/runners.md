@@ -20,7 +20,8 @@ measured on 2026-11-11, cmd on 2026-11-13 (hooks measured on 1.93.0 on 2026-11-2
 omp keeps its SQLite stores under `PI_CODING_AGENT_DIR`; the adapter gives each role its own
 `roles/<role>/omp-agent` and symlinks the user's `~/.omp/agent/models.yml` into it. Two live TUI
 sessions on one `agent.db` fail with `SQLiteError: database is locked` (measured on 19.4.1), so
-this is what lets several omp roles run on one machine.
+this is what lets several omp roles run on one machine. A `readonly` role also denies
+`write`/`edit`/`apply_patch`/`ast_edit` and drops the actor's commit rules.
 
 ## Capabilities
 

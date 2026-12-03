@@ -16,7 +16,7 @@ fn thinking_maps_none_to_off() {
 
 #[test]
 fn config_yaml_is_fail_closed() {
-    let yaml = config_yaml("actor-t1-c1", &[]);
+    let yaml = config_yaml("actor-t1-c1", &[], false);
     assert!(yaml.contains("approvalMode: yolo"), "{yaml}");
     // The measured schema is `match`/`approval`; `pattern`/`action`
     // parses but omp ignores it, so every command prompts.
@@ -72,7 +72,7 @@ fn plan_carries_the_prompt_on_fresh_and_resume() {
 
 #[test]
 fn director_rules_include_merge_never_branch() {
-    let yaml = config_yaml("director", &[]);
+    let yaml = config_yaml("director", &[], false);
     assert!(yaml.contains("match: \"git merge*\""), "{yaml}");
     assert!(!yaml.contains("match: \"git branch*\""), "{yaml}");
 }
@@ -84,7 +84,7 @@ fn declared_checks_become_patterns() {
         "cargo fmt --check",
         600,
     )];
-    let yaml = config_yaml("actor-t1-c1", &checks);
+    let yaml = config_yaml("actor-t1-c1", &checks, false);
     assert!(yaml.contains("match: \"cargo fmt --check*\""), "{yaml}");
 }
 
@@ -205,6 +205,7 @@ fn plan_sets_the_private_agent_dir_from_home() {
         compact_tokens: None,
     };
     let launch = plan(&identity, &ctx).unwrap();
+    assert_eq!(launch.env.get("NO_PROXY").map(String::as_str), Some("*"));
     assert_eq!(
         launch.env.get("PI_CODING_AGENT_DIR").map(String::as_str),
         Some("/home/user/state/studios/acme-shop/roles/producer/omp-agent")
@@ -217,4 +218,14 @@ fn plan_sets_the_private_agent_dir_from_home() {
         agent.shared_models,
         std::path::Path::new("/home/user/.omp/agent/models.yml")
     );
+}
+
+#[test]
+fn readonly_denies_writes_and_actor_commits() {
+    let yaml = config_yaml("actor-t1-c1", &[], true);
+    for tool in ["write", "edit", "apply_patch", "ast_edit"] {
+        assert!(yaml.contains(&format!("{tool}: deny")), "{tool} in {yaml}");
+    }
+    assert!(!yaml.contains("match: \"git add*\""), "{yaml}");
+    assert!(!yaml.contains("match: \"git commit*\""), "{yaml}");
 }

@@ -10,6 +10,13 @@ v0.1.20), see [hc-tui's changelog](https://github.com/followcat/hc-tui/blob/main
 
 ## Unreleased
 
+## 0.6.21 — 2026-12-04
+
+### Fixed
+
+- **omp supports the `readonly` profile.** A read-only actor now runs on omp too: its overlay denies `write`, `edit`, `apply_patch` and `ast_edit`, and drops the actor's `git add`/`git commit` rules, so an audit cannot write through the new runner.
+- **omp starts behind an inherited HTTP proxy.** Its startup auth/model discovery sat in `discoverAuthStorage` for minutes while the machine env carried `HTTPS_PROXY`; the adapter now sets `NO_PROXY=*` (and `no_proxy=*`) for omp, whose fetches reach the provider directly (measured: a 25 s start and a completed turn).
+
 ## 0.6.20 — 2026-12-04
 
 ### Fixed
