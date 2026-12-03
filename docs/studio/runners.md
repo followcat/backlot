@@ -17,6 +17,11 @@ measured on 2026-11-11, cmd on 2026-11-13 (hooks measured on 1.93.0 on 2026-11-2
 | Folder trust | Dialog on first use inside a git repository — not seen in a plain folder — cursor on "No, exit": Down, then Enter, and the answer is saved in the user's Claude config. Keys sent as the dialog first paints are lost or can end the runner, so the stage waits 2 s and paces its keys | Dialog unless `-c 'projects={"<cwd>"={trust_level="trusted"}}'` is passed, which saves nothing | `--respect-workspace-trust false` | None seen | `--trust` skips the `⚠ Workspace Trust Required` dialog; the marker lands in the role's own `CURSOR_DATA_DIR/projects/<slug>/.workspace-trusted` | `--trust` skips `Do you trust the files in this folder?` (it only creates `projects/<slug>/`); an empty cwd auto-trusts. If seen, the stage never answers — it raises instead | None seen — a role's work area sits inside an existing repository | launch handles: `--settings` `trustedWorkspaces` = the work area (exact path; the global settings are untouched; measured on 1.5.18 on 2026-11-27) | None seen |
 | hc status (OSC 7501) | `done` seen | `idle` seen | Not measured | `idle` seen | None — no `]7501;` bytes in a full-session typescript, `status: null` throughout | None — no `]7501;` bytes in a typescript capture; hc's screen source still classifies idle/working/blocked(permission) fine | None — `hc get` showed `agent: null`; the stage's screen markers carry the role (S14a) | Native OSC 7501 (`app: "antigravity"`): `idle` on composer, `working` during turns and backgrounded tasks, `done` (with `msg`) after a turn, `blocked` with `kind: "permission"` or `"question"` (`waiting_for_person: false`) | Not measured |
 
+omp keeps its SQLite stores under `PI_CODING_AGENT_DIR`; the adapter gives each role its own
+`roles/<role>/omp-agent` and symlinks the user's `~/.omp/agent/models.yml` into it. Two live TUI
+sessions on one `agent.db` fail with `SQLiteError: database is locked` (measured on 19.4.1), so
+this is what lets several omp roles run on one machine.
+
 ## Capabilities
 
 One row per runner, generated from `RunnerCaps` in `backlot-model` — the stage reads the same facts,

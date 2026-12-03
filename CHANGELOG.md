@@ -10,6 +10,12 @@ v0.1.20), see [hc-tui's changelog](https://github.com/followcat/hc-tui/blob/main
 
 ## Unreleased
 
+## 0.6.20 — 2026-12-04
+
+### Fixed
+
+- **omp roles keep their own SQLite stores.** Two live omp TUI sessions on one `~/.omp/agent/agent.db` made the second exit `SQLiteError: database is locked`, so a cast or recast of several roles left them lost with `cannot resume — no session id to resume`. Each role now gets its own `PI_CODING_AGENT_DIR` (`roles/<role>/omp-agent`) with the user's `~/.omp/agent/models.yml` symlinked in, so concurrent roles run and the provider key stays one file.
+
 ## 0.6.19 — 2026-12-04
 
 ### Added

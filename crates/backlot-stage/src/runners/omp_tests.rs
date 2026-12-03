@@ -135,6 +135,7 @@ fn prepare_writes_the_overlay_and_session_tree() {
         config: dir.join("roles/producer/omp-config.yml"),
         config_content: "tools:\n  approvalMode: yolo\n".into(),
         sessions: dir.join("roles/producer/omp-sessions"),
+        agent: None,
     };
     assert!(!prepare(&prep).unwrap());
     assert_eq!(
@@ -151,4 +152,69 @@ fn prepare_writes_the_overlay_and_session_tree() {
             .mode();
         assert_eq!(mode & 0o777, 0o600);
     }
+}
+
+#[test]
+fn prepare_isolates_the_agent_store_and_links_models() {
+    let dir = crate::test_support::TestDir::new("bl-omp-agent");
+    let shared = dir.join("home/.omp/agent/models.yml");
+    std::fs::create_dir_all(shared.parent().unwrap()).unwrap();
+    std::fs::write(&shared, "providers: {}\n").unwrap();
+    let prep = OmpPrep {
+        config: dir.join("roles/producer/omp-config.yml"),
+        config_content: "tools:\n  approvalMode: yolo\n".into(),
+        sessions: dir.join("roles/producer/omp-sessions"),
+        agent: Some(OmpAgentDir {
+            dir: dir.join("roles/producer/omp-agent"),
+            shared_models: shared.clone(),
+        }),
+    };
+    assert!(!prepare(&prep).unwrap());
+    let agent = prep.agent.as_ref().unwrap();
+    assert_eq!(
+        std::fs::read_to_string(agent.dir.join("config.yml")).unwrap(),
+        "setupVersion: 3\n"
+    );
+    assert_eq!(
+        std::fs::read_link(agent.dir.join("models.yml")).unwrap(),
+        shared
+    );
+}
+
+#[test]
+fn plan_sets_the_private_agent_dir_from_home() {
+    let identity = ActorIdentity {
+        runner: "omp".into(),
+        runner_version: None,
+        model: "cline-pass/cline-pass/deepseek-v4.1-flash-1017".into(),
+        effort: Some("max".into()),
+        permission_profile: "worktree".into(),
+    };
+    let env = std::collections::BTreeMap::from([("HOME".into(), "/home/user".into())]);
+    let ctx = LaunchCtx {
+        terminal: "bl-s-t1",
+        cwd: "/home/user/acme-shop",
+        prompt: Some("begin"),
+        resume: None,
+        studio_dir: "/home/user/state/studios/acme-shop",
+        stage_env: &env,
+        role: "producer",
+        checks: &[],
+        answer_trust: true,
+        machine: false,
+        compact_tokens: None,
+    };
+    let launch = plan(&identity, &ctx).unwrap();
+    assert_eq!(
+        launch.env.get("PI_CODING_AGENT_DIR").map(String::as_str),
+        Some("/home/user/state/studios/acme-shop/roles/producer/omp-agent")
+    );
+    let Some(super::Prep::Omp(prep)) = launch.prep else {
+        panic!("omp prep");
+    };
+    let agent = prep.agent.expect("agent dir");
+    assert_eq!(
+        agent.shared_models,
+        std::path::Path::new("/home/user/.omp/agent/models.yml")
+    );
 }
