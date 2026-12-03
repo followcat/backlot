@@ -159,13 +159,18 @@ impl App {
         open: &mut bool,
     ) -> bool {
         const LIMIT: usize = 16;
+        let pane_started = Instant::now();
+        let mut handled = 1u64;
         let mut dirty = self.pane_event(first, self.now());
         for _ in 1..LIMIT {
             if !events.is_empty() || wake.is_some_and(|due| self.now() >= due) {
                 break;
             }
             match self.pane_rx.try_recv() {
-                Ok(ev) => dirty |= self.pane_event(ev, self.now()),
+                Ok(ev) => {
+                    handled += 1;
+                    dirty |= self.pane_event(ev, self.now());
+                }
                 Err(TryRecvError::Empty) => break,
                 Err(TryRecvError::Disconnected) => {
                     *open = false;
@@ -173,6 +178,13 @@ impl App {
                 }
             }
         }
+        self.probe
+            .pane_events
+            .fetch_add(handled, std::sync::atomic::Ordering::Relaxed);
+        self.probe.pane_event_ns.fetch_add(
+            pane_started.elapsed().as_nanos().min(u64::MAX as u128) as u64,
+            std::sync::atomic::Ordering::Relaxed,
+        );
         dirty
     }
 

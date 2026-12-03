@@ -64,6 +64,24 @@ pub struct Probe {
     pub panel_cache_misses: AtomicU64,
     pub hollywood_cache_hits: AtomicU64,
     pub hollywood_cache_misses: AtomicU64,
+    /// UI input events handled and the time spent dispatching them.
+    pub input_events: AtomicU64,
+    pub input_ns: AtomicU64,
+    /// Key context construction and repeat-plan resolution time.
+    pub key_context_ns: AtomicU64,
+    pub repeat_plan_ns: AtomicU64,
+    /// Pane events handled and the time spent applying them.
+    pub pane_events: AtomicU64,
+    pub pane_event_ns: AtomicU64,
+    /// Wake housekeeping and post-draw synchronization time.
+    pub housekeeping_ns: AtomicU64,
+    pub post_draw_sync_ns: AtomicU64,
+    /// Per-wake housekeeping, draw and post-draw time, indexed like `WAKE_NAMES`.
+    pub housekeeping_wake_ns: [AtomicU64; WAKE_KINDS],
+    pub draw_wake_ns: [AtomicU64; WAKE_KINDS],
+    pub post_draw_sync_wake_ns: [AtomicU64; WAKE_KINDS],
+    /// Frames composed on each wake kind, indexed like `WAKE_NAMES`.
+    pub frames_wake: [AtomicU64; WAKE_KINDS],
     /// VT cells copied into pane surfaces across all draws.
     pub cells_painted: AtomicU64,
     /// Visible-popup frame rebuilds and their cells for the legacy

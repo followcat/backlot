@@ -28,7 +28,8 @@ pub(super) struct Context {
 
 impl App {
     fn key_context(&self) -> Context {
-        Context {
+        let started = Instant::now();
+        let context = Context {
             mode: self.mode.clone(),
             prefix: self.prefix.armed(),
             help: self.help,
@@ -39,7 +40,12 @@ impl App {
             settings: self.settings.is_some(),
             panel: self.panel_focused(),
             hollywood: self.hollywood.expanded(),
-        }
+        };
+        self.probe.key_context_ns.fetch_add(
+            started.elapsed().as_nanos().min(u64::MAX as u128) as u64,
+            std::sync::atomic::Ordering::Relaxed,
+        );
+        context
     }
 
     /// Resolve a studio-navigation key when it owns the press: studio
@@ -114,6 +120,7 @@ impl App {
                     self.dead_pane_handoff();
                 }
                 let resulting = self.key_context();
+                let plan_started = Instant::now();
                 let plan = self.pane_leases.complete_press(
                     lease_key,
                     &key,
@@ -121,14 +128,23 @@ impl App {
                     Some(&resulting),
                     target,
                 );
+                self.probe.repeat_plan_ns.fetch_add(
+                    plan_started.elapsed().as_nanos().min(u64::MAX as u128) as u64,
+                    std::sync::atomic::Ordering::Relaxed,
+                );
                 self.execute_repeat(lease_key, key, plan, width);
                 true
             }
             Action::Repeat => {
                 let context = self.key_context();
+                let plan_started = Instant::now();
                 let plan = self
                     .pane_leases
                     .plan_repeat(lease_key, &key, Some(&context));
+                self.probe.repeat_plan_ns.fetch_add(
+                    plan_started.elapsed().as_nanos().min(u64::MAX as u128) as u64,
+                    std::sync::atomic::Ordering::Relaxed,
+                );
                 self.execute_repeat(lease_key, key, plan, width)
             }
             Action::Release => {

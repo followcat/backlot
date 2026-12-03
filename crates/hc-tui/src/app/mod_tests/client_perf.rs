@@ -1,202 +1,46 @@
-//! Realistic studio-chrome frame-cost measurement. Ignored in the
-//! normal suite because it uses wall-clock idle time.
+//! Realistic studio-chrome performance measurement. Ignored in the
+//! normal suite because it uses wall-clock time; its assertions cover
+//! scene validity and scheduling shape, not machine-dependent speed.
 
+use super::client_perf_scene::{
+    process_cpu_seconds, realistic_app, reset_probe, spawn_attach_driver,
+};
 use super::*;
-use crate::studio::StudioKey;
+use crate::app::input::TerminalKey;
+use hc_vt::{Action, Key, KeyInput, Mods};
 
-fn perf_summary() -> serde_json::Value {
-    let studios: Vec<_> = (1..=9)
-        .map(|n| {
-            serde_json::json!({
-                "id": format!("acme-shop-{n}"),
-                "title": format!("Acme shop {n}"),
-                "state": "live",
-                "requirement_version": 3,
-                "mode": "standard",
-                "open_reviews": n % 2,
-                "waiting": n % 3,
-                "next": "deliver task-1",
-                "roles": [
-                    { "role": "producer", "name": "producer", "terminal": "t1", "state": "live", "work": "working", "doing": "coordinate delivery" },
-                    { "role": "director", "name": "director", "terminal": "t2", "state": "live", "work": "waiting" },
-                    { "role": "writer", "name": "writer", "terminal": "t3", "state": "live" },
-                    { "role": "actor-alice", "name": "alice", "terminal": "t4", "runner": "runner", "model": "model", "state": "live", "work": "working", "task": "task-1", "priority": "normal", "doing": "writes code" },
-                    { "role": "actor-bob", "name": "bob", "terminal": "t5", "state": "live", "work": "blocked", "task": "task-2", "priority": "low" }
-                ],
-                "outward_cards": [{
-                    "id": format!("c{n}"),
-                    "role": "writer",
-                    "command": "git push origin HEAD:main",
-                    "rule": "protected branch 'main'",
-                    "why": "release_main",
-                    "repo": "/home/user/repo",
-                    "remote_url": "git@host-a:acme-shop/app.git",
-                    "commits": ["abc1234 feat: ship outward ui"],
-                    "commits_total": 1
-                }]
-            })
-        })
-        .collect();
-    let value = serde_json::json!({
-        "schema": "backlot/1",
-        "updated_ms": 1,
-        "studios": studios,
-        "hollywood": {
-            "state": "live",
-            "runner": "runner",
-            "model": "model",
-            "headline": "hollywood coordinating nine studios",
-            "exchange": [
-                { "seq": 5, "who": "hollywood", "to": "user", "kind": "report", "ts_ms": 1_700_000_050_000u64, "text": "hollywood status report" }
-            ],
-            "cards": [
-                { "id": "c1", "studio": "acme-shop-1", "action": "git push origin HEAD:main", "why": "release_main", "ts_ms": 1_700_000_055_000u64 },
-                { "id": "c2", "studio": "acme-shop-2", "action": "pause task-1", "why": "loop check", "ts_ms": 1_700_000_056_000u64 }
-            ]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Scenario {
+    Idle,
+    PaneData,
+    ForwardedKeys,
+    UiKeys,
+}
+
+impl Scenario {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Idle => "idle",
+            Self::PaneData => "pane-data",
+            Self::ForwardedKeys => "forwarded-keys",
+            Self::UiKeys => "ui-keys",
         }
-    });
-    value
-}
-
-fn perf_terminals_json() -> Vec<serde_json::Value> {
-    let mut terms = Vec::new();
-    for (index, address) in ["t1", "t2", "t3", "t4", "t5"].into_iter().enumerate() {
-        let mut term = crate::sidebar::fixture::term(address);
-        term.pid = Some(1);
-        term.created_ms = index as u64;
-        term.labels
-            .insert("herdr.space".into(), format!("space-{address}"));
-        term.labels.insert("herdr.tab".into(), "tab".into());
-        terms.push(term);
     }
-    let mut stage = crate::sidebar::fixture::term("t9");
-    stage.name = Some("backlot-stage".into());
-    stage.state = "live".into();
-    terms.push(stage);
-    terms
-        .into_iter()
-        .map(|term| serde_json::to_value(term).unwrap())
-        .collect()
 }
 
-/// A live in-memory core for the realistic scene. Unlike the old harness,
-/// the summary and inventory enter through the real watcher rather than
-/// being overwritten by `App::run`'s initial watcher load.
-fn spawn_perf_core(
-    summary: serde_json::Value,
-    terminals: Vec<serde_json::Value>,
-) -> (hc_proto::watch::OpenRpc, hc_proto::watch::OpenSub) {
-    let (tx, rx) = mpsc::channel(16);
-    let (rpc, sub) = crate::testcore::openers(tx);
-    crate::testcore::spawn_fake(rx, move |mut core, framed| {
-        let summary = summary.clone();
-        let terminals = terminals.clone();
-        Box::pin(async move {
-            if !framed {
-                let snapshot = serde_json::json!({"seq": 1, "terminals": terminals.clone()});
-                let _ = crate::testcore::serve_subscribe(&mut core, snapshot).await;
-                futures_lite::future::pending::<()>().await;
-                return;
-            }
-            core.answer_hello(true, crate::testcore::METHODS, &[]).await;
-            while let Some(frame) = core.try_read_frame().await {
-                if frame.channel != 0 || frame.kind != hc_proto::frame::Kind::Data {
-                    continue;
-                }
-                let req: serde_json::Value = serde_json::from_slice(&frame.payload).unwrap();
-                let result = match req["method"].as_str().unwrap_or("") {
-                    "machine.list" => serde_json::json!({"machines": []}),
-                    "terminal.list" => serde_json::json!({"terminals": terminals.clone()}),
-                    "doc.get" if req["params"]["name"] == "backlot" => {
-                        serde_json::json!({"value": summary.clone(), "version": 1})
-                    }
-                    "doc.get" => serde_json::json!({"value": null, "version": 0}),
-                    _ => serde_json::Value::Null,
-                };
-                core.reply(&req["id"], result).await;
-            }
-        })
+fn backspace(action: Action) -> TerminalKey {
+    let mut key = TerminalKey::new(KeyInput {
+        key: Key::Backspace,
+        mods: Mods::NONE,
+        action,
     });
-    (rpc, sub)
-}
-
-fn realistic_app() -> App {
-    let (rpc, sub) = spawn_perf_core(perf_summary(), perf_terminals_json());
-    let watcher = Watcher::with_openers(rpc, sub, crate::cli::watch_params_for(false));
-    let mut app = app_over(watcher, false);
-    // Pane attachment is not the cost under measurement. Park it like
-    // the other runtime tests instead of panicking in spawned tasks.
-    app.open_attach = Arc::new(|_| Box::pin(std::future::pending()));
-    app.pane = pane::Pane::new(app.pane_tx.clone(), app.open_attach.clone());
-    app.focused = Some("t1".into());
-    app.set_hollywood(
-        Ok(Some(backlot_stage::config::HollywoodCfg {
-            runner: "runner".into(),
-            model: "model".into(),
-            effort: None,
-            key: None,
-            default_cast: None,
-            compact_tokens: None,
-        })),
-        std::path::Path::new("config.toml"),
-    );
-    app.hollywood.mode = crate::hollywood::LayerMode::Expanded;
-    app.panel.mode = crate::panel::PanelMode::Expanded;
-    app.panel.focused = true;
-    app.sheet = Some(crate::sheet::Sheet::new(
-        StudioKey::local("acme-shop-1"),
-        Some("task-1".into()),
-        1,
-    ));
-    app.area = (200, 55);
-    app.opening_finish_anim();
-    app
-}
-
-fn reset_probe(probe: &Probe) {
-    use std::sync::atomic::Ordering::Relaxed;
-    probe.draws.store(0, Relaxed);
-    probe.frames.store(0, Relaxed);
-    probe.layout_ns.store(0, Relaxed);
-    probe.draw_ns.store(0, Relaxed);
-    probe.snapshot_ns.store(0, Relaxed);
-    probe.shell_ns.store(0, Relaxed);
-    probe.pane_ns.store(0, Relaxed);
-    probe.overlay_ns.store(0, Relaxed);
-    probe.panel_ns.store(0, Relaxed);
-    probe.hollywood_ns.store(0, Relaxed);
-    probe.sheet_ns.store(0, Relaxed);
-    probe.panel_cache_hits.store(0, Relaxed);
-    probe.panel_cache_misses.store(0, Relaxed);
-    probe.hollywood_cache_hits.store(0, Relaxed);
-    probe.hollywood_cache_misses.store(0, Relaxed);
-}
-
-/// Linux process CPU time (user + system) in seconds. The ignored harness
-/// runs alone, so this is the client process plus its small in-memory fake
-/// core — an upper bound for the client itself.
-fn process_cpu_seconds() -> f64 {
-    let Ok(stat) = std::fs::read_to_string("/proc/self/stat") else {
-        return 0.0;
-    };
-    let Some((_, after_comm)) = stat.rsplit_once(')') else {
-        return 0.0;
-    };
-    let fields: Vec<&str> = after_comm.split_whitespace().collect();
-    let utime = fields
-        .get(11)
-        .and_then(|v| v.parse::<u64>().ok())
-        .unwrap_or(0);
-    let stime = fields
-        .get(12)
-        .and_then(|v| v.parse::<u64>().ok())
-        .unwrap_or(0);
-    (utime + stime) as f64 / 100.0
+    key.physical_identity_hint = true;
+    key
 }
 
 #[derive(Debug)]
 struct SceneMeasurement {
-    label: &'static str,
+    label: String,
     elapsed: f64,
     frames: u64,
     draws: u64,
@@ -210,29 +54,83 @@ struct SceneMeasurement {
     panel_misses: u64,
     hollywood_hits: u64,
     hollywood_misses: u64,
+    input_events: u64,
+    input_ms: f64,
+    key_context_ms: f64,
+    repeat_plan_ms: f64,
+    pane_events: u64,
+    pane_event_ms: f64,
+    input_turns: u64,
+    input_housekeeping_ms: f64,
+    input_draw_ms: f64,
+    input_post_draw_ms: f64,
+    input_frames: u64,
+    pane_turns: u64,
+    pane_housekeeping_ms: f64,
+    pane_draw_ms: f64,
+    pane_post_draw_ms: f64,
+    pane_frames: u64,
 }
 
-async fn measure_scene(label: &'static str, legacy: bool) -> SceneMeasurement {
+fn ms(ns: u64) -> f64 {
+    ns as f64 / 1e6
+}
+
+async fn measure_scene(legacy: bool, scenario: Scenario) -> SceneMeasurement {
     crate::studio::glyphs::set_panel_spin_override_ms(if legacy { 120 } else { 0 });
     crate::app::composition_cache::set_composition_cache_enabled(!legacy);
-    let mut app = realistic_app();
+    let (mut app, attach_rx) = realistic_app();
+    if scenario == Scenario::UiKeys {
+        app.hollywood.input = crate::chrome::text_editor::TextEditor::new(
+            "a long compose draft whose text should shrink",
+            false,
+        )
+        .with_multiline(true);
+        app.hollywood.editing = true;
+    }
+    app.panel.focused = false;
     let probe = Arc::clone(&app.probe);
-    let (tx, mut rx) = mpsc::channel::<UiEvent>(1);
+    spawn_attach_driver(attach_rx);
+    let (tx, mut rx) = mpsc::channel::<UiEvent>(128);
     let (_rep_tx, mut replies) = mpsc::channel::<crate::host::HostReply>(1);
     let (start_tx, start_rx) = tokio::sync::oneshot::channel();
     let (end_tx, end_rx) = tokio::sync::oneshot::channel();
-    let reset_probe_at = Arc::clone(&probe);
-    tokio::spawn(async move {
-        tokio::time::sleep(std::time::Duration::from_millis(3000)).await;
-        reset_probe(&reset_probe_at);
+    let driver_probe = Arc::clone(&probe);
+    let input_driver = tokio::spawn(async move {
+        // Startup publishes, attaches and paints first. A key press ahead of
+        // the measured repeats installs the lease the repeats re-use.
+        tokio::time::sleep(std::time::Duration::from_millis(900)).await;
+        if matches!(scenario, Scenario::ForwardedKeys | Scenario::UiKeys) {
+            let _ = tx.send(UiEvent::Key(backspace(Action::Press))).await;
+            tokio::time::sleep(std::time::Duration::from_millis(180)).await;
+        }
+        reset_probe(&driver_probe);
         let _ = start_tx.send((std::time::Instant::now(), process_cpu_seconds()));
-        tokio::time::sleep(std::time::Duration::from_millis(1200)).await;
+        match scenario {
+            Scenario::Idle | Scenario::PaneData => {
+                tokio::time::sleep(std::time::Duration::from_millis(1200)).await;
+            }
+            Scenario::ForwardedKeys | Scenario::UiKeys => {
+                for _ in 0..30 {
+                    let _ = tx.send(UiEvent::Key(backspace(Action::Repeat))).await;
+                    tokio::time::sleep(std::time::Duration::from_millis(33)).await;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(120)).await;
+            }
+        }
         let _ = end_tx.send((std::time::Instant::now(), process_cpu_seconds()));
         drop(tx);
     });
 
     let mut term = Terminal::new(ratatui::backend::TestBackend::new(200, 55)).unwrap();
-    app.run(&mut term, &mut rx, &mut replies).await.unwrap();
+    tokio::time::timeout(
+        std::time::Duration::from_secs(6),
+        app.run(&mut term, &mut rx, &mut replies),
+    )
+    .await
+    .expect("measurement app loop hung")
+    .unwrap();
+    input_driver.await.unwrap();
     let (started, cpu_started) = start_rx.await.unwrap();
     let (ended, cpu_ended) = end_rx.await.unwrap();
     let elapsed = ended.duration_since(started).as_secs_f64();
@@ -260,33 +158,124 @@ async fn measure_scene(label: &'static str, legacy: bool) -> SceneMeasurement {
     let machines = app.panel_summaries().len();
     assert!(
         machines > 0,
-        "{label}: published backlot view did not stay live"
+        "{}: published backlot view did not stay live",
+        scenario.label()
+    );
+    assert!(
+        app.panel_hits
+            .rows
+            .iter()
+            .any(|(_, target)| matches!(target, crate::panel::Target::Studio(_))),
+        "{}: the Lot drew no studio rows",
+        scenario.label()
+    );
+    assert!(
+        app.hollywood_hits
+            .rows
+            .iter()
+            .any(|(_, target)| matches!(target, crate::hollywood::Target::Card(_))),
+        "{}: Hollywood drew no cards",
+        scenario.label()
     );
     assert!(
         app.panel_hits.working_drawn || app.hollywood_hits.working_drawn,
-        "{label}: no working mark was drawn"
+        "{}: no working mark was drawn",
+        scenario.label()
     );
-    assert!(spinner_visible, "{label}: no spinner glyph is visible");
+    assert!(
+        spinner_visible,
+        "{}: the visible pane's spinner glyph is absent",
+        scenario.label()
+    );
+    if scenario == Scenario::PaneData {
+        assert!(
+            probe.pane_events.load(Relaxed) >= 8,
+            "{}: too few pane DATA events reached the loop: {probe:?}",
+            scenario.label()
+        );
+    }
 
+    let input = crate::app::wake::WakeKind::Input as usize;
+    let pane = crate::app::wake::WakeKind::Pane as usize;
     let measurement = SceneMeasurement {
-        label,
+        label: format!(
+            "{}-{}",
+            if legacy { "before" } else { "after" },
+            scenario.label()
+        ),
         elapsed,
         frames,
         draws: probe.draws.load(Relaxed),
         frame_ms,
         frame_cpu_pct,
         process_cpu_pct: cpu_pct,
-        panel_ms: probe.panel_ns.load(Relaxed) as f64 / 1e6,
-        hollywood_ms: probe.hollywood_ns.load(Relaxed) as f64 / 1e6,
-        sheet_ms: probe.sheet_ns.load(Relaxed) as f64 / 1e6,
+        panel_ms: ms(probe.panel_ns.load(Relaxed)),
+        hollywood_ms: ms(probe.hollywood_ns.load(Relaxed)),
+        sheet_ms: ms(probe.sheet_ns.load(Relaxed)),
         panel_hits: probe.panel_cache_hits.load(Relaxed),
         panel_misses: probe.panel_cache_misses.load(Relaxed),
         hollywood_hits: probe.hollywood_cache_hits.load(Relaxed),
         hollywood_misses: probe.hollywood_cache_misses.load(Relaxed),
+        input_events: probe.input_events.load(Relaxed),
+        input_ms: ms(probe.input_ns.load(Relaxed)),
+        key_context_ms: ms(probe.key_context_ns.load(Relaxed)),
+        repeat_plan_ms: ms(probe.repeat_plan_ns.load(Relaxed)),
+        pane_events: probe.pane_events.load(Relaxed),
+        pane_event_ms: ms(probe.pane_event_ns.load(Relaxed)),
+        input_turns: probe.wake_kinds[input].load(Relaxed),
+        input_housekeeping_ms: ms(probe.housekeeping_wake_ns[input].load(Relaxed)),
+        input_draw_ms: ms(probe.draw_wake_ns[input].load(Relaxed)),
+        input_post_draw_ms: ms(probe.post_draw_sync_wake_ns[input].load(Relaxed)),
+        input_frames: probe.frames_wake[input].load(Relaxed),
+        pane_turns: probe.wake_kinds[pane].load(Relaxed),
+        pane_housekeeping_ms: ms(probe.housekeeping_wake_ns[pane].load(Relaxed)),
+        pane_draw_ms: ms(probe.draw_wake_ns[pane].load(Relaxed)),
+        pane_post_draw_ms: ms(probe.post_draw_sync_wake_ns[pane].load(Relaxed)),
+        pane_frames: probe.frames_wake[pane].load(Relaxed),
     };
     crate::studio::glyphs::set_panel_spin_override_ms(0);
     crate::app::composition_cache::set_composition_cache_enabled(true);
     measurement
+}
+
+fn print_measurement(m: &SceneMeasurement) {
+    println!(
+        "perf3 {} elapsed_s={:.3} frames={} draws={} frame_ms={:.3} frame_cpu_pct={:.2} process_cpu_pct={:.2} panel_ms={:.3} hollywood_ms={:.3} sheet_ms={:.3} panel_hits={} panel_misses={} hollywood_hits={} hollywood_misses={}",
+        m.label,
+        m.elapsed,
+        m.frames,
+        m.draws,
+        m.frame_ms,
+        m.frame_cpu_pct,
+        m.process_cpu_pct,
+        m.panel_ms,
+        m.hollywood_ms,
+        m.sheet_ms,
+        m.panel_hits,
+        m.panel_misses,
+        m.hollywood_hits,
+        m.hollywood_misses,
+    );
+    println!(
+        "perf3 {} input_events={} input_ms={:.3} key_context_ms={:.3} repeat_plan_ms={:.3} pane_events={} pane_event_ms={:.3} input_turns={} input_housekeeping_ms={:.3} input_draw_ms={:.3} input_post_draw_ms={:.3} input_frames={} pane_turns={} pane_housekeeping_ms={:.3} pane_draw_ms={:.3} pane_post_draw_ms={:.3} pane_frames={}",
+        m.label,
+        m.input_events,
+        m.input_ms,
+        m.key_context_ms,
+        m.repeat_plan_ms,
+        m.pane_events,
+        m.pane_event_ms,
+        m.input_turns,
+        m.input_housekeeping_ms,
+        m.input_draw_ms,
+        m.input_post_draw_ms,
+        m.input_frames,
+        m.pane_turns,
+        m.pane_housekeeping_ms,
+        m.pane_draw_ms,
+        m.pane_post_draw_ms,
+        m.pane_frames,
+    );
 }
 
 /// Spinner, queued-work cues and the opening card share one animation
@@ -303,36 +292,31 @@ fn studio_chrome_animation_clock_is_shared_and_capped() {
 #[tokio::test(flavor = "current_thread")]
 #[ignore = "wall-clock frame measurement"]
 async fn realistic_studio_scene_idle_frame_cost() {
-    let before = measure_scene("before", true).await;
-    let after = measure_scene("after", false).await;
+    let before = measure_scene(true, Scenario::Idle).await;
+    let after = measure_scene(false, Scenario::Idle).await;
     for m in [&before, &after] {
-        println!(
-            "client-scene-{} elapsed_s={:.3} frames={} draws={} idle_fps={:.2} frame_ms={:.3} frame_cpu_pct={:.2} process_cpu_pct={:.2} panel_ms={:.3} hollywood_ms={:.3} sheet_ms={:.3} panel_hits={} panel_misses={} hollywood_hits={} hollywood_misses={}",
-            m.label,
-            m.elapsed,
-            m.frames,
-            m.draws,
-            m.frames as f64 / m.elapsed,
-            m.frame_ms,
-            m.frame_cpu_pct,
-            m.process_cpu_pct,
-            m.panel_ms,
-            m.hollywood_ms,
-            m.sheet_ms,
-            m.panel_hits,
-            m.panel_misses,
-            m.hollywood_hits,
-            m.hollywood_misses,
-        );
+        print_measurement(m);
     }
     assert!(before.frames > 0);
     assert!(after.frames > 0);
     assert!(
-        after.frames as f64 / after.elapsed <= 4.2,
-        "after exceeds the 4 Hz animation cap: {after:?}"
+        after.frames as f64 / after.elapsed <= 10.5,
+        "after exceeds the visible pane's 10 Hz data cadence: {after:?}"
     );
     assert!(
         after.panel_hits + after.hollywood_hits > 0,
         "after never reused a cached animation composition: {after:?}"
     );
+}
+
+#[tokio::test(flavor = "current_thread")]
+#[ignore = "wall-clock per-turn measurement"]
+async fn realistic_studio_scene_turn_costs() {
+    for scenario in [
+        Scenario::PaneData,
+        Scenario::ForwardedKeys,
+        Scenario::UiKeys,
+    ] {
+        print_measurement(&measure_scene(true, scenario).await);
+    }
 }
