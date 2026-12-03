@@ -10,6 +10,10 @@ v0.1.20), see [hc-tui's changelog](https://github.com/followcat/hc-tui/blob/main
 
 ## Unreleased
 
+### Added
+
+- **omp is a runner.** A role can be cast to `omp` 19.4.1: `--model`, `--thinking` (`none`→`off`, up to `max`), a per-role `--config` overlay and a private `--session-dir`, with resume by the uuid in the session file name. The overlay runs `approvalMode: yolo` and makes bash fail closed through ordered `bash.patterns` (`match`/`approval`, the schema omp actually honours — `pattern`/`action` is silently ignored and prompts instead); `eval` and `ask` are denied, so an unattended role never lands on a prompt. The positional prompt is sent on resume too (measured: a code word was recalled).
+
 ## 0.6.18 — 2026-12-03
 
 ### Changed

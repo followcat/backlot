@@ -458,6 +458,29 @@ pub static CLINE: RunnerCaps = RunnerCaps {
     hooks: &["PreToolUse"],
 };
 
+pub static OMP: RunnerCaps = RunnerCaps {
+    name: "omp",
+    label: "omp",
+    effort: Effort::Required(&["none", "low", "medium", "high", "xhigh", "max"]),
+    model: Model::Flag("--model"),
+    first_prompt: FirstPrompt::Positional,
+    resume_keeps_prompt: true,
+    resume: Resume::Argv(&["--resume"]),
+    discovery: Discovery::Files,
+    folder_trust: FolderTrust::NotApplicable,
+    prompt_detection: PromptDetection {
+        block: false,
+        hook: false,
+        structured: false,
+    },
+    approval_allow: None,
+    approval_deny: None,
+    status_source: StatusSource::ScreenOnly,
+    mid_turn_revision: true,
+    compaction: CompactionControl::None,
+    hooks: &[],
+};
+
 pub static AGY: RunnerCaps = RunnerCaps {
     name: "agy",
     label: "agy",
@@ -514,7 +537,7 @@ pub static FAKE: RunnerCaps = RunnerCaps {
 /// Every runner, in `runners.md`'s column order with `agy` and `fake`
 /// last.
 pub static ALL: &[&RunnerCaps] = &[
-    &CLAUDE, &CODEX, &DEVIN, &OPENCODE, &CURSOR, &CMD, &CLINE, &AGY, &FAKE,
+    &CLAUDE, &CODEX, &DEVIN, &OPENCODE, &CURSOR, &CMD, &CLINE, &OMP, &AGY, &FAKE,
 ];
 
 #[cfg(test)]
