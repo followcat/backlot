@@ -266,9 +266,14 @@ pub fn owed(state: &StudioState, dir: &Path) -> Vec<Notice> {
             // every declared check must have one. A task that moved
             // on gets the notice with whatever landed — a check
             // that never ran is named as having no record.
+            // The stage runs checks only on a delivery with commits
+            // that is not a read-only audit (`checks::owed`); waiting
+            // for records on any other delivery would never end.
+            let checks_run = !t.is_readonly_or_audit() && !d.commits.is_empty();
             let still_delivered = t.status == TaskStatus::Delivered
                 && t.deliveries.last().is_some_and(|last| last.n == d.n);
             if still_delivered
+                && checks_run
                 && !declared.is_empty()
                 && !t.checks_missing(d.n, declared).is_empty()
             {
@@ -276,6 +281,9 @@ pub fn owed(state: &StudioState, dir: &Path) -> Vec<Notice> {
             }
             let stage_ran = if declared.is_empty() {
                 "No checks were declared — the actor's reported results are all there is."
+                    .to_string()
+            } else if !checks_run {
+                "Stage checks do not run on a read-only audit or a delivery with no commits — the actor's reported results are all there is."
                     .to_string()
             } else {
                 declared
