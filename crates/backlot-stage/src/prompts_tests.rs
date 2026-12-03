@@ -138,6 +138,7 @@ fn workspace_prompts_name_the_members_and_single_repo_prompts_omit_them() {
         text.contains("This studio's member repositories are: alpha."),
         "{text}"
     );
+    assert!(text.contains("backlot ask --run --cwd <member>"), "{text}");
 
     let mut single = state_with_task();
     single.studio = Some(studio_config(Vec::new()));

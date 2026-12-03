@@ -84,7 +84,9 @@ queues the person's first message; `--dry-run` validates and records nothing. A 
 binding is chosen when it is created: use `--member [<name>=]<path>[#<ref>]` when the work may
 span repositories, even with one first repository. Each member joins as a worktree (at
 `<remote>/<branch>` when given), `--new-repo <name>` creates an empty one, and a person can add
-one repository later with `studio member add`. A role's verbs
+one repository later with `studio member add`. In a multi-repository studio, name the member on
+every outward push or PR: `git -C <member> …` in the command, or `backlot ask --run --cwd <member> …`;
+a bare push from the workspace root is refused. A role's verbs
 — `task new`, `cast`, `plan publish`, `dispatch`, `deliver`, `review`, `ask` — are that
 role's own work: `tell` the role and let it run them in its terminal.
 

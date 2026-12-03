@@ -298,6 +298,7 @@ fn applied_outward_drift_planted_config_and_forged_refuse_never_execute() {
                 ],
                 cwd: work.to_string_lossy().into_owned(),
                 repo: scratch.files.join("repo").to_string_lossy().into_owned(),
+                repo_label: None,
                 remote_url: bare.to_string_lossy().into_owned(),
                 rule: "force push".into(),
                 commits: Vec::new(),

@@ -1537,9 +1537,10 @@ pub(crate) fn validate_ask_run(
     state: &StudioState,
     caller: &Caller,
     env: &Env,
+    cwd: Option<&Path>,
     argv: &[String],
 ) -> Result<(String, PathBuf), Fail> {
-    crate::hcard_outward::validate_ask_run(sdir, state, caller, env, argv)
+    crate::hcard_outward::validate_ask_run(sdir, state, caller, env, cwd, argv)
 }
 
 /// Validate `backlot ask --remote` against the role's key and current remote grants.

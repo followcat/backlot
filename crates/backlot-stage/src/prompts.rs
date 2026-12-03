@@ -260,7 +260,7 @@ fn fields_with_paths(
                 .filter(|s| !s.members.is_empty())
                 .map(|s| {
                     format!(
-                        "This studio's member repositories are: {}. Treat the member list as the repository set; work in each member's matching worktree.\n",
+                        "This studio's member repositories are: {}. Treat the member list as the repository set; work in each member's matching worktree. For an outward push or PR, choose the member explicitly with `git -C <member> …` or `backlot ask --run --cwd <member> …`.\n",
                         s.members
                             .iter()
                             .map(|m| {
