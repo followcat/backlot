@@ -122,6 +122,16 @@ pub trait MachineDriver {
     fn write_executable(&self, path: &Path, body: &str) -> io::Result<()>;
     /// Read a file the stage wrote for a role back.
     fn read_file(&self, path: &Path) -> io::Result<String>;
+    /// Point `to` at `from` with a symlink, so a shared read-only file
+    /// (omp's `models.yml`) keeps one copy. A driver without links
+    /// says so; the caller then treats the prep as failed.
+    fn link_file(&self, from: &Path, to: &Path) -> io::Result<()> {
+        let _ = (from, to);
+        Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "link_file is not supported",
+        ))
+    }
     /// Whether this driver reaches another machine. A hub studio's driver
     /// is local; a machine held only over `file.*`/`machine.exec` cannot
     /// set a directory's mode or stat a path, so a caller needing those
@@ -358,6 +368,11 @@ impl MachineDriver for HcRemoteDriver {
         self.exec_argv(&["chmod", "0755", &path.to_string_lossy()])
     }
 
+    fn link_file(&self, from: &Path, to: &Path) -> io::Result<()> {
+        self.exec_argv(&["ln", "-sfn", &from.to_string_lossy(), &to.to_string_lossy()])?;
+        self.exec_argv(&["test", "-e", &to.to_string_lossy()])
+    }
+
     fn read_file(&self, path: &Path) -> io::Result<String> {
         let params = hc_proto::file::FileReadParams {
             on: Some(self.machine.clone()),
@@ -576,6 +591,28 @@ impl MachineDriver for LocalDriver {
             std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o755))?;
         }
         std::fs::rename(&tmp, path)
+    }
+
+    fn link_file(&self, from: &Path, to: &Path) -> io::Result<()> {
+        if !from.exists() {
+            return Err(io::Error::new(
+                io::ErrorKind::NotFound,
+                format!("{} does not exist", from.display()),
+            ));
+        }
+        #[cfg(unix)]
+        {
+            match std::fs::symlink_metadata(to) {
+                Ok(_) => std::fs::remove_file(to)?,
+                Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+                Err(e) => return Err(e),
+            }
+            std::os::unix::fs::symlink(from, to)
+        }
+        #[cfg(not(unix))]
+        {
+            std::fs::copy(from, to).map(|_| ())
+        }
     }
 
     fn read_file(&self, path: &Path) -> io::Result<String> {

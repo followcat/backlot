@@ -129,8 +129,22 @@ pub fn config_yaml(role: &str, checks: &[CheckDecl]) -> String {
     yaml
 }
 
-/// The per-launch filesystem work: the role's config overlay and its
-/// private session tree.
+/// A role's private omp agent directory: omp's SQLite stores
+/// (`agent.db`, `history.db`, …) do not tolerate two live TUI sessions
+/// on one file — the second exits `SQLiteError: database is locked`
+/// (measured on 19.4.1) — so each role gets its own, with the user's
+/// shared `models.yml` symlinked in (it holds the provider key; one
+/// copy, mode 0600).
+#[derive(Debug, Clone, PartialEq)]
+pub struct OmpAgentDir {
+    /// `roles/<role>/omp-agent` — `PI_CODING_AGENT_DIR`.
+    pub dir: PathBuf,
+    /// `$HOME/.omp/agent/models.yml` — symlinked to `dir/models.yml`.
+    pub shared_models: PathBuf,
+}
+
+/// The per-launch filesystem work: the role's config overlay, its
+/// private session tree and its private agent directory.
 #[derive(Debug, Clone, PartialEq)]
 pub struct OmpPrep {
     /// `roles/<role>/omp-config.yml` — written mode 0600.
@@ -139,6 +153,9 @@ pub struct OmpPrep {
     pub config_content: String,
     /// `roles/<role>/omp-sessions` — the `--session-dir` value.
     pub sessions: PathBuf,
+    /// The private agent directory, when the stage knows the user's
+    /// home. `None` keeps omp's shared `~/.omp/agent` (machine roles).
+    pub agent: Option<OmpAgentDir>,
 }
 
 /// Write the overlay and create the session tree before
@@ -167,6 +184,15 @@ pub(crate) fn prepare_with(
     driver
         .create_dir_all(&prep.sessions)
         .map_err(io("omp-sessions"))?;
+    if let Some(agent) = &prep.agent {
+        driver.create_dir_all(&agent.dir).map_err(io("omp-agent"))?;
+        driver
+            .write_file_mode(&agent.dir.join("config.yml"), b"setupVersion: 3\n", 0o600)
+            .map_err(io("omp-agent config.yml"))?;
+        driver
+            .link_file(&agent.shared_models, &agent.dir.join("models.yml"))
+            .map_err(io("omp-agent models.yml"))?;
+    }
     Ok(false)
 }
 
@@ -237,6 +263,25 @@ pub fn plan(identity: &ActorIdentity, ctx: &LaunchCtx) -> Result<Launch, PlanErr
     let role_dir = Path::new(ctx.studio_dir).join("roles").join(ctx.role);
     let config = role_dir.join("omp-config.yml");
     let sessions = role_dir.join("omp-sessions");
+    let mut env = std::collections::BTreeMap::new();
+    let agent = if ctx.machine {
+        None
+    } else {
+        ctx.stage_env
+            .get("HOME")
+            .filter(|home| !home.is_empty())
+            .map(|home| {
+                let dir = role_dir.join("omp-agent");
+                env.insert(
+                    "PI_CODING_AGENT_DIR".into(),
+                    dir.to_string_lossy().into_owned(),
+                );
+                OmpAgentDir {
+                    dir,
+                    shared_models: Path::new(home).join(".omp/agent/models.yml"),
+                }
+            })
+    };
     let mut argv: Vec<String> = vec![
         "omp".into(),
         "--model".into(),
@@ -257,13 +302,14 @@ pub fn plan(identity: &ActorIdentity, ctx: &LaunchCtx) -> Result<Launch, PlanErr
     }
     Ok(Launch {
         argv,
-        env: std::collections::BTreeMap::new(),
+        env,
         session: Session::PostLaunch,
         hooks: None,
         prep: Some(Prep::Omp(OmpPrep {
             config,
             config_content: config_yaml(ctx.role, ctx.checks),
             sessions,
+            agent,
         })),
     })
 }
