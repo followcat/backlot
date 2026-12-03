@@ -304,9 +304,10 @@ pub fn to_action(cmd: &Cmd, task: Option<String>) -> Result<RoleAction, Fail> {
             node: node.clone(),
             text: read_named(file, "--file")?,
         },
-        Cmd::Status { json, all } => RoleAction::Status {
+        Cmd::Status { json, all, full } => RoleAction::Status {
             json: *json,
             all: *all,
+            full: *full,
         },
         Cmd::Records { json, all, kind } => RoleAction::Records {
             json: *json,

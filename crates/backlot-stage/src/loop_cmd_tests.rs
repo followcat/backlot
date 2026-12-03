@@ -79,7 +79,7 @@ fn approve_records_the_decision() {
     );
     assert!(out.contains("role.approval"), "{out}");
 
-    let json = ok(&env, "status --json");
+    let json = ok(&env, "status --json --full");
     let v: serde_json::Value = serde_json::from_str(&json).unwrap();
     let decisions: Vec<&str> = v["approvals"]
         .as_array()

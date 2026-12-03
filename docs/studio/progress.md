@@ -1,5 +1,57 @@
 # Studio progress
 
+## S1-d: output slimming (2026-12-03)
+
+- Done — `status --json`'s default output is now an operational projection, and `guide <topic>`
+  prints a bounded outline for a large topic. Both keep every dropped field reachable under a new
+  `--full` flag; no field is removed without a flag path. The human text `status` layout is
+  unchanged, the ledger schema is unchanged, and existing field names that stay in the default keep
+  their spelling and type.
+  - `status --json`: a new `backlot-stage/src/status_json.rs` serialises the `StudioState`, then, in
+    the default view, drops pure bookkeeping history that grows with ledger length and that no
+    current reader of the default consumes — `targets`, `approvals`, `ask_answers`, `recasts`,
+    `restarts`, `corrections`, `halts`, `last_by_role`, `role_stage_touch_seq`, `outward_requests`,
+    `outward_completions`, `design_history`, `member_additions`, `converted_from` — narrows
+    `attention` to the open entries and `messages` to the undelivered ones, and drops per-task
+    history (`state_changes`, `supervision_events`, `audit_verdicts`, `finding_reports`,
+    `disputed_audits`). `latest_supervision` and `pending_supervision` stay: they say whether a task
+    still waits on an audit. Every dropped key is `#[serde(default)]` on the type, so the
+    projection still deserialises back into `StudioState` (the panel's path); a test proves the
+    round trip. `--full` returns today's complete state, applied to both `status --json` and
+    `status --all --json`. `--full` requires `--json` (a usage error otherwise).
+  - `guide <topic>`: a topic file larger than 8 KiB prints an outline — every heading (outside a
+    code fence) plus a one-line gist of the first paragraph under each level-1/2 heading, each gist
+    capped at 160 characters — with a trailing line naming `--full`. `--full` prints the file's
+    bytes exactly. A small topic still prints whole; the `agents` topic always prints whole, because
+    its bytes are the file the binary installs. `--grep` is unchanged.
+- AD-1 reading — neutral before/after on this studio's own ledger, same read:
+  - `status --json` (pretty, one studio): **519,084 → 164,006 bytes** (0.32×). The same projection
+    drops the growing history while the task current shape (status, deliveries, reviews, checked,
+    cast/casts, acceptance, dependencies) and roles stay; a synthetic boundary studio of 60 tasks ×
+    many roles stays under the stated 192 KiB default bound, and the projection is about a third of
+    the full view.
+  - `guide guide`: **136,536 → under 5 KB** (the outline; well under the 8 KiB bound), where the whole
+    file is still one `--full` away. Expected context effect: `guide guide` reads ~131 KB less per
+    call, and `status --json` ~355 KB less, on the studio's current shape. Plain `backlot guide`
+    (the listing) is 693 bytes and unchanged.
+- Measured: `status_json_tests` (7 tests) cover the dropped-fields-absent-by-default /
+  present-under-`--full` contract for every dropped top-level and per-task key, the open-only
+  attention and undelivered-only messages default, the `StudioState` round trip on the default JSON,
+  the boundary-studio default byte bound (< 192 KiB, and full > default), `--full` without `--json`
+  as a usage error, the guide outline keeping every real heading while staying < 8 KiB and < ¼ the
+  whole, a small topic printing whole, and `guide --help` naming `--full`. Existing tests that read
+  a dropped field from the default view were moved to `status --json --full`
+  (`cli_state_tests`, `recast_cmd_tests`, `permit_cmd_tests`, `loop_cmd_tests`,
+  `role_cmd_tests`). The Hollywood CLI reference (`prompts/hollywood-cli.md`) was regenerated for
+  the new usage strings. `backlot check-run` green for `fmt`, `clippy`, `model-tests`; the actor
+  could not get a clean `stage-tests` reading through `backlot check-run` because the in-role shell
+  inherits this studio's role ancestry, which the stage-tests hermeticity work (S1-f, t26) still
+  leaves unfixed — those `role terminal ancestor` refusals are not from this change.
+- Not verified: live post-install byte counts are unavailable in-role — the installed binary is the
+  pre-change 0.6.15, and the live role files are outside the actor work area, so the before/after
+  numbers above come from the ledger read plus the projection code, not from the new binary. The
+  panel renders against the default (slimmer) JSON in its tests but was not run live on it.
+
 ## S0b-agy: agy usage reader (2026-12-03)
 
 - Done — AD-3 for agy: a new `backlot-stage/src/usage_agy.rs` reads only

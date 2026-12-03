@@ -118,7 +118,7 @@ fn finding_records_on_open_and_closed_tasks() {
         &env,
         &format!("finding --task t1 --delivery 1 --findings {f} --as producer"),
     );
-    let json = ok(&env, "status --json");
+    let json = ok(&env, "status --json --full");
     let v: serde_json::Value = serde_json::from_str(&json).unwrap();
     assert_eq!(v["tasks"]["t1"]["status"], "accepted");
     assert_eq!(

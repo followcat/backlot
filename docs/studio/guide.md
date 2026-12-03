@@ -15,12 +15,14 @@ studio with real work.
 
 These files ship inside the binary. `backlot guide` lists the topics — one per file in
 `docs/studio/`, plus `agents`, the skill backlot installs for coding agents — and `backlot guide
-<topic>` prints one whole; `--grep <word>` narrows either to the matching lines, over every topic
-when no topic is named:
+<topic>` prints one; `--grep <word>` narrows either to the matching lines, over every topic when no
+topic is named. A large topic prints a heading outline with a one-line gist per section by default;
+`--full` prints the whole file, so nothing is unreachable:
 
 ```sh
 backlot guide
 backlot guide guide
+backlot guide guide --full
 backlot guide runners --grep permission
 ```
 
