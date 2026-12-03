@@ -468,6 +468,17 @@ pub fn run(args: &[String], env: &Env) -> Result<String, Fail> {
     run_stdin(args, env, None)
 }
 
+/// Test entry point with the process ancestry made explicit. Production
+/// callers use [`run`], which builds the real reader inside `run_stdin`.
+#[cfg(test)]
+pub(crate) fn run_with_ancestry(
+    args: &[String],
+    env: &Env,
+    ancestry: &crate::proc_guard::ProcessAncestry,
+) -> Result<String, Fail> {
+    crate::cli_run::run_stdin_with_ancestry(args, env, None, ancestry)
+}
+
 pub(crate) use crate::cli_run::run_stdin;
 
 pub(crate) fn exec_event(

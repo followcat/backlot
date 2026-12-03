@@ -19,7 +19,7 @@ use hc_proto::terminal::Status;
 use serde_json::{Value, json};
 use tokio::io::{AsyncWriteExt, DuplexStream};
 
-use crate::cli::{Env, Fail, run};
+use crate::cli::{Env, Fail};
 use crate::cli_testkit::{CAST_TOML, Scratch, fixture, scratch};
 use crate::daemon::Stage;
 use crate::hook::{run_io_env, run_io_with_delay};
@@ -105,12 +105,13 @@ fn actor(runner: &str) -> ActorIdentity {
 
 pub(super) fn run_ok(env: &Env, args: &[&str]) -> String {
     let owned: Vec<String> = args.iter().map(|s| (*s).to_string()).collect();
-    run(&owned, env).unwrap_or_else(|e| panic!("expected Ok for {args:?}: {e:?}"))
+    crate::cli_testkit::run_no_role_ancestor(&owned, env)
+        .unwrap_or_else(|e| panic!("expected Ok for {args:?}: {e:?}"))
 }
 
 pub(super) fn run_refused(env: &Env, args: &[&str]) -> String {
     let owned: Vec<String> = args.iter().map(|s| (*s).to_string()).collect();
-    match run(&owned, env) {
+    match crate::cli_testkit::run_no_role_ancestor(&owned, env) {
         Err(Fail::Refused(m)) => m,
         other => panic!("expected Refused for {args:?}, got {other:?}"),
     }

@@ -74,7 +74,7 @@ fn a_flagged_prompt_is_the_users_to_answer() {
         &env,
         "approve --person actor-t1-c1 --decision allow --as user",
     );
-    let json = ok(&env, "status --json");
+    let json = ok(&env, "status --json --full");
     let v: serde_json::Value = serde_json::from_str(&json).unwrap();
     let approvals = v["approvals"].as_array().unwrap();
     assert_eq!(approvals.len(), 1);

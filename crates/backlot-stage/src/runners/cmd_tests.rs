@@ -139,6 +139,112 @@ fn rules_per_role() {
     }
 }
 
+/// The studio-pinned cargo shape gets exact fmt/test/clippy prefixes,
+/// never an arbitrary env-prefix, wrapper, or other cargo verb.
+#[test]
+fn pinned_cargo_prefix_rules_are_narrow() {
+    let prefix = "RUSTUP_TOOLCHAIN=1.100.0 CARGO_TARGET_DIR=\"$HOME/.cache/backlot-target\" \"$HOME/.cargo/bin/cargo\"";
+    let checks = [
+        check("fmt", &format!("{prefix} fmt --all -- --check")),
+        check("unit", &format!("{prefix} test -p backlot-model")),
+        check(
+            "lint",
+            &format!("{prefix} clippy -p backlot-model -- -D warnings"),
+        ),
+    ];
+    let rules = allow_rules("actor-t1-c1", &checks);
+    for sub in ["fmt", "test", "clippy"] {
+        for spelling in [
+            format!("{prefix} {sub}"),
+            format!(
+                "RUSTUP_TOOLCHAIN=1.100.0 CARGO_TARGET_DIR=$HOME/.cache/backlot-target $HOME/.cargo/bin/cargo {sub}"
+            ),
+        ] {
+            assert!(
+                rules.iter().any(|r| r == &format!("Shell({spelling}:*)")),
+                "missing {spelling}: {rules:?}"
+            );
+        }
+    }
+    for sub in ["fmt", "test", "clippy"] {
+        assert!(
+            rules.iter().any(|r| r == &format!("Shell(cargo {sub}:*)")),
+            "missing plain cargo {sub}: {rules:?}"
+        );
+    }
+
+    let director_rules = allow_rules("director", &checks);
+    for sub in ["fmt", "test", "clippy"] {
+        assert!(
+            !director_rules
+                .iter()
+                .any(|r| r == &format!("Shell(cargo {sub}:*)")),
+            "fixed roles get no new plain cargo {sub} rule: {director_rules:?}"
+        );
+        assert!(
+            !director_rules
+                .iter()
+                .any(|r| r == &format!("Shell({prefix} {sub}:*)")),
+            "fixed roles get no new pinned cargo {sub} prefix: {director_rules:?}"
+        );
+    }
+    for bad in [
+        format!("{prefix} clean"),
+        format!("{prefix} publish"),
+        format!("env {prefix} fmt"),
+    ] {
+        assert!(
+            !rules.iter().any(|r| r.contains(&bad)),
+            "{bad} must not be pre-allowed: {rules:?}"
+        );
+    }
+
+    // cmd's measured matcher treats `Shell(<prefix>:*)` as the exact
+    // prefix or the prefix followed by arguments, per subcommand. Model that
+    // contract here so the scratch evidence exercises the same acceptance
+    // strings an actor copies, not merely the presence of JSON strings.
+    let matches = |command: &str| {
+        let one_matches = |one: &str| {
+            rules.iter().any(|rule| {
+                rule.strip_prefix("Shell(")
+                    .and_then(|r| r.strip_suffix(":*)"))
+                    .is_some_and(|prefix| {
+                        one == prefix
+                            || one
+                                .strip_prefix(prefix)
+                                .is_some_and(|rest| rest.starts_with(' '))
+                    })
+            })
+        };
+        command
+            .split(['&', ';', '|'])
+            .map(str::trim)
+            .all(one_matches)
+    };
+    for command in [
+        format!("{prefix} fmt --all"),
+        format!("{prefix} test -p backlot-model"),
+        format!("{prefix} clippy -p backlot-model -- -D warnings"),
+        "cargo fmt --all".to_string(),
+        "cargo test -p backlot-model".to_string(),
+        "cargo clippy -p backlot-model -- -D warnings".to_string(),
+    ] {
+        assert!(matches(&command), "should not prompt: {command}");
+    }
+    for command in [
+        format!("X=1 {prefix} fmt"),
+        format!("env {prefix} fmt"),
+        format!("{prefix} clean"),
+        format!("{prefix} publish"),
+        "cargo clean".to_string(),
+        "cargo publish".to_string(),
+        format!("{prefix} fmt --all && echo done"),
+        "RUSTUP_TOOLCHAIN=1.100.0 ls".to_string(),
+    ] {
+        assert!(!matches(&command), "must still prompt/refuse: {command}");
+    }
+}
+
 /// D17a: Hollywood's list carries the read-only help rules, and never
 /// the bare `Shell(backlot)` family — a help read is not a licence to
 /// run every backlot command.

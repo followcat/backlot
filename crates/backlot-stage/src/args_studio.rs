@@ -805,12 +805,13 @@ pub(crate) fn plan_publish(common: &mut Common, it: &mut It) -> Result<(Common, 
     ))
 }
 
-/// `backlot guide [<topic>] [--grep <word>]` — one optional topic
-/// positional and one optional flag, either alone or together. No
-/// studio is needed: the docs are compiled into the binary.
+/// `backlot guide [<topic>] [--grep <word>] [--full]` — one optional
+/// topic positional and optional flags, any of them together. No studio
+/// is needed: the docs are compiled into the binary.
 pub(crate) fn guide(common: &mut Common, it: &mut It) -> Result<(Common, Cmd), Fail> {
     let mut topic = None;
     let mut grep = None;
+    let mut full = false;
     while let Some(arg) = it.next() {
         if arg == "-h" || arg == "--help" {
             return Ok((std::mem::take(common), Cmd::Help(U_GUIDE)));
@@ -820,6 +821,7 @@ pub(crate) fn guide(common: &mut Common, it: &mut It) -> Result<(Common, Cmd), F
         }
         match arg.as_str() {
             "--grep" => grep = Some(it.value("--grep", U_GUIDE)?),
+            "--full" => full = true,
             _ if eq(&arg, "--grep").is_some() => grep = eq(&arg, "--grep").map(String::from),
             _ if arg.starts_with('-') => {
                 return Err(usage(format!("unexpected argument '{arg}'"), U_GUIDE));
@@ -828,7 +830,7 @@ pub(crate) fn guide(common: &mut Common, it: &mut It) -> Result<(Common, Cmd), F
             _ => return Err(usage(format!("unexpected argument '{arg}'"), U_GUIDE)),
         }
     }
-    Ok((std::mem::take(common), Cmd::Guide { topic, grep }))
+    Ok((std::mem::take(common), Cmd::Guide { topic, grep, full }))
 }
 
 /// Commands taking only common flags (`stage start`, `stage run`).

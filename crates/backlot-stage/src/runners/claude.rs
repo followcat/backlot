@@ -187,8 +187,8 @@ pub(crate) fn sh_quote(s: &str) -> String {
 /// The per-session Claude settings file (S9f, R7b): `hooks` and a
 /// `permissions.deny` entry blocking `AskUserQuestion` — no env —
 /// pointing every hook event at
-/// `backlot hook --file <role's signals.jsonl>` with a five second
-/// timeout. `--settings <file>` is one session's extra layer, so
+/// `backlot hook --runner claude --file <role's signals.jsonl>`
+/// with a five second timeout. `--settings <file>` is one session's extra layer, so
 /// the user's own hooks keep running and no user settings file is
 /// touched. The command is the running binary's absolute path —
 /// both paths shell-quoted.
@@ -200,7 +200,7 @@ pub(crate) fn hook_setup_with_deny(ctx: &LaunchCtx, readonly: bool) -> HookSetup
     let signals = role_dir.join("signals.jsonl");
     let exe = ctx.backlot_exe();
     let command = format!(
-        "{} hook --file {}",
+        "{} hook --runner claude --file {}",
         sh_quote(&exe),
         sh_quote(&signals.to_string_lossy())
     );

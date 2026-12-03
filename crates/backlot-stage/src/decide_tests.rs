@@ -7,7 +7,7 @@ use backlot_model::event::{EventBy, EventKind, NewEvent, Verdict};
 use backlot_model::state::{Message, StudioState, TaskStatus};
 use backlot_model::testkit::{cast, delivered, ev, reviewed, studio_kind, task_created};
 
-use crate::cli::{Env, Fail, run};
+use crate::cli::{Env, Fail};
 use crate::cli_testkit::{CAST_TOML, Scratch, fixture, ok, scratch};
 use crate::deliver::outbox;
 use crate::digest::{self, OutItem};
@@ -17,7 +17,7 @@ use crate::store::{self, Pending};
 
 fn run_args(env: &Env, args: &[&str]) -> Result<String, Fail> {
     let owned: Vec<String> = args.iter().map(|s| (*s).to_string()).collect();
-    run(&owned, env)
+    crate::cli_testkit::run_no_role_ancestor(&owned, env)
 }
 
 fn ok_args(env: &Env, args: &[&str]) -> String {

@@ -40,7 +40,7 @@ pub(crate) const U_FINDING: &str =
     "usage: backlot finding --task <id> --delivery <n> --findings <file.json>";
 pub(crate) const U_CORRECT: &str =
     "usage: backlot correct --event <seq> --reason <r> --set <key=value> [--set ...]";
-pub(crate) const U_STATUS: &str = "usage: backlot status [--studio <name>] [--all] [--json]\n       backlot --remote <host> status [--studio <name>] [--all] [--json]";
+pub(crate) const U_STATUS: &str = "usage: backlot status [--studio <name>] [--all] [--json [--full]]\n       backlot --remote <host> status [--studio <name>] [--all] [--json [--full]]";
 pub(crate) const U_RECORDS: &str = "usage: backlot records [--studio <name>] [--all] [--kind <task_kind>] [--json]\n       backlot --remote <host> records [--studio <name>] [--all] [--kind <task_kind>] [--json]";
 pub(crate) const U_METRICS: &str =
     "usage: backlot metrics [--studio <id> | --all] [--since <dur>] [--json]";
@@ -52,7 +52,7 @@ pub(crate) const U_SERVER: &str = "usage: backlot server run [--session <s>]\n  
 pub(crate) const U_STUDIO_KIND: &str = "usage: backlot studio kind --kind fix|feature|investigate|review --reason <r>\n  The person or the producer records or changes the studio's kind; the producer\n  chooses it without asking and names it in its next briefing.";
 pub(crate) const U_HALT: &str = "usage: backlot halt --reason <text>";
 pub(crate) const U_RESUME: &str = "usage: backlot resume [--note <text>] [--false-positive]";
-pub(crate) const U_GUIDE: &str = "usage: backlot guide [<topic>] [--grep <word>] — backlot's own docs, compiled into the binary (no studio, no disk search)";
+pub(crate) const U_GUIDE: &str = "usage: backlot guide [<topic>] [--grep <word>] [--full] — backlot's own docs, compiled into the binary (no studio, no disk search); a large topic prints an outline unless --full";
 pub(crate) const U_SKILL: &str = "usage: backlot skill install [--agent <name>[,…]] [--dry-run] [--force]\n       backlot skill status [--json]\n       backlot skill show\n       backlot skill uninstall\n  The skill is the Agent Skills file backlot ships — installed as\n  <dir>/backlot/SKILL.md for claude-code, codex, cline, pi, cursor, devin,\n  command-code, opencode, antigravity and gemini-cli. A copy carries\n  metadata.generated-by and is refreshed when a new backlot starts; a file\n  without it is left alone unless --force.";
 pub(crate) const U_RUNNERS: &str = "usage: backlot runners [--json]";
 pub(crate) const U_REPOS: &str = "usage: backlot repos [--json] [--from <dir>] [--all]\n       dot-directories stay hidden unless --all is given";

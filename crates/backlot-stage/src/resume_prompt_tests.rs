@@ -261,8 +261,11 @@ async fn a_changed_prompt_on_resume_queues_one_notice_naming_the_file() {
     let state = store::load_state(&dir).unwrap();
     let recorded = state.roles["producer"].prompt_hash.clone();
     assert!(recorded.is_some() && recorded.as_deref() != Some("old-hash"));
-    // And it is the hash of the file on disk.
-    assert_eq!(recorded, crate::prompts::file_sha256(&prompt));
+    // And it is the identity hash a fresh render produces (excluded spans
+    // removed), which this fixture has none of.
+    let expected =
+        crate::prompts::prepare_hashed(&dir, STUDIO, &resume_start("fake"), &state).unwrap();
+    assert_eq!(recorded, Some(expected.hash));
 
     // The queued notice would go out as its own text.
     let out = outbox(&state, &dir);
@@ -278,8 +281,8 @@ async fn an_unchanged_prompt_on_resume_queues_nothing() {
     // Render the prompt once, record its hash as the last start, then
     // resume with the very same prompt.
     let state = store::load_state(&dir).unwrap();
-    let file = crate::prompts::prepare(&dir, STUDIO, &start, &state).unwrap();
-    let hash = crate::prompts::file_sha256(&file).unwrap();
+    let prepared = crate::prompts::prepare_hashed(&dir, STUDIO, &start, &state).unwrap();
+    let hash = prepared.hash;
     append(
         &dir,
         EventKind::RoleStarted {

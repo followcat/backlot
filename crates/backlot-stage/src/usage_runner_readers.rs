@@ -38,6 +38,7 @@ pub(crate) fn read_turn_usage(
         return None;
     }
     let mut usage = match runner {
+        "agy" => crate::usage_agy::read_agy(home, session),
         "devin" => read_devin(home, session),
         "cmd" => read_cmd(home, cwd, session),
         "claude" => read_claude_usage(home, cwd, session),

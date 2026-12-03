@@ -118,7 +118,31 @@ pub(crate) fn materialize(cmd: &mut Cmd, stdin: Option<&str>) -> Result<StagedIn
     let mut staged = StagedInput { paths: Vec::new() };
 
     match cmd {
-        Cmd::Deliver { report, .. } | Cmd::Verdict { report, .. } if is_dash(report) => {
+        Cmd::Verdict {
+            report, findings, ..
+        } if is_dash(report) => {
+            let body = body.as_deref().unwrap_or_default();
+            if body.trim().is_empty() {
+                return Err(Fail::refused("the report body is empty"));
+            }
+            let blocks = crate::verdict_findings::blocks(body);
+            if findings.is_some() {
+                if !blocks.is_empty() {
+                    return Err(Fail::usage(crate::verdict_findings::DUPLICATE));
+                }
+            } else if blocks.len() > 1 {
+                return Err(Fail::usage(crate::verdict_findings::MULTIPLE));
+            } else if let Some(block) = blocks.first() {
+                crate::verdict_findings::parse_block(block)?;
+                let path = stage_body("findings", block, false)?;
+                *findings = Some(path.clone());
+                staged.push(path);
+            }
+            let path = stage_body("report", body, true)?;
+            *report = path.clone();
+            staged.push(path);
+        }
+        Cmd::Deliver { report, .. } if is_dash(report) => {
             let body = body.as_deref().unwrap_or_default();
             if body.trim().is_empty() {
                 return Err(Fail::refused("the report body is empty"));

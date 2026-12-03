@@ -14,7 +14,7 @@ use hc_proto::codec::Reader;
 use serde_json::{Value, json};
 use tokio::io::AsyncWriteExt;
 
-use crate::cli::{Env, Fail, run};
+use crate::cli::{Env, Fail};
 use crate::cli_testkit::{CAST_TOML, Scratch, fixture, git, scratch};
 use crate::daemon::Stage;
 use crate::deliver::outbox;
@@ -24,7 +24,7 @@ use crate::store;
 
 fn run_args(env: &Env, args: &[&str]) -> Result<String, Fail> {
     let owned: Vec<String> = args.iter().map(|s| (*s).to_string()).collect();
-    run(&owned, env)
+    crate::cli_testkit::run_no_role_ancestor(&owned, env)
 }
 
 fn ok_args(env: &Env, args: &[&str]) -> String {
@@ -543,7 +543,14 @@ fn repo_note_show_remove_user_only_and_injects_only_when_present_for_director_an
     assert!(wri_after.contains(&expected_prompt_line), "{wri_after}");
     assert!(!dir_after.contains(&state_notes_marker), "{dir_after}");
     assert!(!wri_after.contains(&state_notes_marker), "{wri_after}");
-    assert!(!act_after.contains("repo-notes.md"), "{act_after}");
+    assert!(
+        act_after.contains("- repo/dev-setup: Postgres runs on port 55442 in tests."),
+        "actor prompt inlines the flattened approved note:\n{act_after}"
+    );
+    assert!(
+        !act_after.contains("# Repo Notes:") && !act_after.contains("repo-notes.md"),
+        "actor prompt neither pastes the raw note file nor points at it:\n{act_after}"
+    );
 
     // Tampering with the snapshot does not affect `<state_dir>/repo-notes/<hash>.md`,
     // and the next `prompts::prepare` rewrites the snapshot from approved notes.

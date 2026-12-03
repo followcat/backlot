@@ -73,7 +73,7 @@ prints `already at ledger v1`.
 | `studio.converted` | `workspace`, original member `name`, materialized `path`, original `source`, `base_sha`, `reason`, optional `card`. A finished single-repository studio became a one-member workspace. The reducer points `repo` at `workspace`, installs the original member as the first `members` entry, rescopes legacy `push.remotes` with `repo: None` to that member, clears role session/prompt resume handles, and records `converted_from`. Pre-1b binaries read this kind as unknown and become read-only rather than mis-reducing the layout. |
 | `studio.member_added` | `name`, materialized member `path`, optional `source` and `git_ref`, `base_sha`, `new_repo`, repo-scoped `push_remotes`, `reason`, optional `card`. Exactly one repository joined a live workspace studio, a calm finished workspace, or followed `studio.converted` in one atomic append. The reducer appends `path` to `members` and the recorded remotes to `push.remotes`; cast events continue not to alter either. |
 | `studio.cast` | the same cast fields `studio.created` holds — roles, candidates, rework cap, timings, `check_env`, declared `checks`, `task_budget_s`, `[limits]`, `max_actors`, `design_gate`, `[compaction]`, push knobs — plus the optional `card`. The newest `studio.cast` (or `studio.created`) is the settings the stage uses; earlier events keep what they recorded. The binding (`repo`, `no_git`, `mode`) is not cast and never changes. `members` and `push.remotes` are not cast either; they grow only through `studio.member_added`. A fixed role whose identity moves is also recorded as a `role.recast`, appended first; changing only `[compaction]` emits no `role.recast`. |
-| `role.started` / `role.lost` / `role.resumed` / `role.closed` | role, terminal, actor identity, session ID, reason, optional `prompt_hash` on `role.started` and `role.resumed` (SHA-256 hex of the rendered role prompt). A resume compares its rendered prompt's hash with the role's last recorded one (from the last `role.started`/`role.resumed`) and, when it differs or none is recorded, queues one `prompt` notice naming the rendered file; the resume's own `prompt_hash` keeps the same prompt from repeating. The field is optional and absent on older ledgers, which replay and upgrade unchanged. |
+| `role.started` / `role.lost` / `role.resumed` / `role.closed` | role, terminal, actor identity, session ID, reason, optional `prompt_hash` on `role.started` and `role.resumed` (SHA-256 hex of a structured canonical prompt input). The input always carries the raw role template bytes — so any template edit, including one that only adds, removes or moves a placeholder, changes the hash — plus every rendered field that has no notice of its own, and the recast, mode and house-rule sections. The fields that already carry their own notice are omitted by value only: member data (`{members}`, so the `# repository added` notice) and the repo-notes reference (`{repo_notes}`, the notes' own notice). Thus a change confined to one of those values keeps the hash equal and sends no notice, while a change to the template, role instructions, runner/cast/model data, task/brief content, house rules or any other rendered input changes it. Decisions/AD text is not a rendered prompt input — it reaches roles as `purpose = decision` messages — so it cannot change the hash by construction. A resume compares its prompt hash with the role's last recorded one (from the last `role.started`/`role.resumed`) and, when it differs or none is recorded, queues one `prompt` notice naming the rendered file; the resume's own `prompt_hash` keeps the same prompt from repeating. The field stays an optional string and is absent on older ledgers, which replay and upgrade unchanged. |
 | `role.reopen` / `role.release` | role |
 | `role.restart` | role, `fresh`, optional reason |
 | `role.session` | role, session ID |
@@ -216,6 +216,19 @@ terminal. `message.delivered` marks the target — a message or a report — onl
 reports sent. A crash between the send and the record can send the same line twice on restart;
 that is harmless.
 
+Producer routine progress notices use inbox discipline (S1-c). A `verdict` notice addressed to the producer is
+small: it is factual and carries no person-only decision or owed step. Producer-bound `delivered` review requests and
+`supervision` changes-requested dispute openings are needs-you mail, not small. While any non-audit task is open a
+small notice is recomputed from its source event but not yet given a `message.queued` event, so it cannot wake the
+producer by itself and is never lost across a restart. It
+queues early only when an undelivered user/role message, report, or non-small producer notice already owes the
+producer a turn and is neither already on the wire nor stale under the send-time drop decision. Otherwise the first pass on
+which every non-audit task is terminal queues the accumulated small
+notices in one batch and writes the close epoch to the studio-local `producer-inbox` marker. The marker is not a
+ledger fact; it only prevents later audit/check/supervision bookkeeping from buying further routine wakes. Small
+notices after that epoch remain recompute-held until a real producer turn can carry them. Needs-you mail and the
+producer report chain are not held.
+
 At send time every queued message carrying a `source_seq` is checked against the event it relays
 (S9d): when the source no longer stands the stage records `message.dropped` with a short reason
 and sends nothing — the table of what counts as stale is in `design.md`. Queued mail addressed to
@@ -229,11 +242,17 @@ never marked `message.delivered`, and remains visible with its reason in `status
 Only `stage` may record the event, and only on a queued message
 still undelivered — a send already in flight is exempt, since it cannot be un-sent. Fixed-role
 messages without a `source_seq` (`tell`, `ask`, `dispatch`, the plan request) and reports are never
-dropped.
+dropped. Only the producer's small `verdict` notices are exempt from the label table: their delay is deliberate, so
+task review or closure cannot erase the batch's facts. A producer-bound `delivered` review request is stale-dropped
+like any other `delivered` row, and a producer-bound `supervision` dispute opening is not small — it is immediate
+non-small mail and, once a newer delivery lands or the task moves on, it drops `superseded` rather than staying as an
+instruction `backlot dispute` would refuse. Dead-role mail still drops.
 
 When a role is owed two or more items at send time they go out as one digest: the stage writes
 `messages/digest-<highest seq>.md` — one section per item — then sends the single line
-`[backlot] stage → <role>: read <path> (<n> items)`. When the send answers, every item it covered
+`[backlot] stage → <role>: read <path> (<n> items)`. Other roles keep the digest's priority order. A producer
+digest puts needs-you items first in that order, then small notices in source-event arrival order; each small
+section heading names both its queue seq and its `source_seq`. When the send answers, every item it covered
 gets its own `message.delivered`. The same crash window applies: a crash between the send and
 the records can send the digest twice.
 

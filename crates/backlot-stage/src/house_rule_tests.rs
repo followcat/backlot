@@ -19,7 +19,7 @@ use hc_proto::frame::{Frame, Kind};
 use serde_json::{Value, json};
 use tokio::io::AsyncWriteExt;
 
-use crate::cli::{Env, Fail, run};
+use crate::cli::{Env, Fail};
 use crate::cli_testkit::{CAST_TOML, fixture, scratch};
 use crate::daemon::Stage;
 use crate::deliver::Screen;
@@ -31,7 +31,7 @@ use crate::store;
 
 fn run_args(env: &Env, args: &[&str]) -> Result<String, Fail> {
     let owned: Vec<String> = args.iter().map(|s| (*s).to_string()).collect();
-    run(&owned, env)
+    crate::cli_testkit::run_no_role_ancestor(&owned, env)
 }
 
 fn ok_args(env: &Env, args: &[&str]) -> String {
@@ -794,6 +794,9 @@ fn prompt_scoping_disabled_revision_and_hash_stability() {
 
     // Hash stability: adding a non-matching rule (writer) must keep director's hash unchanged.
     let hash_before = prompts::file_sha256(&dir_file).unwrap();
+    let identity_before = prompts::prepare_hashed(&sdir, "acme-shop", &dir_start, &state)
+        .unwrap()
+        .hash;
     house_rule::apply_card(
         &base,
         6,
@@ -811,6 +814,10 @@ fn prompt_scoping_disabled_revision_and_hash_stability() {
     let dir_file_2 = prompts::prepare(&sdir, "acme-shop", &dir_start, &state).unwrap();
     let hash_non_matching = prompts::file_sha256(&dir_file_2).unwrap();
     assert_eq!(hash_before, hash_non_matching);
+    let identity_non_matching = prompts::prepare_hashed(&sdir, "acme-shop", &dir_start, &state)
+        .unwrap()
+        .hash;
+    assert_eq!(identity_before, identity_non_matching);
 
     // Updating a matching rule changes director's prompt hash and revision heading.
     house_rule::apply_card(
@@ -830,6 +837,13 @@ fn prompt_scoping_disabled_revision_and_hash_stability() {
     let dir_file_3 = prompts::prepare(&sdir, "acme-shop", &dir_start, &state).unwrap();
     let hash_after = prompts::file_sha256(&dir_file_3).unwrap();
     assert_ne!(hash_before, hash_after);
+    let identity_after = prompts::prepare_hashed(&sdir, "acme-shop", &dir_start, &state)
+        .unwrap()
+        .hash;
+    assert_ne!(
+        identity_before, identity_after,
+        "a matching house-rule edit must change the prompt hash"
+    );
     let dir_text_3 = fs::read_to_string(&dir_file_3).unwrap();
     assert!(
         dir_text_3.contains("## House rules (revision 8)"),

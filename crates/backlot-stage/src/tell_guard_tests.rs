@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use backlot_model::event::{ActorIdentity, EventBy, EventKind, NewEvent};
 use backlot_model::summary::{open_ask, summary_with_exchange};
 
-use crate::cli::{Caller, Env, Fail, run_stdin};
+use crate::cli::{Caller, Env, Fail};
 use crate::cli_testkit::{CAST_TOML, Scratch, fixture, ok, scratch};
 use crate::exchange_read::studio_snippets;
 use crate::store::{self, Pending};
@@ -51,7 +51,7 @@ fn studio(scratch: &Scratch, env: &Env) -> PathBuf {
 fn run_argv(env: &Env, argv: &[&str], stdin: Option<&str>) -> Result<String, Fail> {
     let _g = crate::cli_testkit::STAGE_LOCK.lock().unwrap();
     let owned: Vec<String> = argv.iter().map(|s| (*s).to_string()).collect();
-    run_stdin(&owned, env, stdin)
+    crate::cli_testkit::run_stdin_no_role_ancestor(&owned, env, stdin)
 }
 
 fn assert_guard_refused(env: &Env, argv: &[&str], stdin: Option<&str>) {

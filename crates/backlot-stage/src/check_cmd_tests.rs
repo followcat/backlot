@@ -6,7 +6,7 @@ use std::fs;
 use std::path::Path;
 use std::process::ExitCode;
 
-use crate::cli::{Env, Fail, maybe_run, run};
+use crate::cli::{Env, Fail, maybe_run};
 use crate::cli_testkit::*;
 
 fn with_path(mut env: Env) -> Env {

@@ -6,6 +6,7 @@ mod accounts;
 mod accounts_store;
 mod accounts_summary;
 mod act;
+mod actor_orientation;
 pub mod args;
 mod args_card;
 mod args_decide;
@@ -156,10 +157,13 @@ mod person_only;
 mod playbook;
 mod proc_guard;
 #[cfg(test)]
+mod proc_guard_cli_tests;
+#[cfg(test)]
 #[cfg(target_os = "linux")]
 mod proc_guard_detach_tests;
 #[cfg(test)]
 mod proc_guard_tests;
+mod producer_inbox;
 mod prompts;
 mod prune;
 mod prune_paths;
@@ -210,6 +214,7 @@ mod stage_accounts;
 mod stagelog;
 mod stale;
 mod stall;
+mod status_json;
 mod stdin_stage;
 pub mod store;
 mod studio_cast;
@@ -243,6 +248,7 @@ mod transcript_ext;
 mod transcript_runners;
 mod trouble;
 mod trouble_body;
+mod usage_agy;
 mod usage_readers;
 mod usage_runner_readers;
 mod verbs;
@@ -251,6 +257,7 @@ mod verbs_decide;
 mod verbs_design;
 mod verbs_fmt;
 mod verbs_hwood;
+mod verdict_findings;
 mod verdict_horizon;
 mod verdict_notice;
 pub mod version;
@@ -264,6 +271,8 @@ mod workareas;
 
 #[cfg(test)]
 mod act_tests;
+#[cfg(test)]
+mod actor_orientation_tests;
 #[cfg(test)]
 mod ask_answer_guards_tests;
 #[cfg(test)]
@@ -432,6 +441,8 @@ mod hnotice_tests;
 #[cfg(test)]
 mod hook_agy_tests;
 #[cfg(test)]
+mod hook_cargo_tests;
+#[cfg(test)]
 mod hook_tests;
 #[cfg(test)]
 mod house_rule_tests;
@@ -493,6 +504,10 @@ mod permit_rules_tests;
 mod permit_tests;
 #[cfg(test)]
 mod priority_cmd_tests;
+#[cfg(test)]
+mod producer_inbox_inflight_tests;
+#[cfg(test)]
+mod producer_inbox_tests;
 #[cfg(test)]
 mod progress_cmd_tests;
 #[cfg(test)]
@@ -584,6 +599,8 @@ mod stale_tests;
 #[cfg(test)]
 mod stall_tests;
 #[cfg(test)]
+mod status_json_tests;
+#[cfg(test)]
 mod stdin_cast_tests;
 #[cfg(test)]
 mod store_tests;
@@ -644,6 +661,8 @@ mod transcript_tests;
 mod unknown_stage_tests;
 #[cfg(test)]
 mod unknown_tests;
+#[cfg(test)]
+mod usage_agy_tests;
 #[cfg(test)]
 mod usage_readers_tests;
 #[cfg(test)]

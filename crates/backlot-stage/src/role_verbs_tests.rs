@@ -359,7 +359,7 @@ fn parity(role: &str, argv: &[&str]) {
     // Local: the ordinary `cli::run` for that role terminal.
     let local_argv: Vec<String> = argv.iter().map(|s| s.to_string()).collect();
     let before_l = crate::store::load_events(&dir_l).unwrap().0.len();
-    crate::cli::run(&local_argv, &local_env(&root_l, role))
+    crate::cli_testkit::run_no_role_ancestor(&local_argv, &local_env(&root_l, role))
         .unwrap_or_else(|e| panic!("local {argv:?}: {}", e.message()));
     let local = appended(&dir_l, before_l);
 
@@ -514,7 +514,8 @@ fn parity_a_text_body_keeps_the_local_staged_name() {
         .map(|s| s.to_string())
         .collect();
     let before_l = crate::store::load_events(&dir_l).unwrap().0.len();
-    crate::cli::run(&local_argv, &local_env(&root_l, "actor-t1-c1")).expect("local tell");
+    crate::cli_testkit::run_no_role_ancestor(&local_argv, &local_env(&root_l, "actor-t1-c1"))
+        .expect("local tell");
     let local = appended(&dir_l, before_l);
 
     let (common, cmd) = crate::args::parse(&local_argv).unwrap();
@@ -759,7 +760,7 @@ fn parity_design_open_then_write_then_note() {
     for (role, argv) in steps {
         let local_argv: Vec<String> = argv.iter().map(|s| s.to_string()).collect();
         let before_l = crate::store::load_events(&dir_l).unwrap().0.len();
-        crate::cli::run(&local_argv, &local_env(&root_l, role))
+        crate::cli_testkit::run_no_role_ancestor(&local_argv, &local_env(&root_l, role))
             .unwrap_or_else(|e| panic!("local {argv:?}: {}", e.message()));
         let local = appended(&dir_l, before_l);
 
@@ -1294,7 +1295,7 @@ fn parity_ask_run_matches_local_outward_requested() {
     .iter()
     .map(|s| s.to_string())
     .collect();
-    crate::cli::run(&argv, &local_env).expect("local ask --run");
+    crate::cli_testkit::run_no_role_ancestor(&argv, &local_env).expect("local ask --run");
 
     let mbase_tmp = tmp("askrun-tok-base");
     let mbase = mbase_tmp.path().to_path_buf();
@@ -1450,7 +1451,7 @@ fn a_hub_studios_carried_verbs_append_locally_and_issue_no_documents() {
         .iter()
         .map(|s| s.to_string())
         .collect();
-    crate::cli::run(&argv, &env).expect("local halt");
+    crate::cli_testkit::run_no_role_ancestor(&argv, &env).expect("local halt");
     let (events, _) = crate::store::load_events(&dir).unwrap();
     let halt = events
         .iter()

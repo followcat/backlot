@@ -18,7 +18,7 @@ use crate::hsetup::validate_hollywood_target;
 use crate::hstage;
 use crate::hwood::base_of;
 use crate::live::{LiveView, now_ms};
-use crate::proc_guard::{CliVerb, check_cli_gate};
+use crate::proc_guard::{CliVerb, ProcessAncestry};
 use crate::remote_doc_cli::{format_hollywood_switch, format_hollywood_switch_status};
 use crate::store;
 
@@ -29,8 +29,12 @@ const OFFLINE_WAIT_GRACE_MS: u64 = 5_000;
 /// Enforce that only the human user (`--as user` or unset, never inside
 /// a role terminal or with `BACKLOT_ROLE` set) can run `hollywood switch`
 /// or `hollywood setup`.
-pub(crate) fn check_user_control(common: &Common, env: &Env) -> Result<(), Fail> {
-    check_cli_gate(CliVerb::HollywoodControl, common, env)?;
+pub(crate) fn check_user_control_with(
+    common: &Common,
+    env: &Env,
+    ancestry: &ProcessAncestry,
+) -> Result<(), Fail> {
+    ancestry.check_cli_gate(CliVerb::HollywoodControl, common, env)?;
     if let Some(r) = common.role.as_deref()
         && r != "user"
     {
@@ -226,8 +230,9 @@ pub(crate) fn switch_local(
     force: bool,
     no_wait: bool,
     json: bool,
+    ancestry: &ProcessAncestry,
 ) -> Result<String, Fail> {
-    check_user_control(common, env)?;
+    check_user_control_with(common, env, ancestry)?;
     let base = base_of(common, env)?;
     if !LiveView::read(&base, now_ms()).running {
         return Err(Fail::refused(
@@ -243,8 +248,13 @@ pub(crate) fn switch_local(
 }
 
 /// Local CLI handler for `backlot hollywood switch --cancel`.
-pub(crate) fn cancel_local(common: &Common, env: &Env, json: bool) -> Result<String, Fail> {
-    check_user_control(common, env)?;
+pub(crate) fn cancel_local(
+    common: &Common,
+    env: &Env,
+    json: bool,
+    ancestry: &ProcessAncestry,
+) -> Result<String, Fail> {
+    check_user_control_with(common, env, ancestry)?;
     let base = base_of(common, env)?;
     let res = rpc_cancel(&base, env)?;
     if json {
@@ -255,8 +265,13 @@ pub(crate) fn cancel_local(common: &Common, env: &Env, json: bool) -> Result<Str
 }
 
 /// Local CLI handler for `backlot hollywood switch --status`.
-pub(crate) fn status_local(common: &Common, env: &Env, json: bool) -> Result<String, Fail> {
-    check_user_control(common, env)?;
+pub(crate) fn status_local(
+    common: &Common,
+    env: &Env,
+    json: bool,
+    ancestry: &ProcessAncestry,
+) -> Result<String, Fail> {
+    check_user_control_with(common, env, ancestry)?;
     let base = base_of(common, env)?;
     let hdir = store::hollywood_dir(&base);
     let rec = load_handoff(&hdir).map_err(Fail::refused)?;
