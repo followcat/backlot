@@ -544,8 +544,9 @@ fn progress_kind_flag_records_the_kind_and_refuses_an_unknown_one() {
     ));
 }
 
-/// `status --json` carries the role's newest notes under
-/// `recent_progress`, newest first.
+/// `status --json --full` carries the role's newest notes under
+/// `recent_progress`, newest first; the default view drops that trail
+/// and keeps the role's latest `progress` note.
 #[test]
 fn status_json_carries_recent_progress() {
     let (scratch, base_env) = scratch();
@@ -591,7 +592,7 @@ fn status_json_carries_recent_progress() {
         &["progress", "--kind", "milestone", "tests pass"],
     );
 
-    let json = ok(&base_env, "status --json");
+    let json = ok(&base_env, "status --json --full");
     let v: serde_json::Value = serde_json::from_str(&json).unwrap();
     let trail = v["roles"]["producer"]["recent_progress"]
         .as_array()
@@ -606,4 +607,13 @@ fn status_json_carries_recent_progress() {
         trail[2].get("kind").is_none(),
         "a plain note writes no kind: {json}"
     );
+
+    // The default view drops the trail but keeps the latest note.
+    let plain = ok(&base_env, "status --json");
+    let p: serde_json::Value = serde_json::from_str(&plain).unwrap();
+    assert!(
+        p["roles"]["producer"].get("recent_progress").is_none(),
+        "default kept the trail: {plain}"
+    );
+    assert_eq!(p["roles"]["producer"]["progress"]["text"], "tests pass");
 }

@@ -11,6 +11,74 @@
 - Verified — the producer-inbox regression now asserts the supervision notice is immediate when queued and drops
   `superseded` after the rework delivery, plus that the small-verdict copy still stays. A new `stale_tests` case
   covers a producer supervision notice staying live then dropping `supervision moved on` on a terminal task.
+## S1-d: output slimming (2026-12-03)
+
+- Done — `status --json`'s default output is now an operational projection, and `guide <topic>`
+  prints a bounded outline for a large topic. Both keep every dropped field reachable under a new
+  `--full` flag; no field is removed without a flag path. The human text `status` layout is
+  unchanged, the ledger schema is unchanged, and existing field names that stay in the default keep
+  their spelling and type.
+  - `status --json`: a new `backlot-stage/src/status_json.rs` serialises the `StudioState`, then, in
+    the default view, drops pure bookkeeping history that grows with ledger length and that no
+    current reader of the default consumes — `targets`, `approvals`, `ask_answers`, `recasts`,
+    `restarts`, `corrections`, `halts`, `last_by_role`, `role_stage_touch_seq`, `outward_requests`,
+    `outward_completions`, `design_history`, `member_additions`, `converted_from` — narrows
+    `attention` to the open entries and `messages` to the undelivered ones, and drops per-task
+    history (`state_changes`, `supervision_events`, `audit_verdicts`, `finding_reports`,
+    `disputed_audits`) and per-role history (`recent_progress`, the newest-note trail, and `losses`,
+    the crash-loop history), while each role keeps its latest `progress` note and its current shape
+    (`live`, `closed`, `actor`, `session_id`). `latest_supervision` and `pending_supervision` stay:
+    they say whether a task still waits on an audit. Every dropped key is `#[serde(default)]` on the
+    type, so the
+    projection still deserialises back into `StudioState` (the panel's path); a test proves the
+    round trip. `--full` returns today's complete state, applied to both `status --json` and
+    `status --all --json`. `--full` requires `--json` (a usage error otherwise).
+  - `guide <topic>`: a topic file larger than 8 KiB prints an outline — every heading (outside a
+    code fence) plus a one-line gist of the first paragraph under each level-1/2 heading, each gist
+    capped at 160 characters — with a trailing line naming `--full`. `--full` prints the file's
+    bytes exactly. A small topic still prints whole; the `agents` topic always prints whole, because
+    its bytes are the file the binary installs. `--grep` is unchanged.
+- AD-1 reading — neutral before/after on a source-backed boundary fixture (60 tasks, 80
+  attention/message episodes, 60 started/progressing/closed actor roles), same read:
+  - `status --json` (pretty, one studio): the pre-slim whole state is **306,660 → 164,078 bytes**
+    (0.54×) in the default view. The projection drops the growing task and role history while the
+    task current shape (status, deliveries, reviews, checked, cast/casts, acceptance, dependencies)
+    and each role's latest `progress` and current shape stay; the honest many-role boundary shape
+    stays under the stated 192 KiB (196,608-byte) default bound, and the default is about 0.54× the
+    full view.
+  - `guide guide`: **136,536 → under 5 KB** (the outline; well under the 8 KiB bound), where the whole
+    file is still one `--full` away. Expected context effect: `guide guide` reads ~131 KB less per
+    call, and `status --json` ~142 KB less, on the boundary shape. Plain `backlot guide`
+    (the listing) is 693 bytes and unchanged.
+- Measured: `status_json_tests` (7 tests) cover the dropped-fields-absent-by-default /
+  present-under-`--full` contract for every dropped top-level, per-task and per-role key, the
+  open-only attention and undelivered-only messages default, the `StudioState` round trip on the
+  default JSON, an honest boundary studio carrying 60 tasks and 60 started/progressing/closed actor
+  roles whose default stays under 192 KiB while full is larger and the role trail is absent by
+  default, `--full` without `--json` as a usage error, the guide outline keeping every real heading
+  while staying < 8 KiB and < ¼ the whole, a small topic printing whole, and `guide --help` naming
+  `--full`. The `status_json_carries_recent_progress` test reads the trail from `--full` and asserts
+  the default drops it while keeping the latest `progress` note. Existing tests that read a dropped
+  field from the default view were moved to `status --json --full`
+  (`cli_state_tests`, `recast_cmd_tests`, `permit_cmd_tests`, `loop_cmd_tests`,
+  `role_cmd_tests`). The Hollywood CLI reference (`prompts/hollywood-cli.md`) was regenerated for
+  the new usage strings. The declared checks `fmt`, `clippy`, `model-tests` and `stage-tests` are
+  the stage's evidence.
+- Rework d2 (supervision S1D-BOUND-1): the boundary fixture now emits real actor lifecycles
+  (`role.started` with terminal/actor/session/prompt hash, five `role.progress` notes, `role.closed`)
+  instead of an empty `roles` object, and the default view drops the per-role newest-note trail
+  (`recent_progress`) and crash history (`losses`), which were what carried the many-role shape over
+  the bound. The 192 KiB bound is unchanged and now holds on that honest shape (164,078 bytes); the
+  latest `progress` note and the rest of the role's current state stay, and the trail returns under
+  `--full`.
+- Rework d3 (supervision S1D-CHECK-1, S1D-DOCS-1): the branch now merges integration, which carries
+  the process-ancestry hermeticity seam (S1-f, `f91a7c49`), so the declared `stage-tests` check runs
+  green in the actor shell instead of tripping the role-ancestry guard. The compiled guide text was
+  corrected: plain `status --json` now documents `progress` and `running`, and `recent_progress` is
+  documented as reachable through `status --json --full`, matching the default projection.
+- Not verified: live post-install byte counts are unavailable in-role, so the before/after numbers
+  come from the source-backed boundary fixture plus the projection code, not from a live install.
+  The panel renders against the default (slimmer) JSON in its tests but was not run live on it.
 
 ## S1-f: stage-test process-ancestry hermeticity (2026-12-03)
 

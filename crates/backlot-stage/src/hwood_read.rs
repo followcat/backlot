@@ -19,8 +19,12 @@ use crate::store::{self, StoreError};
 /// --dry-run` (D19, R24). `None` falls through to the append path.
 pub fn read(common: &Common, cmd: &Cmd, env: &Env, base: &Path) -> Option<Result<String, Fail>> {
     match cmd {
-        Cmd::Status { json, all: true } => Some(status_all(env, base, *json)),
-        Cmd::Status { json, .. } => Some(status(common, env, base, *json)),
+        Cmd::Status {
+            json,
+            all: true,
+            full,
+        } => Some(status_all(env, base, *json, *full)),
+        Cmd::Status { json, full, .. } => Some(status(common, env, base, *json, *full)),
         Cmd::Records { json, all, kind } => {
             Some(records(common, env, base, *json, *all, kind.as_deref()))
         }
@@ -108,8 +112,8 @@ fn status_state(name: &str, mut state: StudioState, live: &crate::live::LiveView
     state
 }
 
-/// `status [--studio <name>]` for one studio.
-fn status(common: &Common, env: &Env, base: &Path, json: bool) -> Result<String, Fail> {
+/// `status [--studio <name>] [--json [--full]]` for one studio.
+fn status(common: &Common, env: &Env, base: &Path, json: bool, full: bool) -> Result<String, Fail> {
     let name = crate::cli::studio_name(common, env)?;
     let resolved = crate::cli::resolve_base(env, common, base, &name)?;
     let dir = store::studio_dir(&resolved, &name);
@@ -146,7 +150,8 @@ fn status(common: &Common, env: &Env, base: &Path, json: bool) -> Result<String,
     }
     Ok(if json {
         let payload = status_state(&name, state, &live);
-        serde_json::to_string_pretty(&payload).map_err(|e| Fail::refused(e.to_string()))?
+        let value = crate::status_json::slim(&payload, full);
+        serde_json::to_string_pretty(&value).map_err(|e| Fail::refused(e.to_string()))?
     } else {
         render::status(
             &name,
@@ -535,7 +540,7 @@ pub fn card_show(common: &Common, env: &Env, id: u64) -> Result<String, Fail> {
 
 /// `status --all`: every studio, one block each, then Hollywood's
 /// cards and headline — the shape the expanded layer will draw (D16).
-pub fn status_all(env: &Env, base: &Path, json: bool) -> Result<String, Fail> {
+pub fn status_all(env: &Env, base: &Path, json: bool, full: bool) -> Result<String, Fail> {
     let names = store::studios(base).map_err(|e| Fail::refused(e.to_string()))?;
     // One clock for the read and the render, so the age check and the
     // `next:` ages agree.
@@ -572,7 +577,8 @@ pub fn status_all(env: &Env, base: &Path, json: bool) -> Result<String, Fail> {
     if json {
         let mut states = BTreeMap::new();
         for (name, _, state) in loaded {
-            states.insert(name.clone(), status_state(&name, state, &live));
+            let payload = status_state(&name, state, &live);
+            states.insert(name, crate::status_json::slim(&payload, full));
         }
         let j = serde_json::json!({
             "studios": states,

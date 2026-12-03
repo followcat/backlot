@@ -213,6 +213,7 @@ mod stage_accounts;
 mod stagelog;
 mod stale;
 mod stall;
+mod status_json;
 mod stdin_stage;
 pub mod store;
 mod studio_cast;
@@ -594,6 +595,8 @@ mod stale_coach_tests;
 mod stale_tests;
 #[cfg(test)]
 mod stall_tests;
+#[cfg(test)]
+mod status_json_tests;
 #[cfg(test)]
 mod stdin_cast_tests;
 #[cfg(test)]

@@ -575,8 +575,15 @@ pub enum RoleAction {
     },
     /// `report --node <n> --file <file>`.
     Report { node: String, text: RoleBody },
-    /// `status [--json] [--all]` — a read answered by the hub verbatim.
-    Status { json: bool, all: bool },
+    /// `status [--json] [--all] [--full]` — a read answered by the hub
+    /// verbatim. `--full` asks for the complete ledger state (S1-d);
+    /// the default JSON leaves out pure bookkeeping history.
+    Status {
+        json: bool,
+        all: bool,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        full: bool,
+    },
     /// `records [--json] [--all] [--kind <k>]` — a read.
     Records {
         json: bool,

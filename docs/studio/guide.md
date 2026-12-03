@@ -15,12 +15,14 @@ studio with real work.
 
 These files ship inside the binary. `backlot guide` lists the topics — one per file in
 `docs/studio/`, plus `agents`, the skill backlot installs for coding agents — and `backlot guide
-<topic>` prints one whole; `--grep <word>` narrows either to the matching lines, over every topic
-when no topic is named:
+<topic>` prints one; `--grep <word>` narrows either to the matching lines, over every topic when no
+topic is named. A large topic prints a heading outline with a one-line gist per section by default;
+`--full` prints the whole file, so nothing is unreachable:
 
 ```sh
 backlot guide
 backlot guide guide
+backlot guide guide --full
 backlot guide runners --grep permission
 ```
 
@@ -548,7 +550,7 @@ backlot --remote host-b --session work status --studio acme-shop --json
 read forwarding; the remote command uses the endpoint's remote `--session` and never carries
 the local caller's `--as`, `--via` or `--server` flags.
 
-For each working role, `backlot status` adds `(live) · working <dur> · "<progress>" <age> ago · <running> <dur>` (omitting missing parts); `backlot status --json` includes `progress` (`{ text, kind, ts_ms }`), `recent_progress` (the role's newest five notes, newest first) and live descendant `running` (`{ cmd, since_ms }`) per working role while leaving `doing` unchanged for older clients. Agents running inside a role terminal (`BACKLOT_ROLE` + `BACKLOT_STUDIO`, or `BACKLOT_ROLE=hollywood` onto `hollywood/events.jsonl`) can update their quoted `<progress>` note voluntarily before long or multi-step work, and once at the end of a turn in which they ran no other `backlot` command — never required, never audited — via `backlot progress "running the parity suite"` (or `--file /home/user/note.md`, `--text "running the parity suite"`, or `--stdin`); calling `backlot progress "note"` outside a role environment fails with exit code 2 naming `BACKLOT_ROLE` / `BACKLOT_STUDIO`.
+For each working role, `backlot status` adds `(live) · working <dur> · "<progress>" <age> ago · <running> <dur>` (omitting missing parts); `backlot status --json` includes `progress` (`{ text, kind, ts_ms }`) and live descendant `running` (`{ cmd, since_ms }`) per working role while leaving `doing` unchanged for older clients, and `backlot status --json --full` also includes `recent_progress` (the role's newest five notes, newest first). Agents running inside a role terminal (`BACKLOT_ROLE` + `BACKLOT_STUDIO`, or `BACKLOT_ROLE=hollywood` onto `hollywood/events.jsonl`) can update their quoted `<progress>` note voluntarily before long or multi-step work, and once at the end of a turn in which they ran no other `backlot` command — never required, never audited — via `backlot progress "running the parity suite"` (or `--file /home/user/note.md`, `--text "running the parity suite"`, or `--stdin`); calling `backlot progress "note"` outside a role environment fails with exit code 2 naming `BACKLOT_ROLE` / `BACKLOT_STUDIO`.
 
 `backlot progress --kind finding|decision|milestone` says what the note is: a fact the role confirmed, the approach it settled on, or a milestone it reached. The kind defaults to `note` and a plain note writes no kind at all, so older ledgers and readers are unchanged. The studio document keeps each role's newest five notes as `recent_progress` and resets that trail when the role is recast or restarted fresh; the Lot shows it under the selected role row, with `◆` for a finding, `■` for a decision and `▣` for a milestone.
 

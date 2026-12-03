@@ -265,8 +265,9 @@ pub(crate) fn run_stdin_with_host_ancestry(
         Cmd::Guide {
             ref topic,
             ref grep,
+            full,
         } => {
-            return crate::guide::run(topic.as_deref(), grep.as_deref());
+            return crate::guide::run_with(topic.as_deref(), grep.as_deref(), full);
         }
         // `skill` writes the agent skill file in the person's home —
         // local files only, no core, no ledger.

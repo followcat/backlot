@@ -557,7 +557,7 @@ fn every_example_acts_as_the_person() {
 /// The skill goes where the guide topic and the install path say it is.
 #[test]
 fn the_guide_topic_is_the_same_file() {
-    let out = crate::guide::run(Some("agents"), None).unwrap();
+    let out = crate::guide::run_with(Some("agents"), None, false).unwrap();
     assert_eq!(out, skill::SKILL);
 }
 

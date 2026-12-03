@@ -132,7 +132,12 @@ fn grep_topic(name: &str, body: &str, needle: &str) -> String {
 /// `backlot guide`'s whole behaviour: no topic lists them, a topic
 /// prints one, and `--grep` narrows either to matching lines — over
 /// every topic when none is named.
-pub fn run(topic: Option<&str>, grep: Option<&str>) -> Result<String, Fail> {
+///
+/// A topic's default print is an outline when the file is large
+/// (S1-d): every heading plus a one-line gist of its first paragraph,
+/// bounded well under the whole file. `--full` prints the file's
+/// bytes exactly, so nothing is unreachable.
+pub fn run_with(topic: Option<&str>, grep: Option<&str>, full: bool) -> Result<String, Fail> {
     match (topic, grep) {
         (None, None) => {
             let mut out = String::from(
@@ -151,7 +156,8 @@ pub fn run(topic: Option<&str>, grep: Option<&str>) -> Result<String, Fail> {
                 .find(|t| t.name == name)
                 .ok_or_else(|| unknown(name))?;
             Ok(match grep {
-                None => topic.body.to_string(),
+                None if full => topic.body.to_string(),
+                None => topic_page(topic),
                 Some(needle) => grep_topic(topic.name, topic.body, needle),
             })
         }
@@ -168,6 +174,123 @@ pub fn run(topic: Option<&str>, grep: Option<&str>) -> Result<String, Fail> {
             Ok(out)
         }
     }
+}
+
+/// A topic file this large (or larger) prints as an outline by default;
+/// a smaller one is cheap enough to print whole.
+const OUTLINE_FROM: usize = 8192;
+
+/// One topic's default page: the whole file when small, otherwise an
+/// outline — every heading with a one-line gist of the first paragraph
+/// under it. The last line names `--full` so a reader who wants the
+/// prose knows how to ask for it. The `agents` topic is the Agent
+/// Skills file the binary also installs, so it always prints whole —
+/// its bytes are the deliverable.
+fn topic_page(topic: &Topic) -> String {
+    if topic.name == "agents" || topic.body.len() <= OUTLINE_FROM {
+        return topic.body.to_string();
+    }
+    let outline = outline(topic.body);
+    format!(
+        "{outline}\n— outline only; `backlot guide {} --full` prints the whole topic.\n",
+        topic.name
+    )
+}
+
+/// The outline of `body`: every heading line kept as-is, and under each
+/// level-1/2 heading the first paragraph's first sentence, capped.
+/// Fenced code is skipped — its lines are samples, not prose. A blank
+/// line closes a paragraph, so a section whose first content is a code
+/// fence still gets the gist of its next prose paragraph when one
+/// follows; a section with no prose gets only its heading.
+fn outline(body: &str) -> String {
+    let mut out = String::new();
+    let mut in_code = false;
+    // The level-1/2 heading still owed a gist, and whether it got one.
+    let mut section: Option<&str> = None;
+    let mut emitted = false;
+    // Prose lines of the paragraph currently being collected.
+    let mut para: Vec<&str> = Vec::new();
+    for line in body.lines() {
+        if line.starts_with("```") {
+            in_code = !in_code;
+            if in_code {
+                para.clear();
+            }
+            continue;
+        }
+        if in_code {
+            continue;
+        }
+        if line.starts_with('#') {
+            para.clear();
+            out.push_str(line);
+            out.push('\n');
+            let heading = leading_hashes(line) <= 2 && leading_hashes(line) > 0;
+            section = heading.then_some(line);
+            emitted = false;
+        } else if line.trim().is_empty() {
+            if !emitted
+                && section.is_some()
+                && let Some(gist) = first_sentence(&para.join(" "))
+            {
+                out.push_str("  ");
+                out.push_str(&gist);
+                out.push('\n');
+                emitted = true;
+            }
+            para.clear();
+        } else if section.is_some() && !emitted {
+            para.push(line);
+        }
+    }
+    if !emitted
+        && section.is_some()
+        && let Some(gist) = first_sentence(&para.join(" "))
+    {
+        out.push_str("  ");
+        out.push_str(&gist);
+        out.push('\n');
+    }
+    out.trim_end().to_string()
+}
+
+/// How many leading `#` a heading line carries.
+fn leading_hashes(line: &str) -> usize {
+    line.chars().take_while(|c| *c == '#').count()
+}
+
+/// The first sentence of `text`, whitespace-flattened and capped to 160
+/// characters on a word boundary with an ellipsis — a one-line gist for
+/// the outline. `None` when the text has no non-blank content.
+fn first_sentence(text: &str) -> Option<String> {
+    let flat = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    if flat.is_empty() {
+        return None;
+    }
+    let sentence = match flat
+        .char_indices()
+        .find(|(_, c)| matches!(c, '.' | '!' | '?'))
+    {
+        Some((i, c)) => flat[..i + c.len_utf8()].trim().to_string(),
+        None => flat,
+    };
+    Some(cap_chars(&sentence, 160))
+}
+
+/// `s` capped to at most `max` characters on a word boundary, with an
+/// ellipsis when truncated. Counts characters, not bytes, so a UTF-8
+/// heading survives.
+fn cap_chars(s: &str, max: usize) -> String {
+    if s.chars().count() <= max {
+        return s.to_string();
+    }
+    let cut: String = s.chars().take(max).collect();
+    let cut = match cut.rfind(' ') {
+        Some(i) if i > max / 4 => cut[..i].to_string(),
+        _ => cut,
+    };
+    format!("{}…", cut.trim_end())
 }
 
 /// The refusal a mistyped topic earns, naming what is available.
