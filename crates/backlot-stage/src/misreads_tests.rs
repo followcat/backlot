@@ -157,6 +157,7 @@ fn setup_studio(dir: &Path, producer_runner: &str, actor_runner: &str) {
                 model: "plain".into(),
                 effort: None,
                 permission_profile: "standard".into(),
+                tier: None,
                 long_job: false,
             }],
             rework_cap: 2,
@@ -200,6 +201,7 @@ fn setup_studio(dir: &Path, producer_runner: &str, actor_runner: &str) {
             candidate: "actor-a".into(),
             actor: actor_identity(actor_runner),
             reason: "picked".into(),
+            tier_override: false,
             priority: None,
         },
     );

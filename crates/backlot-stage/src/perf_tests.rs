@@ -59,6 +59,7 @@ fn write_studio_created(dir: &Path, name: &str) {
             model: "model".into(),
             effort: Some("high".into()),
             permission_profile: "standard".into(),
+            tier: None,
             long_job: false,
         }],
         rework_cap: 2,

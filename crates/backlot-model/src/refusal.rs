@@ -65,6 +65,21 @@ pub enum Refusal {
         task: String,
     },
     UnknownCandidate(String),
+    /// A tier change after the task's first cast — the tier used at
+    /// cast time must remain experiment-honest.
+    TierLocked {
+        task: String,
+    },
+    /// `tier_override: true` carries no usable override reason.
+    TierOverrideReasonEmpty {
+        task: String,
+    },
+    /// A support-tier candidate was cast on a lead-tier task without
+    /// the recorded override.
+    TierMismatch {
+        task: String,
+        candidate: String,
+    },
     /// A review, finding or verdict carries a cause this build does
     /// not know. Reader-first tolerates it on replay, but nothing may
     /// write one: it would emit an enum value the ledger does not
@@ -381,6 +396,17 @@ impl fmt::Display for Refusal {
                 )
             }
             Refusal::UnknownCandidate(c) => write!(f, "'{c}' is not a studio candidate"),
+            Refusal::TierLocked { task } => {
+                write!(f, "task '{task}' already has a cast; its tier is fixed")
+            }
+            Refusal::TierOverrideReasonEmpty { task } => write!(
+                f,
+                "task '{task}' cast sets tier_override but the reason is empty"
+            ),
+            Refusal::TierMismatch { task, candidate } => write!(
+                f,
+                "task '{task}' is lead-tier; candidate '{candidate}' is support-tier (record a tier override reason to cast anyway)"
+            ),
             Refusal::UnknownCause { finding } => write!(
                 f,
                 "finding '{finding}' has an unknown cause; a review, finding or verdict may not write one"

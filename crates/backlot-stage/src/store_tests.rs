@@ -50,6 +50,7 @@ fn seed_studio(dir: &Path) {
             model: "model-a".into(),
             effort: Some("high".into()),
             permission_profile: "standard".into(),
+            tier: None,
             long_job: false,
         }],
         rework_cap: 2,

@@ -232,6 +232,7 @@ fn resolve_default_cast(
             model: "model-f".into(),
             effort: Some("medium".into()),
             permission_profile: "standard".into(),
+            tier: None,
             long_job: false,
         };
         return Some(DefaultCastCatalog {

@@ -871,10 +871,26 @@ pub fn validate(state: &StudioState, new: &NewEvent) -> Result<(), Refusal> {
             }
             Ok(())
         }
+        EventKind::TaskTier { task, .. } => {
+            require_studio(state)?;
+            let t = require_task(state, task)?;
+            if t.status.is_terminal() {
+                return Err(Refusal::Terminal {
+                    task: task.clone(),
+                    status: t.status,
+                });
+            }
+            if !t.casts.is_empty() {
+                return Err(Refusal::TierLocked { task: task.clone() });
+            }
+            Ok(())
+        }
         EventKind::TaskCast {
             task,
             candidate,
             actor,
+            reason,
+            tier_override,
             ..
         } => {
             let studio = require_studio(state)?;
@@ -891,6 +907,9 @@ pub fn validate(state: &StudioState, new: &NewEvent) -> Result<(), Refusal> {
                     task: task.clone(),
                     deps: open.iter().map(|d| d.to_string()).collect(),
                 });
+            }
+            if *tier_override && reason.trim().is_empty() {
+                return Err(Refusal::TierOverrideReasonEmpty { task: task.clone() });
             }
             if candidate == "supervisor" {
                 let Some(sup) = &studio.roles.supervisor else {
@@ -915,9 +934,18 @@ pub fn validate(state: &StudioState, new: &NewEvent) -> Result<(), Refusal> {
                     Some(c) if !matches_cast(c, actor) => Err(Refusal::CandidateMismatch {
                         candidate: candidate.clone(),
                     }),
-                    Some(_) => {
+                    Some(c) => {
                         if t.task_kind == "audit" && actor.permission_profile != "readonly" {
                             return Err(Refusal::AuditRequiresReadonly { task: task.clone() });
+                        }
+                        if c.tier == Some(Tier::Support)
+                            && t.tier == Some(Tier::Lead)
+                            && !tier_override
+                        {
+                            return Err(Refusal::TierMismatch {
+                                task: task.clone(),
+                                candidate: candidate.clone(),
+                            });
                         }
                         Ok(())
                     }

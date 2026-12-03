@@ -43,6 +43,7 @@ pub fn candidate(name: &str, tag: &str) -> Candidate {
         model: a.model,
         effort: a.effort,
         permission_profile: a.permission_profile,
+        tier: None,
         long_job: false,
     }
 }
@@ -117,12 +118,20 @@ pub fn task_created(id: &str, kind: &str, req: u32) -> EventKind {
     }
 }
 
+pub fn task_tier(task: &str, tier: Tier) -> EventKind {
+    EventKind::TaskTier {
+        task: task.into(),
+        tier,
+    }
+}
+
 pub fn cast(task: &str, name: &str, tag: &str) -> EventKind {
     EventKind::TaskCast {
         task: task.into(),
         candidate: name.into(),
         actor: actor(tag),
         reason: "picked".into(),
+        tier_override: false,
         priority: None,
     }
 }

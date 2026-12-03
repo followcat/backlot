@@ -446,6 +446,7 @@ fn supervised_accept_audit_verdict_and_dispute_lifecycle() {
             candidate: "supervisor".into(),
             actor: sup_actor,
             reason: "supervisor audit of t1 delivery 1".into(),
+            tier_override: false,
             priority: None,
         },
     ));

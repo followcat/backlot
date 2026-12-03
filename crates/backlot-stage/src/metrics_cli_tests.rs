@@ -186,6 +186,7 @@ fn setup_two_studios(scratch: &Scratch, now: u64) {
                 candidate: "alice".into(),
                 actor: actor("t1"),
                 reason: String::new(),
+                tier_override: false,
                 priority: None,
             },
         ),

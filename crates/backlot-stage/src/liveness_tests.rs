@@ -108,6 +108,7 @@ fn setup_studio(dir: &std::path::Path, limit_s: u32) {
         model: "sonnet".into(),
         effort: Some("high".into()),
         permission_profile: "auto".into(),
+        tier: None,
         long_job: false,
     };
     for kind in [
@@ -157,6 +158,7 @@ fn setup_studio(dir: &std::path::Path, limit_s: u32) {
             candidate: "actor-a".into(),
             reason: "go".into(),
             actor: actor_cfg(),
+            tier_override: false,
             priority: None,
         },
         EventKind::RoleStarted {
@@ -785,6 +787,7 @@ async fn long_job_candidate_stalls_at_10x_stall_limit_while_default_stalls_at_1x
         model: "sonnet".into(),
         effort: Some("high".into()),
         permission_profile: "auto".into(),
+        tier: None,
         long_job: true,
     };
     let cand_short = backlot_model::event::Candidate {
@@ -794,6 +797,7 @@ async fn long_job_candidate_stalls_at_10x_stall_limit_while_default_stalls_at_1x
         model: "sonnet".into(),
         effort: Some("high".into()),
         permission_profile: "auto".into(),
+        tier: None,
         long_job: false,
     };
     for kind in [
@@ -843,6 +847,7 @@ async fn long_job_candidate_stalls_at_10x_stall_limit_while_default_stalls_at_1x
             candidate: "actor-long".into(),
             reason: "go".into(),
             actor: actor_cfg(),
+            tier_override: false,
             priority: None,
         },
         EventKind::RoleStarted {
@@ -866,6 +871,7 @@ async fn long_job_candidate_stalls_at_10x_stall_limit_while_default_stalls_at_1x
             candidate: "actor-short".into(),
             reason: "go".into(),
             actor: actor_cfg(),
+            tier_override: false,
             priority: None,
         },
         EventKind::RoleStarted {

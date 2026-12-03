@@ -475,6 +475,7 @@ pub fn apply(state: &mut StudioState, event: &Event) {
                     paused_from: None,
                     rework_rounds: 0,
                     priority: Priority::default(),
+                    tier: None,
                     cast: None,
                     casts: Vec::new(),
                     deliveries: Vec::new(),
@@ -503,11 +504,18 @@ pub fn apply(state: &mut StudioState, event: &Event) {
                 .insert(seq, SeqTarget::TaskCreated(task.clone()));
             state.held = false;
         }
+        EventKind::TaskTier { task, tier } => {
+            if let Some(t) = state.tasks.get_mut(task) {
+                t.tier = Some(*tier);
+                t.last_ts_ms = ts;
+            }
+        }
         EventKind::TaskCast {
             task,
             candidate,
             actor,
             reason,
+            tier_override,
             priority,
         } => {
             if let Some(t) = state.tasks.get_mut(task) {
@@ -515,6 +523,7 @@ pub fn apply(state: &mut StudioState, event: &Event) {
                     candidate: candidate.clone(),
                     actor: actor.clone(),
                     reason: reason.clone(),
+                    tier_override: *tier_override,
                     priority: *priority,
                     by: event.by.role.clone(),
                     seq,
