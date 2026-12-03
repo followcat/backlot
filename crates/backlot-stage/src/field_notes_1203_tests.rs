@@ -11,16 +11,17 @@ const AGY_PERM_COMMAND: &str = include_str!("../tests/fixtures/agy/perm-command.
 const AGY_PLAN_QUESTION: &str = include_str!("../tests/fixtures/agy/plan-question.txt");
 const AGY_IDLE_LAUNCH: &str = include_str!("../tests/fixtures/agy/idle-launch.txt");
 
-/// §21: a `Switch Model` menu left open on a role's screen is the
-/// person's own choice, not a `question`. Neither the work read nor the
-/// question episode may call it blocked/util, and it must not raise
-/// `question: Orchestrator; needs the user`.
+/// §21: a `Switch Model` menu left open on a role's screen must hold
+/// deliveries (`Blocked`, so the stage never types into it) while raising
+/// neither a `question` nor a `permission prompt`. The work read is
+/// `Blocked`, but both episodes skip the picker, and the stall rule never
+/// counts a `Blocked` role.
 #[test]
-fn a_model_picker_is_neither_a_question_nor_a_prompt() {
+fn a_model_picker_holds_deliveries_without_a_question_or_prompt() {
     assert_eq!(
         runners::work_state("agy", AGY_MODEL_PICKER),
-        Work::Waiting,
-        "a Switch Model menu must read idle, not blocked"
+        Work::Blocked,
+        "a Switch Model menu must hold deliveries (Blocked)"
     );
     assert!(
         !question::in_episode("agy", Work::Blocked, None, AGY_MODEL_PICKER, None),
@@ -28,6 +29,9 @@ fn a_model_picker_is_neither_a_question_nor_a_prompt() {
     );
     assert!(!permit::in_episode(Work::Blocked, AGY_MODEL_PICKER));
     assert!(runners::work::settings_picker(AGY_MODEL_PICKER));
+    // A blocked role is never stall-eligible, so a picker left open
+    // never escalates as a needs-you item.
+    assert!(!crate::stall::eligible("producer", None, Work::Blocked));
     // The old guess read its cursor line as the question.
     assert_ne!(
         dialog::question_summary(AGY_MODEL_PICKER).as_deref(),
@@ -86,6 +90,18 @@ fn an_empty_input_after_a_turn_is_idle_not_a_prompt() {
     assert_eq!(
         crate::signin::effective_structured("agy", &picker, AGY_PERM_COMMAND),
         Some(Work::Blocked)
+    );
+
+    // The empty-composer override is agy only: an unrecognised prompt on
+    // another runner keeps its blocked report and is never masked as idle.
+    assert!(!runners::work::no_prompt_on_screen(
+        "claude",
+        AGY_EMPTY_AFTER_TURN
+    ));
+    assert_eq!(
+        crate::signin::effective_structured("claude", &term, AGY_EMPTY_AFTER_TURN),
+        Some(Work::Blocked),
+        "a non-agy runner keeps its blocked report over an empty box"
     );
 }
 

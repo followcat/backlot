@@ -1033,6 +1033,70 @@ async fn delivering_to_a_hub_role_names_the_hub_path() {
     );
 }
 
+/// §21: a `Switch Model` menu left open on a role's screen holds its
+/// deliveries — the stage never types into the menu. With the picker
+/// sampled on the director's screen and one message queued for it, no
+/// `terminal.send` goes out and no needs-you attention is raised.
+#[tokio::test]
+async fn an_open_model_picker_holds_a_queued_message() {
+    let root = tmp("deliver-picker");
+    let dir = studio_dir(&root, "acme");
+    seed_no_git(&dir, "/home/user/acme-shop");
+    std::fs::create_dir_all(dir.join("messages")).unwrap();
+    std::fs::write(dir.join("messages/9-note.md"), "# note\n").unwrap();
+    queue_message(&dir, "director", "messages/9-note.md");
+    record_started(&dir, "director", "t5");
+    let core = FakeHcCore::spawn(root.join("hc.sock"), "core-a");
+    let stage = stage_on(&core, &root).await;
+
+    // The role's screen is the Switch Model picker; sample it as the
+    // watch pass would. It reads Blocked, never a question or prompt.
+    let picker = include_str!("../tests/fixtures/agy/model-picker.txt");
+    let term = live_terminal("bl-acme-director", "t5", &dir);
+    core.script_terminal_read("t5", picker);
+    let state = state_of(&dir);
+    let work = sample(&stage, &dir, &state, "director", &term, 5_000).await;
+    assert_eq!(
+        work,
+        backlot_model::summary::Work::Blocked,
+        "an open picker holds deliveries"
+    );
+    // A second identical sample two seconds on makes the screen stable —
+    // so the only thing that can hold the send is the work state, which
+    // is exactly what the fix changes.
+    sample(&stage, &dir, &state, "director", &term, 7_100).await;
+    assert!(
+        stage.screens.borrow()[&("acme".to_string(), "director".to_string())].stable(),
+        "the picker screen is stable before the delivery attempt"
+    );
+    let sampled = state_of(&dir);
+    assert!(
+        sampled.open_attention().all(|a| a.role != "director"),
+        "an open picker raises no attention"
+    );
+
+    // Let the role be past its up-time and the screen stable, then try
+    // a delivery: the gate is closed on the Blocked work.
+    let state = state_of(&dir);
+    let now_ms = state.roles["director"].since_ms + crate::deliver::MIN_UP_MS + 1;
+    let live = vec![term];
+    stage
+        .deliver("acme", &dir, &state, &live, now_ms)
+        .await
+        .unwrap();
+    for _ in 0..60 {
+        if !core.calls_to("terminal.send").is_empty() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    }
+    assert!(
+        core.calls_to("terminal.send").is_empty(),
+        "no send may reach a role sitting in a model menu: {:?}",
+        core.calls_to("terminal.send")
+    );
+}
+
 // ---------------------------------------------------------------------
 // Helpers.
 // ---------------------------------------------------------------------
