@@ -12,7 +12,7 @@ use backlot_model::hollywood::{HOLLYWOOD, HollywoodKind, NewHollywoodEvent};
 use backlot_model::req_results::{HollywoodSwitchResult, HollywoodSwitchStatusResult};
 
 use crate::args::{self, Cmd, HollywoodCmd};
-use crate::cli::{self, Env, Fail};
+use crate::cli::{Env, Fail};
 use crate::cli_testkit::*;
 use crate::handoff::{HandoffPhase, load_handoff, save_handoff};
 use crate::live::{Live, LiveRole, now_ms, write as write_live};
@@ -213,7 +213,7 @@ fn switch_and_setup_refused_inside_role_env() {
             "--force-offline",
         ][..],
     ] {
-        let err = cli::run(&words(argv), &env).unwrap_err();
+        let err = crate::cli_testkit::run_no_role_ancestor(&words(argv), &env).unwrap_err();
         assert!(
             matches!(err, Fail::Refused(_)),
             "expected Refused for {argv:?}, got {err:?}"
@@ -230,7 +230,7 @@ fn switch_and_setup_refused_inside_role_env() {
 fn switch_refuses_offline_stage_and_unchanged_identity() {
     let (_s, base, env) = setup_env_with_cfg();
 
-    let err = cli::run(
+    let err = crate::cli_testkit::run_no_role_ancestor(
         &words(&[
             "hollywood",
             "switch",
@@ -251,7 +251,7 @@ fn switch_refuses_offline_stage_and_unchanged_identity() {
     );
 
     seed_live_stage_and_hollywood(&base, true);
-    let err = cli::run(
+    let err = crate::cli_testkit::run_no_role_ancestor(
         &words(&[
             "hollywood",
             "switch",
@@ -268,7 +268,7 @@ fn switch_refuses_offline_stage_and_unchanged_identity() {
     .unwrap_err();
     assert!(err.message().contains("already"), "{err:?}");
 
-    let ok = cli::run(
+    let ok = crate::cli_testkit::run_no_role_ancestor(
         &words(&[
             "hollywood",
             "switch",
@@ -294,7 +294,7 @@ fn switch_no_wait_status_and_cancel_lifecycle() {
     let (_s, base, env) = setup_env_with_cfg();
     seed_live_stage_and_hollywood(&base, true);
 
-    let out = cli::run(
+    let out = crate::cli_testkit::run_no_role_ancestor(
         &words(&[
             "hollywood",
             "switch",
@@ -317,7 +317,7 @@ fn switch_no_wait_status_and_cancel_lifecycle() {
         Some("preparing")
     );
 
-    let err = cli::run(
+    let err = crate::cli_testkit::run_no_role_ancestor(
         &words(&[
             "hollywood",
             "switch",
@@ -334,8 +334,11 @@ fn switch_no_wait_status_and_cancel_lifecycle() {
     .unwrap_err();
     assert!(err.message().contains("already in progress"), "{err:?}");
 
-    let status_raw =
-        cli::run(&words(&["hollywood", "switch", "--status", "--json"]), &env).unwrap();
+    let status_raw = crate::cli_testkit::run_no_role_ancestor(
+        &words(&["hollywood", "switch", "--status", "--json"]),
+        &env,
+    )
+    .unwrap();
     let status: HollywoodSwitchStatusResult = serde_json::from_str(&status_raw).unwrap();
     assert!(status.active);
     assert_eq!(
@@ -343,8 +346,11 @@ fn switch_no_wait_status_and_cancel_lifecycle() {
         Some("model-b")
     );
 
-    let cancel_raw =
-        cli::run(&words(&["hollywood", "switch", "--cancel", "--json"]), &env).unwrap();
+    let cancel_raw = crate::cli_testkit::run_no_role_ancestor(
+        &words(&["hollywood", "switch", "--cancel", "--json"]),
+        &env,
+    )
+    .unwrap();
     let cancel: HollywoodSwitchResult = serde_json::from_str(&cancel_raw).unwrap();
     assert_eq!(cancel.action, "cancel-requested");
     let rec = load_handoff(&store::hollywood_dir(&base)).unwrap().unwrap();
@@ -374,7 +380,7 @@ fn switch_wait_commits_or_returns_error_on_rollback() {
             thread::sleep(Duration::from_millis(15));
         }
     });
-    let out = cli::run(
+    let out = crate::cli_testkit::run_no_role_ancestor(
         &words(&[
             "hollywood",
             "switch",
@@ -410,7 +416,7 @@ fn switch_wait_commits_or_returns_error_on_rollback() {
             thread::sleep(Duration::from_millis(15));
         }
     });
-    let err = cli::run(
+    let err = crate::cli_testkit::run_no_role_ancestor(
         &words(&[
             "hollywood",
             "switch",
@@ -437,7 +443,7 @@ fn setup_refuses_when_hollywood_live_unless_force_offline() {
     let cfg_path = crate::config::config_path(&env.vars);
     let before = fs::read_to_string(&cfg_path).unwrap();
 
-    let err = cli::run(
+    let err = crate::cli_testkit::run_no_role_ancestor(
         &words(&[
             "hollywood",
             "setup",
@@ -454,7 +460,7 @@ fn setup_refuses_when_hollywood_live_unless_force_offline() {
     assert!(err.message().contains("hollywood switch"), "{err:?}");
     assert_eq!(fs::read_to_string(&cfg_path).unwrap(), before);
 
-    let ok = cli::run(
+    let ok = crate::cli_testkit::run_no_role_ancestor(
         &words(&[
             "hollywood",
             "setup",

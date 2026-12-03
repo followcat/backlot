@@ -349,6 +349,7 @@ async fn progress_tell_ask_and_status_json_round_trip() {
         RoleAction::Status {
             json: true,
             all: false,
+            full: false,
         },
     )
     .await
@@ -1808,6 +1809,7 @@ async fn role_docs_is_0600_and_neither_token_nor_k_leaks_anywhere() {
         RoleAction::Status {
             json: true,
             all: false,
+            full: false,
         },
     )
     .await

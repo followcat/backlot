@@ -805,12 +805,13 @@ pub(crate) fn plan_publish(common: &mut Common, it: &mut It) -> Result<(Common, 
     ))
 }
 
-/// `backlot guide [<topic>] [--grep <word>]` — one optional topic
-/// positional and one optional flag, either alone or together. No
-/// studio is needed: the docs are compiled into the binary.
+/// `backlot guide [<topic>] [--grep <word>] [--full]` — one optional
+/// topic positional and optional flags, any of them together. No studio
+/// is needed: the docs are compiled into the binary.
 pub(crate) fn guide(common: &mut Common, it: &mut It) -> Result<(Common, Cmd), Fail> {
     let mut topic = None;
     let mut grep = None;
+    let mut full = false;
     while let Some(arg) = it.next() {
         if arg == "-h" || arg == "--help" {
             return Ok((std::mem::take(common), Cmd::Help(U_GUIDE)));
@@ -820,6 +821,7 @@ pub(crate) fn guide(common: &mut Common, it: &mut It) -> Result<(Common, Cmd), F
         }
         match arg.as_str() {
             "--grep" => grep = Some(it.value("--grep", U_GUIDE)?),
+            "--full" => full = true,
             _ if eq(&arg, "--grep").is_some() => grep = eq(&arg, "--grep").map(String::from),
             _ if arg.starts_with('-') => {
                 return Err(usage(format!("unexpected argument '{arg}'"), U_GUIDE));
@@ -828,7 +830,7 @@ pub(crate) fn guide(common: &mut Common, it: &mut It) -> Result<(Common, Cmd), F
             _ => return Err(usage(format!("unexpected argument '{arg}'"), U_GUIDE)),
         }
     }
-    Ok((std::mem::take(common), Cmd::Guide { topic, grep }))
+    Ok((std::mem::take(common), Cmd::Guide { topic, grep, full }))
 }
 
 /// Commands taking only common flags (`stage start`, `stage run`).
@@ -1387,6 +1389,7 @@ pub(crate) fn ask(common: &mut Common, it: &mut It) -> Result<(Common, Cmd), Fai
     let mut run = false;
     let mut remote: Option<String> = None;
     let mut why = None;
+    let mut cwd = None;
     let mut raw_cmd = None;
     let mut run_argv = Vec::new();
     while let Some(arg) = it.next() {
@@ -1422,6 +1425,8 @@ pub(crate) fn ask(common: &mut Common, it: &mut It) -> Result<(Common, Cmd), Fai
             "--file" => file = Some(PathBuf::from(it.value("--file", U_ASK)?)),
             _ if eq(&arg, "--file").is_some() => file = eq(&arg, "--file").map(PathBuf::from),
             "--run" => run = true,
+            "--cwd" => cwd = Some(PathBuf::from(it.value("--cwd", U_ASK)?)),
+            _ if eq(&arg, "--cwd").is_some() => cwd = eq(&arg, "--cwd").map(PathBuf::from),
             "--why" => why = Some(it.value("--why", U_ASK)?),
             _ if eq(&arg, "--why").is_some() => why = eq(&arg, "--why").map(String::from),
             _ if run && raw_cmd.is_none() && !arg.starts_with('-') => raw_cmd = Some(arg),
@@ -1436,6 +1441,12 @@ pub(crate) fn ask(common: &mut Common, it: &mut It) -> Result<(Common, Cmd), Fai
         && w.trim().is_empty()
     {
         return Err(usage("--why must not be empty", U_ASK));
+    }
+    if matches!(cwd.as_deref(), Some(p) if p.as_os_str().is_empty()) {
+        return Err(usage("--cwd must not be empty", U_ASK));
+    }
+    if cwd.is_some() && !run {
+        return Err(usage("--cwd needs --run", U_ASK));
     }
     if let Some(raw_hosts) = remote {
         let mut set = std::collections::BTreeSet::new();
@@ -1485,7 +1496,7 @@ pub(crate) fn ask(common: &mut Common, it: &mut It) -> Result<(Common, Cmd), Fai
         Cmd::AskRun {
             argv,
             why,
-            cwd: None,
+            cwd,
             command: None,
         },
     ))

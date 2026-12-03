@@ -68,9 +68,10 @@ fn apply_block(template: &str, tag: &str, keep: bool) -> String {
     out
 }
 
-/// `{name}` → the field's value. An unknown placeholder stays
-/// literal so a template typo is visible, not silently dropped.
-pub fn render(template: &str, fields: &BTreeMap<String, String>) -> String {
+/// Select the `{#tag}...{/tag}` blocks a role's fields keep, before field
+/// substitution. Shared by the visible render and the canonical hash input so
+/// both evaluate the same conditions.
+fn apply_blocks(template: &str, fields: &BTreeMap<String, String>) -> String {
     let required = fields.get("design_gate").map(String::as_str) == Some("required");
     let readonly = fields.get("permission_profile").map(String::as_str) == Some("readonly");
     let mut out = apply_block(template, "design_gate", required);
@@ -86,11 +87,23 @@ pub fn render(template: &str, fields: &BTreeMap<String, String>) -> String {
         .get("kind_playbook")
         .is_some_and(|v| !v.trim().is_empty());
     out = apply_block(&out, "kind_playbook", has_kind_playbook);
-    for (k, v) in fields {
-        out = out.replace(&format!("{{{k}}}"), v);
-    }
     out
 }
+
+/// `{name}` → the field's value. An unknown placeholder stays
+/// literal so a template typo is visible, not silently dropped.
+#[cfg(test)]
+pub fn render(template: &str, fields: &BTreeMap<String, String>) -> String {
+    substitute(&apply_blocks(template, fields), fields)
+}
+
+/// The rendered prompt fields that already carry their own stage notice, so
+/// the prompt identity hash leaves them out while the role still reads them
+/// (S1-a): member data (the `# repository added` notice) and the repo-notes
+/// reference (the notes' own notice). Decisions/AD text is not a rendered
+/// prompt input at all — it reaches roles as `purpose = decision` messages —
+/// so it is excluded by construction, not by this list.
+const EXCLUDED_FIELDS: [&str; 2] = ["members", "repo_notes"];
 
 /// The requirement file's studio-relative path, or `None` before any
 /// version exists.
@@ -252,6 +265,7 @@ fn fields_with_paths(
             },
         ),
         ("repo_notes".into(), String::new()),
+        ("orientation".into(), String::new()),
         (
             "members".into(),
             state
@@ -260,7 +274,7 @@ fn fields_with_paths(
                 .filter(|s| !s.members.is_empty())
                 .map(|s| {
                     format!(
-                        "This studio's member repositories are: {}. Treat the member list as the repository set; work in each member's matching worktree.\n",
+                        "This studio's member repositories are: {}. Treat the member list as the repository set; work in each member's matching worktree. For an outward push or PR, choose the member explicitly with `git -C <member> …` or `backlot ask --run --cwd <member> …`.\n",
                         s.members
                             .iter()
                             .map(|m| {
@@ -436,13 +450,33 @@ pub(crate) fn machine_view(
     }
 }
 
-/// Render the role's prompt text — no file written — from its `view`.
-pub(crate) fn render_prompt(
+/// The pieces a role's prompt is assembled from, built once so the visible
+/// render and the canonical hash input see the same template, fields and
+/// sections.
+struct PromptParts {
+    raw_template: &'static str,
+    active_template: String,
+    fields: BTreeMap<String, String>,
+    recast: bool,
+    active_recast: String,
+    mode: &'static str,
+    house: Option<String>,
+    /// `{work}` without the `start.members` worktree-list suffix, so adding a
+    /// workspace member does not change the hash.
+    canonical_work: String,
+    /// The actor orientation section rendered without approved-note content,
+    /// so note edits stay hash-neutral while checks and fixed guidance do not.
+    orientation_hash_input: String,
+}
+
+/// Build a prompt's pieces from its `view`.
+fn prompt_parts(
     studio: &str,
     start: &Start,
     state: &StudioState,
     view: &PromptView,
-) -> String {
+) -> PromptParts {
+    let canonical_work = view.work.clone();
     let mut fields = fields_with_paths(
         studio,
         view.studio_dir.clone(),
@@ -461,53 +495,220 @@ pub(crate) fn render_prompt(
             ),
         );
     }
-    let raw_template = if start
+    let audit = start
         .task
         .as_deref()
         .and_then(|id| state.tasks.get(id))
-        .is_some_and(|t| t.audit_for.is_some())
-    {
+        .is_some_and(|t| t.audit_for.is_some());
+    let raw_template = if audit {
         SUPERVISOR_AUDIT
     } else {
         template(start.kind)
     };
-    let mut text = render(raw_template, &fields);
-    // A role whose previous agent ran a different identity is taking
-    // the role over: it must read the state it inherits before acting.
-    // An actor's identity moved if its task's newest cast was rewritten
-    // by a `role.recast` of the actor key.
+    // Build actors get the compact studio orientation inline. Read-only roles
+    // do not: its verification guidance is for a writable build task. Repo
+    // notes are flattened into it, while their content stays out of the hash.
+    let mut orientation_hash_input = String::new();
+    let readonly = fields.get("permission_profile").map(String::as_str) == Some("readonly");
+    if matches!(start.kind, RoleKind::Actor) && !audit && !readonly {
+        let notes =
+            crate::actor_orientation::load_approved_notes(&view.hub_studio_dir, state, &start.repo)
+                .unwrap_or_default();
+        let checks = state
+            .studio
+            .as_ref()
+            .map(|s| s.checks.as_slice())
+            .unwrap_or(&[]);
+        let rendered = crate::actor_orientation::render_section(checks, &notes);
+        orientation_hash_input = rendered.hash_input;
+        fields.insert("orientation".into(), rendered.text);
+    }
+    // A role whose previous agent ran a different identity is taking the role
+    // over: it must read the state it inherits before acting. An actor's
+    // identity moved if its task's newest cast was rewritten by a `role.recast`
+    // of the actor key.
     let recast = state.recasts.iter().any(|r| r.role == start.role)
         && state
             .roles
             .get(&start.role)
             .and_then(|r| r.actor.as_ref())
             .is_some_and(|old| !backlot_model::recast::same_identity(old, &start.actor));
-    if recast {
-        text.push_str(&render(RECAST, &fields));
+    let active_template = apply_blocks(raw_template, &fields);
+    let active_recast = if recast {
+        apply_blocks(RECAST, &fields)
+    } else {
+        String::new()
+    };
+    let house = match crate::repo_note::state_dir_from_studio_dir(&view.hub_studio_dir) {
+        Some(base) => match crate::house_rule::prompt_section(&base, start.kind.name(), state.kind)
+        {
+            Ok((section, _)) if !section.is_empty() => Some(section),
+            _ => None,
+        },
+        None => None,
+    };
+    PromptParts {
+        raw_template,
+        active_template,
+        fields,
+        recast,
+        active_recast,
+        mode: mode_guidance(start.kind, state),
+        house,
+        canonical_work,
+        orientation_hash_input,
     }
-    text.push_str(mode_guidance(start.kind, state));
-    if let Some(base) = crate::repo_note::state_dir_from_studio_dir(&view.hub_studio_dir)
-        && let Ok((section, _)) =
-            crate::house_rule::prompt_section(&base, start.kind.name(), state.kind)
-        && !section.is_empty()
-    {
-        if !text.ends_with('\n') {
-            text.push('\n');
-        }
-        text.push('\n');
-        text.push_str(&section);
-    }
-    text
 }
 
-/// Render the role's prompt to `<dir>/prompts/<role>.md` and return
-/// the path — the work folder is the area `ensure` made (or will).
-pub fn prepare(
+impl PromptParts {
+    /// The exact text a role reads.
+    fn text(&self) -> String {
+        let mut text = substitute(&self.active_template, &self.fields);
+        if self.recast {
+            text.push_str(&substitute(&self.active_recast, &self.fields));
+        }
+        text.push_str(self.mode);
+        if let Some(house) = &self.house {
+            if !text.ends_with('\n') {
+                text.push('\n');
+            }
+            text.push('\n');
+            text.push_str(house);
+        }
+        text
+    }
+
+    /// The canonical hash input for `raw_template` as a domain-separated,
+    /// length-prefixed byte buffer, so no template, repo, member or task text
+    /// can be confused with its structure. It always carries the raw template
+    /// (any edit, including moving an excluded placeholder, changes the hash)
+    /// and the block-applied template (conditional sections), then the
+    /// non-excluded fields that the role actually renders. `members` and
+    /// `repo_notes` are skipped by value only; `work` is hashed without its
+    /// member-list suffix. `orientation` is hashed in its note-free form, so
+    /// approved-note content stays notice-backed while the fixed guidance and
+    /// declared-check data it renders still move the hash.
+    fn hash_with_template(&self, raw_template: &str) -> String {
+        let active = apply_blocks(raw_template, self.fields_map());
+        let active_recast = if self.recast {
+            apply_blocks(RECAST, self.fields_map())
+        } else {
+            String::new()
+        };
+        let mut buf = Vec::new();
+        buf.extend_from_slice(b"backlot.prompt_hash.v1\0");
+        push_frame(&mut buf, "template", raw_template.as_bytes());
+        push_frame(&mut buf, "active_template", active.as_bytes());
+        if self.recast {
+            push_frame(&mut buf, "recast_template", RECAST.as_bytes());
+            push_frame(&mut buf, "active_recast", active_recast.as_bytes());
+        }
+        push_frame(&mut buf, "mode", self.mode.as_bytes());
+        if let Some(house) = &self.house {
+            push_frame(&mut buf, "house_rules", house.as_bytes());
+        }
+        for (key, value) in &self.fields {
+            if EXCLUDED_FIELDS.contains(&key.as_str()) {
+                continue;
+            }
+            let rendered = active.contains(&format!("{{{key}}}"))
+                || active_recast.contains(&format!("{{{key}}}"));
+            if !rendered {
+                continue;
+            }
+            let value = if key == "work" {
+                &self.canonical_work
+            } else if key == "orientation" {
+                &self.orientation_hash_input
+            } else {
+                value
+            };
+            push_frame(&mut buf, "field", key.as_bytes());
+            push_frame(&mut buf, "value", value.as_bytes());
+        }
+        backlot_model::hollywood::sha256_hex(&buf)
+    }
+
+    fn fields_map(&self) -> &BTreeMap<String, String> {
+        &self.fields
+    }
+}
+
+/// `{name}` → the field's value in a block-applied template, keeping the
+/// `render` substitution order (`BTreeMap`).
+fn substitute(template: &str, fields: &BTreeMap<String, String>) -> String {
+    let mut out = template.to_string();
+    for (k, v) in fields {
+        out = out.replace(&format!("{{{k}}}"), v);
+    }
+    out
+}
+
+/// Append a `tag ':' u64-le-length bytes` frame to `buf`.
+fn push_frame(buf: &mut Vec<u8>, tag: &str, bytes: &[u8]) {
+    buf.extend_from_slice(tag.as_bytes());
+    buf.push(b':');
+    buf.extend_from_slice(&(bytes.len() as u64).to_le_bytes());
+    buf.extend_from_slice(bytes);
+}
+
+/// Render the role's prompt text — no file written — from its `view`:
+/// exactly what the role reads.
+#[cfg(test)]
+pub(crate) fn render_prompt(
+    studio: &str,
+    start: &Start,
+    state: &StudioState,
+    view: &PromptView,
+) -> String {
+    prompt_parts(studio, start, state, view).text()
+}
+
+/// Lowercase hex SHA-256 of the canonical prompt hash input. This is the
+/// identity recorded as the `prompt_hash` string on `role.started` and
+/// `role.resumed`; the event schema is unchanged. A change to member data or
+/// the repo-notes reference leaves it equal; a byte change to the template,
+/// role instructions, runner/cast/model data, task/brief content, house rules
+/// or any other rendered input changes it. Decisions/AD text never reaches a
+/// prompt, so it cannot change it.
+#[cfg(test)]
+pub(crate) fn prompt_hash(
+    studio: &str,
+    start: &Start,
+    state: &StudioState,
+    view: &PromptView,
+) -> String {
+    let parts = prompt_parts(studio, start, state, view);
+    parts.hash_with_template(parts.raw_template)
+}
+
+/// The production hash function with a caller-supplied template, so tests can
+/// prove a template edit (not just a field change) moves the hash (S1-a D1).
+#[cfg(test)]
+pub(crate) fn prompt_hash_for_template(
+    raw_template: &str,
+    studio: &str,
+    start: &Start,
+    state: &StudioState,
+    view: &PromptView,
+) -> String {
+    prompt_parts(studio, start, state, view).hash_with_template(raw_template)
+}
+
+/// A rendered prompt on disk and the identity hash recorded for it.
+pub(crate) struct PreparedPrompt {
+    pub file: PathBuf,
+    pub hash: String,
+}
+
+/// Render the role's prompt to `<dir>/prompts/<role>.md`, write the text the
+/// role reads, and return the file plus its prompt hash.
+pub(crate) fn prepare_hashed(
     dir: &Path,
     studio: &str,
     start: &Start,
     state: &StudioState,
-) -> io::Result<PathBuf> {
+) -> io::Result<PreparedPrompt> {
     let prompts = dir.join("prompts");
     fs::create_dir_all(&prompts)?;
     let repo_notes_snapshot = if matches!(start.kind, RoleKind::Director | RoleKind::Writer) {
@@ -519,10 +720,24 @@ pub fn prepare(
         None
     };
     let view = hub_view(dir, start, state, repo_notes_snapshot.as_deref());
-    let text = render_prompt(studio, start, state, &view);
+    let parts = prompt_parts(studio, start, state, &view);
+    let text = parts.text();
+    let hash = parts.hash_with_template(parts.raw_template);
     let file = prompts.join(format!("{}.md", start.role));
     fs::write(&file, text)?;
-    Ok(file)
+    Ok(PreparedPrompt { file, hash })
+}
+
+/// Render the role's prompt to `<dir>/prompts/<role>.md` and return
+/// the path — the work folder is the area `ensure` made (or will).
+#[cfg(test)]
+pub fn prepare(
+    dir: &Path,
+    studio: &str,
+    start: &Start,
+    state: &StudioState,
+) -> io::Result<PathBuf> {
+    prepare_hashed(dir, studio, start, state).map(|p| p.file)
 }
 
 /// Render the role's prompt on the hub and write it to the **machine**
@@ -562,23 +777,22 @@ pub(crate) fn prepare_machine(
         let hub = view.hub_studio_dir.join(rel);
         let _ = mirror.copy_if_present(&hub, rel)?;
     }
-    let text = render_prompt(studio, start, state, view);
+    let parts = prompt_parts(studio, start, state, view);
+    let text = parts.text();
+    let hash = parts.hash_with_template(parts.raw_template);
     driver.create_dir_all(role_dir)?;
     let path = role_dir.join("prompt.md");
     driver.write_file(&path, text.as_bytes())?;
-    Ok((path.to_string_lossy().into_owned(), text))
+    Ok((path.to_string_lossy().into_owned(), hash))
 }
 
-/// Lowercase hex SHA-256 of the rendered prompt file recorded on `role.started`.
+/// Lowercase hex SHA-256 of the rendered prompt file's bytes. This is not
+/// the prompt identity hash (see [`prompt_hash`]): it covers the excluded
+/// fields too and is kept for tests that hash a file literally.
+#[cfg(test)]
 pub(crate) fn file_sha256(path: &Path) -> Option<String> {
     let bytes = fs::read(path).ok()?;
     Some(backlot_model::hollywood::sha256_hex(&bytes))
-}
-
-/// Lowercase hex SHA-256 of prompt text — the hash a machine role records
-/// without reading its file back (B4 slice 4).
-pub(crate) fn text_sha256(text: &str) -> String {
-    backlot_model::hollywood::sha256_hex(text.as_bytes())
 }
 
 /// The one-line first prompt a fresh start gets.

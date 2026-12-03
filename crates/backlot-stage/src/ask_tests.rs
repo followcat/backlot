@@ -7,7 +7,7 @@
 use std::fs;
 use std::path::PathBuf;
 
-use crate::cli::{Fail, run_stdin};
+use crate::cli::Fail;
 use crate::cli_testkit::{CAST_TOML, Scratch, fixture, scratch};
 use crate::store;
 
@@ -33,7 +33,7 @@ fn message_body(scratch: &Scratch) -> String {
 fn ask_queues_the_first_tell_after_the_create() {
     let (scratch, env) = scratch();
     let cast = fixture(&scratch, "cast.toml", CAST_TOML);
-    let out = run_stdin(
+    let out = crate::cli_testkit::run_stdin_no_role_ancestor(
         &args(&format!(
             "studio new --title Shop --repo /home/user/acme-shop --cast {cast} --ask build-the-shop"
         )),
@@ -67,7 +67,7 @@ fn ask_file_queues_the_files_body() {
     let (scratch, env) = scratch();
     let cast = fixture(&scratch, "cast.toml", CAST_TOML);
     let ask = fixture(&scratch, "ask.md", "build the shop\nwith a cart\n");
-    let out = run_stdin(
+    let out = crate::cli_testkit::run_stdin_no_role_ancestor(
         &args(&format!(
             "studio new --title Shop --repo /home/user/acme-shop --cast {cast} --ask-file {ask}"
         )),
@@ -90,7 +90,7 @@ fn dry_run_prints_the_ask_and_records_nothing() {
     fs::create_dir_all(&repo).unwrap();
     crate::cli_testkit::git(&repo, &["init", "-b", "main"]);
     let repo = repo.to_string_lossy().into_owned();
-    let out = run_stdin(
+    let out = crate::cli_testkit::run_stdin_no_role_ancestor(
         &args(&format!(
             "studio new --title Shop --repo {repo} --cast {cast} \
              --ask build-the-shop --dry-run"
@@ -129,14 +129,14 @@ fn an_empty_ask_is_refused_and_creates_nothing() {
     .into_iter()
     .map(String::from)
     .collect();
-    let err = run_stdin(&argv, &env, None).unwrap_err();
+    let err = crate::cli_testkit::run_stdin_no_role_ancestor(&argv, &env, None).unwrap_err();
     assert!(matches!(err, Fail::Usage(_)), "{err:?}");
     assert!(err.message().contains("must not be empty"), "{err:?}");
     assert!(!studio_dir(&scratch).join("events.jsonl").exists());
 
     // An `--ask-file` holding only whitespace is refused too.
     let empty = fixture(&scratch, "empty.md", "  \n\n");
-    let err = run_stdin(
+    let err = crate::cli_testkit::run_stdin_no_role_ancestor(
         &args(&format!(
             "studio new --title Shop --repo /home/user/acme-shop --cast {cast} --ask-file {empty}"
         )),
@@ -153,7 +153,7 @@ fn an_empty_ask_is_refused_and_creates_nothing() {
 fn ask_and_ask_file_never_combine() {
     let (scratch, env) = scratch();
     let cast = fixture(&scratch, "cast.toml", CAST_TOML);
-    let err = run_stdin(
+    let err = crate::cli_testkit::run_stdin_no_role_ancestor(
         &args(&format!(
             "studio new --title Shop --repo /home/user/acme-shop --cast {cast} \
              --ask hi --ask-file a.md"

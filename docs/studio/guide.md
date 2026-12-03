@@ -15,12 +15,14 @@ studio with real work.
 
 These files ship inside the binary. `backlot guide` lists the topics — one per file in
 `docs/studio/`, plus `agents`, the skill backlot installs for coding agents — and `backlot guide
-<topic>` prints one whole; `--grep <word>` narrows either to the matching lines, over every topic
-when no topic is named:
+<topic>` prints one; `--grep <word>` narrows either to the matching lines, over every topic when no
+topic is named. A large topic prints a heading outline with a one-line gist per section by default;
+`--full` prints the whole file, so nothing is unreachable:
 
 ```sh
 backlot guide
 backlot guide guide
+backlot guide guide --full
 backlot guide runners --grep permission
 ```
 
@@ -102,7 +104,9 @@ backlot --via claude-code tell producer --text "Add search." --studio acme-shop 
   writes an empty initial commit at launch. A directory whose direct children are git
   repositories binds as a **workspace** — distinct repositories: linked worktrees of one
   repository count once. Work areas hold one worktree per member and commits
-  land in the member they were made in — no synthetic parent repository is ever created. A
+  land in the member they were made in — no synthetic parent repository is ever created.
+  Outward pushes and PRs belong to one member too: run git as `git -C <member> …` or ask with
+  `backlot ask --run --cwd <member> …`; a bare push from the workspace root is refused. A
   plain directory binds too: `studio new --init` runs `git init` plus an empty initial commit
   in it (the interactive flows offer that by default), or `studio new --no-git` binds it
   degraded — every role shares the path with no worktrees, no integration branch and no merge
@@ -548,7 +552,7 @@ backlot --remote host-b --session work status --studio acme-shop --json
 read forwarding; the remote command uses the endpoint's remote `--session` and never carries
 the local caller's `--as`, `--via` or `--server` flags.
 
-For each working role, `backlot status` adds `(live) · working <dur> · "<progress>" <age> ago · <running> <dur>` (omitting missing parts); `backlot status --json` includes `progress` (`{ text, kind, ts_ms }`), `recent_progress` (the role's newest five notes, newest first) and live descendant `running` (`{ cmd, since_ms }`) per working role while leaving `doing` unchanged for older clients. Agents running inside a role terminal (`BACKLOT_ROLE` + `BACKLOT_STUDIO`, or `BACKLOT_ROLE=hollywood` onto `hollywood/events.jsonl`) can update their quoted `<progress>` note voluntarily before long or multi-step work, and once at the end of a turn in which they ran no other `backlot` command — never required, never audited — via `backlot progress "running the parity suite"` (or `--file /home/user/note.md`, `--text "running the parity suite"`, or `--stdin`); calling `backlot progress "note"` outside a role environment fails with exit code 2 naming `BACKLOT_ROLE` / `BACKLOT_STUDIO`.
+For each working role, `backlot status` adds `(live) · working <dur> · "<progress>" <age> ago · <running> <dur>` (omitting missing parts); `backlot status --json` includes `progress` (`{ text, kind, ts_ms }`) and live descendant `running` (`{ cmd, since_ms }`) per working role while leaving `doing` unchanged for older clients, and `backlot status --json --full` also includes `recent_progress` (the role's newest five notes, newest first). Agents running inside a role terminal (`BACKLOT_ROLE` + `BACKLOT_STUDIO`, or `BACKLOT_ROLE=hollywood` onto `hollywood/events.jsonl`) can update their quoted `<progress>` note voluntarily before long or multi-step work, and once at the end of a turn in which they ran no other `backlot` command — never required, never audited — via `backlot progress "running the parity suite"` (or `--file /home/user/note.md`, `--text "running the parity suite"`, or `--stdin`); calling `backlot progress "note"` outside a role environment fails with exit code 2 naming `BACKLOT_ROLE` / `BACKLOT_STUDIO`.
 
 `backlot progress --kind finding|decision|milestone` says what the note is: a fact the role confirmed, the approach it settled on, or a milestone it reached. The kind defaults to `note` and a plain note writes no kind at all, so older ledgers and readers are unchanged. The studio document keeps each role's newest five notes as `recent_progress` and resets that trail when the role is recast or restarted fresh; the Lot shows it under the selected role row, with `◆` for a finding, `■` for a decision and `▣` for a milestone.
 
@@ -729,7 +733,12 @@ user-owned prompt, `t`/`i` (and `r` on open asks) start targeted inline compose 
 `/tell <role> `, `x` acknowledges an open ask, `w` recasts a quota/error role, `+`/`-` raise/lower a
 task's priority, `s`/`f` start the stage/finish the studio, `c` switches collapsed/expanded, `q`
 closes, `?` opens help, and `Esc` unwinds one level (`Compose` / `RowActions` → `InsideStudio` →
-`Studios` when ≥ 2 studios exist → `Terminal` or close over an overlay). Prefix chords (`Ctrl+B
+`Studios` when ≥ 2 studios exist → `Terminal` or close over an overlay). In studio chrome the
+role peek is one read-only Deco window sized to the live terminal and anchored on its bottom rows;
+`↑`/`↓`, `PgUp`/`PgDn`, `Home`/`End`, the wheel and (when columns are cut) `←`/`→` move that
+window, border counters count hidden rows above or below, a dim `›` marks a row cut at the right,
+and the bottom border carries the prompt/open/close keys. Plain and Herdr chrome keep the classic
+peek unchanged. Prefix chords (`Ctrl+B
 y/t/a`) and direct `Alt+L` / `Alt+Y` / `Alt+arrows` chords switch between regions cleanly without
 trapping.
 
@@ -1166,7 +1175,7 @@ stage can raise:
 | Reason | Meaning | What to do |
 |---|---|---|
 | `permission prompt` | A role's screen has sat on a permission prompt — an approval control (an Allow/Deny or Yes/No choice tied to a command or action) — for two seconds. A model or settings picker and an empty input box are neither a prompt nor a question. | An actor's starts as `stuck` for the director and escalates to you (`needs you`) at once if the director is rate-limited, stalled, or not live, or after ten minutes (`default_stall_limit_s`) unanswered; anything on a fixed role or reaching for secrets/outside the work area is yours at once. Answer with `backlot approve`; the saved screen is under `attention/<seq>.txt`. |
-| `outward action` | An outward-action guard layer stopped a role from running a blocked outward command, or queued a cardable push/PR/connection action. | Informational (`needs_user: false`): the role was told to `backlot ask` if it still needs the command, so nothing waits on you and it never counts as "needs you". For a carded push or `gh pr create` (or `backlot ask --run [--why <r>] -- <cmd>`), or a `RemoteAccess` connection card raised by an ungranted `ssh`/`scp`/`rsync` or `backlot ask --remote <host>[,<host>] [--why <r>]`, apply (`a`/`y`), cancel (`x`/`d`), or inspect (`s`/Enter `card show`) the open card in the Call Sheet or Studio Dock (works with or without `[hollywood]`). Approving a connection card grants a role-scoped `remote` permit for that normalized host across subsequent tasks cast to the same candidate (never studio-wide) until revoked (`backlot permit revoke`); cancelling it suppresses auto-reproposal for that session unless the role calls `backlot ask --remote`. Hard-refused commands (including SSH tunnels `-L`/`-R`/`-D`/`-W`, `ProxyCommand`, `LocalCommand`, `-f`, `-F`, background control masters, and `rsync -e`) cannot run via a card — run them outside backlot yourself if wanted. An open `outward action` attention clears (`role moved on`) as soon as the role writes anything else to the ledger after it, or the stage delivers it new work (`outward` completion notices report push/PR and connection-approval results back to the role). |
+| `outward action` | An outward-action guard layer stopped a role from running a blocked outward command, or queued a cardable push/PR/connection action. | Informational (`needs_user: false`): the role was told to `backlot ask` if it still needs the command, so nothing waits on you and it never counts as "needs you". For a carded push or `gh pr create` (or `backlot ask --run [--cwd <dir>] [--why <r>] -- <cmd>`), or a `RemoteAccess` connection card raised by an ungranted `ssh`/`scp`/`rsync` or `backlot ask --remote <host>[,<host>] [--why <r>]`, apply (`a`/`y`), cancel (`x`/`d`), or inspect (`s`/Enter `card show`) the open card in the Call Sheet or Studio Dock (works with or without `[hollywood]`). Approving a connection card grants a role-scoped `remote` permit for that normalized host across subsequent tasks cast to the same candidate (never studio-wide) until revoked (`backlot permit revoke`); cancelling it suppresses auto-reproposal for that session unless the role calls `backlot ask --remote`. Hard-refused commands (including SSH tunnels `-L`/`-R`/`-D`/`-W`, `ProxyCommand`, `LocalCommand`, `-f`, `-F`, background control masters, and `rsync -e`) cannot run via a card — run them outside backlot yourself if wanted. An open `outward action` attention clears (`role moved on`) as soon as the role writes anything else to the ledger after it, or the stage delivers it new work (`outward` completion notices report push/PR and connection-approval results back to the role). |
 | `question` | A role's screen has sat on a non-permission question or unrecognised dialog picker for two seconds (`agy` `kind: "question"`, a recognised question picker, or D2's generic picker rule). | An actor's notices its task reviewer; `director` and `writer` notice `producer`; `producer` and Hollywood wait for you (`needs you`). The saved screen is under `attention/<seq>.txt`; it clears `dialog closed` after two seconds out of the dialog. |
 | `stalled` | A live role's screen did not change for `stall_limit_s` while it counts as working — an actor whose task is `running` and whose work reads working or waiting (`blocked` never counts — a prompt has its own attention), or a fixed role sampled `working` — or, for a hook-wired Claude, its last signal reported working and went quiet for the limit. An idle one is normal and never stalls. | Look at the saved screen file — the detail says `screen unchanged` or `no hook signal for <n>s`. The role's reviewer is told; a producer's stall also tells a live director, and `backlot status` leads with a `producer alert:` line. A changed screen or a newer signal clears the attention. |
 | `looping` | The same role hit five or more non-probe guard refusals (`role.refused`) with the same `(rule, command)` within a ten-minute sliding window (`#209` probes excluded). | Classified `stuck` (`needs_user: false`); routed once per window to the role's reviewer (actor to director/reviewer, fixed role to producer) so they can redirect the role without stopping the studio. |
@@ -1656,7 +1665,7 @@ backlot verdict --task <id> --verdict changes-requested --report <file> --findin
 backlot dispute --task <id> --reason "scope outside acceptance" --as director
 ```
 
-`changes-requested` audits require concrete evidence in the findings or report, move the original task back to rework (or to `disputed` if challenged once via `backlot dispute`), and raise a Call Sheet `Dispute` card (`card apply` overrules the audit and completes acceptance; `card cancel` upholds rework). The audit task's worktree starts at the target delivery's end commit (per delivered member in a workspace, falling back to integration if unresolvable), so files and tests in its working directory match the delivered code. If an audit fails or blocks once, the stage retries once; if it is abandoned, taken over, fails twice, or `[supervisor]` is removed from the cast, the pending accept completes with `supervision.skipped` and an informational `supervision skipped` attention.
+`changes-requested` audits require concrete evidence in the findings or report, move the original task back to rework (or to `disputed` if challenged once via `backlot dispute`), and raise a Call Sheet `Dispute` card (`card apply` overrules the audit and completes acceptance; `card cancel` upholds rework). A `--report -` body may carry one fenced `findings-json` block as the findings source instead of `--findings` (at most one; the two sources are exclusive; a block in a file-backed report is ordinary text). The audit task's worktree starts at the target delivery's end commit (per delivered member in a workspace, falling back to integration if unresolvable), so files and tests in its working directory match the delivered code. If an audit fails or blocks once, the stage retries once; if it is abandoned, taken over, fails twice, or `[supervisor]` is removed from the cast, the pending accept completes with `supervision.skipped` and an informational `supervision skipped` attention.
 
 
 ## Adding a repository to a workspace studio

@@ -141,8 +141,9 @@ pub(crate) fn hsetup(
     env: &Env,
     cfg: &HollywoodCfg,
     force_offline: bool,
+    ancestry: &crate::proc_guard::ProcessAncestry,
 ) -> Result<String, Fail> {
-    crate::hswitch_verbs::check_user_control(common, env)?;
+    crate::hswitch_verbs::check_user_control_with(common, env, ancestry)?;
     let base = (!force_offline)
         .then(|| crate::hwood::base_of(common, env).ok())
         .flatten();

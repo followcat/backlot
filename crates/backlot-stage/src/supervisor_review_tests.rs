@@ -402,7 +402,7 @@ fn supervised_all_accept_holds_creates_audit_and_pass_completes() {
         "actor-t3-c1",
     ]
     .map(String::from);
-    crate::cli::run_stdin(
+    crate::cli_testkit::run_stdin_no_role_ancestor(
         &pass_argv,
         &env,
         Some("# Audit Pass\nAll checks verified; advisory note only.\n"),
@@ -1257,6 +1257,168 @@ fn audit_casts_the_recast_supervisor_not_the_created_cast() {
     let again = crate::supervisor_review::audit_actor(&state, created.actor());
     assert_eq!(again.model, "model-s2");
     assert_eq!(again.permission_profile, "readonly");
+}
+
+/// Run `verdict --task t2 ... --report -` as the audit actor with `stdin` as
+/// the report body, plus any extra flags (e.g. `--findings <file>`).
+fn run_verdict_stdin(env: &Env, extra: &[&str], stdin: &str) -> Result<String, crate::cli::Fail> {
+    let mut argv: Vec<String> = [
+        "verdict",
+        "--task",
+        "t2",
+        "--verdict",
+        "changes-requested",
+        "--report",
+        "-",
+    ]
+    .iter()
+    .map(|s| s.to_string())
+    .collect();
+    argv.extend(extra.iter().map(|s| s.to_string()));
+    argv.push("--as".into());
+    argv.push("actor-t2-c1".into());
+    crate::cli_testkit::run_stdin_no_role_ancestor(&argv, env, Some(stdin))
+}
+
+fn usage_message(result: Result<String, crate::cli::Fail>) -> String {
+    match result {
+        Err(crate::cli::Fail::Usage(m)) => m,
+        other => panic!("expected usage error, got {other:?}"),
+    }
+}
+
+#[test]
+fn audit_stdin_report_may_carry_one_findings_json_block() {
+    let (scratch, env) = scratch();
+    setup_studio_with_repo(&scratch, &env, SUPERVISED_CAST);
+    let acc = fixture(&scratch, "acc.md", "# Acceptance\nReturn non-zero\n");
+    ok(
+        &env,
+        &format!("task new --title FixBug --kind fix --acceptance-file {acc} --as director"),
+    );
+    ok(&env, "cast --task t1 --actor actor-a --as director");
+    let w1 = shared_area(&scratch, "t1");
+    let c1 = commit_in(&w1, "v1");
+    let rep1 = fixture(&scratch, "rep1.md", "fixed v1\n");
+    ok(
+        &env,
+        &format!("deliver --commits {c1}^..{c1} --report {rep1} --as actor-t1-c1 --task t1"),
+    );
+    ok(
+        &env,
+        "review --task t1 --delivery 1 --verdict accepted --conclusion ok --as director",
+    );
+    tick(&scratch.dir, 10_000);
+    let _w2 = shared_area(&scratch, "t2");
+
+    let sdir = store::studio_dir(&scratch.dir, "acme-shop");
+    let ledger = sdir.join("events.jsonl");
+    let lines = || fs::read_to_string(&ledger).unwrap().lines().count();
+
+    // A changes-requested verdict with neither findings nor a block keeps the
+    // existing evidence refusal, and appends nothing.
+    let before = lines();
+    let no_source = run_verdict_stdin(&env, &[], "# audit\n\nblocking defect\n").unwrap_err();
+    assert!(
+        no_source.message().to_lowercase().contains("evidence"),
+        "missing findings must refuse naming evidence: {}",
+        no_source.message()
+    );
+    assert_eq!(lines(), before, "a refused verdict appends no event");
+
+    // `--findings <file>` plus a block is a duplicate source.
+    let with_ev = fixture(
+        &scratch,
+        "with-ev.json",
+        r#"[{"id":"F1","summary":"returns zero","severity":"high","cause":"delivery_defect","evidence":"acceptance requires non-zero; function returns 0"}]"#,
+    );
+    let block = "```findings-json\n[]\n```\n";
+    let dup = usage_message(run_verdict_stdin(
+        &env,
+        &["--findings", &with_ev],
+        &format!("# audit\n\n{block}"),
+    ));
+    assert_eq!(
+        dup,
+        "--findings: cannot be used with a findings-json block in --report -"
+    );
+    assert_eq!(lines(), before);
+
+    // Two blocks are refused.
+    let two = usage_message(run_verdict_stdin(
+        &env,
+        &[],
+        &format!("# audit\n\n{block}\n{block}"),
+    ));
+    assert_eq!(two, "--report -: expected at most one findings-json block");
+    assert_eq!(lines(), before);
+
+    // Malformed JSON is refused with the stdin wording.
+    let bad = usage_message(run_verdict_stdin(
+        &env,
+        &[],
+        "# audit\n\n```findings-json\n{not json\n```\n",
+    ));
+    assert!(
+        bad.starts_with("--report -: findings-json block is invalid JSON: "),
+        "{bad}"
+    );
+    assert_eq!(lines(), before);
+
+    // An unknown cause is refused with the stdin wording.
+    let unknown = usage_message(run_verdict_stdin(
+        &env,
+        &[],
+        "# audit\n\n```findings-json\n[{\"id\":\"F1\",\"summary\":\"s\",\"severity\":\"high\",\"cause\":\"made_up\"}]\n```\n",
+    ));
+    assert_eq!(
+        unknown,
+        "--report -: finding 'F1' has an unknown cause; use one of the ledger causes"
+    );
+    assert_eq!(lines(), before);
+
+    // A file-backed report ignores a fenced block: it is ordinary text, so
+    // the verdict still lacks a findings source and refuses.
+    let file_report = fixture(
+        &scratch,
+        "audit-block.md",
+        "# audit\n\n```findings-json\n[]\n```\n",
+    );
+    let file_refused = refused(
+        &env,
+        &format!(
+            "verdict --task t2 --verdict changes-requested --report {file_report} --as actor-t2-c1"
+        ),
+    );
+    assert!(
+        file_refused.to_lowercase().contains("evidence"),
+        "a block in a file report is not a findings source: {file_refused}"
+    );
+    assert_eq!(lines(), before);
+
+    // One valid block with evidence records the same findings the file form
+    // parses, and the report copy keeps the block.
+    let json = r#"[{"id":"F1","summary":"returns zero","severity":"high","cause":"delivery_defect","evidence":"acceptance requires non-zero; function returns 0"}]"#;
+    run_verdict_stdin(
+        &env,
+        &[],
+        &format!("# audit\n\n```findings-json\n{json}\n```\n"),
+    )
+    .unwrap();
+    let state = store::load_state(&sdir).unwrap();
+    assert_eq!(state.tasks["t1"].status, TaskStatus::Running);
+    assert_eq!(state.tasks["t1"].rework_rounds, 1);
+    let outcome = state.tasks["t1"]
+        .latest_supervision
+        .as_ref()
+        .expect("t1 carries the audit verdict");
+    let expected: Vec<backlot_model::event::Finding> = serde_json::from_str(json).unwrap();
+    assert_eq!(outcome.findings, expected);
+    let copied = fs::read_to_string(sdir.join(&outcome.report)).unwrap();
+    assert!(
+        copied.contains("```findings-json"),
+        "the report copy keeps the block: {copied}"
+    );
 }
 
 #[test]

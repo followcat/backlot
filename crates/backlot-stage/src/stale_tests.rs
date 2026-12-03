@@ -163,6 +163,61 @@ fn a_delivered_notice_drops_once_the_delivery_moves_on() {
     );
     apply(&mut all, &ev(7, "actor-t1-c1", delivered("t1", 2, "a", 1)));
     assert_eq!(stale_reason(&all, &m), Some("delivery reviewed"));
+
+    // The producer's delivered copy is a review request, not a small
+    // progress notice, so it keeps the same stale-drop behavior. A
+    // producer verdict copy is the deliberately held factual record.
+    let mut producer_delivery = m.clone();
+    producer_delivery.to = "producer".into();
+    assert_eq!(
+        stale_reason(&seen, &producer_delivery),
+        Some("delivery reviewed")
+    );
+    let mut producer_verdict = notice(10, 6, "verdict");
+    producer_verdict.to = "producer".into();
+    for state in [&seen, &twice, &closed, &all] {
+        assert_eq!(stale_reason(state, &producer_verdict), None);
+    }
+}
+
+/// A producer-bound `supervision` notice takes the ordinary row: while
+/// the dispute opening is live it is kept, and once the task is terminal
+/// (the opening would be refused) it drops visibly instead of lingering.
+#[test]
+fn a_producer_supervision_notice_stales_like_any_other() {
+    let base = base_events();
+    let mut state = state_with(
+        &base,
+        vec![
+            ("producer", cast("t1", "actor-a", "a")),
+            ("actor-t1-c1", delivered("t1", 1, "a", 1)),
+        ],
+    );
+    state.tasks.get_mut("t1").unwrap().supervision_events.push(
+        backlot_model::state::SupervisionEventRecord {
+            step: backlot_model::state::SupervisionStep::ChangesRequested,
+            seq: 6,
+            ts_ms: 0,
+        },
+    );
+    let mut m = notice(9, 6, "supervision");
+    m.to = "producer".into();
+    assert_eq!(stale_reason(&state, &m), None, "the opening is live");
+
+    let mut closed = state.clone();
+    apply(
+        &mut closed,
+        &ev(
+            7,
+            "producer",
+            task_state("t1", TaskStateChange::Abandoned, "cut"),
+        ),
+    );
+    assert_eq!(
+        stale_reason(&closed, &m),
+        Some("supervision moved on"),
+        "a dead opening drops instead of staying queued"
+    );
 }
 
 /// A `rework` notice dies when a newer delivery exists (`superseded`)

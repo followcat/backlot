@@ -22,6 +22,37 @@ v0.1.20), see [hc-tui's changelog](https://github.com/followcat/hc-tui/blob/main
 - **A recast card can name a live actor again.** `backlot hollywood propose recast --person actor-<task>-c<n>` was refused with `no fixed role …` even though the guide documents actor keys for recast cards. It now accepts the actor the task's newest cast minted, the same rule `backlot recast --person actor-…` runs, and still refuses an unknown key.
 - **Hollywood can dry-run a cast change again.** `studio cast set --file … --dry-run` is read-only, so it is allowed from any role — Hollywood's rules want the diff before it proposes a cast card. Applying a cast change still refuses every non-person caller.
 
+## 0.6.17 — 2026-12-03
+
+### Changed
+
+- **Roles read less.** `backlot status` is about half the size by default (`status --json` on a busy studio went
+  from about 300 KB to 160 KB), and `backlot guide <topic>` opens as a short outline; the full text and the recent
+  progress and losses are still under `--full`. Role prompts are leaner too, and notice-backed fields no longer
+  change a role's prompt hash, so a notice does not count as a prompt change.
+- **Fewer producer wake-ups.** Routine notices to the producer are batched into one wake, and verdict copies and
+  supervision disputes sent to it stay short.
+- **Fewer permission prompts for actors.** When the studio's declared checks pin a cargo toolchain and target
+  directory, an actor may run exactly that `cargo fmt`, `test` or `clippy` shape in its own worktree without a
+  prompt; anything else (wrappers, extra variables, chaining, path or config flags) asks as before. Declared checks
+  run through `backlot check-run` outside the role guard, never copied into the shell.
+- **A read-only audit hands in its findings over stdin**, so an audit role never needs to write a file to report.
+- **Usage for agy roles** is read per role.
+
+## 0.6.16 — 2026-12-03
+
+### Changed
+
+- **Studio role peeks open on the bottom of the live screen.** The read-only peek now uses the studio's Deco frame, shows the rows and columns that fit with scroll keys and wheel control, marks cut rows, and keeps prompt answers plus open-as-tab and close keys on its footer.
+
+### Fixed
+
+- **Outward cards now work in multi-repository studios.** `git -C <member> …` and the new
+  `backlot ask --run --cwd <member> …` choose one member inside the role work area, card
+  inspection and execution use that member's repository, cards name the member beside the
+  remote and ref, and a bare push from the workspace root is refused with the valid forms.
+- Holding a key no longer freezes the screen, and the client uses far less CPU while agents work.
+
 ## 0.6.15 — 2026-12-03
 
 ### Added

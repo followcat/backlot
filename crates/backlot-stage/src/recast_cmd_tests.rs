@@ -37,7 +37,7 @@ fn a_recast_records_the_new_identity_for_the_user() {
         "recast --person director --runner fake --model new-model --effort high \
          --reason quota",
     );
-    let json = ok(&env, "status --json");
+    let json = ok(&env, "status --json --full");
     let v: serde_json::Value = serde_json::from_str(&json).unwrap();
     let recast = &v["recasts"][0];
     assert_eq!(recast["role"], "director", "{v}");
@@ -119,7 +119,7 @@ fn an_actor_recast_records_the_new_identity_on_the_cast() {
         "recast --person actor-t1-c1 --runner fake --model new-model --effort high \
          --reason quota",
     );
-    let json = ok(&env, "status --json");
+    let json = ok(&env, "status --json --full");
     let v: serde_json::Value = serde_json::from_str(&json).unwrap();
     let cast = &v["tasks"]["t1"]["cast"];
     assert_eq!(cast["actor"]["model"], "new-model", "{v}");

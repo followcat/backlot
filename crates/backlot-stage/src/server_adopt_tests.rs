@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
 
-use crate::cli::{self, Env, Fail};
+use crate::cli::{Env, Fail};
 use crate::cli_testkit::{CAST_TOML, git};
 use crate::server_fake_core::{FakeHcCore, base_env};
 use crate::test_support::TestDir;
@@ -24,7 +24,7 @@ fn seed_studio(base: &Path, name: &str, repo: Option<&Path>) {
     let mut vars = BTreeMap::new();
     vars.insert("BACKLOT_STATE_DIR".into(), base.to_string_lossy().into());
     let env = Env { vars };
-    cli::run(
+    crate::cli_testkit::run_no_role_ancestor(
         &args(&[
             "studio",
             "new",
@@ -68,7 +68,8 @@ fn adopt_refuses_running_legacy_stage_and_stops_when_stop_stages_passed() {
     let env = Env { vars };
 
     // Without `--stop-stages`, adopt refuses cleanly and changes nothing.
-    let err = cli::run(&args(&["server", "adopt"]), &env).unwrap_err();
+    let err =
+        crate::cli_testkit::run_no_role_ancestor(&args(&["server", "adopt"]), &env).unwrap_err();
     assert!(matches!(err, Fail::Refused(_)), "{err:?}");
     assert!(
         err.message().contains("backlot-stage") && err.message().contains("--stop-stages"),
@@ -79,8 +80,11 @@ fn adopt_refuses_running_legacy_stage_and_stops_when_stop_stages_passed() {
     assert!(!root.join("server/studios").exists());
 
     // With `--stop-stages`, adopt kills legacy stage and migrates cleanly.
-    let out =
-        cli::run(&args(&["server", "adopt", "--stop-stages"]), &env).expect("adopt --stop-stages");
+    let out = crate::cli_testkit::run_no_role_ancestor(
+        &args(&["server", "adopt", "--stop-stages"]),
+        &env,
+    )
+    .expect("adopt --stop-stages");
     assert!(out.contains("core-a"), "{out}");
     assert_eq!(core.killed(), vec!["t1"]);
     assert!(root.join("server/studios/acme/events.jsonl").is_file());
@@ -145,8 +149,11 @@ fn adopt_promotes_primary_preserves_git_worktree_archives_secondary_and_blocks_s
     let env = Env {
         vars: base_env(&dir),
     };
-    let out = cli::run(&args(&["server", "adopt", "--core", "core-primary"]), &env)
-        .expect("server adopt");
+    let out = crate::cli_testkit::run_no_role_ancestor(
+        &args(&["server", "adopt", "--core", "core-primary"]),
+        &env,
+    )
+    .expect("server adopt");
     assert!(out.contains("core-primary"), "{out}");
 
     let server = root.join("server");
@@ -191,7 +198,7 @@ fn adopt_promotes_primary_preserves_git_worktree_archives_secondary_and_blocks_s
     // Pinned `BACKLOT_STATE_DIR=<primary>` still sees `acme` via symlinks.
     let mut pinned_vars = base_env(&dir);
     pinned_vars.insert("BACKLOT_STATE_DIR".into(), primary.to_string_lossy().into());
-    let st = cli::run(
+    let st = crate::cli_testkit::run_no_role_ancestor(
         &args(&["status", "--studio", "acme"]),
         &Env { vars: pinned_vars },
     )
@@ -226,7 +233,8 @@ fn adopt_promotes_primary_preserves_git_worktree_archives_secondary_and_blocks_s
     }
 
     // Unpinned `studio list` skips retired pointer dirs so `acme` is not listed twice and `beta` is gone.
-    let list_out = cli::run(&args(&["studio", "list"]), &env).expect("studio list");
+    let list_out = crate::cli_testkit::run_no_role_ancestor(&args(&["studio", "list"]), &env)
+        .expect("studio list");
     assert_eq!(
         list_out.lines().filter(|l| l.starts_with("acme ")).count(),
         1,
@@ -241,7 +249,9 @@ fn adopt_promotes_primary_preserves_git_worktree_archives_secondary_and_blocks_s
         "HC_SOCKET".into(),
         fake_primary.socket.to_string_lossy().into(),
     );
-    let err1 = cli::run(&args(&["stage", "start"]), &Env { vars: vars1 }).unwrap_err();
+    let err1 =
+        crate::cli_testkit::run_no_role_ancestor(&args(&["stage", "start"]), &Env { vars: vars1 })
+            .unwrap_err();
     assert_eq!(
         err1.message(),
         "managed by backlot-server (--session backlot)"
@@ -252,7 +262,11 @@ fn adopt_promotes_primary_preserves_git_worktree_archives_secondary_and_blocks_s
         "BACKLOT_STATE_DIR".into(),
         secondary.to_string_lossy().into(),
     );
-    let err2 = cli::run(&args(&["stage", "start"]), &Env { vars: vars_pinned }).unwrap_err();
+    let err2 = crate::cli_testkit::run_no_role_ancestor(
+        &args(&["stage", "start"]),
+        &Env { vars: vars_pinned },
+    )
+    .unwrap_err();
     assert_eq!(
         err2.message(),
         "managed by backlot-server (--session backlot)"
@@ -281,7 +295,7 @@ fn adopt_dry_run_prints_plan_and_changes_nothing_on_disk() {
     vars.insert("HC_SOCKET".into(), core.socket.to_string_lossy().into());
     let env = Env { vars };
 
-    let out = cli::run(
+    let out = crate::cli_testkit::run_no_role_ancestor(
         &args(&["server", "adopt", "--dry-run", "--stop-stages"]),
         &env,
     )
@@ -325,11 +339,14 @@ fn adopt_leaves_client_preferences_and_machine_bases_alone() {
     let env = Env {
         vars: base_env(&dir),
     };
-    let plan = cli::run(&args(&["server", "adopt", "--dry-run"]), &env).expect("dry run");
+    let plan =
+        crate::cli_testkit::run_no_role_ancestor(&args(&["server", "adopt", "--dry-run"]), &env)
+            .expect("dry run");
     assert!(!plan.contains("client-shell"), "{plan}");
     assert!(!plan.contains("/remote"), "{plan}");
 
-    cli::run(&args(&["server", "adopt", "--core", "core-a"]), &env).expect("server adopt");
+    crate::cli_testkit::run_no_role_ancestor(&args(&["server", "adopt", "--core", "core-a"]), &env)
+        .expect("server adopt");
     assert!(prefs.join("local-0123.json").is_file());
     assert!(!prefs.join("server-pointer.json").exists());
     assert!(remote_bin.join("backlot").is_file());
@@ -356,7 +373,9 @@ fn adopt_dry_run_without_stop_stages_still_shows_the_plan() {
     vars.insert("HC_SOCKET".into(), core.socket.to_string_lossy().into());
     let env = Env { vars };
 
-    let out = cli::run(&args(&["server", "adopt", "--dry-run"]), &env).expect("dry run");
+    let out =
+        crate::cli_testkit::run_no_role_ancestor(&args(&["server", "adopt", "--dry-run"]), &env)
+            .expect("dry run");
     assert!(out.contains("needs --stop-stages"), "{out}");
     assert!(out.contains("would stop"), "{out}");
     assert!(out.contains("core-a"), "{out}");
@@ -383,11 +402,14 @@ fn adopt_moves_repo_notes_accounts_and_machine_stamps() {
     let env = Env {
         vars: base_env(&dir),
     };
-    let plan = cli::run(&args(&["server", "adopt", "--dry-run"]), &env).expect("dry run");
+    let plan =
+        crate::cli_testkit::run_no_role_ancestor(&args(&["server", "adopt", "--dry-run"]), &env)
+            .expect("dry run");
     for item in ["repo-notes", "accounts.json", "machines", "live.json"] {
         assert!(plan.contains(&format!("server/{item}")), "{item}: {plan}");
     }
-    cli::run(&args(&["server", "adopt", "--core", "core-a"]), &env).expect("server adopt");
+    crate::cli_testkit::run_no_role_ancestor(&args(&["server", "adopt", "--core", "core-a"]), &env)
+        .expect("server adopt");
     let server = root.join("server");
     assert!(server.join("repo-notes/0123456789abcdef.md").is_file());
     assert!(server.join("accounts.json").is_file());

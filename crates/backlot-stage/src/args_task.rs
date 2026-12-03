@@ -824,16 +824,17 @@ pub(crate) fn correct(common: &mut Common, it: &mut It) -> Result<(Common, Cmd),
 }
 
 /// `status` / `records`: `--json` and `--all` on top of the common
-/// flags. `--all` and `--studio` do not mix — the flag means every
-/// studio, the common flag one.
+/// flags, plus `--full` for `status`. `--all` and `--studio` do not
+/// mix — the flag means every studio, the common flag one.
 pub(crate) fn flags_only(
     common: &mut Common,
     it: &mut It,
     u: &'static str,
-    make: impl FnOnce(bool, bool) -> Cmd,
+    make: impl FnOnce(bool, bool, bool) -> Cmd,
 ) -> Result<(Common, Cmd), Fail> {
     let mut json = false;
     let mut all = false;
+    let mut full = false;
     while let Some(arg) = it.next() {
         if arg == "-h" || arg == "--help" {
             return Ok((std::mem::take(common), Cmd::Help(u)));
@@ -844,13 +845,17 @@ pub(crate) fn flags_only(
         match arg.as_str() {
             "--json" => json = true,
             "--all" => all = true,
+            "--full" => full = true,
             _ => return Err(usage(format!("unexpected argument '{arg}'"), u)),
         }
     }
     if all && common.studio.is_some() {
         return Err(usage("--all and --studio do not mix", u));
     }
-    Ok((std::mem::take(common), make(json, all)))
+    if full && !json {
+        return Err(usage("--full needs --json", u));
+    }
+    Ok((std::mem::take(common), make(json, all, full)))
 }
 
 /// `permit list [--role <role>] [--json]` — read-only, but person-only:

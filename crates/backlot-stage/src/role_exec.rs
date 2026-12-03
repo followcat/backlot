@@ -270,9 +270,9 @@ pub async fn execute_action(
             let (_keep, file) = staged("report", &text)?;
             run_build(stage, env, dir, caller, Cmd::Report { node, file })
         }
-        RoleAction::Status { json, all } => {
+        RoleAction::Status { json, all, full } => {
             let common = common_for(&caller);
-            crate::hwood_read::read(&common, &Cmd::Status { json, all }, env, &stage.base)
+            crate::hwood_read::read(&common, &Cmd::Status { json, all, full }, env, &stage.base)
                 .unwrap_or_else(|| Err(Fail::refused("status reads nothing")))
         }
         RoleAction::Records {
@@ -568,7 +568,14 @@ pub async fn execute_action(
                     .await
                     .map_err(|e| Fail::refused(format!("ask --run check task: {e}")))??
                 }
-                None => commands::validate_ask_run(dir, &state, &caller, env, &argv)?,
+                None => commands::validate_ask_run(
+                    dir,
+                    &state,
+                    &caller,
+                    env,
+                    cwd.as_deref().map(Path::new),
+                    &argv,
+                )?,
             };
             run_build(
                 stage,

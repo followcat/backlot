@@ -4,8 +4,8 @@ Generated from the CLI's own usage strings. Use it; run `backlot --help`
 only for a command it does not list. Read-only anywhere: `backlot help`,
 `backlot <command> --help`.
 
-- `backlot status [--studio <name>] [--all] [--json]`
-  flags: --studio --all --json
+- `backlot status [--studio <name>] [--all] [--json [--full]]`
+  flags: --studio --all --json --full
 
 - `backlot records [--studio <name>] [--all] [--kind <task_kind>] [--json]`
   flags: --studio --all --kind --json
@@ -61,8 +61,8 @@ only for a command it does not list. Read-only anywhere: `backlot help`,
 - `backlot house-rule show <id> [--json]`
   flags: --json
 
-- `backlot guide [<topic>] [--grep <word>] — backlot's own docs, compiled into the binary (no studio, no disk search)`
-  flags: --grep
+- `backlot guide [<topic>] [--grep <word>] [--full] — backlot's own docs, compiled into the binary (no studio, no disk search); a large topic prints an outline unless --full`
+  flags: --grep --full
 
 ### Scoped person lines
 

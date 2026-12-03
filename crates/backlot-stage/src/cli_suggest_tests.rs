@@ -7,7 +7,7 @@ use std::path::Path;
 
 use backlot_model::event::*;
 
-use crate::cli::{Fail, run};
+use crate::cli::Fail;
 use crate::cli_testkit::*;
 use crate::store::Pending;
 

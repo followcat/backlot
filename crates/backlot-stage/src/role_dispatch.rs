@@ -56,7 +56,7 @@ pub fn maybe_role(args: &[String], env: &Env) -> Option<ExitCode> {
         argv, cwd, command, ..
     } = &mut cmd
     {
-        match crate::hcard_outward::validate_ask_run_machine(env, argv) {
+        match crate::hcard_outward::validate_ask_run_machine(env, cwd.as_deref(), argv) {
             Ok((cmd_text, eff_cwd)) => {
                 *cwd = Some(eff_cwd);
                 *command = Some(cmd_text);

@@ -279,8 +279,28 @@ pub(super) fn render_overlays_and_cursor(
         app.panel.update = app.update_hint();
         app.panel.plain_chrome = !app.shell.studio_chrome;
         let panel_started = Instant::now();
+        let drawn_panel_mode = app.panel_mode_at(area.width);
+        let panel_overlay = !app.panel_beside(area.width);
+        let pane_refuses = app.pane.input_refused();
+        let hollywood_key_label = app
+            .hollywood_key
+            .filter(|key| key.direct.is_some() || key.chord.is_some())
+            .map(|key| key.label(&crate::config::format_prefix_combos(&app.live.prefix)));
+        let inputs = crate::app::composition_inputs::combine(
+            crate::app::composition_inputs::view_inputs(app),
+            crate::app::composition_inputs::panel_inputs(
+                app,
+                drawn_panel_mode,
+                mark,
+                cast_entries,
+                hollywood_key_label.clone(),
+                panel_overlay,
+                pane_refuses,
+                panel_active_surface,
+            ),
+        );
         let key = crate::app::composition_cache::CompositionKey {
-            revision: app.sched.revision(),
+            inputs,
             time_bucket: overlay_time_bucket,
             buffer: buf.area,
             area: rect,
@@ -299,19 +319,15 @@ pub(super) fn render_overlays_and_cursor(
                     |machine| crate::panel::stage_running(&app.view, machine),
                     |machine| app.machine_reachable(machine),
                     &app.panel,
-                    app.panel_mode_at(area.width),
+                    drawn_panel_mode,
                     app.studio.current.as_ref(),
                     mark,
                     cast_entries,
                     Some(crate::project::LOCAL_LABEL),
                     &app.panel_config.keys,
-                    app.hollywood_key
-                        .filter(|key| key.direct.is_some() || key.chord.is_some())
-                        .map(|key| {
-                            key.label(&crate::config::format_prefix_combos(&app.live.prefix))
-                        }),
-                    !app.panel_beside(area.width),
-                    app.pane.input_refused(),
+                    hollywood_key_label.clone(),
+                    panel_overlay,
+                    pane_refuses,
                     panel_active_surface,
                     &app.actions,
                     &app.shell.palette,
@@ -327,19 +343,15 @@ pub(super) fn render_overlays_and_cursor(
                     |machine| crate::panel::stage_running(&app.view, machine),
                     |machine| app.machine_reachable(machine),
                     &app.panel,
-                    app.panel_mode_at(area.width),
+                    drawn_panel_mode,
                     app.studio.current.as_ref(),
                     mark,
                     cast_entries,
                     Some(crate::project::LOCAL_LABEL),
                     &app.panel_config.keys,
-                    app.hollywood_key
-                        .filter(|key| key.direct.is_some() || key.chord.is_some())
-                        .map(|key| {
-                            key.label(&crate::config::format_prefix_combos(&app.live.prefix))
-                        }),
-                    !app.panel_beside(area.width),
-                    app.pane.input_refused(),
+                    hollywood_key_label.clone(),
+                    panel_overlay,
+                    pane_refuses,
                     panel_active_surface,
                     &app.actions,
                     &app.shell.palette,
@@ -370,8 +382,18 @@ pub(super) fn render_overlays_and_cursor(
     {
         overlay_painted |= app.hollywood.expanded();
         let hollywood_started = Instant::now();
+        let hollywood_opts = crate::hollywood::LayerOpts {
+            agent: app.has_hollywood_cfg,
+            mobile: app.area.0 <= app.shell.mobile_width_threshold,
+            suppress_highlights: !active_surface,
+            no_shadow: true,
+        };
+        let inputs = crate::app::composition_inputs::combine(
+            crate::app::composition_inputs::view_inputs(app),
+            crate::app::composition_inputs::hollywood_inputs(app, hollywood_opts),
+        );
         let key = crate::app::composition_cache::CompositionKey {
-            revision: app.sched.revision(),
+            inputs,
             time_bucket: overlay_time_bucket,
             buffer: buf.area,
             area: call_sheet_band,
@@ -389,12 +411,7 @@ pub(super) fn render_overlays_and_cursor(
                     Some(crate::project::LOCAL_LABEL),
                     &crate::hollywood::status_of(&app.view),
                     &app.hollywood,
-                    crate::hollywood::LayerOpts {
-                        agent: app.has_hollywood_cfg,
-                        mobile: app.area.0 <= app.shell.mobile_width_threshold,
-                        suppress_highlights: !active_surface,
-                        no_shadow: true,
-                    },
+                    hollywood_opts,
                     &app.shell.palette,
                 )
             })
@@ -407,12 +424,7 @@ pub(super) fn render_overlays_and_cursor(
                     Some(crate::project::LOCAL_LABEL),
                     &crate::hollywood::status_of(&app.view),
                     &app.hollywood,
-                    crate::hollywood::LayerOpts {
-                        agent: app.has_hollywood_cfg,
-                        mobile: app.area.0 <= app.shell.mobile_width_threshold,
-                        suppress_highlights: !active_surface,
-                        no_shadow: true,
-                    },
+                    hollywood_opts,
                     &app.shell.palette,
                 ),
                 false,

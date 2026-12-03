@@ -12,7 +12,6 @@ use std::time::Instant;
 use crate::chrome::render::{StudioRowAct, StudioRowHit};
 use crate::chrome::snapshot::{ClientEndpointId, ClientEndpointStatus};
 use crate::chrome::studio_tree::{self, Studio, StudioState, Tree};
-use crate::panel::data::MachineSummary;
 use crate::studio::StudioKey;
 use crate::studio_index::{LedgerState, Machine as IndexMachine};
 use crate::studio_menu::StudioMenu;
@@ -100,7 +99,7 @@ impl App {
             return;
         }
         self.sync_archived_index();
-        let summaries: Vec<MachineSummary> = self.panel_summaries();
+        let summaries = self.panel_summaries_shared();
         let machines: Vec<IndexMachine> = self
             .projection
             .endpoints
@@ -158,7 +157,7 @@ impl App {
         if self.plain {
             return tree;
         }
-        let summaries = self.panel_summaries();
+        let summaries = self.panel_summaries_shared();
         for endpoint in &self.projection.endpoints {
             let machine = match &endpoint.endpoint_id {
                 ClientEndpointId::Local => None,
@@ -248,7 +247,7 @@ impl App {
     /// Every finished studio id `machine` knows — the document's
     /// finished rows and the ledger's, without duplicates.
     pub(super) fn machine_finished_ids(&self, machine: Option<&str>) -> Vec<String> {
-        let summaries = self.panel_summaries();
+        let summaries = self.panel_summaries_shared();
         let mut ids: Vec<String> = Vec::new();
         if let Some(summary) = summaries
             .iter()
@@ -314,7 +313,7 @@ impl App {
     /// A finished studio's existing menu — from the document when it
     /// still lists the studio, from the ledger's word alone otherwise.
     pub(super) fn finished_studio_menu(&self, key: &StudioKey) -> StudioMenu {
-        let machines = self.panel_summaries();
+        let machines = self.panel_summaries_shared();
         let stage_down = !self.machine_stage_running(key.machine.as_deref());
         let offline = !self.machine_reachable(key.machine.as_deref());
         match crate::panel::data::studio(&machines, key) {

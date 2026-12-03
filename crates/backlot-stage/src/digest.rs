@@ -105,7 +105,20 @@ pub fn body(items: &[OutItem], dir: &Path) -> String {
 pub fn body_named(items: &[OutItem], dir: &Path, name_dir: &Path) -> String {
     let mut out = String::new();
     for it in items {
-        let _ = writeln!(out, "## {} (seq {})\n", it.label(), it.seq());
+        if let OutItem::Message(m) = it
+            && crate::producer_inbox::small_message(m)
+            && let Some(source) = m.source_seq
+        {
+            let _ = writeln!(
+                out,
+                "## {} (seq {}, source {})\n",
+                it.label(),
+                it.seq(),
+                source
+            );
+        } else {
+            let _ = writeln!(out, "## {} (seq {})\n", it.label(), it.seq());
+        }
         match it {
             OutItem::Message(m) => match (m.source_seq.is_some(), m.file.as_deref()) {
                 // A stage-written notice: inline the body it wrote. A

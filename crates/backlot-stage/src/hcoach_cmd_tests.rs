@@ -8,7 +8,6 @@ use backlot_model::{EventKind, hollywood};
 
 use crate::args::{Common, TextSource, parse};
 use crate::cli::{Env, Fail};
-use crate::cli_run::run_stdin;
 use crate::cli_testkit::*;
 use crate::hcoach_cmd::{self, COACH_COOLDOWN_MS};
 use crate::store;
@@ -86,8 +85,12 @@ fn hollywood_coach_queues_message_and_mirrors_to_hollywood_ledger() {
     .into_iter()
     .map(String::from)
     .collect();
-    let out = run_stdin(&args, &h_env, Some("check scripts before verdict\n"))
-        .expect("stdin coach succeeds");
+    let out = crate::cli_testkit::run_stdin_no_role_ancestor(
+        &args,
+        &h_env,
+        Some("check scripts before verdict\n"),
+    )
+    .expect("stdin coach succeeds");
     assert!(out.contains("message.queued"), "{out}");
 
     // `--text` delivery via `run_stdin`.
@@ -108,7 +111,8 @@ fn hollywood_coach_queues_message_and_mirrors_to_hollywood_ledger() {
     .into_iter()
     .map(String::from)
     .collect();
-    run_stdin(&args2, &h_env, None).expect("text coach succeeds");
+    crate::cli_testkit::run_stdin_no_role_ancestor(&args2, &h_env, None)
+        .expect("text coach succeeds");
 
     let coach_file = fixture(&scratch, "coach-note.md", "file body note\n");
     let args3: Vec<String> = vec![
@@ -128,7 +132,8 @@ fn hollywood_coach_queues_message_and_mirrors_to_hollywood_ledger() {
     .into_iter()
     .map(String::from)
     .collect();
-    run_stdin(&args3, &h_env, None).expect("file coach succeeds");
+    crate::cli_testkit::run_stdin_no_role_ancestor(&args3, &h_env, None)
+        .expect("file coach succeeds");
 
     let sdir = store::studio_dir(&scratch.dir, "acme-shop");
     let s_state = store::load_state(&sdir).unwrap();
@@ -194,7 +199,7 @@ fn hollywood_coach_refuses_invalid_signal_and_non_hollywood_caller() {
     assert!(matches!(err, Fail::Usage(m) if m.contains("invalid --signal")));
 
     // User caller (no `--as`) must be refused.
-    let err = run_stdin(
+    let err = crate::cli_testkit::run_stdin_no_role_ancestor(
         &[
             "hollywood".into(),
             "coach".into(),
@@ -224,7 +229,7 @@ fn hollywood_coach_refuses_invalid_signal_and_non_hollywood_caller() {
     prod_vars.insert("BACKLOT_ROLE".into(), "producer".into());
     prod_vars.insert("BACKLOT_STUDIO".into(), "acme-shop".into());
     let prod_env = Env { vars: prod_vars };
-    let err = run_stdin(
+    let err = crate::cli_testkit::run_stdin_no_role_ancestor(
         &[
             "hollywood".into(),
             "coach".into(),

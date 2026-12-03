@@ -399,6 +399,10 @@ pub enum Cmd {
         json: bool,
         /// `--all`: every studio, then Hollywood's cards.
         all: bool,
+        /// `--full`: the complete ledger state in `--json` (S1-d). The
+        /// default JSON leaves out pure bookkeeping history; every field
+        /// stays reachable with this flag.
+        full: bool,
     },
     Records {
         json: bool,
@@ -437,11 +441,14 @@ pub enum Cmd {
         /// `--write` instead of the default `--print`.
         write: bool,
     },
-    /// `backlot guide [<topic>] [--grep <word>]` — backlot's own docs,
-    /// compiled into the binary, read-only (never a disk search).
+    /// `backlot guide [<topic>] [--grep <word>] [--full]` — backlot's
+    /// own docs, compiled into the binary, read-only (never a disk
+    /// search). `--full` prints a large topic's whole file instead of
+    /// its default outline.
     Guide {
         topic: Option<String>,
         grep: Option<String>,
+        full: bool,
     },
     /// `backlot skill install|status|show|uninstall` — the Agent Skills
     /// file shipped in the binary, for every coding agent on the machine.
@@ -818,8 +825,8 @@ pub fn parse(args: &[String]) -> Result<(Common, Cmd), Fail> {
         "review" => args_task::review(&mut common, &mut it),
         "finding" => args_task::finding(&mut common, &mut it),
         "correct" => args_task::correct(&mut common, &mut it),
-        "status" => args_task::flags_only(&mut common, &mut it, U_STATUS, |json, all| {
-            Cmd::Status { json, all }
+        "status" => args_task::flags_only(&mut common, &mut it, U_STATUS, |json, all, full| {
+            Cmd::Status { json, all, full }
         }),
         "records" => args_task::records(&mut common, &mut it),
         "metrics" => args_task::metrics(&mut common, &mut it),

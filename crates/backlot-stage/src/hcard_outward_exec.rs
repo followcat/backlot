@@ -203,28 +203,16 @@ fn prepare_outward_exec(
                 cwd.display()
             )));
         }
-    } else {
-        if !has_git_override() {
-            return Err(PrepErr::Fail(
-                "machine outward check requires machine.exec git runner".into(),
-            ));
-        }
-        let ok = run_real_git(&["rev-parse", "--show-toplevel"], cwd, &clean_probe, None)
-            .is_some_and(|(c, _, _)| c == 0);
-        if !ok {
-            return Err(PrepErr::Fail(format!(
-                "outward cwd is not inside a git repository: {}",
-                cwd.display()
-            )));
-        }
+    } else if !has_git_override() {
+        return Err(PrepErr::Fail(
+            "machine outward check requires machine.exec git runner".into(),
+        ));
     }
     let norm_work = normalize_resolve(cwd, &work_area);
     let norm_cwd = normalize_resolve(cwd, cwd);
     if !path_inside(&norm_cwd, std::slice::from_ref(&norm_work)) {
         return Err(PrepErr::Fail("outward cwd outside role work area".into()));
     }
-    verify_local_git_clean(cwd, &clean_probe).map_err(PrepErr::Fail)?;
-
     let ctx = GitContext {
         work_area: Some(&work_area),
         repo_root: Some(&repo_root),
@@ -256,9 +244,22 @@ fn prepare_outward_exec(
             "outward target directory outside role work area".into(),
         ));
     }
-    if matched.cwd != cwd {
-        verify_local_git_clean(&matched.cwd, &clean_probe).map_err(PrepErr::Fail)?;
+    if cfg.machine.is_some() {
+        let ok = run_real_git(
+            &["rev-parse", "--show-toplevel"],
+            &norm_eff,
+            &clean_probe,
+            None,
+        )
+        .is_some_and(|(c, _, _)| c == 0);
+        if !ok {
+            return Err(PrepErr::Fail(format!(
+                "outward target directory is not inside a git repository: {}",
+                norm_eff.display()
+            )));
+        }
     }
+    verify_local_git_clean(&norm_eff, &clean_probe).map_err(PrepErr::Fail)?;
     if let Some(reason) = backlot_model::hollywood::stale(&card.action, &card.base, Some(s)) {
         return Err(PrepErr::Stale(reason));
     }

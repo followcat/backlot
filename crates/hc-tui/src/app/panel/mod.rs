@@ -21,6 +21,8 @@ use std::time::Instant;
 
 use hc_proto::endpoint::Endpoint;
 
+use std::sync::Arc;
+
 use super::App;
 use crate::machine_versions::Backlot;
 use crate::panel::data::MachineSummary;
@@ -50,7 +52,23 @@ impl App {
     /// Every machine's `backlot` summary for this view — this core's
     /// first, then each added machine's, in `machine.list` order.
     pub(crate) fn panel_summaries(&self) -> Vec<MachineSummary> {
-        panel::data::summaries(&self.view)
+        (*self.panel_summaries_shared()).clone()
+    }
+
+    /// Shared parsed summaries for hot paths. Deserializing every
+    /// machine's large studio document once per frame dominated the
+    /// realistic studio scene; the published view fingerprint already
+    /// changes exactly when any of those documents is republished.
+    pub(crate) fn panel_summaries_shared(&self) -> Arc<Vec<MachineSummary>> {
+        let key = super::composition_inputs::view_inputs(self);
+        if let Some((cached_key, summaries)) = self.panel_summaries_cache.borrow().as_ref()
+            && *cached_key == key
+        {
+            return Arc::clone(summaries);
+        }
+        let summaries = Arc::new(panel::data::summaries(&self.view));
+        *self.panel_summaries_cache.borrow_mut() = Some((key, Arc::clone(&summaries)));
+        summaries
     }
     /// Whether the `›` line owns the keys — `Compose`: the panel is
     /// focused, the selection sits on a `Input` row and the explicit

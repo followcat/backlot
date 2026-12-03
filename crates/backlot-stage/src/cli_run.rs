@@ -4,21 +4,55 @@
 
 use crate::args::{Cmd, parse};
 use crate::cli::{Env, Fail, base, check_identity, check_stage_caller, exec_event};
+use crate::proc_guard::ProcessAncestry;
 
 /// `run` with stdin already read — the tests' seam: `None` reads the
 /// real stream, and only when a `--stdin` command asks for it (G2).
 pub(crate) fn run_stdin(args: &[String], env: &Env, stdin: Option<&str>) -> Result<String, Fail> {
-    let local_host = crate::server_cfg::system_hostname();
-    let user = crate::server_cfg::env_user(&env.vars);
-    run_stdin_with_host(args, env, stdin, local_host.as_deref(), user.as_deref())
+    let ancestry = ProcessAncestry::real();
+    run_stdin_with_ancestry(args, env, stdin, &ancestry)
 }
 
+/// `run_stdin` with an explicit process-ancestry reader. Production callers
+/// use [`run_stdin`]; CLI tests inject the person or role chain they exercise.
+pub(crate) fn run_stdin_with_ancestry(
+    args: &[String],
+    env: &Env,
+    stdin: Option<&str>,
+    ancestry: &ProcessAncestry,
+) -> Result<String, Fail> {
+    let local_host = crate::server_cfg::system_hostname();
+    let user = crate::server_cfg::env_user(&env.vars);
+    run_stdin_with_host_ancestry(
+        args,
+        env,
+        stdin,
+        local_host.as_deref(),
+        user.as_deref(),
+        ancestry,
+    )
+}
+
+#[cfg(test)]
 pub(crate) fn run_stdin_with_host(
     args: &[String],
     env: &Env,
     stdin: Option<&str>,
     local_hostname: Option<&str>,
     current_user: Option<&str>,
+) -> Result<String, Fail> {
+    let ancestry = ProcessAncestry::real();
+    run_stdin_with_host_ancestry(args, env, stdin, local_hostname, current_user, &ancestry)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn run_stdin_with_host_ancestry(
+    args: &[String],
+    env: &Env,
+    stdin: Option<&str>,
+    local_hostname: Option<&str>,
+    current_user: Option<&str>,
+    ancestry: &ProcessAncestry,
 ) -> Result<String, Fail> {
     let (mut common, mut cmd) = parse(args)?;
     if let Cmd::Help(u) = cmd {
@@ -29,16 +63,16 @@ pub(crate) fn run_stdin_with_host(
     }
     check_identity(&common, env)?;
     if matches!(cmd, Cmd::Design(crate::args::DesignCmd::Sign { .. })) {
-        crate::proc_guard::check_cli_gate(crate::proc_guard::CliVerb::DesignSign, &common, env)?;
+        ancestry.check_cli_gate(crate::proc_guard::CliVerb::DesignSign, &common, env)?;
     }
     if matches!(cmd, Cmd::StudioCheck(_)) {
-        crate::proc_guard::check_cli_gate(crate::proc_guard::CliVerb::StudioCheck, &common, env)?;
+        ancestry.check_cli_gate(crate::proc_guard::CliVerb::StudioCheck, &common, env)?;
     }
     if matches!(cmd, Cmd::StudioMemberAdd { .. }) {
-        crate::proc_guard::check_cli_gate(crate::proc_guard::CliVerb::StudioMember, &common, env)?;
+        ancestry.check_cli_gate(crate::proc_guard::CliVerb::StudioMember, &common, env)?;
     }
     if matches!(cmd, Cmd::StudioCoach { .. }) {
-        crate::proc_guard::check_cli_gate(crate::proc_guard::CliVerb::StudioCoach, &common, env)?;
+        ancestry.check_cli_gate(crate::proc_guard::CliVerb::StudioCoach, &common, env)?;
     }
     // `-` and `--stdin` are one stream: stage them before the server
     // route, the reads, the wizard or the write can ask for them again.
@@ -49,7 +83,7 @@ pub(crate) fn run_stdin_with_host(
             crate::args::RepoNoteCmd::Show { .. } | crate::args::RepoNoteCmd::Remove { .. }
         )
     ) {
-        crate::proc_guard::check_cli_gate(crate::proc_guard::CliVerb::RepoNoteAdmin, &common, env)?;
+        ancestry.check_cli_gate(crate::proc_guard::CliVerb::RepoNoteAdmin, &common, env)?;
         return crate::repo_note::admin(
             &common,
             match cmd {
@@ -123,18 +157,14 @@ pub(crate) fn run_stdin_with_host(
                 &base,
                 &crate::cli::studio_name(&common, env)?,
             )?;
-            return crate::permit_cmd::approve_scoped(
-                &common, env, &resolved, person, decision, scope,
+            return crate::permit_cmd::approve_scoped_with_ancestry(
+                &common, env, &resolved, person, decision, scope, ancestry,
             );
         }
 
-        crate::proc_guard::check_cli_gate(
-            crate::proc_guard::CliVerb::Approve { person },
-            &common,
-            env,
-        )?;
+        ancestry.check_cli_gate(crate::proc_guard::CliVerb::Approve { person }, &common, env)?;
         if person == backlot_model::hollywood::HOLLYWOOD {
-            return crate::hwood::approve(&common, env, decision, scope);
+            return crate::hwood::approve_with_ancestry(&common, env, decision, scope, ancestry);
         }
     }
     // `restart --person hollywood` restarts the overseer's own
@@ -152,7 +182,7 @@ pub(crate) fn run_stdin_with_host(
         let base = base(env, &common)?;
         let studio = crate::cli::studio_name(&common, env)?;
         let resolved = crate::cli::resolve_base(env, &common, &base, &studio)?;
-        return crate::permit_cmd::permit(&common, env, &resolved, pc);
+        return crate::permit_cmd::permit_with_ancestry(&common, env, &resolved, pc, ancestry);
     }
     match cmd {
         // The stage connects itself; no ledger command needs it here.
@@ -180,19 +210,11 @@ pub(crate) fn run_stdin_with_host(
             return crate::service::run(&common, env, write);
         }
         Cmd::MachineInstall { ref machine } => {
-            crate::proc_guard::check_cli_gate(
-                crate::proc_guard::CliVerb::MachineInstall,
-                &common,
-                env,
-            )?;
+            ancestry.check_cli_gate(crate::proc_guard::CliVerb::MachineInstall, &common, env)?;
             return crate::machine_backlot::run_cli_install(&common, env, machine);
         }
         Cmd::Server(scmd) => {
-            crate::proc_guard::check_cli_gate(
-                crate::proc_guard::CliVerb::ServerControl,
-                &common,
-                env,
-            )?;
+            ancestry.check_cli_gate(crate::proc_guard::CliVerb::ServerControl, &common, env)?;
             check_stage_caller(&common, env)?;
             return match scmd {
                 crate::args::ServerCmd::Run => crate::server_mode::run(&common, env),
@@ -210,7 +232,7 @@ pub(crate) fn run_stdin_with_host(
         }
         // Hollywood's own ledger needs no studio at all (D13).
         Cmd::Hollywood(..) | Cmd::Card(..) | Cmd::TellHollywood { .. } => {
-            return crate::hwood::run(common, cmd, env);
+            return crate::hwood::run_with_ancestry(common, cmd, env, ancestry);
         }
         Cmd::HouseRule(hcmd) => {
             if matches!(
@@ -219,7 +241,7 @@ pub(crate) fn run_stdin_with_host(
                     | crate::args::HouseRuleCmd::Enable { .. }
                     | crate::args::HouseRuleCmd::Remove { .. }
             ) {
-                crate::proc_guard::check_cli_gate(
+                ancestry.check_cli_gate(
                     crate::proc_guard::CliVerb::HouseRuleAdmin,
                     &common,
                     env,
@@ -228,11 +250,7 @@ pub(crate) fn run_stdin_with_host(
             return crate::house_rule::cli(&common, hcmd, env);
         }
         Cmd::PermsRevoke { .. } => {
-            crate::proc_guard::check_cli_gate(
-                crate::proc_guard::CliVerb::PermsRevoke,
-                &common,
-                env,
-            )?;
+            ancestry.check_cli_gate(crate::proc_guard::CliVerb::PermsRevoke, &common, env)?;
             return Err(Fail::refused("perms revoke is not implemented in Phase 1"));
         }
         // `runners` is local detection only — no core, no ledger.
@@ -247,8 +265,9 @@ pub(crate) fn run_stdin_with_host(
         Cmd::Guide {
             ref topic,
             ref grep,
+            full,
         } => {
-            return crate::guide::run(topic.as_deref(), grep.as_deref());
+            return crate::guide::run_with(topic.as_deref(), grep.as_deref(), full);
         }
         // `skill` writes the agent skill file in the person's home —
         // local files only, no core, no ledger.
