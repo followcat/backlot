@@ -64,6 +64,7 @@ pub mod summary;
 mod summary_build;
 pub mod supervise;
 pub mod task_reduce;
+pub mod tier;
 pub mod usage;
 pub mod validate;
 pub mod wanted;
@@ -189,6 +190,8 @@ mod summary_standby_tests;
 mod summary_tests;
 #[cfg(test)]
 mod supervisor_tests;
+#[cfg(test)]
+mod tier_tests;
 #[cfg(test)]
 mod unknown_tests;
 #[cfg(test)]

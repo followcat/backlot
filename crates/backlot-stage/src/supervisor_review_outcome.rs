@@ -299,6 +299,7 @@ pub(super) fn handle_audit_failure(
                         candidate: "supervisor".into(),
                         actor: sup_actor,
                         reason: "retry supervision audit after failure".into(),
+                        tier_override: false,
                         priority: at.cast.as_ref().and_then(|c| c.priority),
                     },
                 ),

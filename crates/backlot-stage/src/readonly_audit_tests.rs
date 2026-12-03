@@ -88,6 +88,7 @@ fn guard_refuses_all_git_writes_and_allows_reads_on_readonly() {
             candidate: "actor-a".into(),
             actor: ro_actor,
             reason: "audit".into(),
+            tier_override: false,
             priority: None,
         },
     );
@@ -359,12 +360,14 @@ fn mk_task(id: &str, kind: &str, acc: &str, actor: ActorIdentity, report: Option
         paused_from: None,
         rework_rounds: 0,
         priority: Priority::Normal,
+        tier: None,
         cast: Some(CastRecord {
             seq: 4,
             by: "director".into(),
             candidate: "a".into(),
             actor: actor.clone(),
             reason: String::new(),
+            tier_override: false,
             priority: None,
             ts_ms: 1,
         }),

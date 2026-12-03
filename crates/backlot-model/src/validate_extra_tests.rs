@@ -358,6 +358,7 @@ fn unknown_cause_is_refused_on_write_but_replays() {
                 candidate: "supervisor".into(),
                 actor: actor("sup"),
                 reason: "audit".into(),
+                tier_override: false,
                 priority: None,
             },
         ),

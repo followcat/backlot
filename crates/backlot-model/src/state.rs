@@ -139,6 +139,10 @@ pub struct CastRecord {
     /// The display priority this cast set, when it set one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub priority: Option<Priority>,
+    /// Whether this cast knowingly overrode the tier rule. Old logs
+    /// carry no field and read false.
+    #[serde(default, skip_serializing_if = "crate::event::is_false")]
+    pub tier_override: bool,
     /// Who recorded the cast (`by.role`); a light-path producer cast
     /// routes the task's delivery notice to the producer. Empty on
     /// logs that predate the field.
@@ -329,6 +333,10 @@ pub struct Task {
     /// Display priority (D11): panel order only, never scheduling.
     #[serde(default)]
     pub priority: Priority,
+    /// Difficulty tier set before casting. Absent means untiered and
+    /// keeps the pre-tier casting behavior.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tier: Option<Tier>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cast: Option<CastRecord>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
