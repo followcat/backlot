@@ -10,6 +10,10 @@ v0.1.20), see [hc-tui's changelog](https://github.com/followcat/hc-tui/blob/main
 
 ## Unreleased
 
+### Fixed
+
+- Holding a key no longer freezes the screen, and the client uses far less CPU while agents work.
+
 ## 0.6.15 — 2026-12-03
 
 ### Added

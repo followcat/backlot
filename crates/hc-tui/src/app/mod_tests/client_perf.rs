@@ -50,6 +50,9 @@ struct SceneMeasurement {
     panel_ms: f64,
     hollywood_ms: f64,
     sheet_ms: f64,
+    shell_ms: f64,
+    pane_ms: f64,
+    overlay_ms: f64,
     panel_hits: u64,
     panel_misses: u64,
     hollywood_hits: u64,
@@ -79,6 +82,7 @@ fn ms(ns: u64) -> f64 {
 async fn measure_scene(legacy: bool, scenario: Scenario) -> SceneMeasurement {
     crate::studio::glyphs::set_panel_spin_override_ms(if legacy { 120 } else { 0 });
     crate::app::composition_cache::set_composition_cache_enabled(!legacy);
+    crate::app::composition_cache::set_stale_render_guard(false);
     let (mut app, attach_rx) = realistic_app();
     if scenario == Scenario::UiKeys {
         app.hollywood.input = crate::chrome::text_editor::TextEditor::new(
@@ -212,6 +216,9 @@ async fn measure_scene(legacy: bool, scenario: Scenario) -> SceneMeasurement {
         panel_ms: ms(probe.panel_ns.load(Relaxed)),
         hollywood_ms: ms(probe.hollywood_ns.load(Relaxed)),
         sheet_ms: ms(probe.sheet_ns.load(Relaxed)),
+        shell_ms: ms(probe.shell_ns.load(Relaxed)),
+        pane_ms: ms(probe.pane_ns.load(Relaxed)),
+        overlay_ms: ms(probe.overlay_ns.load(Relaxed)),
         panel_hits: probe.panel_cache_hits.load(Relaxed),
         panel_misses: probe.panel_cache_misses.load(Relaxed),
         hollywood_hits: probe.hollywood_cache_hits.load(Relaxed),
@@ -235,12 +242,13 @@ async fn measure_scene(legacy: bool, scenario: Scenario) -> SceneMeasurement {
     };
     crate::studio::glyphs::set_panel_spin_override_ms(0);
     crate::app::composition_cache::set_composition_cache_enabled(true);
+    crate::app::composition_cache::set_stale_render_guard(true);
     measurement
 }
 
 fn print_measurement(m: &SceneMeasurement) {
     println!(
-        "perf3 {} elapsed_s={:.3} frames={} draws={} frame_ms={:.3} frame_cpu_pct={:.2} process_cpu_pct={:.2} panel_ms={:.3} hollywood_ms={:.3} sheet_ms={:.3} panel_hits={} panel_misses={} hollywood_hits={} hollywood_misses={}",
+        "perf3 {} elapsed_s={:.3} frames={} draws={} frame_ms={:.3} frame_cpu_pct={:.2} process_cpu_pct={:.2} panel_ms={:.3} hollywood_ms={:.3} sheet_ms={:.3} shell_ms={:.3} pane_ms={:.3} overlay_ms={:.3} panel_hits={} panel_misses={} hollywood_hits={} hollywood_misses={}",
         m.label,
         m.elapsed,
         m.frames,
@@ -251,6 +259,9 @@ fn print_measurement(m: &SceneMeasurement) {
         m.panel_ms,
         m.hollywood_ms,
         m.sheet_ms,
+        m.shell_ms,
+        m.pane_ms,
+        m.overlay_ms,
         m.panel_hits,
         m.panel_misses,
         m.hollywood_hits,
@@ -300,8 +311,8 @@ async fn realistic_studio_scene_idle_frame_cost() {
     assert!(before.frames > 0);
     assert!(after.frames > 0);
     assert!(
-        after.frames as f64 / after.elapsed <= 10.5,
-        "after exceeds the visible pane's 10 Hz data cadence: {after:?}"
+        after.frames as f64 / after.elapsed <= 14.5,
+        "after exceeds the pane data plus shared 4 Hz animation cadence: {after:?}"
     );
     assert!(
         after.panel_hits + after.hollywood_hits > 0,
@@ -318,5 +329,6 @@ async fn realistic_studio_scene_turn_costs() {
         Scenario::UiKeys,
     ] {
         print_measurement(&measure_scene(true, scenario).await);
+        print_measurement(&measure_scene(false, scenario).await);
     }
 }
