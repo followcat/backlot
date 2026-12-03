@@ -1,5 +1,17 @@
 # Studio progress
 
+## S1-h: producer supervision stale corrective (2026-12-03)
+
+- Done — removed the t16 producer-supervision stale exemption. `stale::stale_reason` no longer bypasses the
+  ordinary `supervision` row for a producer-bound notice, so a dispute opening superseded by a newer delivery or a
+  task that moved on drops visibly as `message.dropped` instead of staying as an instruction `backlot dispute` would
+  refuse. Producer-bound `supervision` notices are still immediate non-small mail when first queued; the small
+  `verdict` exemption and all other t16 behavior are unchanged. Corrected the `design.md`, `ledger.md` and
+  `stale.rs` prose that had called both the producer `delivered` and `supervision` copies small.
+- Verified — the producer-inbox regression now asserts the supervision notice is immediate when queued and drops
+  `superseded` after the rework delivery, plus that the small-verdict copy still stays. A new `stale_tests` case
+  covers a producer supervision notice staying live then dropping `supervision moved on` on a terminal task.
+
 ## S1-f: stage-test process-ancestry hermeticity (2026-12-03)
 
 - Done — user-only CLI tests no longer depend on the real process ancestry of whichever role shell
@@ -30,8 +42,10 @@
   wire nor stale under the send-time drop decision. When every non-audit task is terminal, one close epoch queues the
   accumulated batch; the studio-local `producer-inbox` marker consumes that epoch so later bookkeeping remains held
   for a real producer turn. Audit tasks neither gate nor open the epoch. Producer digests keep needs-you items first,
-  then small notices in source-event order with queue and source seqs. Queued producer supervision notices are not
-  silently dropped when rework makes their source non-recomputable. Director and actor routing are unchanged.
+  then small notices in source-event order with queue and source seqs. Producer-bound `delivered` and `supervision`
+  notices are not small: `delivered` keeps the ordinary stale-drop row, and `supervision` is immediate when queued
+  but stale-drops once rework makes its source non-recomputable (S1-h removed the t16 exemption here). Director and
+  actor routing are unchanged.
 - AD-1 reading — not measurable on real state in-role: live studio ledgers are outside the actor work area and are
   not inspected. The corrected neutral fixture uses four review-outcome small notices while another build task runs.
   Under the pre-S1-c queue-on-arrival rule, with one send opportunity per notice, that is **4 routine producer wakes

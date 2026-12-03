@@ -242,8 +242,11 @@ never marked `message.delivered`, and remains visible with its reason in `status
 Only `stage` may record the event, and only on a queued message
 still undelivered — a send already in flight is exempt, since it cannot be un-sent. Fixed-role
 messages without a `source_seq` (`tell`, `ask`, `dispatch`, the plan request) and reports are never
-dropped. The producer's small notices are likewise exempt from the `delivered`/`supervision` label-staleness rows:
-their delay is deliberate, so task review or closure cannot erase the batch's facts; dead-role mail still drops.
+dropped. Only the producer's small `verdict` notices are exempt from the label table: their delay is deliberate, so
+task review or closure cannot erase the batch's facts. A producer-bound `delivered` review request is stale-dropped
+like any other `delivered` row, and a producer-bound `supervision` dispute opening is not small — it is immediate
+non-small mail and, once a newer delivery lands or the task moves on, it drops `superseded` rather than staying as an
+instruction `backlot dispute` would refuse. Dead-role mail still drops.
 
 When a role is owed two or more items at send time they go out as one digest: the stage writes
 `messages/digest-<highest seq>.md` — one section per item — then sends the single line

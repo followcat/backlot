@@ -103,11 +103,13 @@ fn a_late_small_does_not_chase_an_in_flight_terminal_batch() {
 }
 
 /// A producer-bound supervision changes-requested notice is needs-you
-/// mail: it queues immediately, carries the dispute opening, and once
-/// queued is not erased merely because rework delivery supersedes its
-/// recomputable source.
+/// mail: it queues immediately and carries the dispute opening. Once
+/// rework delivery supersedes its source the opening is dead —
+/// `backlot dispute` would refuse it — so the queued copy takes the
+/// ordinary supervision stale row instead of staying as a refused
+/// instruction.
 #[test]
-fn supervision_changes_requested_is_immediate_and_survives_rework() {
+fn supervision_changes_requested_is_immediate_and_stales_after_rework() {
     let dir = TestDir::new("backlot-producer-inflight");
     let mut state = state_with(
         &base_events(),
@@ -143,6 +145,11 @@ fn supervision_changes_requested_is_immediate_and_survives_rework() {
     assert!(selected.held.is_empty());
 
     state.messages.push(small_message(30, 8, "supervision"));
+    assert_eq!(
+        crate::stale::drop_reason("studio", &state, &[], &state.messages[0]),
+        None,
+        "the queued dispute opening is still live before rework"
+    );
     apply(
         &mut state,
         &ev(9, "actor-t1-c1", delivered("t1", 2, "a", 1)),
@@ -155,8 +162,21 @@ fn supervision_changes_requested_is_immediate_and_survives_rework() {
     );
     assert_eq!(
         crate::stale::drop_reason("studio", &state, &[], &state.messages[0]),
+        Some("superseded"),
+        "a dead dispute opening must stale-drop instead of staying queued"
+    );
+
+    // The small-verdict exemption is unchanged: a producer verdict copy
+    // is still held as a factual record even once the task moves on.
+    state.messages.push(small_message(31, 9, "verdict"));
+    assert!(
+        crate::producer_inbox::small_message(&state.messages[1]),
+        "a producer verdict copy stays small"
+    );
+    assert_eq!(
+        crate::stale::drop_reason("studio", &state, &[], &state.messages[1]),
         None,
-        "the queued dispute instruction must not be silently dropped"
+        "the small verdict exemption still holds"
     );
 }
 

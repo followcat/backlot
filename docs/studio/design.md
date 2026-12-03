@@ -199,9 +199,12 @@ If an actor goes quiet without delivering, the stage reminds it once and then ra
   | `nudge` | the step keyed by `source_seq` is no longer in `next_steps` | `step done` |
   | `recovered`, `denied`, `req`, `verdict` | never | — |
 
-  The table's `delivered` and `supervision` rows do not apply to the producer's small copies: their delay is
-  deliberate inbox discipline, so review, supersession or task closure must not erase their facts before the batch
-  is sent. The addressee/dead-role check still applies to them.
+  Only the producer's small `verdict` notices are exempt from the label table: their delay is deliberate inbox
+  discipline, so review, supersession or task closure must not erase their facts before the batch is sent. A
+  producer-bound `delivered` review request and a producer-bound `supervision` dispute opening are not small copies
+  and take their rows like any other addressee — a `delivered` request drops when the delivery is reviewed or the
+  task closes, and a `supervision` opening drops `superseded` once newer work lands, since `backlot dispute` would
+  refuse a dead opening. The addressee/dead-role check applies to all of them.
 
   A dropped message counts as handled in the notices' dedup set — it is never re-queued — while staying out of the
   outbox and the nudge pass's idle count, and it is never marked `message.delivered`. Messages without a
