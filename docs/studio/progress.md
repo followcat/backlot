@@ -11,16 +11,19 @@
   plain `cargo fmt`/`cargo test` after the prepared actor launch. The same scratch matrix leaves
   wrappers, extra env assignments, chains/backgrounding, `cargo clean`, `cargo publish`, non-cargo
   commands, path/config selectors such as `--manifest-path` and `--target-dir`, and commands outside
-  the actor work area on the prompt/refuse path. This is evidence for the new mechanism only; future
-  accepted-task prompt rates still have to be measured in AD-1 scorecards.
+  the actor work area on the prompt/refuse path. An unpinned studio and a fixed role emit no hook
+  cargo decision at all, so their previous native prompt/allow behavior is unchanged; an actor running
+  plain cargo without the prepared launch environment remains denied. This is evidence for the new
+  mechanism only; future accepted-task prompt rates still have to be measured in AD-1 scorecards.
 - Implementation: one consistent Rust toolchain/target/cargo prefix is derived from the declared
   checks. Actor launches receive that pinned environment and `$HOME/.cargo/bin` on `PATH` behind the
-  role guard shim; machine actors get the same preparation using the machine HOME/PATH probe.
-  Hook-capable runners auto-allow only the exact pinned env-prefixed absolute-cargo shape, or plain
-  pinned cargo under the exact prepared environment, inside the actor work area. Command Code
-  additionally receives narrow native `Shell(<pinned cargo prefix>:*)` rules plus the plain
-  `cargo fmt|test|clippy` verb prefixes because its hook-allow path is not proven. Codex/OpenCode have
-  no proven hook-allow mechanism; cline already runs in its measured local-approval mode.
+  role guard shim; machine actors get the same preparation using the machine HOME/PATH probe. Fixed
+  roles receive neither the overlay nor narrowed cargo permission rules. Hook-capable runners
+  auto-allow only the exact pinned env-prefixed absolute-cargo shape, or plain pinned cargo under the
+  exact prepared environment, inside a hub actor work area. Command Code actors additionally receive
+  narrow native `Shell(<pinned cargo prefix>:*)` rules plus the plain `cargo fmt|test|clippy` verb
+  prefixes because its hook-allow path is not proven. Codex/OpenCode have no proven hook-allow
+  mechanism; cline already runs in its measured local-approval mode.
 
 ## S0c: design-quality counters and reader-first tolerance (2026-12-02)
 
