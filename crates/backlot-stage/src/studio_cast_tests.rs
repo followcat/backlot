@@ -221,6 +221,40 @@ fn a_role_terminal_is_refused() {
     assert!(msg.contains("BACKLOT_ROLE is set"), "{msg}");
 }
 
+/// A dry run writes nothing, so a role may run it — Hollywood's rules
+/// want the diff before a cast card. Applying still refuses it, and the
+/// dry run records nothing.
+#[test]
+fn a_role_terminal_may_dry_run_a_cast_change_but_not_apply_it() {
+    let (scratch, env) = scratch();
+    studio(&scratch, &env);
+    let changed = with_candidate(&scratch, "actor-c");
+    let mut vars = env.vars.clone();
+    vars.insert("BACKLOT_ROLE".into(), "hollywood".into());
+    vars.remove("BACKLOT_STUDIO");
+    let role_env = Env { vars };
+    let before = events(&scratch).len();
+    let out = ok(
+        &role_env,
+        &format!("studio cast set --studio acme-shop --file {changed} --dry-run"),
+    );
+    assert!(
+        out.contains("candidate + actor-c (fake/m/high (worktree))"),
+        "{out}"
+    );
+    assert_eq!(
+        events(&scratch).len(),
+        before,
+        "the dry run recorded an event"
+    );
+    // Applying is still the user's.
+    let msg = refused(
+        &role_env,
+        &format!("studio cast set --studio acme-shop --file {changed}"),
+    );
+    assert!(msg.contains("BACKLOT_ROLE is set"), "{msg}");
+}
+
 /// A finished studio refuses a cast change.
 #[test]
 fn a_finished_studio_is_refused() {

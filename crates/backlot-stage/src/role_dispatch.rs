@@ -131,7 +131,9 @@ fn person_only(env: &Env, cmd: &Cmd) -> Option<Fail> {
         Cmd::Design(crate::args::DesignCmd::Sign { .. }) => Some(Fail::refused(
             "signing off the opening design is the user's call",
         )),
-        Cmd::StudioCast(crate::args::CastCmd::Set { .. }) => {
+        // A cast change's `--dry-run` writes nothing, so a role may run
+        // it; applying stays the user's.
+        Cmd::StudioCast(crate::args::CastCmd::Set { dry_run: false, .. }) => {
             Some(Fail::refused("changing the studio cast is the user's"))
         }
         Cmd::StudioCheck(_) => Some(Fail::refused("changing studio checks is the user's call")),

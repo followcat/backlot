@@ -1095,8 +1095,10 @@ events keep what they recorded.
 `set` runs the same **runnable** checks `studio new --dry-run` does, and only those: every runner
 has an adapter and launches on this machine, the effort and cline-model rules hold, every limit is
 a positive number, and `[limits]` can still seat the fixed roles. A file that says what the studio
-already plays is refused with `nothing changes`. It is the user's command — a role terminal is
-refused — and a finished studio must be reopened or restored first, like every other change.
+already plays is refused with `nothing changes`. Applying is the user's command — a role terminal is
+refused — and a finished studio must be reopened or restored first, like every other change. The
+`--dry-run` half writes nothing, so any role may run it; Hollywood's rules want the diff before a
+cast card.
 
 A fixed role whose identity the file moves is carried out as a `role.recast` for that role, in the
 same apply: the stage closes the old terminal (reason `recast`) and starts a fresh conversation, as
@@ -1361,7 +1363,7 @@ archived studio, `studio restore` brings it back finished and it reopens the sam
 | `studio list --archived` | Lists what is under `archive/`: name, stamp, repo and last requirement title. | Read-only. |
 | `studio restore <archived-name> [--name <new>]` | Copies an archived ledger back under `studios/` as a finished studio; `--name` renames it. Refuses a name already taken; `--dry-run` shows the plan. | The copy is live again; the archive copy stays. |
 | `studio cast show [--json]` | Prints the cast the studio plays now as a cast file (the fixed roles as their newest recast has them); `--json` is the same settings structured. | Read-only. |
-| `studio cast set --file <f> [--dry-run]` | Validates a cast file with `studio new --dry-run`'s runnable rules and, unless `--dry-run`, records it (preserving `design`/`user` origins on matching checks). A fixed role whose identity moved is recast in the same apply. | `studio.cast` (plus a `role.recast` per moved role) appended; the earlier events keep what they recorded. |
+| `studio cast set --file <f> [--dry-run]` | Validates a cast file with `studio new --dry-run`'s runnable rules and, unless `--dry-run`, records it (preserving `design`/`user` origins on matching checks). A fixed role whose identity moved is recast in the same apply. `--dry-run` writes nothing and any role may run it; applying is the user's. | `studio.cast` (plus a `role.recast` per moved role) appended; the earlier events keep what they recorded. |
 | `studio member add (--member <spec> \| --new-repo <spec>) --reason <r> [--dry-run]` | Adds one repository to a live workspace studio, materializing only that member and its integration/started-task worktrees. Person-only. | One `studio.member_added`; `members` and repo-scoped `push.remotes` grow, other push settings stay unchanged. |
 | `studio check add --name <n> --run <cmd> [--timeout <s>] [--expect <re>] [--min-matches <k>] [--preflight]` | User-only (`--as user`, single-repo studios): adds a check with `origin = "user"` (or replaces/errors per name uniqueness; runs optional stripped-env preflight when `--preflight` is set). | `studio.cast` appended with the added check (`origin = "user"`). |
 | `studio check remove --name <n>` | User-only (`--as user`): removes a declared check by name from the studio's active checks. | `studio.cast` appended without the removed check. |
