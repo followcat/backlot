@@ -175,6 +175,36 @@ mod tests {
         );
     }
 
+    /// Precision and cross-row compatibility: a partial row keeps only
+    /// the selected cells, a selection spanning a soft wrap joins the
+    /// rows without a newline, and a wide glyph snapped at either half
+    /// still copies whole characters.
+    #[test]
+    fn selection_is_precise_across_soft_wraps_and_wide_cells() {
+        let mut vt = Vt::new(5, 3, 0);
+        vt.feed(b"abcdefghij"); // wraps: "abcde" + "fghij"
+        assert_eq!(vt.read_text_screen((0, 0), (2, 0), false).unwrap(), "abc");
+        assert_eq!(
+            vt.read_text_screen((2, 0), (2, 1), false).unwrap(),
+            "cdefgh"
+        );
+        assert_eq!(vt.read_text_screen((3, 0), (1, 1), false).unwrap(), "defg");
+        assert_eq!(vt.read_text_screen((3, 1), (4, 1), false).unwrap(), "ij");
+
+        let mut wide = Vt::new(10, 3, 0);
+        wide.feed("中文字".as_bytes());
+        // A column on the trailing half of a wide glyph snaps to it whole.
+        assert_eq!(
+            wide.read_text_screen((1, 0), (2, 0), false).unwrap(),
+            "中文"
+        );
+        assert_eq!(wide.read_text_screen((0, 0), (1, 0), false).unwrap(), "中");
+        assert_eq!(
+            wide.read_text_screen((0, 0), (2, 0), false).unwrap(),
+            "中文"
+        );
+    }
+
     #[test]
     fn screen_row_text_trims_trailing_blanks() {
         let mut vt = Vt::new(10, 3, 0);

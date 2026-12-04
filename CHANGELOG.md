@@ -10,6 +10,13 @@ v0.1.20), see [hc-tui's changelog](https://github.com/followcat/hc-tui/blob/main
 
 ## Unreleased
 
+## 0.6.24 — 2026-12-04
+
+### Fixed
+
+- **Shift+drag selects text in a pane that reports the mouse.** Devin, omp and other TUIs take the mouse, so dragging a Markdown transcript was forwarded to the program and never selected. Shift+left now starts the emulator's own selection (the xterm/kitty escape hatch), while the existing extraction stays precise, joins soft-wrapped rows, and snaps wide glyphs to whole characters.
+- **Lost roles that are no longer wanted are closed.** A recast or a lost terminal could leave an old actor as `lost` forever, cluttering the cast (and counting against the slot total); reconcile now records `role.closed` once the ledger stops wanting it, with nothing to kill.
+
 ## 0.6.23 — 2026-12-04
 
 ### Fixed
