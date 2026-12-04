@@ -44,7 +44,7 @@ dependencies = [
 
 [[package]]
 name = "backlot-stage"
-version = "0.6.26"
+version = "0.6.27"
 dependencies = [
  "backlot-model",
  "crossterm",
@@ -338,7 +338,7 @@ dependencies = [
 
 [[package]]
 name = "hc-proto"
-version = "0.6.26"
+version = "0.6.27"
 dependencies = [
  "libc",
  "serde",
@@ -349,7 +349,7 @@ dependencies = [
 
 [[package]]
 name = "hc-tui"
-version = "0.6.26"
+version = "0.6.27"
 dependencies = [
  "backlot-model",
  "backlot-stage",
