@@ -10,6 +10,12 @@ v0.1.20), see [hc-tui's changelog](https://github.com/followcat/hc-tui/blob/main
 
 ## Unreleased
 
+## 0.6.23 — 2026-12-04
+
+### Fixed
+
+- **omp roles keep the configured proxy.** 0.6.22 added `NO_PROXY=*` from a startup correlation; the real hang was the locked-keyring prompt, and with the session bus isolated omp starts through the inherited proxy (measured in a fresh hc terminal). The override is gone, so omp follows the same `[env_file]` proxy as every other runner.
+
 ## 0.6.22 — 2026-12-04
 
 ### Fixed

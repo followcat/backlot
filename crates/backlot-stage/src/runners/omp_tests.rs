@@ -205,7 +205,6 @@ fn plan_sets_the_private_agent_dir_from_home() {
         compact_tokens: None,
     };
     let launch = plan(&identity, &ctx).unwrap();
-    assert_eq!(launch.env.get("NO_PROXY").map(String::as_str), Some("*"));
     assert_eq!(
         launch
             .env
