@@ -76,8 +76,8 @@ write and one row per known agent with `agent`, `dir` and `state` (`current`, `s
 minutes, refreshes it immediately after a skill install or uninstall, and publishes it as the
 additive `agent_skill` object in its `backlot` summary. The client uses that publication — never a
 scan of another machine's filesystem — to mark each machine row, to offer one install notice when
-copies are missing or stale, and to fill **Settings → agent skill**. The notice's Enter installs
-only the `missing` and `stale` rows on the named machines; `d` dismisses that machine at that
+copies are missing or stale, and to fill **Settings → agent skill**. The notice's Alt+i installs
+only the `missing` and `stale` rows on the named machines; Alt+d dismisses that machine at that
 backlot version until the version changes. Foreign copies are never installed over from the
 notice; in Settings their row asks twice before replacing one, the same protection as `--force`.
 

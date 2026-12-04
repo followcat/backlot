@@ -399,6 +399,7 @@ async fn real_hollywood_oversees_two_studios() {
         &format!("card apply c{}", last_card(&state)),
     );
     wait_kind(&state, "acme-beta", "studio.created", 1);
+    wait_kind(&state, "acme-beta", "message.queued", 1);
     let created = ledger(&state, "acme-beta")
         .into_iter()
         .find(|e| e["kind"] == "studio.created")

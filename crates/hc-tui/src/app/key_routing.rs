@@ -179,9 +179,9 @@ impl App {
 
     fn route_key_press(&mut self, key: &TerminalKey, width: u16) -> Option<u64> {
         self.sync_focus_before_key();
-        if self.skill_notice_keys_active() && key.input.mods == hc_vt::Mods::NONE {
+        if self.skill_notice_keys_active() && key.input.mods == hc_vt::Mods::ALT {
             match key.input.key {
-                Key::Enter => {
+                Key::Char('i') => {
                     self.skill_notice_install();
                     return None;
                 }
