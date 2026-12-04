@@ -20,6 +20,9 @@ impl App {
     pub(super) fn sync_pixel_mouse(&mut self) {
         let child_capture = self.pane.vt().is_some_and(|vt| vt.mouse_tracking());
         let enabled = self.shell.mouse_capture || child_capture;
+        // A reporting pane needs Shift for the emulator's own selection;
+        // ask the host for it only while such a pane is focused.
+        let shift_capture = child_capture;
         let desired = self.host_sgr_pixel_mouse == Some(true)
             && self.host_facts.cell_px.is_some()
             && enabled
@@ -27,12 +30,16 @@ impl App {
                 .pane
                 .vt()
                 .is_some_and(|vt| vt.mode(1016).unwrap_or(false));
-        if (desired != self.host_pixel_mouse_active || enabled != self.host_mouse_capture_active)
-            && let Ok(sequence) = crate::terminal_modes::mouse_capture_sequence(enabled, desired)
+        if (desired != self.host_pixel_mouse_active
+            || enabled != self.host_mouse_capture_active
+            || shift_capture != self.host_shift_capture_active)
+            && let Ok(sequence) =
+                crate::terminal_modes::mouse_capture_sequence(enabled, desired, shift_capture)
             && (self.host_control)(&sequence).is_ok()
         {
             self.host_pixel_mouse_active = desired;
             self.host_mouse_capture_active = enabled;
+            self.host_shift_capture_active = shift_capture;
         }
     }
 

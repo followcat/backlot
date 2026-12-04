@@ -276,6 +276,7 @@ impl App {
             host_sgr_pixel_mouse: None,
             host_pixel_mouse_active: false,
             host_mouse_capture_active: mouse_capture,
+            host_shift_capture_active: false,
             host_mouse_pixels: None,
             host_appearance: None,
             host_appearance_explicit: false,

@@ -10,6 +10,12 @@ v0.1.20), see [hc-tui's changelog](https://github.com/followcat/hc-tui/blob/main
 
 ## Unreleased
 
+## 0.6.25 — 2026-12-04
+
+### Fixed
+
+- **Shift+drag reaches backlot inside a mouse-reporting pane.** The host terminal kept Shift for its own line selection (Ghostty's default), so 0.6.24's local-selection bypass never saw the gesture. Backlot now sends `XTSHIFTESCAPE` (`CSI > 1 s`) while a reporting pane is focused and releases it (`CSI > 0 s`) when that pane loses focus or backlot exits; precise/soft-wrap/CJK extraction is unchanged.
+
 ## 0.6.24 — 2026-12-04
 
 ### Fixed
