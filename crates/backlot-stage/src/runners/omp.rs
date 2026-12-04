@@ -274,8 +274,6 @@ pub fn plan(identity: &ActorIdentity, ctx: &LaunchCtx) -> Result<Launch, PlanErr
     // omp's startup auth/model discovery hangs behind the inherited
     // HTTP proxy (measured on 19.4.1: `discoverAuthStorage` for
     // minutes; direct fetches work). Bypass it for every omp role.
-    env.insert("NO_PROXY".into(), "*".into());
-    env.insert("no_proxy".into(), "*".into());
     // Inside an hc terminal the login keyring is locked and
     // `Bun.secrets` opens a libsecret Prompt that nobody answers, so
     // startup sits in `discoverAuthStorage` forever (measured: the
