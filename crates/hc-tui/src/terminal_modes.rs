@@ -8,7 +8,7 @@ use std::io::{self, Write};
 /// encodings — so a straggler host mode never feeds pixels where the
 /// reader expects cells, or vice versa.
 const DISABLE_HOST_MOUSE_REPORTING_SEQUENCE: &[u8] =
-    b"\x1b[?1006l\x1b[?1016l\x1b[?1015l\x1b[?1005l\x1b[?1003l\x1b[?1002l\x1b[?1000l\x1b[?9l";
+    b"\x1b[?1006l\x1b[?1016l\x1b[?1015l\x1b[?1005l\x1b[?1003l\x1b[?1002l\x1b[?1000l\x1b[?9l\x1b[>0s";
 
 /// Clears all known host mouse modes — written unconditionally at
 /// setup before capture is enabled, and again on restore.
@@ -18,11 +18,24 @@ pub(crate) fn clear_host_mouse_reporting<W: Write>(writer: &mut W) -> io::Result
 }
 
 /// Source's set_mouse_capture: clear all formats before the negotiated one.
-pub(crate) fn mouse_capture_sequence(enabled: bool, pixels: bool) -> io::Result<Vec<u8>> {
+/// `shift_capture` asks the host to pass Shift with mouse reports
+/// (`XTSHIFTESCAPE`): the emulator then owns Shift+drag, which is what
+/// lets a mouse-reporting pane be selected locally instead of handing
+/// the gesture to the host terminal's own line selection.
+pub(crate) fn mouse_capture_sequence(
+    enabled: bool,
+    pixels: bool,
+    shift_capture: bool,
+) -> io::Result<Vec<u8>> {
     use crossterm::event::{DisableMouseCapture, EnableMouseCapture};
     let mut output = Vec::new();
     clear_host_mouse_reporting(&mut output)?;
     if enabled {
+        output.extend_from_slice(if shift_capture {
+            b"\x1b[>1s"
+        } else {
+            b"\x1b[>0s"
+        });
         crossterm::queue!(output, EnableMouseCapture)?;
         if pixels {
             output.extend_from_slice(b"\x1b[?1016h");
@@ -50,5 +63,20 @@ mod tests {
                 "missing mouse mode {mode}"
             );
         }
+        assert!(
+            text.contains("\x1b[>0s"),
+            "shift must be released to the host"
+        );
+    }
+
+    #[test]
+    fn capture_requests_shift_and_release_restores_it() {
+        let on = String::from_utf8(mouse_capture_sequence(true, false, true).unwrap()).unwrap();
+        assert!(on.contains("\x1b[>1s"), "{on:?}");
+        let off = String::from_utf8(mouse_capture_sequence(true, false, false).unwrap()).unwrap();
+        assert!(off.contains("\x1b[>0s"), "{off:?}");
+        let disabled =
+            String::from_utf8(mouse_capture_sequence(false, false, true).unwrap()).unwrap();
+        assert!(disabled.contains("\x1b[>0s"), "{disabled:?}");
     }
 }

@@ -206,6 +206,32 @@ mod tests {
     }
 
     #[test]
+    fn probe_wrapped_row_edges() {
+        let mut vt = Vt::new(5, 3, 0);
+        vt.feed(b"abcdefghij"); // abcde | fghij
+        eprintln!(
+            "row1 full: {:?}",
+            vt.read_text_screen((0, 1), (4, 1), false).unwrap()
+        );
+        eprintln!(
+            "row1 0..2: {:?}",
+            vt.read_text_screen((0, 1), (2, 1), false).unwrap()
+        );
+        eprintln!(
+            "row1 2..4: {:?}",
+            vt.read_text_screen((2, 1), (4, 1), false).unwrap()
+        );
+        eprintln!(
+            "row0 full: {:?}",
+            vt.read_text_screen((0, 0), (4, 0), false).unwrap()
+        );
+        eprintln!(
+            "row0 2..4: {:?}",
+            vt.read_text_screen((2, 0), (4, 0), false).unwrap()
+        );
+    }
+
+    #[test]
     fn screen_row_text_trims_trailing_blanks() {
         let mut vt = Vt::new(10, 3, 0);
         vt.feed(b"hi  ");
