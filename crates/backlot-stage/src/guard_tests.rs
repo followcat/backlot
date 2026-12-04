@@ -233,7 +233,7 @@ fn refusal_records_event_and_raises_outward_action_once_per_episode() {
     env.vars.insert("PATH".into(), "/usr/bin:/bin".into());
 
     let work = Path::new("/home/user/acme-shop");
-    let argv: Vec<String> = ["gh", "--", "pr", "merge", "42"]
+    let argv: Vec<String> = ["gh", "--", "pr", "close", "42"]
         .into_iter()
         .map(String::from)
         .collect();
@@ -243,7 +243,7 @@ fn refusal_records_event_and_raises_outward_action_once_per_episode() {
     assert_eq!(
         msg.as_deref(),
         Some(
-            "refused by backlot: gh pr merge 42 is the person's to run; ask with backlot ask (gh write)"
+            "refused by backlot: gh pr close 42 is the person's to run; ask with backlot ask (gh write)"
         )
     );
 
@@ -264,9 +264,9 @@ fn refusal_records_event_and_raises_outward_action_once_per_episode() {
         EventKind::RoleRefused {
             role: "actor-t1-c1".into(),
             task: Some("t1".into()),
-            command: "gh pr merge 42".into(),
+            command: "gh pr close 42".into(),
             cwd: "/home/user/acme-shop".into(),
-            argv: vec!["gh".into(), "pr".into(), "merge".into(), "42".into()],
+            argv: vec!["gh".into(), "pr".into(), "close".into(), "42".into()],
             rule: Some("gh write".into()),
             disposition: backlot_model::event::RefusalDisposition::Refused,
             hosts: Vec::new(),
@@ -288,7 +288,7 @@ fn refusal_records_event_and_raises_outward_action_once_per_episode() {
         EventKind::AttentionRaised {
             role: "actor-t1-c1".into(),
             reason: OUTWARD_ACTION.into(),
-            detail: "gh pr merge 42".into(),
+            detail: "gh pr close 42".into(),
             needs_user: false,
             account: None,
             reset_at_ms: None,
@@ -317,7 +317,7 @@ fn refusal_records_event_and_raises_outward_action_once_per_episode() {
     assert!(!actor_row.attention_user);
     assert_eq!(
         actor_row.attention_detail.as_deref(),
-        Some("gh pr merge 42")
+        Some("gh pr close 42")
     );
 
     // Clear attention via user env, then refuse again: starts a new episode.
@@ -423,7 +423,7 @@ fn a_refusal_is_info_and_permission_prompts_stay_the_users() {
     env.vars.insert("BACKLOT_ROLE".into(), "writer".into());
 
     let work = Path::new("/home/user/acme-shop");
-    let argv: Vec<String> = ["gh", "--", "pr", "merge", "42"]
+    let argv: Vec<String> = ["gh", "--", "pr", "close", "42"]
         .into_iter()
         .map(String::from)
         .collect();
@@ -717,4 +717,47 @@ fn shim_refuses_role_escapes_in_one_line() {
         let msg = msg.expect("a refusal line");
         assert!(msg.contains(needle), "{argv:?} -> {msg}");
     }
+}
+
+#[test]
+fn gh_pr_merge_is_sent_to_the_person_as_a_card() {
+    let (scratch, mut env) = scratch();
+    let cast = fixture(&scratch, "cast.toml", CAST_TOML);
+    ok(
+        &env,
+        &format!("studio new --title Shop --repo /home/user/acme-shop --cast {cast}"),
+    );
+    let sdir = store::studio_dir(&scratch.dir, "acme-shop");
+    env.vars.insert("BACKLOT_ROLE".into(), "actor-t1-c1".into());
+    env.vars.insert("BACKLOT_TASK".into(), "t1".into());
+    env.vars.insert("PATH".into(), "/usr/bin:/bin".into());
+    let work = Path::new("/home/user/acme-shop");
+    let argv: Vec<String> = ["gh", "--", "pr", "merge", "42"]
+        .into_iter()
+        .map(String::from)
+        .collect();
+    let (code, msg) = run_in(&argv, &env, work, false);
+    assert_eq!(code, ExitCode::from(126));
+    assert_eq!(
+        msg.as_deref(),
+        Some("refused by backlot (gh pr merge): sent to the person as a card; wait for the result")
+    );
+    let (events, _) = store::load_events(&sdir).unwrap();
+    let refused = events
+        .iter()
+        .find(|e| matches!(e.kind, EventKind::RoleRefused { .. }))
+        .expect("role.refused");
+    assert_eq!(
+        refused.kind,
+        EventKind::RoleRefused {
+            role: "actor-t1-c1".into(),
+            task: Some("t1".into()),
+            command: "gh pr merge 42".into(),
+            cwd: "/home/user/acme-shop".into(),
+            argv: vec!["gh".into(), "pr".into(), "merge".into(), "42".into()],
+            rule: Some("gh pr merge".into()),
+            disposition: backlot_model::event::RefusalDisposition::Card,
+            hosts: Vec::new(),
+        }
+    );
 }

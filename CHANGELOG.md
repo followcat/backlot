@@ -10,6 +10,13 @@ v0.1.20), see [hc-tui's changelog](https://github.com/followcat/hc-tui/blob/main
 
 ## Unreleased
 
+## 0.6.28 — 2026-12-04
+
+### Added
+
+- **A studio's producer proposes the cards it needs.** For its own studio, a producer may propose cast, recast, restart, pause, resume, priority, close, reopen and finish cards (`backlot hollywood propose … --as producer`); the person still applies them in the Call Sheet, so no one types a person-only command. Global proposals (`studio-new`, `setup`, house rules) stay Hollywood's.
+- **`gh pr merge` is a card, not a command for the person.** A role's direct merge attempt, or `backlot ask --run -- gh pr merge …`, now records a cardable outward request instead of a hard refusal; the person applies it and the merge runs as them. Other `gh` writes stay refused.
+
 ## 0.6.27 — 2026-12-04
 
 ### Fixed

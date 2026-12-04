@@ -98,12 +98,12 @@ file, a dry-run command or the card request text, and tell the person.
 
 <!-- person-only:start -->
 - Apply or cancel cards (`backlot card apply c<n>`, `backlot card cancel c<n>`).
-- Change the studio cast, recast any role or actor, or restart Hollywood (`backlot studio cast set --file <file>` without `--dry-run`, `backlot recast --person <role> --runner <r> --model <m> --reason <r>`, `backlot restart --person hollywood --reason <r>`).
+- Change your studio cast or recast a role or actor: propose a `cast` or `recast` card (`backlot hollywood propose cast --studio <s> --file <file> --why <r> --as producer`); the person applies it. `studio cast set` without a card is the person's own command. Restarting Hollywood is person-only.
 - Add or remove studio checks (`backlot studio check add --name <n> --run <r>`, `backlot studio check remove --name <n>`).
 - Add a repository to a workspace studio, or continue a finished single-repository studio with another repository (`backlot studio member add --member /home/user/repo --reason <r>`; use `--new-repo <name>` to create it).
 - Mute or unmute Hollywood coaching on a studio (`backlot studio coach --mute --reason <r>`, `backlot studio coach --unmute`).
 - Sign off or skip opening design (`backlot design sign`, including `--skip` and `--no-checks`).
-- Finish, reopen, delete, or restore a studio (`backlot studio finish --reason <r>`, `backlot studio reopen --reason <r>`, `backlot studio delete`, `backlot studio restore <archived-name>`).
+- Finish or reopen your studio with a `finish-studio`/`reopen-studio` card (`--as producer`); deleting or restoring a studio stays a person-only command (`backlot studio delete`, `backlot studio restore <archived-name>`).
 - Configure, switch, or cancel Hollywood setup (`backlot hollywood setup --runner <r> --model <m>`, `backlot hollywood switch --status` or `--cancel`).
 - Answer non-actor, self, or user-owned permission prompts (`backlot approve --person <role> --decision allow`, or `deny`, for `producer`, `director`, `writer`, `hollywood`, self, or `needs_user` prompts).
 - Accept a delivery while declared `[[checks]]` still have no recorded run (`backlot review --task <task> --delivery 1 --verdict accepted --conclusion <r>`).
@@ -113,7 +113,7 @@ file, a dry-run command or the card request text, and tell the person.
 - Show or remove approved repository notes directly (`backlot repo-note show`, `backlot repo-note remove --id <n>`; propose notes with `backlot repo-note propose --id <n> --text <r> --why <r>`).
 - Modify approved house rules (`backlot house-rule disable <n>`, `backlot house-rule enable <n>`, `backlot house-rule remove <n>`; anyone may read with `backlot house-rule list`, `backlot house-rule show <n>`).
 - Acknowledge a user ask (`backlot ask acknowledged --person <role> --target <seq>`).
-- Protected-branch, default-branch, tag, unrecorded/new-remote, `--all`/`--branches`/glob/matching/detached git pushes and `gh pr create` (prepare a user card with `backlot ask --run --why <r> -- git push`), plus hard-refused outward commands (force/delete/mirror pushes, mutating `gh`, `hc` control, sockets/daemons, `npm publish`/`cargo publish`). Connections to a new host (`ssh`, `scp`, remote `rsync`) need the person's one-time connection card per role (`backlot ask --remote <host> --why <r>`); tunnels, port forwarding, `ProxyCommand`, and background masters stay refused.
+- Protected-branch, default-branch, tag, unrecorded/new-remote, `--all`/`--branches`/glob/matching/detached git pushes and `gh pr create` (prepare a user card with `backlot ask --run --why <r> -- git push`), plus `gh pr merge` (raise a user card with `backlot ask --run --why <r> -- gh pr merge ...`), and hard-refused outward commands (force/delete/mirror pushes, other mutating `gh`, `hc` control, sockets/daemons, `npm publish`/`cargo publish`). Connections to a new host (`ssh`, `scp`, remote `rsync`) need the person's one-time connection card per role (`backlot ask --remote <host> --why <r>`); tunnels, port forwarding, `ProxyCommand`, and background masters stay refused.
 <!-- person-only:end -->
 
 ## Never

@@ -28,7 +28,7 @@ use crate::hcard_outward_env::{
     cap_tail, finish_reason, person_exec_env, record_outward_completed, stage_probe_env,
     write_outward_log,
 };
-use crate::hcard_outward_git::verify_local_git_clean;
+use crate::hcard_outward_git::{is_gh_pr_merge, verify_local_git_clean};
 use crate::remote_git::ExecBridge;
 use crate::store;
 
@@ -259,7 +259,9 @@ fn prepare_outward_exec(
             )));
         }
     }
-    verify_local_git_clean(&norm_eff, &clean_probe).map_err(PrepErr::Fail)?;
+    if !is_gh_pr_merge(argv) {
+        verify_local_git_clean(&norm_eff, &clean_probe).map_err(PrepErr::Fail)?;
+    }
     if let Some(reason) = backlot_model::hollywood::stale(&card.action, &card.base, Some(s)) {
         return Err(PrepErr::Stale(reason));
     }

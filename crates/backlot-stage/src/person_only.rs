@@ -5,8 +5,7 @@
 use crate::proc_guard::CliVerb;
 
 /// Shared rule included in prompts ahead of the derived list.
-pub(crate) const PERSON_ONLY_RULE: &str =
-    "prepare the file, a dry-run command or the card request text, and tell the person";
+pub(crate) const PERSON_ONLY_RULE: &str = "For an action a card carries (cast, recast, restart, pause, resume, priority, close, reopen, finish), propose the card for your own studio with `backlot hollywood propose cast --studio <s> --file <file> --why <line> --as producer`; the person applies it. For anything else, prepare the file and a dry run and tell the person.";
 
 /// Source guard categories behind the prompt's person-only actions list.
 #[cfg_attr(not(test), allow(dead_code))]
@@ -71,7 +70,7 @@ pub(crate) const ENTRIES: &[PersonOnlyEntry] = &[
     },
     PersonOnlyEntry {
         kind: GuardKind::StudioCastAndRecast,
-        bullet: "Change the studio cast, recast any role or actor, or restart Hollywood (`backlot studio cast set --file <file>` without `--dry-run`, `backlot recast --person <role> --runner <r> --model <m> --reason <r>`, `backlot restart --person hollywood --reason <r>`).",
+        bullet: "Change your studio cast or recast a role or actor: propose a `cast` or `recast` card (`backlot hollywood propose cast --studio <s> --file <file> --why <r> --as producer`); the person applies it. `studio cast set` without a card is the person's own command. Restarting Hollywood is person-only.",
     },
     PersonOnlyEntry {
         kind: GuardKind::StudioCheck,
@@ -91,7 +90,7 @@ pub(crate) const ENTRIES: &[PersonOnlyEntry] = &[
     },
     PersonOnlyEntry {
         kind: GuardKind::StudioLifecycle,
-        bullet: "Finish, reopen, delete, or restore a studio (`backlot studio finish --reason <r>`, `backlot studio reopen --reason <r>`, `backlot studio delete`, `backlot studio restore <archived-name>`).",
+        bullet: "Finish or reopen your studio with a `finish-studio`/`reopen-studio` card (`--as producer`); deleting or restoring a studio stays a person-only command (`backlot studio delete`, `backlot studio restore <archived-name>`).",
     },
     PersonOnlyEntry {
         kind: GuardKind::HollywoodControl,
@@ -131,7 +130,7 @@ pub(crate) const ENTRIES: &[PersonOnlyEntry] = &[
     },
     PersonOnlyEntry {
         kind: GuardKind::OutwardCardAndRefused,
-        bullet: "Protected-branch, default-branch, tag, unrecorded/new-remote, `--all`/`--branches`/glob/matching/detached git pushes and `gh pr create` (prepare a user card with `backlot ask --run --why <r> -- git push`), plus hard-refused outward commands (force/delete/mirror pushes, mutating `gh`, `hc` control, sockets/daemons, `npm publish`/`cargo publish`). Connections to a new host (`ssh`, `scp`, remote `rsync`) need the person's one-time connection card per role (`backlot ask --remote <host> --why <r>`); tunnels, port forwarding, `ProxyCommand`, and background masters stay refused.",
+        bullet: "Protected-branch, default-branch, tag, unrecorded/new-remote, `--all`/`--branches`/glob/matching/detached git pushes and `gh pr create` (prepare a user card with `backlot ask --run --why <r> -- git push`), plus `gh pr merge` (raise a user card with `backlot ask --run --why <r> -- gh pr merge ...`), and hard-refused outward commands (force/delete/mirror pushes, other mutating `gh`, `hc` control, sockets/daemons, `npm publish`/`cargo publish`). Connections to a new host (`ssh`, `scp`, remote `rsync`) need the person's one-time connection card per role (`backlot ask --remote <host> --why <r>`); tunnels, port forwarding, `ProxyCommand`, and background masters stay refused.",
     },
 ];
 

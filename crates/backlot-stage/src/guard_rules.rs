@@ -204,6 +204,9 @@ fn classify_gh(args: &[String]) -> Option<(&'static str, bool)> {
     match sub {
         "pr" => match action {
             Some("create") => Some(("gh pr create", true)),
+            // A merge changes the remote PR, not the role's checkout, and
+            // the person approves it as a card; other gh writes stay refused.
+            Some("merge") => Some(("gh pr merge", true)),
             Some("view" | "list" | "status" | "diff" | "checks") => None,
             _ => Some(("gh write", false)),
         },

@@ -17,6 +17,14 @@ use crate::guard_git_probe::{
 use crate::guard_git_push_opts::parse_push_args;
 use crate::hcard_outward_env::stage_probe_env;
 
+pub(crate) fn is_gh_pr_merge(argv: &[String]) -> bool {
+    argv.first()
+        .and_then(|s| Path::new(s).file_name()?.to_str())
+        == Some("gh")
+        && argv.get(1).map(String::as_str) == Some("pr")
+        && argv.get(2).map(String::as_str) == Some("merge")
+}
+
 pub(crate) fn is_gh_pr_create(argv: &[String]) -> bool {
     argv.first()
         .and_then(|s| Path::new(s).file_name()?.to_str())

@@ -299,3 +299,52 @@ fn gh_pr_create_requires_pushed_head_on_recorded_remote_and_stales_on_drift() {
         CardState::Stale
     );
 }
+
+#[test]
+fn gh_pr_merge_proposes_a_person_card() {
+    let (scratch, env, _bare, work, sdir) = setup_git_studio();
+    let hdir = store::hollywood_dir(&scratch.dir);
+    let _tokio = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let rt = _tokio.block_on(dummy_stage(&scratch.dir));
+
+    let args: Vec<String> = ["gh", "--", "pr", "merge", "42"]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+    let (code, msg) = run_in_with_stdin(&args, &env, &work, false, "");
+    assert_eq!(code, ExitCode::from(126));
+    assert!(
+        msg.as_deref()
+            .is_some_and(|m| m.contains("sent to the person as a card")),
+        "{msg:?}"
+    );
+
+    rt.propose_outward(&hdir).unwrap();
+    let hstate = store::load_hstate(&hdir).unwrap();
+    let card = hstate.cards.values().next().expect("merge card");
+    assert_eq!(card.state, CardState::Open);
+    match (&card.action, &card.base) {
+        (
+            CardAction::Outward {
+                argv,
+                remote_url,
+                commits_total,
+                rule,
+                ..
+            },
+            CardBase::GitHead { head_oid, .. },
+        ) => {
+            assert_eq!(argv.first().map(String::as_str), Some("gh"));
+            assert!(argv.iter().any(|a| a == "merge"), "{argv:?}");
+            assert_eq!(remote_url, "");
+            assert_eq!(*commits_total, 0);
+            assert!(rule.contains("gh pr merge"), "{rule}");
+            assert!(!head_oid.is_empty());
+        }
+        other => panic!("unexpected merge card: {other:?}"),
+    }
+    let _ = sdir;
+}

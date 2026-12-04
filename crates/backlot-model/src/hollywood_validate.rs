@@ -312,28 +312,43 @@ pub fn validate(state: &HollywoodState, new: &NewHollywoodEvent) -> Result<(), H
     let role = new.by.role.as_str();
     match &new.kind {
         HollywoodKind::CardProposed { action, why, base } => {
-            let allowed = if matches!(
+            let stageish = matches!(
                 action,
                 CardAction::Outward { .. }
                     | CardAction::RepoNote { .. }
                     | CardAction::RemoteAccess { .. }
                     | CardAction::Dispute { .. }
-            ) {
+            );
+            let own_studio_action = matches!(
+                action,
+                CardAction::Close { .. }
+                    | CardAction::Reopen { .. }
+                    | CardAction::Priority { .. }
+                    | CardAction::Pause { .. }
+                    | CardAction::Resume { .. }
+                    | CardAction::Abandon { .. }
+                    | CardAction::Recast { .. }
+                    | CardAction::Restart { .. }
+                    | CardAction::Cast { .. }
+                    | CardAction::ReopenStudio { .. }
+                    | CardAction::FinishStudio { .. }
+            );
+            let allowed = if stageish {
                 role == HOLLYWOOD || role == "stage"
+            } else if own_studio_action {
+                // The CLI limits a producer to its own studio; the
+                // model's belt still admits the proposal role.
+                role == HOLLYWOOD || role == "producer"
             } else {
                 role == HOLLYWOOD
             };
             if !allowed {
                 return Err(role_bound(
                     role,
-                    if matches!(
-                        action,
-                        CardAction::Outward { .. }
-                            | CardAction::RepoNote { .. }
-                            | CardAction::RemoteAccess { .. }
-                            | CardAction::Dispute { .. }
-                    ) {
+                    if stageish {
                         "hollywood or the stage"
+                    } else if own_studio_action {
+                        "hollywood or the producer"
                     } else {
                         "hollywood"
                     },
