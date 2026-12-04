@@ -10,6 +10,12 @@ v0.1.20), see [hc-tui's changelog](https://github.com/followcat/hc-tui/blob/main
 
 ## Unreleased
 
+## 0.6.26 — 2026-12-04
+
+### Fixed
+
+- **Alt+drag selects text inside a mouse-reporting pane.** tmux 3.4 keeps Shift for its own selection and does not forward `XTSHIFTESCAPE`, so the Shift gesture never reached backlot. Alt+left is forwarded by tmux to the application; backlot now treats Alt like Shift for the local-selection bypass, and asks for Shift capture whenever it owns the mouse.
+
 ## 0.6.25 — 2026-12-04
 
 ### Fixed

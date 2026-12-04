@@ -20,9 +20,10 @@ impl App {
     pub(super) fn sync_pixel_mouse(&mut self) {
         let child_capture = self.pane.vt().is_some_and(|vt| vt.mouse_tracking());
         let enabled = self.shell.mouse_capture || child_capture;
-        // A reporting pane needs Shift for the emulator's own selection;
-        // ask the host for it only while such a pane is focused.
-        let shift_capture = child_capture;
+        // Ask the host to pass Shift with mouse reports whenever backlot
+        // owns the mouse: tmux and some terminals otherwise keep Shift
+        // for their own selection, so the local bypass never sees it.
+        let shift_capture = enabled;
         let desired = self.host_sgr_pixel_mouse == Some(true)
             && self.host_facts.cell_px.is_some()
             && enabled
@@ -109,12 +110,14 @@ impl App {
         if self.help {
             return false;
         }
-        // Shift+left is the terminal-wide escape hatch: a program that
-        // reports the mouse still leaves the gesture to the emulator, so
-        // a Markdown transcript can be selected precisely and across
-        // lines. An in-flight program gesture was handled above and keeps
-        // the pointer; only a fresh press starts a local selection.
-        if mouse.mods.contains(Mods::SHIFT)
+        // Shift+left is the terminal-wide escape hatch; Alt+left is the
+        // one that survives tmux and terminals which keep Shift for
+        // their own selection. A program that reports the mouse still
+        // leaves either gesture to the emulator, so a Markdown
+        // transcript can be selected precisely and across lines. An
+        // in-flight program gesture was handled above and keeps the
+        // pointer; only a fresh press starts a local selection.
+        if (mouse.mods.contains(Mods::SHIFT) || mouse.mods.contains(Mods::ALT))
             && matches!(
                 mouse.kind,
                 MouseEventKind::Down(MouseButton::Left)

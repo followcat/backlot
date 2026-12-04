@@ -151,6 +151,31 @@ async fn shift_drag_selects_inside_a_mouse_tracking_pane() {
 }
 
 #[tokio::test]
+async fn alt_drag_selects_inside_a_mouse_tracking_pane() {
+    let mut vt = hc_vt::Vt::new(60, 10, 0);
+    vt.feed(b"hello world\r\n\x1b[?1000h");
+    let mut app = selection_app(vt);
+    let out = capture_host(&mut app);
+    let hit = pane_hit(&app, "t1");
+
+    app.on_mouse(mouse_mods(
+        MouseEventKind::Down(MouseButton::Left),
+        hit.inner_rect.x,
+        hit.inner_rect.y,
+        Mods::ALT,
+    ));
+    drag(&mut app, hit.inner_rect.x + 4, hit.inner_rect.y);
+    release(&mut app, hit.inner_rect.x + 4, hit.inner_rect.y);
+
+    assert_eq!(host_text(&out), b"\x1b]52;c;aGVsbG8=\x07");
+    assert!(
+        app.pane.input_backlog().0 == 0,
+        "Alt+drag stays local: {:?}",
+        app.pane.input_backlog()
+    );
+}
+
+#[tokio::test]
 async fn plain_click_writes_nothing_and_clears_a_prior_selection() {
     let mut vt = hc_vt::Vt::new(60, 10, 0);
     vt.feed(b"hello world");
