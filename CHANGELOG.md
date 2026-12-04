@@ -10,6 +10,12 @@ v0.1.20), see [hc-tui's changelog](https://github.com/followcat/hc-tui/blob/main
 
 ## Unreleased
 
+## 0.6.27 — 2026-12-04
+
+### Fixed
+
+- **The Agent skill notice no longer takes Enter or `d` from the rest of the app.** While a missing or stale skill notice was visible, a plain Enter installed the skill and `d` dismissed it even inside a task sheet, menu, dialog or pane, so an Enter meant to confirm an action installed skills instead. The notice now uses Alt+i and Alt+d, leaving Enter and ordinary typing to the focused surface.
+
 ## 0.6.26 — 2026-12-04
 
 ### Fixed

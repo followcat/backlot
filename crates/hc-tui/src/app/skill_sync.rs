@@ -146,7 +146,7 @@ impl App {
                     need.label,
                     need.agents.join(", ")
                 ),
-                "↵ install · d dismiss".to_owned(),
+                "Alt+i install · Alt+d dismiss".to_owned(),
             )
         } else {
             let machines = visible
@@ -163,7 +163,7 @@ impl App {
                 .join(" · ");
             (
                 format!("Agent skill {}", state_text(any_missing, any_stale)),
-                format!("{machines} — ↵ install · d dismiss"),
+                format!("{machines} — Alt+i install · Alt+d dismiss"),
             )
         };
         self.skill_notice = Some(visible);
