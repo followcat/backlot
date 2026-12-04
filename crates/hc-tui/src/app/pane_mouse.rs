@@ -102,6 +102,21 @@ impl App {
         if self.help {
             return false;
         }
+        // Shift+left is the terminal-wide escape hatch: a program that
+        // reports the mouse still leaves the gesture to the emulator, so
+        // a Markdown transcript can be selected precisely and across
+        // lines. An in-flight program gesture was handled above and keeps
+        // the pointer; only a fresh press starts a local selection.
+        if mouse.mods.contains(Mods::SHIFT)
+            && matches!(
+                mouse.kind,
+                MouseEventKind::Down(MouseButton::Left)
+                    | MouseEventKind::Drag(MouseButton::Left)
+                    | MouseEventKind::Up(MouseButton::Left)
+            )
+        {
+            return false;
+        }
         let Some(hit) = self
             .hit_map
             .panes
