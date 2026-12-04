@@ -254,11 +254,7 @@ fn gh_read_pins_and_write_refusals() {
             "args={args:?}"
         );
     }
-    for args in [
-        argv(&["pr", "comment"]),
-        argv(&["pr", "merge"]),
-        argv(&["workflow", "run"]),
-    ] {
+    for args in [argv(&["pr", "comment"]), argv(&["workflow", "run"])] {
         assert!(
             matches!(
                 classify_command("gh", &args, &policy, &gs.work, &gs.env),
@@ -267,4 +263,8 @@ fn gh_read_pins_and_write_refusals() {
             "args={args:?}"
         );
     }
+    assert!(matches!(
+        classify_command("gh", &argv(&["pr", "merge"]), &policy, &gs.work, &gs.env),
+        GuardVerdict::Card { .. }
+    ));
 }

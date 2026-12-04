@@ -312,7 +312,7 @@ fn protected_branches_tags_all_and_gh_pr_classification() {
         "got {v:?}"
     );
 
-    // gh pr create -> Card; gh pr view/list/checks -> Allow; gh pr merge -> Refuse.
+    // gh pr create and gh pr merge -> Card; gh pr view/list/checks -> Allow.
     assert!(matches!(
         classify_command(
             "gh",
@@ -338,7 +338,7 @@ fn protected_branches_tags_all_and_gh_pr_classification() {
             &gs.work,
             &gs.env
         ),
-        GuardVerdict::Refuse { .. }
+        GuardVerdict::Card { .. }
     ));
 }
 
