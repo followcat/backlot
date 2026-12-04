@@ -98,6 +98,8 @@ pub(crate) struct ShellHitMap {
     pub mobile_targets: Vec<(Rect, ClientMobileTarget)>,
     pub mobile_max_scroll: usize,
     pub global_launcher: Rect,
+    /// Row hit areas of the open global command menu, filled during draw.
+    pub global_menu_rows: Vec<(Rect, usize)>,
     /// Row hit areas of the open context menu, filled during draw.
     pub context_menu_rows: Vec<(Rect, usize)>,
     /// Hits kept apart from this flat list: the agent space headers and the

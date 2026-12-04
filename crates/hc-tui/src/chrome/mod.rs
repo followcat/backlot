@@ -23,6 +23,7 @@ pub mod endpoint_sidebar_expanded;
 pub mod endpoint_sidebar_row;
 pub mod endpoints;
 pub(crate) mod extra_hits;
+pub(crate) mod global_menu;
 pub(crate) mod help;
 pub(crate) mod menu;
 pub mod mobile;

@@ -6,6 +6,12 @@ All notable changes to hc-tui are documented here. The format follows
 
 ## Unreleased
 
+### Added
+
+- The sidebar footer's `menu` launcher opens the reference's global command
+  menu — settings, keybinds, reload config, update/what's new and detach —
+  with the pointer or Up/Down and Enter. Its click was inert before.
+
 ## 0.1.26 — 2026-12-04
 
 ### Added

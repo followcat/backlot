@@ -128,6 +128,7 @@ impl App {
             dialog: None,
             dialog_hits: Default::default(),
             menu: None,
+            global_menu: None,
             right_click_panes: Default::default(),
             help: false,
             mobile_switcher_suspended: false,

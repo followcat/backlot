@@ -139,6 +139,12 @@ impl App {
             self.open_update();
             return;
         }
+        // The sidebar footer's `menu` launcher opens the global command
+        // menu above it.
+        if contains(hits.global_launcher, point) {
+            self.toggle_global_menu();
+            return;
+        }
         // The `+ new workspace` sidebar row — same surface the mobile
         // switcher exposes as `ClientMobileTarget::NewWorkspace`.
         if contains(hits.new_workspace, point) {

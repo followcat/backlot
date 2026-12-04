@@ -40,6 +40,7 @@ pub(super) fn render_overlays_and_cursor(
     let mode_bar = if app.help
         || app.dialog.is_some()
         || app.menu.is_some()
+        || app.global_menu.is_some()
         || app.navigator.is_some()
         || app.settings.is_some()
         || app.update_modal.is_some()
@@ -310,6 +311,33 @@ pub(super) fn render_overlays_and_cursor(
     }
     overlay_painted |= app.dialog.is_some();
     app.render_dialog(buf);
+    // The global command menu hangs above the sidebar footer's `menu`
+    // launcher; the reference suppresses the host cursor while it is open.
+    let global_menu = app.global_menu.as_ref().map(|menu| menu.highlighted);
+    if let Some(highlighted) = global_menu {
+        overlay_painted = true;
+        // Same wire-frame rebuild as the other overlays: extended
+        // underline bits drop before the menu paints.
+        for cell in &mut buf.content {
+            cell.modifier = Modifier::from_bits_truncate(cell.modifier.bits() & !0xf000);
+        }
+        let items = app.global_menu_items();
+        let launcher = app.hit_map.global_launcher;
+        if let Some(rendered) = crate::chrome::global_menu::render(
+            buf,
+            launcher,
+            highlighted,
+            &items,
+            &app.shell.palette,
+            app.shell.popup_shadow,
+        ) {
+            app.hit_map.global_menu_rows = rendered.rows;
+        }
+        app.want_cursor.pos = None;
+        app.want_cursor.anchor = None;
+    } else {
+        app.hit_map.global_menu_rows.clear();
+    }
     // The context menu is the topmost shell overlay; the reference
     // suppresses the host cursor while it is open.
     if let Some(menu) = &app.menu {

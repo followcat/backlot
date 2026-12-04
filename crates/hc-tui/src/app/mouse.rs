@@ -125,8 +125,14 @@ impl App {
             self.dialog_mouse(mouse);
             return;
         }
-        // The context menu overlays everything but a dialog; it owns move
-        // highlight and press activation until it closes.
+        // The global command menu and the context menu overlay everything
+        // but a dialog; each owns move highlight and press activation until
+        // it closes.
+        if self.global_menu.is_some() {
+            self.global_menu_mouse(mouse);
+            self.sched.mark_dirty(Instant::now());
+            return;
+        }
         if self.menu.is_some() {
             self.menu_mouse(mouse);
             self.sched.mark_dirty(Instant::now());

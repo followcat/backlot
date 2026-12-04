@@ -22,6 +22,7 @@ mod endpoint_navigation;
 mod float;
 mod float_draw;
 mod float_reconcile;
+mod global_menu;
 mod help;
 mod host;
 mod image_paste;
@@ -191,6 +192,9 @@ pub struct App {
     dialog_hits: crate::chrome::dialogs::DialogRender,
     /// Open right-click context menu (`ClientShellOverlay::ContextMenu`).
     menu: Option<crate::chrome::menu::ContextMenu>,
+    /// The sidebar footer's `menu` launcher popup — the reference's
+    /// `ClientShellOverlay::GlobalMenu`.
+    global_menu: Option<crate::chrome::global_menu::GlobalMenu>,
     /// Panes whose bare right-click goes to the program instead of the
     /// context menu — the per-pane `right_click_passthrough` toggle.
     right_click_panes: std::collections::HashSet<String>,
