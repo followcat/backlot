@@ -98,7 +98,7 @@ file, a dry-run command or the card request text, and tell the person.
 
 <!-- person-only:start -->
 - Apply or cancel cards (`backlot card apply c<n>`, `backlot card cancel c<n>`).
-- Change your studio cast or recast a role or actor: propose a `cast` or `recast` card (`backlot hollywood propose cast --studio <s> --file <file> --why <r> --as producer`); the person applies it. `studio cast set` without a card is the person's own command. Restarting Hollywood is person-only.
+- Change your studio cast or recast a role or actor: propose a `cast` or `recast` card from your studio role; the person applies it. `studio cast set` without a card is the person's own command. Restarting Hollywood is person-only.
 - Add or remove studio checks (`backlot studio check add --name <n> --run <r>`, `backlot studio check remove --name <n>`).
 - Add a repository to a workspace studio, or continue a finished single-repository studio with another repository (`backlot studio member add --member /home/user/repo --reason <r>`; use `--new-repo <name>` to create it).
 - Mute or unmute Hollywood coaching on a studio (`backlot studio coach --mute --reason <r>`, `backlot studio coach --unmute`).

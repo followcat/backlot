@@ -70,7 +70,7 @@ pub(crate) const ENTRIES: &[PersonOnlyEntry] = &[
     },
     PersonOnlyEntry {
         kind: GuardKind::StudioCastAndRecast,
-        bullet: "Change your studio cast or recast a role or actor: propose a `cast` or `recast` card (`backlot hollywood propose cast --studio <s> --file <file> --why <r> --as producer`); the person applies it. `studio cast set` without a card is the person's own command. Restarting Hollywood is person-only.",
+        bullet: "Change your studio cast or recast a role or actor: propose a `cast` or `recast` card from your studio role; the person applies it. `studio cast set` without a card is the person's own command. Restarting Hollywood is person-only.",
     },
     PersonOnlyEntry {
         kind: GuardKind::StudioCheck,

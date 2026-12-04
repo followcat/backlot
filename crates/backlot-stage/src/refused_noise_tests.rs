@@ -739,7 +739,7 @@ fn real_writes_pushes_merges_and_outside_reaches_still_refuse_and_record() {
             )
         })
         .count();
-    assert_eq!(cards, 1);
+    assert_eq!(cards, 2, "the push and gh pr merge are cards: {events:?}");
     assert!(
         outward_attention_events(&gs.sdir).len() >= 11,
         "outward action attention raised for real refusals"
