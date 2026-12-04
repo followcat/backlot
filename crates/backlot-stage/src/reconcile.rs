@@ -99,6 +99,10 @@ pub enum Action {
         close: bool,
         reason: String,
     },
+    /// Append `role.closed` for a lost role the ledger no longer
+    /// wants. Its terminal is already gone, so there is nothing to
+    /// kill; the close drops the stale cast row.
+    Close { role: String, reason: String },
     /// `terminal.kill` + `terminal.rm` for a `bl-` terminal no role
     /// entry explains — nothing to record.
     DropTerminal { terminal: String, address: String },
@@ -349,9 +353,10 @@ pub fn reconcile(
                 // A wanted lost role comes back into its recorded
                 // session; without one — or once the loss guard trips —
                 // it gets a `cannot resume` attention instead. An
-                // unwanted lost role needs nothing. A live terminal
-                // under the role's name needs no `terminal.run` — the
-                // record alone rejoins it, checked before the guard.
+                // unwanted lost role is closed — nothing to kill, so the
+                // cast stops listing a row that can never return. A live
+                // terminal under the role's name needs no `terminal.run`
+                // — the record alone rejoins it, checked before the guard.
                 RoleLifecycle::Lost => {
                     if wanted_keys.contains(key.as_str()) {
                         let want = wanted
@@ -401,6 +406,25 @@ pub fn reconcile(
                                 &mut records,
                                 &mut starts,
                             );
+                        }
+                    } else {
+                        // A lost role the ledger no longer wants is dead
+                        // weight: close the record so the cast stops
+                        // listing it as lost. Its own terminal is gone;
+                        // a live name belongs to whoever came after.
+                        if let Some(address) = term.filter(|a| r.terminal.as_ref() == Some(a)) {
+                            stops.push(Action::Stop {
+                                role: key.clone(),
+                                terminal: name,
+                                address,
+                                close: true,
+                                reason: "no longer desired".into(),
+                            });
+                        } else {
+                            records.push(Action::Close {
+                                role: key.clone(),
+                                reason: "no longer desired".into(),
+                            });
                         }
                     }
                 }
