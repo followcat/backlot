@@ -191,6 +191,8 @@ re-raise one `stall_limit_s` later.
   re-read reset is within `max(15 minutes, 10% of the time remaining)`, a usage meter below
   100% is not a hit even when it carries reset words, and a 100% meter is the limit; a genuinely
   later reset or changed account supersedes the open attention and raises once as the next window,
+  except that an untouched `HH:MM` banner re-read after its clock struck (it then names the same
+  clock tomorrow) stays the held window, so Devin's `at 04:45 UTC` banner gets its `continue`,
   while working again clears it `resumed` and unknown resets fall back to the bounded retry path.
   A short limit waits the parsed retry cadence and sends `continue` three times before escalating;
   a weekly or monthly quota escalates `needs the user` at once instead of burning those retries.
