@@ -450,6 +450,59 @@ pub(crate) fn studio_capsule_style(palette: &Palette) -> Style {
     }
 }
 
+/// The lot dock's sign for the studio the person is on (` ▸ <id> `): lit
+/// like a marquee sign — bold text on the frame bulbs' warm `bulb_warm`, so
+/// it reads apart from every other frame's plain title at a glance (the
+/// raised-row capsule was too faint to find). The text takes whichever of
+/// the theme's own background and text colours contrasts more with the bulb.
+/// 16-color terminals, where background fills drop, reverse a `bulb_warm`
+/// foreground instead.
+pub(crate) fn studio_sign_style(palette: &Palette) -> Style {
+    let elev = palette.elevation();
+    if elev.is_terminal_16 {
+        Style::default()
+            .fg(elev.bulb_warm)
+            .add_modifier(Modifier::BOLD | Modifier::REVERSED)
+    } else {
+        Style::default()
+            .fg(sign_fg(palette, elev.bulb_warm))
+            .bg(elev.bulb_warm)
+            .add_modifier(Modifier::BOLD)
+    }
+}
+
+/// The theme colour — its background or its text — that reads best on `bg`.
+pub(crate) fn sign_fg(palette: &Palette, bg: Color) -> Color {
+    let dark = contrast_fg(palette);
+    let light = palette.text;
+    match (luminance(bg), luminance(dark), luminance(light)) {
+        (Some(b), Some(d), Some(l)) if contrast_ratio(b, l) > contrast_ratio(b, d) => light,
+        _ => dark,
+    }
+}
+
+/// WCAG relative luminance of an RGB colour; `None` for named colours.
+pub(crate) fn luminance(color: Color) -> Option<f64> {
+    let Color::Rgb(r, g, b) = color else {
+        return None;
+    };
+    let channel = |v: u8| {
+        let s = f64::from(v) / 255.0;
+        if s <= 0.039_28 {
+            s / 12.92
+        } else {
+            ((s + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    Some(0.2126 * channel(r) + 0.7152 * channel(g) + 0.0722 * channel(b))
+}
+
+/// WCAG contrast ratio between two relative luminances.
+pub(crate) fn contrast_ratio(a: f64, b: f64) -> f64 {
+    let (hi, lo) = if a > b { (a, b) } else { (b, a) };
+    (hi + 0.05) / (lo + 0.05)
+}
+
 /// The selected-row style: `selection_bg` + `text` `BOLD`, or
 /// `REVERSED` when the theme leaves `selection_bg` unset (terminal
 /// theme).

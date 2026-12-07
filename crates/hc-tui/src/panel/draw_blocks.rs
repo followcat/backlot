@@ -156,7 +156,7 @@ pub(super) fn draw_top(
     // label — the label gets the full budget and a dock too narrow
     // for both drops the badge first. Selected blocks wrap `[▸ ]label`
     // in a bold padded `accent` chip; an unselected current block (`▸`)
-    // sits in a subtle raised capsule (`elevation.raised_row`, or bold+reverse
+    // sits in the lit sign (`glyphs::studio_sign_style`: bold on `bulb_warm`, or reverse
     // on 16-color terminals); other blocks draw bold `palette.text`.
     let id_end = tail_x.saturating_sub(1);
     let left_pad = u16::from(edge_pad);
@@ -173,7 +173,7 @@ pub(super) fn draw_top(
                 .bg(palette.accent)
                 .add_modifier(Modifier::BOLD)
         } else {
-            glyphs::studio_capsule_style(palette)
+            glyphs::studio_sign_style(palette)
         };
         put_text(buf, pill_x, rect.y, 1, " ", pill_style);
         if focused_terminal {

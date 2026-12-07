@@ -10,6 +10,13 @@ v0.1.20), see [hc-tui's changelog](https://github.com/followcat/hc-tui/blob/main
 
 ## Unreleased
 
+### Changed
+
+- **The lot dock shows the studio you are on as a lit sign.** Its name sits on the warm marquee colour in bold,
+  in the expanded block header, the stacked and compact rows and the collapsed strip, so it stands apart from
+  the other studios at a glance. The old raised background was too faint to find. Text keeps at least 4.5:1
+  contrast on every built-in theme; 16-colour terminals show it reversed.
+
 ### Fixed
 
 - **Push and PR cards no longer leave the person typing commands.**
