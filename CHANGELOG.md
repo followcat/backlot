@@ -10,6 +10,8 @@ v0.1.20), see [hc-tui's changelog](https://github.com/followcat/hc-tui/blob/main
 
 ## Unreleased
 
+## 0.6.37 — 2026-12-08
+
 ### Added
 
 - **Idle studios park.** A studio with nothing to do for 30 minutes (`[idle] park_after_s`, `0` turns it
