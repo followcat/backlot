@@ -108,7 +108,7 @@ async fn directional_navigation_and_cycle_use_reference_tree_order() {
 #[tokio::test]
 async fn configured_direct_action_and_prefix_use_the_same_dispatcher() {
     let config: crate::config::Config =
-        toml::from_str("[keys]\nprefix='ctrl+a'\nnew_tab='alt+c'\n").unwrap();
+        toml::from_str("[keys]\nprefix='ctrl+a'\nrename_workspace='alt+c'\n").unwrap();
     let mut app = app_with_spaces(&[("t1", "work")]);
     pending(&mut app);
     app.live = config.live_keybinds();

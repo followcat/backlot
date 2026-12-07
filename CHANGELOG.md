@@ -10,6 +10,14 @@ v0.1.20), see [hc-tui's changelog](https://github.com/followcat/hc-tui/blob/main
 
 ## Unreleased
 
+### Changed
+
+- **backlot binds no tab keys.** With Herdr's usual `new_tab = "prefix+t"`, `Ctrl+B t` opened a new tab instead of
+  focusing the left tree. Every tab key is now ignored, both backlot's own defaults (`Ctrl+B c`, `Ctrl+B n`/`p`,
+  `Ctrl+B 1..9`, `Ctrl+B T`, `Ctrl+B X`) and the tab entries of your Herdr config. `Ctrl+B t` always focuses the
+  tree, and `Alt+Left`/`Alt+Right` reach the program. Right-click a tab to open, rename or close one; a split
+  (`Ctrl+B v`, `Ctrl+B -`) still opens a studio shell.
+
 ### Fixed
 
 - **A Devin rate limit now gets its `continue` when the reset passes, instead of waiting another day.** Devin's banner names the reset as a clock (`at 04:45 UTC`) and stays on screen until someone writes to it. Once that clock struck, the stage re-read the untouched banner as tomorrow's 04:45, opened a new `rate limited` attention and marked the account stalled for 24 hours, so the actor never resumed on its own. A struck clock re-read as tomorrow is now the same window: the stage sends `continue` on its retry pace and the account keeps the real reset.

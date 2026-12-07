@@ -304,8 +304,9 @@ async fn real_u2_studio_first_screens() {
     })
     .await;
 
-    // 4. Focus the actor (role keys cycle people), then `prefix+c`
-    //    opens a studio shell in its worktree — `shells` lists it.
+    // 4. Focus the actor (role keys cycle people), then a split
+    //    (`prefix+v`) opens a studio shell in its worktree — `shells`
+    //    lists it.
     for _ in 0..6 {
         let text = until(&mut tui, |s| s.contains("cast · acme-shop"), "cast").await;
         // `▌` marks the focused person; the actor's row names it.
@@ -317,7 +318,7 @@ async fn real_u2_studio_first_screens() {
         }
         tui.pty.type_keys(b"\x1b[1;3B"); // alt+down
     }
-    tui.pty.type_keys(&[0x02, b'c']); // prefix+c = new_tab
+    tui.pty.type_keys(&[0x02, b'v']); // prefix+v = split_vertical
     let shells = until(
         &mut tui,
         |s| s.contains("shells") && s.contains("shell 1"),

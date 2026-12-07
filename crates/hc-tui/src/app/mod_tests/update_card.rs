@@ -233,7 +233,7 @@ async fn prefix_u_opens_the_card_for_an_offered_update() {
 
 #[tokio::test]
 async fn a_user_binding_on_prefix_u_wins_over_the_built_in_update() {
-    let config: crate::config::Config = toml::from_str("[keys]\nnew_tab = 'prefix+u'\n").unwrap();
+    let config: crate::config::Config = toml::from_str("[keys]\nzoom = 'prefix+u'\n").unwrap();
     let mut app = offered();
     app.live = config.live_keybinds();
     prefix_then(&mut app, Key::Char('u'));
