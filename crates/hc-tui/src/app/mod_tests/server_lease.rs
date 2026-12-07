@@ -4,10 +4,8 @@
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use backlot_model::{
-    lease_wire::{LEASE_DOC_NAME, LEASE_SCHEMA},
-    req_wire::CAT_DOC_NAME,
-};
+use backlot_model::lease_wire::{LEASE_DOC_NAME, LEASE_SCHEMA};
+use backlot_model::req_wire::CAT_DOC_NAME;
 use hc_proto::watch::{DocKey, Watcher};
 use ratatui::{Terminal, backend::TestBackend};
 use serde_json::json;
@@ -16,6 +14,12 @@ use super::server_doc_fake::{MemDocs, catalog_json, spawn_doc_core_with, summary
 use super::*;
 use crate::hollywood::LayerMode;
 use crate::testcore;
+
+fn maybe_dump_frame(label: &str, text: &str) {
+    if std::env::var_os("PRINT_LEASE_FRAMES").is_some() {
+        eprintln!("=== FRAME {label} ===\n{text}\n=== END ===");
+    }
+}
 
 fn system_now_ms() -> u64 {
     std::time::SystemTime::now()
@@ -68,6 +72,7 @@ async fn fresh_lease_keeps_server_live_and_arms_expiry_wake() {
     app.on_view();
 
     let out = screen_lines(&draw_to(&mut app, 160, 44)).join("\n");
+    maybe_dump_frame("healthy_160x44", &out);
     assert!(!out.contains("SERVER STOPPED Local"), "{out}");
     assert!(!out.contains("server stopped"), "{out}");
 
@@ -84,41 +89,27 @@ async fn fresh_lease_keeps_server_live_and_arms_expiry_wake() {
 
 fn put_doc(app: &mut App, name: &str, value: serde_json::Value, error: Option<&str>) {
     use hc_proto::watch::Document;
-
-    app.view.documents_mut().insert(
-        DocKey {
-            machine: None,
-            name: name.into(),
-        },
-        Document {
-            value,
-            error: error.map(str::to_owned),
-            ..Document::default()
-        }
-        .into(),
-    );
+    let doc = Document {
+        value,
+        error: error.map(str::to_owned),
+        ..Document::default()
+    };
+    let key = DocKey {
+        machine: None,
+        name: name.into(),
+    };
+    app.view.documents_mut().insert(key, doc.into());
 }
 
 fn insert_lease_docs(app: &mut App, session: &str, renewed_ms: u64, ttl_ms: u64) {
     put_doc(app, "backlot", summary_json(), None);
-    put_doc(
-        app,
-        CAT_DOC_NAME,
-        json!({"v": 1, "session": session, "studios": []}),
-        None,
-    );
-    put_doc(
-        app,
-        LEASE_DOC_NAME,
-        json!({
-            "v": LEASE_SCHEMA,
-            "session": session,
-            "pid": 4242,
-            "renewed_ms": renewed_ms,
-            "ttl_ms": ttl_ms,
-        }),
-        None,
-    );
+    let cat = json!({"v": 1, "session": session, "studios": []});
+    put_doc(app, CAT_DOC_NAME, cat, None);
+    let lease = json!({
+        "v": LEASE_SCHEMA, "session": session, "pid": 4242,
+        "renewed_ms": renewed_ms, "ttl_ms": ttl_ms,
+    });
+    put_doc(app, LEASE_DOC_NAME, lease, None);
 }
 
 fn seed_lease_app(session: &str, renewed_ms: u64, ttl_ms: u64, now_ms: u64) -> App {
@@ -155,13 +146,15 @@ async fn sigkill_local_flock_release_flips_liveness_and_rejects_foreign_session_
     let tmp = crate::test_support::TestDir::new("tui-lease-flock");
     let state_dir = tmp.join("state");
     std::fs::create_dir_all(&state_dir).unwrap();
+    let (home, xdg, rt) = (
+        tmp.display().to_string(),
+        state_dir.display().to_string(),
+        tmp.join("runtime").display().to_string(),
+    );
     let env = BTreeMap::from([
-        ("HOME".into(), tmp.display().to_string()),
-        ("XDG_STATE_HOME".into(), state_dir.display().to_string()),
-        (
-            "XDG_RUNTIME_DIR".into(),
-            tmp.join("runtime").display().to_string(),
-        ),
+        ("HOME".into(), home),
+        ("XDG_STATE_HOME".into(), xdg),
+        ("XDG_RUNTIME_DIR".into(), rt),
     ]);
 
     let now_ms = 500_000u64;
@@ -210,12 +203,10 @@ async fn ttl_zero_and_error_leases_report_stopped_across_panel_sheet_and_opening
 }
 
 fn lease_rpc_and_sub_openers(now_ms: u64) -> (hc_proto::watch::OpenRpc, hc_proto::watch::OpenSub) {
-    use hc_proto::{
-        codec::Reader,
-        frame::{Frame, Kind},
-        subscribe::Subscription,
-        watch::{OpenRpc, OpenSub, SubAttempt},
-    };
+    use hc_proto::codec::Reader;
+    use hc_proto::frame::{Frame, Kind};
+    use hc_proto::subscribe::Subscription;
+    use hc_proto::watch::{OpenRpc, OpenSub, SubAttempt};
     use tokio::io::{AsyncWriteExt, DuplexStream, ReadHalf, WriteHalf};
 
     fn json_line(value: serde_json::Value) -> Vec<u8> {
@@ -224,12 +215,13 @@ fn lease_rpc_and_sub_openers(now_ms: u64) -> (hc_proto::watch::OpenRpc, hc_proto
         line
     }
 
-    fn open_duplex() -> (
+    type DuplexPair = (
         Reader<ReadHalf<DuplexStream>>,
         WriteHalf<DuplexStream>,
         hc_proto::transport::ReadHalf,
         hc_proto::transport::WriteHalf,
-    ) {
+    );
+    fn open_duplex() -> DuplexPair {
         let (core, client) = tokio::io::duplex(64 * 1024);
         let ((cr, cw), (r, w)) = (tokio::io::split(core), tokio::io::split(client));
         (Reader::new(cr), cw, Box::pin(r), Box::pin(w))
@@ -282,15 +274,9 @@ fn lease_rpc_and_sub_openers(now_ms: u64) -> (hc_proto::watch::OpenRpc, hc_proto
                         },
                         _ => serde_json::Value::Null,
                     };
-                    let payload = serde_json::to_vec(
-                        &json!({"jsonrpc": "2.0", "id": req["id"], "result": result}),
-                    )
-                    .unwrap();
-                    if cw
-                        .write_all(&Frame::data(0, payload).encode())
-                        .await
-                        .is_err()
-                    {
+                    let payload = json!({"jsonrpc": "2.0", "id": req["id"], "result": result});
+                    let frame = Frame::data(0, serde_json::to_vec(&payload).unwrap()).encode();
+                    if cw.write_all(&frame).await.is_err() {
                         break;
                     }
                 }
@@ -365,6 +351,16 @@ async fn idle_server_client_redraws_on_lease_expiry_wake_without_core_events() {
     assert!(app.lease_expiry_deadline.is_some());
     assert!(app.server_mode());
 
+    let mut pre = Terminal::new(TestBackend::new(160, 24)).unwrap();
+    let now = app.now();
+    pre.draw(|f| draw::draw(&mut app, f, now)).unwrap();
+    let healthy = screen_lines(pre.backend()).join("\n");
+    assert!(
+        !healthy.contains("server stopped") && !healthy.contains("SERVER STOPPED"),
+        "{healthy}"
+    );
+    maybe_dump_frame("healthy_160x24", &healthy);
+
     let mut terminal = Terminal::new(TestBackend::new(160, 24)).unwrap();
     let (ui_tx, mut ui) = mpsc::channel(1);
     let (_reply_tx, mut replies) = mpsc::channel(1);
@@ -379,13 +375,11 @@ async fn idle_server_client_redraws_on_lease_expiry_wake_without_core_events() {
         }
         drop(ui_tx);
     });
-    tokio::time::timeout(
-        Duration::from_secs(60),
-        app.run(&mut terminal, &mut ui, &mut replies),
-    )
-    .await
-    .unwrap()
-    .unwrap();
+    let fut = app.run(&mut terminal, &mut ui, &mut replies);
+    tokio::time::timeout(Duration::from_secs(60), fut)
+        .await
+        .unwrap()
+        .unwrap();
     driver.await.unwrap();
 
     assert!(!app.machine_stage_running(None));
@@ -393,5 +387,6 @@ async fn idle_server_client_redraws_on_lease_expiry_wake_without_core_events() {
     assert!(app.machine_server_stopped(None));
     assert!(app.server_mode());
     let text = screen_lines(terminal.backend()).join("\n");
+    maybe_dump_frame("expired_160x24", &text);
     assert!(text.contains("server stopped"), "{text}");
 }

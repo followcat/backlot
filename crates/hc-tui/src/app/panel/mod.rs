@@ -80,8 +80,7 @@ impl App {
             && matches!(self.panel.selected, Some(Target::Input(_)))
     }
 
-    /// Whether `machine`'s (`None` is this core) inventory shows a
-    /// live stage terminal.
+    /// Wall-clock time (Unix epoch ms) used for `backlot-lease` checks.
     pub(super) fn lease_now_ms(&self) -> u64 {
         #[cfg(test)]
         if let Some(ms) = self.lease_clock_override_ms {
@@ -98,6 +97,9 @@ impl App {
         crate::update_state::now_ms()
     }
 
+    /// Whether `machine`'s (`None` is this core) stage or server is live:
+    /// either a live `backlot-stage`/`backlot-server` terminal or a valid
+    /// `backlot-lease` (plus local `server.lock` session match on local cores).
     pub(super) fn machine_stage_running(&self, machine: Option<&str>) -> bool {
         if panel::data::stage_terminal_live(&self.view, machine) {
             return true;
