@@ -89,6 +89,7 @@ mod hcard_outward_cwd;
 mod hcard_outward_env;
 mod hcard_outward_exec;
 mod hcard_outward_git;
+mod hcard_outward_merge;
 mod hcard_remote;
 mod hcard_snapshot;
 mod hcoach;

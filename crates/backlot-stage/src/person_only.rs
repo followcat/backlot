@@ -130,7 +130,7 @@ pub(crate) const ENTRIES: &[PersonOnlyEntry] = &[
     },
     PersonOnlyEntry {
         kind: GuardKind::OutwardCardAndRefused,
-        bullet: "Protected-branch, default-branch, tag, unrecorded/new-remote, `--all`/`--branches`/glob/matching/detached git pushes and `gh pr create` (prepare a user card with `backlot ask --run --why <r> -- git push`), plus `gh pr merge` (raise a user card with `backlot ask --run --why <r> -- gh pr merge ...`), and hard-refused outward commands (force/delete/mirror pushes, other mutating `gh`, `hc` control, sockets/daemons, `npm publish`/`cargo publish`). Connections to a new host (`ssh`, `scp`, remote `rsync`) need the person's one-time connection card per role (`backlot ask --remote <host> --why <r>`); tunnels, port forwarding, `ProxyCommand`, and background masters stay refused.",
+        bullet: "Protected-branch, default-branch, tag, unrecorded/new-remote, `--all`/`--branches`/glob/matching/detached git pushes and `gh pr create` (prepare a user card with `backlot ask --run --why <r> -- git push`), plus `gh pr merge` in its pinned form only (raise a user card with `backlot ask --run --why <r> -- gh pr merge ...`, written as `gh pr merge <number> -R <owner>/<repo> --match-head-commit <sha>`; `--admin`, `--auto` and `--delete-branch` are refused), and hard-refused outward commands (force/delete/mirror pushes, other mutating `gh`, `hc` control, sockets/daemons, `npm publish`/`cargo publish`). Connections to a new host (`ssh`, `scp`, remote `rsync`) need the person's one-time connection card per role (`backlot ask --remote <host> --why <r>`); tunnels, port forwarding, `ProxyCommand`, and background masters stay refused.",
     },
 ];
 

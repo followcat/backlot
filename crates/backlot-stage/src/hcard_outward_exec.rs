@@ -259,7 +259,11 @@ fn prepare_outward_exec(
             )));
         }
     }
-    if !is_gh_pr_merge(argv) {
+    if is_gh_pr_merge(argv) {
+        // A card proposed before the merge form existed carries no pinned
+        // head or repository; it never runs.
+        crate::hcard_outward_merge::merge_args(&argv[1..]).map_err(PrepErr::Fail)?;
+    } else {
         verify_local_git_clean(&norm_eff, &clean_probe).map_err(PrepErr::Fail)?;
     }
     if let Some(reason) = backlot_model::hollywood::stale(&card.action, &card.base, Some(s)) {

@@ -27,6 +27,7 @@ use crate::hcard_outward_git::{
     inspect_gh_pr, inspect_git_push, is_gh_pr_create, is_gh_pr_merge, verify_branch_on_remote,
     verify_local_git_clean,
 };
+use crate::hcard_outward_merge::{merge_args, recorded_merge_remote};
 use crate::store::{self, HPending};
 
 pub(crate) use crate::hcard_outward_exec::OutwardRunning;
@@ -424,7 +425,17 @@ fn build_proposal(
     {
         inspect_gh_pr(&req.argv, &eff_cwd, &ctx, cfg, &head_oid)?
     } else if is_gh_pr_merge(&req.argv) {
-        (String::new(), String::new(), String::new(), Vec::new(), 0)
+        // The card names the recorded repository and the pinned head, and
+        // `--match-head-commit` makes `gh` refuse a head that moved since.
+        let m = merge_args(&req.argv[1..])?;
+        let url = recorded_merge_remote(&m.repo, &eff_cwd, &ctx)?;
+        (
+            url,
+            format!("refs/pull/{}/head", m.number),
+            m.head,
+            Vec::new(),
+            0,
+        )
     } else if req.argv[0].rsplit('/').next() == Some("git") {
         inspect_git_push(&req.argv[1..], &eff_cwd, &ctx, &head_oid)?
     } else {
