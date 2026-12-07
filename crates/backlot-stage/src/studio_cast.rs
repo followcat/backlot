@@ -94,6 +94,10 @@ pub(crate) fn read_preserving(
         task_budget_s: file.task_budget_s,
         limits: file.limits.clone(),
         compaction: file.compaction.clone(),
+        park_after_s: file
+            .idle
+            .park_after_s
+            .unwrap_or_else(backlot_model::park::default_park_after_s),
         max_actors: file
             .max_actors
             .unwrap_or_else(backlot_model::event::default_max_actors),

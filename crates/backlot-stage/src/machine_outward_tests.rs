@@ -116,6 +116,7 @@ fn setup_machine_repo(root: &Path) -> (PathBuf, PathBuf, PathBuf, PathBuf, Strin
         design_gate: backlot_model::event::DesignGate::Off,
         machine: Some("host-b".into()),
         compaction: Default::default(),
+        park_after_s: backlot_model::park::default_park_after_s(),
     };
     for (by, kind) in [
         ("user", created),

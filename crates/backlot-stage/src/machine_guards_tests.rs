@@ -91,6 +91,7 @@ fn seed_machine(dir: &Path, bare: &str, worker: &str) {
         design_gate: backlot_model::event::DesignGate::Off,
         machine: Some("host-b".into()),
         compaction: Default::default(),
+        park_after_s: backlot_model::park::default_park_after_s(),
     };
     for (role, kind) in [
         ("user", created),

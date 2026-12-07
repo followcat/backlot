@@ -511,6 +511,60 @@ pub(crate) fn studio_unhold(common: &mut Common, it: &mut It) -> Result<(Common,
     Ok((std::mem::take(common), Cmd::StudioUnhold))
 }
 
+/// `studio park [--reason <r>]`: close the quiet studio's fixed seats now.
+pub(crate) fn studio_park(common: &mut Common, it: &mut It) -> Result<(Common, Cmd), Fail> {
+    let mut reason = None;
+    while let Some(arg) = it.next() {
+        if arg == "-h" || arg == "--help" {
+            return Ok((std::mem::take(common), Cmd::Help(U_STUDIO)));
+        }
+        if common_flag(it, common, &arg, U_STUDIO)? {
+            continue;
+        }
+        let val = if arg == "--reason" {
+            Some(it.value("--reason", U_STUDIO)?)
+        } else if let Some(v) = eq(&arg, "--reason") {
+            Some(v.to_string())
+        } else {
+            return Err(usage(format!("unexpected argument '{arg}'"), U_STUDIO));
+        };
+        if let Some(r) = val {
+            if r.trim().is_empty() {
+                return Err(usage("--reason must not be empty", U_STUDIO));
+            }
+            reason = Some(r);
+        }
+    }
+    Ok((std::mem::take(common), Cmd::StudioPark { reason }))
+}
+
+/// `studio unpark [--reason <r>]`: want producer and director again.
+pub(crate) fn studio_unpark(common: &mut Common, it: &mut It) -> Result<(Common, Cmd), Fail> {
+    let mut reason = None;
+    while let Some(arg) = it.next() {
+        if arg == "-h" || arg == "--help" {
+            return Ok((std::mem::take(common), Cmd::Help(U_STUDIO)));
+        }
+        if common_flag(it, common, &arg, U_STUDIO)? {
+            continue;
+        }
+        let val = if arg == "--reason" {
+            Some(it.value("--reason", U_STUDIO)?)
+        } else if let Some(v) = eq(&arg, "--reason") {
+            Some(v.to_string())
+        } else {
+            return Err(usage(format!("unexpected argument '{arg}'"), U_STUDIO));
+        };
+        if let Some(r) = val {
+            if r.trim().is_empty() {
+                return Err(usage("--reason must not be empty", U_STUDIO));
+            }
+            reason = Some(r);
+        }
+    }
+    Ok((std::mem::take(common), Cmd::StudioUnpark { reason }))
+}
+
 pub(crate) fn studio_coach(common: &mut Common, it: &mut It) -> Result<(Common, Cmd), Fail> {
     let (mut mute, mut unmute, mut reason) = (false, false, None);
     while let Some(arg) = it.next() {

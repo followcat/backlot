@@ -945,6 +945,7 @@ fn seed_stage_studio(dir: &Path, machine: Option<&str>) {
         design_gate: DesignGate::Off,
         machine: machine.map(String::from),
         compaction: Default::default(),
+        park_after_s: backlot_model::park::default_park_after_s(),
     };
     for (role, kind) in [
         ("user", created),

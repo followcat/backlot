@@ -88,6 +88,7 @@ pub(crate) fn seed_with(dir: &Path, machine: Option<&str>) {
         design_gate: backlot_model::event::DesignGate::Off,
         machine: machine.map(String::from),
         compaction: Default::default(),
+        park_after_s: backlot_model::park::default_park_after_s(),
     };
     let mut kinds: Vec<(&str, EventKind)> = vec![("user", created)];
     if machine.is_some() {

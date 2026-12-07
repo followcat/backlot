@@ -120,6 +120,7 @@ fn studio_config(checks: Vec<CheckDecl>) -> StudioConfig {
         machine: None,
         worker_dir: None,
         compaction: Default::default(),
+        park_after_s: backlot_model::park::default_park_after_s(),
     }
 }
 
@@ -707,7 +708,9 @@ fn hollywood_prompt_commands_parse_and_stay_preallowed() {
             | args::Cmd::Guide { .. }
             | args::Cmd::Progress { .. }
             | args::Cmd::StudioHold { .. }
-            | args::Cmd::StudioUnhold => {}
+            | args::Cmd::StudioUnhold
+            | args::Cmd::StudioPark { .. }
+            | args::Cmd::StudioUnpark { .. } => {}
             args::Cmd::Tell { role, .. } => assert_eq!(role, "producer"),
             args::Cmd::StudioNew { dry_run, .. } => {
                 assert!(dry_run, "`{concrete}` is not the dry run")
@@ -1739,7 +1742,7 @@ fn design_gate_off_omits_design_section_byte_identically() {
         (
             RoleKind::Producer,
             "producer",
-            10767usize,
+            10939usize,
             "`--false-positive` when the stop was a false alarm).\n",
         ),
         (
@@ -1751,7 +1754,7 @@ fn design_gate_off_omits_design_section_byte_identically() {
         (
             RoleKind::Director,
             "director",
-            11213usize,
+            11385usize,
             "`--false-positive` if the alarm was false).\n",
         ),
     ] {
@@ -1910,6 +1913,8 @@ fn hollywood_allow_list_contains_withdraw_and_cast_dry_run_for_every_runner() {
         "backlot studio cast set --dry-run",
         "backlot studio hold",
         "backlot studio unhold",
+        "backlot studio park",
+        "backlot studio unpark",
     ] {
         assert!(
             crate::runners::claude::hollywood_commands().contains(&needed),

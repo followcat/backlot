@@ -62,6 +62,7 @@ fn studio_created(repo: &str) -> EventKind {
         design_gate: DesignGate::Off,
         machine: None,
         compaction: Default::default(),
+        park_after_s: backlot_model::park::default_park_after_s(),
     }
 }
 

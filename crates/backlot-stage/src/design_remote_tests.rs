@@ -69,6 +69,7 @@ fn seed_design_studio(base: &Path) {
                     design_gate: DesignGate::Required,
                     machine: None,
                     compaction: Default::default(),
+                    park_after_s: backlot_model::park::default_park_after_s(),
                 },
             ),
             files: Vec::new(),

@@ -969,6 +969,7 @@ async fn stage_studio_launches_fresh_resume_and_recast_trust_work_area() {
         design_gate: backlot_model::event::DesignGate::Off,
         machine: None,
         compaction: Default::default(),
+        park_after_s: backlot_model::park::default_park_after_s(),
     };
     for (role, kind) in [
         ("user", created),

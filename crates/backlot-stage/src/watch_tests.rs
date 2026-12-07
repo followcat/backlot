@@ -53,6 +53,7 @@ fn studio(repo: &str) -> StudioState {
             machine: None,
             worker_dir: None,
             compaction: Default::default(),
+            park_after_s: backlot_model::park::default_park_after_s(),
         }),
         ..StudioState::default()
     }
@@ -614,6 +615,7 @@ async fn watch_shared_cwd_agy_never_steals_producers_recorded_session() {
                 design_gate: backlot_model::event::DesignGate::Off,
                 machine: None,
                 compaction: Default::default(),
+                park_after_s: backlot_model::park::default_park_after_s(),
             },
         ),
         (

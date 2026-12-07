@@ -467,6 +467,15 @@ pub(crate) fn render_metrics_table(report: &MetricsReport, since: Option<&str>) 
         push_halts_row(&mut out, "ALL", &report.all.halts);
     }
 
+    if report.all.parked_ms > 0 || report.all.park_wakes > 0 {
+        push_line(&mut out, "");
+        push_line(&mut out, "studio             parked     wakes");
+        for s in &report.studios {
+            push_parking_row(&mut out, &s.studio, s.parked_ms, s.park_wakes);
+        }
+        push_parking_row(&mut out, "ALL", report.all.parked_ms, report.all.park_wakes);
+    }
+
     push_calls_section(&mut out, report);
     crate::metrics_tokens_render::push_tokens_section(&mut out, report);
     out
@@ -604,6 +613,16 @@ fn push_all_calls_rows(out: &mut String, a: &AggregateCallsMetrics) {
             &format!("hollywood (all): {}/{}", hw.tool_calls, hw.turns),
         );
     }
+}
+
+fn push_parking_row(out: &mut String, name: &str, parked_ms: u64, wakes: usize) {
+    let line = format!(
+        "{}  {:>8}  {:>8}",
+        pad_left_col(name, 16),
+        fmt_dur_ms(parked_ms),
+        wakes,
+    );
+    push_line(out, &line);
 }
 
 fn push_halts_row(out: &mut String, name: &str, h: &backlot_model::metrics::HaltMetrics) {

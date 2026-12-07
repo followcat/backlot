@@ -67,6 +67,7 @@ fn seed_studio(dir: &std::path::Path, title: &str) {
         design_gate: backlot_model::event::DesignGate::Off,
         machine: None,
         compaction: Default::default(),
+        park_after_s: backlot_model::park::default_park_after_s(),
     };
     store::append::<(), _>(dir, |_, _| {
         Ok(Pending {
