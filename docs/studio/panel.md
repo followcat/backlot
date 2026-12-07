@@ -487,7 +487,8 @@ from the row. The person whose terminal is focused gets the active-row backgroun
 in the first column. In studio mode the Cast top rule renders as `──╡ ✦ CAST ╞────` (`━━╡ ▸ CAST ╞━━━━` in `accent` while focused) in the same row, and closed people collapse onto a single interactive line `── · <n> closed · <names> ▸` (`▸` at the right end, truncating `<names>` with `…` while keeping `<n> closed` and `▸` whole; `--plain` and `[theme] source = "herdr"` keep the `┄ closed (n) ┄` layout). Clicking the line or pressing `Enter`/`o` on it opens the studio's `reopen a closed role` picker sorted numerically by task (offline seats stay dimmed), and no closed role registers an attach hit.
 
 After the people, a `shells` header groups the studio's **shells** — the user's own terminals
-opened with `Ctrl+B c` or a split (labelled `backlot.shell=<n>`). One line each: a dim `$` (or the
+opened with a split (`Ctrl+B v`, `Ctrl+B -`) or `New tab` on the tab bar's menu (labelled
+`backlot.shell=<n>`). One line each: a dim `$` (or the
 agent status when the shell runs one), `shell <n>`, the program, and the terminal title/cwd. The
 role keys reach them after the people.
 

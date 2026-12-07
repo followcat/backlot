@@ -56,6 +56,7 @@ mod machine_versions;
 mod mouse_selection;
 mod narrow;
 mod new_studio;
+mod no_tab_keys;
 mod observer_policy_tests;
 mod opening;
 mod outward_cards;
