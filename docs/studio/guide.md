@@ -173,6 +173,8 @@ runner = "claude"
 model = "claude-haiku-5-5"
 effort = "low"
 permission_profile = "worktree"
+# Optional difficulty tier: lead or support (untiered when omitted):
+# tier = "support"
 # Optional: 10x stall_limit_s, nudge_after_s and escalate_after_s for long-running jobs:
 # long_job = true
 
@@ -200,7 +202,7 @@ timeout_s = 120
 | `[director]` | Identity of the director: splits the plan into tasks, casts actors, reviews. Required. |
 | `[writer]` | Identity of the writer: drafts the plan and acceptance list with the producer. Required. |
 | `[supervisor]` | Optional Supervising Producer (监制). Same identity keys as the other fixed roles plus `consult_cap` (integer at least 1, default 2): the number of actor consults one task may carry (stage trouble consults are capped separately at 3 per task), and `review` (`all`, `high`, `requested`, or `off`; defaults to `all` when `[supervisor]` is set, or `off` when absent), which controls automatic supervisor review (审片) after accepting director reviews. Unknown keys refuse. |
-| `[[candidates]]` | One table per actor the director may cast. `name` is what `backlot cast --actor` takes, plus `runner`, `model`, `effort`, `permission_profile`, and optional `long_job = true` (default `false`; multiplies `stall_limit_s`, `nudge_after_s`, and `escalate_after_s` by 10 for actors cast from this candidate). Optional — but with none, `cast` refuses everyone and no task can run; only the fixed roles start. |
+| `[[candidates]]` | One table per actor the director may cast. `name` is what `backlot cast --actor` takes, plus `runner`, `model`, `effort`, `permission_profile`, optional `tier` (`lead` or `support`; omitted means untiered), and optional `long_job = true` (default `false`; multiplies `stall_limit_s`, `nudge_after_s`, and `escalate_after_s` by 10 for actors cast from this candidate). Optional — but with none, `cast` refuses everyone and no task can run; only the fixed roles start. |
 | `rework_cap` | Rework rounds the director may ask for per task before the call goes to you via the producer. Optional; default 2. |
 | `stall_limit_s` | Seconds a live role's screen may stay unchanged while it counts as working before a `stalled` attention raises (and 2x this limit for `no progress`; scaled 10x for actors cast from a `long_job = true` candidate). Optional; default 600. Must be at least 1. |
 | `nudge_after_s` | Seconds an owed step's owner may sit idle — live, waiting, nothing queued or in flight — before the stage queues it one `nudge` message (counted from the later of the step becoming owed, the idle stretch starting, or qualifying delivery-step activity; scaled 10x for actors cast from a `long_job = true` candidate). Optional; default 180. Must be at least 1. |

@@ -102,9 +102,8 @@ fn scan_archived(dir: &Path, core: Option<&str>, hint: Option<&str>, rows: &mut 
     let label = core_label(dir, core, hint);
     for (name, adir) in entries {
         let (id, stamp) = split_archive(&name);
-        let row = match store::load_events(&adir) {
-            Ok((events, _)) => {
-                let state = backlot_model::replay(&events);
+        let row = match store::load_state(&adir) {
+            Ok(state) => {
                 let config = state.studio.as_ref();
                 ArchivedRow {
                     name: name.clone(),
@@ -117,7 +116,7 @@ fn scan_archived(dir: &Path, core: Option<&str>, hint: Option<&str>, rows: &mut 
                         .last()
                         .map(|r| r.summary.clone())
                         .or_else(|| config.map(|c| c.title.clone())),
-                    last_ms: events.last().map(|e| e.ts_ms).unwrap_or(0),
+                    last_ms: state.last_event_ts_ms,
                 }
             }
             Err(_) => ArchivedRow {

@@ -87,6 +87,7 @@ pub(crate) fn seed_full_world(base: &Path, env: &Env) -> (u64, u64, u64, u64) {
                         model: "model-f".into(),
                         effort: Some("medium".into()),
                         permission_profile: "standard".into(),
+                        tier: None,
                         long_job: false,
                     }],
                     rework_cap: 3,

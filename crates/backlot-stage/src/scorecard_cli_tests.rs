@@ -82,6 +82,7 @@ fn ledger() -> Vec<backlot_model::Event> {
                 candidate: "actor-a".into(),
                 actor: actor("a"),
                 reason: "picked".into(),
+                tier_override: false,
                 priority: None,
             },
         ),

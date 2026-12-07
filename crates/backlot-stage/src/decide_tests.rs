@@ -116,6 +116,7 @@ fn cast_wt(task: &str, name: &str, tag: &str) -> EventKind {
         candidate: name.into(),
         actor: id,
         reason: "picked".into(),
+        tier_override: false,
         priority: None,
     }
 }

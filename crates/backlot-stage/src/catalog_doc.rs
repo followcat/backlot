@@ -232,6 +232,7 @@ fn resolve_default_cast(
             model: "model-f".into(),
             effort: Some("medium".into()),
             permission_profile: "standard".into(),
+            tier: None,
             long_job: false,
         };
         return Some(DefaultCastCatalog {
@@ -270,14 +271,13 @@ fn latest_studio_cast(base: &Path) -> Option<DefaultCastCatalog> {
     let mut best: Option<(u64, String, DefaultCastCatalog)> = None;
     for name in studios {
         let dir = store::studio_dir(base, &name);
-        let Ok((events, _)) = store::load_events(&dir) else {
+        let Ok(state) = store::load_state(&dir) else {
             continue;
         };
-        let state = backlot_model::replay(&events);
         let Some(cfg) = state.studio else {
             continue;
         };
-        let ts = events.last().map(|e| e.ts_ms).unwrap_or(0);
+        let ts = state.last_event_ts_ms;
         let candidate = DefaultCastCatalog {
             mode: Some(cfg.mode),
             producer: cfg.roles.producer,

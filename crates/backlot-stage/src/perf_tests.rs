@@ -13,14 +13,19 @@ use backlot_model::event::{
     ActorIdentity, Candidate, DesignGate, EventKind, ProgressKind, RoleConfigs, StudioMode,
 };
 use backlot_model::hollywood::{HollywoodKind, NewHollywoodEvent};
-use backlot_model::{EventBy, NewEvent};
+use backlot_model::req_wire::RunnerCatalogEntry;
+use backlot_model::{Event, EventBy, NewEvent};
 use hc_proto::client::Client;
 use hc_proto::codec::Reader;
 use hc_proto::frame::{Frame, Kind};
 use serde_json::{Value, json};
 use tokio::io::{AsyncWriteExt, DuplexStream};
 
-use crate::daemon::{Inventory, Stage};
+use crate::catalog_doc;
+use crate::cli::Env;
+use crate::daemon::{Inventory, Stage, step_daemon};
+use crate::doc_req::Consumer;
+use crate::doc_req_fake_core::FakeCore;
 use crate::reconcile::LiveTerminal;
 use crate::sample::Watched;
 use crate::signals;
@@ -37,9 +42,8 @@ fn actor() -> ActorIdentity {
     }
 }
 
-fn write_studio_created(dir: &Path, name: &str) {
-    fs::create_dir_all(dir.join("repo")).unwrap();
-    let kind = EventKind::StudioCreated {
+fn studio_created_kind(dir: &Path, name: &str) -> EventKind {
+    EventKind::StudioCreated {
         studio_kind: None,
         title: name.into(),
         repo: dir.join("repo").to_string_lossy().into_owned(),
@@ -59,6 +63,7 @@ fn write_studio_created(dir: &Path, name: &str) {
             model: "model".into(),
             effort: Some("high".into()),
             permission_profile: "standard".into(),
+            tier: None,
             long_job: false,
         }],
         rework_cap: 2,
@@ -74,7 +79,12 @@ fn write_studio_created(dir: &Path, name: &str) {
         design_gate: DesignGate::Off,
         machine: None,
         compaction: Default::default(),
-    };
+    }
+}
+
+fn write_studio_created(dir: &Path, name: &str) {
+    fs::create_dir_all(dir.join("repo")).unwrap();
+    let kind = studio_created_kind(dir, name);
     store::append::<(), _>(dir, |_, _| {
         Ok(Pending {
             event: NewEvent::new(EventBy::role("user"), kind),
@@ -82,6 +92,23 @@ fn write_studio_created(dir: &Path, name: &str) {
         })
     })
     .unwrap();
+}
+
+fn write_events(dir: &Path, events: &[Event]) {
+    fs::create_dir_all(dir).unwrap();
+    let mut bytes = Vec::new();
+    for event in events {
+        serde_json::to_writer(&mut bytes, event).unwrap();
+        bytes.push(b'\n');
+    }
+    fs::write(dir.join("events.jsonl"), bytes).unwrap();
+}
+
+fn write_studio_created_line(dir: &Path, name: &str, ts_ms: u64) {
+    fs::create_dir_all(dir.join("repo")).unwrap();
+    let event =
+        NewEvent::new(EventBy::role("user"), studio_created_kind(dir, name)).stamp(1, ts_ms);
+    write_events(dir, &[event]);
 }
 
 fn append_line(path: &Path, line: Vec<u8>) {
@@ -308,6 +335,7 @@ fn perf_totals() -> store::LedgerReadStats {
             total.cache_hits += stats.cache_hits;
             total.incremental_loads += stats.incremental_loads;
             total.full_loads += stats.full_loads;
+            total.opens += stats.opens;
             total.bytes_read += stats.bytes_read;
             total.events_parsed += stats.events_parsed;
             total.events_reduced += stats.events_reduced;
@@ -369,6 +397,211 @@ async fn synthetic_nine_studio_tick_measurement() {
         );
     }
     assert!(after.bytes_read < before.bytes_read / 10);
+}
+
+fn catalog_fixture() -> (TestDir, usize, u64) {
+    let base = TestDir::new("backlot-perf-catalog");
+    let live_sizes = [
+        700_000usize,
+        500_000,
+        400_000,
+        350_000,
+        300_000,
+        300_000,
+        250_000,
+        250_000,
+        200_000,
+        200_000,
+        150_000,
+    ];
+    let archived_sizes = [
+        200_000usize,
+        190_000,
+        180_000,
+        170_000,
+        160_000,
+        150_000,
+        140_000,
+        130_000,
+    ];
+    let mut fixture_bytes = 0usize;
+    let mut fixture_events = 0u64;
+    let mut note = |dir: &Path| {
+        let bytes = fs::read(dir.join("events.jsonl")).unwrap();
+        fixture_bytes += bytes.len();
+        fixture_events += bytes.iter().filter(|byte| **byte == b'\n').count() as u64;
+    };
+
+    for (index, size) in live_sizes.into_iter().enumerate() {
+        let name = format!("acme-live-{:02}", index + 1);
+        let dir = store::studio_dir(&base, &name);
+        write_studio_created_line(&dir, &name, 1_700_000_000_000);
+        fill_studio(&dir, size);
+        note(&dir);
+    }
+    for (index, size) in archived_sizes.into_iter().enumerate() {
+        let studio = format!("acme-arch-{:02}", index + 1);
+        let dir = store::archive_dir(&base).join(format!("{studio}-20260102T000000Z"));
+        write_studio_created_line(&dir, &studio, 1_700_000_000_000);
+        fill_studio(&dir, size);
+        note(&dir);
+    }
+    (base, fixture_bytes, fixture_events)
+}
+
+fn catalog_env(base: &TestDir) -> Env {
+    let home = base.join("home");
+    fs::create_dir_all(home.join("xdg-config")).unwrap();
+    Env {
+        vars: BTreeMap::from([
+            ("HOME".into(), home.to_string_lossy().into_owned()),
+            (
+                "XDG_CONFIG_HOME".into(),
+                home.join("xdg-config").to_string_lossy().into_owned(),
+            ),
+        ]),
+    }
+}
+
+fn catalog_runner() -> RunnerCatalogEntry {
+    RunnerCatalogEntry {
+        runner: "fake".into(),
+        status: "found".into(),
+        version: Some("1.0".into()),
+        path: Some("/bin/fake".into()),
+        needs_path: false,
+        models: vec!["model-f".into()],
+        efforts: vec!["medium".into()],
+    }
+}
+
+#[cfg(unix)]
+fn process_cpu_nanos() -> u128 {
+    unsafe {
+        let mut usage = std::mem::MaybeUninit::<libc::rusage>::uninit();
+        if libc::getrusage(libc::RUSAGE_SELF, usage.as_mut_ptr()) != 0 {
+            return 0;
+        }
+        let usage = usage.assume_init();
+        let seconds = usage.ru_utime.tv_sec + usage.ru_stime.tv_sec;
+        let micros = usage.ru_utime.tv_usec + usage.ru_stime.tv_usec;
+        seconds as u128 * 1_000_000_000 + micros as u128 * 1_000
+    }
+}
+
+#[cfg(not(unix))]
+fn process_cpu_nanos() -> u128 {
+    0
+}
+
+async fn measure_catalog_steps(
+    base: &Path,
+    env: &Env,
+    runners: Vec<RunnerCatalogEntry>,
+) -> Vec<(
+    store::LedgerReadStats,
+    u128,
+    u128,
+    store::LedgerPerfSnapshot,
+)> {
+    let core = FakeCore::spawn(base.join("hc.sock")).await;
+    let mut stage = Stage::for_test(core.client().await);
+    stage.base = base.to_path_buf();
+    stage.state_dir = base.to_string_lossy().into_owned();
+    stage.env_vars = env.vars.clone();
+    let mut throttle = crate::doc::Throttle::default();
+    let mut catalog = catalog_doc::Publisher::with_runners("core-fake-1".into(), runners);
+    let mut consumer = Consumer::load(&stage.base, 1_700_000_000_000);
+    let mut live_written = None;
+    let mut req_wake = true;
+    let mut last_req_poll_ms = 0u64;
+    let mut measurements = Vec::new();
+
+    for _ in 0..2 {
+        store::ledger_perf_reset();
+        let wall_started = Instant::now();
+        let cpu_started = process_cpu_nanos();
+        step_daemon(
+            &mut stage,
+            &Inventory::default(),
+            &mut throttle,
+            &mut catalog,
+            &mut consumer,
+            &mut live_written,
+            &mut req_wake,
+            &mut last_req_poll_ms,
+        )
+        .await
+        .unwrap();
+        let wall_ns = wall_started.elapsed().as_nanos();
+        let cpu_ns = process_cpu_nanos().saturating_sub(cpu_started);
+        measurements.push((
+            perf_totals(),
+            wall_ns,
+            cpu_ns,
+            store::ledger_perf_snapshot(),
+        ));
+    }
+    measurements
+}
+
+fn print_catalog_measurement(
+    label: &str,
+    stats: store::LedgerReadStats,
+    wall_ns: u128,
+    cpu_ns: u128,
+    sites: &store::LedgerPerfSnapshot,
+) {
+    println!(
+        "catalog-scale-{label} loads={} cache_hits={} incremental_loads={} full_loads={} opens={} bytes_read={} events_parsed={} events_reduced={} wall_ms={:.3} cpu_ms={:.3} reduce_ms={:.3}",
+        stats.loads,
+        stats.cache_hits,
+        stats.incremental_loads,
+        stats.full_loads,
+        stats.opens,
+        stats.bytes_read,
+        stats.events_parsed,
+        stats.events_reduced,
+        wall_ns as f64 / 1e6,
+        cpu_ns as f64 / 1e6,
+        stats.nanos as f64 / 1e6,
+    );
+    for (site, stats) in sites {
+        println!(
+            "catalog-scale-{label}-site {site} loads={} cache_hits={} incremental_loads={} full_loads={} opens={} bytes={} parsed={} reduced={} nanos={}",
+            stats.loads,
+            stats.cache_hits,
+            stats.incremental_loads,
+            stats.full_loads,
+            stats.opens,
+            stats.bytes_read,
+            stats.events_parsed,
+            stats.events_reduced,
+            stats.nanos,
+        );
+    }
+}
+
+#[tokio::test(flavor = "current_thread")]
+#[ignore = "writes multi-megabyte catalog fixtures"]
+async fn synthetic_eleven_plus_eight_catalog_measurement() {
+    let (base, fixture_bytes, fixture_events) = catalog_fixture();
+    assert!(fixture_bytes >= 4_800_000, "{fixture_bytes}");
+    let env = catalog_env(&base);
+    let measurements = measure_catalog_steps(&base, &env, vec![catalog_runner()]).await;
+
+    println!(
+        "catalog-scale-fixture live=11 archived=8 bytes={fixture_bytes} events={fixture_events} steps=2 cpu_method=getrusage-RUSAGE_SELF-user-plus-sys"
+    );
+    for (index, (stats, wall_ns, cpu_ns, sites)) in measurements.iter().enumerate() {
+        print_catalog_measurement(
+            &format!("step{}", index + 1),
+            *stats,
+            *wall_ns,
+            *cpu_ns,
+            sites,
+        );
+    }
 }
 
 async fn measure_live_samples(base: &Path, cache: bool) -> (signals::TailReadStats, u128) {

@@ -12,6 +12,7 @@ pub use crate::progress::{
     normalize_progress_text,
 };
 pub use crate::push_policy::{PushPolicy, RecordedRemote};
+pub use crate::tier::Tier;
 /// `Usage`/`UsageTotals` live in `crate::usage`; the `event::`
 /// path keeps working for the event payloads that carry them.
 pub use crate::usage::{Usage, UsageTotals};
@@ -84,6 +85,10 @@ pub struct Candidate {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub effort: Option<String>,
     pub permission_profile: String,
+    /// The difficulty tier this candidate is meant to take. Absent
+    /// means untiered, which keeps the pre-tier casting behavior.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tier: Option<Tier>,
     /// Actors cast from a `long_job` candidate typically run long
     /// commands, multiplying stall, nudge and escalate floors by 10.
     #[serde(default, skip_serializing_if = "is_false")]
@@ -800,13 +805,24 @@ pub enum EventKind {
         #[serde(default)]
         dependencies: Vec<String>,
     },
+    /// Set or correct a task's difficulty tier before its first cast.
+    /// The tier is absent when no such event has landed; this event
+    /// intentionally does not extend `task.created` (AD-5).
+    #[serde(rename = "task.tier")]
+    TaskTier { task: String, tier: Tier },
     #[serde(rename = "task.cast")]
     TaskCast {
         task: String,
         candidate: String,
         actor: ActorIdentity,
+        /// The cast reason; on a `tier_override` cast this is the
+        /// override reason later metrics count.
         #[serde(default)]
         reason: String,
+        /// Whether the caster knowingly overrode the tier rule.
+        /// Absent on old logs and omitted whenever false.
+        #[serde(default, skip_serializing_if = "is_false")]
+        tier_override: bool,
         /// Display priority at cast time; absent keeps the task's
         /// current one. Old logs carry no field and still load.
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1293,6 +1309,7 @@ impl EventKind {
             EventKind::ReqVersion { .. } => "req.version",
             EventKind::PlanPublished { .. } => "plan.published",
             EventKind::TaskCreated { .. } => "task.created",
+            EventKind::TaskTier { .. } => "task.tier",
             EventKind::TaskCast { .. } => "task.cast",
             EventKind::TaskPriority { .. } => "task.priority",
             EventKind::TaskDelivered { .. } => "task.delivered",

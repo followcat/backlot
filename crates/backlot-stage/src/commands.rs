@@ -1041,6 +1041,7 @@ pub fn build(caller: &Caller, cmd: Cmd, env: &Env, base: &Path) -> Result<Pendin
                         candidate: cand.name.clone(),
                         actor: identity,
                         reason,
+                        tier_override: false,
                         priority,
                     },
                     by,

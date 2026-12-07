@@ -25,6 +25,7 @@ pub const KNOWN_EVENT_KINDS: &[&str] = &[
     "req.version",
     "plan.published",
     "task.created",
+    "task.tier",
     "task.cast",
     "task.priority",
     "task.delivered",

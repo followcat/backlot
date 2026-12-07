@@ -16,7 +16,7 @@ use hc_proto::frame::{Frame, Kind};
 use serde_json::{Value, json};
 use tokio::io::{AsyncWriteExt, DuplexStream};
 
-use crate::daemon::{Inventory, Stage};
+use crate::daemon::{Inventory, Stage, live_terminals};
 use crate::reconcile::LiveTerminal;
 use crate::store::{self, Pending};
 use crate::test_support::TestDir;
@@ -44,6 +44,10 @@ struct FakeCore {
     calls: Vec<(String, Value)>,
     rm: Rm,
     offer_rm: bool,
+    /// Terminal records `terminal.list` answers with.
+    terminals: Vec<Value>,
+    /// Whether `terminal.kill` returns a well-formed terminal record.
+    kill_ok: bool,
 }
 
 async fn serve(stream: DuplexStream, fake: Arc<Mutex<FakeCore>>) {
@@ -87,10 +91,15 @@ async fn serve(stream: DuplexStream, fake: Arc<Mutex<FakeCore>>) {
         let request: Value = serde_json::from_slice(&frame.payload).unwrap();
         let method = request["method"].as_str().unwrap_or("").to_string();
         let params = request["params"].clone();
-        let rm = {
+        let (rm, terminals, kill_ok) = {
             let mut fake = fake.lock().unwrap();
-            fake.calls.push((method.clone(), params));
-            fake.rm
+            fake.calls.push((method.clone(), params.clone()));
+            if method == "terminal.rm" && fake.rm == Rm::Removed {
+                let address = params["terminal"].as_str().unwrap_or_default();
+                fake.terminals
+                    .retain(|t| t["address"].as_str() != Some(address));
+            }
+            (fake.rm, fake.terminals.clone(), fake.kill_ok)
         };
         let refusal = match rm {
             Rm::Removed => None,
@@ -104,7 +113,23 @@ async fn serve(stream: DuplexStream, fake: Arc<Mutex<FakeCore>>) {
             })
         } else {
             let result = match method.as_str() {
-                "terminal.list" => json!({"terminals": []}),
+                "terminal.list" => json!({
+                    "terminals": terminals,
+                    "hidden_finished": 0,
+                    "machines": [],
+                }),
+                "terminal.read" => json!({"text": "", "complete": true, "how": "screen"}),
+                "terminal.kill" if kill_ok => json!({
+                    "address": params["terminal"].as_str().unwrap_or_default(),
+                    "labels": {},
+                    "argv": [],
+                    "cwd": "/home/user",
+                    "state": "finished",
+                    "created_ms": 1,
+                    "screen": "exact",
+                    "cols": 80,
+                    "rows": 24,
+                }),
                 _ => json!({}),
             };
             json!({"jsonrpc": "2.0", "id": request["id"], "result": result})
@@ -230,6 +255,201 @@ fn finished_studio(base: &std::path::Path, name: &str) -> PathBuf {
         .unwrap();
     }
     dir
+}
+
+fn role_started(role: &str, terminal: &str) -> EventKind {
+    EventKind::RoleStarted {
+        role: role.into(),
+        terminal: Some(terminal.into()),
+        actor: Some(actor()),
+        session_id: Some(format!("sess-{role}")),
+        reason: None,
+        prompt_hash: None,
+    }
+}
+
+/// `studios/<name>` with producer, director and one actor live — the
+/// active-studio state a restart or core restart leaves behind.
+fn active_studio(base: &std::path::Path, name: &str) -> PathBuf {
+    let dir = store::studio_dir(base, name);
+    fs::create_dir_all(&dir).unwrap();
+    let repo = dir.join("repo");
+    fs::create_dir_all(&repo).unwrap();
+    let kinds = vec![
+        (
+            "user",
+            EventKind::StudioCreated {
+                studio_kind: None,
+                title: name.into(),
+                repo: repo.to_string_lossy().into_owned(),
+                members: Vec::new(),
+                no_git: false,
+                mode: backlot_model::event::StudioMode::Standard,
+                roles: Box::new(backlot_model::event::RoleConfigs {
+                    producer: actor(),
+                    director: actor(),
+                    writer: actor(),
+                    supervisor: None,
+                }),
+                candidates: vec![backlot_model::event::Candidate {
+                    name: "actor-a".into(),
+                    runner: actor().runner,
+                    runner_version: None,
+                    model: actor().model,
+                    effort: actor().effort,
+                    permission_profile: actor().permission_profile,
+                    tier: None,
+                    long_job: false,
+                }],
+                rework_cap: 2,
+                stall_limit_s: 600,
+                nudge_after_s: 180,
+                escalate_after_s: 600,
+                check_env: Vec::new(),
+                checks: Vec::new(),
+                task_budget_s: None,
+                limits: Default::default(),
+                max_actors: backlot_model::event::default_max_actors(),
+                push: Default::default(),
+                design_gate: backlot_model::event::DesignGate::Off,
+                machine: None,
+                compaction: Default::default(),
+            },
+        ),
+        (
+            "producer",
+            EventKind::ReqVersion {
+                version: 1,
+                file: "req/v1.md".into(),
+                summary: "first".into(),
+            },
+        ),
+        (
+            "director",
+            EventKind::TaskCreated {
+                task: "t1".into(),
+                title: "front".into(),
+                task_kind: "feature".into(),
+                requirement_version: 1,
+                acceptance: "plan/a.md".into(),
+                dependencies: Vec::new(),
+            },
+        ),
+        (
+            "director",
+            EventKind::TaskCast {
+                task: "t1".into(),
+                candidate: "actor-a".into(),
+                actor: actor(),
+                reason: "picked".into(),
+                tier_override: false,
+                priority: None,
+            },
+        ),
+        ("stage", role_started("producer", "t1")),
+        ("stage", role_started("director", "t2")),
+        ("stage", role_started("actor-t1-c1", "t21")),
+    ];
+    for (role, kind) in kinds {
+        store::append(&dir, move |_, _| {
+            Ok::<_, std::convert::Infallible>(Pending {
+                event: NewEvent::new(EventBy::role(role), kind),
+                files: Vec::new(),
+            })
+        })
+        .unwrap();
+    }
+    dir
+}
+
+fn terminal_json(
+    name: &str,
+    address: &str,
+    studio: &str,
+    role: &str,
+    tab: &str,
+    state: &str,
+    reason: Option<&str>,
+) -> Value {
+    let mut value = json!({
+        "address": address,
+        "name": name,
+        "labels": {
+            "backlot.studio": studio,
+            "backlot.role": role,
+            "herdr.space": studio,
+            "herdr.tab": tab,
+            "herdr.seen": "0",
+        },
+        "argv": ["sh"],
+        "cwd": "/home/user",
+        "state": state,
+        "created_ms": 1,
+        "screen": "exact",
+        "cols": 80,
+        "rows": 24,
+    });
+    if state == "live" {
+        value["pid"] = json!(100);
+    }
+    if let Some(reason) = reason {
+        value["reason"] = json!(reason);
+    }
+    value
+}
+
+fn fixed_live(studio: &str) -> Vec<Value> {
+    vec![
+        terminal_json(
+            &format!("bl-{studio}-producer"),
+            "t1",
+            studio,
+            "producer",
+            "producer",
+            "live",
+            None,
+        ),
+        terminal_json(
+            &format!("bl-{studio}-director"),
+            "t2",
+            studio,
+            "director",
+            "director",
+            "live",
+            None,
+        ),
+    ]
+}
+
+fn actor_term(studio: &str, address: &str, state: &str, reason: Option<&str>) -> Value {
+    terminal_json(
+        &format!("bl-{studio}-t1"),
+        address,
+        studio,
+        "actor-t1-c1",
+        "actor-a t1",
+        state,
+        reason,
+    )
+}
+
+fn live_inventory(studio: &str) -> Vec<Value> {
+    let mut terms = fixed_live(studio);
+    terms.push(actor_term(studio, "t21", "live", None));
+    terms
+}
+
+fn set_terminals(fake: &Arc<Mutex<FakeCore>>, terminals: Vec<Value>) {
+    fake.lock().unwrap().terminals = terminals;
+}
+
+async fn inventory(stage: &Stage) -> Inventory {
+    live_terminals(&stage.client, true).await.unwrap()
+}
+
+async fn tick_from_core(stage: &mut Stage) {
+    let live = inventory(stage).await;
+    stage.tick(&live).await.unwrap();
 }
 
 /// A `finished` record with the labels it launched under.
@@ -415,4 +635,121 @@ async fn a_tick_sweeps_finished_hollywood_tombstones() {
     retry_stage.tick(&live).await.unwrap();
     retry_stage.tick(&live).await.unwrap();
     assert_eq!(rm_calls(&retry_fake), ["t10", "t11", "t10", "t11"]);
+}
+
+/// A `stopped_by_restart` tombstone is not removed while its wanted role
+/// is only lost; once the replacement is live and recorded, the old record
+/// is removed exactly once.
+#[tokio::test]
+async fn a_restart_tombstone_waits_for_replacement_then_leaves() {
+    let base = tmp();
+    active_studio(&base, "acme");
+    let (mut st, fake) = stage(Rm::Removed).await;
+    st.base = base.to_path_buf();
+
+    set_terminals(&fake, live_inventory("acme"));
+    tick_from_core(&mut st).await;
+    assert!(rm_calls(&fake).is_empty());
+
+    // The core restart finishes the actor in place (`t21`) before the
+    // stage notices that the live terminal is gone.
+    let mut crashed = fixed_live("acme");
+    crashed.push(actor_term(
+        "acme",
+        "t21",
+        "finished",
+        Some("stopped_by_restart"),
+    ));
+    set_terminals(&fake, crashed);
+    tick_from_core(&mut st).await;
+    assert!(
+        rm_calls(&fake).is_empty(),
+        "an unreplaced wanted tombstone must survive the role.lost tick"
+    );
+
+    // The replacement is already live under the same name at `t98`:
+    // that fact alone proves the old record is stale.
+    let mut replaced = fixed_live("acme");
+    replaced.push(actor_term("acme", "t98", "live", None));
+    replaced.push(actor_term(
+        "acme",
+        "t21",
+        "finished",
+        Some("stopped_by_restart"),
+    ));
+    set_terminals(&fake, replaced);
+    tick_from_core(&mut st).await;
+    assert_eq!(rm_calls(&fake), ["t21"]);
+
+    // The resume record lands in the same pass; once the fake core has
+    // removed the tombstone, no later pass sweeps it again.
+    tick_from_core(&mut st).await;
+    tick_from_core(&mut st).await;
+    assert_eq!(
+        rm_calls(&fake),
+        ["t21"],
+        "a removed record is not swept twice"
+    );
+}
+
+/// Finished records are listed for the three startup ticks, then only on
+/// the fifteen-tick cadence while an active studio exists — not on every
+/// idle second.
+#[tokio::test]
+async fn finished_listing_is_startup_then_periodic() {
+    let base = tmp();
+    active_studio(&base, "acme");
+    let (mut st, fake) = stage(Rm::Removed).await;
+    st.base = base.to_path_buf();
+    set_terminals(&fake, live_inventory("acme"));
+
+    let mut seen = Vec::new();
+    for _ in 0..16 {
+        seen.push(st.sweeps_finished());
+        tick_from_core(&mut st).await;
+    }
+    let mut expected = vec![true, true, true];
+    expected.extend([false; 12]);
+    expected.push(true);
+    assert_eq!(seen, expected);
+}
+
+/// A deliberate `Stop` re-arms the finished-record listing for three
+/// following ticks, so a removal the core first refuses is still retried.
+#[tokio::test]
+async fn a_stop_arms_three_finished_listing_ticks() {
+    let base = tmp();
+    let dir = active_studio(&base, "acme");
+    let (mut st, fake) = stage(Rm::Removed).await;
+    st.base = base.to_path_buf();
+    fake.lock().unwrap().kill_ok = true;
+    set_terminals(&fake, live_inventory("acme"));
+    for _ in 0..3 {
+        tick_from_core(&mut st).await;
+    }
+    assert!(!st.sweeps_finished(), "startup arm has decayed");
+
+    store::append(&dir, |_, _| {
+        Ok::<_, std::convert::Infallible>(Pending {
+            event: NewEvent::new(
+                EventBy::role("director"),
+                EventKind::TaskState {
+                    task: "t1".into(),
+                    state: backlot_model::event::TaskStateChange::Abandoned,
+                    reason: "cut".into(),
+                },
+            ),
+            files: Vec::new(),
+        })
+    })
+    .unwrap();
+    tick_from_core(&mut st).await;
+    assert!(st.sweeps_finished(), "the stop re-arms the sweep");
+
+    let mut after = Vec::new();
+    for _ in 0..3 {
+        tick_from_core(&mut st).await;
+        after.push(st.sweeps_finished());
+    }
+    assert_eq!(after, [true, true, false]);
 }

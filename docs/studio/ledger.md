@@ -88,7 +88,8 @@ prints `already at ledger v1`.
 | `req.version` | version, file, summary |
 | `plan.published` | kind (plan, acceptance), file, requirement version |
 | `task.created` | id, title, requirement version, acceptance, dependencies, optional `supervised` |
-| `task.cast` | task, actor identity, reason, optional priority, by (the caster), optional `audit_for` (`task`, `delivery`) — `--kind audit` requires `permission_profile == "readonly"` and no dependencies |
+| `task.tier` | task, tier (`lead` or `support`) — user, producer, or director only; valid before the first cast, repeatable pre-cast with the newest event winning, and refused after casting or terminal close |
+| `task.cast` | task, actor identity, reason, optional `tier_override` (omitted when false), optional priority, by (the caster), optional `audit_for` (`task`, `delivery`) — `--kind audit` requires `permission_profile == "readonly"` and no dependencies |
 | `task.priority` | task, priority |
 | `task.supervised` | task — `director`, `producer`, or `user` flags an existing task for post-accept supervision |
 | `task.delivered` | task, delivery number, actor identity, resolved commit range (`sha..sha`, or empty `""` on `readonly`/`audit` tasks), report file, requirement version, actor-reported checks, optional `usage` |
@@ -115,6 +116,13 @@ prints `already at ledger v1`.
 | `design.entry` | `version`, `round`, `slot` (`proposal` / `buildability` / `summary` / `user_input` / `supplement`), `file`, optional `source` (`tell` / `hook` / `producer_note`), `refs` (`u64[]`, omitted when empty), `questions` (`DesignQuestion[]`: `{ id, prompt, recommendation, section_ref? }`, up to 3, omitted when empty), optional `checks` (`CheckDecl[]` with `origin: "design"` when `slot == "buildability"`, omitted when empty) |
 | `design.signed` | `version`, `round`, `mode` (`approved` / `skipped`), `doc_file`, optional `note` — `user` only |
 | `correction` | target event, changed fields, reason |
+
+Candidates may carry an optional `tier` (`lead` or `support`); absent means untiered. `task.tier`
+sets or corrects a task's tier only before its first cast. A support-tier candidate is refused on a
+lead-tier task unless the cast records `tier_override: true` with a non-empty `reason`; that reason
+is the override reason kept in cast history. Every other tier combination keeps the previous casting
+behavior. Tiers constrain validation only — they never select or route a candidate. No command writes
+`task.tier` yet, so until one does every task is untiered and casting is unchanged.
 
 `role.lost` means a role recorded as live vanished unexpectedly (its terminal is gone with no
 `role.closed`). `role.closed` means the stage released the role on purpose — a stop or a recast

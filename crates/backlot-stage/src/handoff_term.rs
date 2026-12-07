@@ -432,7 +432,14 @@ pub(crate) fn tail_has_hook_activity(tail: &str) -> bool {
             .is_some_and(|v| {
                 matches!(
                     v["event"].as_str(),
-                    Some("UserPromptSubmit" | "PreToolUse" | "PostToolUse" | "Stop")
+                    Some(
+                        "UserPromptSubmit"
+                            | "ModelStep"
+                            | "PostInvocation"
+                            | "PreToolUse"
+                            | "PostToolUse"
+                            | "Stop"
+                    )
                 )
             })
     })

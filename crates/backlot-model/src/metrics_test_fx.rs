@@ -53,6 +53,7 @@ fn cast_ev(seq: u64, ts_ms: u64, id: &str, cand: &str) -> Event {
         candidate: cand.into(),
         actor: actor(id),
         reason: String::new(),
+        tier_override: false,
         priority: None,
     };
     evt(seq, ts_ms, "director", kind)
