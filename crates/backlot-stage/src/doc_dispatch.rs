@@ -47,6 +47,9 @@ pub(crate) fn dispatch_action(base: &Path, env: &Env, action: ReqAction) -> Resu
             &reason,
         )?),
         ReqAction::CardShow { id } => to_json(verbs_hwood::card_show(base, env, id)?),
+        ReqAction::Read { view, offset } => {
+            crate::doc_dispatch_read::read(base, env, &view, offset)
+        }
         ReqAction::AskAcknowledge {
             studio,
             role,

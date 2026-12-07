@@ -275,7 +275,7 @@ fn studio_new_remote_placement_stays_phase_two() {
     );
 }
 
-struct Harness {
+pub(crate) struct Harness {
     rt: tokio::runtime::Runtime,
     core: FakeCore,
     stage: Stage,
@@ -283,7 +283,7 @@ struct Harness {
 }
 
 impl Harness {
-    fn start(env: &Env) -> Self {
+    pub(crate) fn start(env: &Env) -> Self {
         let rt = crate::link::runtime().unwrap();
         let base = PathBuf::from(env.get("BACKLOT_STATE_DIR").unwrap());
         fs::create_dir_all(&base).unwrap();
@@ -303,7 +303,7 @@ impl Harness {
         }
     }
 
-    fn run(&mut self, action: &ReqAction, json: bool) -> Result<String, Fail> {
+    pub(crate) fn run(&mut self, action: &ReqAction, json: bool) -> Result<String, Fail> {
         let core = self.core.clone();
         let act = action.clone();
         let stage = &self.stage;

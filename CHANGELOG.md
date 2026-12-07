@@ -12,6 +12,12 @@ v0.1.20), see [hc-tui's changelog](https://github.com/followcat/hc-tui/blob/main
 
 ### Fixed
 
+- **Reading works when the TUI is connected to a server.** These reads used to fail with "not available
+  through the server yet": a Hollywood entry on the Call Sheet, a design discussion, a delivery report, and the
+  task sheet's status and records. They now travel over the server queue as a `read` request. The hub runs the
+  same command the local TUI runs, and the answer comes back a page at a time, so a large design or status still
+  arrives whole. `backlot --server` accepts `hollywood show`, `report show`, `msg show`, `status` and
+  `records` the same way. Reads are not kept in the queue's dedupe log.
 - **Push and PR cards no longer leave the person typing commands.**
   - An approved `git` card falls back to the person's `gh` login for `https://github.com` when no configured
     credential answers, for example when a credential cache expired. This happens through git's command scope;

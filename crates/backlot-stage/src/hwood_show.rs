@@ -17,7 +17,12 @@ const MAX_BYTES: u64 = 1024 * 1024;
 /// Reads raw events so entries older than reduced `HEADLINE_CAP` still
 /// open cleanly; appends nothing.
 pub fn show(common: &Common, env: &Env, seq: u64) -> Result<String, Fail> {
-    let base = base_of(common, env)?;
+    show_in(&base_of(common, env)?, seq)
+}
+
+/// [`show`] against a known state base — the server's `read` view.
+pub(crate) fn show_in(base: &Path, seq: u64) -> Result<String, Fail> {
+    let base = base.to_path_buf();
     let hdir = store::hollywood_dir(&base);
     let (events, _) = store::load_hevents(&hdir).map_err(store_fail)?;
     let event = events

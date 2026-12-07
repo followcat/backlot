@@ -51,6 +51,7 @@ mod doc;
 pub mod doc_client;
 pub(crate) mod doc_dedupe;
 mod doc_dispatch;
+mod doc_dispatch_read;
 mod doc_dispatch_studio;
 pub(crate) mod doc_req;
 mod draft;
@@ -686,6 +687,8 @@ mod workareas_tests;
 pub mod remote_doc_cli;
 #[cfg(test)]
 mod remote_doc_cli_tests;
+#[cfg(test)]
+mod remote_doc_read_tests;
 #[cfg(test)]
 mod remote_doc_studio_tests;
 mod remote_exec;
