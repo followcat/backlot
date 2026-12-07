@@ -10,6 +10,21 @@ v0.1.20), see [hc-tui's changelog](https://github.com/followcat/hc-tui/blob/main
 
 ## Unreleased
 
+### Added
+
+- **The Call Sheet reaches finished and archived studios.** `m` on the Call Sheet title, or a right-click on the
+  lot pill, offers `Finished & archived studios…` (`f`). It lists every machine's finished studios, each opening
+  its menu (reopen producer, sheet, requirement, records, delete), then each machine's archive, which opens the
+  restore list.
+
+### Fixed
+
+- **Finished studios no longer vanish while the stage runs.** To stay under 64 KiB, the stage's document drops
+  finished studios, and the client only read the ledger's studio list when a stage was down. A busy machine's
+  finished studios then showed nowhere, neither in the tree's `finished (n)` group nor anywhere else. The ledger
+  list is now read for every machine, and its finished studios join; a studio the document still lists keeps the
+  document's state.
+
 ## 0.6.29 — 2026-12-07
 
 ### Fixed

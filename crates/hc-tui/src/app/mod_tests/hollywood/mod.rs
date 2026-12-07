@@ -19,6 +19,7 @@ mod ready_hold;
 mod reply_target;
 mod s1_compose;
 mod setup;
+mod shelf;
 mod stage;
 mod switch;
 

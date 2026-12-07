@@ -146,7 +146,8 @@ async fn a_lot_pill_right_click_opens_the_lot_menu() {
             "Toggle Studio Dock",
             "New studio…",
             "Hollywood settings…",
-            "Switch agent…"
+            "Switch agent…",
+            "Finished & archived studios…"
         ]
     );
 }

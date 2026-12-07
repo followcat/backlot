@@ -830,14 +830,20 @@ Drawing the tree is only half of it: `Ctrl+B t` moves the keyboard into it (open
 if it is collapsed), `↑`/`↓` move the highlight, `Enter` runs the row's click action — a studio's
 space, `stage down` start, the finished fold, a finished studio's menu — and `m` opens the row's
 menu; `Esc` returns the keys to the terminal. The same rows are in `Ctrl+B ?`'s `machines` group.
-A machine whose stage is down — or that published no document — is asked for
-`backlot studio list --json` (locally, or over `terminal.run` for a remote), and the answer is
-cached and refreshed when the stage state changes or every 30 s at most. Its studios draw dim
-under the machine row, tagged `stage down`; Enter or a click on one starts that machine's stage.
+Every machine is asked for `backlot studio list --json` (locally, or over `terminal.run` for a
+remote), and the answer is cached and refreshed when the stage state changes or every 30 s at most.
+A running stage's document drops finished studios to stay small, so this list is what keeps them
+in the tree. When a machine's stage is down, or it published no document, its studios come from
+this list alone: they draw dim under the machine row, tagged `stage down`, and Enter or a click on
+one starts that machine's stage.
 Each machine also carries a folded `finished (n)` row under its live studios — Enter or Space
 unfolds it (the machine menu's `Unfold finished studios (n)` does the same from the keyboard),
 and a finished row opens the existing finished-studio menu (reopen producer, sheet, requirement,
 records, delete).
+The Call Sheet reaches the same studios without the tree: `m` on its title row (or a right-click on
+the lot pill) offers `Finished & archived studios…` (`f`). That menu lists every machine's
+finished studios, each opening its finished-studio menu, then each machine's archive
+(`Archived studios (n)…`), which opens the restore list.
 A machine that cannot be reached at all shows one `unreachable` line, never an empty tree. Rows
 never drop out of a short sidebar: the section scrolls to the machine row of the studio the
 selection landed on, so `Alt+PageDown` into a studio deeper down brings its machine into view instead

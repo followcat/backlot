@@ -91,15 +91,15 @@ impl App {
         }
     }
 
-    /// Ask every machine whose stage is down (or whose document is
-    /// missing) for `studio list --json`, at most once per 30 s and
-    /// again whenever its stage state changed.
+    /// Ask every machine for `studio list --json`, at most once per
+    /// 30 s and again whenever its stage state changed — a running
+    /// stage's document drops finished studios, so only this list
+    /// names them all.
     pub(super) fn sync_studio_index(&mut self) {
         if self.plain || !self.studio.active {
             return;
         }
         self.sync_archived_index();
-        let summaries = self.panel_summaries_shared();
         let machines: Vec<IndexMachine> = self
             .projection
             .endpoints
@@ -112,9 +112,6 @@ impl App {
                 IndexMachine {
                     machine: machine.map(str::to_owned),
                     stage_running: self.machine_stage_running(machine),
-                    has_summary: summaries
-                        .iter()
-                        .any(|row| row.machine.as_deref() == machine),
                 }
             })
             .collect();
@@ -184,21 +181,28 @@ impl App {
                     });
                 }
             }
-            // The ledger fills the gap only where the document cannot:
-            // a stage down, or no document at all.
-            if !stage_running || !has_summary {
-                for studio in self.studio_index.studios(machine) {
-                    if studios
-                        .iter()
-                        .any(|known| known.id == studio.name && known.state == state_of(studio))
-                    {
-                        continue;
-                    }
-                    studios.push(match studio.state {
-                        LedgerState::Finished => Studio::finished(&studio.name),
-                        _ => Studio::live(&studio.name),
-                    });
+            // The ledger fills the gap where the document cannot: a
+            // stage down or no document lists every studio; a running
+            // stage's document drops finished studios to stay small, so
+            // the ledger's finished ones it no longer lists join.
+            let document_wins = stage_running && has_summary;
+            let listed: Vec<String> = studios.iter().map(|known| known.id.to_string()).collect();
+            for studio in self.studio_index.studios(machine) {
+                if document_wins
+                    && (studio.state != LedgerState::Finished || listed.contains(&studio.name))
+                {
+                    continue;
                 }
+                if studios
+                    .iter()
+                    .any(|known| known.id == studio.name && known.state == state_of(studio))
+                {
+                    continue;
+                }
+                studios.push(match studio.state {
+                    LedgerState::Finished => Studio::finished(&studio.name),
+                    _ => Studio::live(&studio.name),
+                });
             }
             let labels: Vec<&str> = endpoint
                 .snapshot
@@ -245,32 +249,81 @@ impl App {
     }
 
     /// Every finished studio id `machine` knows — the document's
-    /// finished rows and the ledger's, without duplicates.
+    /// finished rows and the ledger's, without duplicates. A running
+    /// stage's document drops finished studios to stay small, so the
+    /// ledger's always join; a studio that document still lists keeps
+    /// the document's (fresher) state.
     pub(super) fn machine_finished_ids(&self, machine: Option<&str>) -> Vec<String> {
         let summaries = self.panel_summaries_shared();
-        let mut ids: Vec<String> = Vec::new();
-        if let Some(summary) = summaries
+        let summary = summaries
             .iter()
-            .find(|row| row.machine.as_deref() == machine)
-        {
+            .find(|row| row.machine.as_deref() == machine);
+        let mut ids: Vec<String> = Vec::new();
+        if let Some(summary) = summary {
             for studio in &summary.summary.studios {
                 if studio.state == "finished" && !studio.ready_to_finish {
                     ids.push(studio.id.clone());
                 }
             }
         }
-        let stage_running = self.machine_stage_running(machine);
-        let has_summary = summaries
-            .iter()
-            .any(|row| row.machine.as_deref() == machine);
-        if !stage_running || !has_summary {
-            for studio in self.studio_index.studios(machine) {
-                if studio.state == LedgerState::Finished && !ids.contains(&studio.name) {
-                    ids.push(studio.name.clone());
-                }
+        let document_wins = self.machine_stage_running(machine) && summary.is_some();
+        for studio in self.studio_index.studios(machine) {
+            let listed = summary.is_some_and(|s| {
+                s.summary
+                    .studios
+                    .iter()
+                    .any(|known| known.id == studio.name)
+            });
+            if studio.state == LedgerState::Finished
+                && !ids.contains(&studio.name)
+                && !(document_wins && listed)
+            {
+                ids.push(studio.name.clone());
             }
         }
         ids
+    }
+
+    /// Every machine's finished studios, then each machine's archive —
+    /// the rows of the finished & archived studios menu.
+    pub(crate) fn shelf_entries(&self) -> Vec<crate::studio_menu::ShelfEntry> {
+        use crate::studio_menu::ShelfEntry;
+        let mut finished = Vec::new();
+        let mut archived = Vec::new();
+        for endpoint in &self.projection.endpoints {
+            let machine = match &endpoint.endpoint_id {
+                ClientEndpointId::Local => None,
+                ClientEndpointId::Remote(name) => Some(name.clone()),
+            };
+            for id in self.machine_finished_ids(machine.as_deref()) {
+                finished.push(ShelfEntry::Finished(StudioKey {
+                    machine: machine.clone(),
+                    id,
+                }));
+            }
+            let count = self.studio_index.archived(machine.as_deref()).len();
+            if count > 0 {
+                archived.push(ShelfEntry::Archived { machine, count });
+            }
+        }
+        finished.extend(archived);
+        finished
+    }
+
+    /// The Call Sheet title's and the lot's `Finished & archived
+    /// studios…`: the menu over [`Self::shelf_entries`], or a notice
+    /// when every studio is live.
+    pub(crate) fn open_shelf_menu(&mut self) {
+        let entries = self.shelf_entries();
+        if entries.is_empty() {
+            self.show_notice(
+                "No finished or archived studios",
+                "every studio on every machine is live",
+            );
+            return;
+        }
+        let point = (self.area.0 / 3, self.area.1 / 3);
+        self.open_studio_menu(StudioMenu::shelf(entries), point);
     }
 
     /// Fold or unfold a machine's `finished (n)` group — the tree
