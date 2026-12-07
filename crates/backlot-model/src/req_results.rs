@@ -371,3 +371,68 @@ pub struct SkillResult {
     pub output: String,
     pub skill: crate::skill_summary::AgentSkillSummary,
 }
+
+/// Read-only viewer stdout carried over the server request queue.
+/// `truncated` is true when the hub clipped the text to the result
+/// byte cap; the text itself remains valid UTF-8 (and valid JSON for
+/// JSON viewer requests).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ViewerTextResult {
+    pub text: String,
+    #[serde(default)]
+    pub truncated: bool,
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::ViewerTextResult;
+    use crate::req_wire::parse_action_value;
+
+    #[test]
+    fn req_wire_read_only_viewer_actions_ignore_unknown_fields() {
+        for (raw, kind) in [
+            (
+                json!({"kind": "hollywood-show", "seq": 7, "future": true}),
+                "hollywood-show",
+            ),
+            (
+                json!({"kind": "report-show", "studio": "acme-shop", "file": "reports/x.md", "future": 1}),
+                "report-show",
+            ),
+            (
+                json!({"kind": "records", "json": true, "all": true, "task_kind": "feature", "future": []}),
+                "records",
+            ),
+        ] {
+            let action = parse_action_value(&raw).unwrap_or_else(|e| panic!("{kind}: {e}"));
+            let wire = serde_json::to_value(&action).unwrap();
+            assert_eq!(wire["kind"], kind);
+            if kind == "records" {
+                assert_eq!(wire["task_kind"], "feature");
+            }
+        }
+
+        let records = parse_action_value(&json!({"kind": "records", "future": true})).unwrap();
+        let wire = serde_json::to_value(&records).unwrap();
+        assert_eq!(wire["kind"], "records");
+        assert!(wire.get("studio").is_none() || wire["studio"].is_null());
+        assert_eq!(wire["json"], false);
+        assert_eq!(wire["all"], false);
+    }
+
+    #[test]
+    fn req_wire_viewer_text_result_ignores_unknown_fields() {
+        let result: ViewerTextResult = serde_json::from_value(
+            json!({"text": "hello", "truncated": true, "future": {"nested": true}}),
+        )
+        .unwrap();
+        assert_eq!(result.text, "hello");
+        assert!(result.truncated);
+
+        let defaulted: ViewerTextResult =
+            serde_json::from_value(json!({"text": "hello", "future": 1})).unwrap();
+        assert!(!defaulted.truncated);
+    }
+}

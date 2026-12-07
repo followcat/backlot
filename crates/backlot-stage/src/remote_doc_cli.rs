@@ -127,6 +127,8 @@ fn with_studio(
 mod remote_doc_exec;
 #[path = "remote_doc_map.rs"]
 mod remote_doc_map;
+#[path = "remote_doc_map_reads.rs"]
+mod remote_doc_map_reads;
 
 pub(crate) use remote_doc_exec::execute_client_with;
 pub use remote_doc_exec::{execute_client_confirmed, execute_plan};

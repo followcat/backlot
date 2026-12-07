@@ -47,6 +47,13 @@ pub(super) fn map(
             answers: Vec::new(),
         }),
         Cmd::Card(CardCmd::Show { id }) => MappedCmd::Action(ReqAction::CardShow { id: *id }),
+        Cmd::Hollywood(HollywoodCmd::Show { seq }) => {
+            super::remote_doc_map_reads::hollywood_show(*seq)
+        }
+        Cmd::ReportShow { file } => super::remote_doc_map_reads::report_show(common, env, file)?,
+        Cmd::Records { json, all, kind } => {
+            super::remote_doc_map_reads::records(common, env, *json, *all, kind.as_deref())
+        }
         Cmd::Card(CardCmd::Apply { id }) => MappedCmd::Action(ReqAction::CardApply { id: *id }),
         Cmd::Card(CardCmd::Cancel { id, reason }) => MappedCmd::Action(ReqAction::CardCancel {
             id: *id,
