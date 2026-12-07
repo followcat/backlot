@@ -192,7 +192,7 @@ impl App {
             return;
         };
         let machines = self.panel_summaries();
-        let status = hollywood::status_of(&self.view);
+        let status = self.hollywood_status();
         let waits = hollywood::waiting_items(&machines, &status);
         let Some(wait) = waits.iter().find(|w| w.target() == selected) else {
             return;
@@ -207,6 +207,7 @@ impl App {
             .unwrap_or_else(|| hollywood::default_chip_index(wait, &chips))
             .min(chips.len() - 1);
         let next = (cur as isize + delta).clamp(0, chips.len() as isize - 1) as usize;
+        drop(status);
         self.hollywood.chip_index = Some(next);
     }
 
@@ -298,10 +299,10 @@ impl App {
 
     pub(super) fn hollywood_keep_target_visible(&mut self, target: &Target) {
         let machines = self.panel_summaries();
-        let status = hollywood::status_of(&self.view);
+        let status = self.hollywood_status();
         let band_rect = self.hollywood_band_rect();
         let opts = self.hollywood_layer_opts();
-        self.hollywood.frame_scroll = hollywood::reveal_target_scroll(
+        let next_scroll = hollywood::reveal_target_scroll(
             band_rect,
             &machines,
             &status,
@@ -312,6 +313,8 @@ impl App {
             opts,
             &self.shell.palette,
         );
+        drop(status);
+        self.hollywood.frame_scroll = next_scroll;
     }
 
     /// Keep the selected waiting row inside the drawn window.

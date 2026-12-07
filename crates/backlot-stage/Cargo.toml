@@ -22,3 +22,4 @@ tokio = { workspace = true, features = ["test-util"] }
 
 [target.'cfg(unix)'.dependencies]
 libc.workspace = true
+signal-hook = "0.3"

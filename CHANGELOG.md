@@ -10,6 +10,19 @@ v0.1.20), see [hc-tui's changelog](https://github.com/followcat/hc-tui/blob/main
 
 ## Unreleased
 
+### Added
+
+- **The server publishes a `backlot-lease` document on its core**, renewed every 5 s with a 20 s TTL and
+  expired at once on `SIGTERM` or `SIGINT`. Clients count a machine's server as running while that lease
+  is valid, so a server run by systemd outside any terminal no longer shows as stopped, and an idle
+  client notices a killed server within about 20 s.
+
+### Changed
+
+- **`backlot server service --write` writes a sturdier unit:** an explicit `PATH`, an `ExecStartPre` that
+  starts the session's `hc` core first, and `KillMode=process`. Run `--write` again and reload systemd
+  to pick it up.
+
 ## 0.6.35 — 2026-12-08
 
 ### Added

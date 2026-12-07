@@ -5,11 +5,15 @@
 
 use std::fs;
 
-use backlot_model::req_wire::{MAX_RESULT_BYTES, ReadView, ReqAction};
+use backlot_model::EventBy;
+use backlot_model::hollywood::{HollywoodKind, NewHollywoodEvent};
+use backlot_model::req_wire::{MAX_RESULT_BYTES, ReadView, ReqAction, parse_action_value};
 use serde_json::Value;
 
 use crate::args;
-use crate::cli_testkit::{CAST_TOML, fixture, ok, scratch, shared_repo};
+use crate::cli::Env;
+use crate::cli_testkit::{CAST_TOML, Scratch, fixture, ok, scratch, shared_repo};
+use crate::doc_dispatch::dispatch_action;
 use crate::hwood_tests::argv_ok;
 use crate::remote_doc_cli::{MappedCmd, map_cmd};
 use crate::remote_doc_studio_tests::Harness;
@@ -70,17 +74,8 @@ fn the_readers_commands_map_to_read_views() {
 
 #[test]
 fn a_design_discussion_past_the_ack_cap_reads_whole_over_the_server() {
-    let (scratch, env) = scratch();
-    let repo = shared_repo(&scratch);
-    let cast = fixture(&scratch, "cast.toml", CAST_TOML);
-    ok(
-        &env,
-        &format!(
-            "studio new --title Shop --repo {} --cast {cast}",
-            repo.display()
-        ),
-    );
-    let design = store::studio_dir(&scratch.dir, "acme-shop").join("design");
+    let (scratch, env, sdir) = setup_acme();
+    let design = sdir.join("design");
     fs::create_dir_all(&design).unwrap();
     let body: String = (0..4000)
         .map(|i| format!("- 设计 point {i}: \"quoted\" detail\n"))
@@ -178,4 +173,219 @@ fn status_records_and_hollywood_entries_read_as_they_do_locally() {
         )
         .unwrap();
     assert_eq!(records, ok(&env, "records --json"));
+}
+
+#[test]
+fn reader_mapping_boundaries_and_caller_gate_refuse_non_user_and_all() {
+    let (_scratch, env) = scratch();
+    let parse_map = |line: &str| {
+        let words: Vec<String> = line.split(' ').map(str::to_owned).collect();
+        let (common, cmd) = args::parse(&words).unwrap();
+        map_cmd(&common, &cmd, &env, None)
+    };
+
+    for line in [
+        "records --all",
+        "records --all --json",
+        "status --all",
+        "design show --studio acme-shop",
+    ] {
+        assert!(
+            matches!(parse_map(line).unwrap(), MappedCmd::Unsupported),
+            "{line} must stay MappedCmd::Unsupported"
+        );
+    }
+
+    for line in [
+        "hollywood show 7 --as producer",
+        "report show --studio acme-shop --file reports/x.md --as producer",
+        "msg show 1 --studio acme-shop --as producer",
+        "status --studio acme-shop --as producer",
+        "records --studio acme-shop --as producer",
+    ] {
+        let err = match parse_map(line) {
+            Err(err) => err,
+            Ok(_) => panic!("non-user read was not refused: {line}"),
+        };
+        assert!(
+            err.message().contains("expected user"),
+            "{line}: {}",
+            err.message()
+        );
+    }
+}
+
+fn setup_acme() -> (Scratch, Env, std::path::PathBuf) {
+    let (scratch, env) = scratch();
+    let repo = shared_repo(&scratch);
+    let cast = fixture(&scratch, "cast.toml", CAST_TOML);
+    let cmd = format!(
+        "studio new --title Shop --repo {} --cast {cast}",
+        repo.display()
+    );
+    ok(&env, &cmd);
+    let sdir = store::studio_dir(&scratch.dir, "acme-shop");
+    (scratch, env, sdir)
+}
+
+fn append_hw_report(hdir: &std::path::Path, headline: &str, rel: &str) -> u64 {
+    store::append_hollywood(hdir, |_, _| {
+        Ok::<_, std::convert::Infallible>(store::HPending {
+            event: NewHollywoodEvent::new(
+                EventBy::role("hollywood"),
+                HollywoodKind::Reported {
+                    headline: headline.into(),
+                    body: Some(rel.into()),
+                    ask: false,
+                },
+            ),
+            files: Vec::new(),
+        })
+    })
+    .unwrap()
+    .seq
+}
+
+fn report_view(studio: &str, file: &str) -> ReadView {
+    ReadView::ReportShow {
+        studio: studio.into(),
+        file: file.into(),
+    }
+}
+
+fn msg_view(studio: &str, seq: u64) -> ReadView {
+    ReadView::MsgShow {
+        studio: studio.into(),
+        seq,
+        json: false,
+    }
+}
+
+fn status_view(studio: &str) -> ReadView {
+    ReadView::Status {
+        studio: studio.into(),
+        json: false,
+        full: false,
+    }
+}
+
+fn records_view(studio: &str) -> ReadView {
+    ReadView::Records {
+        studio: studio.into(),
+        json: false,
+        kind: None,
+    }
+}
+
+#[test]
+fn server_mode_readers_append_no_ledger_events() {
+    let (scratch, env, sdir) = setup_acme();
+    for (rel, text) in [
+        ("reports/x.md", "report body\n"),
+        ("design/v6-final.md", "# Design v6\n"),
+        ("plan/1-plan.md", "# Plan one\n"),
+    ] {
+        let path = sdir.join(rel);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text).unwrap();
+    }
+    ok(
+        &env,
+        "tell producer --studio acme-shop --text check-delivery --as user",
+    );
+    let evs = store::load_events(&sdir).unwrap().0;
+    let (msg_seq, studio_events) = (evs.last().unwrap().seq, evs.len());
+    let hdir = store::hollywood_dir(&scratch.dir);
+    fs::create_dir_all(hdir.join("reports")).unwrap();
+    fs::write(hdir.join("reports/viewer.md"), "hollywood body\n").unwrap();
+    let hw_seq = append_hw_report(&hdir, "hollywood headline", "reports/viewer.md");
+    let hw_events = store::load_hevents(&hdir).unwrap().0.len();
+
+    let mut harness = Harness::start(&env);
+    let hw_want = argv_ok(
+        &env,
+        &["hollywood", "show", &hw_seq.to_string(), "--as", "user"],
+    );
+    for (view, want) in [
+        (ReadView::HollywoodShow { seq: hw_seq }, hw_want),
+        (
+            report_view("acme-shop", "reports/x.md"),
+            "report body\n".into(),
+        ),
+        (
+            report_view("acme-shop", "design/v6-final.md"),
+            "# Design v6\n".into(),
+        ),
+        (
+            report_view("acme-shop", "plan/1-plan.md"),
+            "# Plan one\n".into(),
+        ),
+        (
+            msg_view("acme-shop", msg_seq),
+            ok(&env, &format!("msg show {msg_seq}")),
+        ),
+        (status_view("acme-shop"), ok(&env, "status")),
+        (records_view("acme-shop"), ok(&env, "records")),
+    ] {
+        let got = harness.run(&read(view.clone()), false).unwrap();
+        assert_eq!(got, want, "{view:?}");
+    }
+
+    assert_eq!(store::load_events(&sdir).unwrap().0.len(), studio_events);
+    assert_eq!(store::load_hevents(&hdir).unwrap().0.len(), hw_events);
+}
+
+#[test]
+fn server_mode_reader_dispatch_refuses_containment_escapes() {
+    let (scratch, env, sdir) = setup_acme();
+    fs::create_dir_all(sdir.join("reports")).unwrap();
+    let secret = scratch.dir.join("secret.txt");
+    fs::write(&secret, "do not read\n").unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&secret, sdir.join("reports/link.md")).unwrap();
+
+    let hdir = store::hollywood_dir(&scratch.dir);
+    fs::create_dir_all(hdir.join("reports")).unwrap();
+    #[cfg(unix)]
+    let hostile_seq = {
+        std::os::unix::fs::symlink(&secret, hdir.join("reports/link.md")).unwrap();
+        append_hw_report(&hdir, "hostile", "reports/link.md")
+    };
+
+    let mut cases = vec![
+        report_view("acme-shop", "../secret.txt"),
+        report_view("acme-shop", "reports/../secret.txt"),
+        report_view("acme-shop", "reports/nul\0.md"),
+        report_view("acme-shop", "/home/user/secret.txt"),
+        report_view("bad$name", "reports/x.md"),
+        msg_view("bad$name", 1),
+        status_view("bad$name"),
+        records_view("bad$name"),
+    ];
+    #[cfg(unix)]
+    cases.extend([
+        report_view("acme-shop", "reports/link.md"),
+        ReadView::HollywoodShow { seq: hostile_seq },
+    ]);
+
+    for view in &cases {
+        let wire = serde_json::to_value(read(view.clone())).unwrap();
+        let parsed = parse_action_value(&wire)
+            .unwrap_or_else(|e| panic!("wire read rejected before dispatch: {e}"));
+        let err = dispatch_action(&scratch.dir, &env, parsed).unwrap_err();
+        assert!(
+            !err.message().contains("do not read"),
+            "leaked secret for {view:?}: {}",
+            err.message()
+        );
+    }
+
+    #[cfg(unix)]
+    {
+        let mut harness = Harness::start(&env);
+        let err = harness
+            .run(&read(report_view("acme-shop", "reports/link.md")), false)
+            .unwrap_err();
+        assert!(!err.message().contains("do not read"), "{}", err.message());
+    }
 }

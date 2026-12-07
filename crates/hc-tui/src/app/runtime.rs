@@ -376,6 +376,7 @@ impl App {
                     dirty |= self.pane_retry(now);
                     dirty |= self.expire_image_read(now);
                     dirty |= self.install_tick(now);
+                    dirty |= self.tick_lease_expiry(now);
                     kind = WakeKind::Deadline;
                 }
             }

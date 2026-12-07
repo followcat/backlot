@@ -337,6 +337,14 @@ pub struct App {
     /// Machines whose `stage stop` is a restart's first half — the
     /// `Ok` reply chains `stage start`.
     stage_restart_pending: std::collections::BTreeSet<Option<String>>,
+    /// One-shot timer armed to `renewed_ms + ttl_ms + 50 ms` whenever any
+    /// machine's stage liveness relies solely on a `backlot-lease` doc.
+    lease_expiry_deadline: Option<Instant>,
+    /// `(wall_ms, instant)` anchor when `sched.clock` is `Clock::Tokio`,
+    /// keeping `lease_now_ms()` aligned with `tokio::time::advance`.
+    lease_clock_base: Option<(u64, Instant)>,
+    #[cfg(test)]
+    lease_clock_override_ms: Option<u64>,
     /// W1: each machine's cached `backlot studio list --json` — the
     /// left machines tree lists studios whose stage is down (or whose
     /// document is missing).

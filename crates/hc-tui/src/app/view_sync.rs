@@ -153,6 +153,7 @@ impl App {
         // for its ledger's studios — cached, refreshed at most every
         // 30 s and on every stage change.
         self.sync_studio_index();
+        self.sync_lease_expiry_deadline();
         // S1: a stage start's focus is owed — keep the remembered
         // focus or move off the opening page, never the stage log.
         self.land_after_stage_start();
