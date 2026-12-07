@@ -10,6 +10,8 @@ v0.1.20), see [hc-tui's changelog](https://github.com/followcat/hc-tui/blob/main
 
 ## Unreleased
 
+## 0.6.36 — 2026-12-08
+
 ### Added
 
 - **The server publishes a `backlot-lease` document on its core**, renewed every 5 s with a 20 s TTL and
