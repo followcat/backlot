@@ -12,6 +12,21 @@ v0.1.20), see [hc-tui's changelog](https://github.com/followcat/hc-tui/blob/main
 
 ### Added
 
+- **The server publishes a `backlot-lease` document on its core**, renewed every 5 s with a 20 s TTL and
+  expired at once on `SIGTERM` or `SIGINT`. Clients count a machine's server as running while that lease
+  is valid, so a server run by systemd outside any terminal no longer shows as stopped, and an idle
+  client notices a killed server within about 20 s.
+
+### Changed
+
+- **`backlot server service --write` writes a sturdier unit:** an explicit `PATH`, an `ExecStartPre` that
+  starts the session's `hc` core first, and `KillMode=process`. Run `--write` again and reload systemd
+  to pick it up.
+
+## 0.6.35 — 2026-12-08
+
+### Added
+
 - **Candidates and tasks can carry a difficulty tier.** A `[[candidates]]` entry takes `tier = "lead"` or
   `"support"`, and a `task.tier` ledger event records a task's tier before its first cast. A support-tier
   candidate is refused on a lead-tier task unless the cast records an override with a reason. This is the

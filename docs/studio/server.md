@@ -13,6 +13,10 @@ second local `backlot-server` or legacy `backlot-stage` runs alongside it.
 - `backlot server run` acquires `server.lock` with `flock(2)` and maintains a liveness lease
   (`server-lease.json`, renewed every 5 s while active). On a crash, the OS releases the `flock`,
   so a stale `server-lease.json` never blocks restart.
+- The server also publishes the same lease on its core as the `backlot-lease` document (session,
+  pid, renewal time and a 20 s TTL), written at start and on every 5 s renewal. On `SIGTERM` or
+  `SIGINT` it writes a zero TTL to both the file and the document before it exits, so clients see
+  the stop at once instead of after the TTL.
 - `backlot studio new` is local-only in Phase 1; passing `--remote` refuses:
   - `"remote studio placement is Phase 2; create studios on the server host"`
 
@@ -59,8 +63,16 @@ socket reads and tripping the `hc` core's 30 s subscriber write timeout.
 
 ### Client start of a stopped server
 
-When `hc-tui` connects to a local or remote machine (`--remote`) whose `backlot-server` /
-`backlot-stage` terminal is down, it checks that core's state directory for `server-pointer.json`
+A machine's server or stage counts as running while its `backlot-server` / `backlot-stage`
+terminal is live, or while its core holds an unexpired `backlot-lease` (on this machine's own core,
+also only while that session holds `server.lock`). The lease covers a server that systemd runs
+outside any terminal. A missing, malformed or expired lease, a TTL above 60 s, or a renewal time
+more than 5 s in the client's future counts as not running. After a `SIGKILL` the lease simply
+runs out: an idle client redraws when it does, within about 20 s, and a local client sees the
+released `server.lock` at its next redraw.
+
+When `hc-tui` connects to a local or remote machine (`--remote`) whose server or stage is not
+running, it checks that core's state directory for `server-pointer.json`
 (locally on disk, and over `machine.exec` for connected remote machines). On a server-managed core:
 
 - The Call Sheet, Lot, Strip, Opening Card, menus, notifications, and stopped toast label the
@@ -369,4 +381,14 @@ backlot server service --write --session backlot
 (or `backlot-server-<s>.service` when `--session` differs from `backlot`) configured with
 `Restart=always`, `RestartSec=2`, and `ExecStart=<backlot> server run --session <s>`, and prints
 the `systemctl --user daemon-reload` and `systemctl --user enable --now ...` commands without
-running `systemctl`.
+running `systemctl`. The unit also sets:
+
+- `Environment="PATH=..."`: the directory of the `backlot` binary, `~/.local/bin`, `/usr/local/bin`,
+  `/usr/bin` and `/bin`, so the service finds `hc` and the agent CLIs without a login shell.
+- `ExecStartPre=/usr/bin/env HC_SESSION=<s> hc server start`, which starts the session's core if it
+  is not running and returns at once if it is.
+- `KillMode=process`, so stopping or restarting the unit signals only the server process; anything
+  else in the unit's control group, such as a check still running, is left alone.
+
+Session names must match `[A-Za-z0-9_.-]{1,48}`. An existing unit keeps its old text until you run
+`--write` again and reload systemd.
