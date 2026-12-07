@@ -263,7 +263,7 @@ async fn stage_only_work_sessions_hooks_and_the_threshold_block_auto_parking() {
         crate::checkwork::Running::for_test(
             Box::new(NeverChild),
             NOW + 10_000,
-            PathBuf::from("/tmp/devin-studio-park/check-tree"),
+            PathBuf::from("/nonexistent/backlot-park-test/check-tree"),
         ),
     );
     assert_blocked(&stage, &state, "stage check");
@@ -276,7 +276,7 @@ async fn stage_only_work_sessions_hooks_and_the_threshold_block_auto_parking() {
             studio: STUDIO.into(),
             source_seq: 2,
             argv: vec!["git".into(), "push".into()],
-            sdir: PathBuf::from("/tmp/devin-studio-park/studio"),
+            sdir: PathBuf::from("/nonexistent/backlot-park-test/studio"),
             child: Box::new(NeverChild),
             timeout_ms: NOW + 10_000,
             term_ms: None,
@@ -348,7 +348,7 @@ async fn park_after_zero_never_appends() {
     quiet_stage(&stage);
     let mut state = quiet_state();
     state.studio.as_mut().unwrap().park_after_s = 0;
-    let missing = PathBuf::from("/tmp/devin-studio-park/no-such-studio");
+    let missing = PathBuf::from("/nonexistent/backlot-park-test/no-such-studio");
     assert!(
         !park::pass(&stage, STUDIO, &missing, &state, NOW).unwrap(),
         "a zero setting must return before any ledger write"
