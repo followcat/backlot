@@ -119,6 +119,15 @@ impl Stage {
         );
         let hook_capture_on = self.resolve_design_cfg(dir).hook_capture;
         let use_hook_capture = hook_capture_on && uses_prompt_hook;
+        let now_ms = self
+            .screens
+            .borrow()
+            .get(&(studio.to_string(), "producer".to_string()))
+            .map(|s| s.at_ms);
+        let waiting_settled = signals::waiting_settled(signal_tail, session_id, work, now_ms);
+        let prompt_settled = prompt_sig.is_some_and(|ts| {
+            signals::prompt_after_settled_turn(signal_tail, session_id, runner, ts)
+        });
 
         let mut should_ingest_hook = false;
         let mut should_skip_hook = false;
@@ -142,7 +151,10 @@ impl Stage {
                     should_skip_hook = true;
                 } else if use_hook_capture {
                     should_ingest_hook = true;
-                } else if uses_prompt_hook && prompt_sig.is_some_and(|ts| ts > waiting_since) {
+                } else if uses_prompt_hook
+                    && prompt_settled
+                    && prompt_sig.is_some_and(|ts| ts > waiting_since)
+                {
                     should_mark_pending = true;
                 }
                 map.insert(
@@ -152,7 +164,7 @@ impl Stage {
                         round: d.round,
                         summary_seq,
                         prompt_ts: baseline_prompt,
-                        waiting_seen: work == Work::Waiting,
+                        waiting_seen: waiting_settled,
                         prev_work: Some(work),
                         seen_touch_seq: touch_seq,
                         tainted,
@@ -174,12 +186,13 @@ impl Stage {
                     w.prompt_ts = Some(w.prompt_ts.map_or(ts, |old| old.max(ts)));
                 }
                 if w.tainted || in_flight_send {
-                    w.tainted_saw_working |= work == Work::Working;
+                    w.tainted_saw_working |=
+                        work == Work::Working || (new_prompt && prompt_settled);
                     should_skip_hook = true;
                     if !in_flight_send
-                        && work == Work::Waiting
+                        && waiting_settled
                         && (w.tainted_saw_working
-                            || new_prompt
+                            || (new_prompt && prompt_settled)
                             || w.prev_work == Some(Work::Blocked))
                     {
                         w.tainted = false;
@@ -189,14 +202,16 @@ impl Stage {
                 } else if use_hook_capture {
                     should_ingest_hook = true;
                 } else {
-                    let untainted_turn = (uses_prompt_hook && new_prompt)
+                    let untainted_turn = (uses_prompt_hook && new_prompt && prompt_settled)
                         || (w.waiting_seen && work == Work::Working);
                     if untainted_turn {
                         should_mark_pending = true;
                     }
                 }
-                w.waiting_seen = work == Work::Waiting;
-                w.prev_work = Some(work);
+                w.waiting_seen = waiting_settled;
+                if !(w.tainted && work == Work::Waiting && !waiting_settled) {
+                    w.prev_work = Some(work);
+                }
             }
         }
 

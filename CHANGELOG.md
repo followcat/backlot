@@ -10,6 +10,28 @@ v0.1.20), see [hc-tui's changelog](https://github.com/followcat/hc-tui/blob/main
 
 ## Unreleased
 
+### Added
+
+- **Candidates and tasks can carry a difficulty tier.** A `[[candidates]]` entry takes `tier = "lead"` or
+  `"support"`, and a `task.tier` ledger event records a task's tier before its first cast. A support-tier
+  candidate is refused on a lead-tier task unless the cast records an override with a reason. This is the
+  ledger groundwork: no command writes `task.tier` yet, so casting behaves as before until one does.
+
+### Changed
+
+- **Studio lists and the default cast for a new studio read ledgers through the cached studio state**
+  instead of reading and replaying every ledger again, so `studio list` with many archived studios is
+  faster.
+
+### Fixed
+
+- **An agy role's question or design summary is not taken as answered while its own turn goes on.** On
+  top of 0.6.34, a turn boundary must hold for half a second before the role counts as waiting, and a new
+  message right after a tool step is not read as the person's answer.
+- **Stale terminal records of a running studio are cleared.** A record left by a role that was replaced,
+  closed or is no longer wanted used to stay until the studio finished. The stage now clears it while the
+  studio runs: after any role start, stop or loss, and every 15 ticks in case the core restarted.
+
 ## 0.6.34 — 2026-12-07
 
 ### Fixed

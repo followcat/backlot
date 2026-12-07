@@ -63,6 +63,7 @@ fn state_with_task() -> StudioState {
             paused_from: None,
             rework_rounds: 0,
             priority: Priority::Normal,
+            tier: None,
             cast: None,
             casts: Vec::new(),
             deliveries: Vec::new(),

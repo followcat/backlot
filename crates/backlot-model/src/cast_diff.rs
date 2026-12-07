@@ -165,12 +165,14 @@ pub fn label(actor: &ActorIdentity) -> String {
 }
 
 fn candidate_label(c: &Candidate) -> String {
-    let base = label(&c.actor());
-    if c.long_job {
-        format!("{base}, long_job")
-    } else {
-        base
+    let mut out = label(&c.actor());
+    if let Some(tier) = c.tier {
+        out.push_str(&format!(", tier {tier}"));
     }
+    if c.long_job {
+        out.push_str(", long_job");
+    }
+    out
 }
 
 fn check_label(c: &CheckDecl) -> String {

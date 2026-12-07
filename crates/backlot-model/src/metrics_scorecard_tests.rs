@@ -54,6 +54,7 @@ fn cast(id: &str, name: &str, tag: &str) -> EventKind {
         candidate: name.into(),
         actor: actor(tag),
         reason: "picked".into(),
+        tier_override: false,
         priority: None,
     }
 }

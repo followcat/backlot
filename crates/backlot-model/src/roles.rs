@@ -219,6 +219,15 @@ pub fn check(state: &StudioState, new: &NewEvent) -> Result<(), Refusal> {
             Err(cannot(role, who_can(&new.kind)))
         };
     }
+    // Task tiering is creation/casting metadata: the same people who
+    // may create and cast a task, and never the stage automation.
+    if let EventKind::TaskTier { .. } = &new.kind {
+        return if matches!(role, "user" | "producer" | "director") {
+            Ok(())
+        } else {
+            Err(cannot(role, who_can(&new.kind)))
+        };
+    }
     // `task.checked` is the stage's own word — the actor's `--check`
     // stays actor-reported on `task.delivered`, never here.
     if let EventKind::TaskChecked { .. } = &new.kind {
@@ -442,6 +451,7 @@ fn who_can(kind: &EventKind) -> &'static str {
             ..
         } => "the task's own actor or a person",
         EventKind::TaskCreated { .. }
+        | EventKind::TaskTier { .. }
         | EventKind::TaskCast { .. }
         | EventKind::TaskState { .. }
         | EventKind::TaskReviewed { .. }

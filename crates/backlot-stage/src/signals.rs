@@ -114,10 +114,9 @@ impl Signal {
     pub fn work(&self) -> Option<Work> {
         match self.event.as_str() {
             "PermissionRequest" => Some(Work::Blocked),
-            "UserPromptSubmit" | "PreToolUse" | "PostToolUse" | "PostToolUseFailure" => {
-                Some(Work::Working)
-            }
-            "Stop" | "StopFailure" => Some(Work::Waiting),
+            "UserPromptSubmit" | "ModelStep" | "PreToolUse" | "PostToolUse"
+            | "PostToolUseFailure" => Some(Work::Working),
+            "PostInvocation" | "Stop" | "StopFailure" => Some(Work::Waiting),
             "Notification" => match self.notification_type.as_deref() {
                 Some("permission_prompt") => Some(Work::Blocked),
                 Some("idle_prompt") => Some(Work::Waiting),
@@ -313,10 +312,7 @@ pub fn last_prompt_submit(tail: &str, session_id: &str) -> Option<Signal> {
     tail.lines()
         .rev()
         .filter_map(|line| parse(line, session_id))
-        .find(|s| {
-            (s.event == "UserPromptSubmit" || s.event == "PreInvocation")
-                && s.invocation.is_none_or(|n| n == 0)
-        })
+        .find(Signal::is_prompt_submit)
 }
 
 /// `true` for a line that is (or was) a permission prompt: the
@@ -326,6 +322,20 @@ impl Signal {
         self.event == "PermissionRequest"
             || (self.event == "Notification"
                 && self.notification_type.as_deref() == Some("permission_prompt"))
+    }
+
+    fn is_prompt_submit(&self) -> bool {
+        matches!(self.event.as_str(), "UserPromptSubmit" | "PreInvocation")
+            && self.invocation.is_none_or(|n| n == 0)
+    }
+
+    fn is_mid_turn_step(&self) -> bool {
+        (self.event == "UserPromptSubmit" && self.invocation.is_some_and(|n| n > 0))
+            || self.event == "ModelStep"
+    }
+
+    fn is_post_invocation(&self) -> bool {
+        self.event == "PostInvocation" || (self.event == "Stop" && self.invocation.is_some())
     }
 }
 
@@ -341,6 +351,79 @@ fn first_event(tail: &str, session_id: &str) -> Option<Signal> {
 /// trailing `idle_prompt` chime cannot shadow the `Stop` it follows.
 pub(crate) fn last_non_notification(tail: &str, session_id: &str) -> Option<Signal> {
     first_event(tail, session_id)
+}
+
+/// Settle window for an `agy` `PostInvocation` hook before treating
+/// `Waiting` as a real turn end rather than a mid-turn step boundary.
+pub(crate) const POST_INVOCATION_SETTLE_MS: u64 = 500;
+
+/// True when `work` is `Waiting` on a settled turn boundary (not an
+/// unsettled `PostInvocation` pause mid-turn).
+pub(crate) fn waiting_settled(
+    tail: Option<&str>,
+    session_id: Option<&str>,
+    work: Work,
+    now_ms: Option<u64>,
+) -> bool {
+    if work != Work::Waiting {
+        return false;
+    }
+    let Some(sig) = session_id
+        .zip(tail)
+        .and_then(|(sid, t)| last_non_notification(t, sid))
+    else {
+        return true;
+    };
+    if sig.is_post_invocation() {
+        return now_ms.is_some_and(|now| now.saturating_sub(sig.ts_ms) > POST_INVOCATION_SETTLE_MS);
+    }
+    true
+}
+
+/// True when a turn-start `UserPromptSubmit` (`invocation` `0` or absent) /
+/// `PreInvocation` signal at `prompt_ts` follows a settled turn boundary
+/// (e.g. `Stop` without `invocation`, `StopFailure`, or a stale `>500 ms`
+/// `PostInvocation` / `Stop` with `invocation`) rather than an `agy` mid-turn step.
+pub(crate) fn prompt_after_settled_turn(
+    tail: Option<&str>,
+    session_id: Option<&str>,
+    runner: &str,
+    prompt_ts: u64,
+) -> bool {
+    let Some((sid, tail)) = session_id.zip(tail) else {
+        return true;
+    };
+    let mut matched = false;
+    let mut prev: Option<Signal> = None;
+    for sig in tail.lines().rev().filter_map(|line| parse(line, sid)) {
+        if !matched {
+            if sig.ts_ms == prompt_ts && sig.is_prompt_submit() {
+                matched = true;
+            }
+            continue;
+        }
+        if sig.event == "Notification" {
+            continue;
+        }
+        prev = Some(sig);
+        break;
+    }
+    let Some(prev) = prev else {
+        return true;
+    };
+    if prev.is_post_invocation() {
+        return prompt_ts.saturating_sub(prev.ts_ms) > POST_INVOCATION_SETTLE_MS;
+    }
+    if runner == "agy"
+        && (prev.is_mid_turn_step()
+            || matches!(
+                prev.event.as_str(),
+                "PreToolUse" | "PostToolUse" | "PostToolUseFailure"
+            ))
+    {
+        return false;
+    }
+    true
 }
 
 /// The request the role is still waiting on: the first

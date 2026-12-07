@@ -218,6 +218,7 @@ fn studio_with_limit(dir: &Path, stall_limit_s: u32) {
                         model: "plain".into(),
                         effort: Some("high".into()),
                         permission_profile: "standard".into(),
+                        tier: None,
                         long_job: false,
                     }],
                     rework_cap: 2,
@@ -263,6 +264,7 @@ fn running_task(dir: &Path) {
             candidate: "actor-a".into(),
             actor: actor(),
             reason: "picked".into(),
+            tier_override: false,
             priority: None,
         },
     ] {

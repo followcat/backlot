@@ -268,6 +268,7 @@ fn start_audit(
                         candidate: "supervisor".into(),
                         actor: sup_actor,
                         reason: format!("supervise {} delivery {}", bt.id, live_pending.delivery),
+                        tier_override: false,
                         priority: Some(bt.priority),
                     },
                 ),

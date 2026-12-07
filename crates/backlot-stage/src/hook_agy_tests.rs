@@ -665,3 +665,109 @@ fn agy_hook_routes_to_env_signals_file_and_falls_back_to_file_arg() {
         Some(Work::Working)
     );
 }
+
+#[test]
+fn agy_signals_distinguish_continuation_and_post_invocation_via_invocation() {
+    let (s, env) = scratch();
+    let sig = s.files.join("signals.jsonl");
+    let args = vec![
+        "--runner".into(),
+        "agy".into(),
+        "--file".into(),
+        sig.to_string_lossy().into_owned(),
+    ];
+
+    let out = run_agy(
+        &args,
+        &env,
+        &s.files,
+        r#"{"conversationId":"conv-s6","hookEventName":"PreInvocation","invocationNum":0,"lastUserInput":"first turn"}"#,
+    );
+    assert!(out.is_empty());
+    let first = last_work(&sig, "conv-s6").unwrap();
+    assert_eq!(first.event, "UserPromptSubmit");
+    assert_eq!(first.invocation, Some(0));
+    assert_eq!(first.work(), Some(Work::Working));
+    let tail = std::fs::read_to_string(&sig).unwrap();
+    let first_prompt_ts = signals::last_prompt_submit(&tail, "conv-s6").unwrap().ts_ms;
+
+    std::thread::sleep(Duration::from_millis(2));
+    let out = run_agy(
+        &args,
+        &env,
+        &s.files,
+        r#"{"conversationId":"conv-s6","hookEventName":"PostInvocation","invocationNum":0,"cwd":"/home/user/repo"}"#,
+    );
+    assert!(out.is_empty());
+    let post = last_work(&sig, "conv-s6").unwrap();
+    assert_eq!(post.event, "Stop");
+    assert_eq!(post.invocation, Some(0));
+    assert_eq!(post.work(), Some(Work::Waiting));
+    let tail = std::fs::read_to_string(&sig).unwrap();
+    assert!(!signals::waiting_settled(
+        Some(&tail),
+        Some("conv-s6"),
+        Work::Waiting,
+        Some(post.ts_ms + 1),
+    ));
+
+    std::thread::sleep(Duration::from_millis(2));
+    let out = run_agy(
+        &args,
+        &env,
+        &s.files,
+        r#"{"conversationId":"conv-s6","hookEventName":"PreInvocation","invocationNum":1,"lastUserInput":"continuation must not repeat"}"#,
+    );
+    assert!(out.is_empty());
+    let step = last_work(&sig, "conv-s6").unwrap();
+    assert_eq!(step.event, "UserPromptSubmit");
+    assert_eq!(step.invocation, Some(1));
+    assert_eq!(step.work(), Some(Work::Working));
+    let tail = std::fs::read_to_string(&sig).unwrap();
+    assert_eq!(
+        signals::last_prompt_submit(&tail, "conv-s6").unwrap().ts_ms,
+        first_prompt_ts
+    );
+    assert!(!tail.contains("continuation must not repeat"));
+
+    std::thread::sleep(Duration::from_millis(2));
+    let out = run_agy(
+        &args,
+        &env,
+        &s.files,
+        r#"{"conversationId":"conv-s6","hookEventName":"Stop","error":""}"#,
+    );
+    assert!(out.is_empty());
+    let stop = last_work(&sig, "conv-s6").unwrap();
+    assert_eq!(stop.event, "Stop");
+    assert_eq!(stop.invocation, None);
+    assert_eq!(stop.work(), Some(Work::Waiting));
+    let tail = std::fs::read_to_string(&sig).unwrap();
+    assert!(signals::waiting_settled(
+        Some(&tail),
+        Some("conv-s6"),
+        Work::Waiting,
+        Some(stop.ts_ms + 1),
+    ));
+
+    std::thread::sleep(Duration::from_millis(2));
+    let out = run_agy(
+        &args,
+        &env,
+        &s.files,
+        r#"{"conversationId":"conv-s6","hookEventName":"PreInvocation","invocationNum":0,"lastUserInput":"second turn"}"#,
+    );
+    assert!(out.is_empty());
+    let second = last_work(&sig, "conv-s6").unwrap();
+    assert_eq!(second.event, "UserPromptSubmit");
+    assert_eq!(second.invocation, Some(0));
+    let tail = std::fs::read_to_string(&sig).unwrap();
+    assert!(signals::last_prompt_submit(&tail, "conv-s6").unwrap().ts_ms > first_prompt_ts);
+
+    assert!(crate::handoff_term::tail_has_hook_activity(
+        r#"{"ts_ms":1,"event":"UserPromptSubmit","invocation":1,"session_id":"s"}"#,
+    ));
+    assert!(crate::handoff_term::tail_has_hook_activity(
+        r#"{"ts_ms":2,"event":"Stop","invocation":0,"session_id":"s"}"#,
+    ));
+}

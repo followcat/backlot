@@ -272,6 +272,7 @@ fn single_repo_audit_worktree_checks_out_delivery_end_not_integration() {
                 permission_profile: "readonly".into(),
             },
             reason: "retry audit".into(),
+            tier_override: false,
             priority: None,
         },
     );

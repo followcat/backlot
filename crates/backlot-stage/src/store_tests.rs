@@ -50,6 +50,7 @@ fn seed_studio(dir: &Path) {
             model: "model-a".into(),
             effort: Some("high".into()),
             permission_profile: "standard".into(),
+            tier: None,
             long_job: false,
         }],
         rework_cap: 2,
@@ -293,6 +294,7 @@ fn perf_totals() -> crate::store::LedgerReadStats {
             total.cache_hits += s.cache_hits;
             total.incremental_loads += s.incremental_loads;
             total.full_loads += s.full_loads;
+            total.opens += s.opens;
             total.bytes_read += s.bytes_read;
             total.events_parsed += s.events_parsed;
             total.events_reduced += s.events_reduced;

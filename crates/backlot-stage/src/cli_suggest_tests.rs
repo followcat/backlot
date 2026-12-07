@@ -46,6 +46,7 @@ fn studio_created(repo: &str) -> EventKind {
             model: "model-a".into(),
             effort: Some("high".into()),
             permission_profile: "worktree".into(),
+            tier: None,
             long_job: false,
         }],
         rework_cap: 2,
@@ -121,6 +122,7 @@ fn seed_tasks(scratch: &Scratch, kind: &str, n: usize, start: usize) {
                 candidate: "actor-a".into(),
                 actor: actor_a(),
                 reason: "picked".into(),
+                tier_override: false,
                 priority: None,
             },
             EventKind::TaskDelivered {
@@ -281,6 +283,7 @@ fn cast_suggest_matches_across_runner_versions() {
             candidate: "actor-a".into(),
             actor: actor_a(), // the cast's identity, version unpinned
             reason: "picked".into(),
+            tier_override: false,
             priority: None,
         },
         EventKind::TaskDelivered {

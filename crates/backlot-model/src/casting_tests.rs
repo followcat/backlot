@@ -28,6 +28,7 @@ fn studio_log(_studio: &str, kind: &str, ident: &ActorIdentity, n: usize) -> Vec
                 candidate: "actor-a".into(),
                 actor: ident.clone(),
                 reason: "picked".into(),
+                tier_override: false,
                 priority: None,
             },
             EventKind::TaskDelivered {
