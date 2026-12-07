@@ -10,6 +10,8 @@ v0.1.20), see [hc-tui's changelog](https://github.com/followcat/hc-tui/blob/main
 
 ## Unreleased
 
+## 0.6.30 — 2026-12-07
+
 ### Added
 
 - **The Call Sheet reaches finished and archived studios.** `m` on the Call Sheet title, or a right-click on the
