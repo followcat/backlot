@@ -1942,10 +1942,34 @@ where
     // change or the heartbeat (`live::due`) — never every second, which
     // would make the file's age meaningless.
     let mut live_written: Option<crate::live::Live> = None;
+    let mut lease_pub = lease.is_some().then(crate::lease_doc::Publisher::default);
+    let mut shutdown = lease
+        .is_some()
+        .then(crate::shutdown_signal::ShutdownSignal::for_daemon)
+        .transpose()
+        .unwrap_or_else(|e| {
+            crate::stagelog::stage_log!("shutdown signal setup failed: {e}");
+            None
+        });
     crate::stagelog::stage_log!("live on core {}", core_id);
     loop {
-        if let Some(guard) = lease.as_deref_mut() {
-            guard.refresh_if_due();
+        if shutdown
+            .as_ref()
+            .is_some_and(crate::shutdown_signal::ShutdownSignal::is_triggered)
+        {
+            crate::lease_doc::expire_on_shutdown(
+                &stage.client,
+                lease_pub.as_ref(),
+                lease.as_deref_mut(),
+            )
+            .await;
+            break Ok(());
+        }
+        let renewed = lease
+            .as_deref_mut()
+            .is_some_and(crate::server_lock::ServerLockGuard::refresh_if_due);
+        if let (Some(pub_), Some(guard)) = (lease_pub.as_mut(), lease.as_deref()) {
+            pub_.sync_if_due(&stage.client, guard, renewed).await;
         }
         let step_started = tokio::time::Instant::now();
         step_daemon(
@@ -1966,9 +1990,19 @@ where
         }
         let wait = tokio::select! {
             biased;
-            ev = sub.events_rx.recv(), if !unsupported => WaitOutcome::Event(ev),
-            _ = tokio::time::sleep(timing.tick), if polling_only => WaitOutcome::WakeOrTick,
-            _ = tokio::time::timeout(timing.tick, sub.wake.wait()), if !polling_only => WaitOutcome::WakeOrTick,
+            _ = crate::shutdown_signal::wait_shutdown(shutdown.as_mut()) => None,
+            ev = sub.events_rx.recv(), if !unsupported => Some(WaitOutcome::Event(ev)),
+            _ = tokio::time::sleep(timing.tick), if polling_only => Some(WaitOutcome::WakeOrTick),
+            _ = tokio::time::timeout(timing.tick, sub.wake.wait()), if !polling_only => Some(WaitOutcome::WakeOrTick),
+        };
+        let Some(wait) = wait else {
+            crate::lease_doc::expire_on_shutdown(
+                &stage.client,
+                lease_pub.as_ref(),
+                lease.as_deref_mut(),
+            )
+            .await;
+            break Ok(());
         };
         req_wake |= sub.wake.take_req_wake();
         live = refresh_inventory(client, stage, live).await?;

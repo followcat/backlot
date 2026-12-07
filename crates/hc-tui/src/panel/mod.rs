@@ -32,7 +32,9 @@ mod update;
 pub(crate) use config::{
     CallSheetStart, PanelConfig, StudioKeys, StudioNav, WIDTH_MAX, WIDTH_MIN, config_path, load,
 };
-pub(crate) use data::{key as document_key, stage_running};
+pub(crate) use data::key as document_key;
+#[cfg(test)]
+pub(crate) use data::stage_running;
 pub(crate) use draw::{PanelRender, render};
 pub(crate) use remote::RemoteRunner;
 pub(crate) use row_lines::{info_line, owed_text};

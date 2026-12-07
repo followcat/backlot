@@ -38,6 +38,7 @@ mod hollywood_summary;
 pub mod hollywood_switch;
 mod hollywood_validate;
 pub mod house_rules;
+pub mod lease_wire;
 pub mod limits;
 pub mod members;
 pub mod metrics;

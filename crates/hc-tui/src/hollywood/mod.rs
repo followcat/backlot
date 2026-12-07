@@ -81,7 +81,9 @@ pub(crate) use rows::{
     HollywoodActivity, MAX_TALK_ENTRIES, Target, band_rows_with_echoes, frames, hollywood_activity,
     hollywood_asking, hollywood_reply_max_seq, hollywood_unread_count, local_summary, on_set,
 };
-pub(crate) use sheet::{Conn, Wait, conn_of, machine_label, status_of, waiting_items};
+#[cfg(test)]
+pub(crate) use sheet::status_of;
+pub(crate) use sheet::{Conn, Wait, conn_of, machine_label, waiting_items};
 pub(crate) use view::{CardView, ReaderRenderOpts, render_view_with_opts};
 #[cfg(test)]
 pub(crate) use view::{render_view, render_view_at, render_view_with_compose};

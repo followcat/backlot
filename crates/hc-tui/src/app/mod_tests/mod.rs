@@ -78,6 +78,7 @@ mod reveal_focus;
 mod review_regressions;
 mod server_client;
 mod server_doc_fake;
+mod server_lease;
 mod server_pointer_start;
 mod server_reader;
 mod server_studio_ops;

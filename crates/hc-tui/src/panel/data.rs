@@ -369,15 +369,48 @@ pub(crate) fn is_stage_terminal(term: &hc_proto::terminal::Terminal) -> bool {
 }
 
 /// Whether the inventory shows a live `backlot-stage` or `backlot-server`
-/// terminal on `machine` (`None` is this core) — the producer of its document.
-/// When it is gone the panel says so on one line but still shows the
-/// last document.
-pub(crate) fn stage_running(view: &View, machine: Option<&str>) -> bool {
+/// terminal on `machine` (`None` is this core).
+pub(crate) fn stage_terminal_live(view: &View, machine: Option<&str>) -> bool {
     view.inventory.terminals().values().any(|t| {
         matches!(t.name.as_deref(), Some("backlot-stage" | "backlot-server"))
             && t.state == "live"
             && t.address.split_once('/').map(|(m, _)| m) == machine
     })
+}
+
+/// Valid, unexpired `backlot-lease` document on `machine` at `now_ms`.
+/// Fails closed on missing, errored, null, malformed, wrong-schema,
+/// zero/excess TTL, future-skewed, or expired documents.
+pub(crate) fn valid_lease_at(
+    view: &View,
+    machine: Option<&str>,
+    now_ms: u64,
+) -> Option<backlot_model::lease_wire::ServerLeaseDoc> {
+    let key = DocKey {
+        machine: machine.map(str::to_owned),
+        name: backlot_model::lease_wire::LEASE_DOC_NAME.into(),
+    };
+    let doc = view.documents.get(&key)?;
+    if doc.error.is_some() || doc.value.is_null() {
+        return None;
+    }
+    let lease: backlot_model::lease_wire::ServerLeaseDoc =
+        serde_json::from_value(doc.value.clone()).ok()?;
+    lease.is_live_at(now_ms).then_some(lease)
+}
+
+/// Whether `machine` (`None` is this core) has a live producer at `now_ms`:
+/// either a live `backlot-stage`/`backlot-server` terminal or a valid
+/// `backlot-lease` document.
+#[cfg(test)]
+pub(crate) fn stage_running_at(view: &View, machine: Option<&str>, now_ms: u64) -> bool {
+    stage_terminal_live(view, machine) || valid_lease_at(view, machine, now_ms).is_some()
+}
+
+/// Whether `machine` (`None` is this core) has a live producer right now.
+#[cfg(test)]
+pub(crate) fn stage_running(view: &View, machine: Option<&str>) -> bool {
+    stage_running_at(view, machine, crate::update_state::now_ms())
 }
 
 /// `true` when `backlot-cat` exists on `machine`'s core (not error/null).
@@ -409,6 +442,7 @@ pub(crate) fn catalog(
 
 /// `true` when `backlot-cat` exists on the core while the server/stage
 /// terminal is gone (B2 stopped-server condition).
+#[cfg(test)]
 pub(crate) fn server_stopped(view: &View, machine: Option<&str>) -> bool {
     has_catalog_doc(view, machine) && !stage_running(view, machine)
 }
