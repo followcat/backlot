@@ -10,6 +10,14 @@ v0.1.20), see [hc-tui's changelog](https://github.com/followcat/hc-tui/blob/main
 
 ## Unreleased
 
+### Changed
+
+- **The studio you are on stands in a spotlight in the lot dock.** Its block gets a heavy, bold accent frame
+  (`┏━┓`) over a warm wash, around its lit name sign, and the other studios' frames step down to a quiet muted
+  line. Before, every frame was a similar brass and the current one was only a shade brighter. The selected
+  (`╔═╗`) and entered frames still take over while the cursor is on the studio. 16-colour terminals show a bold
+  yellow heavy frame with no wash.
+
 ## 0.6.31 — 2026-12-07
 
 ### Changed

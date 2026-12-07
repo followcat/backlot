@@ -125,8 +125,9 @@ fn expanded_block_draws_frame_people_and_state_words() {
         let (buf, hits) = draw(area, Some(&summary), &panel, Some("acme-shop"));
         let text = lines(&buf, area).join("\n");
         assert!(text.contains("✦ L O T · 1"), "w{width}: {text}");
-        assert!(text.contains("╭"), "w{width}: {text}");
-        assert!(text.contains("╰"), "w{width}: {text}");
+        // The current studio stands in the spotlight's heavy frame.
+        assert!(text.contains("┏"), "w{width}: {text}");
+        assert!(text.contains("┗"), "w{width}: {text}");
         // The id truncates with `…` at w22 — the spec's ellipsis
         // rule, not a clip.
         assert!(text.contains("acme"), "w{width}: {text}");
@@ -145,7 +146,7 @@ fn expanded_block_draws_frame_people_and_state_words() {
         // Three role-group rules separate producer / director / writer /
         // actors, plus the `InputDivider` above `› tell producer`.
         let divider_rows = (area.y..area.y + area.height)
-            .filter(|&y| buf[(area.x + 1, y)].symbol() == "├")
+            .filter(|&y| buf[(area.x + 1, y)].symbol() == "┣")
             .count();
         assert_eq!(divider_rows, 4, "w{width}");
     }
@@ -166,12 +167,12 @@ fn borders_are_honest_about_focus() {
     assert_eq!(buf[(area.x, top_y)].symbol(), "│");
     assert_eq!(buf[corner].fg, palette().accent);
     assert_eq!(buf[(area.x + 1, top_y)].symbol(), "╔");
-    // Unfocused, the resting corner (`╭`) and `bulb_warm` marquee frame return without `▌` for the current studio.
+    // Unfocused, the current studio keeps the spotlight's heavy `┏` frame, without `▌`.
     let mut unfocused = panel(PanelMode::Expanded);
     unfocused.selected = Some(Target::Studio("acme-shop".into()));
     let (buf, _) = draw(area, Some(&summary), &unfocused, Some("acme-shop"));
-    assert_eq!(buf[corner].fg, palette().elevation().bulb_warm);
-    assert_eq!(buf[(area.x + 1, top_y)].symbol(), "╭");
+    assert_eq!(buf[corner].fg, palette().accent);
+    assert_eq!(buf[(area.x + 1, top_y)].symbol(), "┏");
     let text = lines(&buf, area).join("\n");
     assert!(text.contains("▸"), "the focused studio's ▸ mark: {text}");
     assert!(!text.contains('▌'), "unfocused draws no selection: {text}");
@@ -1291,7 +1292,7 @@ fn compact_studio_names_are_bold_text_and_focused_hints_prioritize_tab_when_room
     // Blank spacer separates `acme-shop` block from the `[gamma-web, omega-done]` compact group,
     // with no blank row between the two compact rows.
     let acme_bot_y = (area.y..area.bottom())
-        .find(|&y| buf[(area.x + 1, y)].symbol() == "╰")
+        .find(|&y| matches!(buf[(area.x + 1, y)].symbol(), "╰" | "┗"))
         .unwrap();
     let gamma_y = hits
         .rows

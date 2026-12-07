@@ -233,6 +233,16 @@ fn strip_backdrop_bits(cell: &mut Cell) {
     cell.modifier = cleaned;
 }
 
+/// The warm wash under the current studio's block in the Lot: `surface`
+/// moved a tenth of the way to `accent`, so the block reads as lit
+/// without drowning its text. `None` on 16-color terminals, whose named
+/// colours give nothing to mix.
+pub(crate) fn spotlight_wash(palette: &Palette) -> Option<Color> {
+    let surface = rgb_of(palette.elevation().surface)?;
+    let accent = rgb_of(palette.accent)?;
+    Some(to_color(mix(surface, accent, 0.10)))
+}
+
 #[inline]
 pub(super) fn to_color((r, g, b): (u8, u8, u8)) -> Color {
     Color::Rgb(r, g, b)

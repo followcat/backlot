@@ -21,7 +21,7 @@ use super::draw_cards::{draw_stacked, draw_strip, draw_strip_role, draw_strip_su
 use super::draw_compact::draw_compact_studio;
 use super::draw_deco::render_lot_seam_and_header;
 use super::draw_deco_blocks::{
-    BlockWeight, draw_block_bottom, draw_divider, frame_style, is_marquee, stamp_block_sides,
+    BlockWeight, block_bg, draw_block_bottom, draw_divider, frame_style, stamp_block_sides,
 };
 use super::draw_tasks::{draw_closed_fold, draw_drawer, draw_fold, draw_task};
 use super::rows::{Row, Target};
@@ -215,13 +215,11 @@ pub(crate) fn render(
     let studio_refs = super::data::studios(machines);
     let selected_studio = super::rows_fold::selected_studio(&studio_refs, panel, current);
     let sel = selected_studio.as_ref();
-    let weight_of = |studio: &StudioKey| BlockWeight::of(panel, lot_focused, studio);
-    let marquee_of = |s: &StudioKey| is_marquee(panel, lot_focused, sel, mark, s);
+    let weight_of = |studio: &StudioKey| BlockWeight::lit(panel, lot_focused, sel, mark, studio);
     let frame_of = |studio: &StudioKey| {
         frame_style(
             lot_focused && sel == Some(studio),
-            marquee_of(studio),
-            panel.plain_chrome,
+            weight_of(studio),
             palette,
         )
     };
@@ -260,6 +258,24 @@ pub(crate) fn render(
                     | Row::Input { .. }
                     | Row::ReopenProducer { .. }
             );
+        // The spotlight's warm wash under every row of the current
+        // studio's block, borders included, before anything draws on it.
+        if let Some(owner) = row.owning_studio()
+            && !matches!(
+                row,
+                Row::CompactStudio { .. }
+                    | Row::Stacked(_)
+                    | Row::Strip { .. }
+                    | Row::StripRole { .. }
+                    | Row::StripSummary { .. }
+            )
+            && weight_of(&owner) == BlockWeight::Spotlight
+        {
+            buf.set_style(
+                rect,
+                Style::default().bg(block_bg(BlockWeight::Spotlight, palette)),
+            );
+        }
         let paints_row_bg = paints
             && !matches!(row, Row::Input { .. })
             && !(!panel.plain_chrome && matches!(row, Row::BlockTop { .. }));
@@ -388,7 +404,6 @@ pub(crate) fn render(
                     is_selected,
                     mark == Some(&key),
                     weight_of(&key),
-                    marquee_of(&key),
                     panel.plain_chrome,
                     frame_of(&key),
                     palette,
@@ -402,14 +417,7 @@ pub(crate) fn render(
             }
             Row::BlockBottom(studio) => {
                 let key = studio.key();
-                draw_block_bottom(
-                    buf,
-                    rect,
-                    weight_of(&key),
-                    frame_of(&key),
-                    marquee_of(&key),
-                    palette,
-                );
+                draw_block_bottom(buf, rect, weight_of(&key), frame_of(&key));
             }
             Row::Person { studio, role } => {
                 hits.working_drawn |= matches!(Person::of(role), Person::Working);
@@ -540,8 +548,11 @@ pub(crate) fn render(
             }
             Row::InputDivider { studio } => {
                 let key = studio.key();
-                let rule = Style::default().fg(elev.border_muted).bg(elev.surface);
-                draw_divider(buf, rect, weight_of(&key), frame_of(&key), Some(rule));
+                let weight = weight_of(&key);
+                let rule = Style::default()
+                    .fg(elev.border_muted)
+                    .bg(block_bg(weight, palette));
+                draw_divider(buf, rect, weight, frame_of(&key), Some(rule));
             }
             Row::Input { studio, .. } => {
                 let target_label = if paints {

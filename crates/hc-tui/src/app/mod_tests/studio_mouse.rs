@@ -246,7 +246,10 @@ async fn a_click_on_a_row_under_a_divider_selects_the_person() {
     let above: String = (rect.x..rect.x + rect.width)
         .map(|x| buf[(x, rect.y - 1)].symbol())
         .collect();
-    assert!(above.starts_with('├'), "a rule sits above the row: {above}");
+    assert!(
+        above.starts_with('├') || above.starts_with('┣'),
+        "a rule sits above the row: {above}"
+    );
     app.on_mouse(mouse(
         MouseEventKind::Down(MouseButton::Left),
         rect.x + 3,
