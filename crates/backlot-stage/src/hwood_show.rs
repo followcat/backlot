@@ -18,7 +18,12 @@ const MAX_BYTES: u64 = 1024 * 1024;
 /// open cleanly; appends nothing.
 pub fn show(common: &Common, env: &Env, seq: u64) -> Result<String, Fail> {
     let base = base_of(common, env)?;
-    let hdir = store::hollywood_dir(&base);
+    show_on(&base, seq)
+}
+
+/// The server/shared read: look up `<seq>` under this state base.
+pub(crate) fn show_on(base: &Path, seq: u64) -> Result<String, Fail> {
+    let hdir = store::hollywood_dir(base);
     let (events, _) = store::load_hevents(&hdir).map_err(store_fail)?;
     let event = events
         .iter()

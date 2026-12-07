@@ -174,20 +174,37 @@ fn records(
     all: bool,
     kind: Option<&str>,
 ) -> Result<String, Fail> {
-    let (names, base) = match (all, &common.studio) {
+    let (studio, resolved) = match (all, &common.studio) {
         (false, Some(name)) => {
             let name = crate::cli::check_studio_name(name)?;
-            let base = crate::cli::resolve_base(env, common, base, &name)?;
-            (vec![name], base)
+            let resolved = crate::cli::resolve_base(env, common, base, &name)?;
+            (Some(name), resolved)
         }
-        _ => (
-            store::studios(base).map_err(|e| Fail::refused(e.to_string()))?,
-            base.to_path_buf(),
-        ),
+        _ => (None, base.to_path_buf()),
     };
-    let mut logs = studio_logs(&base, &names)?;
-    if all || common.studio.is_none() {
-        logs.extend(archived_studio_logs(&base)?);
+    records_on(&resolved, studio.as_deref(), json, all, kind)
+}
+
+/// The server/shared records read under one state base. `studio: None`
+/// is the every-studio read; `all` additionally makes a pinned studio
+/// contradictory and is refused rather than silently narrowed.
+pub(crate) fn records_on(
+    base: &Path,
+    studio: Option<&str>,
+    json: bool,
+    all: bool,
+    kind: Option<&str>,
+) -> Result<String, Fail> {
+    if all && studio.is_some() {
+        return Err(Fail::usage("--all and --studio do not mix"));
+    }
+    let names = match studio {
+        Some(name) => vec![crate::cli::check_studio_name(name)?],
+        None => store::studios(base).map_err(|e| Fail::refused(e.to_string()))?,
+    };
+    let mut logs = studio_logs(base, &names)?;
+    if all || studio.is_none() {
+        logs.extend(archived_studio_logs(base)?);
     }
     let mut recs = backlot_model::records(&logs);
     // `--kind <task_kind>` keeps only that kind's rows (L3).
@@ -321,9 +338,26 @@ pub(crate) fn report_show(
     file: &Path,
     out: &mut dyn std::io::Write,
 ) -> Result<(), Fail> {
-    const MAX_BYTES: u64 = 1024 * 1024;
     let name = crate::cli::studio_name(common, env)?;
-    let dir = store::studio_dir(&crate::cli::resolve_base(env, common, base, &name)?, &name);
+    let resolved = crate::cli::resolve_base(env, common, base, &name)?;
+    let bytes = report_show_bytes(&resolved, &name, file)?;
+    out.write_all(&bytes)
+        .map_err(|e| Fail::refused(e.to_string()))
+}
+
+/// The server/shared report read under one state base, returned as
+/// UTF-8 text for the request wire. Valid UTF-8 files are byte-identical
+/// to local stdout; invalid bytes use the same lossless-as-possible
+/// replacement the other text viewers use.
+pub(crate) fn report_show_on(base: &Path, studio: &str, file: &Path) -> Result<String, Fail> {
+    let bytes = report_show_bytes(base, studio, file)?;
+    Ok(String::from_utf8_lossy(&bytes).into_owned())
+}
+
+fn report_show_bytes(base: &Path, studio: &str, file: &Path) -> Result<Vec<u8>, Fail> {
+    const MAX_BYTES: u64 = 1024 * 1024;
+    let name = crate::cli::check_studio_name(studio)?;
+    let dir = store::studio_dir(base, &name);
     let rel = report_relpath(file)?;
     let root = dir
         .canonicalize()
@@ -350,9 +384,7 @@ pub(crate) fn report_show(
             MAX_BYTES
         )));
     }
-    let mut src = std::fs::File::open(&real).map_err(|e| Fail::refused(e.to_string()))?;
-    std::io::copy(&mut src, out).map_err(|e| Fail::refused(e.to_string()))?;
-    Ok(())
+    std::fs::read(&real).map_err(|e| Fail::refused(e.to_string()))
 }
 
 /// The `--file` argument as a validated studio-relative path — the

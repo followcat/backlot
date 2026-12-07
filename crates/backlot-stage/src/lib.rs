@@ -51,6 +51,7 @@ mod doc;
 pub mod doc_client;
 pub(crate) mod doc_dedupe;
 mod doc_dispatch;
+mod doc_dispatch_reads;
 mod doc_dispatch_studio;
 pub(crate) mod doc_req;
 mod draft;
