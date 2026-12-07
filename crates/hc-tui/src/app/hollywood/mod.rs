@@ -462,5 +462,55 @@ impl App {
                 _ => {}
             }
         }
+        self.hollywood_note_waiting_pos();
+    }
+
+    /// The waiting rows in screen order — cards, asks, prompts, ready
+    /// studios — without the Hollywood rows below them.
+    fn hollywood_waiting_rows(&self) -> Vec<Target> {
+        self.hollywood_band()
+            .into_iter()
+            .filter(|t| Section::of(t) == Section::Waiting)
+            .collect()
+    }
+
+    /// Remember where the selected waiting row sits; a selection
+    /// outside the waiting rows forgets it.
+    fn hollywood_note_waiting_pos(&mut self) {
+        let Some(sel) = self.hollywood.selected.clone() else {
+            return;
+        };
+        if Section::of(&sel) != Section::Waiting {
+            self.hollywood.waiting_pos = None;
+            return;
+        }
+        if let Some(pos) = self.hollywood_waiting_rows().iter().position(|t| *t == sel) {
+            self.hollywood.waiting_pos = Some(pos);
+        }
+    }
+
+    /// On every published view: a selected waiting row that retired —
+    /// a card applied or cancelled, an ask answered — hands the
+    /// selection to the row now at its place, the next one to act on
+    /// (the last row when it was the end). The selection leaves the
+    /// waiting rows only once none is left.
+    pub(crate) fn hollywood_keep_waiting_selection(&mut self) {
+        let Some(sel) = self.hollywood.selected.clone() else {
+            return;
+        };
+        if Section::of(&sel) != Section::Waiting {
+            return;
+        }
+        let rows = self.hollywood_waiting_rows();
+        if let Some(pos) = rows.iter().position(|t| *t == sel) {
+            self.hollywood.waiting_pos = Some(pos);
+            return;
+        }
+        let Some(pos) = self.hollywood.waiting_pos else {
+            return;
+        };
+        if let Some(next) = rows.get(pos).or(rows.last()).cloned() {
+            self.hollywood_select(next);
+        }
     }
 }

@@ -27,6 +27,10 @@ v0.1.20), see [hc-tui's changelog](https://github.com/followcat/hc-tui/blob/main
 
 ### Fixed
 
+- **Approving a card on the Call Sheet moves the selection to the next item to approve.** The applied card stayed
+  selected after it left the list, so nothing was highlighted and the next key went to the first studio frame. The
+  row that takes its place is now selected (the last row when it was the end), whether a card was applied or
+  cancelled or an ask was answered; the selection leaves the waiting rows only when none is left.
 - **Finished studios no longer vanish while the stage runs.** To stay under 64 KiB, the stage's document drops
   finished studios, and the client only read the ledger's studio list when a stage was down. A busy machine's
   finished studios then showed nowhere, neither in the tree's `finished (n)` group nor anywhere else. The ledger
