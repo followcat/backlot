@@ -236,10 +236,10 @@ fn lot_38_cols_cjk_long_title_never_covered_by_bulbs_and_keeps_tail() {
     assert!(top_line.ends_with("● r1·0/0╮"), "{top_line:?}");
     assert_eq!(buf[(1, 1)].fg, elev.bulb_warm);
     assert_eq!(buf[(37, 1)].fg, elev.bulb_warm);
-    // Title capsule (`elev.raised_row`) and tail (`● r1·0/0`) never have `▪`.
+    // Title sign (`elev.bulb_warm`) and tail (`● r1·0/0`) never have `▪`.
     for x in 0..38 {
         if buf[(x, 1)].symbol() == "▪" {
-            assert_ne!(buf[(x, 1)].bg, elev.raised_row, "bulb inside chip x={x}");
+            assert_ne!(buf[(x, 1)].bg, elev.bulb_warm, "bulb inside the sign x={x}");
             assert!(x < 29, "bulb inside status tail x={x}: {top_line:?}");
         }
     }
@@ -307,7 +307,9 @@ fn lot_16_colour_plain_and_hit_map_invariants() {
     let (acme_top, acme_bot) = block_bounds(&tbuf, area, "acme-shop");
     assert_eq!(tbuf[(1, acme_top)].fg, term_elev.bulb_warm);
     assert!(tbuf[(1, acme_top)].modifier.contains(Modifier::DIM));
-    assert_eq!(tbuf[(2, acme_top)].fg, term_pal.text);
+    // The current studio's sign reverses a `bulb_warm` foreground on 16 colours.
+    assert_eq!(tbuf[(2, acme_top)].fg, term_elev.bulb_warm);
+    assert!(tbuf[(2, acme_top)].modifier.contains(Modifier::REVERSED));
     assert_eq!(tbuf[(15, acme_top)].symbol(), "▪");
     assert_eq!(tbuf[(15, acme_top)].fg, term_pal.accent);
     assert!(!tbuf[(15, acme_top)].modifier.contains(Modifier::DIM));

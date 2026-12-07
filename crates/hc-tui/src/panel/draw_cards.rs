@@ -84,7 +84,7 @@ pub(super) fn draw_stacked(
         let id_width = id_end - (rect.x + 2 + cap_pad);
         let fitted = label.fit(id_width as usize);
         if capsule {
-            let cap_style = glyphs::studio_capsule_style(palette);
+            let cap_style = glyphs::studio_sign_style(palette);
             let drawn = display_width(&fitted) as u16;
             put_text(buf, rect.x + 1, rect.y, 1, " ", cap_style);
             put_text(buf, rect.x + 2, rect.y, id_width, &fitted, cap_style);
@@ -156,7 +156,13 @@ pub(super) fn draw_strip(
         truncate_end(&studio.studio.id, label_w as usize)
     };
     if label_w > 0 {
-        let style = studio_title_style(selected, focused, palette);
+        // The studio the person is on lights up like the dock's sign,
+        // unless the lot's own cursor sits on it.
+        let style = if focused_terminal && !(selected && focused) {
+            glyphs::studio_sign_style(palette)
+        } else {
+            studio_title_style(selected, focused, palette)
+        };
         put_text(
             buf,
             rect.x + 2,
