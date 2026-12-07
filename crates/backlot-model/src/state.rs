@@ -201,7 +201,12 @@ pub struct ReviewRecord {
     pub delivery: u32,
     pub reviewer: String,
     pub verdict: Verdict,
+    #[serde(default)]
     pub conclusion: String,
+    /// `#[serde(default)]` on `conclusion` and `findings`: the default
+    /// `status --json` leaves a superseded review's conclusion and settled
+    /// reviews' findings out (only `findings_count` stays).
+    #[serde(default)]
     pub findings: Vec<Finding>,
     pub upstream_changes: Vec<UpstreamChange>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]

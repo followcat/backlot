@@ -109,9 +109,9 @@ pub(crate) fn payload_cwd(payload: &serde_json::Value) -> Option<&str> {
 }
 
 /// One signal line for the payload: `ts_ms`, the `hook_event_name`
-/// as `event`, `session_id`, the notification type and
-/// StopFailure's error type when present, and for a
-/// `PermissionRequest` the tool name plus a trimmed `tool_input`.
+/// as `event`, `session_id`, agy's `invocation` number, the
+/// notification type and StopFailure's error type when present, and
+/// for a `PermissionRequest` the tool name plus a trimmed `tool_input`.
 fn line_for(payload: &serde_json::Value, ts_ms: u64, cap: usize) -> String {
     let mut obj = serde_json::Map::new();
     obj.insert("ts_ms".into(), ts_ms.into());
@@ -135,6 +135,9 @@ fn line_for(payload: &serde_json::Value, ts_ms: u64, cap: usize) -> String {
         if let Some(input) = tool_input(payload, cap) {
             obj.insert("tool_input".into(), input);
         }
+    }
+    if let Some(n) = payload.get("invocation").and_then(|v| v.as_u64()) {
+        obj.insert("invocation".into(), n.into());
     }
     let mut s = serde_json::to_string(&serde_json::Value::Object(obj)).unwrap_or_default();
     s.push('\n');
@@ -169,6 +172,11 @@ fn normalize_payload(runner: Option<&str>, payload: &serde_json::Value) -> serde
             other => other,
         };
         obj.insert("hook_event_name".into(), mapped.into());
+    }
+    // agy restarts `invocationNum` at 0 for each message it is given and
+    // counts up once per model call, so 0 marks a real turn (metrics).
+    if let Some(n) = payload.get("invocationNum").and_then(|v| v.as_u64()) {
+        obj.insert("invocation".into(), n.into());
     }
     if raw_ev == Some("PreInvocation")
         && payload

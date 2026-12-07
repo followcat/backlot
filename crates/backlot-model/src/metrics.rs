@@ -64,7 +64,8 @@ pub use types::{
 pub enum SignalKind {
     /// One tool invocation (`PreToolUse` or cursor's `beforeShellExecution`).
     ToolCall,
-    /// One prompt turn (`UserPromptSubmit`).
+    /// One prompt turn (`UserPromptSubmit`; for agy only the first model
+    /// call after a message, `invocation` 0).
     Turn,
 }
 
@@ -74,10 +75,15 @@ struct SignalLine<'a> {
     ts_ms: u64,
     #[serde(borrow, default)]
     event: Cow<'a, str>,
+    /// agy's `invocationNum`: 0 for the first model call after a
+    /// message, then one more per call in the same turn.
+    #[serde(default)]
+    invocation: Option<u64>,
 }
 
 /// Classify a single `signals.jsonl` line within `since_ms`. Ignores
-/// `PermitAutoAllow`, `Stop` (agy writes two per turn), blank lines, and
+/// `PermitAutoAllow`, `Stop` (agy writes two per turn), agy's later model
+/// calls within one turn (`invocation` above 0), blank lines, and
 /// malformed trailing lines.
 pub fn classify_signal_line(line: &str, since_ms: Option<u64>) -> Option<SignalKind> {
     let trimmed = line.trim();
@@ -90,7 +96,7 @@ pub fn classify_signal_line(line: &str, since_ms: Option<u64>) -> Option<SignalK
     }
     match parsed.event.as_ref() {
         "PreToolUse" | "beforeShellExecution" => Some(SignalKind::ToolCall),
-        "UserPromptSubmit" => Some(SignalKind::Turn),
+        "UserPromptSubmit" if parsed.invocation.is_none_or(|n| n == 0) => Some(SignalKind::Turn),
         _ => None,
     }
 }
