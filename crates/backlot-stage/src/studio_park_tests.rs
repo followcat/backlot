@@ -129,6 +129,7 @@ fn manual_park_refuses_a_running_actor_by_name_but_not_a_person_step() {
             actor: cast_actor,
             reason: "picked".into(),
             priority: None,
+            tier_override: false,
         },
     );
     let msg = refused(&cli, "studio park --studio acme-shop");
