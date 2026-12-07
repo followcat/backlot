@@ -122,8 +122,8 @@ impl CheckChild for RealChild {
     }
 }
 
-/// Signal the whole group the child leads (`process_group(0)` made
-/// it the leader, so its id is the group id).
+/// Signal the whole group the child leads (`setsid` made it the leader
+/// of a new session and group, so its id is the group id).
 fn signal_group(pid: u32, sig: libc::c_int) {
     unsafe {
         libc::kill(-(pid as i32), sig);
@@ -156,7 +156,7 @@ pub fn real_spawn(req: &CheckSpawn) -> Result<Box<dyn CheckChild>, String> {
 }
 
 /// Spawn `bin` directly with `args` (no shell), stdin `/dev/null`, its own
-/// process group, and merged bounded stdout/stderr pipes.
+/// session and process group, and merged bounded stdout/stderr pipes.
 pub fn real_spawn_argv(
     bin: &Path,
     args: &[String],
@@ -171,10 +171,23 @@ pub fn real_spawn_argv(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .env_clear()
-        .envs(env.iter().cloned())
-        // Its own process group: the timeout's TERM/KILL reach every
-        // child the command spawns, not just the root PID.
-        .process_group(0);
+        .envs(env.iter().cloned());
+    // Its own session (`setsid`), so its own process group too: the
+    // timeout's TERM/KILL reach every child the command spawns, not just
+    // the root PID. A new session also has no controlling terminal. The
+    // stage often runs in a terminal pane, and a check left in that
+    // terminal's session sits in a background group there: the first
+    // test that touches the terminal (a TUI under test) got SIGTTOU or
+    // SIGTTIN and the whole check stayed stopped until its timeout.
+    // SAFETY: `setsid` is async-signal-safe and touches no Rust state.
+    unsafe {
+        cmd.pre_exec(|| {
+            if libc::setsid() == -1 {
+                return Err(std::io::Error::last_os_error());
+            }
+            Ok(())
+        });
+    }
     let mut child = cmd
         .spawn()
         .map_err(|e| format!("spawn {}: {e}", bin.display()))?;
