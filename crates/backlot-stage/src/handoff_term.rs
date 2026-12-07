@@ -341,6 +341,7 @@ pub(crate) fn apply_handoff_isolation(
                 p.signals = cand_sig.clone();
                 sig_used = true;
             }
+            Prep::Omp(_) => {}
             Prep::Cline(p) => {
                 let old = p.signals.to_string_lossy().into_owned();
                 let new = cand_sig.to_string_lossy().into_owned();

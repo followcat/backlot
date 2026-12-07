@@ -34,11 +34,15 @@ fn capture_host(app: &mut App) -> Arc<Mutex<Vec<u8>>> {
 }
 
 fn mouse(kind: MouseEventKind, col: u16, row: u16) -> MouseInput {
+    mouse_mods(kind, col, row, Mods::NONE)
+}
+
+fn mouse_mods(kind: MouseEventKind, col: u16, row: u16, mods: Mods) -> MouseInput {
     MouseInput {
         kind,
         col,
         row,
-        mods: Mods::NONE,
+        mods,
         sgr_position: None,
     }
 }
@@ -110,6 +114,63 @@ async fn mouse_tracking_pane_forwards_the_drag_and_never_selects() {
     assert!(
         app.pane.input_backlog().0 >= 3,
         "down/drag/up reach the program: {:?}",
+        app.pane.input_backlog()
+    );
+}
+
+#[tokio::test]
+async fn shift_drag_selects_inside_a_mouse_tracking_pane() {
+    let mut vt = hc_vt::Vt::new(60, 10, 0);
+    vt.feed(b"hello world\r\n\x1b[?1000h");
+    assert!(vt.mouse_tracking());
+    let mut app = selection_app(vt);
+    let out = capture_host(&mut app);
+    let hit = pane_hit(&app, "t1");
+
+    // Shift on the press takes the gesture local; the following drag and
+    // release need no modifier.
+    app.on_mouse(mouse_mods(
+        MouseEventKind::Down(MouseButton::Left),
+        hit.inner_rect.x,
+        hit.inner_rect.y,
+        Mods::SHIFT,
+    ));
+    drag(&mut app, hit.inner_rect.x + 4, hit.inner_rect.y);
+    release(&mut app, hit.inner_rect.x + 4, hit.inner_rect.y);
+
+    assert_eq!(
+        host_text(&out),
+        b"\x1b]52;c;aGVsbG8=\x07",
+        "Shift+drag copies \"hello\" locally"
+    );
+    assert!(
+        app.pane.input_backlog().0 == 0,
+        "the program sees no mouse events for the local selection: {:?}",
+        app.pane.input_backlog()
+    );
+}
+
+#[tokio::test]
+async fn alt_drag_selects_inside_a_mouse_tracking_pane() {
+    let mut vt = hc_vt::Vt::new(60, 10, 0);
+    vt.feed(b"hello world\r\n\x1b[?1000h");
+    let mut app = selection_app(vt);
+    let out = capture_host(&mut app);
+    let hit = pane_hit(&app, "t1");
+
+    app.on_mouse(mouse_mods(
+        MouseEventKind::Down(MouseButton::Left),
+        hit.inner_rect.x,
+        hit.inner_rect.y,
+        Mods::ALT,
+    ));
+    drag(&mut app, hit.inner_rect.x + 4, hit.inner_rect.y);
+    release(&mut app, hit.inner_rect.x + 4, hit.inner_rect.y);
+
+    assert_eq!(host_text(&out), b"\x1b]52;c;aGVsbG8=\x07");
+    assert!(
+        app.pane.input_backlog().0 == 0,
+        "Alt+drag stays local: {:?}",
         app.pane.input_backlog()
     );
 }

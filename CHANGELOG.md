@@ -14,6 +14,69 @@ v0.1.20), see [hc-tui's changelog](https://github.com/followcat/hc-tui/blob/main
 
 - **A studio no longer freezes when a supervision audit comes due while its design gate is unsigned.** With `design_gate = "required"`, an accepted supervised delivery makes the stage spawn an audit task every tick — but `task.created`/`task.cast` are refused until the person signs the requirement's design, the refusal aborted the studio's whole pass, and the studio froze: no message deliveries, no screen scans, no launches, and the producer could never be told to write the design summary that unlocks the gate. Supervision spawning and audit retries now wait for the sign-off instead of erroring the pass, and the audit spawns on the first pass after the person signs.
 
+## 0.6.28 — 2026-12-04
+
+### Added
+
+- **A studio's producer proposes the cards it needs.** For its own studio, a producer may propose cast, recast, restart, pause, resume, priority, close, reopen and finish cards (`backlot hollywood propose … --as producer`); the person still applies them in the Call Sheet, so no one types a person-only command. Global proposals (`studio-new`, `setup`, house rules) stay Hollywood's.
+- **`gh pr merge` is a card, not a command for the person.** A role's direct merge attempt, or `backlot ask --run -- gh pr merge …`, now records a cardable outward request instead of a hard refusal; the person applies it and the merge runs as them. Other `gh` writes stay refused.
+
+## 0.6.27 — 2026-12-04
+
+### Fixed
+
+- **The Agent skill notice no longer takes Enter or `d` from the rest of the app.** While a missing or stale skill notice was visible, a plain Enter installed the skill and `d` dismissed it even inside a task sheet, menu, dialog or pane, so an Enter meant to confirm an action installed skills instead. The notice now uses Alt+i and Alt+d, leaving Enter and ordinary typing to the focused surface.
+
+## 0.6.26 — 2026-12-04
+
+### Fixed
+
+- **Alt+drag selects text inside a mouse-reporting pane.** tmux 3.4 keeps Shift for its own selection and does not forward `XTSHIFTESCAPE`, so the Shift gesture never reached backlot. Alt+left is forwarded by tmux to the application; backlot now treats Alt like Shift for the local-selection bypass, and asks for Shift capture whenever it owns the mouse.
+
+## 0.6.25 — 2026-12-04
+
+### Fixed
+
+- **Shift+drag reaches backlot inside a mouse-reporting pane.** The host terminal kept Shift for its own line selection (Ghostty's default), so 0.6.24's local-selection bypass never saw the gesture. Backlot now sends `XTSHIFTESCAPE` (`CSI > 1 s`) while a reporting pane is focused and releases it (`CSI > 0 s`) when that pane loses focus or backlot exits; precise/soft-wrap/CJK extraction is unchanged.
+
+## 0.6.24 — 2026-12-04
+
+### Fixed
+
+- **Shift+drag selects text in a pane that reports the mouse.** Devin, omp and other TUIs take the mouse, so dragging a Markdown transcript was forwarded to the program and never selected. Shift+left now starts the emulator's own selection (the xterm/kitty escape hatch), while the existing extraction stays precise, joins soft-wrapped rows, and snaps wide glyphs to whole characters.
+- **Lost roles that are no longer wanted are closed.** A recast or a lost terminal could leave an old actor as `lost` forever, cluttering the cast (and counting against the slot total); reconcile now records `role.closed` once the ledger stops wanting it, with nothing to kill.
+
+## 0.6.23 — 2026-12-04
+
+### Fixed
+
+- **omp roles keep the configured proxy.** 0.6.22 added `NO_PROXY=*` from a startup correlation; the real hang was the locked-keyring prompt, and with the session bus isolated omp starts through the inherited proxy (measured in a fresh hc terminal). The override is gone, so omp follows the same `[env_file]` proxy as every other runner.
+
+## 0.6.22 — 2026-12-04
+
+### Fixed
+
+- **omp starts inside an hc terminal.** Startup sat in `discoverAuthStorage` while `Bun.secrets` opened a libsecret unlock prompt on the locked login keyring; an unreachable session bus (`DBUS_SESSION_BUS_ADDRESS=unix:path=/nonexistent`) makes omp skip the vault, so the role reaches its composer (measured in a fresh hc terminal: 20 s to a completed turn).
+
+## 0.6.21 — 2026-12-04
+
+### Fixed
+
+- **omp supports the `readonly` profile.** A read-only actor now runs on omp too: its overlay denies `write`, `edit`, `apply_patch` and `ast_edit`, and drops the actor's `git add`/`git commit` rules, so an audit cannot write through the new runner.
+- **omp starts behind an inherited HTTP proxy.** Its startup auth/model discovery sat in `discoverAuthStorage` for minutes while the machine env carried `HTTPS_PROXY`; the adapter now sets `NO_PROXY=*` (and `no_proxy=*`) for omp, whose fetches reach the provider directly (measured: a 25 s start and a completed turn).
+
+## 0.6.20 — 2026-12-04
+
+### Fixed
+
+- **omp roles keep their own SQLite stores.** Two live omp TUI sessions on one `~/.omp/agent/agent.db` made the second exit `SQLiteError: database is locked`, so a cast or recast of several roles left them lost with `cannot resume — no session id to resume`. Each role now gets its own `PI_CODING_AGENT_DIR` (`roles/<role>/omp-agent`) with the user's `~/.omp/agent/models.yml` symlinked in, so concurrent roles run and the provider key stays one file.
+
+## 0.6.19 — 2026-12-04
+
+### Added
+
+- **omp is a runner.** A role can be cast to `omp` 19.4.1: `--model`, `--thinking` (`none`→`off`, up to `max`), a per-role `--config` overlay and a private `--session-dir`, with resume by the uuid in the session file name. The overlay runs `approvalMode: yolo` and makes bash fail closed through ordered `bash.patterns` (`match`/`approval`, the schema omp actually honours — `pattern`/`action` is silently ignored and prompts instead); `eval` and `ask` are denied, so an unattended role never lands on a prompt. The positional prompt is sent on resume too (measured: a code word was recalled).
+
 ## 0.6.18 — 2026-12-03
 
 ### Changed

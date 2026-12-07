@@ -22,7 +22,7 @@ async fn next(reader: &mut Reader) -> Option<UiEvent> {
 #[tokio::test]
 async fn legacy_escape_uses_live_mouse_timing_without_a_fake_kitty_confirmation() {
     let (mut reader, mut host) = pair(8);
-    let sequence = crate::terminal_modes::mouse_capture_sequence(true, false).unwrap();
+    let sequence = crate::terminal_modes::mouse_capture_sequence(true, false, false).unwrap();
     reader.host_control().written(&sequence);
     host.write_all(b"\x1b").unwrap();
     let event = tokio::time::timeout(Duration::from_secs(2), reader.ui.recv())
@@ -45,7 +45,7 @@ async fn confirmed_host_preserves_a_slow_mouse_tail_after_capture_changes() {
     }
     reader
         .host_control()
-        .written(&crate::terminal_modes::mouse_capture_sequence(true, false).unwrap());
+        .written(&crate::terminal_modes::mouse_capture_sequence(true, false, false).unwrap());
     host.write_all(b"\x1b").unwrap();
     assert!(
         tokio::time::timeout(Duration::from_millis(350), reader.ui.recv())

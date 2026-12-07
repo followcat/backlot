@@ -23,6 +23,8 @@ fn prompt_screen(runner: &str) -> Option<&'static str> {
         // hand; the block is still mapped for the record.
         "cline" => "Cline needs permission\nApprove tool call?",
         "fake" => "fake-work: blocked",
+        // omp maps no prompt block: no approval key is ever sent.
+        "omp" => return None,
         "agy" => {
             "Command\n────\nRequesting permission for:\n  ls\nRun this command?\n> 1. Yes, run command\n  ↑/↓ Navigate"
         }
@@ -36,7 +38,7 @@ fn the_caps_are_the_supported_runner_list() {
     for caps in caps::ALL {
         assert!(supported(caps.name), "{} is not supported", caps.name);
     }
-    assert_eq!(caps::ALL.len(), 9, "every adapter has exactly one cap row");
+    assert_eq!(caps::ALL.len(), 10, "every adapter has exactly one cap row");
 }
 
 #[test]
@@ -136,7 +138,7 @@ fn a_prompt_block_exists_exactly_where_the_caps_say() {
 
 #[test]
 fn the_effort_rule_is_the_caps_rule() {
-    let required = ["claude", "codex", "cline", "agy", "fake"];
+    let required = ["claude", "codex", "cline", "agy", "omp", "fake"];
     for name in required {
         let caps = caps::get(name).unwrap();
         assert!(matches!(caps.effort, Effort::Required(_)), "{name}");

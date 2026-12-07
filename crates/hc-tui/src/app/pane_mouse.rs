@@ -20,6 +20,10 @@ impl App {
     pub(super) fn sync_pixel_mouse(&mut self) {
         let child_capture = self.pane.vt().is_some_and(|vt| vt.mouse_tracking());
         let enabled = self.shell.mouse_capture || child_capture;
+        // Ask the host to pass Shift with mouse reports whenever backlot
+        // owns the mouse: tmux and some terminals otherwise keep Shift
+        // for their own selection, so the local bypass never sees it.
+        let shift_capture = enabled;
         let desired = self.host_sgr_pixel_mouse == Some(true)
             && self.host_facts.cell_px.is_some()
             && enabled
@@ -27,12 +31,16 @@ impl App {
                 .pane
                 .vt()
                 .is_some_and(|vt| vt.mode(1016).unwrap_or(false));
-        if (desired != self.host_pixel_mouse_active || enabled != self.host_mouse_capture_active)
-            && let Ok(sequence) = crate::terminal_modes::mouse_capture_sequence(enabled, desired)
+        if (desired != self.host_pixel_mouse_active
+            || enabled != self.host_mouse_capture_active
+            || shift_capture != self.host_shift_capture_active)
+            && let Ok(sequence) =
+                crate::terminal_modes::mouse_capture_sequence(enabled, desired, shift_capture)
             && (self.host_control)(&sequence).is_ok()
         {
             self.host_pixel_mouse_active = desired;
             self.host_mouse_capture_active = enabled;
+            self.host_shift_capture_active = shift_capture;
         }
     }
 
@@ -100,6 +108,23 @@ impl App {
             }
         }
         if self.help {
+            return false;
+        }
+        // Shift+left is the terminal-wide escape hatch; Alt+left is the
+        // one that survives tmux and terminals which keep Shift for
+        // their own selection. A program that reports the mouse still
+        // leaves either gesture to the emulator, so a Markdown
+        // transcript can be selected precisely and across lines. An
+        // in-flight program gesture was handled above and keeps the
+        // pointer; only a fresh press starts a local selection.
+        if (mouse.mods.contains(Mods::SHIFT) || mouse.mods.contains(Mods::ALT))
+            && matches!(
+                mouse.kind,
+                MouseEventKind::Down(MouseButton::Left)
+                    | MouseEventKind::Drag(MouseButton::Left)
+                    | MouseEventKind::Up(MouseButton::Left)
+            )
+        {
             return false;
         }
         let Some(hit) = self

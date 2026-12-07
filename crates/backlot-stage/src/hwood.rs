@@ -102,9 +102,31 @@ fn propose(
     house_rule_op_explicit: bool,
 ) -> Result<String, Fail> {
     let r = role(common, env);
-    if r != "hollywood" {
+    // Hollywood proposes cards for every studio; a studio's producer may
+    // propose the cardable actions that touch only its own studio, so the
+    // person applies them in the Call Sheet instead of typing a command.
+    let producer_own_card = r == "producer"
+        && env
+            .get("BACKLOT_STUDIO")
+            .filter(|s| !s.is_empty())
+            .is_some_and(|own| own == action.studio())
+        && matches!(
+            action,
+            CardAction::Close { .. }
+                | CardAction::Reopen { .. }
+                | CardAction::Priority { .. }
+                | CardAction::Pause { .. }
+                | CardAction::Resume { .. }
+                | CardAction::Abandon { .. }
+                | CardAction::Recast { .. }
+                | CardAction::Restart { .. }
+                | CardAction::Cast { .. }
+                | CardAction::ReopenStudio { .. }
+                | CardAction::FinishStudio { .. }
+        );
+    if r != "hollywood" && !producer_own_card {
         return Err(Fail::refused(format!(
-            "role '{r}' cannot do this; the hollywood role can"
+            "role '{r}' cannot do this; the hollywood role can, and a producer can propose cards for its own studio"
         )));
     }
     let base = base_of(common, env)?;

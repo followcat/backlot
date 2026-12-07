@@ -583,6 +583,9 @@ pub struct App {
     host_sgr_pixel_mouse: Option<bool>,
     host_pixel_mouse_active: bool,
     host_mouse_capture_active: bool,
+    /// `XTSHIFTESCAPE`: the host currently sends Shift with mouse
+    /// reports so a reporting pane can be selected locally.
+    host_shift_capture_active: bool,
     host_mouse_pixels: Option<crate::mouse_geometry::HostPixels>,
     host_appearance: Option<crate::chrome::palette::HostAppearance>,
     host_appearance_explicit: bool,

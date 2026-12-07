@@ -24,7 +24,7 @@ use crate::hcard_outward_cwd::{
 };
 use crate::hcard_outward_env::{record_outward_completed, stage_probe_env};
 use crate::hcard_outward_git::{
-    inspect_gh_pr, inspect_git_push, is_gh_pr_create, verify_branch_on_remote,
+    inspect_gh_pr, inspect_git_push, is_gh_pr_create, is_gh_pr_merge, verify_branch_on_remote,
     verify_local_git_clean,
 };
 use crate::store::{self, HPending};
@@ -403,7 +403,9 @@ fn build_proposal(
     };
     let eff_cwd = resolve_effective_cwd(cwd, &matched_cwd, &work_area)?;
     ensure_outward_repo(&req.argv[0], &eff_cwd, &cfg.members, &clean, None)?;
-    verify_local_git_clean(&eff_cwd, &clean)?;
+    if !is_gh_pr_merge(&req.argv) {
+        verify_local_git_clean(&eff_cwd, &clean)?;
+    }
 
     let (0, top_out, _) = run_real_git(&["rev-parse", "--show-toplevel"], &eff_cwd, &clean, None)
         .ok_or("git rev-parse --show-toplevel failed")?
@@ -421,6 +423,8 @@ fn build_proposal(
     let (remote_url, remote_ref, remote_oid, commits, commits_total) = if is_gh_pr_create(&req.argv)
     {
         inspect_gh_pr(&req.argv, &eff_cwd, &ctx, cfg, &head_oid)?
+    } else if is_gh_pr_merge(&req.argv) {
+        (String::new(), String::new(), String::new(), Vec::new(), 0)
     } else if req.argv[0].rsplit('/').next() == Some("git") {
         inspect_git_push(&req.argv[1..], &eff_cwd, &ctx, &head_oid)?
     } else {
@@ -488,6 +492,9 @@ pub(crate) fn outward_stale(
     else {
         return None;
     };
+    if is_gh_pr_merge(argv) {
+        return None;
+    }
     let cwd_p = Path::new(cwd);
     let eff_cwd = effective_from_argv(argv, cwd_p);
     let clean = stage_probe_env();

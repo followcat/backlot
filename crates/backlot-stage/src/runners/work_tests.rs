@@ -544,3 +544,34 @@ fn agy_fixtures_map_to_measured_states() {
         Work::Waiting
     );
 }
+
+/// omp 19.4.1's mid-turn status row and its docked approval box,
+/// measured on host-a: `⎋ Working…` while the model streams,
+/// `⎋ Running sleep 8` during a tool, and the `Allow tool:` box with
+/// `❯ Approve`/`Deny`. A command its `bash.patterns` denies is refused
+/// in the transcript, so that screen has no prompt and waits.
+#[test]
+fn omp_working_and_blocked() {
+    assert_eq!(
+        work_state("omp", "  ⎋ Working…\n ⠏ 0s > DeepSeek V4.1 Flash 1017\n"),
+        Work::Working
+    );
+    assert_eq!(
+        work_state(
+            "omp",
+            "  ⎋ Running sleep 8\n ⠇ 1s > DeepSeek V4.1 Flash 1017\n"
+        ),
+        Work::Working
+    );
+    let blocked = "  ⎋ Working…\n╭─ Allow tool: bash ────────────────╮\n│ Command: sleep 20                  │\n│ ❯ Approve                          │\n│   Approve bash for this session    │\n│   Deny                             │\n╰────────────────────────────────────╯\n│ ↑/↓ choose · ⏎ select · ⎋ deny     │\n";
+    assert_eq!(work_state("omp", blocked), Work::Blocked);
+    // The idle composer and a denied command are not prompts.
+    assert_eq!(
+        work_state("omp", " π > DeepSeek V4.1 Flash 1017\n"),
+        Work::Waiting
+    );
+    let denied = "╭─── Running whoami ────────────────╮\n│   whoami                          │\n│ Tool \"bash\" is blocked by policy. │\n│ Reason: Blocked by bash pattern: *│\n╰───────────────────────────────────╯\n";
+    assert_eq!(work_state("omp", denied), Work::Waiting);
+    // The box without its picker is not the prompt.
+    assert_eq!(work_state("omp", "╭─ Allow tool: bash ─╮\n"), Work::Waiting);
+}

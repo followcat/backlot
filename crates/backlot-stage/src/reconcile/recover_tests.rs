@@ -117,10 +117,10 @@ fn a_lost_wanted_role_resumes_its_session_as_recovered() {
     assert_eq!(start.kind, RoleKind::Producer);
 }
 
-/// A lost role the ledger no longer wants gets nothing — not a
-/// resume, not an attention.
+/// A lost role the ledger no longer wants is closed — not resumed,
+/// not given an attention, and not left as a lost row forever.
 #[test]
-fn a_lost_role_not_wanted_needs_nothing() {
+fn a_lost_role_not_wanted_is_closed() {
     let mut events = studio();
     // The writer wanted between `plan` and `dispatch`, released after.
     events.push(ev(
@@ -155,7 +155,13 @@ fn a_lost_role_not_wanted_needs_nothing() {
             Action::Start(Start { role, .. })
             | Action::Attention { role, .. }
             | Action::Lost { role, .. } if role == "writer")),
-        "an unwanted lost role needs nothing: {actions:?}"
+        "an unwanted lost role is not restarted: {actions:?}"
+    );
+    assert!(
+        actions.iter().any(|a| matches!(a,
+            Action::Close { role, reason }
+            if role == "writer" && reason == "no longer desired")),
+        "an unwanted lost role is closed: {actions:?}"
     );
 }
 

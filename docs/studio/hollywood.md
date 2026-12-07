@@ -342,9 +342,18 @@ blocks on a prompt for it (H2, P5).
 
 ## Cards
 
-A card is Hollywood's only way to change anything. `backlot hollywood propose` records it in
-Hollywood's own ledger; you apply or cancel it; only an applied card changes anything — and the
-stage is what carries it out.
+A card is how Hollywood asks you to change something; a studio's producer may propose the same
+cards for its own studio (cast, recast, restart, pause, resume, priority, close, reopen, finish).
+The global actions — `studio-new`, `setup`, house rules — stay Hollywood's. `backlot hollywood
+propose` records the card in Hollywood's own ledger; you apply or cancel it; only an applied card
+changes anything — and the stage is what carries it out.
+
+Producers can raise the card themselves instead of handing you a shell command:
+
+```sh
+backlot hollywood propose cast --studio acme-shop --file drafts/cast.toml --why "cheaper actors" --as producer
+backlot hollywood propose recast --studio acme-shop --person director --runner cmd --model deepseek-v4.1-flash --why "quota errors" --as producer
+```
 
 ```sh
 backlot hollywood propose pause --studio acme-shop --task t1 --why "actor is looping" --as hollywood

@@ -200,7 +200,7 @@ fn propose_records_a_card_in_hollywoods_own_ledger() {
 fn propose_and_report_are_hollywoods_alone() {
     let (scratch, env) = scratch();
     running(&scratch, &env);
-    for role in ["user", "producer", "director", "actor-t1-c1"] {
+    for role in ["user", "director", "actor-t1-c1"] {
         let msg = refused(
             &env,
             &format!("hollywood propose pause --studio acme-shop --task t1 --why w --as {role}"),
@@ -209,6 +209,64 @@ fn propose_and_report_are_hollywoods_alone() {
     }
     let msg = argv_refused(&env, &["hollywood", "report", "all quiet", "--as", "user"]);
     assert!(msg.contains("the hollywood role can"), "{msg}");
+}
+
+#[test]
+fn a_producer_proposes_cards_for_its_own_studio() {
+    let (scratch, env) = scratch();
+    running(&scratch, &env);
+    let out = argv_ok(
+        &env,
+        &[
+            "hollywood",
+            "propose",
+            "pause",
+            "--studio",
+            "acme-shop",
+            "--task",
+            "t1",
+            "--why",
+            "the actor is looping",
+            "--as",
+            "producer",
+        ],
+    );
+    assert!(out.contains("card.proposed"), "{out}");
+    let msg = argv_refused(
+        &env,
+        &[
+            "hollywood",
+            "propose",
+            "setup",
+            "--runner",
+            "fake",
+            "--model",
+            "m",
+            "--why",
+            "w",
+            "--as",
+            "producer",
+        ],
+    );
+    assert!(msg.contains("hollywood role can"), "{msg}");
+    let no_pin = hwood_env(&env);
+    let msg = argv_refused(
+        &no_pin,
+        &[
+            "hollywood",
+            "propose",
+            "pause",
+            "--studio",
+            "acme-shop",
+            "--task",
+            "t1",
+            "--why",
+            "w",
+            "--as",
+            "producer",
+        ],
+    );
+    assert!(msg.contains("hollywood role can"), "{msg}");
 }
 
 #[test]
