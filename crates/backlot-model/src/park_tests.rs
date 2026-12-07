@@ -227,6 +227,89 @@ fn park_validation_permissions_and_ledger_blockers() {
     );
 }
 
+fn queued(seq: u64, from: &str, to: &str, purpose: Option<&str>) -> crate::event::Event {
+    ev(
+        seq,
+        from,
+        EventKind::MessageQueued {
+            to: to.into(),
+            file: Some(format!("messages/{seq}.md")),
+            purpose: purpose.map(String::from),
+            source_seq: None,
+            about: None,
+            for_role: None,
+        },
+    )
+}
+
+#[test]
+fn messages_the_stage_would_not_deliver_now_do_not_block_parking() {
+    // A repo-note proposal waits for its card, a decision for a closed
+    // writer waits for the writer's next start, and a message for an
+    // actor whose task is long gone is never delivered. None of them is
+    // work the stage can do now.
+    let mut events = ready_events();
+    events.push(queued(3, "producer", "producer", Some("repo_note")));
+    events.push(queued(4, "producer", "writer", Some("decision")));
+    events.push(queued(5, "director", "actor-a", None));
+    let state = replay(&events);
+    assert!(
+        crate::park::ledger_blockers(&state).is_empty(),
+        "{:?}",
+        crate::park::ledger_blockers(&state)
+    );
+
+    // A message the stage will deliver to a seat it keeps up still blocks.
+    events.push(queued(6, "user", "director", None));
+    let state = replay(&events);
+    assert!(
+        crate::park::ledger_blockers(&state)
+            .iter()
+            .any(|b| b.detail.contains("message 6")),
+        "{:?}",
+        crate::park::ledger_blockers(&state)
+    );
+}
+
+#[test]
+fn a_closed_roles_old_job_progress_does_not_block_parking() {
+    let mut events = ready_events();
+    events.push(ev(3, "stage", started("actor-t9-c1", "sess-a")));
+    events.push(ev(
+        4,
+        "actor-t9-c1",
+        EventKind::RoleProgress {
+            role: "actor-t9-c1".into(),
+            task: None,
+            text: "job: full test run".into(),
+            progress_kind: Default::default(),
+        },
+    ));
+    let running = replay(&events);
+    assert!(
+        crate::park::ledger_blockers(&running)
+            .iter()
+            .any(|b| b.detail.contains("running work")),
+        "{:?}",
+        crate::park::ledger_blockers(&running)
+    );
+
+    events.push(ev(
+        5,
+        "stage",
+        EventKind::RoleClosed {
+            role: "actor-t9-c1".into(),
+            reason: Some("no longer desired".into()),
+        },
+    ));
+    let closed = replay(&events);
+    assert!(
+        crate::park::ledger_blockers(&closed).is_empty(),
+        "{:?}",
+        crate::park::ledger_blockers(&closed)
+    );
+}
+
 #[test]
 fn unpark_finish_and_reopen_close_episodes() {
     let mut events = parked_events();

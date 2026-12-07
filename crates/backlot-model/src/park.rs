@@ -93,11 +93,24 @@ pub fn actor_wanted(state: &StudioState) -> Option<String> {
         .next()
 }
 
+/// The first message the stage would deliver now: the same set its
+/// outbox sends (no `user` mail, no repo-note proposal, which waits for
+/// its card), addressed to a role the studio keeps up. Mail for a role
+/// that is not wanted, such as a decision for a closed writer or a
+/// notice for an actor whose task is gone, waits for that role's next
+/// start, and starting it is work that blocks or unparks on its own.
 fn pending_message(state: &StudioState) -> Option<String> {
+    let wanted = crate::wanted::wanted_roles(state);
     state
         .messages
         .iter()
-        .find(|m| !m.delivered && !m.dropped && m.to != "user")
+        .find(|m| {
+            !m.delivered
+                && !m.dropped
+                && m.to != "user"
+                && m.purpose.as_deref() != Some("repo_note")
+                && wanted.iter().any(|w| w.role == m.to)
+        })
         .map(|m| format!("message {} for {}", m.seq, m.to))
 }
 
@@ -149,12 +162,19 @@ pub fn ledger_blockers(state: &StudioState) -> Vec<ParkBlocker> {
     if let Some(attention) = role_attention(state) {
         out.push(ParkBlocker::new(format!("open {attention}")));
     }
-    if let Some((role, text)) = state.roles.iter().find_map(|(role, r)| {
-        r.progress
-            .as_ref()
-            .filter(|p| crate::progress::is_job_progress(&p.text))
-            .map(|p| (role, p.text.clone()))
-    }) {
+    // Only a live role's `job:` line is running work; a closed role's
+    // last line is history.
+    if let Some((role, text)) = state
+        .roles
+        .iter()
+        .filter(|(_, r)| r.live)
+        .find_map(|(role, r)| {
+            r.progress
+                .as_ref()
+                .filter(|p| crate::progress::is_job_progress(&p.text))
+                .map(|p| (role, p.text.clone()))
+        })
+    {
         out.push(ParkBlocker::new(format!(
             "{role} has running work recorded: {text}"
         )));
