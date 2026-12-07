@@ -109,3 +109,59 @@ fn server_service_refuses_bad_arguments_and_remote() {
     .unwrap_err();
     assert!(matches!(remote, Fail::Usage(_)), "{remote:?}");
 }
+
+#[test]
+fn server_service_emits_path_exec_start_pre_and_kill_mode_process() {
+    let dir = TestDir::new("blsvc-hardened");
+    let mut vars = base_env(&dir);
+    vars.insert("HOME".into(), "/home/user".into());
+    let env = Env { vars };
+    let out =
+        crate::cli_testkit::run_no_role_ancestor(&args(&["server", "service", "--print"]), &env)
+            .expect("service --print");
+    let exe = std::env::current_exe().unwrap();
+    let exe_dir = exe.parent().unwrap().to_string_lossy();
+    let expected_path = format!(
+        "Environment=\"PATH={exe_dir}:/home/user/.local/bin:/usr/local/bin:/usr/bin:/bin\"\n"
+    );
+    assert!(out.contains(&expected_path), "{out}");
+    assert!(
+        out.contains("ExecStartPre=/usr/bin/env HC_SESSION=backlot hc server start\n"),
+        "{out}"
+    );
+    assert!(out.contains("KillMode=process\n"), "{out}");
+
+    let named = crate::cli_testkit::run_no_role_ancestor(
+        &args(&["server", "service", "--print", "--session", "run-1"]),
+        &env,
+    )
+    .expect("named service --print");
+    assert!(
+        named.contains("ExecStartPre=/usr/bin/env HC_SESSION=run-1 hc server start\n"),
+        "{named}"
+    );
+}
+
+#[test]
+fn server_service_path_deduplicates_entries_and_handles_missing_home() {
+    use std::path::Path;
+
+    assert_eq!(
+        crate::server_service::build_service_path(
+            Path::new("/home/user/.local/bin/backlot"),
+            Some("/home/user"),
+        ),
+        "/home/user/.local/bin:/usr/local/bin:/usr/bin:/bin"
+    );
+    assert_eq!(
+        crate::server_service::build_service_path(
+            Path::new("/usr/local/bin/backlot"),
+            Some("/home/user/"),
+        ),
+        "/usr/local/bin:/home/user/.local/bin:/usr/bin:/bin"
+    );
+    assert_eq!(
+        crate::server_service::build_service_path(Path::new("/opt/backlot/bin/backlot"), None,),
+        "/opt/backlot/bin:/usr/local/bin:/usr/bin:/bin"
+    );
+}

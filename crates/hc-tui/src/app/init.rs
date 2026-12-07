@@ -321,6 +321,10 @@ impl App {
             waiting_req_rx: Some(waiting_req_rx),
             waiting_task: None,
             waiting_due: None,
+            lease_expiry_deadline: None,
+            lease_clock_base: None,
+            #[cfg(test)]
+            lease_clock_override_ms: None,
             reap_tx: None,
             reap_task: None,
             reaped_exited: Default::default(),
@@ -341,13 +345,16 @@ impl App {
     /// Drive loop timers, deadlines, and off-tab pacing from Tokio's runtime
     /// clock so `tokio::time::pause()` tests advance time deterministically.
     pub fn use_tokio_clock(&mut self) {
+        let wall_ms = crate::update_state::now_ms();
         let std_base = Instant::now();
         let tokio_base = tokio::time::Instant::now();
         self.monotonic_clock = Arc::new(move || {
             std_base + tokio::time::Instant::now().saturating_duration_since(tokio_base)
         });
+        self.lease_clock_base = Some((wall_ms, std_base));
         self.pane_tick_epoch = tokio_base;
         self.pane.set_tick_epoch(tokio_base);
+        self.sync_lease_expiry_deadline();
     }
 
     /// Inject the Unix-seconds wall clock read by `%H:%M` tab-bar entries.

@@ -12,7 +12,9 @@ use std::collections::BTreeSet;
 use backlot_model::summary::{CardSummary, OutwardCardSummary, RoleSummary, StudioSummary};
 use hc_proto::watch::View;
 
-use crate::panel::data::{MachineSummary, stage_running};
+use crate::panel::data::MachineSummary;
+#[cfg(test)]
+use crate::panel::data::stage_running;
 use crate::studio::StudioKey;
 
 /// A machine's line, as `machine.list` last reported it — `None`
@@ -52,6 +54,7 @@ pub(crate) fn conn_of(view: &View, machine: Option<&str>) -> Conn {
 }
 
 /// The status closure over `view` — every row asks it per machine.
+#[cfg(test)]
 pub(crate) fn status_of(view: &View) -> impl Fn(Option<&str>) -> (Conn, bool) + '_ {
     move |machine| (conn_of(view, machine), stage_running(view, machine))
 }

@@ -77,7 +77,7 @@ impl App {
     pub(crate) fn opening_opts(&self) -> crate::opening::OpeningOpts {
         crate::opening::OpeningOpts {
             hollywood: self.has_hollywood_cfg,
-            stage_running: crate::panel::stage_running(&self.view, None),
+            stage_running: self.machine_stage_running(None),
         }
     }
 
@@ -185,7 +185,7 @@ impl App {
     /// `s`: `backlot stage start` on this core — U6a starts stages
     /// only locally; a stage on a chosen machine is U6b's.
     fn opening_start_stage(&mut self) {
-        if crate::panel::stage_running(&self.view, None) {
+        if self.machine_stage_running(None) {
             return;
         }
         if let Some(action) = self.start_action_for(None) {

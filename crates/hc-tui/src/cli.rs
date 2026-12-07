@@ -222,9 +222,14 @@ pub(crate) fn watch_params_for(server_mode: bool) -> WatchParams {
         traversal: Some(crate::project::agent_traversal),
         ..WatchParams::default()
     };
-    // Every attached machine serves its own stage's summary under
-    // `DocKey { machine, name }`.
+    // Every attached machine serves its own stage's summary and server
+    // lease under `DocKey { machine, name }`. `backlot-lease` is watched
+    // unconditionally (without wildcards) so plain clients also know when
+    // `backlot server run` holds liveness without a terminal.
     params.documents.push("backlot".into());
+    params
+        .documents
+        .push(backlot_model::lease_wire::LEASE_DOC_NAME.into());
     if server_mode {
         params
             .documents

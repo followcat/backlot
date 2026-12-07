@@ -79,7 +79,7 @@ impl super::App {
             let hw = crate::hollywood::local_summary(machines).and_then(|s| s.hollywood.as_ref());
             counts.unread = crate::hollywood::hollywood_unread_count(hw, seen);
         }
-        let status = crate::hollywood::status_of(&self.view);
+        let status = self.hollywood_status();
         for wait in &crate::hollywood::waiting_items(machines, &status) {
             match crate::hollywood::WaitBucket::of(wait) {
                 crate::hollywood::WaitBucket::Blocking => counts.blocking += 1,

@@ -161,7 +161,7 @@ impl App {
     /// order.
     fn hollywood_waits(&self) -> Vec<Target> {
         let machines = self.panel_summaries();
-        let status = hollywood::status_of(&self.view);
+        let status = self.hollywood_status();
         hollywood::waiting_items(&machines, &status)
             .iter()
             .map(|w| w.target())
@@ -172,7 +172,7 @@ impl App {
     /// items (or the calm row), then the input/setup line.
     pub(super) fn hollywood_band(&self) -> Vec<Target> {
         let machines = self.panel_summaries();
-        let status = hollywood::status_of(&self.view);
+        let status = self.hollywood_status();
         let (waits, rows) = hollywood::band_rows_with_echoes(
             &machines,
             &status,
@@ -186,7 +186,7 @@ impl App {
     /// HOLLYWOOD (`Wait` + visible `Fold`/`Headline`/`Talk`/`Live`/`Input|Setup`).
     pub(super) fn hollywood_nav_band(&self) -> Vec<Target> {
         let machines = self.panel_summaries();
-        let status = hollywood::status_of(&self.view);
+        let status = self.hollywood_status();
         let band_rect = self.hollywood_band_rect();
         let opts = self.hollywood_layer_opts();
         hollywood::nav_band_targets(band_rect, &machines, &status, &self.hollywood, opts)
@@ -254,7 +254,7 @@ impl App {
             PillAction::Default => return None,
         };
         let machines = self.panel_summaries();
-        let status = hollywood::status_of(&self.view);
+        let status = self.hollywood_status();
         hollywood::waiting_items(&machines, &status)
             .into_iter()
             .find(|w| hollywood::WaitBucket::of(w) == bucket)

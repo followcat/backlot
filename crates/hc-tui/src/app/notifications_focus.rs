@@ -191,7 +191,7 @@ impl App {
             let machines = self.panel_summaries();
             let rows = crate::panel::rows(
                 &machines,
-                |m| crate::panel::data::stage_running(&self.view, m),
+                |m| self.machine_stage_running(m),
                 |m| self.machine_reachable(m),
                 &self.panel,
                 self.panel_mode_at(self.area.0),

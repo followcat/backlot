@@ -80,10 +80,111 @@ impl App {
             && matches!(self.panel.selected, Some(Target::Input(_)))
     }
 
-    /// Whether `machine`'s (`None` is this core) inventory shows a
-    /// live stage terminal.
+    /// Wall-clock time (Unix epoch ms) used for `backlot-lease` checks.
+    pub(super) fn lease_now_ms(&self) -> u64 {
+        #[cfg(test)]
+        if let Some(ms) = self.lease_clock_override_ms {
+            return ms;
+        }
+        if let Some((base_wall_ms, base_instant)) = self.lease_clock_base {
+            let elapsed = self
+                .now()
+                .saturating_duration_since(base_instant)
+                .as_millis()
+                .min(u128::from(u64::MAX)) as u64;
+            return base_wall_ms.saturating_add(elapsed);
+        }
+        crate::update_state::now_ms()
+    }
+
+    /// Whether `machine`'s (`None` is this core) stage or server is live:
+    /// either a live `backlot-stage`/`backlot-server` terminal or a valid
+    /// `backlot-lease` (plus local `server.lock` session match on local cores).
     pub(super) fn machine_stage_running(&self, machine: Option<&str>) -> bool {
-        panel::stage_running(&self.view, machine)
+        if panel::data::stage_terminal_live(&self.view, machine) {
+            return true;
+        }
+        let Some(lease) = panel::data::valid_lease_at(&self.view, machine, self.lease_now_ms())
+        else {
+            return false;
+        };
+        machine.is_some() || self.local_server_lock_matches(&lease.session)
+    }
+
+    pub(super) fn machine_server_stopped(&self, machine: Option<&str>) -> bool {
+        panel::data::has_catalog_doc(&self.view, machine) && !self.machine_stage_running(machine)
+    }
+
+    pub(super) fn hollywood_status(
+        &self,
+    ) -> impl Fn(Option<&str>) -> (crate::hollywood::Conn, bool) + '_ {
+        move |machine| {
+            (
+                crate::hollywood::conn_of(&self.view, machine),
+                self.machine_stage_running(machine),
+            )
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_lease_clock_base(&mut self, wall_ms: u64) {
+        self.lease_clock_override_ms = None;
+        self.lease_clock_base = Some((wall_ms, self.now()));
+        self.sync_lease_expiry_deadline();
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_lease_now_ms(&mut self, now_ms: u64) {
+        self.lease_clock_override_ms = Some(now_ms);
+        self.sync_lease_expiry_deadline();
+    }
+
+    /// Recompute the one-shot wake deadline for any machine whose liveness
+    /// currently depends solely on `backlot-lease` (no live stage terminal).
+    pub(super) fn sync_lease_expiry_deadline(&mut self) {
+        let now = self.now();
+        let now_ms = self.lease_now_ms();
+        let mut earliest: Option<std::time::Instant> = None;
+        for key in self.view.documents.keys() {
+            if key.name != backlot_model::lease_wire::LEASE_DOC_NAME {
+                continue;
+            }
+            let machine = key.machine.as_deref();
+            if panel::data::stage_terminal_live(&self.view, machine) {
+                continue;
+            }
+            let Some(lease) = panel::data::valid_lease_at(&self.view, machine, now_ms) else {
+                continue;
+            };
+            if machine.is_none() && !self.local_server_lock_matches(&lease.session) {
+                continue;
+            }
+            // Add a 50 ms margin past `renewed_ms + ttl_ms` so clock rounding
+            // never wakes slightly early while the lease is still accepted.
+            let expire_at_ms = lease.expires_at_ms().saturating_add(50);
+            let wait_ms = expire_at_ms.saturating_sub(now_ms);
+            let deadline = now + std::time::Duration::from_millis(wait_ms);
+            earliest = Some(earliest.map_or(deadline, |cur| cur.min(deadline)));
+        }
+        self.lease_expiry_deadline = earliest;
+    }
+
+    /// Re-evaluate views/pointers once a `backlot-lease` expiry deadline passes
+    /// so an idle server client redraws without core document traffic.
+    pub(super) fn tick_lease_expiry(&mut self, now: std::time::Instant) -> bool {
+        let Some(deadline) = self.lease_expiry_deadline else {
+            return false;
+        };
+        if now < deadline {
+            return false;
+        }
+        self.lease_expiry_deadline = None;
+        self.sync_server_pointers();
+        self.sync_studio();
+        self.sync_studio_index();
+        self.sync_lease_expiry_deadline();
+        self.sched.mark_dirty(now);
+        true
     }
 
     /// Whether `machine` is connected — `None` (this core) always
@@ -432,7 +533,7 @@ impl App {
     /// One-line start command when `backlot-cat` exists while the server
     /// terminal is gone and no `server-pointer.json` grants direct `s` start.
     pub(crate) fn server_stopped_command(&self, max_width: Option<usize>) -> Option<String> {
-        if self.is_server_managed(None) || !panel::data::server_stopped(&self.view, None) {
+        if self.is_server_managed(None) || !self.machine_server_stopped(None) {
             return None;
         }
         let ep_session = match self.panel_endpoint.as_ref() {

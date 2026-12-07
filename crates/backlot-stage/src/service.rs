@@ -67,15 +67,28 @@ fn unit_name(session: Option<&str>) -> Result<String, Fail> {
     Ok(format!("backlot-stage-{session}.service"))
 }
 
-/// Shared systemd user unit renderer for both `stage service` and `server service`.
+/// Extra `[Service]` directives used by `server service` (while `stage service` stays lean).
+#[derive(Default)]
+pub(crate) struct ServiceExtras<'a> {
+    pub(crate) env: &'a [(&'a str, &'a str)],
+    pub(crate) exec_start_pre: Option<&'a str>,
+    pub(crate) kill_mode: Option<&'a str>,
+}
+
+/// Shared systemd user unit renderer for `server service`.
 pub(crate) fn render_unit(
     description: &str,
     state_dir: Option<&str>,
     exec_start: &str,
     restart: &str,
     restart_sec: u32,
+    extras: ServiceExtras<'_>,
 ) -> String {
-    let mut environment = Vec::new();
+    let mut environment: Vec<String> = extras
+        .env
+        .iter()
+        .map(|(k, v)| format!("Environment=\"{k}={}\"", escape(v)))
+        .collect();
     if let Some(dir) = state_dir {
         environment.push(format!("Environment=\"BACKLOT_STATE_DIR={}\"", escape(dir)));
     }
@@ -84,6 +97,14 @@ pub(crate) fn render_unit(
     } else {
         format!("\n{}", environment.join("\n"))
     };
+    let pre_line = extras
+        .exec_start_pre
+        .map(|cmd| format!("ExecStartPre={cmd}\n"))
+        .unwrap_or_default();
+    let kill_line = extras
+        .kill_mode
+        .map(|mode| format!("KillMode={mode}\n"))
+        .unwrap_or_default();
     format!(
         "[Unit]\n\
          Description={description}\n\
@@ -91,7 +112,9 @@ pub(crate) fn render_unit(
          \n\
          [Service]\n\
          Type=simple\n\
+         {pre_line}\
          ExecStart={exec_start}\n\
+         {kill_line}\
          Restart={restart}\n\
          RestartSec={restart_sec}{env_block}\n\
          \n\

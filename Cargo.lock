@@ -54,6 +54,7 @@ dependencies = [
  "regex",
  "serde",
  "serde_json",
+ "signal-hook",
  "tokio",
  "toml 1.2.0+spec-1.1.0",
  "unicode-width",
