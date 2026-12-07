@@ -186,6 +186,9 @@ fn studio_overview(
             ),
             Row::Text,
         ));
+        if studio.parked.is_some() {
+            out.push(line("parked", Row::Dim));
+        }
         // P4a: runner-reported usage — present only while a
         // delivery recorded any of the counters.
         if let Some(usage) = &studio.usage {

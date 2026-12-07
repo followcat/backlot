@@ -91,10 +91,15 @@ pub(super) fn draw_top(
                 studio.studio.actors_live, studio.studio.actors_cap
             ));
         }
-        let full_tail = if waiting > 0 {
-            format!("{} {progress} !{waiting}", health.glyph())
+        let parked = if studio.studio.parked.is_some() {
+            " · parked"
         } else {
-            format!("{} {progress}", health.glyph())
+            ""
+        };
+        let full_tail = if waiting > 0 {
+            format!("{} {progress}{parked} !{waiting}", health.glyph())
+        } else {
+            format!("{} {progress}{parked}", health.glyph())
         };
         let full_fits =
             display_width(&label.full) as u16 + display_width(&full_tail) as u16 + entered_w
