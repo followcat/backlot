@@ -371,3 +371,192 @@ fn stage_ingests_hook_capture_ignores_taint_and_syncs_doc() {
     run_ok(&env, &["design", "next", "--as", "producer"]);
     assert_eq!(store::load_state(&dir).unwrap().design.unwrap().round, 2);
 }
+
+#[test]
+fn agy_mid_turn_continuation_neither_writes_pending_note_nor_untaints_mid_turn() {
+    let rt = runtime();
+    let last_sig_ts = |sig: &Path| -> u64 {
+        let text = fs::read_to_string(sig).unwrap();
+        let last = text.lines().last().unwrap();
+        serde_json::from_str::<Value>(last).unwrap()["ts_ms"]
+            .as_u64()
+            .unwrap()
+    };
+
+    // Part 1: `[design] hook_capture = false` fallback on `agy`.
+    let (scratch, env, dir) = setup_studio("required", true, "agy");
+    let xdg_cfg = scratch.dir.join("xdg").join("backlot").join("config.toml");
+    fs::create_dir_all(xdg_cfg.parent().unwrap()).unwrap();
+    fs::write(&xdg_cfg, "[design]\nhook_capture = false\n").unwrap();
+    let (st, fake) = rt.block_on(fake_stage(&scratch.dir, env.vars.clone()));
+    let prod_env = role_env(&env, "producer");
+    let sig = signals_path(&dir, "producer");
+    fake.lock().unwrap().screen = "> \n".into();
+    let mut tm = term_for(Some("working"));
+
+    run_hook_json(
+        Some("agy"),
+        &sig,
+        &prod_env,
+        &scratch.files,
+        json!({"conversationId": "s-prod", "hookEventName": "PostToolUse", "toolCall": {"name": "run_command"}}),
+    );
+    rt.block_on(sample_prod(&st, &dir, &tm, "agy", last_sig_ts(&sig) + 1));
+
+    run_hook_json(
+        Some("agy"),
+        &sig,
+        &prod_env,
+        &scratch.files,
+        json!({"conversationId": "s-prod", "hookEventName": "PostInvocation", "cwd": "/home/user/acme-shop"}),
+    );
+    tm.status = Some(Status {
+        state: "waiting".into(),
+        ..Default::default()
+    });
+    st.work_looked.borrow_mut().clear();
+    rt.block_on(sample_prod(&st, &dir, &tm, "agy", last_sig_ts(&sig) + 1));
+
+    run_hook_json(
+        Some("agy"),
+        &sig,
+        &prod_env,
+        &scratch.files,
+        json!({"conversationId": "s-prod", "hookEventName": "PreInvocation", "invocationNum": 1, "lastUserInput": "mid-turn step"}),
+    );
+    tm.status = Some(Status {
+        state: "working".into(),
+        ..Default::default()
+    });
+    st.work_looked.borrow_mut().clear();
+    rt.block_on(sample_prod(&st, &dir, &tm, "agy", last_sig_ts(&sig) + 2));
+    assert!(
+        !crate::design_capture::pending_note_path(&dir).exists(),
+        "mid-turn agy continuation must not create .pending-user-note.json"
+    );
+
+    run_hook_json(
+        Some("agy"),
+        &sig,
+        &prod_env,
+        &scratch.files,
+        json!({"conversationId": "s-prod", "hookEventName": "PostInvocation", "cwd": "/home/user/acme-shop"}),
+    );
+    run_hook_json(
+        Some("agy"),
+        &sig,
+        &prod_env,
+        &scratch.files,
+        json!({"conversationId": "s-prod", "hookEventName": "Stop", "terminationReason": "NO_TOOL_CALL"}),
+    );
+    tm.status = Some(Status {
+        state: "waiting".into(),
+        ..Default::default()
+    });
+    let stop_ts = last_sig_ts(&sig);
+    st.work_looked.borrow_mut().clear();
+    rt.block_on(sample_prod(&st, &dir, &tm, "agy", stop_ts + 5));
+    assert!(!crate::design_capture::pending_note_path(&dir).exists());
+
+    // Fast (< 500ms) genuine human prompt after real Stop marks pending note cleanly.
+    std::thread::sleep(Duration::from_millis(2));
+    run_hook_json(
+        Some("agy"),
+        &sig,
+        &prod_env,
+        &scratch.files,
+        json!({"conversationId": "s-prod", "hookEventName": "PreInvocation", "lastUserInput": "Use OAuth2"}),
+    );
+    tm.status = Some(Status {
+        state: "working".into(),
+        ..Default::default()
+    });
+    st.work_looked.borrow_mut().clear();
+    rt.block_on(sample_prod(&st, &dir, &tm, "agy", last_sig_ts(&sig) + 2));
+    assert!(
+        crate::design_capture::pending_note_path(&dir).exists(),
+        "fast real human reply after Stop must mark .pending-user-note.json"
+    );
+
+    // Part 2: tainted `agy` turn must NOT untaint mid-turn on PostInvocation.
+    let (scratch, env, dir) = setup_studio("required", true, "agy");
+    let (st, fake) = rt.block_on(fake_stage(&scratch.dir, env.vars.clone()));
+    let prod_env = role_env(&env, "producer");
+    let sig = signals_path(&dir, "producer");
+    fake.lock().unwrap().screen = "> \n".into();
+    let mut tm = term_for(Some("waiting"));
+    let t0 = 1_700_000_000_000u64;
+
+    emit_signal(&dir, t0, "Stop", "s-prod");
+    rt.block_on(sample_prod(&st, &dir, &tm, "agy", t0 + 50));
+
+    st.taint_ask("acme-shop", &store::load_state(&dir).unwrap(), "producer");
+    emit_signal(&dir, t0 + 100, "PreToolUse", "s-prod");
+    tm.status = Some(Status {
+        state: "working".into(),
+        ..Default::default()
+    });
+    st.work_looked.borrow_mut().clear();
+    rt.block_on(sample_prod(&st, &dir, &tm, "agy", t0 + 110));
+
+    // Mid-turn PostInvocation (+89ms -> poll +1ms) must NOT untaint.
+    emit_signal(&dir, t0 + 189, "PostInvocation", "s-prod");
+    tm.status = Some(Status {
+        state: "waiting".into(),
+        ..Default::default()
+    });
+    st.work_looked.borrow_mut().clear();
+    rt.block_on(sample_prod(&st, &dir, &tm, "agy", t0 + 190));
+    assert!(
+        st.design_watch.borrow().get("acme-shop").unwrap().tainted,
+        "mid-turn PostInvocation must not clear DesignWatch taint"
+    );
+
+    emit_signal(&dir, t0 + 192, "ModelStep", "s-prod");
+    tm.status = Some(Status {
+        state: "working".into(),
+        ..Default::default()
+    });
+    st.work_looked.borrow_mut().clear();
+    rt.block_on(sample_prod(&st, &dir, &tm, "agy", t0 + 195));
+    assert!(st.design_watch.borrow().get("acme-shop").unwrap().tainted);
+    assert!(!crate::design_capture::pending_note_path(&dir).exists());
+
+    // Real Stop ends the tainted turn and untaints; subsequent human reply captures cleanly.
+    emit_signal(&dir, t0 + 250, "PostInvocation", "s-prod");
+    emit_signal(&dir, t0 + 254, "Stop", "s-prod");
+    tm.status = Some(Status {
+        state: "waiting".into(),
+        ..Default::default()
+    });
+    st.work_looked.borrow_mut().clear();
+    rt.block_on(sample_prod(&st, &dir, &tm, "agy", t0 + 260));
+    assert!(
+        !st.design_watch.borrow().get("acme-shop").unwrap().tainted,
+        "real Stop must untaint after tainted turn finishes"
+    );
+
+    run_hook_json(
+        Some("agy"),
+        &sig,
+        &prod_env,
+        &scratch.files,
+        json!({"conversationId": "s-prod", "hookEventName": "PreInvocation", "lastUserInput": "Adopt token rotation"}),
+    );
+    st.work_looked.borrow_mut().clear();
+    rt.block_on(sample_prod(&st, &dir, &tm, "agy", last_sig_ts(&sig) + 2));
+
+    let state = store::load_state(&dir).unwrap();
+    let ui: Vec<_> = state.design.as_ref().unwrap().rounds[0]
+        .entries
+        .iter()
+        .filter(|e| e.slot == DesignSlot::UserInput)
+        .collect();
+    assert_eq!(ui.len(), 1, "{ui:?}");
+    assert_eq!(ui[0].source, Some(EntrySource::Hook));
+    assert!(
+        fs::read_to_string(dir.join(&ui[0].file))
+            .unwrap()
+            .contains("Adopt token rotation")
+    );
+}

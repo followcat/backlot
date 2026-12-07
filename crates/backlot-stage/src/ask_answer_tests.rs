@@ -541,3 +541,252 @@ async fn existing_tell_role_action_and_finish_clear_paths_still_work() {
     );
     assert!(summary_role(&dir, "producer").0.is_none());
 }
+
+#[tokio::test]
+async fn agy_mid_turn_continuation_keeps_ask_open_until_real_stop_and_human_reply() {
+    use std::io::Cursor;
+    use std::process::ExitCode;
+    use std::time::Duration;
+
+    let (dir, st, _, mut tm, ask1, t0) = setup_ask("agy").await;
+    let sig = signals_path(&dir, "producer");
+    let run_hook = |payload: Value| {
+        let mut out = Vec::new();
+        let body = payload.to_string();
+        let code = crate::hook::run_io_env(
+            &[
+                "--runner".into(),
+                "agy".into(),
+                "--file".into(),
+                sig.to_string_lossy().into_owned(),
+            ],
+            &crate::cli::Env::default(),
+            &dir,
+            Duration::from_millis(1500),
+            &mut Cursor::new(body.as_bytes()),
+            &mut out,
+        );
+        assert_eq!(code, ExitCode::SUCCESS);
+    };
+
+    // Part 1: live #6833 mid-turn sequence after `tell user --ask`.
+    run_hook(json!({
+        "conversationId": "s-prod",
+        "hookEventName": "PreToolUse",
+        "toolCall": {"name": "run_command", "args": {"CommandLine": "backlot tell user --ask"}}
+    }));
+    run_hook(json!({
+        "conversationId": "s-prod",
+        "hookEventName": "PostToolUse",
+        "toolCall": {"name": "run_command"}
+    }));
+    run_hook(json!({
+        "conversationId": "s-prod",
+        "hookEventName": "PostInvocation",
+        "cwd": "/home/user/acme-shop"
+    }));
+    tm.status = Some(Status {
+        state: "waiting".into(),
+        ..Default::default()
+    });
+    sample_role(&st, &dir, &tm, "producer", "agy", now_ms()).await;
+    assert!(answered_targets(&dir, "producer").is_empty());
+
+    // 3ms-class continuation PreInvocation (`invocationNum: 1`) must NOT clear ask.
+    run_hook(json!({
+        "conversationId": "s-prod",
+        "hookEventName": "PreInvocation",
+        "invocationNum": 1,
+        "lastUserInput": "what should we build?"
+    }));
+    tm.status = Some(Status {
+        state: "working".into(),
+        ..Default::default()
+    });
+    st.work_looked.borrow_mut().clear();
+    sample_role(&st, &dir, &tm, "producer", "agy", now_ms()).await;
+    assert!(
+        answered_targets(&dir, "producer").is_empty(),
+        "mid-turn PreInvocation(invocationNum: 1) must not answer open ask"
+    );
+
+    // Asking turn closes with PostInvocation -> Stop.
+    run_hook(json!({
+        "conversationId": "s-prod",
+        "hookEventName": "PostInvocation",
+        "cwd": "/home/user/acme-shop"
+    }));
+    run_hook(json!({
+        "conversationId": "s-prod",
+        "hookEventName": "Stop",
+        "terminationReason": "NO_TOOL_CALL"
+    }));
+    tm.status = Some(Status {
+        state: "waiting".into(),
+        ..Default::default()
+    });
+    st.work_looked.borrow_mut().clear();
+    sample_role(&st, &dir, &tm, "producer", "agy", now_ms()).await;
+    assert!(answered_targets(&dir, "producer").is_empty());
+
+    // Fast (< 500ms) genuine human terminal reply after Stop answers immediately.
+    tokio::time::sleep(Duration::from_millis(2)).await;
+    run_hook(json!({
+        "conversationId": "s-prod",
+        "hookEventName": "PreInvocation",
+        "invocationNum": 0,
+        "lastUserInput": "Build a CLI"
+    }));
+    tm.status = Some(Status {
+        state: "working".into(),
+        ..Default::default()
+    });
+    st.work_looked.borrow_mut().clear();
+    sample_role(&st, &dir, &tm, "producer", "agy", now_ms()).await;
+    assert_eq!(answered_targets(&dir, "producer"), vec![ask1]);
+
+    // Part 2: `HooksUnavailable` watch fallback + deterministic timing check:
+    // PostInvocation within 500ms must not set `waiting_seen`, so ModelStep does not trigger ask.
+    append(
+        &dir,
+        "stage",
+        EventKind::RoleStarted {
+            role: "director".into(),
+            terminal: Some("bl-acme-shop-director".into()),
+            actor: Some(actor("agy")),
+            session_id: Some("s-dir".into()),
+            reason: None,
+            prompt_hash: None,
+        },
+    );
+    append(
+        &dir,
+        "stage",
+        EventKind::AttentionRaised {
+            role: "director".into(),
+            reason: reasons::HOOKS_UNAVAILABLE.into(),
+            detail: "tracked".into(),
+            needs_user: true,
+            account: None,
+            reset_at_ms: None,
+        },
+    );
+    let ask2 = queue_ask(&dir, "director", "which port?");
+    let mut dir_tm = LiveTerminal {
+        name: "bl-acme-shop-director".into(),
+        address: "t-dir".into(),
+        status: Some(Status {
+            state: "working".into(),
+            ..Default::default()
+        }),
+        ..tm.clone()
+    };
+    let t = t0 + 10_000;
+    emit_signal(&dir, "director", t + 50, "PostToolUse", "s-dir");
+    st.work_looked.borrow_mut().clear();
+    sample_role(&st, &dir, &dir_tm, "director", "agy", t + 60).await;
+
+    emit_signal(&dir, "director", t + 89, "PostInvocation", "s-dir");
+    dir_tm.status = Some(Status {
+        state: "waiting".into(),
+        ..Default::default()
+    });
+    st.work_looked.borrow_mut().clear();
+    sample_role(&st, &dir, &dir_tm, "director", "agy", t + 90).await;
+
+    emit_signal(&dir, "director", t + 92, "ModelStep", "s-dir");
+    dir_tm.status = Some(Status {
+        state: "working".into(),
+        ..Default::default()
+    });
+    st.work_looked.borrow_mut().clear();
+    sample_role(&st, &dir, &dir_tm, "director", "agy", t + 95).await;
+    assert!(
+        answered_targets(&dir, "director").is_empty(),
+        "PostInvocation (+1ms) -> ModelStep (+3ms) must not trip watch fallback"
+    );
+
+    emit_signal(&dir, "director", t + 200, "PostInvocation", "s-dir");
+    emit_signal(&dir, "director", t + 204, "Stop", "s-dir");
+    dir_tm.status = Some(Status {
+        state: "waiting".into(),
+        ..Default::default()
+    });
+    st.work_looked.borrow_mut().clear();
+    sample_role(&st, &dir, &dir_tm, "director", "agy", t + 210).await;
+    assert!(answered_targets(&dir, "director").is_empty());
+
+    // Fast (< 500ms) transition after Stop counts immediately.
+    dir_tm.status = Some(Status {
+        state: "working".into(),
+        ..Default::default()
+    });
+    emit_signal(&dir, "director", t + 350, "UserPromptSubmit", "s-dir");
+    st.work_looked.borrow_mut().clear();
+    sample_role(&st, &dir, &dir_tm, "director", "agy", t + 360).await;
+    assert_eq!(answered_targets(&dir, "director"), vec![ask2]);
+
+    // Part 3: legacy Stop-less PostInvocation settles once > 500ms old with no follow-up step.
+    append(
+        &dir,
+        "stage",
+        EventKind::RoleStarted {
+            role: "writer".into(),
+            terminal: Some("bl-acme-shop-writer".into()),
+            actor: Some(actor("agy")),
+            session_id: Some("s-wri".into()),
+            reason: None,
+            prompt_hash: None,
+        },
+    );
+    append(
+        &dir,
+        "stage",
+        EventKind::AttentionRaised {
+            role: "writer".into(),
+            reason: reasons::HOOKS_UNAVAILABLE.into(),
+            detail: "tracked".into(),
+            needs_user: true,
+            account: None,
+            reset_at_ms: None,
+        },
+    );
+    let ask3 = queue_ask(&dir, "writer", "which db?");
+    let mut wri_tm = LiveTerminal {
+        name: "bl-acme-shop-writer".into(),
+        address: "t-wri".into(),
+        status: Some(Status {
+            state: "waiting".into(),
+            ..Default::default()
+        }),
+        ..tm
+    };
+    emit_signal(&dir, "writer", t + 20_000, "PostInvocation", "s-wri");
+    st.work_looked.borrow_mut().clear();
+    sample_role(&st, &dir, &wri_tm, "writer", "agy", t + 20_100).await;
+    assert!(
+        !st.ask_watch
+            .borrow()
+            .get(&("acme-shop".into(), "writer".into()))
+            .unwrap()
+            .waiting_seen,
+        "PostInvocation within 500ms must not mark waiting_seen"
+    );
+    st.work_looked.borrow_mut().clear();
+    sample_role(&st, &dir, &wri_tm, "writer", "agy", t + 20_600).await;
+    assert!(
+        st.ask_watch
+            .borrow()
+            .get(&("acme-shop".into(), "writer".into()))
+            .unwrap()
+            .waiting_seen,
+        "stale PostInvocation (> 500ms) must settle waiting_seen"
+    );
+    wri_tm.status = Some(Status {
+        state: "working".into(),
+        ..Default::default()
+    });
+    st.work_looked.borrow_mut().clear();
+    sample_role(&st, &dir, &wri_tm, "writer", "agy", t + 20_700).await;
+    assert_eq!(answered_targets(&dir, "writer"), vec![ask3]);
+}

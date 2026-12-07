@@ -108,10 +108,9 @@ impl Signal {
     pub fn work(&self) -> Option<Work> {
         match self.event.as_str() {
             "PermissionRequest" => Some(Work::Blocked),
-            "UserPromptSubmit" | "PreToolUse" | "PostToolUse" | "PostToolUseFailure" => {
-                Some(Work::Working)
-            }
-            "Stop" | "StopFailure" => Some(Work::Waiting),
+            "UserPromptSubmit" | "ModelStep" | "PreToolUse" | "PostToolUse"
+            | "PostToolUseFailure" => Some(Work::Working),
+            "PostInvocation" | "Stop" | "StopFailure" => Some(Work::Waiting),
             "Notification" => match self.notification_type.as_deref() {
                 Some("permission_prompt") => Some(Work::Blocked),
                 Some("idle_prompt") => Some(Work::Waiting),
@@ -329,6 +328,74 @@ fn first_event(tail: &str, session_id: &str) -> Option<Signal> {
 /// trailing `idle_prompt` chime cannot shadow the `Stop` it follows.
 pub(crate) fn last_non_notification(tail: &str, session_id: &str) -> Option<Signal> {
     first_event(tail, session_id)
+}
+
+/// Settle window for an `agy` `PostInvocation` hook before treating
+/// `Waiting` as a real turn end rather than a mid-turn step boundary.
+pub(crate) const POST_INVOCATION_SETTLE_MS: u64 = 500;
+
+/// True when `work` is `Waiting` on a settled turn boundary (not an
+/// unsettled `PostInvocation` pause mid-turn).
+pub(crate) fn waiting_settled(
+    tail: Option<&str>,
+    session_id: Option<&str>,
+    work: Work,
+    now_ms: Option<u64>,
+) -> bool {
+    if work != Work::Waiting {
+        return false;
+    }
+    let Some(sig) = session_id
+        .zip(tail)
+        .and_then(|(sid, t)| last_non_notification(t, sid))
+    else {
+        return true;
+    };
+    if sig.event == "PostInvocation" {
+        return now_ms.is_some_and(|now| now.saturating_sub(sig.ts_ms) > POST_INVOCATION_SETTLE_MS);
+    }
+    true
+}
+
+/// True when a `UserPromptSubmit` / `PreInvocation` signal at `prompt_ts`
+/// follows a settled turn boundary (e.g. `Stop` / `StopFailure`, or a
+/// stale `>500 ms` `PostInvocation`) rather than an `agy` mid-turn step.
+pub(crate) fn prompt_after_settled_turn(
+    tail: Option<&str>,
+    session_id: Option<&str>,
+    runner: &str,
+    prompt_ts: u64,
+) -> bool {
+    let Some((sid, tail)) = session_id.zip(tail) else {
+        return true;
+    };
+    let mut matched = false;
+    let mut prev: Option<Signal> = None;
+    for sig in tail.lines().rev().filter_map(|line| parse(line, sid)) {
+        if !matched {
+            if sig.ts_ms == prompt_ts
+                && matches!(sig.event.as_str(), "UserPromptSubmit" | "PreInvocation")
+            {
+                matched = true;
+            }
+            continue;
+        }
+        if sig.event == "Notification" {
+            continue;
+        }
+        prev = Some(sig);
+        break;
+    }
+    let Some(prev) = prev else {
+        return true;
+    };
+    match prev.event.as_str() {
+        "PostInvocation" => prompt_ts.saturating_sub(prev.ts_ms) > POST_INVOCATION_SETTLE_MS,
+        "ModelStep" | "PreToolUse" | "PostToolUse" | "PostToolUseFailure" if runner == "agy" => {
+            false
+        }
+        _ => true,
+    }
 }
 
 /// The request the role is still waiting on: the first

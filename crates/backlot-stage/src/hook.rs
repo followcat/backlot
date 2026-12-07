@@ -162,19 +162,26 @@ fn normalize_payload(runner: Option<&str>, payload: &serde_json::Value) -> serde
     }
     let mut obj = serde_json::Map::new();
     let raw_ev = field(payload, "hookEventName").or_else(|| field(payload, "hook_event_name"));
+    let invocation_num = payload
+        .get("invocationNum")
+        .or_else(|| payload.get("invocation_num"))
+        .and_then(|v| v.as_u64());
     if let Some(ev) = raw_ev {
         let mapped = match ev {
-            "PreInvocation" => "UserPromptSubmit",
-            "PostInvocation" => "Stop",
+            "PreInvocation" => {
+                if invocation_num.is_some_and(|n| n >= 1) {
+                    "ModelStep"
+                } else {
+                    "UserPromptSubmit"
+                }
+            }
+            "PostInvocation" => "PostInvocation",
             other => other,
         };
         obj.insert("hook_event_name".into(), mapped.into());
     }
     if raw_ev == Some("PreInvocation")
-        && payload
-            .get("invocationNum")
-            .and_then(|v| v.as_u64())
-            .is_none_or(|n| n == 0)
+        && invocation_num.is_none_or(|n| n == 0)
         && let Some(prompt) = field(payload, "lastUserInput")
     {
         obj.insert("prompt".into(), prompt.into());

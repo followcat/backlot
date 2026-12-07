@@ -113,6 +113,11 @@ impl Stage {
         let ledger_touched = state.role_stage_touch_seq.get(role).copied().unwrap_or(0) > ask.seq;
         let in_mem_tainted = self.ask_tainted.borrow().get(&pair).copied().unwrap_or(0) >= ask.seq;
         let in_flight_send = self.sending.borrow().contains_key(&pair);
+        let now_ms = self.screens.borrow().get(&pair).map(|s| s.at_ms);
+        let waiting_settled = signals::waiting_settled(signal_tail, session_id, work, now_ms);
+        let prompt_settled = prompt_sig.is_some_and(|ts| {
+            signals::prompt_after_settled_turn(signal_tail, session_id, runner, ts)
+        });
 
         let mut emit_target: Option<u64> = None;
         {
@@ -128,6 +133,7 @@ impl Stage {
                 let hook_after_ask = !tainted
                     && !in_flight_send
                     && uses_prompt_hook
+                    && prompt_settled
                     && prompt_sig.is_some_and(|ts| ts > ask.ts_ms);
                 if hook_after_ask {
                     emit_target = Some(ask.seq);
@@ -137,7 +143,7 @@ impl Stage {
                     AskWatch {
                         ask_seq: ask.seq,
                         prompt_ts: baseline_prompt,
-                        waiting_seen: work == Work::Waiting,
+                        waiting_seen: waiting_settled,
                         tainted,
                         answered: emit_target.is_some(),
                     },
@@ -153,7 +159,7 @@ impl Stage {
                         (Some(old), Some(new)) => new > old,
                         _ => false,
                     };
-                    if new_prompt {
+                    if new_prompt && prompt_settled {
                         emit_target = Some(ask.seq);
                         w.answered = true;
                     }
@@ -165,7 +171,7 @@ impl Stage {
                         emit_target = Some(ask.seq);
                         w.answered = true;
                     }
-                    w.waiting_seen = work == Work::Waiting;
+                    w.waiting_seen = waiting_settled;
                 }
             }
         }
