@@ -100,6 +100,10 @@ pub struct Signal {
     pub tool_name: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tool_input: Option<serde_json::Value>,
+    /// agy's model-call number within one message (`invocationNum`,
+    /// written by [`crate::hook`]): `0` is the call that reads the
+    /// message, later ones continue the same turn. Absent for other
+    /// runners.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub invocation: Option<u64>,
 }
@@ -301,7 +305,9 @@ pub fn has_session_signal(tail: &str, session_id: &str) -> bool {
 
 /// The newest `UserPromptSubmit` hook signal (including `agy`'s
 /// `PreInvocation`, which [`crate::hook`] normalizes onto this name)
-/// for `session_id` in `tail`, if any.
+/// for `session_id` in `tail`, if any. agy fires `PreInvocation` before
+/// every model call of a turn; only invocation `0` reads a new message,
+/// so a later one is the same turn going on, not a prompt.
 pub fn last_prompt_submit(tail: &str, session_id: &str) -> Option<Signal> {
     tail.lines()
         .rev()

@@ -555,6 +555,51 @@ async fn existing_tell_role_action_and_finish_clear_paths_still_work() {
     assert!(summary_role(&dir, "producer").0.is_none());
 }
 
+/// The turn that raises an ask goes on: agy fires `Stop` and the next
+/// `PreInvocation` (invocation 11) right after the ask is queued. That
+/// is the same turn, not the person answering in the terminal, so the
+/// ask stays open until a new message (invocation 0) arrives.
+#[tokio::test]
+async fn an_agy_ask_stays_open_through_the_rest_of_its_turn() {
+    let (dir, st, _, tm, ask, t0) = setup_ask("agy").await;
+    emit_agy_signal(
+        &dir,
+        "producer",
+        t0 - 60_000,
+        "UserPromptSubmit",
+        0,
+        "s-prod",
+    );
+    emit_agy_signal(&dir, "producer", t0 + 5, "Stop", 10, "s-prod");
+    emit_agy_signal(&dir, "producer", t0 + 6, "UserPromptSubmit", 11, "s-prod");
+    sample_role(&st, &dir, &tm, "producer", "agy", t0 + 50).await;
+    assert!(
+        answered_targets(&dir, "producer").is_empty(),
+        "first sample"
+    );
+
+    emit_agy_signal(&dir, "producer", t0 + 400, "Stop", 11, "s-prod");
+    emit_agy_signal(&dir, "producer", t0 + 600, "UserPromptSubmit", 12, "s-prod");
+    emit_agy_signal(&dir, "producer", t0 + 900, "Stop", 12, "s-prod");
+    sample_role(&st, &dir, &tm, "producer", "agy", t0 + 1_000).await;
+    assert!(
+        answered_targets(&dir, "producer").is_empty(),
+        "later sample"
+    );
+
+    // The person types in the terminal: a new message, invocation 0.
+    emit_agy_signal(
+        &dir,
+        "producer",
+        t0 + 5_000,
+        "UserPromptSubmit",
+        0,
+        "s-prod",
+    );
+    sample_role(&st, &dir, &tm, "producer", "agy", t0 + 5_100).await;
+    assert_eq!(answered_targets(&dir, "producer"), vec![ask]);
+}
+
 #[tokio::test]
 async fn agy_mid_turn_continuation_keeps_ask_open_until_real_stop_and_human_reply() {
     use std::io::Cursor;

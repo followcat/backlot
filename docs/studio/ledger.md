@@ -121,7 +121,8 @@ Candidates may carry an optional `tier` (`lead` or `support`); absent means unti
 sets or corrects a task's tier only before its first cast. A support-tier candidate is refused on a
 lead-tier task unless the cast records `tier_override: true` with a non-empty `reason`; that reason
 is the override reason kept in cast history. Every other tier combination keeps the previous casting
-behavior. Tiers constrain validation only — they never select or route a candidate.
+behavior. Tiers constrain validation only — they never select or route a candidate. No command writes
+`task.tier` yet, so until one does every task is untiered and casting is unchanged.
 
 `role.lost` means a role recorded as live vanished unexpectedly (its terminal is gone with no
 `role.closed`). `role.closed` means the stage released the role on purpose — a stop or a recast

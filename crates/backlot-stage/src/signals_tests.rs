@@ -1781,3 +1781,42 @@ fn combine_keeps_native_working_after_stop() {
         assert_eq!(out, Work::Waiting, "{runner}");
     }
 }
+
+/// agy fires `PreInvocation` (normalized to `UserPromptSubmit`) before
+/// every model call of a turn. Only invocation 0 reads a new message;
+/// later invocations must not count as a prompt, or an ask raised
+/// mid-turn reads as answered by the next call.
+#[test]
+fn a_mid_turn_agy_invocation_is_not_a_prompt() {
+    let line = |ts: u64, ev: &str, inv: Option<u64>| {
+        let mut v = json!({"ts_ms": ts, "event": ev, "session_id": "s-1"});
+        if let Some(n) = inv {
+            v["invocation"] = n.into();
+        }
+        format!("{v}\n")
+    };
+    let tail = [
+        line(100, "UserPromptSubmit", Some(0)),
+        line(200, "Stop", Some(0)),
+        line(300, "UserPromptSubmit", Some(1)),
+        line(400, "Stop", Some(1)),
+        line(500, "UserPromptSubmit", Some(2)),
+    ]
+    .concat();
+    let got = signals::last_prompt_submit(&tail, "s-1").expect("turn start");
+    assert_eq!((got.ts_ms, got.invocation), (100, Some(0)));
+
+    // A new message starts again at 0 and is the newest prompt.
+    let tail = format!("{tail}{}", line(600, "UserPromptSubmit", Some(0)));
+    assert_eq!(
+        signals::last_prompt_submit(&tail, "s-1").unwrap().ts_ms,
+        600
+    );
+
+    // Runners without invocation numbers are unchanged.
+    let plain = line(700, "UserPromptSubmit", None);
+    assert_eq!(
+        signals::last_prompt_submit(&plain, "s-1").unwrap().ts_ms,
+        700
+    );
+}
