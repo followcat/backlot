@@ -55,7 +55,7 @@ pub(crate) struct RunningServer {
 }
 
 /// Held exclusive lock + liveness lease for `backlot server run`.
-pub(crate) struct ServerLockGuard {
+pub struct ServerLockGuard {
     file: File,
     base: PathBuf,
     lease: ServerLease,
@@ -64,6 +64,10 @@ pub(crate) struct ServerLockGuard {
 
 impl ServerLockGuard {
     /// Acquire `server.lock` exclusively (non-blocking) and publish `server-lease.json`.
+    pub fn acquire_for_env(vars: &BTreeMap<String, String>, session: &str) -> Result<Self, String> {
+        Self::acquire(&store::root_dir(vars).join("server"), session).map_err(|e| format!("{e:?}"))
+    }
+
     pub(crate) fn acquire(base: &Path, session: &str) -> Result<Self, Fail> {
         fs::create_dir_all(base).map_err(|e| {
             Fail::refused(format!("create server state dir {}: {e}", base.display()))
@@ -102,14 +106,49 @@ impl ServerLockGuard {
         })
     }
 
-    /// Refresh `server-lease.json` if `LEASE_RENEW_MS` has elapsed.
-    pub(crate) fn refresh_if_due(&mut self) {
+    /// Refresh `server-lease.json` if `LEASE_RENEW_MS` has elapsed; returns `true` when renewed.
+    pub(crate) fn refresh_if_due(&mut self) -> bool {
         if self.last_renew.elapsed().as_millis() < u128::from(LEASE_RENEW_MS) {
-            return;
+            return false;
         }
         self.lease.renewed_ms = now_ms();
         if write_lease_file(&self.base, &self.lease).is_ok() {
             self.last_renew = Instant::now();
+            return true;
+        }
+        false
+    }
+
+    /// Best-effort expire `server-lease.json` (`ttl_ms = 0`) on clean shutdown before unlock.
+    pub(crate) fn expire(&mut self) {
+        self.lease.renewed_ms = now_ms();
+        self.lease.ttl_ms = 0;
+        let _ = write_lease_file(&self.base, &self.lease);
+    }
+
+    pub(crate) fn session(&self) -> &str {
+        &self.lease.session
+    }
+
+    pub(crate) fn pid(&self) -> u32 {
+        self.lease.pid
+    }
+
+    pub(crate) fn renewed_ms(&self) -> u64 {
+        self.lease.renewed_ms
+    }
+
+    pub(crate) fn ttl_ms(&self) -> u64 {
+        self.lease.ttl_ms
+    }
+
+    #[cfg(test)]
+    pub(crate) fn force_renew_due_for_test(&mut self) {
+        let delta = std::time::Duration::from_millis(LEASE_RENEW_MS + 10);
+        if let Some(past) = Instant::now().checked_sub(delta) {
+            self.last_renew = past;
+        } else {
+            std::thread::sleep(delta);
         }
     }
 }
@@ -183,6 +222,11 @@ pub fn check_retired_core(
         }
     }
     None
+}
+
+/// Return `true` iff a live `backlot-server` holds `server.lock` on this machine for `session`.
+pub fn running_server_session_matches(vars: &BTreeMap<String, String>, session: &str) -> bool {
+    running_server(vars).is_some_and(|srv| srv.session == session)
 }
 
 /// Probe whether a live `backlot-server` holds `server.lock` on this machine.

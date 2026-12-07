@@ -115,6 +115,7 @@ mod hwood_answers;
 mod hwood_base;
 mod hwood_read;
 mod hwood_show;
+mod lease_doc;
 mod limits;
 pub mod link;
 mod live;
@@ -206,6 +207,7 @@ pub mod server_lock;
 mod server_mode;
 mod server_service;
 mod service;
+mod shutdown_signal;
 pub mod signals;
 mod signin;
 pub mod skill;
@@ -323,6 +325,8 @@ mod cli_testkit;
 mod cli_tests;
 #[cfg(test)]
 mod closed_actor_mail_tests;
+#[cfg(test)]
+mod daemon_lease_tests;
 #[cfg(test)]
 mod daemon_tests;
 #[cfg(test)]
