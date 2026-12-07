@@ -441,7 +441,7 @@ wins while the panel does not own the keys. With no studio yet the opening page 
 area (`Esc` peeks underneath; the cast's `others` row still lists what other clients created).
 The former plain multiplexer is `backlot --plain`.
 
-A new tab (`Ctrl+B c`) or a split opens a **studio shell**: your own terminal, started in the
+A split (`Ctrl+B v`, `Ctrl+B -`) or `New tab` on the tab bar's menu opens a **studio shell**: your own terminal, started in the
 worktree of the focused person (an actor's `work/<task>`, the director's `work/integration`) or
 in the studio's repository. Shells are listed under a `shells` group in the cast after the
 people, the role keys reach them after the people, and the stage never touches them — messaging,

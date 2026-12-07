@@ -17,6 +17,14 @@ v0.1.20), see [hc-tui's changelog](https://github.com/followcat/hc-tui/blob/main
   its menu (reopen producer, sheet, requirement, records, delete), then each machine's archive, which opens the
   restore list.
 
+### Changed
+
+- **backlot binds no tab keys.** With Herdr's usual `new_tab = "prefix+t"`, `Ctrl+B t` opened a new tab instead of
+  focusing the left tree. Every tab key is now ignored, both backlot's own defaults (`Ctrl+B c`, `Ctrl+B n`/`p`,
+  `Ctrl+B 1..9`, `Ctrl+B T`, `Ctrl+B X`) and the tab entries of your Herdr config. `Ctrl+B t` always focuses the
+  tree, and `Alt+Left`/`Alt+Right` reach the program. Right-click a tab to open, rename or close one; a split
+  (`Ctrl+B v`, `Ctrl+B -`) still opens a studio shell.
+
 ### Fixed
 
 - **Finished studios no longer vanish while the stage runs.** To stay under 64 KiB, the stage's document drops
