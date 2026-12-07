@@ -10,6 +10,8 @@ v0.1.20), see [hc-tui's changelog](https://github.com/followcat/hc-tui/blob/main
 
 ## Unreleased
 
+## 0.6.35 — 2026-12-08
+
 ### Added
 
 - **Candidates and tasks can carry a difficulty tier.** A `[[candidates]]` entry takes `tier = "lead"` or
