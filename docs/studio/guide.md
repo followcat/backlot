@@ -719,7 +719,7 @@ draw East-Asian-ambiguous characters wide will shift the cells after them. The m
 | `!` | `lost` — the role's terminal vanished without a deliberate close |
 | `✓` | `closed` — the stage released the role on purpose; it stays listed and can be reopened |
 
-The title line counts the studios (`✦ L O T · 2` in expanded mode). Within the Lot, the current studio (`▸`) wears a thin warm-brass marquee frame with `▪` bulbs every 3 cells along its top rule and bottom border when resting, yielding to double `╔═╗` when selected and heavy `┏━┓` when entered (`--plain` and `[theme] source = "herdr"` keep plain borders). `stage stopped` means no live `backlot-stage` terminal — the panel and the cast keep the last document. The collapsed 16-column strip shows each studio's health, a short `id·machine` label and progress or attention, and one row per active or blocked role.
+The title line counts the studios (`✦ L O T · 2` in expanded mode). Within the Lot, the current studio (`▸`) stands in the spotlight — a heavy lit `┏━┓` frame over a warm wash, while other studios keep quiet `border_muted` frames — yielding to double `╔═╗` when selected and the entered studio's heavy `┏━┓` (`--plain` and `[theme] source = "herdr"` keep plain borders). `stage stopped` means no live `backlot-stage` terminal — the panel and the cast keep the last document. The collapsed 16-column strip shows each studio's health, a short `id·machine` label and progress or attention, and one row per active or blocked role.
 
 Panel keys use one unified focus grammar across levels (`Studios → InsideStudio → RowActions /
 Compose`): `j`/`k` or `↑`/`↓` move the selection (bounded within the studio once entered), `Tab` /

@@ -148,7 +148,8 @@ fn unfocused_lot_demotes_frame_and_title_while_focused_lot_accents_them() {
 
     let elev = palette.elevation();
     // Unfocused lot, `current = acme-shop`: no inverted `accent` chip, no `▌`; the studio the
-    // person is on is a lit sign (` ▸ acme-shop `): bold text on `elev.bulb_warm`, readable.
+    // person is on is a lit sign (` ▸ acme-shop `): bold text on `elev.bulb_warm`, readable,
+    // in the spotlight's heavy `accent` frame; every other block is a quiet `border_muted`.
     let (buf, _) = draw_cur(area, &summary, &panel, Some("acme-shop"), &palette);
     for y in area.y..area.bottom() {
         assert_eq!(buf[(area.x, y)].symbol(), "│", "dock left seam y={y}");
@@ -157,14 +158,14 @@ fn unfocused_lot_demotes_frame_and_title_while_focused_lot_accents_them() {
     let (acme_top, acme_bot) = block_bounds(&buf, area, "acme-shop");
     let (blog_top, blog_bot) = block_bounds(&buf, area, "blog");
 
-    assert_border_fg(&buf, area, acme_top, acme_bot, elev.bulb_warm, "acme-shop");
-    assert_border_fg(&buf, area, blog_top, blog_bot, elev.gilt, "blog");
+    assert_border_fg(&buf, area, acme_top, acme_bot, palette.accent, "acme-shop");
+    assert_border_fg(&buf, area, blog_top, blog_bot, elev.border_muted, "blog");
 
     let top_row: String = (area.x..area.x + area.width)
         .map(|x| buf[(x, acme_top)].symbol())
         .collect();
-    assert!(top_row.starts_with("│╭ ▸ acme-shop "), "{top_row:?}");
-    for x in 2..=14 {
+    assert!(top_row.starts_with("│┏━ ▸ acme-shop "), "{top_row:?}");
+    for x in 3..=15 {
         let cell = &buf[(x, acme_top)];
         assert_eq!(cell.bg, elev.bulb_warm, "sign bg x={x}: {top_row:?}");
         assert_eq!(
@@ -245,9 +246,14 @@ fn moving_cursor_moves_accent_frame_and_title_chip_and_all_themes_contrast() {
 
         // `acme-shop` holds the focused terminal `▸` (` ▸ acme-shop `) sign:
         // bold readable text on `elev.bulb_warm` on RGB themes, a reversed `bulb_warm`
-        // on 16-color; its frame keeps the warm marquee.
-        assert_border_fg(&buf, area, acme_top, acme_bot, elev.bulb_warm, theme);
-        for x in 2..=14 {
+        // on 16-color; its frame is the spotlight's (`accent`, `bulb_warm` on 16-color).
+        let lit = if elev.is_terminal_16 {
+            elev.bulb_warm
+        } else {
+            palette.accent
+        };
+        assert_border_fg(&buf, area, acme_top, acme_bot, lit, theme);
+        for x in 3..=15 {
             let cell = &buf[(x, acme_top)];
             assert!(cell.modifier.contains(Modifier::BOLD), "{theme} bold x={x}");
             if elev.is_terminal_16 {
@@ -298,7 +304,14 @@ fn moving_cursor_moves_accent_frame_and_title_chip_and_all_themes_contrast() {
         palette.accent,
         "fallback first",
     );
-    assert_border_fg(&buf, area, blog_top, blog_bot, elev.gilt, "fallback second");
+    assert_border_fg(
+        &buf,
+        area,
+        blog_top,
+        blog_bot,
+        elev.border_muted,
+        "fallback second",
+    );
 }
 
 #[test]
@@ -430,7 +443,14 @@ fn screenshot_36x30_renders_selected_chip_and_accent_border_when_focused() {
     let (acme_top, acme_bot) = block_bounds(&buf, area, "acme-shop");
     let (blog_top, blog_bot) = block_bounds(&buf, area, "blog");
     assert_border_fg(&buf, area, acme_top, acme_bot, palette.accent, "shot acme");
-    assert_border_fg(&buf, area, blog_top, blog_bot, elev.gilt, "shot blog");
+    assert_border_fg(
+        &buf,
+        area,
+        blog_top,
+        blog_bot,
+        elev.border_muted,
+        "shot blog",
+    );
 
     if let Some(out_path) = std::env::var_os("LOT_ACCENT_SHOT_OUT") {
         let lines: Vec<String> = (area.y..area.y + area.height)
@@ -480,7 +500,7 @@ fn cjk_wide_studio_name_fits_inside_raised_capsule_without_clipping_tail() {
         .map(|x| buf[(x, top)].symbol())
         .collect();
     assert!(row.contains("▸ 中 文 工 作 室 名"), "{row:?}");
-    assert!(row.ends_with("╮"), "{row:?}");
+    assert!(row.ends_with("┓"), "{row:?}");
     let cap_cells: Vec<u16> = (0..area.width)
         .filter(|&x| buf[(x, top)].bg == elev.bulb_warm)
         .collect();

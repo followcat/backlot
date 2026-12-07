@@ -46,7 +46,6 @@ pub(super) fn draw_top(
     selected: bool,
     focused_terminal: bool,
     weight: BlockWeight,
-    marquee: bool,
     plain_chrome: bool,
     frame: Style,
     palette: &Palette,
@@ -248,17 +247,7 @@ pub(super) fn draw_top(
         );
         fill_start += tag.len() as u16 + 1;
     }
-    draw_rule_segment(
-        buf,
-        rect.x,
-        fill_start,
-        id_end,
-        rect.y,
-        fill_glyph,
-        frame,
-        marquee && weight == BlockWeight::Resting,
-        palette,
-    );
+    draw_rule_segment(buf, fill_start, id_end, rect.y, fill_glyph, frame);
 }
 
 /// The owed-step subheader: `→ <label> · <name>` and its state
