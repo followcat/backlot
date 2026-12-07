@@ -10,6 +10,8 @@ v0.1.20), see [hc-tui's changelog](https://github.com/followcat/hc-tui/blob/main
 
 ## Unreleased
 
+## 0.6.34 — 2026-12-07
+
 ### Fixed
 
 - **A role's question to you is no longer marked answered the moment it is asked.** agy reports every model
