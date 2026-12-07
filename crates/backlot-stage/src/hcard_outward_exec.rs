@@ -25,8 +25,8 @@ use crate::guard_rules::{GuardVerdict, classify_with_context};
 use crate::hcard::Step;
 use crate::hcard_outward::{outward_stale, outward_work_roots};
 use crate::hcard_outward_env::{
-    cap_tail, finish_reason, person_exec_env, record_outward_completed, stage_probe_env,
-    write_outward_log,
+    cap_tail, finish_reason, github_credential_fallback, person_exec_env, record_outward_completed,
+    stage_probe_env, write_outward_log,
 };
 use crate::hcard_outward_git::{is_gh_pr_merge, verify_local_git_clean};
 use crate::remote_git::ExecBridge;
@@ -296,6 +296,15 @@ fn prepare_outward_exec(
         .map(|(_, v)| v.as_str());
     let real_bin = find_real_binary(bin_name, clean_path, Some(&role_bin))
         .ok_or_else(|| PrepErr::Fail(format!("real '{bin_name}' binary not found on PATH")))?;
+    // A push card must not stop at an expired credential cache when the
+    // person's `gh` is logged in: that left them typing the push by hand.
+    let gh = (bin_name == "git")
+        .then(|| find_real_binary("gh", clean_path, Some(&role_bin)))
+        .flatten();
+    let mut clean_env = clean_env;
+    if let Some(gh) = gh {
+        clean_env.extend(github_credential_fallback(&gh));
+    }
 
     Ok(PreparedExec {
         bin: real_bin,

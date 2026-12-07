@@ -497,6 +497,7 @@ pub(crate) fn outward_stale(
         CardBase::GitHead {
             head_oid,
             remote_ref,
+            remote_oid,
             ..
         },
     ) = (action, base)
@@ -506,13 +507,17 @@ pub(crate) fn outward_stale(
     if is_gh_pr_merge(argv) {
         return None;
     }
+    // A PR names its head branch: the card holds while that branch
+    // still stands where it was proposed (`remote_oid`), wherever the
+    // proposing checkout has moved since.
+    let pr_names_head = is_gh_pr_create(argv) && head_oid != remote_oid;
     let cwd_p = Path::new(cwd);
     let eff_cwd = effective_from_argv(argv, cwd_p);
     let clean = stage_probe_env();
     let cur_head = run_real_git(&["rev-parse", "HEAD"], &eff_cwd, &clean, None)
         .and_then(|(c, out, _)| (c == 0).then(|| out.trim().to_string()))
         .unwrap_or_default();
-    if cur_head != *head_oid {
+    if cur_head != *head_oid && !pr_names_head {
         let was: String = head_oid.chars().take(7).collect();
         let now: String = cur_head.chars().take(7).collect();
         return Some(format!("HEAD moved (was {was}, now {now})"));
@@ -544,6 +549,7 @@ pub(crate) fn outward_stale(
             ..GitContext::bare(&cfg.push, &eff_cwd, &clean)
         };
         let remote_name = resolve_default_remote(&eff_cwd, Some(branch), &ctx);
+        let pinned = if pr_names_head { remote_oid } else { &cur_head };
         if let Err(e) = verify_branch_on_remote(
             &cfg.push,
             &eff_cwd,
@@ -551,7 +557,7 @@ pub(crate) fn outward_stale(
             &remote_name,
             remote_url,
             branch,
-            &cur_head,
+            pinned,
         ) {
             return Some(e);
         }
