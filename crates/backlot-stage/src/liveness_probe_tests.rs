@@ -117,6 +117,7 @@ fn restart_keeps_stall_open_until_newer_evidence() {
         cwd: None,
         tool_name: None,
         tool_input: None,
+        invocation: None,
     };
     let mut git = |_: &[&str], _: &str| GitOut {
         code: 0,

@@ -10,6 +10,14 @@ v0.1.20), see [hc-tui's changelog](https://github.com/followcat/hc-tui/blob/main
 
 ## Unreleased
 
+### Fixed
+
+- **A role's question to you is no longer marked answered the moment it is asked.** agy reports every model
+  call of a turn as a new prompt, so the next call right after `backlot tell user` read as the person
+  answering in the terminal: the ask was closed within a second and never reached the needs-you list. In
+  four days 19 asks across 5 studios were lost this way. Only a new message (agy's invocation 0) now counts
+  as an answer typed in the terminal; the design watch reads the same signal and gets the same fix.
+
 ## 0.6.33 — 2026-12-07
 
 ### Fixed

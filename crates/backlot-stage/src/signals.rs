@@ -100,6 +100,12 @@ pub struct Signal {
     pub tool_name: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tool_input: Option<serde_json::Value>,
+    /// agy's model-call number within one message (`invocationNum`,
+    /// written by [`crate::hook`]): `0` is the call that reads the
+    /// message, later ones continue the same turn. Absent for other
+    /// runners.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub invocation: Option<u64>,
 }
 
 impl Signal {
@@ -277,6 +283,7 @@ fn parse(line: &str, session_id: &str) -> Option<Signal> {
             .and_then(|n| n.as_str())
             .map(String::from),
         tool_input: v.get("tool_input").cloned(),
+        invocation: v.get("invocation").and_then(|n| n.as_u64()),
     })
 }
 
@@ -299,12 +306,17 @@ pub fn has_session_signal(tail: &str, session_id: &str) -> bool {
 
 /// The newest `UserPromptSubmit` hook signal (including `agy`'s
 /// `PreInvocation`, which [`crate::hook`] normalizes onto this name)
-/// for `session_id` in `tail`, if any.
+/// for `session_id` in `tail`, if any. agy fires `PreInvocation` before
+/// every model call of a turn; only invocation `0` reads a new message,
+/// so a later one is the same turn going on, not a prompt.
 pub fn last_prompt_submit(tail: &str, session_id: &str) -> Option<Signal> {
     tail.lines()
         .rev()
         .filter_map(|line| parse(line, session_id))
-        .find(|s| s.event == "UserPromptSubmit" || s.event == "PreInvocation")
+        .find(|s| {
+            (s.event == "UserPromptSubmit" || s.event == "PreInvocation")
+                && s.invocation.is_none_or(|n| n == 0)
+        })
 }
 
 /// `true` for a line that is (or was) a permission prompt: the
