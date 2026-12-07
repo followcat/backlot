@@ -1600,9 +1600,14 @@ async fn event_stream_drop_keeps_polling_backs_off_and_resubscribes() {
             "attempt gap {i} expected >= {min_ms}ms, got {got}ms ({deltas_ms:?})"
         );
     }
+    // The minimums above already show the doubling. A stalled runner
+    // stretches single gaps (211ms where 40ms was due, on macOS), so
+    // the cap reads the shorter of the last two gaps: uncapped, those
+    // would be 320ms and 640ms.
+    let capped = deltas_ms[4].min(deltas_ms[5]);
     assert!(
-        deltas_ms[3] > deltas_ms[1] && deltas_ms[5] < 320,
-        "backoff must double then stay capped at 160ms: {deltas_ms:?}"
+        capped < 320,
+        "backoff must stay capped at 160ms: {deltas_ms:?}"
     );
 
     assert!(
