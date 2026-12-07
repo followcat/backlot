@@ -65,9 +65,8 @@ fn an_info_attention_is_labelled_info_and_aged() {
         &Default::default(),
     );
     assert!(
-        out.contains(
-            "producer: session id not found — no conversation recorded (info · raised 2h ago)"
-        ),
+        out.contains("producer: session id not found — no conversation recorded (info · raised ")
+            && out.contains("(2h ago))"),
         "{out}"
     );
     // The old bare form never appears without its class.
@@ -107,8 +106,8 @@ fn a_snapshot_attention_carries_its_time_and_stale_warning() {
     );
     assert!(
         out.contains(
-            "producer: permission prompt — Bash: ls; needs the user; screen saved to attention/9.txt (needs you · raised 1h ago · screen at "
-        ),
+            "producer: permission prompt — Bash: ls; needs the user; screen saved to attention/9.txt (needs you · raised "
+        ) && out.contains("(1h ago) · screen at "),
         "{out}"
     );
     assert!(out.contains("may be stale)"), "{out}");
@@ -131,7 +130,8 @@ fn a_screeenless_attention_has_no_snapshot_note() {
         reset_at_ms: None,
     };
     let fact = attention_fact(&a, 5_000);
-    assert!(fact.starts_with("stuck · raised 5s ago"), "{fact}");
+    assert!(fact.starts_with("stuck · raised "), "{fact}");
+    assert!(fact.contains("(5s ago)"), "{fact}");
     assert!(!fact.contains("screen at"), "{fact}");
 }
 

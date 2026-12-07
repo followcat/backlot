@@ -5,7 +5,7 @@ use backlot_model::req_results::{
     CloseResult, DesignSignResult, DesignStartRoundResult, HollywoodSetupResult, RecastResult,
     ReopenResult, RestartResult, StudioFinishResult, StudioHoldResult, StudioNewResult, StudioPlan,
     StudioReopenResult, StudioUnholdResult, TaskPriorityResult, TaskStateResult,
-    TellHollywoodResult, TellResult, ViewerTextResult,
+    TellHollywoodResult, TellResult,
 };
 use backlot_model::req_wire::{ReqAction, ResAck};
 use serde::de::DeserializeOwned;
@@ -123,9 +123,6 @@ pub fn format_ack_json(action: &ReqAction, ack: ResAck, json: bool) -> Result<St
         ReqAction::CardShow { .. } => {
             verbs_card_show::format_card_show(&parse_res::<CardShowResult>(&ack)?)
         }
-        ReqAction::HollywoodShow { .. }
-        | ReqAction::ReportShow { .. }
-        | ReqAction::Records { .. } => parse_res::<ViewerTextResult>(&ack)?.text,
         ReqAction::AskAcknowledge { .. } => {
             let r: AskAcknowledgeResult = parse_res(&ack)?;
             format!("question #{} in {} marked seen", r.target, r.studio)
@@ -262,6 +259,7 @@ pub fn format_ack_json(action: &ReqAction, ack: ResAck, json: bool) -> Result<St
             }
         }
         ReqAction::Version => parse_res::<String>(&ack)?,
+        ReqAction::Read { .. } => parse_res::<backlot_model::req_read::ReadPage>(&ack)?.text,
         ReqAction::SkillInstall { .. } | ReqAction::SkillUninstall { .. } => {
             let res: backlot_model::req_results::SkillResult = parse_res(&ack)?;
             if json {

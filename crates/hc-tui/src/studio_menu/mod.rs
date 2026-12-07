@@ -188,6 +188,8 @@ pub(crate) enum MenuKind {
     /// The Call Sheet `Title` row — change Hollywood's agent, focus
     /// or restart.
     HollywoodTitle,
+    /// Every machine's finished studios and archives (`shelf`).
+    Shelf,
     /// A Studio Dock `Talk(studio, seq)` row — read message/report
     /// body or act on its studio.
     StudioTalk(u64),
@@ -311,6 +313,23 @@ pub(crate) enum StudioAct {
     /// `report show --file <rel> --studio <s>` — open a studio
     /// exchange entry in `CardView`.
     ReportShow,
+    /// The finished & archived studios menu — every machine's ended
+    /// studios and archives, wherever the Call Sheet or the lot is.
+    Shelf,
+    /// One row of that menu — an index into `StudioMenu::shelf`.
+    ShelfEntry(u16),
+}
+
+/// One row of the finished & archived studios menu.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum ShelfEntry {
+    /// A finished studio — opens its finished-studio menu.
+    Finished(StudioKey),
+    /// A machine's archived studios — opens the restore list.
+    Archived {
+        machine: Option<String>,
+        count: usize,
+    },
 }
 
 /// One menu line.
@@ -384,6 +403,8 @@ pub(crate) struct StudioMenu {
     pub finished_open: bool,
     /// `true` when `machine`'s core dir carries `server-pointer.json`.
     pub server_managed: bool,
+    /// `MenuKind::Shelf`'s rows, in menu order.
+    pub shelf: Vec<ShelfEntry>,
 }
 
 impl StudioMenu {
@@ -441,6 +462,7 @@ impl StudioMenu {
             finished_count: 0,
             finished_open: false,
             server_managed: false,
+            shelf: Vec::new(),
         }
     }
 
@@ -477,6 +499,7 @@ impl StudioMenu {
             finished_count: 0,
             finished_open: false,
             server_managed: false,
+            shelf: Vec::new(),
         }
     }
 
@@ -503,6 +526,7 @@ impl StudioMenu {
             finished_count: 0,
             finished_open: false,
             server_managed: false,
+            shelf: Vec::new(),
         }
     }
 
@@ -529,12 +553,22 @@ impl StudioMenu {
             finished_count: 0,
             finished_open: false,
             server_managed: false,
+            shelf: Vec::new(),
         }
     }
 
     /// A Call Sheet card row's menu.
     pub(crate) fn card(id: &str) -> StudioMenu {
         Self::card_on(None, id, false)
+    }
+
+    /// The finished & archived studios menu over `entries`.
+    pub(crate) fn shelf(entries: Vec<ShelfEntry>) -> StudioMenu {
+        StudioMenu {
+            kind: MenuKind::Shelf,
+            shelf: entries,
+            ..StudioMenu::lot()
+        }
     }
 
     /// The lot pill's menu (S5 §2.3): the whole lot's quick actions —
@@ -561,6 +595,7 @@ impl StudioMenu {
             finished_count: 0,
             finished_open: false,
             server_managed: false,
+            shelf: Vec::new(),
         }
     }
 
@@ -595,6 +630,7 @@ impl StudioMenu {
             finished_count: 0,
             finished_open: false,
             server_managed: false,
+            shelf: Vec::new(),
         }
     }
 
@@ -652,6 +688,7 @@ impl StudioMenu {
             finished_count: 0,
             finished_open: false,
             server_managed: false,
+            shelf: Vec::new(),
         }
     }
 
@@ -678,6 +715,7 @@ impl StudioMenu {
             finished_count: 0,
             finished_open: false,
             server_managed: false,
+            shelf: Vec::new(),
         }
     }
 
@@ -772,6 +810,7 @@ impl StudioMenu {
                 format!("Machine · {}", self.machine.as_deref().unwrap_or("Local"))
             }
             MenuKind::Hollywood(_) | MenuKind::HollywoodTitle => "Hollywood".to_owned(),
+            MenuKind::Shelf => "Finished & archived".to_owned(),
         }
     }
 

@@ -205,19 +205,32 @@ async fn setup_ask(runner: &str) -> (TestDir, Stage, Arc<Mutex<FakeCore>>, LiveT
     (dir, st, fake, tm, ask_seq, now_ms())
 }
 
-fn emit_signal(dir: &Path, role: &str, ts_ms: u64, event: &str, sid: &str) {
+fn emit_signal_line(dir: &Path, role: &str, line: Value) {
     let path = signals_path(dir, role);
     fs::create_dir_all(path.parent().unwrap()).unwrap();
-    let line = format!(
-        "{}\n",
-        json!({"ts_ms": ts_ms, "event": event, "session_id": sid})
-    );
+    let body = format!("{line}\n");
     let mut f = fs::OpenOptions::new()
         .create(true)
         .append(true)
         .open(path)
         .unwrap();
-    std::io::Write::write_all(&mut f, line.as_bytes()).unwrap();
+    std::io::Write::write_all(&mut f, body.as_bytes()).unwrap();
+}
+
+fn emit_signal(dir: &Path, role: &str, ts_ms: u64, event: &str, sid: &str) {
+    emit_signal_line(
+        dir,
+        role,
+        json!({"ts_ms": ts_ms, "event": event, "session_id": sid}),
+    );
+}
+
+fn emit_agy_signal(dir: &Path, role: &str, ts_ms: u64, event: &str, invocation: u64, sid: &str) {
+    emit_signal_line(
+        dir,
+        role,
+        json!({"ts_ms": ts_ms, "event": event, "invocation": invocation, "session_id": sid}),
+    );
 }
 
 async fn sample_role(
@@ -590,6 +603,7 @@ async fn agy_mid_turn_continuation_keeps_ask_open_until_real_stop_and_human_repl
     run_hook(json!({
         "conversationId": "s-prod",
         "hookEventName": "PostInvocation",
+        "invocationNum": 0,
         "cwd": "/home/user/acme-shop"
     }));
     tm.status = Some(Status {
@@ -621,6 +635,7 @@ async fn agy_mid_turn_continuation_keeps_ask_open_until_real_stop_and_human_repl
     run_hook(json!({
         "conversationId": "s-prod",
         "hookEventName": "PostInvocation",
+        "invocationNum": 0,
         "cwd": "/home/user/acme-shop"
     }));
     run_hook(json!({
@@ -693,7 +708,7 @@ async fn agy_mid_turn_continuation_keeps_ask_open_until_real_stop_and_human_repl
     st.work_looked.borrow_mut().clear();
     sample_role(&st, &dir, &dir_tm, "director", "agy", t + 60).await;
 
-    emit_signal(&dir, "director", t + 89, "PostInvocation", "s-dir");
+    emit_agy_signal(&dir, "director", t + 89, "Stop", 0, "s-dir");
     dir_tm.status = Some(Status {
         state: "waiting".into(),
         ..Default::default()
@@ -701,7 +716,7 @@ async fn agy_mid_turn_continuation_keeps_ask_open_until_real_stop_and_human_repl
     st.work_looked.borrow_mut().clear();
     sample_role(&st, &dir, &dir_tm, "director", "agy", t + 90).await;
 
-    emit_signal(&dir, "director", t + 92, "ModelStep", "s-dir");
+    emit_agy_signal(&dir, "director", t + 92, "UserPromptSubmit", 1, "s-dir");
     dir_tm.status = Some(Status {
         state: "working".into(),
         ..Default::default()
@@ -710,10 +725,10 @@ async fn agy_mid_turn_continuation_keeps_ask_open_until_real_stop_and_human_repl
     sample_role(&st, &dir, &dir_tm, "director", "agy", t + 95).await;
     assert!(
         answered_targets(&dir, "director").is_empty(),
-        "PostInvocation (+1ms) -> ModelStep (+3ms) must not trip watch fallback"
+        "PostInvocation (+1ms) -> mid-turn UserPromptSubmit(invocation=1) (+3ms) must not trip watch fallback"
     );
 
-    emit_signal(&dir, "director", t + 200, "PostInvocation", "s-dir");
+    emit_agy_signal(&dir, "director", t + 200, "Stop", 1, "s-dir");
     emit_signal(&dir, "director", t + 204, "Stop", "s-dir");
     dir_tm.status = Some(Status {
         state: "waiting".into(),
@@ -728,7 +743,7 @@ async fn agy_mid_turn_continuation_keeps_ask_open_until_real_stop_and_human_repl
         state: "working".into(),
         ..Default::default()
     });
-    emit_signal(&dir, "director", t + 350, "UserPromptSubmit", "s-dir");
+    emit_agy_signal(&dir, "director", t + 350, "UserPromptSubmit", 0, "s-dir");
     st.work_looked.borrow_mut().clear();
     sample_role(&st, &dir, &dir_tm, "director", "agy", t + 360).await;
     assert_eq!(answered_targets(&dir, "director"), vec![ask2]);
@@ -768,7 +783,7 @@ async fn agy_mid_turn_continuation_keeps_ask_open_until_real_stop_and_human_repl
         }),
         ..tm
     };
-    emit_signal(&dir, "writer", t + 20_000, "PostInvocation", "s-wri");
+    emit_agy_signal(&dir, "writer", t + 20_000, "Stop", 0, "s-wri");
     st.work_looked.borrow_mut().clear();
     sample_role(&st, &dir, &wri_tm, "writer", "agy", t + 20_100).await;
     assert!(

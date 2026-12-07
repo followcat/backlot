@@ -114,6 +114,17 @@ fn hit_y(hits: &crate::panel::PanelRender, target: &Target) -> u16 {
         .y
 }
 
+/// The current studio's sign must read: on RGB themes its text keeps at
+/// least WCAG AA (4.5:1) against the bulb colour behind it.
+fn assert_sign_reads(palette: &Palette, theme: &str) {
+    let elev = palette.elevation();
+    let fg = glyphs::sign_fg(palette, elev.bulb_warm);
+    if let (Some(b), Some(f)) = (glyphs::luminance(elev.bulb_warm), glyphs::luminance(fg)) {
+        let ratio = glyphs::contrast_ratio(b, f);
+        assert!(ratio >= 4.5, "{theme}: sign contrast {ratio:.2} < 4.5");
+    }
+}
+
 fn col_of(buf: &Buffer, area: Rect, y: u16, needle: &str) -> u16 {
     let row: String = (area.x..area.x + area.width)
         .map(|x| buf[(x, y)].symbol())
@@ -136,9 +147,9 @@ fn unfocused_lot_demotes_frame_and_title_while_focused_lot_accents_them() {
     let area = Rect::new(0, 0, 37, 30);
 
     let elev = palette.elevation();
-    // Unfocused lot, `current = acme-shop`: single focus ring keeps both borders `border_muted`,
-    // no inverted `accent` chip, no `▌`; active terminal studio sits in a raised `elev.raised_row`
-    // capsule (` ▸ acme-shop `) with bold `palette.text`.
+    // Unfocused lot, `current = acme-shop`: no inverted `accent` chip, no `▌`; the studio the
+    // person is on is a lit sign (` ▸ acme-shop `): bold text on `elev.bulb_warm`, readable,
+    // in the spotlight's heavy `accent` frame; every other block is a quiet `border_muted`.
     let (buf, _) = draw_cur(area, &summary, &panel, Some("acme-shop"), &palette);
     for y in area.y..area.bottom() {
         assert_eq!(buf[(area.x, y)].symbol(), "│", "dock left seam y={y}");
@@ -147,20 +158,25 @@ fn unfocused_lot_demotes_frame_and_title_while_focused_lot_accents_them() {
     let (acme_top, acme_bot) = block_bounds(&buf, area, "acme-shop");
     let (blog_top, blog_bot) = block_bounds(&buf, area, "blog");
 
-    assert_border_fg(&buf, area, acme_top, acme_bot, elev.bulb_warm, "acme-shop");
-    assert_border_fg(&buf, area, blog_top, blog_bot, elev.gilt, "blog");
+    assert_border_fg(&buf, area, acme_top, acme_bot, palette.accent, "acme-shop");
+    assert_border_fg(&buf, area, blog_top, blog_bot, elev.border_muted, "blog");
 
     let top_row: String = (area.x..area.x + area.width)
         .map(|x| buf[(x, acme_top)].symbol())
         .collect();
-    assert!(top_row.starts_with("│╭ ▸ acme-shop "), "{top_row:?}");
-    for x in 2..=14 {
+    assert!(top_row.starts_with("│┏━ ▸ acme-shop "), "{top_row:?}");
+    for x in 3..=15 {
         let cell = &buf[(x, acme_top)];
-        assert_eq!(cell.bg, elev.raised_row, "capsule bg x={x}: {top_row:?}");
-        assert_eq!(cell.fg, palette.text, "capsule fg x={x}");
-        assert!(cell.modifier.contains(Modifier::BOLD), "capsule bold x={x}");
+        assert_eq!(cell.bg, elev.bulb_warm, "sign bg x={x}: {top_row:?}");
+        assert_eq!(
+            cell.fg,
+            glyphs::sign_fg(&palette, elev.bulb_warm),
+            "sign fg x={x}"
+        );
+        assert!(cell.modifier.contains(Modifier::BOLD), "sign bold x={x}");
         assert_ne!(cell.bg, palette.accent);
     }
+    assert_sign_reads(&palette, "catppuccin");
 
     // Unselected blog keeps bold brightest text (`palette.text`), no capsule/chip bg, no `▌`.
     let blog_row: String = (area.x..area.x + area.width)
@@ -228,24 +244,35 @@ fn moving_cursor_moves_accent_frame_and_title_chip_and_all_themes_contrast() {
         let (acme_top, acme_bot) = block_bounds(&buf, area, "acme-shop");
         let (blog_top, blog_bot) = block_bounds(&buf, area, "blog");
 
-        // `acme-shop` holds the focused terminal `▸` (` ▸ acme-shop `) capsule:
-        // `elev.raised_row` + bold `palette.text` on RGB themes, `BOLD | REVERSED` on 16-color;
-        // border stays `border_muted`.
-        assert_border_fg(&buf, area, acme_top, acme_bot, elev.bulb_warm, theme);
-        for x in 2..=14 {
+        // `acme-shop` holds the focused terminal `▸` (` ▸ acme-shop `) sign:
+        // bold readable text on `elev.bulb_warm` on RGB themes, a reversed `bulb_warm`
+        // on 16-color; its frame is the spotlight's (`accent`, `bulb_warm` on 16-color).
+        let lit = if elev.is_terminal_16 {
+            elev.bulb_warm
+        } else {
+            palette.accent
+        };
+        assert_border_fg(&buf, area, acme_top, acme_bot, lit, theme);
+        for x in 3..=15 {
             let cell = &buf[(x, acme_top)];
-            assert_eq!(cell.fg, palette.text, "{theme} capsule fg x={x}");
             assert!(cell.modifier.contains(Modifier::BOLD), "{theme} bold x={x}");
             if elev.is_terminal_16 {
+                assert_eq!(cell.fg, elev.bulb_warm, "{theme} 16-col sign fg x={x}");
                 assert!(
                     cell.modifier.contains(Modifier::REVERSED),
                     "{theme} 16-col reverse x={x}"
                 );
             } else {
-                assert_eq!(cell.bg, elev.raised_row, "{theme} capsule bg x={x}");
+                assert_eq!(cell.bg, elev.bulb_warm, "{theme} sign bg x={x}");
+                assert_eq!(
+                    cell.fg,
+                    glyphs::sign_fg(&palette, elev.bulb_warm),
+                    "{theme} sign fg x={x}"
+                );
             }
             assert_ne!(cell.bg, palette.accent);
         }
+        assert_sign_reads(&palette, theme);
 
         // `blog` is selected: border is `accent`, chip ` blog ` has `bg == accent` and `contrast_fg`, bold.
         assert_border_fg(&buf, area, blog_top, blog_bot, palette.accent, theme);
@@ -277,7 +304,14 @@ fn moving_cursor_moves_accent_frame_and_title_chip_and_all_themes_contrast() {
         palette.accent,
         "fallback first",
     );
-    assert_border_fg(&buf, area, blog_top, blog_bot, elev.gilt, "fallback second");
+    assert_border_fg(
+        &buf,
+        area,
+        blog_top,
+        blog_bot,
+        elev.border_muted,
+        "fallback second",
+    );
 }
 
 #[test]
@@ -302,7 +336,13 @@ fn strip_and_stacked_selected_studio_uses_accent_when_focused_and_text_when_unfo
         );
         let acme_y = hit_y(&strip_hits, &Target::Strip("acme-shop".into()));
         let blog_y = hit_y(&strip_hits, &Target::Strip("blog".into()));
-        assert_eq!(strip_buf[(3, acme_y)].fg, palette.text);
+        // `acme-shop` is the studio the person is on: the lit sign.
+        let elev = palette.elevation();
+        assert_eq!(strip_buf[(3, acme_y)].bg, elev.bulb_warm);
+        assert_eq!(
+            strip_buf[(3, acme_y)].fg,
+            glyphs::sign_fg(&palette, elev.bulb_warm)
+        );
         assert!(strip_buf[(3, acme_y)].modifier.contains(Modifier::BOLD));
         assert_eq!(strip_buf[(3, blog_y)].fg, want_fg);
         assert!(strip_buf[(3, blog_y)].modifier.contains(Modifier::BOLD));
@@ -403,7 +443,14 @@ fn screenshot_36x30_renders_selected_chip_and_accent_border_when_focused() {
     let (acme_top, acme_bot) = block_bounds(&buf, area, "acme-shop");
     let (blog_top, blog_bot) = block_bounds(&buf, area, "blog");
     assert_border_fg(&buf, area, acme_top, acme_bot, palette.accent, "shot acme");
-    assert_border_fg(&buf, area, blog_top, blog_bot, elev.gilt, "shot blog");
+    assert_border_fg(
+        &buf,
+        area,
+        blog_top,
+        blog_bot,
+        elev.border_muted,
+        "shot blog",
+    );
 
     if let Some(out_path) = std::env::var_os("LOT_ACCENT_SHOT_OUT") {
         let lines: Vec<String> = (area.y..area.y + area.height)
@@ -453,13 +500,13 @@ fn cjk_wide_studio_name_fits_inside_raised_capsule_without_clipping_tail() {
         .map(|x| buf[(x, top)].symbol())
         .collect();
     assert!(row.contains("▸ 中 文 工 作 室 名"), "{row:?}");
-    assert!(row.ends_with("╮"), "{row:?}");
+    assert!(row.ends_with("┓"), "{row:?}");
     let cap_cells: Vec<u16> = (0..area.width)
-        .filter(|&x| buf[(x, top)].bg == elev.raised_row)
+        .filter(|&x| buf[(x, top)].bg == elev.bulb_warm)
         .collect();
     assert!(
         !cap_cells.is_empty(),
-        "expected raised_row capsule on CJK name: {row:?}"
+        "expected the lit sign on CJK name: {row:?}"
     );
     assert_eq!(buf[(cap_cells[0], top)].symbol(), " ");
     assert_eq!(buf[(*cap_cells.last().unwrap(), top)].symbol(), " ");

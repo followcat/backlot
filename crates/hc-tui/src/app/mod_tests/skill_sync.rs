@@ -112,11 +112,8 @@ async fn the_notice_appears_for_missing_or_stale_but_not_foreign_or_absent() {
         text.contains("Agent skill missing and out of date on host-b (codex, devin)"),
         "{text}"
     );
-    assert!(
-        text.contains(" ↵ install") || text.contains("\n↵ install"),
-        "{text}"
-    );
-    assert!(text.contains("d dismiss"), "{text}");
+    assert!(text.contains("Alt+i install"), "{text}");
+    assert!(text.contains("Alt+d dismiss"), "{text}");
 
     let mut foreign = two_machine_studio_app();
     publish_skill(
@@ -127,6 +124,31 @@ async fn the_notice_appears_for_missing_or_stale_but_not_foreign_or_absent() {
     );
     foreign.sync_skill_notice();
     assert_eq!(notice_text(&foreign), "");
+}
+
+#[tokio::test]
+async fn the_skill_notice_does_not_steal_plain_enter() {
+    let mut app = two_machine_studio_app();
+    publish_skill(
+        &mut app,
+        Some("host-b"),
+        "0.4.32",
+        rows(&[("codex", "missing")]),
+    );
+    app.sync_skill_notice();
+    assert!(app.skill_notice.is_some());
+    let press = |key, mods| {
+        input::TerminalKey::new(hc_vt::KeyInput {
+            key,
+            mods,
+            action: hc_vt::Action::Press,
+        })
+    };
+    app.on_key(press(hc_vt::Key::Enter, hc_vt::Mods::NONE), 80);
+    assert!(app.skill_notice.is_some(), "plain Enter must reach the app");
+    assert!(!app.skill_busy, "plain Enter must not start an install");
+    app.on_key(press(hc_vt::Key::Char('i'), hc_vt::Mods::ALT), 80);
+    assert!(app.skill_notice.is_none(), "Alt+i installs");
 }
 
 #[tokio::test]

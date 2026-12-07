@@ -71,15 +71,73 @@ impl PushPolicy {
             .map(String::as_str)
     }
 
-    /// Whether `url` matches one of `remotes` for the caller's repo.
+    /// Whether `url` matches one of `remotes` for the caller's repo: the
+    /// same text, or the same repository by [`remote_repo_key`] (a remote
+    /// switched between `https://` and `git@host:` still names it).
     pub fn has_recorded_url<F>(&self, url: &str, mut repo_matches: F) -> bool
     where
         F: FnMut(&str) -> bool,
     {
+        let key = remote_repo_key(url);
+        self.remotes.iter().any(|r| {
+            (r.url == url || (key.is_some() && remote_repo_key(&r.url) == key))
+                && r.repo.as_deref().is_none_or(&mut repo_matches)
+        })
+    }
+
+    /// Whether `(host, path)` names the repository of one of `remotes`.
+    pub fn records_repo(&self, host: &str, path: &str) -> bool {
+        let Some(key) = repo_key(host, path) else {
+            return false;
+        };
         self.remotes
             .iter()
-            .any(|r| r.url == url && r.repo.as_deref().is_none_or(&mut repo_matches))
+            .any(|r| remote_repo_key(&r.url).as_ref() == Some(&key))
     }
+}
+
+/// The repository a network git remote URL names, as `(host, path)`, so
+/// one repository reads the same over `https://`, `ssh://` and scp-like
+/// `user@host:path`: see [`repo_key`]. `None` for a local path or any
+/// other scheme.
+pub fn remote_repo_key(url: &str) -> Option<(String, String)> {
+    let url = url.trim();
+    let (authority, path) = match url.split_once("://") {
+        Some((scheme, rest)) => {
+            let scheme = scheme.to_ascii_lowercase();
+            if !matches!(
+                scheme.as_str(),
+                "https" | "http" | "ssh" | "git" | "git+ssh" | "ssh+git"
+            ) {
+                return None;
+            }
+            rest.split_once('/')?
+        }
+        None => {
+            let (authority, path) = url.split_once(':')?;
+            if authority.contains('/') || authority.contains('[') {
+                return None;
+            }
+            (authority, path)
+        }
+    };
+    let host = authority.rsplit_once('@').map_or(authority, |(_, h)| h);
+    let host = host.split(':').next().unwrap_or_default();
+    repo_key(host, path)
+}
+
+/// `(host, path)` normalized: the host lowercased, the path without a
+/// leading `/` or `~/`, a trailing `/`, or a `.git` suffix. `None` when
+/// either is empty.
+pub fn repo_key(host: &str, path: &str) -> Option<(String, String)> {
+    let host = host.trim().to_ascii_lowercase();
+    let path = path.trim().trim_start_matches('/');
+    let path = path
+        .strip_prefix("~/")
+        .unwrap_or(path)
+        .trim_end_matches('/');
+    let path = path.strip_suffix(".git").unwrap_or(path);
+    (!host.is_empty() && !path.is_empty()).then(|| (host, path.to_string()))
 }
 
 /// Match `text` against a simple glob pattern supporting `*` (0+ chars) and `?` (1 char).
@@ -128,6 +186,55 @@ mod tests {
         assert!(p.protect_tags);
         assert!(p.protect_default_branch);
         assert!(p.remotes.is_empty());
+    }
+
+    #[test]
+    fn one_repository_reads_the_same_over_every_remote_form() {
+        let want = Some(("github.com".to_string(), "acme/acme-shop".to_string()));
+        for url in [
+            "https://github.com/acme/acme-shop.git",
+            "https://alice@GitHub.com/acme/acme-shop",
+            "http://github.com:80/acme/acme-shop/",
+            "ssh://git@github.com/acme/acme-shop.git",
+            "ssh://git@github.com:22/~/acme/acme-shop.git",
+            "git@github.com:acme/acme-shop.git",
+            "github.com:acme/acme-shop",
+        ] {
+            assert_eq!(remote_repo_key(url), want, "{url}");
+        }
+        for url in [
+            "/home/user/acme-shop",
+            "../acme-shop",
+            "file:///home/user/acme-shop.git",
+            "https://github.com/",
+            "",
+        ] {
+            assert_eq!(remote_repo_key(url), None, "{url}");
+        }
+        assert_ne!(
+            remote_repo_key("git@github.com:acme/blog.git"),
+            remote_repo_key("git@github.com:acme/acme-shop.git")
+        );
+    }
+
+    #[test]
+    fn a_recorded_remote_matches_across_https_and_ssh() {
+        let p = PushPolicy {
+            remotes: vec![RecordedRemote {
+                repo: None,
+                name: "origin".into(),
+                url: "https://github.com/acme/acme-shop.git".into(),
+            }],
+            ..PushPolicy::default()
+        };
+        assert!(p.has_recorded_url("https://github.com/acme/acme-shop.git", |_| true));
+        assert!(p.has_recorded_url("git@github.com:acme/acme-shop.git", |_| true));
+        assert!(!p.has_recorded_url("git@github.com:acme/blog.git", |_| true));
+        assert!(!p.has_recorded_url("git@gitlab.com:acme/acme-shop.git", |_| true));
+        assert!(!p.has_recorded_url("/home/user/acme-shop", |_| true));
+        assert!(p.records_repo("GitHub.com", "acme/acme-shop.git"));
+        assert!(p.records_repo("github.com", "/acme/acme-shop"));
+        assert!(!p.records_repo("github.com", "acme/blog.git"));
     }
 
     #[test]

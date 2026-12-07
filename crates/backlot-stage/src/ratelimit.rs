@@ -344,6 +344,11 @@ pub(crate) enum WindowMatch {
     Same,
     Next,
     Fallback,
+    /// The held `HH:MM` clock already struck and the untouched banner,
+    /// re-read, now names the same clock tomorrow. Still the held
+    /// window: the retry pace (or an auto-continuing banner's
+    /// reset-passed escalation) runs on the held reset.
+    Passed,
 }
 
 /// Compare a new limit hit's reset timestamp against an existing one.
@@ -351,7 +356,6 @@ pub(crate) fn classify_hit_window(
     hit_reset: Option<u64>,
     open_reset: Option<u64>,
     anchored: bool,
-    auto_continue: bool,
     now_ms: u64,
 ) -> WindowMatch {
     let (Some(new), Some(old)) = (hit_reset, open_reset) else {
@@ -371,12 +375,14 @@ pub(crate) fn classify_hit_window(
     if new <= old.saturating_add(SAME_RESET_SLOP_MS) {
         return WindowMatch::Same;
     }
-    // An untouched `HH:MM` clock banner wraps +24h once `old` passes on
-    // an auto-continuing banner; keep falling through so reset-passed
-    // handling can escalate rather than opening tomorrow's window.
+    // An untouched `HH:MM` clock banner wraps +24h once `old` passes —
+    // Devin's `reset … (at 04:45 UTC). Send a message to retry` as much
+    // as an auto-continuing one. It is the held window, not tomorrow's:
+    // the retry pace sends `continue` (or reset-passed handling
+    // escalates) instead of waiting a day.
     let day_wrap = new.saturating_sub(old).abs_diff(DAY_MS) <= SAME_RESET_SLOP_MS;
-    if auto_continue && now_ms >= old && day_wrap {
-        return WindowMatch::Fallback;
+    if now_ms >= old && day_wrap {
+        return WindowMatch::Passed;
     }
     WindowMatch::Next
 }

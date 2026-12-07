@@ -394,14 +394,14 @@ async fn real_core_smoke() {
     .await;
     assert_eq!(landed, second, "cycle did not move focus to the other pane");
 
-    // 5. New tab (name prompt takes Enter) and a split each create a
-    // fresh terminal on the core.
-    tui.type_keys(b"\x02c\r"); // prefix+c, confirm the name
+    // 5. Both split axes each create a fresh terminal on the core
+    // (backlot binds no tab keys).
+    tui.type_keys(b"\x02-"); // prefix+minus
     let deadline = Instant::now() + DEADLINE;
     while terminal_count(&client).await < 3 {
         assert!(
             Instant::now() < deadline,
-            "new tab never created a terminal; screen was:\n{}",
+            "split down never created a terminal; screen was:\n{}",
             screen(&vt)
         );
         tui.pump(&mut vt);

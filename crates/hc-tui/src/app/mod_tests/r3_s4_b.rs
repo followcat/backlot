@@ -72,13 +72,19 @@ async fn modals_dim_backdrop_and_suppress_underlying_cursors_and_highlights() {
             palette.selection_bg,
             "{label}: Dock selection_bg suppressed"
         );
-        let mut probe = ratatui::buffer::Cell::default();
-        probe.set_bg(palette.elevation().surface);
-        palette.elevation().dim_cell(&mut probe, &palette);
-        assert_eq!(
-            buf[(alice_row.x + 3, alice_row_y)].bg,
-            probe.bg,
-            "{label}: backdrop dimmed"
+        // The row's own background dimmed: `surface`, or the current
+        // studio's spotlight wash.
+        let dimmed = |bg| {
+            let mut probe = ratatui::buffer::Cell::default();
+            probe.set_bg(bg);
+            palette.elevation().dim_cell(&mut probe, &palette);
+            probe.bg
+        };
+        let got = buf[(alice_row.x + 3, alice_row_y)].bg;
+        let wash = crate::chrome::elevation::spotlight_wash(&palette);
+        assert!(
+            got == dimmed(palette.elevation().surface) || wash.is_some_and(|w| got == dimmed(w)),
+            "{label}: backdrop dimmed: {got:?}"
         );
         // Call Sheet `›` input row drops accent `›` and `▌` bar (whether
         // visible in backdrop or cleared under a wide modal).

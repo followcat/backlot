@@ -278,6 +278,7 @@ fn folded_studio_outward_card_counts_in_header_and_keeps_folded_height() {
             rule: "protected branch 'main'".into(),
             why: "release_main".into(),
             repo: "/home/user/repo".into(),
+            repo_label: None,
             remote_url: "git@host-a:blog/app.git".into(),
             commits: vec![],
             commits_total: 1,

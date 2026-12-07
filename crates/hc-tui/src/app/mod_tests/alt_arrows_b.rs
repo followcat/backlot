@@ -161,10 +161,11 @@ async fn a_dead_studio_still_reports_no_live_terminal() {
 
 #[tokio::test]
 async fn the_launcher_lists_the_four_studio_keys_near_the_top() {
-    // `next_tab = alt+pagedown` and `next_agent = alt+down` in herdr —
+    // `next_workspace = alt+pagedown` and `next_agent = alt+down` in herdr —
     // each shadowed action must name itself on its row.
     let config: crate::config::Config =
-        toml::from_str("[keys]\nnext_tab = 'alt+pagedown'\nnext_agent = 'alt+down'\n").unwrap();
+        toml::from_str("[keys]\nnext_workspace = 'alt+pagedown'\nnext_agent = 'alt+down'\n")
+            .unwrap();
     let mut app = two_studio_app();
     app.live = config.live_keybinds();
     let groups = app.help_groups();
@@ -191,7 +192,7 @@ async fn the_launcher_lists_the_four_studio_keys_near_the_top() {
         .find(|r| r.label.starts_with("next studio"))
         .unwrap();
     assert!(
-        next.label.contains("shadows herdr: next_tab"),
+        next.label.contains("shadows herdr: next_workspace"),
         "the shadow note names the herdr action: {}",
         next.label
     );
@@ -257,23 +258,23 @@ async fn an_unset_studio_key_lists_unset_and_stays_inert() {
 
 // ---------- hand-back to herdr ----------
 
-/// herdr with `next_tab` on `alt+pagedown` — the binding the studio key
-/// shadows while bound, and releases while `""`.
-fn live_with_alt_next_tab() -> crate::config::LiveKeybindConfig {
+/// herdr with `cycle_pane_next` on `alt+pagedown` — the binding the
+/// studio key shadows while bound, and releases while `""`.
+fn live_with_alt_cycle_pane() -> crate::config::LiveKeybindConfig {
     let config: crate::config::Config =
-        toml::from_str("[keys]\nnext_tab = 'alt+pagedown'\n").unwrap();
+        toml::from_str("[keys]\ncycle_pane_next = 'alt+pagedown'\n").unwrap();
     config.live_keybinds()
 }
 
-/// Two tabs in a user workspace on top of the studio fixture —
-/// `next_tab`'s observable target.
+/// Two panes in one tab of a user workspace on top of the studio
+/// fixture — `cycle_pane_next`'s observable target.
 fn notes_workspace(app: &mut App) {
     let mut t20 = crate::sidebar::fixture::term("t20");
     t20.labels.insert("herdr.space".into(), "notes".into());
     t20.labels.insert("herdr.tab".into(), "tab-1".into());
     let mut t21 = crate::sidebar::fixture::term("t21");
     t21.labels.insert("herdr.space".into(), "notes".into());
-    t21.labels.insert("herdr.tab".into(), "tab-2".into());
+    t21.labels.insert("herdr.tab".into(), "tab-1".into());
     let terms: Vec<_> = app
         .view
         .inventory
@@ -295,7 +296,7 @@ async fn an_empty_keys_entry_hands_the_key_back_to_herdr() {
     let (config, notice) = crate::panel::load(&path);
     let mut app = two_studio_app();
     app.set_panel_config(config, notice, &path);
-    app.live = live_with_alt_next_tab();
+    app.live = live_with_alt_cycle_pane();
     notes_workspace(&mut app);
     app.focus_pane("t20".into());
     alt(&mut app, hc_vt::Key::PageDown);
@@ -307,7 +308,7 @@ async fn an_empty_keys_entry_hands_the_key_back_to_herdr() {
     assert_eq!(
         app.focused.as_deref(),
         Some("t21"),
-        "herdr's next_tab got the key"
+        "herdr's cycle_pane_next got the key"
     );
 }
 
@@ -329,7 +330,7 @@ async fn zero_studios_hands_all_four_keys_back_to_herdr() {
     app.opening.settled = true;
     app.opening.dismissed = true;
     notes_workspace(&mut app);
-    app.live = live_with_alt_next_tab();
+    app.live = live_with_alt_cycle_pane();
     app.focus_pane("t20".into());
     alt(&mut app, hc_vt::Key::PageDown);
     assert_eq!(
@@ -364,15 +365,15 @@ async fn plain_mode_never_intercepts_the_four_keys() {
 
 #[tokio::test]
 async fn plain_mode_herdr_binding_on_the_same_key_wins() {
-    // Two tabs in one workspace — herdr's `next_tab` cycles them.
-    let mut app = app_with_tabs(&[("t1", "space-a", "tab-1"), ("t2", "space-a", "tab-2")]);
-    app.live = live_with_alt_next_tab();
+    // Two panes in one workspace — herdr's `cycle_pane_next` cycles them.
+    let mut app = app_with_spaces(&[("t1", "space-a"), ("t2", "space-a")]);
+    app.live = live_with_alt_cycle_pane();
     app.focus_pane("t1".into());
     alt(&mut app, hc_vt::Key::PageDown);
     assert_eq!(
         app.focused.as_deref(),
         Some("t2"),
-        "herdr's next_tab ran — zero studio interception"
+        "herdr's cycle_pane_next ran — zero studio interception"
     );
 }
 

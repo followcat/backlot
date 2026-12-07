@@ -26,6 +26,7 @@ const PREFERENCE: &[(&str, &str)] = &[
     ("opencode", "anthropic/claude-sonnet-5-5"),
     ("cmd", "deepseek/deepseek-v4.1-flash"),
     ("cline", "cline-pass/deepseek-v4.1-flash-1017"),
+    ("omp", "cline-pass/cline-pass/deepseek-v4.1-flash-1017"),
     ("agy", "gemini-4-neon-high"),
     ("fake", "m"),
 ];

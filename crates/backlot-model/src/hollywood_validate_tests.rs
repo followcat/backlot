@@ -12,17 +12,37 @@ use crate::validate::{Refusal, validate as studio_validate};
 fn only_hollywood_proposes_cards() {
     let state = HollywoodState::default();
     assert!(validate(&state, &nhw("hollywood", hpropose("t1"))).is_ok());
-    for role in ["user", "producer", "director", "stage", "actor-t1-c1"] {
+    for role in ["user", "director", "stage", "actor-t1-c1"] {
         let e = validate(&state, &nhw(role, hpropose("t1"))).unwrap_err();
         assert_eq!(
             e,
             HRefusal::RoleBound {
                 role: role.into(),
-                who: "hollywood"
+                who: "hollywood or the producer"
             },
             "{role}"
         );
     }
+    // A studio's producer proposes its own studio's cardable actions;
+    // global actions stay Hollywood's.
+    assert!(validate(&state, &nhw("producer", hpropose("t1"))).is_ok());
+    let setup = HollywoodKind::CardProposed {
+        action: CardAction::Setup {
+            runner: "fake".into(),
+            model: "m".into(),
+            effort: None,
+            permission_profile: None,
+        },
+        why: "w".into(),
+        base: CardBase::HollywoodIdentity { actor: None },
+    };
+    assert_eq!(
+        validate(&state, &nhw("producer", setup)),
+        Err(HRefusal::RoleBound {
+            role: "producer".into(),
+            who: "hollywood"
+        })
+    );
 }
 
 /// `card.applied` and `card.cancelled` are the user's alone, and

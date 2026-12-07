@@ -56,6 +56,7 @@ pub(crate) fn launch_program(runner: &str) -> Option<&'static str> {
         "cursor" => Some("cursor-agent"),
         "cmd" => Some("cmd"),
         "cline" => Some("cline"),
+        "omp" => Some("omp"),
         "agy" => Some("agy"),
         "fake" => None,
         _ => None,

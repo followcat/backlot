@@ -10,6 +10,218 @@ v0.1.20), see [hc-tui's changelog](https://github.com/followcat/hc-tui/blob/main
 
 ## Unreleased
 
+## 0.6.33 — 2026-12-07
+
+### Fixed
+
+- **Studio checks no longer freeze when a test touches the terminal.** A stage started in a terminal pane
+  left its checks in that terminal's session as a background job, so a test that drives a terminal
+  program (a TUI under test) was stopped by the kernel and the check sat until its timeout: every hc-tui
+  `test` check ran out its full 55 minutes. Each check now runs in its own session with no controlling
+  terminal.
+- **`backlot metrics` counts an agy turn once.** agy reports a hook before every model call, so its roles'
+  `turns` counted model calls: a director woken 29 times in 8 hours showed 416 turns. Only the first call
+  after each message counts now (older agy lines still count per call).
+- **`status --json` stops repeating settled review findings.** Only the newest review of an open task keeps
+  its findings; earlier and closed reviews keep their verdict and a `findings_count`, a superseded review
+  drops its conclusion, and only the newest delivery's check runs stay. Long studios' output shrinks by a
+  fifth or more; `--full` is unchanged.
+
+## 0.6.32 — 2026-12-07
+
+### Changed
+
+- **The studio you are on stands in a spotlight in the lot dock.** Its block gets a heavy, bold accent frame
+  (`┏━┓`) over a warm wash, around its lit name sign, and the other studios' frames step down to a quiet muted
+  line. Before, every frame was a similar brass and the current one was only a shade brighter. The selected
+  (`╔═╗`) and entered frames still take over while the cursor is on the studio. 16-colour terminals show a bold
+  yellow heavy frame with no wash.
+
+### Fixed
+
+- **Roles can fetch and push over an SSH git remote.** Git's own SSH transport (`ssh git@github.com
+  git-upload-pack '…'`) was refused as a remote connection, so a role in a studio whose remote uses
+  `git@host:` could not even `git fetch`, and asking for a card was refused as "already allowed". Transport
+  to a repository the studio recorded now passes like an `https://` remote does; pushes are still judged
+  by the push rules and the pre-push hook, and any other command on that host still needs a connection
+  card. A recorded remote also still matches after its URL switches between `https://` and `git@host:`
+  for the same repository.
+
+## 0.6.31 — 2026-12-07
+
+### Changed
+
+- **The lot dock shows the studio you are on as a lit sign.** Its name sits on the warm marquee colour in bold,
+  in the expanded block header, the stacked and compact rows and the collapsed strip, so it stands apart from
+  the other studios at a glance. The old raised background was too faint to find. Text keeps at least 4.5:1
+  contrast on every built-in theme; 16-colour terminals show it reversed.
+
+### Fixed
+
+- **Reading works when the TUI is connected to a server.** These reads used to fail with "not available
+  through the server yet": a Hollywood entry on the Call Sheet, a design discussion, a delivery report, and the
+  task sheet's status and records. They now travel over the server queue as a `read` request. The hub runs the
+  same command the local TUI runs, and the answer comes back a page at a time, so a large design or status still
+  arrives whole. `backlot --server` accepts `hollywood show`, `report show`, `msg show`, `status` and
+  `records` the same way. Reads are not kept in the queue's dedupe log.
+- **Push and PR cards no longer leave the person typing commands.**
+  - An approved `git` card falls back to the person's `gh` login for `https://github.com` when no configured
+    credential answers, for example when a credential cache expired. This happens through git's command scope;
+    the person's git config is not changed.
+  - A `gh pr create --head <branch>` card checks that branch's commit, not the proposing checkout's `HEAD`. A
+    role on another commit, or with no local branch after a push by URL, got "not pushed to recorded remote"
+    for a branch that was pushed. The card stays valid until the branch moves on the remote.
+  - When a branch is on the remote at another commit, the refusal now names both commits.
+  - Producer, director and actor prompts: a failed or refused card is the role's to fix with its own tools,
+    then retry. If it fails again, the role reports the error. A role never hands the person a `git`/`gh`
+    command to type.
+
+## 0.6.30 — 2026-12-07
+
+### Added
+
+- **The Call Sheet reaches finished and archived studios.** `m` on the Call Sheet title, or a right-click on the
+  lot pill, offers `Finished & archived studios…` (`f`). It lists every machine's finished studios, each opening
+  its menu (reopen producer, sheet, requirement, records, delete), then each machine's archive, which opens the
+  restore list.
+
+### Changed
+
+- **backlot binds no tab keys.** With Herdr's usual `new_tab = "prefix+t"`, `Ctrl+B t` opened a new tab instead of
+  focusing the left tree. Every tab key is now ignored, both backlot's own defaults (`Ctrl+B c`, `Ctrl+B n`/`p`,
+  `Ctrl+B 1..9`, `Ctrl+B T`, `Ctrl+B X`) and the tab entries of your Herdr config. `Ctrl+B t` always focuses the
+  tree, and `Alt+Left`/`Alt+Right` reach the program. Right-click a tab to open, rename or close one; a split
+  (`Ctrl+B v`, `Ctrl+B -`) still opens a studio shell.
+
+### Fixed
+
+- **Approving a card on the Call Sheet moves the selection to the next item to approve.** The applied card stayed
+  selected after it left the list, so nothing was highlighted and the next key went to the first studio frame. The
+  row that takes its place is now selected (the last row when it was the end), whether a card was applied or
+  cancelled or an ask was answered; the selection leaves the waiting rows only when none is left.
+- **Finished studios no longer vanish while the stage runs.** To stay under 64 KiB, the stage's document drops
+  finished studios, and the client only read the ledger's studio list when a stage was down. A busy machine's
+  finished studios then showed nowhere, neither in the tree's `finished (n)` group nor anywhere else. The ledger
+  list is now read for every machine, and its finished studios join; a studio the document still lists keeps the
+  document's state.
+
+## 0.6.29 — 2026-12-07
+
+### Fixed
+
+- **A Devin rate limit now gets its `continue` when the reset passes, instead of waiting another day.** Devin's banner names the reset as a clock (`at 04:45 UTC`) and stays on screen until someone writes to it. Once that clock struck, the stage re-read the untouched banner as tomorrow's 04:45, opened a new `rate limited` attention and marked the account stalled for 24 hours, so the actor never resumed on its own. A struck clock re-read as tomorrow is now the same window: the stage sends `continue` on its retry pace and the account keeps the real reset.
+- **A studio no longer freezes when a supervision audit comes due while its design gate is unsigned.** With `design_gate = "required"`, an accepted supervised delivery makes the stage spawn an audit task every tick — but `task.created`/`task.cast` are refused until the person signs the requirement's design, the refusal aborted the studio's whole pass, and the studio froze: no message deliveries, no screen scans, no launches, and the producer could never be told to write the design summary that unlocks the gate. Supervision spawning and audit retries now wait for the sign-off instead of erroring the pass, and the audit spawns on the first pass after the person signs.
+- **A `gh pr merge` card merges exactly what the person approved.** A merge card used to carry the role's command as written: it named no head commit, so a branch pushed after the card was raised merged too, and it could name another repository or carry `--admin`. A merge is now carded only as `gh pr merge <number> -R <owner>/<repo> --match-head-commit <sha>`, with `-R` one of the studio's recorded GitHub remotes; the card shows that remote and `refs/pull/<number>/head`, and `gh` refuses a head that moved. `--admin`, `--auto`, `--delete-branch` and any other option are refused at once with the form to use, and an open merge card from an earlier version no longer runs.
+
+## 0.6.28 — 2026-12-04
+
+### Added
+
+- **A studio's producer proposes the cards it needs.** For its own studio, a producer may propose cast, recast, restart, pause, resume, priority, close, reopen and finish cards (`backlot hollywood propose … --as producer`); the person still applies them in the Call Sheet, so no one types a person-only command. Global proposals (`studio-new`, `setup`, house rules) stay Hollywood's.
+- **`gh pr merge` is a card, not a command for the person.** A role's direct merge attempt, or `backlot ask --run -- gh pr merge …`, now records a cardable outward request instead of a hard refusal; the person applies it and the merge runs as them. Other `gh` writes stay refused.
+
+## 0.6.27 — 2026-12-04
+
+### Fixed
+
+- **The Agent skill notice no longer takes Enter or `d` from the rest of the app.** While a missing or stale skill notice was visible, a plain Enter installed the skill and `d` dismissed it even inside a task sheet, menu, dialog or pane, so an Enter meant to confirm an action installed skills instead. The notice now uses Alt+i and Alt+d, leaving Enter and ordinary typing to the focused surface.
+
+## 0.6.26 — 2026-12-04
+
+### Fixed
+
+- **Alt+drag selects text inside a mouse-reporting pane.** tmux 3.4 keeps Shift for its own selection and does not forward `XTSHIFTESCAPE`, so the Shift gesture never reached backlot. Alt+left is forwarded by tmux to the application; backlot now treats Alt like Shift for the local-selection bypass, and asks for Shift capture whenever it owns the mouse.
+
+## 0.6.25 — 2026-12-04
+
+### Fixed
+
+- **Shift+drag reaches backlot inside a mouse-reporting pane.** The host terminal kept Shift for its own line selection (Ghostty's default), so 0.6.24's local-selection bypass never saw the gesture. Backlot now sends `XTSHIFTESCAPE` (`CSI > 1 s`) while a reporting pane is focused and releases it (`CSI > 0 s`) when that pane loses focus or backlot exits; precise/soft-wrap/CJK extraction is unchanged.
+
+## 0.6.24 — 2026-12-04
+
+### Fixed
+
+- **Shift+drag selects text in a pane that reports the mouse.** Devin, omp and other TUIs take the mouse, so dragging a Markdown transcript was forwarded to the program and never selected. Shift+left now starts the emulator's own selection (the xterm/kitty escape hatch), while the existing extraction stays precise, joins soft-wrapped rows, and snaps wide glyphs to whole characters.
+- **Lost roles that are no longer wanted are closed.** A recast or a lost terminal could leave an old actor as `lost` forever, cluttering the cast (and counting against the slot total); reconcile now records `role.closed` once the ledger stops wanting it, with nothing to kill.
+
+## 0.6.23 — 2026-12-04
+
+### Fixed
+
+- **omp roles keep the configured proxy.** 0.6.22 added `NO_PROXY=*` from a startup correlation; the real hang was the locked-keyring prompt, and with the session bus isolated omp starts through the inherited proxy (measured in a fresh hc terminal). The override is gone, so omp follows the same `[env_file]` proxy as every other runner.
+
+## 0.6.22 — 2026-12-04
+
+### Fixed
+
+- **omp starts inside an hc terminal.** Startup sat in `discoverAuthStorage` while `Bun.secrets` opened a libsecret unlock prompt on the locked login keyring; an unreachable session bus (`DBUS_SESSION_BUS_ADDRESS=unix:path=/nonexistent`) makes omp skip the vault, so the role reaches its composer (measured in a fresh hc terminal: 20 s to a completed turn).
+
+## 0.6.21 — 2026-12-04
+
+### Fixed
+
+- **omp supports the `readonly` profile.** A read-only actor now runs on omp too: its overlay denies `write`, `edit`, `apply_patch` and `ast_edit`, and drops the actor's `git add`/`git commit` rules, so an audit cannot write through the new runner.
+- **omp starts behind an inherited HTTP proxy.** Its startup auth/model discovery sat in `discoverAuthStorage` for minutes while the machine env carried `HTTPS_PROXY`; the adapter now sets `NO_PROXY=*` (and `no_proxy=*`) for omp, whose fetches reach the provider directly (measured: a 25 s start and a completed turn).
+
+## 0.6.20 — 2026-12-04
+
+### Fixed
+
+- **omp roles keep their own SQLite stores.** Two live omp TUI sessions on one `~/.omp/agent/agent.db` made the second exit `SQLiteError: database is locked`, so a cast or recast of several roles left them lost with `cannot resume — no session id to resume`. Each role now gets its own `PI_CODING_AGENT_DIR` (`roles/<role>/omp-agent`) with the user's `~/.omp/agent/models.yml` symlinked in, so concurrent roles run and the provider key stays one file.
+
+## 0.6.19 — 2026-12-04
+
+### Added
+
+- **omp is a runner.** A role can be cast to `omp` 19.4.1: `--model`, `--thinking` (`none`→`off`, up to `max`), a per-role `--config` overlay and a private `--session-dir`, with resume by the uuid in the session file name. The overlay runs `approvalMode: yolo` and makes bash fail closed through ordered `bash.patterns` (`match`/`approval`, the schema omp actually honours — `pattern`/`action` is silently ignored and prompts instead); `eval` and `ask` are denied, so an unattended role never lands on a prompt. The positional prompt is sent on resume too (measured: a code word was recalled).
+
+## 0.6.18 — 2026-12-03
+
+### Changed
+
+- **An account shows its quota state per runner and model group.** `agy:default` read `STALLED resets …` while its Gemini roles were limited and its Claude roles ran normally, so the whole account looked unusable. A `backlot status` account line now splits by model group — `agy:default/gemini STALLED`, `agy:default/claude ok` — from each role's own model id, in `status` and `status --all`.
+
+### Fixed
+
+- **A read-only audit's delivery reaches the director in a studio that declares checks.** The director's `delivered` notice waited for a record of every declared check, but the stage never runs checks on a read-only audit (no commits), so the record never came: the notice was never sent and the studio sat idle with the audit unreviewed — `hc-tui`'s PR review waited two hours that way, with no attention raised. The notice now goes out at once and says the stage checks do not run on an audit.
+- **The attention push to Hollywood names when the attention was raised.** An attention already in `backlot status` was pushed again as `attention opened` on a later tick (each push wakes Hollywood for a paid turn), and the push carried a time that made it look fresh. Each attention `seq` is still pushed at most once, and the notice body now says when the attention was raised and how long ago (`raised 08:55 (11m ago)`), so a push that lands after Hollywood already saw it reads as the old event it is.
+- **A model picker no longer reads as "needs you" — and holds deliveries.** A `Switch Model` menu left open on a role's screen was recorded as `question: Orchestrator; needs the user`, and an agy role resting at an empty input box after its turn (its last report above) was recorded as `permission prompt — needs the user` with no command. A settings picker now holds the role's queued messages (the stage never types into the menu) without raising a question or a prompt; an empty input box reads idle. A permission prompt needs an approval control (an Allow/Deny or Yes/No choice) on screen; the empty-box correction is agy's only, so another runner's unrecognised prompt keeps its `blocked`.
+- **A reply about a studio keeps its studio.** A `tell hollywood` line opened on a studio's Call Sheet row (a role, prompt or card) now goes out as `--about <studio>`, so Hollywood reads it as `[<studio>] …` and acts on that studio instead of taking it as a general instruction. A line composed from a general Hollywood row stays unprefixed.
+- **A recast card can name a live actor again.** `backlot hollywood propose recast --person actor-<task>-c<n>` was refused with `no fixed role …` even though the guide documents actor keys for recast cards. It now accepts the actor the task's newest cast minted, the same rule `backlot recast --person actor-…` runs, and still refuses an unknown key.
+- **Hollywood can dry-run a cast change again.** `studio cast set --file … --dry-run` is read-only, so it is allowed from any role — Hollywood's rules want the diff before it proposes a cast card. Applying a cast change still refuses every non-person caller.
+
+## 0.6.17 — 2026-12-03
+
+### Changed
+
+- **Roles read less.** `backlot status` is about half the size by default (`status --json` on a busy studio went
+  from about 300 KB to 160 KB), and `backlot guide <topic>` opens as a short outline; the full text and the recent
+  progress and losses are still under `--full`. Role prompts are leaner too, and notice-backed fields no longer
+  change a role's prompt hash, so a notice does not count as a prompt change.
+- **Fewer producer wake-ups.** Routine notices to the producer are batched into one wake, and verdict copies and
+  supervision disputes sent to it stay short.
+- **Fewer permission prompts for actors.** When the studio's declared checks pin a cargo toolchain and target
+  directory, an actor may run exactly that `cargo fmt`, `test` or `clippy` shape in its own worktree without a
+  prompt; anything else (wrappers, extra variables, chaining, path or config flags) asks as before. Declared checks
+  run through `backlot check-run` outside the role guard, never copied into the shell.
+- **A read-only audit hands in its findings over stdin**, so an audit role never needs to write a file to report.
+- **Usage for agy roles** is read per role.
+
+## 0.6.16 — 2026-12-03
+
+### Changed
+
+- **Studio role peeks open on the bottom of the live screen.** The read-only peek now uses the studio's Deco frame, shows the rows and columns that fit with scroll keys and wheel control, marks cut rows, and keeps prompt answers plus open-as-tab and close keys on its footer.
+
+### Fixed
+
+- **Outward cards now work in multi-repository studios.** `git -C <member> …` and the new
+  `backlot ask --run --cwd <member> …` choose one member inside the role work area, card
+  inspection and execution use that member's repository, cards name the member beside the
+  remote and ref, and a bare push from the workspace root is refused with the valid forms.
+- Holding a key no longer freezes the screen, and the client uses far less CPU while agents work.
+
 ## 0.6.15 — 2026-12-03
 
 ### Added

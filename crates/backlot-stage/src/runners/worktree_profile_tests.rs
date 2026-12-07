@@ -626,7 +626,7 @@ fn identical_worktree_runners_produce_same_plan_for_standard_and_worktree() {
 
     assert_eq!(
         IDENTICAL_WORKTREE_RUNNERS,
-        ["devin", "agy", "cline", "codex", "opencode"]
+        ["devin", "agy", "cline", "omp", "codex", "opencode"]
     );
     for runner in IDENTICAL_WORKTREE_RUNNERS {
         let c = LaunchCtx {

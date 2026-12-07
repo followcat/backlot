@@ -3,6 +3,7 @@
 //! stage notices, `--answers` `message.seen` skip, passive `card.done`
 //! / `accepted` context, and > 2 KiB / single-notice formatting.
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::io::Write as _;
 use std::path::Path;
@@ -209,12 +210,20 @@ async fn person_lane_delivers_inline_merged_before_notices_with_footer() {
 
     let mut stage = Stage::for_test(client);
     stage.base = tmp.path().to_path_buf();
+    let wall = crate::live::now_ms();
     let mut s = StudioState::default();
-    s.attention.push(attention(1, "producer", true));
-    s.attention.push(attention(2, "actor-t1-c1", false));
+    // Two user-owned notices raised just now: a needs-you prompt and a
+    // producer stall — different labels, both owed at once and held by
+    // the 5 s notice defer.
+    let mut p1 = attention(1, "producer", true);
+    p1.ts_ms = wall;
+    s.attention.push(p1);
+    let mut p2 = attention(2, "producer", true);
+    p2.reason = backlot_model::event::STALLED.into();
+    p2.ts_ms = wall;
+    s.attention.push(p2);
     stage.cached.insert("acme".into(), s);
 
-    let wall = crate::live::now_ms();
     let t_pass1 = wall + 1_000;
     open_stage_gate(&stage, 1_000, t_pass1);
     let terminals = live_terminals();
@@ -238,7 +247,7 @@ async fn person_lane_delivers_inline_merged_before_notices_with_footer() {
         "oldest-to-newest order required: {msg}"
     );
     assert!(
-        msg.contains("(+2 stage notices waiting: prompt, attention)"),
+        msg.contains("(+2 stage notices waiting: stalled, prompt)"),
         "expected waiting footer: {msg}"
     );
     assert!(
@@ -371,4 +380,157 @@ async fn answers_flag_marks_message_seen_and_skips_delivery() {
     assert_eq!(batches.len(), 1);
     assert!(batches[0].contains("follow up"));
     assert!(!batches[0].contains("answered out of band"));
+}
+
+/// §22: one attention is pushed to Hollywood at most once. Two stage
+/// ticks over the same open attention produce a single delivery, and the
+/// notice body names when the attention was raised and how long ago.
+#[tokio::test]
+async fn two_ticks_over_one_open_attention_push_it_once() {
+    let tmp = TestDir::new("backlot-hdeliver-attention-once");
+    let hdir = store::hollywood_dir(tmp.path());
+    let sent = Arc::new(Mutex::new(Vec::new()));
+    let client = serve_send(Arc::clone(&sent)).await;
+
+    write_hev(
+        &hdir,
+        1,
+        1_000,
+        "stage",
+        HollywoodKind::RoleState {
+            state: RoleMotion::Started,
+            terminal: Some("t-hw".into()),
+            actor: Some(started_actor()),
+            session_id: None,
+            reason: None,
+        },
+    );
+
+    let mut stage = Stage::for_test(client);
+    stage.base = tmp.path().to_path_buf();
+    let mut s = StudioState::default();
+    // One open needs-you prompt on the producer, raised a minute ago.
+    let raised_ms = crate::live::now_ms() - 60_000;
+    let mut attn = attention(7, "producer", true);
+    attn.ts_ms = raised_ms;
+    s.attention.push(attn);
+    stage.cached.insert("acme".into(), s);
+
+    let terminals = live_terminals();
+    // Past the notice defer, so the fresh-prompt hold has elapsed.
+    let t1 = crate::live::now_ms() + 6_000;
+    open_stage_gate(&stage, 1_000, t1);
+    stage.hdeliver(&hdir, &terminals, t1).await.unwrap();
+    tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    assert_eq!(
+        sent.lock().unwrap().len(),
+        1,
+        "the first tick pushed the attention once"
+    );
+
+    // A second tick well past the send gap, same open attention: no
+    // second push.
+    let t2 = t1 + 60_000;
+    open_stage_gate(&stage, 1_000, t2);
+    stage.hdeliver(&hdir, &terminals, t2).await.unwrap();
+    tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    assert_eq!(
+        sent.lock().unwrap().len(),
+        1,
+        "the second tick pushed the same attention again: {:?}",
+        *sent.lock().unwrap()
+    );
+
+    // The notice body names when the attention was raised and how long
+    // ago — a push that lands after the fact is never read as a fresh
+    // event, and the message keeps the tick's (monotonic) time.
+    let hs = store::load_hstate(&hdir).unwrap();
+    let pushed = hs
+        .messages
+        .iter()
+        .find(|m| m.to == "hollywood" && m.from == "stage" && m.source_seq == Some(7))
+        .expect("the attention's notice");
+    let body = std::fs::read_to_string(hdir.join(pushed.file.as_deref().unwrap())).unwrap();
+    let raised = format!("raised {} (1m ago)", crate::render::hh_mm(raised_ms));
+    assert!(body.contains(&raised), "{body}");
+    assert!(
+        pushed.ts_ms > raised_ms + 30_000,
+        "the message keeps the tick's time, never the raised one: {} vs {raised_ms}",
+        pushed.ts_ms
+    );
+}
+
+/// §22: a restart does not push an attention Hollywood's ledger already
+/// holds. Rebuild the notices from the reloaded Hollywood state — it
+/// carries the sent notice — and the same seq is owed by nobody.
+#[tokio::test]
+async fn a_restart_does_not_re_owe_a_sent_attention() {
+    let tmp = TestDir::new("backlot-hdeliver-attention-restart");
+    let hdir = store::hollywood_dir(tmp.path());
+    let sent = Arc::new(Mutex::new(Vec::new()));
+    let client = serve_send(Arc::clone(&sent)).await;
+
+    write_hev(
+        &hdir,
+        1,
+        1_000,
+        "stage",
+        HollywoodKind::RoleState {
+            state: RoleMotion::Started,
+            terminal: Some("t-hw".into()),
+            actor: Some(started_actor()),
+            session_id: None,
+            reason: None,
+        },
+    );
+
+    let mut s = StudioState::default();
+    let mut attn = attention(7, "producer", true);
+    attn.ts_ms = crate::live::now_ms() - 60_000;
+    s.attention.push(attn);
+    let studios: BTreeMap<String, StudioState> = [("acme".to_string(), s.clone())].into();
+
+    // First run pushes it.
+    let mut stage = Stage::for_test(client);
+    stage.base = tmp.path().to_path_buf();
+    stage.cached.insert("acme".into(), s.clone());
+    let terminals = live_terminals();
+    let t1 = crate::live::now_ms() + 6_000;
+    open_stage_gate(&stage, 1_000, t1);
+    stage.hdeliver(&hdir, &terminals, t1).await.unwrap();
+    tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    assert_eq!(sent.lock().unwrap().len(), 1);
+    // A second tick collects the finished send (`message.delivered`);
+    // the attention itself is already `told` and is not queued again.
+    let t_collect = t1 + 100_000;
+    open_stage_gate(&stage, 1_000, t_collect);
+    stage.hdeliver(&hdir, &terminals, t_collect).await.unwrap();
+    tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    assert_eq!(sent.lock().unwrap().len(), 1);
+
+    // Reload Hollywood's ledger as a restart would. `told` reads the
+    // persisted `(studio, source_seq)` and owes nothing again.
+    let reloaded = store::load_hstate(&hdir).unwrap();
+    let owed = crate::hnotice::owed(&studios, &BTreeMap::new(), &reloaded, t_collect + 60_000);
+    assert!(
+        owed.iter().all(|n| n.source_seq != Some(7)),
+        "a restart re-owed the attention: {owed:?}"
+    );
+
+    // And a fresh stage over the same ledger sends nothing more.
+    let sent2 = Arc::new(Mutex::new(Vec::new()));
+    let client2 = serve_send(Arc::clone(&sent2)).await;
+    let mut restarted = Stage::for_test(client2);
+    restarted.base = tmp.path().to_path_buf();
+    restarted.cached.insert("acme".into(), s);
+    restarted.hrefresh(&hdir);
+    let t2 = t_collect + 120_000;
+    open_stage_gate(&restarted, 1_000, t2);
+    restarted.hdeliver(&hdir, &terminals, t2).await.unwrap();
+    tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    assert!(
+        sent2.lock().unwrap().is_empty(),
+        "a restarted stage pushed the already-sent attention again: {:?}",
+        *sent2.lock().unwrap()
+    );
 }

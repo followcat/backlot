@@ -47,6 +47,9 @@ pub(crate) fn dispatch_action(base: &Path, env: &Env, action: ReqAction) -> Resu
             &reason,
         )?),
         ReqAction::CardShow { id } => to_json(verbs_hwood::card_show(base, env, id)?),
+        ReqAction::Read { view, offset } => {
+            crate::doc_dispatch_read::read(base, env, &view, offset)
+        }
         ReqAction::AskAcknowledge {
             studio,
             role,
@@ -303,16 +306,6 @@ pub(crate) fn dispatch_action(base: &Path, env: &Env, action: ReqAction) -> Resu
         ReqAction::Version => {
             unreachable!("the version probe is dispatched by doc_dispatch_studio")
         }
-        ReqAction::HollywoodShow { seq } => crate::doc_dispatch_reads::hollywood_show(base, seq),
-        ReqAction::ReportShow { studio, file } => {
-            crate::doc_dispatch_reads::report_show(base, studio, file)
-        }
-        ReqAction::Records {
-            studio,
-            json,
-            all,
-            kind,
-        } => crate::doc_dispatch_reads::records(base, studio, json, all, kind),
         other => unreachable!("studio actions are dispatched by doc_dispatch_studio: {other:?}"),
     }
 }

@@ -217,13 +217,19 @@ async fn key_and_ui_events_precede_queued_host_replies_and_data_bursts() {
     // focused terminal's wire — input priority without starvation.
     session.send_data(t2_observe, b"burst-1\r\n").await;
     session.send_data(t2_observe, b"burst-2\r\n").await;
+    let t1_active = session.active_wire("t1");
+    session.send_data(t1_active, b"echo-ready\r\n").await;
     for _ in 0..12 {
         tokio::task::yield_now().await;
     }
     ui_tx.send(UiEvent::Text("k".into())).await.unwrap();
     let start = writes.lock().unwrap().len();
+    let input_arm_pane_events = probe.input_arm_pane_events.load(Ordering::Relaxed);
     settle(&mut run_fut, 2).await;
-    let t1_active = session.active_wire("t1");
+    assert!(
+        probe.input_arm_pane_events.load(Ordering::Relaxed) > input_arm_pane_events,
+        "the input turn did not drain the already-queued pane DATA"
+    );
     session.expect_input(t1_active, b"k").await;
     assert!(
         writes.lock().unwrap()[start..].is_empty(),

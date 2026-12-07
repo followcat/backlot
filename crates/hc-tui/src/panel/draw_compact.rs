@@ -182,7 +182,7 @@ pub(super) fn draw_compact_studio(
     if max_label_w > 0 {
         let fitted = label.fit(max_label_w as usize);
         if capsule {
-            let cap_style = glyphs::studio_capsule_style(palette);
+            let cap_style = glyphs::studio_sign_style(palette);
             let drawn = display_width(&fitted) as u16;
             put_text(buf, label_x - 1, rect.y, 1, " ", cap_style);
             put_text(buf, label_x, rect.y, max_label_w, &fitted, cap_style);

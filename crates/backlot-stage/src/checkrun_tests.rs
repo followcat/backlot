@@ -254,6 +254,33 @@ fn a_pipe_held_open_marks_the_log_cut() {
     assert!(text.contains("output cut"), "{text}");
 }
 
+/// A check runs in its own session, which has no controlling terminal:
+/// a stage started in a terminal pane must not leave its checks in a
+/// background group of that terminal, where a test touching the terminal
+/// is stopped (SIGTTOU/SIGTTIN) until the check times out. The shell's
+/// session id (field 6 of `/proc/<pid>/stat`) is its own pid. Linux only.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_check_leads_its_own_session() {
+    let mut child = checkrun::real_spawn(&CheckSpawn {
+        run: "echo \"pid=$$ sid=$(cut -d' ' -f6 /proc/$$/stat)\"".into(),
+        dir: std::env::temp_dir(),
+        env: vec![("PATH".into(), "/usr/bin:/bin".into())],
+    })
+    .expect("spawn");
+    let out = poll_done(child.as_mut());
+    assert_eq!(out.code, Some(0));
+    let text = String::from_utf8_lossy(&out.output);
+    let field = |k: &str| {
+        text.split_whitespace()
+            .find_map(|w| w.strip_prefix(k))
+            .map(str::to_string)
+    };
+    let (pid, sid) = (field("pid="), field("sid="));
+    assert!(pid.is_some(), "{text}");
+    assert_eq!(pid, sid, "the check must lead its own session: {text}");
+}
+
 /// The real spawn: `sh -c` under the given env, both pipes into the
 /// capture, exit code out of `poll`.
 #[test]

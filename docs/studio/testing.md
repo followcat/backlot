@@ -81,7 +81,7 @@ optionally Xvfb + kitty running `backlot`.
 ```sh
 scripts/rig/rig.sh plan --display :90
 scripts/rig/rig.sh up --display :90
-scripts/rig/rig.sh keys ctrl+b c
+scripts/rig/rig.sh keys ctrl+b v
 scripts/rig/rig.sh shot /tmp/backlot.png --crop 1600x800+0+0
 scripts/rig/rig.sh down
 ```

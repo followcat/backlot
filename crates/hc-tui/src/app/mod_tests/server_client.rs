@@ -415,3 +415,43 @@ async fn server_mode_card_apply_and_cancel_send_requests_over_the_doc_queue() {
         ReqAction::CardCancel { id, reason } if id == 4 && reason == "hold"
     ));
 }
+
+/// The Call Sheet's `↵ read` on a Hollywood entry, connected to a
+/// server: the entry travels as a `read` view, page after page, and the
+/// reader gets the whole text — it used to be refused as "not available
+/// through the server yet".
+#[tokio::test]
+async fn server_action_reads_a_hollywood_entry_in_pages() {
+    let store = Arc::new(Mutex::new(MemDocs::default()));
+    let (rpc, _) = spawn_doc_core_with(store.clone(), None);
+    let full: String = (0..3000)
+        .map(|i| format!("line {i} of the report\n"))
+        .collect();
+    let mut pages = std::collections::VecDeque::new();
+    let mut at = 0;
+    while at < full.len() {
+        let page = backlot_model::req_read::page(&full, at as u64).unwrap();
+        at += page.text.len();
+        pages.push_back(ResAck::ok_value(
+            "pending",
+            1,
+            serde_json::to_value(page).unwrap(),
+        ));
+    }
+    assert!(pages.len() > 1, "the entry spans pages");
+    store.lock().unwrap().by_kind.insert("read".into(), pages);
+
+    let action = studio_cmds::hollywood_exchange(5, false);
+    let out = crate::server_action::run(
+        Some(rpc.clone()),
+        None,
+        action.argv,
+        action.stdin,
+        Some("acme-shop".into()),
+        Duration::from_secs(1),
+    )
+    .await
+    .unwrap();
+    assert_eq!(out, full);
+    assert!(store.lock().unwrap().by_kind["read"].is_empty());
+}

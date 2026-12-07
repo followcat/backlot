@@ -413,6 +413,10 @@ pub enum CardAction {
         argv: Vec<String>,
         cwd: String,
         repo: String,
+        /// Display identity of the repository the command touches: the
+        /// workspace member leaf when there is one, otherwise the repo path.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        repo_label: Option<String>,
         remote_url: String,
         rule: String,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -541,7 +545,15 @@ impl CardAction {
                 let actor = self.setup_actor().expect("Setup yields actor");
                 format!("setup hollywood → {}", crate::recast::identity_text(&actor))
             }
-            CardAction::Outward { argv, .. } => crate::redact::redact_command(&argv.join(" ")),
+            CardAction::Outward {
+                argv, repo_label, ..
+            } => {
+                let command = crate::redact::redact_command(&argv.join(" "));
+                repo_label
+                    .as_deref()
+                    .map(|repo| format!("{command} [{repo}]"))
+                    .unwrap_or(command)
+            }
             CardAction::RepoNote { entry_id, .. } => format!("repo-note {entry_id}"),
             CardAction::RemoteAccess {
                 studio,

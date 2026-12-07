@@ -12,6 +12,7 @@ mod agent_presentation;
 mod cast_focus;
 mod closing;
 mod composition_cache;
+mod composition_inputs;
 mod context_menu;
 mod copy_keys;
 pub(crate) mod copy_mode;
@@ -80,6 +81,7 @@ mod studio;
 mod studio_dialog;
 mod studio_menu;
 mod studio_notify;
+mod studio_peek;
 mod studio_shell;
 mod studio_tree;
 mod synthesize;
@@ -297,6 +299,8 @@ pub struct App {
     panel: crate::panel::Panel,
     /// The `[panel]` config and the resolved toggle chord tail.
     panel_config: crate::panel::PanelConfig,
+    panel_summaries_cache:
+        std::cell::RefCell<Option<(u64, Arc<Vec<crate::panel::data::MachineSummary>>)>>,
     /// Backlot's own `config.toml` — the studio settings tab writes
     /// it; empty until cli hands it over.
     panel_config_path: std::path::PathBuf,
@@ -579,6 +583,9 @@ pub struct App {
     host_sgr_pixel_mouse: Option<bool>,
     host_pixel_mouse_active: bool,
     host_mouse_capture_active: bool,
+    /// `XTSHIFTESCAPE`: the host currently sends Shift with mouse
+    /// reports so a reporting pane can be selected locally.
+    host_shift_capture_active: bool,
     host_mouse_pixels: Option<crate::mouse_geometry::HostPixels>,
     host_appearance: Option<crate::chrome::palette::HostAppearance>,
     host_appearance_explicit: bool,

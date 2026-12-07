@@ -82,7 +82,7 @@ All ratios return `null` in JSON (and `-` in tables) when their denominator or s
 - **Calls (`calls`)**
   - Reads every hub studio's `<studio>/roles/<role>/signals.jsonl` whole, streaming line by line within `[since_ms, ..]` (not the 16 KB `signals::tail` window).
   - **Tool calls (`tool_calls`)**: lines with `event = "PreToolUse"` (or `"beforeShellExecution"` on cursor). `PermitAutoAllow` is ignored.
-  - **Turns (`turns`)**: lines with `event = "UserPromptSubmit"`. `Stop` is ignored (`agy` writes two per turn).
+  - **Turns (`turns`)**: lines with `event = "UserPromptSubmit"`. `Stop` is ignored (`agy` writes two per turn). agy fires `PreInvocation` (recorded as `UserPromptSubmit`) before every model call and restarts its `invocationNum` at 0 for each message, so its lines carry `invocation` and only `invocation = 0` counts as a turn; agy lines written before backlot recorded `invocation` still count once per model call.
   - **Buckets**: `total`, `build_actor`, `audit_actor` (tasks where `is_readonly_or_audit()` holds), `producer`, `director`, `writer`, and `supervisor`.
   - **`build_actor_per_accepted_task`**: `samples`, `p50`, `p90`, and `max` tool calls across build tasks accepted in the window, summing all casts (`actor-<task>-c<n>`) per task (`all` pools per-task samples across available hub studios).
   - **Remote machine studios**: `roles/` lives on the worker machine, so `calls` is `null` in JSON and `n/a` in tables (never `0`). `all.calls` also tracks `studios_available` and `studios_unavailable`.

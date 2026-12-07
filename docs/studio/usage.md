@@ -76,6 +76,8 @@ and PR card. That uses the existing `backlot ask --run` flow — no new mechanis
 
 ```sh
 backlot ask --run --why "open the PR for this studio" -- gh pr create --fill
+# in a multi-member workspace, choose the member instead:
+backlot ask --run --cwd beta --why "open the PR for beta" -- gh pr create --fill
 ```
 
 You approve the card, the push runs, and the studio reports the result. Investigating and

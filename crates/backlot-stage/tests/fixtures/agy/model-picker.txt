@@ -1,0 +1,24 @@
+🐱 Welcome to host-a! Type 'help' for available commands.
+
+      ▄▀▀▄        Antigravity CLI 1.5.16
+     ▀▀▀▀▀▀       alice@host-a (Google AI Ultra)
+    ▀▀▀▀▀▀▀▀      Gemini 4 Hydrogen (Low)
+   ▄▀▀    ▀▀▄     /home/user/acme-shop
+  ▄▀▀      ▀▀▄
+
+────────────────────────────────────────────────────────────
+> Read README.md and summarize the crate.
+
+● Read(/home/user/acme-shop/README.md) (ctrl+o to expand)
+
+  acme-shop is a minimal crate: a README and lib.rs.
+
+────────────────────────────────────────────────────────────
+Switch Model
+
+> 1. Gemini 4 Hydrogen (High)
+  2. Gemini 4 Neon (Medium)
+  3. Orchestrator (Neon)
+  4. Claude Opus 5.5 (High)
+
+  ↑/↓ Navigate · enter Select · esc Close

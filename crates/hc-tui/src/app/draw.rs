@@ -91,7 +91,7 @@ pub fn draw(app: &mut App, frame: &mut ratatui::Frame, _now: Instant) {
     let layout = app.chrome_layout(area.width, area.height);
     // U1: studio mode replaces the agents section with the current
     // studio's cast — borrowed views only, every machine's summaries.
-    let machines = app.panel_summaries();
+    let machines = app.panel_summaries_shared();
     let studio_focused = matches!(
         app.studio.focus,
         Some(crate::studio::StudioFocus::Studio(_))

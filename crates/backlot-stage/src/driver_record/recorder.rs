@@ -154,6 +154,11 @@ impl MachineDriver for RecordingDriver {
         self.note(format!("read_file {}", path.display()));
         self.inner.read_file(path)
     }
+
+    fn link_file(&self, from: &Path, to: &Path) -> std::io::Result<()> {
+        self.note(format!("link {} -> {}", from.display(), to.display()));
+        self.inner.link_file(from, to)
+    }
 }
 
 // ---------------------------------------------------------------------

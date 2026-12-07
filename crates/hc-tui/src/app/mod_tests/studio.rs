@@ -294,17 +294,18 @@ async fn a_settled_studio_with_no_live_member_is_stepped_quietly() {
 // ---------- routing ----------
 
 /// herdr's config with `alt+up` bound to `previous_agent` and
-/// `alt+left` bound to `previous_tab` — shadowed inside studio mode.
-fn live_with_alt_previous_tab() -> crate::config::LiveKeybindConfig {
+/// `alt+left` bound to `cycle_pane_previous` — shadowed inside studio mode.
+fn live_with_alt_previous_pane() -> crate::config::LiveKeybindConfig {
     let config: crate::config::Config =
-        toml::from_str("[keys]\nprevious_tab = 'alt+left'\nprevious_agent = 'alt+up'\n").unwrap();
+        toml::from_str("[keys]\ncycle_pane_previous = 'alt+left'\nprevious_agent = 'alt+up'\n")
+            .unwrap();
     config.live_keybinds()
 }
 
 #[tokio::test]
 async fn a_studio_key_wins_over_the_herdr_binding_on_the_same_key() {
     let mut app = two_studio_app();
-    app.live = live_with_alt_previous_tab();
+    app.live = live_with_alt_previous_pane();
     // alt+up is herdr's previous_agent — but inside a studio workspace
     // it is previous_role: alice lands, not another agent.
     alt(&mut app, hc_vt::Key::ArrowUp);
@@ -314,19 +315,19 @@ async fn a_studio_key_wins_over_the_herdr_binding_on_the_same_key() {
 
 #[tokio::test]
 async fn outside_studio_mode_the_herdr_binding_gets_the_key() {
-    // Two tabs in one workspace; `previous_tab` cycles them.
-    let mut app = app_with_tabs(&[("t1", "space-a", "tab-1"), ("t2", "space-a", "tab-2")]);
-    app.live = live_with_alt_previous_tab();
+    // Two panes in one workspace; `cycle_pane_previous` cycles them.
+    let mut app = app_with_spaces(&[("t1", "space-a"), ("t2", "space-a")]);
+    app.live = live_with_alt_previous_pane();
     app.focused = Some("t1".into());
     app.reconcile_published_view();
     assert!(!app.studio.active);
-    // `alt+left` is no studio key any more, so herdr's `previous_tab`
+    // `alt+left` is no studio key any more, so herdr's `cycle_pane_previous`
     // gets it in `--plain` exactly as before.
     alt(&mut app, hc_vt::Key::ArrowLeft);
     assert_eq!(
         app.focused.as_deref(),
         Some("t2"),
-        "alt+left reached herdr's previous_tab"
+        "alt+left reached herdr's cycle_pane_previous"
     );
 }
 

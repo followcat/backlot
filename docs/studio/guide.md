@@ -76,8 +76,8 @@ write and one row per known agent with `agent`, `dir` and `state` (`current`, `s
 minutes, refreshes it immediately after a skill install or uninstall, and publishes it as the
 additive `agent_skill` object in its `backlot` summary. The client uses that publication — never a
 scan of another machine's filesystem — to mark each machine row, to offer one install notice when
-copies are missing or stale, and to fill **Settings → agent skill**. The notice's Enter installs
-only the `missing` and `stale` rows on the named machines; `d` dismisses that machine at that
+copies are missing or stale, and to fill **Settings → agent skill**. The notice's Alt+i installs
+only the `missing` and `stale` rows on the named machines; Alt+d dismisses that machine at that
 backlot version until the version changes. Foreign copies are never installed over from the
 notice; in Settings their row asks twice before replacing one, the same protection as `--force`.
 
@@ -104,7 +104,9 @@ backlot --via claude-code tell producer --text "Add search." --studio acme-shop 
   writes an empty initial commit at launch. A directory whose direct children are git
   repositories binds as a **workspace** — distinct repositories: linked worktrees of one
   repository count once. Work areas hold one worktree per member and commits
-  land in the member they were made in — no synthetic parent repository is ever created. A
+  land in the member they were made in — no synthetic parent repository is ever created.
+  Outward pushes and PRs belong to one member too: run git as `git -C <member> …` or ask with
+  `backlot ask --run --cwd <member> …`; a bare push from the workspace root is refused. A
   plain directory binds too: `studio new --init` runs `git init` plus an empty initial commit
   in it (the interactive flows offer that by default), or `studio new --no-git` binds it
   degraded — every role shares the path with no worktrees, no integration branch and no merge
@@ -217,7 +219,7 @@ timeout_s = 120
 | `mode` | Optional. `standard` is the default. `experimental` (R14) marks the studio an experimental production — `backlot studio new --mode` overrides it, the wizard and the New Studio dialog offer both, each role's prompt gains research-level guidance (hypotheses, competing variants, honest negatives), a task may be created with no recorded requirement for direct-to-task exploration, and `status` plus the dock/sheet flag it `[experimental]`/`exp`. |
 | `design_gate` | Optional opening design policy: `"required"` (the default for new studios) or `"off"`. Historical studios whose `studio.created` event predates `design_gate` keep `"off"`; set `design_gate = "off"` in `cast.toml` or apply it later with `backlot studio cast set` to skip the opening design discussion for a studio. |
 | `check_env` | Optional list of stage environment names a check may see, valued from the stage's own environment. Names that could carry identity or credentials — `BACKLOT_*`, `HC_*`, proxies — are refused at `studio new`. |
-| `[[checks]]` | One table per check the stage runs itself on every delivery: `name`, the `run` command (`sh -c` in a detached worktree at the delivery's tip, under a stripped environment), `timeout_s` — past it the run is TERM'd, then KILL'd five seconds later — plus optional `expect` (regex) and `min_matches` (`>= 1`, default `1` when `expect` is set) so exit-0 no-ops record `expect_failed` instead of a false green. Actors (in `work/<task>`) and the director (in `work/integration`) can run declared checks directly with `backlot check-run [<name>]` without appending to the ledger. Results of delivery checks land as `task.checked`; an accepting review waits for them and names each failure in its conclusion. Checks can also be proposed at opening design (`design write --checks-file`) and activated atomically on sign-off (`design sign`), or added/removed live via `studio check add|remove` (`origin = "user"`). A single-repository feature — refused on a workspace or no-git studio. |
+| `[[checks]]` | One table per check the stage runs itself on every delivery: `name`, the `run` command (`sh -c` in a detached worktree at the delivery's tip, under a stripped environment, with stdin from `/dev/null` and in its own session without a controlling terminal), `timeout_s` — past it the run is TERM'd, then KILL'd five seconds later — plus optional `expect` (regex) and `min_matches` (`>= 1`, default `1` when `expect` is set) so exit-0 no-ops record `expect_failed` instead of a false green. Actors (in `work/<task>`) and the director (in `work/integration`) can run declared checks directly with `backlot check-run [<name>]` without appending to the ledger. Results of delivery checks land as `task.checked`; an accepting review waits for them and names each failure in its conclusion. Checks can also be proposed at opening design (`design write --checks-file`) and activated atomically on sign-off (`design sign`), or added/removed live via `studio check add|remove` (`origin = "user"`). A single-repository feature — refused on a workspace or no-git studio. |
 | `[push]` | Optional outward push policy (`policy = "recorded" | "any" | "none"`, `protected_branches`, `allow_remotes`, `allow_tags`, `allow_gh_pr`; overrides also via `--push-*` flags or `[push]` in user config). Under the default `recorded` mode, non-protected branch pushes to remotes recorded at `studio new` pass directly, while protected branches, tags, other remotes, and `gh pr create` propose a user card; force pushes and `core.*` overrides stay refused. |
 
 The three fixed roles and every `[[candidates]]` entry each need `runner`, `model` and
@@ -441,7 +443,7 @@ wins while the panel does not own the keys. With no studio yet the opening page 
 area (`Esc` peeks underneath; the cast's `others` row still lists what other clients created).
 The former plain multiplexer is `backlot --plain`.
 
-A new tab (`Ctrl+B c`) or a split opens a **studio shell**: your own terminal, started in the
+A split (`Ctrl+B v`, `Ctrl+B -`) or `New tab` on the tab bar's menu opens a **studio shell**: your own terminal, started in the
 worktree of the focused person (an actor's `work/<task>`, the director's `work/integration`) or
 in the studio's repository. Shells are listed under a `shells` group in the cast after the
 people, the role keys reach them after the people, and the stage never touches them — messaging,
@@ -719,7 +721,7 @@ draw East-Asian-ambiguous characters wide will shift the cells after them. The m
 | `!` | `lost` — the role's terminal vanished without a deliberate close |
 | `✓` | `closed` — the stage released the role on purpose; it stays listed and can be reopened |
 
-The title line counts the studios (`✦ L O T · 2` in expanded mode). Within the Lot, the current studio (`▸`) wears a thin warm-brass marquee frame with `▪` bulbs every 3 cells along its top rule and bottom border when resting, yielding to double `╔═╗` when selected and heavy `┏━┓` when entered (`--plain` and `[theme] source = "herdr"` keep plain borders). `stage stopped` means no live `backlot-stage` terminal — the panel and the cast keep the last document. The collapsed 16-column strip shows each studio's health, a short `id·machine` label and progress or attention, and one row per active or blocked role.
+The title line counts the studios (`✦ L O T · 2` in expanded mode). Within the Lot, the current studio (`▸`) stands in the spotlight — a heavy lit `┏━┓` frame over a warm wash, while other studios keep quiet `border_muted` frames — yielding to double `╔═╗` when selected and the entered studio's heavy `┏━┓` (`--plain` and `[theme] source = "herdr"` keep plain borders). `stage stopped` means no live `backlot-stage` terminal — the panel and the cast keep the last document. The collapsed 16-column strip shows each studio's health, a short `id·machine` label and progress or attention, and one row per active or blocked role.
 
 Panel keys use one unified focus grammar across levels (`Studios → InsideStudio → RowActions /
 Compose`): `j`/`k` or `↑`/`↓` move the selection (bounded within the studio once entered), `Tab` /
@@ -733,7 +735,12 @@ user-owned prompt, `t`/`i` (and `r` on open asks) start targeted inline compose 
 `/tell <role> `, `x` acknowledges an open ask, `w` recasts a quota/error role, `+`/`-` raise/lower a
 task's priority, `s`/`f` start the stage/finish the studio, `c` switches collapsed/expanded, `q`
 closes, `?` opens help, and `Esc` unwinds one level (`Compose` / `RowActions` → `InsideStudio` →
-`Studios` when ≥ 2 studios exist → `Terminal` or close over an overlay). Prefix chords (`Ctrl+B
+`Studios` when ≥ 2 studios exist → `Terminal` or close over an overlay). In studio chrome the
+role peek is one read-only Deco window sized to the live terminal and anchored on its bottom rows;
+`↑`/`↓`, `PgUp`/`PgDn`, `Home`/`End`, the wheel and (when columns are cut) `←`/`→` move that
+window, border counters count hidden rows above or below, a dim `›` marks a row cut at the right,
+and the bottom border carries the prompt/open/close keys. Plain and Herdr chrome keep the classic
+peek unchanged. Prefix chords (`Ctrl+B
 y/t/a`) and direct `Alt+L` / `Alt+Y` / `Alt+arrows` chords switch between regions cleanly without
 trapping.
 
@@ -825,14 +832,20 @@ Drawing the tree is only half of it: `Ctrl+B t` moves the keyboard into it (open
 if it is collapsed), `↑`/`↓` move the highlight, `Enter` runs the row's click action — a studio's
 space, `stage down` start, the finished fold, a finished studio's menu — and `m` opens the row's
 menu; `Esc` returns the keys to the terminal. The same rows are in `Ctrl+B ?`'s `machines` group.
-A machine whose stage is down — or that published no document — is asked for
-`backlot studio list --json` (locally, or over `terminal.run` for a remote), and the answer is
-cached and refreshed when the stage state changes or every 30 s at most. Its studios draw dim
-under the machine row, tagged `stage down`; Enter or a click on one starts that machine's stage.
+Every machine is asked for `backlot studio list --json` (locally, or over `terminal.run` for a
+remote), and the answer is cached and refreshed when the stage state changes or every 30 s at most.
+A running stage's document drops finished studios to stay small, so this list is what keeps them
+in the tree. When a machine's stage is down, or it published no document, its studios come from
+this list alone: they draw dim under the machine row, tagged `stage down`, and Enter or a click on
+one starts that machine's stage.
 Each machine also carries a folded `finished (n)` row under its live studios — Enter or Space
 unfolds it (the machine menu's `Unfold finished studios (n)` does the same from the keyboard),
 and a finished row opens the existing finished-studio menu (reopen producer, sheet, requirement,
 records, delete).
+The Call Sheet reaches the same studios without the tree: `m` on its title row (or a right-click on
+the lot pill) offers `Finished & archived studios…` (`f`). That menu lists every machine's
+finished studios, each opening its finished-studio menu, then each machine's archive
+(`Archived studios (n)…`), which opens the restore list.
 A machine that cannot be reached at all shows one `unreachable` line, never an empty tree. Rows
 never drop out of a short sidebar: the section scrolls to the machine row of the studio the
 selection landed on, so `Alt+PageDown` into a studio deeper down brings its machine into view instead
@@ -1099,8 +1112,10 @@ events keep what they recorded.
 `set` runs the same **runnable** checks `studio new --dry-run` does, and only those: every runner
 has an adapter and launches on this machine, the effort and cline-model rules hold, every limit is
 a positive number, and `[limits]` can still seat the fixed roles. A file that says what the studio
-already plays is refused with `nothing changes`. It is the user's command — a role terminal is
-refused — and a finished studio must be reopened or restored first, like every other change.
+already plays is refused with `nothing changes`. Applying is the user's command — a role terminal is
+refused — and a finished studio must be reopened or restored first, like every other change. The
+`--dry-run` half writes nothing, so any role may run it; Hollywood's rules want the diff before a
+cast card.
 
 A fixed role whose identity the file moves is carried out as a `role.recast` for that role, in the
 same apply: the stage closes the old terminal (reason `recast`) and starts a fresh conversation, as
@@ -1167,8 +1182,8 @@ stage can raise:
 
 | Reason | Meaning | What to do |
 |---|---|---|
-| `permission prompt` | A role's screen has sat on a permission prompt for two seconds. | An actor's starts as `stuck` for the director and escalates to you (`needs you`) at once if the director is rate-limited, stalled, or not live, or after ten minutes (`default_stall_limit_s`) unanswered; anything on a fixed role or reaching for secrets/outside the work area is yours at once. Answer with `backlot approve`; the saved screen is under `attention/<seq>.txt`. |
-| `outward action` | An outward-action guard layer stopped a role from running a blocked outward command, or queued a cardable push/PR/connection action. | Informational (`needs_user: false`): the role was told to `backlot ask` if it still needs the command, so nothing waits on you and it never counts as "needs you". For a carded push or `gh pr create` (or `backlot ask --run [--why <r>] -- <cmd>`), or a `RemoteAccess` connection card raised by an ungranted `ssh`/`scp`/`rsync` or `backlot ask --remote <host>[,<host>] [--why <r>]`, apply (`a`/`y`), cancel (`x`/`d`), or inspect (`s`/Enter `card show`) the open card in the Call Sheet or Studio Dock (works with or without `[hollywood]`). Approving a connection card grants a role-scoped `remote` permit for that normalized host across subsequent tasks cast to the same candidate (never studio-wide) until revoked (`backlot permit revoke`); cancelling it suppresses auto-reproposal for that session unless the role calls `backlot ask --remote`. Hard-refused commands (including SSH tunnels `-L`/`-R`/`-D`/`-W`, `ProxyCommand`, `LocalCommand`, `-f`, `-F`, background control masters, and `rsync -e`) cannot run via a card — run them outside backlot yourself if wanted. An open `outward action` attention clears (`role moved on`) as soon as the role writes anything else to the ledger after it, or the stage delivers it new work (`outward` completion notices report push/PR and connection-approval results back to the role). |
+| `permission prompt` | A role's screen has sat on a permission prompt — an approval control (an Allow/Deny or Yes/No choice tied to a command or action) — for two seconds. A model or settings picker and an empty input box are neither a prompt nor a question. | An actor's starts as `stuck` for the director and escalates to you (`needs you`) at once if the director is rate-limited, stalled, or not live, or after ten minutes (`default_stall_limit_s`) unanswered; anything on a fixed role or reaching for secrets/outside the work area is yours at once. Answer with `backlot approve`; the saved screen is under `attention/<seq>.txt`. |
+| `outward action` | An outward-action guard layer stopped a role from running a blocked outward command, or queued a cardable push/PR/connection action. | Informational (`needs_user: false`): the role was told to `backlot ask` if it still needs the command, so nothing waits on you and it never counts as "needs you". For a carded push or `gh pr create` (or `backlot ask --run [--cwd <dir>] [--why <r>] -- <cmd>`), or a `RemoteAccess` connection card raised by an ungranted `ssh`/`scp`/`rsync` or `backlot ask --remote <host>[,<host>] [--why <r>]`, apply (`a`/`y`), cancel (`x`/`d`), or inspect (`s`/Enter `card show`) the open card in the Call Sheet or Studio Dock (works with or without `[hollywood]`). Approving a connection card grants a role-scoped `remote` permit for that normalized host across subsequent tasks cast to the same candidate (never studio-wide) until revoked (`backlot permit revoke`); cancelling it suppresses auto-reproposal for that session unless the role calls `backlot ask --remote`. Hard-refused commands (including SSH tunnels `-L`/`-R`/`-D`/`-W`, `ProxyCommand`, `LocalCommand`, `-f`, `-F`, background control masters, and `rsync -e`) cannot run via a card — run them outside backlot yourself if wanted. An open `outward action` attention clears (`role moved on`) as soon as the role writes anything else to the ledger after it, or the stage delivers it new work (`outward` completion notices report push/PR and connection-approval results back to the role). |
 | `question` | A role's screen has sat on a non-permission question or unrecognised dialog picker for two seconds (`agy` `kind: "question"`, a recognised question picker, or D2's generic picker rule). | An actor's notices its task reviewer; `director` and `writer` notice `producer`; `producer` and Hollywood wait for you (`needs you`). The saved screen is under `attention/<seq>.txt`; it clears `dialog closed` after two seconds out of the dialog. |
 | `stalled` | A live role's screen did not change for `stall_limit_s` while it counts as working — an actor whose task is `running` and whose work reads working or waiting (`blocked` never counts — a prompt has its own attention), or a fixed role sampled `working` — or, for a hook-wired Claude, its last signal reported working and went quiet for the limit. An idle one is normal and never stalls. | Look at the saved screen file — the detail says `screen unchanged` or `no hook signal for <n>s`. The role's reviewer is told; a producer's stall also tells a live director, and `backlot status` leads with a `producer alert:` line. A changed screen or a newer signal clears the attention. |
 | `looping` | The same role hit five or more non-probe guard refusals (`role.refused`) with the same `(rule, command)` within a ten-minute sliding window (`#209` probes excluded). | Classified `stuck` (`needs_user: false`); routed once per window to the role's reviewer (actor to director/reviewer, fixed role to producer) so they can redirect the role without stopping the studio. |
@@ -1365,7 +1380,7 @@ archived studio, `studio restore` brings it back finished and it reopens the sam
 | `studio list --archived` | Lists what is under `archive/`: name, stamp, repo and last requirement title. | Read-only. |
 | `studio restore <archived-name> [--name <new>]` | Copies an archived ledger back under `studios/` as a finished studio; `--name` renames it. Refuses a name already taken; `--dry-run` shows the plan. | The copy is live again; the archive copy stays. |
 | `studio cast show [--json]` | Prints the cast the studio plays now as a cast file (the fixed roles as their newest recast has them); `--json` is the same settings structured. | Read-only. |
-| `studio cast set --file <f> [--dry-run]` | Validates a cast file with `studio new --dry-run`'s runnable rules and, unless `--dry-run`, records it (preserving `design`/`user` origins on matching checks). A fixed role whose identity moved is recast in the same apply. | `studio.cast` (plus a `role.recast` per moved role) appended; the earlier events keep what they recorded. |
+| `studio cast set --file <f> [--dry-run]` | Validates a cast file with `studio new --dry-run`'s runnable rules and, unless `--dry-run`, records it (preserving `design`/`user` origins on matching checks). A fixed role whose identity moved is recast in the same apply. `--dry-run` writes nothing and any role may run it; applying is the user's. | `studio.cast` (plus a `role.recast` per moved role) appended; the earlier events keep what they recorded. |
 | `studio member add (--member <spec> \| --new-repo <spec>) --reason <r> [--dry-run]` | Adds one repository to a live workspace studio, materializing only that member and its integration/started-task worktrees. Person-only. | One `studio.member_added`; `members` and repo-scoped `push.remotes` grow, other push settings stay unchanged. |
 | `studio check add --name <n> --run <cmd> [--timeout <s>] [--expect <re>] [--min-matches <k>] [--preflight]` | User-only (`--as user`, single-repo studios): adds a check with `origin = "user"` (or replaces/errors per name uniqueness; runs optional stripped-env preflight when `--preflight` is set). | `studio.cast` appended with the added check (`origin = "user"`). |
 | `studio check remove --name <n>` | User-only (`--as user`): removes a declared check by name from the studio's active checks. | `studio.cast` appended without the removed check. |

@@ -168,6 +168,45 @@ fn approval_scope_once() -> String {
     "once".into()
 }
 
+/// The read-only views `read` answers — each one is the local command of
+/// the same name, run on the hub.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "of", rename_all = "kebab-case")]
+pub enum ReadView {
+    /// `hollywood show <seq>`: one Hollywood report or message in full.
+    HollywoodShow { seq: u64 },
+    /// `report show --file <f>`: one studio-relative file (a delivery
+    /// report, a design discussion, a check log).
+    ReportShow { studio: String, file: String },
+    /// `msg show <seq> [--json]`: one recorded message, ask or report.
+    MsgShow {
+        studio: String,
+        seq: u64,
+        #[serde(default, skip_serializing_if = "crate::event::is_false")]
+        json: bool,
+    },
+    /// `status [--json] [--full]` for one studio.
+    Status {
+        studio: String,
+        #[serde(default, skip_serializing_if = "crate::event::is_false")]
+        json: bool,
+        #[serde(default, skip_serializing_if = "crate::event::is_false")]
+        full: bool,
+    },
+    /// `records [--json] [--kind <k>]` for one studio.
+    Records {
+        studio: String,
+        #[serde(default, skip_serializing_if = "crate::event::is_false")]
+        json: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        kind: Option<String>,
+    },
+}
+
+fn is_zero(n: &u64) -> bool {
+    *n == 0
+}
+
 /// Typed B1a person actions accepted over `plugin.backlot.req`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "kebab-case")]
@@ -197,25 +236,6 @@ pub enum ReqAction {
     CardShow {
         #[serde(deserialize_with = "de_card_id")]
         id: u64,
-    },
-    /// Read-only `hollywood show <seq>` viewer output.
-    HollywoodShow { seq: u64 },
-    /// Read-only `report show --studio <s> --file <rel>` viewer output.
-    ReportShow { studio: String, file: String },
-    /// Read-only `records` viewer output. `studio: None` is the
-    /// every-studio read (including `--all`); `json` preserves the
-    /// command's JSON stdout shape.
-    Records {
-        #[serde(default)]
-        studio: Option<String>,
-        #[serde(default)]
-        json: bool,
-        #[serde(default)]
-        all: bool,
-        /// The `--kind` task-kind filter. It is spelled `task_kind`
-        /// on the wire because `kind` is the enum's serde action tag.
-        #[serde(default, rename = "task_kind")]
-        kind: Option<String>,
     },
     AttentionClear {
         studio: String,
@@ -452,6 +472,15 @@ pub enum ReqAction {
     Runners,
     /// The dialog's `--version` probe, answered from the hub.
     Version,
+    /// A read-only view the TUI's reader opens, answered one page at a
+    /// time: the hub renders the view's full text — what the CLI prints
+    /// locally — and returns the page starting at byte `offset`
+    /// ([`crate::req_read::ReadPage`]). Nothing is written to a ledger.
+    Read {
+        view: ReadView,
+        #[serde(default, skip_serializing_if = "is_zero")]
+        offset: u64,
+    },
     /// `design sign`: user-only opening design sign-off (`approved` or `skipped`).
     DesignSign {
         studio: String,

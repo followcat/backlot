@@ -411,7 +411,10 @@ pub(crate) fn cast_set(
     dry_run: bool,
     json: bool,
 ) -> Result<crate::studio_cast::CastSetOutput, Fail> {
-    if caller.role != "user" {
+    // A dry run writes nothing, so any role may run it — Hollywood's
+    // rules want the diff before it proposes a cast card. Applying
+    // stays the person's.
+    if caller.role != "user" && !dry_run {
         return Err(Fail::refused(format!(
             "role '{}' cannot do this; the user can",
             caller.role

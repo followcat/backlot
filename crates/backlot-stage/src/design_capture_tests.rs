@@ -261,7 +261,7 @@ pub(super) fn run_hook_json(
     assert!(out.is_empty());
 }
 
-pub(super) fn emit_signal(dir: &Path, ts_ms: u64, event: &str, session_id: &str) {
+fn emit_signal_line(dir: &Path, line: Value) {
     let sig = signals_path(dir, "producer");
     fs::create_dir_all(sig.parent().unwrap()).unwrap();
     let mut f = fs::OpenOptions::new()
@@ -269,11 +269,27 @@ pub(super) fn emit_signal(dir: &Path, ts_ms: u64, event: &str, session_id: &str)
         .append(true)
         .open(&sig)
         .unwrap();
-    writeln!(
-        f,
-        r#"{{"ts_ms":{ts_ms},"event":"{event}","session_id":"{session_id}"}}"#
-    )
-    .unwrap();
+    writeln!(f, "{line}").unwrap();
+}
+
+pub(super) fn emit_signal(dir: &Path, ts_ms: u64, event: &str, session_id: &str) {
+    emit_signal_line(
+        dir,
+        json!({"ts_ms": ts_ms, "event": event, "session_id": session_id}),
+    );
+}
+
+pub(super) fn emit_agy_signal(
+    dir: &Path,
+    ts_ms: u64,
+    event: &str,
+    invocation: u64,
+    session_id: &str,
+) {
+    emit_signal_line(
+        dir,
+        json!({"ts_ms": ts_ms, "event": event, "invocation": invocation, "session_id": session_id}),
+    );
 }
 
 pub(super) fn term_for(status: Option<&str>) -> LiveTerminal {
@@ -408,7 +424,7 @@ fn agy_mid_turn_continuation_neither_writes_pending_note_nor_untaints_mid_turn()
         &sig,
         &prod_env,
         &scratch.files,
-        json!({"conversationId": "s-prod", "hookEventName": "PostInvocation", "cwd": "/home/user/acme-shop"}),
+        json!({"conversationId": "s-prod", "hookEventName": "PostInvocation", "invocationNum": 0, "cwd": "/home/user/acme-shop"}),
     );
     tm.status = Some(Status {
         state: "waiting".into(),
@@ -440,7 +456,7 @@ fn agy_mid_turn_continuation_neither_writes_pending_note_nor_untaints_mid_turn()
         &sig,
         &prod_env,
         &scratch.files,
-        json!({"conversationId": "s-prod", "hookEventName": "PostInvocation", "cwd": "/home/user/acme-shop"}),
+        json!({"conversationId": "s-prod", "hookEventName": "PostInvocation", "invocationNum": 0, "cwd": "/home/user/acme-shop"}),
     );
     run_hook_json(
         Some("agy"),
@@ -500,7 +516,7 @@ fn agy_mid_turn_continuation_neither_writes_pending_note_nor_untaints_mid_turn()
     rt.block_on(sample_prod(&st, &dir, &tm, "agy", t0 + 110));
 
     // Mid-turn PostInvocation (+89ms -> poll +1ms) must NOT untaint.
-    emit_signal(&dir, t0 + 189, "PostInvocation", "s-prod");
+    emit_agy_signal(&dir, t0 + 189, "Stop", 0, "s-prod");
     tm.status = Some(Status {
         state: "waiting".into(),
         ..Default::default()
@@ -512,7 +528,7 @@ fn agy_mid_turn_continuation_neither_writes_pending_note_nor_untaints_mid_turn()
         "mid-turn PostInvocation must not clear DesignWatch taint"
     );
 
-    emit_signal(&dir, t0 + 192, "ModelStep", "s-prod");
+    emit_agy_signal(&dir, t0 + 192, "UserPromptSubmit", 1, "s-prod");
     tm.status = Some(Status {
         state: "working".into(),
         ..Default::default()
@@ -523,7 +539,7 @@ fn agy_mid_turn_continuation_neither_writes_pending_note_nor_untaints_mid_turn()
     assert!(!crate::design_capture::pending_note_path(&dir).exists());
 
     // Real Stop ends the tainted turn and untaints; subsequent human reply captures cleanly.
-    emit_signal(&dir, t0 + 250, "PostInvocation", "s-prod");
+    emit_agy_signal(&dir, t0 + 250, "Stop", 1, "s-prod");
     emit_signal(&dir, t0 + 254, "Stop", "s-prod");
     tm.status = Some(Status {
         state: "waiting".into(),
@@ -590,8 +606,8 @@ fn design_watch_untaints_after_unsettled_post_invocation_without_working_poll() 
         rt.block_on(sample_prod(&st, &dir, &tm, "agy", t0 + 50));
 
         st.taint_ask("acme-shop", &store::load_state(&dir).unwrap(), "producer");
-        emit_signal(&dir, t0 + 200, "UserPromptSubmit", "s-prod");
-        emit_signal(&dir, t0 + post_inv_offset, "PostInvocation", "s-prod");
+        emit_agy_signal(&dir, t0 + 200, "UserPromptSubmit", 0, "s-prod");
+        emit_agy_signal(&dir, t0 + post_inv_offset, "Stop", 0, "s-prod");
         st.work_looked.borrow_mut().clear();
         rt.block_on(sample_prod(&st, &dir, &tm, "agy", t0 + 1000));
         assert!(

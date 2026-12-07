@@ -1,4 +1,4 @@
-//! Three-weight studio block borders and finished top-border tails for Babylon Lot (S4 §2–§3).
+//! Four-weight studio block borders and finished top-border tails for Babylon Lot (S4 §2–§3).
 
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
@@ -14,11 +14,17 @@ use crate::studio::StudioKey;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum BlockWeight {
     Resting,
+    /// The current (`▸`) studio while the cursor is not on it: a heavy
+    /// lit frame over a warm wash, so the studio the person works in
+    /// stands out from every other block at a glance.
+    Spotlight,
     Selected,
     Entered,
 }
 
 impl BlockWeight {
+    /// The cursor's weight alone: `Selected` or `Entered` while the Lot
+    /// holds the keys, `Resting` otherwise.
     pub(super) fn of(panel: &Panel, lot_focused: bool, studio: &StudioKey) -> Self {
         if !lot_focused {
             return Self::Resting;
@@ -35,11 +41,28 @@ impl BlockWeight {
         Self::Resting
     }
 
+    /// [`Self::of`], with the current studio's resting block lit as the
+    /// [`Self::Spotlight`].
+    pub(super) fn lit(
+        panel: &Panel,
+        lot_focused: bool,
+        selected_studio: Option<&StudioKey>,
+        mark: Option<&StudioKey>,
+        studio: &StudioKey,
+    ) -> Self {
+        let weight = Self::of(panel, lot_focused, studio);
+        let spotlight = weight == Self::Resting
+            && !panel.plain_chrome
+            && mark == Some(studio)
+            && !(lot_focused && selected_studio == Some(studio));
+        if spotlight { Self::Spotlight } else { weight }
+    }
+
     pub(super) fn top_corners(self) -> (&'static str, &'static str, &'static str) {
         match self {
             Self::Resting => ("╭", "─", "╮"),
             Self::Selected => ("╔", "═", "╗"),
-            Self::Entered => ("┏", "━", "┓"),
+            Self::Spotlight | Self::Entered => ("┏", "━", "┓"),
         }
     }
 
@@ -47,7 +70,7 @@ impl BlockWeight {
         match self {
             Self::Resting => ("╰", "─", "╯"),
             Self::Selected => ("╚", "═", "╝"),
-            Self::Entered => ("┗", "━", "┛"),
+            Self::Spotlight | Self::Entered => ("┗", "━", "┛"),
         }
     }
 
@@ -55,7 +78,7 @@ impl BlockWeight {
         match self {
             Self::Resting => ("├", "┤"),
             Self::Selected => ("╟", "╢"),
-            Self::Entered => ("┣", "┫"),
+            Self::Spotlight | Self::Entered => ("┣", "┫"),
         }
     }
 
@@ -63,97 +86,70 @@ impl BlockWeight {
         match self {
             Self::Resting => "│",
             Self::Selected => "║",
-            Self::Entered => "┃",
+            Self::Spotlight | Self::Entered => "┃",
         }
     }
 }
 
-pub(super) fn is_marquee(
-    panel: &Panel,
-    lot_focused: bool,
-    selected_studio: Option<&StudioKey>,
-    mark: Option<&StudioKey>,
-    studio: &StudioKey,
-) -> bool {
-    !panel.plain_chrome
-        && mark == Some(studio)
-        && BlockWeight::of(panel, lot_focused, studio) == BlockWeight::Resting
-        && !(lot_focused && selected_studio == Some(studio))
-}
-
-pub(super) fn frame_style(
-    focused_selected: bool,
-    current_marquee: bool,
-    plain_chrome: bool,
-    palette: &Palette,
-) -> Style {
-    let elev = palette.elevation();
+/// A block's border style: `accent` under the cursor, the bold lit
+/// frame for the spotlight, and the quiet `border_muted` for every
+/// other block, so the bright frames are only ever the ones that matter.
+pub(super) fn frame_style(focused_selected: bool, weight: BlockWeight, palette: &Palette) -> Style {
     if focused_selected {
         Style::default().fg(palette.accent)
-    } else if plain_chrome {
-        Style::default().fg(elev.border_muted)
+    } else if weight == BlockWeight::Spotlight {
+        spotlight_frame(palette)
     } else {
-        let fg = if current_marquee {
-            elev.bulb_warm
-        } else {
-            elev.gilt
-        };
-        let mut s = Style::default().fg(fg);
-        if elev.is_terminal_16 {
-            s = s.add_modifier(Modifier::DIM);
-        }
-        s
+        Style::default().fg(palette.elevation().border_muted)
     }
+}
+
+/// The spotlight's frame: bold `accent`, or bold `bulb_warm` (`Yellow`)
+/// on 16-color terminals, where `accent` is the cursor's blue.
+pub(super) fn spotlight_frame(palette: &Palette) -> Style {
+    let elev = palette.elevation();
+    let fg = if elev.is_terminal_16 {
+        elev.bulb_warm
+    } else {
+        palette.accent
+    };
+    Style::default().fg(fg).add_modifier(Modifier::BOLD)
+}
+
+/// The background a block's rows sit on: the spotlight's warm wash, or
+/// the plain `surface` (also the spotlight's on 16-color terminals).
+pub(super) fn block_bg(weight: BlockWeight, palette: &Palette) -> Color {
+    let wash = if weight == BlockWeight::Spotlight {
+        crate::chrome::elevation::spotlight_wash(palette)
+    } else {
+        None
+    };
+    wash.unwrap_or(palette.elevation().surface)
 }
 
 /// Draw a horizontal border rule across `[start_x, end_x)` on row `y`.
-/// When `marquee` is true, places `▪` bulbs in `palette.accent` every
-/// 3 cells aligned to `block_x` (`(x - block_x) % 3 == 2`).
-#[allow(clippy::too_many_arguments)]
 pub(super) fn draw_rule_segment(
     buf: &mut Buffer,
-    block_x: u16,
     start_x: u16,
     end_x: u16,
     y: u16,
     fill_glyph: &str,
     frame: Style,
-    marquee: bool,
-    palette: &Palette,
 ) {
     if end_x <= start_x {
         return;
     }
-    if !marquee {
-        put_text(
-            buf,
-            start_x,
-            y,
-            end_x - start_x,
-            &fill_glyph.repeat((end_x - start_x) as usize),
-            frame,
-        );
-        return;
-    }
-    let bulb = Style::default().fg(palette.accent);
-    for x in start_x..end_x {
-        let (sym, style) = if (x - block_x) % 3 == 2 {
-            ("▪", bulb)
-        } else {
-            (fill_glyph, frame)
-        };
-        put_text(buf, x, y, 1, sym, style);
-    }
+    put_text(
+        buf,
+        start_x,
+        y,
+        end_x - start_x,
+        &fill_glyph.repeat((end_x - start_x) as usize),
+        frame,
+    );
 }
 
-pub(super) fn draw_block_bottom(
-    buf: &mut Buffer,
-    rect: Rect,
-    weight: BlockWeight,
-    frame: Style,
-    marquee: bool,
-    palette: &Palette,
-) {
+pub(super) fn draw_block_bottom(buf: &mut Buffer, rect: Rect, weight: BlockWeight, frame: Style) {
     if rect.width == 0 {
         return;
     }
@@ -162,14 +158,11 @@ pub(super) fn draw_block_bottom(
     if rect.width > 2 {
         draw_rule_segment(
             buf,
-            rect.x,
             rect.x + 1,
             rect.x + rect.width - 1,
             rect.y,
             fill,
             frame,
-            marquee && weight == BlockWeight::Resting,
-            palette,
         );
     }
     if rect.width > 1 {
@@ -202,6 +195,8 @@ pub(super) fn draw_divider(
     put_text(buf, rect.x + rect.width - 1, rect.y, 1, right, frame);
 }
 
+/// Re-draw a promoted block's side edges over an interior row: the
+/// cursor's `accent` `║`/`┃`, or the spotlight's lit `┃` on its wash.
 pub(super) fn stamp_block_sides(
     buf: &mut Buffer,
     rect: Rect,
@@ -211,9 +206,12 @@ pub(super) fn stamp_block_sides(
     if weight == BlockWeight::Resting || rect.width == 0 {
         return;
     }
-    let style = Style::default()
-        .fg(palette.accent)
-        .bg(palette.elevation().surface);
+    let edge = if weight == BlockWeight::Spotlight {
+        spotlight_frame(palette)
+    } else {
+        Style::default().fg(palette.accent)
+    };
+    let style = edge.bg(block_bg(weight, palette));
     let sym = weight.side_sym();
     for dy in 0..rect.height {
         let y = rect.y + dy;

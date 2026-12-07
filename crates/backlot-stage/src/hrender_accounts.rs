@@ -13,6 +13,31 @@ fn is_shared_across_studios(acct: &AccountSummary) -> bool {
     studios.len() > 1
 }
 
+/// The `runner:acct/group` quota word for an account whose roles span
+/// several model groups — `agy:default/gemini STALLED`, `agy:default/claude ok`.
+/// `None` when every role shares one group (the account line says it all).
+fn quota_groups_text(acct: &AccountSummary, now_ms: u64) -> Option<String> {
+    let groups = acct.quota_groups();
+    if groups.len() < 2 {
+        return None;
+    }
+    let words: Vec<String> = groups
+        .iter()
+        .map(|g| {
+            let state = if !g.stalled {
+                "ok".to_string()
+            } else {
+                match acct.reset_at_ms {
+                    Some(reset) => format!("STALLED resets {}", format_reset_local(reset, now_ms)),
+                    None => "STALLED".to_string(),
+                }
+            };
+            format!("{}/{group} {state}", acct.id, group = g.group)
+        })
+        .collect();
+    Some(words.join(", "))
+}
+
 /// Return `[account_id]` badge text when a role's account is non-default, capped,
 /// stalled, or shared across multiple studios / Hollywood.
 pub(crate) fn role_account_badge<'a>(
@@ -49,6 +74,14 @@ pub(crate) fn studio_accounts_footer(
     }
     let mut out = String::from("  accounts:\n");
     for acct in touching {
+        // An account spanning several model groups (agy's Gemini and
+        // Claude) shows its quota per group — one group limited while
+        // another works normally must not read as the whole account
+        // stalled.
+        if let Some(groups) = quota_groups_text(acct, now_ms) {
+            let _ = writeln!(out, "    {groups}");
+            continue;
+        }
         let state_str = if acct.stalled {
             if let Some(reset) = acct.reset_at_ms {
                 format!("STALLED resets {}", format_reset_local(reset, now_ms))
@@ -130,6 +163,12 @@ pub(crate) fn accounts_block(accounts: &[AccountSummary], now_ms: u64) -> String
             out,
             "  {label:<26} {status} · last stall {last_stall}{window_tag}"
         );
+        // The per-group quota state, when the account's roles span more
+        // than one model group — a limited group and a healthy one show
+        // side by side instead of one word for the whole account.
+        if let Some(groups) = quota_groups_text(acct, now_ms) {
+            let _ = writeln!(out, "    quota: {groups}");
+        }
         let active_str = match (acct.max_active, acct.room) {
             (Some(cap), Some(room)) => {
                 format!(

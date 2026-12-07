@@ -228,9 +228,18 @@ impl App {
                 biased;
                 ev = events.recv() => match ev {
                     Some(first) => {
-                        for ev in wake::drain_inputs(events, first) {
+                        let input_started = Instant::now();
+                        let batch = wake::drain_inputs(events, first);
+                        let handled = batch.len() as u64;
+                        for ev in batch {
                             dirty |= self.on_input(ev, self.area.0);
                         }
+                        self.probe.input_events.fetch_add(handled, std::sync::atomic::Ordering::Relaxed);
+                        self.probe.input_ns.fetch_add(
+                            input_started.elapsed().as_nanos().min(u64::MAX as u128) as u64,
+                            std::sync::atomic::Ordering::Relaxed,
+                        );
+                        dirty |= self.drain_queued_pane_events(&mut pane_open);
                         kind = WakeKind::Input;
                     }
                     None => break, // input source ended: clean exit
@@ -376,10 +385,51 @@ impl App {
             if matches!(kind, WakeKind::None) {
                 continue;
             }
+            let housekeeping_started = Instant::now();
             self.housekeeping(kind, wake, dirty);
+            let housekeeping_ns = housekeeping_started
+                .elapsed()
+                .as_nanos()
+                .min(u64::MAX as u128) as u64;
+            self.probe
+                .housekeeping_ns
+                .fetch_add(housekeeping_ns, std::sync::atomic::Ordering::Relaxed);
+            self.probe.housekeeping_wake_ns[kind as usize]
+                .fetch_add(housekeeping_ns, std::sync::atomic::Ordering::Relaxed);
             let now = self.now();
+            let layout_before = self
+                .probe
+                .layout_ns
+                .load(std::sync::atomic::Ordering::Relaxed);
+            let draw_before = self
+                .probe
+                .draw_ns
+                .load(std::sync::atomic::Ordering::Relaxed);
+            let frames_before = self.probe.frames.load(std::sync::atomic::Ordering::Relaxed);
             self.maybe_draw(term, now)?;
+            let layout_after = self
+                .probe
+                .layout_ns
+                .load(std::sync::atomic::Ordering::Relaxed);
+            let draw_after = self
+                .probe
+                .draw_ns
+                .load(std::sync::atomic::Ordering::Relaxed);
+            let frame_ns = (layout_after - layout_before) + (draw_after - draw_before);
+            self.probe.draw_wake_ns[kind as usize]
+                .fetch_add(frame_ns, std::sync::atomic::Ordering::Relaxed);
+            self.probe.frames_wake[kind as usize].fetch_add(
+                self.probe.frames.load(std::sync::atomic::Ordering::Relaxed) - frames_before,
+                std::sync::atomic::Ordering::Relaxed,
+            );
+            let post_draw_started = Instant::now();
             self.post_draw_sync(kind, &mut need_pane_sync);
+            let post_draw_ns = post_draw_started.elapsed().as_nanos().min(u64::MAX as u128) as u64;
+            self.probe
+                .post_draw_sync_ns
+                .fetch_add(post_draw_ns, std::sync::atomic::Ordering::Relaxed);
+            self.probe.post_draw_sync_wake_ns[kind as usize]
+                .fetch_add(post_draw_ns, std::sync::atomic::Ordering::Relaxed);
             self.probe.dirty_marks[kind as usize].fetch_add(
                 self.sched.marks() - marks,
                 std::sync::atomic::Ordering::Relaxed,

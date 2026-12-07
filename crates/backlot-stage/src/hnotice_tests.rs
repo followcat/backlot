@@ -350,7 +350,7 @@ fn an_attention_notice_carries_its_class_and_age() {
         90 * 60 * 1000,
     );
     assert!(
-        n[0].body.contains("fact: needs you · raised 1h ago"),
+        n[0].body.contains("fact: needs you · raised ") && n[0].body.contains("(1h ago)"),
         "{}",
         n[0].body
     );

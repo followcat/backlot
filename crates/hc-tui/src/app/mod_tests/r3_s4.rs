@@ -276,11 +276,14 @@ async fn reader_dims_panes_and_sidebar_while_keeping_beside_dock_undimmed() {
         elev.dim_bg.unwrap(),
         "pane surface outside Reader card should be dimmed"
     );
-    // Beside Lot Dock cells must stay undimmed.
-    assert_eq!(
-        buf[(dock.x + 1, dock.y + 1)].bg,
-        base.buffer()[(dock.x + 1, dock.y + 1)].bg,
-        "beside Lot Dock must stay undimmed while Reader is open"
+    // Beside Lot Dock cells must stay undimmed: the block keeps its own
+    // background (the current studio's spotlight wash once the Reader
+    // takes the keys from the Lot).
+    let dock_bg = buf[(dock.x + 1, dock.y + 1)].bg;
+    let wash = crate::chrome::elevation::spotlight_wash(&app.shell.palette);
+    assert!(
+        dock_bg == base.buffer()[(dock.x + 1, dock.y + 1)].bg || Some(dock_bg) == wash,
+        "beside Lot Dock must stay undimmed while Reader is open: {dock_bg:?}"
     );
 }
 

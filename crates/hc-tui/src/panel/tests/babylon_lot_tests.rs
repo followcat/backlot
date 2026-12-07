@@ -107,7 +107,8 @@ fn lot_header_and_three_frame_weights_at_38_cols() {
     let doc: Summary = serde_json::from_value(val).unwrap();
     let area = Rect::new(0, 0, 38, 28);
 
-    // 1. Resting (`focused = false`): `│ ✦ L O T · 2` on `stage_well`, blocks in `╭─╮│├─┤╰─╯` `gilt`.
+    // 1. Resting (`focused = false`): `│ ✦ L O T · 2` on `stage_well`, blocks in `╭─╮│├─┤╰─╯`
+    //    `border_muted` (no current studio, so none is in the spotlight).
     let resting = panel(PanelMode::Expanded);
     let (rbuf, rhits) = draw(area, Some(&doc), &resting, None);
     let rlines = screen_lines(&rbuf, area);
@@ -122,7 +123,7 @@ fn lot_header_and_three_frame_weights_at_38_cols() {
     assert_eq!(rbuf[(4, 0)].fg, pal.text);
     assert!(rbuf[(4, 0)].modifier.contains(Modifier::BOLD));
     assert_eq!(rbuf[(1, 1)].symbol(), "╭");
-    assert_eq!(rbuf[(1, 1)].fg, elev.gilt);
+    assert_eq!(rbuf[(1, 1)].fg, elev.border_muted);
     assert!(
         rlines
             .iter()

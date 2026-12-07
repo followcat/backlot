@@ -17,12 +17,17 @@ use crate::guard_git_env::{
     with_git_override,
 };
 use crate::guard_git_probe::resolve_default_remote;
-use crate::guard_rules::{GuardVerdict, classify_with_context};
+use crate::guard_rules::{GuardMatch, GuardVerdict, classify_with_context};
+use crate::hcard_outward_cwd::{
+    effective_from_argv, ensure_outward_repo, repo_label, resolve_effective_cwd,
+    resolve_request_cwd, role_cwd,
+};
 use crate::hcard_outward_env::{record_outward_completed, stage_probe_env};
 use crate::hcard_outward_git::{
-    inspect_gh_pr, inspect_git_push, is_gh_pr_create, verify_branch_on_remote,
+    inspect_gh_pr, inspect_git_push, is_gh_pr_create, is_gh_pr_merge, verify_branch_on_remote,
     verify_local_git_clean,
 };
+use crate::hcard_outward_merge::{merge_args, recorded_merge_remote};
 use crate::store::{self, HPending};
 
 pub(crate) use crate::hcard_outward_exec::OutwardRunning;
@@ -66,7 +71,7 @@ pub(crate) fn outward_work_roots(
 
 fn validate_ask_run_with_ctx(
     argv: &[String],
-    eff_cwd: PathBuf,
+    request_cwd: PathBuf,
     ctx: &GitContext<'_>,
 ) -> Result<(String, PathBuf), Fail> {
     if argv.is_empty() {
@@ -77,9 +82,21 @@ fn validate_ask_run_with_ctx(
             "refused by backlot ({err}): ask --run blocked until guard snapshot is valid"
         )));
     }
-    let m = classify_with_context(&argv[0], &argv[1..], "", ctx);
-    match m.verdict {
-        GuardVerdict::Card { command, .. } => Ok((command, eff_cwd)),
+    let GuardMatch {
+        verdict,
+        cwd: matched_cwd,
+        ..
+    } = classify_with_context(&argv[0], &argv[1..], "", ctx);
+    match verdict {
+        GuardVerdict::Card { command, .. } => {
+            if let Some(work_area) = ctx.work_area {
+                let effective = resolve_effective_cwd(&request_cwd, &matched_cwd, work_area)
+                    .map_err(Fail::refused)?;
+                ensure_outward_repo(&argv[0], &effective, ctx.members, ctx.env, ctx.role_dir)
+                    .map_err(Fail::refused)?;
+            }
+            Ok((command, request_cwd))
+        }
         GuardVerdict::RemoteCard { command, .. } => Err(Fail::refused(format!(
             "refused by backlot: {command} uses a remote connection card (use backlot ask --remote instead)"
         ))),
@@ -99,6 +116,7 @@ pub(crate) fn validate_ask_run(
     state: &StudioState,
     caller: &Caller,
     env: &Env,
+    cwd: Option<&Path>,
     argv: &[String],
 ) -> Result<(String, PathBuf), Fail> {
     if argv.is_empty() {
@@ -110,15 +128,8 @@ pub(crate) fn validate_ask_run(
         .ok_or_else(|| Fail::refused("no studio recorded yet; run 'backlot studio new' first"))?;
     let work_area = crate::workareas::role_dir(sdir, &cfg.repo, &caller.role, cfg.no_git);
     let cur = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
-    let eff_cwd = if work_area.is_dir()
-        && !path_inside(
-            &normalize_resolve(&cur, &cur),
-            &[normalize_resolve(&cur, &work_area)],
-        ) {
-        work_area.clone()
-    } else {
-        cur
-    };
+    let base_cwd = role_cwd(&cur, &work_area);
+    let eff_cwd = resolve_request_cwd(cwd, &base_cwd, &work_area, true).map_err(Fail::refused)?;
     let role_dir = crate::guard::role_dir_from_env(env);
     let ctx = GitContext {
         role_dir: role_dir.as_deref(),
@@ -134,6 +145,7 @@ pub(crate) fn validate_ask_run(
 /// (fail-closed if `<machine base>/guard.json` is missing or malformed).
 pub(crate) fn validate_ask_run_machine(
     env: &Env,
+    cwd: Option<&Path>,
     argv: &[String],
 ) -> Result<(String, PathBuf), Fail> {
     if argv.is_empty() {
@@ -146,16 +158,12 @@ pub(crate) fn validate_ask_run_machine(
         )));
     }
     let cur = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
-    let eff_cwd = if let Some(wa) = info.work_area.as_ref()
-        && wa.is_dir()
-        && !path_inside(
-            &normalize_resolve(&cur, &cur),
-            &[normalize_resolve(&cur, wa)],
-        ) {
-        wa.clone()
-    } else {
-        cur
-    };
+    let work_area = info
+        .work_area
+        .clone()
+        .ok_or_else(|| Fail::refused("outward work area is not recorded yet"))?;
+    let base_cwd = role_cwd(&cur, &work_area);
+    let eff_cwd = resolve_request_cwd(cwd, &base_cwd, &work_area, true).map_err(Fail::refused)?;
     let ctx = GitContext::from_info(&info, &info.policy, &eff_cwd, env);
     validate_ask_run_with_ctx(argv, eff_cwd.clone(), &ctx)
 }
@@ -179,22 +187,16 @@ pub(crate) fn validate_ask_run_hub_machine(
         .ok_or_else(|| Fail::refused("no studio recorded yet; run 'backlot studio new' first"))?;
     let (work_area, repo_root) = outward_work_roots(sdir, cfg, role).map_err(Fail::refused)?;
     let eff_cwd = match cwd.map(str::trim).filter(|s| !s.is_empty()) {
-        Some(raw) => PathBuf::from(raw),
+        Some(raw) => resolve_request_cwd(Some(Path::new(raw)), &work_area, &work_area, false)
+            .map_err(Fail::refused)?,
         None => work_area.clone(),
     };
-    let norm_work = normalize_resolve(&eff_cwd, &work_area);
-    let norm_cwd = normalize_resolve(&eff_cwd, &eff_cwd);
     let key = backlot_model::permit::role_key(state, role);
     let permit_roots: Vec<PathBuf> = backlot_model::permit::grants_for(state, &key)
         .into_iter()
         .filter(|p| p.kind == backlot_model::event::PermitKind::Path)
         .map(|p| normalize_resolve(&eff_cwd, Path::new(&p.rule)))
         .collect();
-    let mut allowed = vec![norm_work];
-    allowed.extend(permit_roots.iter().cloned());
-    if !path_inside(&norm_cwd, &allowed) {
-        return Err(Fail::refused("outward cwd outside role work area"));
-    }
     let readonly = state
         .role_actor(role)
         .is_some_and(|a| a.permission_profile == "readonly");
@@ -385,7 +387,12 @@ fn build_proposal(
         members: &cfg.members,
         ..GitContext::bare(&cfg.push, cwd, &clean)
     };
-    let rule = match classify_with_context(&req.argv[0], &req.argv[1..], "", &ctx).verdict {
+    let GuardMatch {
+        verdict,
+        cwd: matched_cwd,
+        ..
+    } = classify_with_context(&req.argv[0], &req.argv[1..], "", &ctx);
+    let rule = match verdict {
         GuardVerdict::Card { rule, .. } => rule,
         GuardVerdict::RemoteCard { .. } => {
             return Err("remote connection uses a remote access card".into());
@@ -395,15 +402,19 @@ fn build_proposal(
             return Err(format!("outward command cannot run via a card ({rule})"));
         }
     };
-    verify_local_git_clean(cwd, &clean)?;
+    let eff_cwd = resolve_effective_cwd(cwd, &matched_cwd, &work_area)?;
+    ensure_outward_repo(&req.argv[0], &eff_cwd, &cfg.members, &clean, None)?;
+    if !is_gh_pr_merge(&req.argv) {
+        verify_local_git_clean(&eff_cwd, &clean)?;
+    }
 
-    let (0, top_out, _) = run_real_git(&["rev-parse", "--show-toplevel"], cwd, &clean, None)
+    let (0, top_out, _) = run_real_git(&["rev-parse", "--show-toplevel"], &eff_cwd, &clean, None)
         .ok_or("git rev-parse --show-toplevel failed")?
     else {
-        return Err("cwd is not inside a git repository".into());
+        return Err("outward directory is not inside a git repository".into());
     };
     let repo_top = top_out.trim().to_string();
-    let (0, head_out, _) = run_real_git(&["rev-parse", "HEAD"], cwd, &clean, None)
+    let (0, head_out, _) = run_real_git(&["rev-parse", "HEAD"], &eff_cwd, &clean, None)
         .ok_or("git rev-parse HEAD failed")?
     else {
         return Err("cannot resolve HEAD".into());
@@ -412,9 +423,21 @@ fn build_proposal(
 
     let (remote_url, remote_ref, remote_oid, commits, commits_total) = if is_gh_pr_create(&req.argv)
     {
-        inspect_gh_pr(&req.argv, cwd, &ctx, cfg, &head_oid)?
+        inspect_gh_pr(&req.argv, &eff_cwd, &ctx, cfg, &head_oid)?
+    } else if is_gh_pr_merge(&req.argv) {
+        // The card names the recorded repository and the pinned head, and
+        // `--match-head-commit` makes `gh` refuse a head that moved since.
+        let m = merge_args(&req.argv[1..])?;
+        let url = recorded_merge_remote(&m.repo, &eff_cwd, &ctx)?;
+        (
+            url,
+            format!("refs/pull/{}/head", m.number),
+            m.head,
+            Vec::new(),
+            0,
+        )
     } else if req.argv[0].rsplit('/').next() == Some("git") {
-        inspect_git_push(&req.argv[1..], cwd, &ctx, &head_oid)?
+        inspect_git_push(&req.argv[1..], &eff_cwd, &ctx, &head_oid)?
     } else {
         return Err(format!("unsupported outward command '{}'", req.argv[0]));
     };
@@ -427,6 +450,7 @@ fn build_proposal(
         .map(String::from)
         .or_else(|| req.rule.clone())
         .unwrap_or_else(|| rule.clone());
+    let repo_display = repo_label(&repo_top, &cfg.members);
     let action = CardAction::Outward {
         studio: studio.into(),
         role: req.role.clone(),
@@ -434,6 +458,7 @@ fn build_proposal(
         argv: req.argv.clone(),
         cwd: req.cwd.clone(),
         repo: repo_top.clone(),
+        repo_label: Some(repo_display),
         remote_url,
         rule,
         commits,
@@ -472,18 +497,27 @@ pub(crate) fn outward_stale(
         CardBase::GitHead {
             head_oid,
             remote_ref,
+            remote_oid,
             ..
         },
     ) = (action, base)
     else {
         return None;
     };
+    if is_gh_pr_merge(argv) {
+        return None;
+    }
+    // A PR names its head branch: the card holds while that branch
+    // still stands where it was proposed (`remote_oid`), wherever the
+    // proposing checkout has moved since.
+    let pr_names_head = is_gh_pr_create(argv) && head_oid != remote_oid;
     let cwd_p = Path::new(cwd);
+    let eff_cwd = effective_from_argv(argv, cwd_p);
     let clean = stage_probe_env();
-    let cur_head = run_real_git(&["rev-parse", "HEAD"], cwd_p, &clean, None)
+    let cur_head = run_real_git(&["rev-parse", "HEAD"], &eff_cwd, &clean, None)
         .and_then(|(c, out, _)| (c == 0).then(|| out.trim().to_string()))
         .unwrap_or_default();
-    if cur_head != *head_oid {
+    if cur_head != *head_oid && !pr_names_head {
         let was: String = head_oid.chars().take(7).collect();
         let now: String = cur_head.chars().take(7).collect();
         return Some(format!("HEAD moved (was {was}, now {now})"));
@@ -512,17 +546,18 @@ pub(crate) fn outward_stale(
             work_area: work_area.as_deref(),
             repo_root: Some(&repo_root),
             members: &cfg.members,
-            ..GitContext::bare(&cfg.push, cwd_p, &clean)
+            ..GitContext::bare(&cfg.push, &eff_cwd, &clean)
         };
-        let remote_name = resolve_default_remote(cwd_p, Some(branch), &ctx);
+        let remote_name = resolve_default_remote(&eff_cwd, Some(branch), &ctx);
+        let pinned = if pr_names_head { remote_oid } else { &cur_head };
         if let Err(e) = verify_branch_on_remote(
             &cfg.push,
-            cwd_p,
+            &eff_cwd,
             &clean,
             &remote_name,
             remote_url,
             branch,
-            &cur_head,
+            pinned,
         ) {
             return Some(e);
         }
@@ -531,12 +566,13 @@ pub(crate) fn outward_stale(
 }
 
 /// Append detailed preview lines for an `Outward` card action in `backlot card show`.
-pub(crate) fn append_outward_preview(out: &mut String, action: &CardAction) {
+pub(crate) fn append_outward_preview(out: &mut String, action: &CardAction, base: &CardBase) {
     let CardAction::Outward {
         studio,
         role,
         argv,
         repo,
+        repo_label,
         remote_url,
         rule,
         commits,
@@ -546,8 +582,13 @@ pub(crate) fn append_outward_preview(out: &mut String, action: &CardAction) {
     else {
         return;
     };
+    let repo_display = repo_label.as_deref().unwrap_or(repo);
+    let remote_ref = match base {
+        CardBase::GitHead { remote_ref, .. } => remote_ref.as_str(),
+        _ => "",
+    };
     out.push_str(&format!(
-        "\nstudio: {studio}\nrole: {role}\ncommand: {}\nrepo: {repo}\nremote: {}\nrule: {rule}",
+        "\nstudio: {studio}\nrole: {role}\ncommand: {}\nrepo: {repo_display}\nremote: {}\nref: {remote_ref}\nrule: {rule}",
         backlot_model::redact::redact_command(&argv.join(" ")),
         backlot_model::redact::redact_command(remote_url),
     ));

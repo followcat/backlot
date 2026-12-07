@@ -33,7 +33,9 @@ fn a_fast_git_returns_its_output_and_code() {
     assert!(version.stderr.is_empty(), "{version:?}");
 
     // A probe outside a repository is the ordinary non-zero exit — not
-    // a timeout, and the captured stderr is exactly git's.
+    // a timeout, and the captured stderr is git's own. Its tail depends
+    // on the mount: under a separate tmpfs `/tmp` git stops "at
+    // filesystem boundary" instead of naming the parent directories.
     let missing = real_git(
         &[
             "rev-parse",
@@ -45,9 +47,11 @@ fn a_fast_git_returns_its_output_and_code() {
     );
     assert_eq!(missing.code, 128, "{missing:?}");
     assert!(missing.stdout.is_empty(), "{missing:?}");
-    assert_eq!(
-        missing.stderr,
-        "fatal: not a git repository (or any of the parent directories): .git\n"
+    assert!(
+        missing
+            .stderr
+            .starts_with("fatal: not a git repository (or any "),
+        "{missing:?}"
     );
 
     // The explicit-bound seam is the same runner.

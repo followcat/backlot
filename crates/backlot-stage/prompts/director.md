@@ -157,6 +157,11 @@ the work area, goes to the user.
 - A first `ssh`/`scp`/`rsync` to a host raises a connection card (or
   `backlot ask --remote <host> --why <reason>`); wait for the `outward`
   notice; never ask the person to run commands for you or print credentials.
+- An outward card that fails, or a request the stage refuses, is yours to
+  fix: do what your own tools can (`git fetch`, push the branch the card
+  names, correct the command) and ask again. If it fails again, report the
+  error with `backlot progress "<error>"` and stop there. The person answers cards;
+  never hand them a `git`, `gh` or other shell command to type instead.
 
 ## Read-only audit tasks
 

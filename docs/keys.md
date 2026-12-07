@@ -23,7 +23,6 @@ The defaults you'll use most:
 | `Ctrl+B b` | Show or hide the sidebar |
 | `Ctrl+B ?` | Key bindings and the studio action launcher |
 | `Ctrl+B s` | Settings |
-| `Ctrl+B c` | New tab — a studio shell in the focused person's worktree |
 | `Ctrl+B m` | Studio menu for the focused pane — a role pane's role menu (restart, recast, close), a shell pane's studio menu (`Edit cast…`, finish, prune, delete) |
 | `Ctrl+B v`, `Ctrl+B -` | Split right, split down — a studio shell joining the focused tab |
 | `Ctrl+B h/j/k/l` | Move focus |
@@ -37,6 +36,10 @@ The defaults you'll use most:
 | `Ctrl+G` | Lock the keyboard in bare Terminal focus (inactive when a non-terminal region or modal holds focus). Press again to unlock. |
 
 `Ctrl+B Ctrl+B` sends a literal `Ctrl+B` to the program. Custom commands bound in your Herdr config work here too.
+
+backlot binds no tab keys. The tab entries of your Herdr config (`new_tab`, `rename_tab`, `previous_tab`,
+`next_tab`, `move_tab_previous`, `move_tab_next`, `switch_tab`, `close_tab`, `[keys.indexed] tabs`) are ignored, so
+their chords reach backlot or the program. Right-click a tab for `New tab`, `Rename` and `Close`.
 
 Settings changed with `Ctrl+B s` (status indicators, sound, toast delivery) are saved to your Herdr config, and
 nothing else in that file changes. A theme picked there is saved to backlot's own config ([Theme](theme.md)). In
@@ -319,7 +322,7 @@ win over a Herdr binding on the same key — the usual Herdr config binds `previ
 and `next_agent = "alt+down"` — so set different chords in either file if you want both;
 `Ctrl+B ?` lists each studio key near the top of its studio group with the Herdr action it shadows
 on your config, and Enter on one runs the navigation. `Alt+Left`/`Alt+Right` are not claimed by
-backlot, so `previous_tab`/`next_tab` and the program keep them. Outside a studio workspace,
+backlot, so the program gets them. Outside a studio workspace,
 `Alt+PageUp`/`Alt+PageDown` enter the current studio; `Alt+Up`/`Alt+Down` own the key
 only inside a studio workspace — on your own workspaces and on the `backlot` stage workspace the
 role keys fall through to Herdr's `previous_agent`/`next_agent`. With no studio at all, all four
@@ -390,22 +393,19 @@ to reload it.
 an upgrade. Rebind it with `keys.update` in your Herdr config, for example `update = "prefix+x"`; a binding you set wins
 over the default.
 
-### Switch tabs and agents
+### Switch agents
 
 ```toml
 [keys]
-previous_tab = "alt+left"
-next_tab = "alt+right"
 previous_agent = "alt+up"
 next_agent = "alt+down"
 ```
 
 | Keys | Action |
 |---|---|
-| `Alt+Left`, `Alt+Right` | Previous or next tab in the current workspace. Wraps around. |
 | `Alt+Up`, `Alt+Down` | Previous or next entry in the sidebar's agents list. Wraps around. |
 
-![Switching tabs and agents with Alt and the arrow keys](images/alt-arrows.gif)
+Tab switching has no key in backlot: `previous_tab`/`next_tab` in this file are ignored.
 
 `Alt+Up` and `Alt+Down` follow the agents list, so one press can land in another pane, tab, workspace or machine.
 Machines that are offline are skipped. Plain shells aren't in the list: a program counts as an agent only while it has

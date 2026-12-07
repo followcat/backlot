@@ -1212,6 +1212,15 @@ impl Stage {
                     },
                 )?;
             }
+            Action::Close { role, reason } => {
+                record(
+                    dir,
+                    EventKind::RoleClosed {
+                        role: role.clone(),
+                        reason: Some(reason.clone()),
+                    },
+                )?;
+            }
             Action::Stop {
                 role,
                 address,

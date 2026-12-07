@@ -140,7 +140,9 @@ confirm and shows a notice saying `READY` comes back when the studio gets new wo
 studio's frame/chip, ready teal turns muted `held`, while `f` on the frame still arms finish); on a **decision** row `o` opens `design/v<N>.md` in the `Design` Reader (`backlot report show --file …`), `r`
 focuses producer reply (or runs `backlot design open` on `SuggestSkip`), and `a` opens the shared confirm
 dialog naming mode (`sign off` vs `skip`) + frozen file (`design/v<N>-final.md` / `design/v<N>.md`)
-before running `backlot design sign [--skip]`. `i` opens the `tell hollywood` line, `n` opens the new-studio wizard (the bar
+before running `backlot design sign [--skip]`. `i` opens the `tell hollywood` line — opened on a
+studio's row (a role, prompt or card) it is scoped to that studio and leaves as `[<studio>] …`, while
+a line opened from a general Hollywood row is unprefixed — `n` opens the new-studio wizard (the bar
 collapses first), `?` opens this help, `Esc` or the toggle collapses the bar. A prompt,
 stage or finish action on a remote machine runs there through the shared RPC connection —
 never SSH, never a local spawn; cards and `tell` run on the local core. The bar owns those
@@ -340,9 +342,18 @@ blocks on a prompt for it (H2, P5).
 
 ## Cards
 
-A card is Hollywood's only way to change anything. `backlot hollywood propose` records it in
-Hollywood's own ledger; you apply or cancel it; only an applied card changes anything — and the
-stage is what carries it out.
+A card is how Hollywood asks you to change something; a studio's producer may propose the same
+cards for its own studio (cast, recast, restart, pause, resume, priority, close, reopen, finish).
+The global actions — `studio-new`, `setup`, house rules — stay Hollywood's. `backlot hollywood
+propose` records the card in Hollywood's own ledger; you apply or cancel it; only an applied card
+changes anything — and the stage is what carries it out.
+
+Producers can raise the card themselves instead of handing you a shell command:
+
+```sh
+backlot hollywood propose cast --studio acme-shop --file drafts/cast.toml --why "cheaper actors" --as producer
+backlot hollywood propose recast --studio acme-shop --person director --runner cmd --model deepseek-v4.1-flash --why "quota errors" --as producer
+```
 
 ```sh
 backlot hollywood propose pause --studio acme-shop --task t1 --why "actor is looping" --as hollywood
@@ -514,7 +525,8 @@ backlot tell hollywood --about acme-shop "change the producer runner"
 ```
 
 `--about <studio>` scopes your line to one existing studio, finished studios included; it is
-deliberately separate from `--studio`, so `BACKLOT_STUDIO` can never scope a line by accident. A
+deliberately separate from `--studio`, so `BACKLOT_STUDIO` can never scope a line by accident. The
+Call Sheet's own `i` line scopes itself the same way when it is opened on a studio's row. A
 studio on another machine is named `<machine>/<studio>` (for example `host-b/acme-shop`), the same
 machine-qualified form the client derives from the chip's `StudioKey`; the display spelling
 `acme-shop · host-b` is accepted too. `--about` is valid only for `tell hollywood`. A scoped line
@@ -537,7 +549,11 @@ The stage runs a **two-lane inbox** for Hollywood:
   `default_stall_limit_s` (10 minutes) before waking Hollywood (naming how long an overdue actor
   prompt waited and why), while `needs you` attentions and labelled notices (`finished`, `failed`,
   `card`, `prompt`, `recovered`) fire at once. Queued notices coalesce to `≤ 1` per `(studio, role, label)` and
-  `≤ 1` `recovered` (dropped on a fresh start/close, on outcome, or when a studio finishes).
+  `≤ 1` `recovered` (dropped on a fresh start/close, on outcome, or when a studio finishes). Each
+  attention `seq` is pushed at most once (`(studio, source_seq)` in Hollywood's ledger dedups a tick and a
+  restart alike), and the push names when the attention was raised and how long ago (`raised 08:55 (11m
+  ago)`) so a notice that lands after Hollywood already saw the attention in `status` reads as the old
+  event it is.
   `card.done` and accepted reviews never wake an idle Hollywood on their own — they ride along once
   as `(context: …)` on the next delivery.
 - **`--answers <seq>[,<seq>]`.** Pass `--answers` on `hollywood propose` or `hollywood report` when
@@ -556,7 +572,7 @@ notice's body, in the status commands it runs — carries the same shaping, from
 (`backlot_model::attention::AttentionClass`):
 
 - **its class:** `needs you`, `stuck` or `info`;
-- **its age:** `raised 2h ago`;
+- **its age:** `raised 14:02 (2h ago)`;
 - **for a screen snapshot,** when it was taken: `screen at 14:02, may be stale`.
 
 Each role line also carries its **current live work state** — `working`, `waiting` or

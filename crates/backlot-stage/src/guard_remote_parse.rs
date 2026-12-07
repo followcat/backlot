@@ -8,6 +8,8 @@ pub(super) struct ParsedRemote {
     pub(super) no_connection: bool,
     pub(super) refusal: Option<&'static str>,
     pub(super) hosts: BTreeSet<String>,
+    /// The words after an `ssh` destination: the command run remotely.
+    pub(super) remote_command: Vec<String>,
 }
 
 impl ParsedRemote {
@@ -16,18 +18,20 @@ impl ParsedRemote {
             no_connection: false,
             refusal: None,
             hosts: BTreeSet::new(),
+            remote_command: Vec::new(),
         }
     }
 }
 
 pub(super) fn parse_ssh(args: &[String]) -> ParsedRemote {
     let mut out = ParsedRemote::new();
-    let Some(dest) = scan_ssh_args(args, &mut out, true) else {
+    let Some((at, dest)) = scan_ssh_args(args, &mut out, true) else {
         if out.refusal.is_none() && out.hosts.is_empty() {
             out.no_connection = true;
         }
         return out;
     };
+    out.remote_command = args[at + 1..].to_vec();
     if let Some(host) = normalize_host(&dest) {
         out.hosts.insert(host);
     } else if out.refusal.is_none() && !out.no_connection {
@@ -37,18 +41,25 @@ pub(super) fn parse_ssh(args: &[String]) -> ParsedRemote {
 }
 
 /// Parse OpenSSH option tokens (`ssh` or nested `rsync -e "ssh ..."`),
-/// returning the first positional destination when `expect_dest` is true.
-fn scan_ssh_args(args: &[String], out: &mut ParsedRemote, expect_dest: bool) -> Option<String> {
+/// returning the first positional destination and its index when
+/// `expect_dest` is true.
+fn scan_ssh_args(
+    args: &[String],
+    out: &mut ParsedRemote,
+    expect_dest: bool,
+) -> Option<(usize, String)> {
     const BOOL_OPTS: &str = "1246AaCfGgKkMNnqsTtVvXxYy";
     const VAL_OPTS: &str = "BbcDEeFIiJlmOopQRSWw";
     let mut i = 0;
     while i < args.len() {
         let a = args[i].as_str();
         if a == "--" {
-            return expect_dest.then(|| args.get(i + 1).cloned()).flatten();
+            return expect_dest
+                .then(|| args.get(i + 1).map(|d| (i + 1, d.clone())))
+                .flatten();
         }
         if !a.starts_with('-') || a == "-" {
-            return Some(a.to_string());
+            return Some((i, a.to_string()));
         }
         let mut chars = a[1..].chars();
         let mut step = 1;

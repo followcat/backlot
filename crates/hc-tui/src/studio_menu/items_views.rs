@@ -176,7 +176,39 @@ impl StudioMenu {
                 Some('w'),
                 StudioAct::SwitchHollywood,
             ),
+            item(
+                "Finished & archived studios…".to_owned(),
+                Some('f'),
+                StudioAct::Shelf,
+            ),
         ]
+    }
+
+    /// Every machine's finished studios (each opens its own
+    /// finished-studio menu), then each machine's archive (the restore
+    /// list).
+    pub(crate) fn shelf_items(
+        &self,
+        item: &dyn Fn(String, Option<char>, StudioAct) -> StudioItem,
+    ) -> Vec<StudioItem> {
+        self.shelf
+            .iter()
+            .enumerate()
+            .map(|(index, entry)| {
+                let label = match entry {
+                    ShelfEntry::Finished(key) => match &key.machine {
+                        Some(machine) => format!("{} · {machine} · finished…", key.id),
+                        None => format!("{} · finished…", key.id),
+                    },
+                    ShelfEntry::Archived { machine, count } => match machine {
+                        Some(machine) => format!("Archived on {machine} ({count})…"),
+                        None => format!("Archived studios ({count})…"),
+                    },
+                };
+                let index = u16::try_from(index).unwrap_or(u16::MAX);
+                item(label, None, StudioAct::ShelfEntry(index))
+            })
+            .collect()
     }
 
     pub(crate) fn hollywood_items(
@@ -209,11 +241,18 @@ impl StudioMenu {
         &self,
         item: &dyn Fn(String, Option<char>, StudioAct) -> StudioItem,
     ) -> Vec<StudioItem> {
-        let mut out = vec![item(
-            "Switch agent…".to_owned(),
-            Some('w'),
-            StudioAct::SwitchHollywood,
-        )];
+        let mut out = vec![
+            item(
+                "Switch agent…".to_owned(),
+                Some('w'),
+                StudioAct::SwitchHollywood,
+            ),
+            item(
+                "Finished & archived studios…".to_owned(),
+                Some('f'),
+                StudioAct::Shelf,
+            ),
+        ];
         if self.role.as_ref().is_some_and(|r| r.state == "live") {
             out.push(item(
                 "Focus Hollywood terminal".to_owned(),

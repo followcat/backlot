@@ -704,7 +704,18 @@ fn real_writes_pushes_merges_and_outside_reaches_still_refuse_and_record() {
     );
     // 6. `gh` writes (merge, comment, repo create, workflow run, POST api) + `ssh`.
     for (bin, args) in [
-        ("gh", &["pr", "merge", "42"][..]),
+        (
+            "gh",
+            &[
+                "pr",
+                "merge",
+                "42",
+                "-R",
+                "acme/shop",
+                "--match-head-commit",
+                "0123456789abcdef0123456789abcdef01234567",
+            ][..],
+        ),
         ("gh", &["pr", "comment", "1", "--body", "hi"][..]),
         ("gh", &["repo", "create", "acme-new", "--public"][..]),
         ("gh", &["issue", "comment", "1", "--body", "hi"][..]),
@@ -739,7 +750,7 @@ fn real_writes_pushes_merges_and_outside_reaches_still_refuse_and_record() {
             )
         })
         .count();
-    assert_eq!(cards, 1);
+    assert_eq!(cards, 2, "the push and gh pr merge are cards: {events:?}");
     assert!(
         outward_attention_events(&gs.sdir).len() >= 11,
         "outward action attention raised for real refusals"

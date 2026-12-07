@@ -19,6 +19,16 @@ pub(crate) fn work_state(runner: &str, screen: &str) -> Work {
     if runner == "agy" && agy_signing_in(screen) {
         return Work::Working;
     }
+    // A model or settings picker is neither a question nor a prompt, but
+    // it must hold deliveries: the stage only sends to a `Waiting` role,
+    // and typing into an open menu could filter it or press Enter on an
+    // option — switching a real agent's model can change the account
+    // default. `Blocked` holds the send; `question::in_episode` and
+    // `permit::in_episode` skip the picker, so it starts no attention,
+    // and `stall::eligible` never counts a `Blocked` role.
+    if settings_picker(screen) {
+        return Work::Blocked;
+    }
     if blocked(runner, screen) || super::dialog::generic_dialog(screen) {
         return Work::Blocked;
     }
@@ -26,6 +36,56 @@ pub(crate) fn work_state(runner: &str, screen: &str) -> Work {
         return Work::Working;
     }
     Work::Waiting
+}
+
+/// Whether a `blocked` report from the core over an empty input box is
+/// wrong for `runner` — an agent at rest after its turn, its last report
+/// above an empty composer. Only `agy` was seen to report the wrong word
+/// here; every other runner keeps its `blocked`, so an unrecognised
+/// prompt is never masked as idle and typed into.
+pub(crate) fn empty_composer_is_idle(runner: &str) -> bool {
+    runner == "agy"
+}
+
+/// Whether `screen` is idle on `runner`'s own terms: no recognised
+/// permission prompt or question picker, no generic dialog, no modal
+/// picker, and the bottom input box is empty (or absent). A core that
+/// reports `blocked` over such a screen — an agent at rest after its
+/// turn, its last report above an empty composer — is idle, never a
+/// `permission prompt`. The runner must be one whose report is known to
+/// be wrong here ([`empty_composer_is_idle`]).
+pub(crate) fn no_prompt_on_screen(runner: &str, screen: &str) -> bool {
+    empty_composer_is_idle(runner)
+        && !recognized_permission(runner, screen)
+        && !recognized_question(runner, screen)
+        && !settings_picker(screen)
+        && !super::dialog::generic_dialog(screen)
+        && super::dialog::bottom_composer_present(screen)
+        && !super::dialog::has_non_empty_draft(screen)
+}
+
+/// Whether `screen` is a model or settings picker — a menu titled
+/// `Switch Model` (or a model/effort equivalent) over a list of model
+/// options. Such a menu is the person's own choice, not a dialog the
+/// agent waits on: it is neither a `question` nor a `permission
+/// prompt`, and the stage must never type into it (typing filters the
+/// menu, and Enter can switch the model, even the account default). It
+/// reads `Blocked` so deliveries are held; both episodes skip it.
+/// Matching a title keeps it narrow, so an ordinary question whose
+/// options mention a model still reads as the dialog it is.
+pub(crate) fn settings_picker(screen: &str) -> bool {
+    let titled = screen.lines().any(|l| {
+        let t = l.trim().to_ascii_lowercase();
+        matches!(
+            t.as_str(),
+            "switch model"
+                | "select model"
+                | "choose model"
+                | "switch model & effort"
+                | "switch model and effort"
+        )
+    });
+    titled && super::dialog::has_option_cursor(screen)
 }
 
 /// The runner's captured screen line printed when a turn is interrupted
@@ -140,6 +200,12 @@ pub(crate) fn recognized_permission(runner: &str, screen: &str) -> bool {
         // theirs. Nothing is pressed either way (`permit`).
         "cline" => cline_approval(screen),
         "agy" => agy_trust_dialog(screen) || agy_command_picker(screen),
+        // omp's docked approval prompt. A denied bash command never
+        // reaches it — `bash.patterns` refuses it in the transcript
+        // (measured on 19.4.1) — so a prompt that does appear is a
+        // policy `prompt`, a restricted folder or a safety override,
+        // and the stage never answers it.
+        "omp" => omp_approval(screen),
         _ => false,
     }
 }
@@ -162,6 +228,26 @@ pub(crate) fn cline_approval(text: &str) -> bool {
     flat.contains("Cline needs permission") && flat.contains("Approve tool call?")
 }
 
+/// omp 19.4.1's docked approval prompt: the `Allow tool: <name>` box,
+/// its `❯ Approve` option and the `Deny` line. A bash command denied by
+/// `bash.patterns` is refused in the transcript and never shows this
+/// box, so a screen that has it is a prompt the stage must leave to
+/// the user.
+pub(crate) fn omp_approval(text: &str) -> bool {
+    let flat = joined(text);
+    flat.contains("Allow tool:") && flat.contains("❯ Approve") && flat.contains("Deny")
+}
+
+/// omp's mid-turn status row: `⎋ Working…` while the model streams and
+/// `⎋ Running <label>` during a tool (measured on 19.4.1). The idle
+/// composer starts `π >` instead, and a prompt's `⎋ deny` footer does
+/// not start a line.
+pub(crate) fn omp_working(screen: &str) -> bool {
+    screen
+        .lines()
+        .any(|line| line.trim_start().starts_with("⎋ ") && line.trim().len() > "⎋ ".len())
+}
+
 /// The runner's screen reads as mid-turn.
 fn working(runner: &str, screen: &str) -> bool {
     match runner {
@@ -182,6 +268,9 @@ fn working(runner: &str, screen: &str) -> bool {
         // of the line.
         "cline" => screen.contains("(esc to cancel)") || screen.lines().any(cline_spinner_line),
         "agy" => agy_working(screen),
+        // omp's status row: `⎋ Working…` while the model streams,
+        // `⎋ Running <label>` during a tool (measured on 19.4.1).
+        "omp" => omp_working(screen),
         "fake" => fake_state(screen) == Some(Work::Working),
         _ => false,
     }

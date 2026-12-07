@@ -150,12 +150,33 @@ The cast and the first message are content, never client paths; the hub writes t
 
 `skill.install` and `skill.uninstall` are machine-local maintenance actions, not studio ledger writes. They run the same implementation as `backlot skill install` / `uninstall`, write nothing to any studio ledger, and are recorded only in the stage log. An empty `agents` means the CLI's default set; a list names exactly the rows to act on, subject to the agents-sharing-a-directory rule. `force` is install-only and replaces a foreign copy; uninstall always leaves foreign copies. The TUI submits them with no `as`, which is the person's path. A request declaring `as: "<role>"` for any role other than `user` is refused as person-only; as with the rest of this queue, the document boundary is a seatbelt rather than cryptographic isolation. The stage refreshes and republishes `agent_skill` immediately after either action.
 
+### Reader views (`read`)
+
+The views the TUI's reader opens travel as one action, `read`, answered a page at a time so a large view still fits
+the 64 KiB result cap. Each view runs the local command of the same name on the hub and returns its text unchanged.
+Nothing is appended to any ledger.
+
+| `view.of` | Fields | Local command |
+| --- | --- | --- |
+| `hollywood-show` | `seq` | `hollywood show <seq>` |
+| `report-show` | `studio`, `file` | `report show --file <file>` (the same studio-relative path guard) |
+| `msg-show` | `studio`, `seq`, `json?` | `msg show <seq> [--json]` |
+| `status` | `studio`, `json?`, `full?` | `status [--json] [--full]` |
+| `records` | `studio`, `json?`, `kind?` | `records [--json] [--kind <k>]` |
+
+- **Request:** `{ "kind": "read", "view": { "of": "<view>", ... }, "offset": <byte offset> }`. `offset` defaults to 0.
+- **Result:** `{ text, offset, total, etag }`. `text` starts at byte `offset` of the view's full text, `total` is that
+  text's length in bytes and `etag` tags its content.
+- **Paging:** the client asks for the next page at `offset + text` length until it has `total` bytes. When `etag`
+  changes between pages, the view changed: the client starts over, at most three times.
+- **Deduplication:** `read` answers are not kept in `processed-reqs.jsonl`. A replayed read is answered again.
+
 ---
 
 ## Expiry & Deduplication
 
 - **Expiry window:** requests with `ts_ms` more than **60 s** older than the stage clock are refused with `"request expired"`. Up to **60 s** of future clock skew is accepted; further-ahead timestamps are refused.
-- **Restart-safe deduplication:** handled `(req_id, ts_ms, ack)` records append to `<state_dir>/processed-reqs.jsonl` before queue drain. Replayed `req_id`s never execute a verb twice across stage restarts, and entries older than **24 h** are pruned automatically.
+- **Restart-safe deduplication:** handled `(req_id, ts_ms, ack)` records append to `<state_dir>/processed-reqs.jsonl` before queue drain. Replayed `req_id`s never execute a verb twice across stage restarts, and entries older than **24 h** are pruned automatically. Reads (`read`) are the exception: they are answered again instead.
 
 ---
 

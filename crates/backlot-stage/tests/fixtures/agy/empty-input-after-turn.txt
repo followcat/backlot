@@ -1,0 +1,22 @@
+🐱 Welcome to host-a! Type 'help' for available commands.
+
+
+      ▄▀▀▄        Antigravity CLI 1.5.16
+     ▀▀▀▀▀▀       alice@host-a (Google AI Ultra)
+    ▀▀▀▀▀▀▀▀      Claude Opus 5.5 (High)
+   ▄▀▀    ▀▀▄     /home/user/acme-shop
+  ▄▀▀      ▀▀▄
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+> Ship the launch: tag v1.0.0, push the release notes and tell me the summary.
+
+● Bash(git tag v1.0.0) (ctrl+o to expand)
+● Bash(git push origin v1.0.0) (ctrl+o to expand)
+
+  Shipped v1.0.0. The notes are in RELEASE.md and the push is confirmed. To go live, deploy from
+  the release page; when you are done, tell me what to check next.
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+>
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+? for shortcuts                                                                                                                                                   accept-edits · Claude Opus 5.5 · high

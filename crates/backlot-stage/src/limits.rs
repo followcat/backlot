@@ -153,13 +153,8 @@ impl Stage {
             }
             (Some(hit), None) => {
                 let held_same_window = self.rate_pace.borrow().get(&pair).is_some_and(|p| {
-                    rl::classify_hit_window(
-                        hit.reset_at_ms,
-                        p.reset_at_ms,
-                        anchored,
-                        hit.auto_continue,
-                        now_ms,
-                    ) != rl::WindowMatch::Next
+                    rl::classify_hit_window(hit.reset_at_ms, p.reset_at_ms, anchored, now_ms)
+                        != rl::WindowMatch::Next
                 });
                 if held_same_window {
                     return Ok(());
@@ -175,13 +170,7 @@ impl Stage {
                 let window = if account_changed {
                     rl::WindowMatch::Next
                 } else {
-                    rl::classify_hit_window(
-                        hit.reset_at_ms,
-                        attn.reset_at_ms,
-                        anchored,
-                        hit.auto_continue,
-                        now_ms,
-                    )
+                    rl::classify_hit_window(hit.reset_at_ms, attn.reset_at_ms, anchored, now_ms)
                 };
                 match window {
                     // An anchored same-window hit needs no work here; a
@@ -190,7 +179,8 @@ impl Stage {
                     rl::WindowMatch::Same if anchored => {
                         return Ok(());
                     }
-                    rl::WindowMatch::Same | rl::WindowMatch::Fallback => {}
+                    rl::WindowMatch::Same | rl::WindowMatch::Fallback | rl::WindowMatch::Passed => {
+                    }
                     rl::WindowMatch::Next => {
                         record(
                             dir,
@@ -212,13 +202,20 @@ impl Stage {
                         return Ok(());
                     }
                 }
+                // A struck clock re-read as tomorrow keeps the held reset:
+                // the account is not stalled for another day.
+                let reset_at_ms = if window == rl::WindowMatch::Passed {
+                    attn.reset_at_ms
+                } else {
+                    hit.reset_at_ms
+                };
                 self.record_account_stall(
                     studio,
                     role,
                     w.runner,
                     model,
                     now_ms,
-                    hit.reset_at_ms,
+                    reset_at_ms,
                     hit.window,
                     "",
                 );
@@ -237,7 +234,7 @@ impl Stage {
                     .unwrap_or(rl::RatePace {
                         retries: 0,
                         due_ms: now_ms,
-                        reset_at_ms: hit.reset_at_ms,
+                        reset_at_ms,
                     });
                 if hit.auto_continue {
                     let deadline = pace.reset_at_ms.unwrap_or(pace.due_ms);

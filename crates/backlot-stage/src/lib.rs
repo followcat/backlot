@@ -51,7 +51,7 @@ mod doc;
 pub mod doc_client;
 pub(crate) mod doc_dedupe;
 mod doc_dispatch;
-mod doc_dispatch_reads;
+mod doc_dispatch_read;
 mod doc_dispatch_studio;
 pub(crate) mod doc_req;
 mod draft;
@@ -86,9 +86,11 @@ mod hcard;
 mod hcard_cast;
 mod hcard_new;
 mod hcard_outward;
+mod hcard_outward_cwd;
 mod hcard_outward_env;
 mod hcard_outward_exec;
 mod hcard_outward_git;
+mod hcard_outward_merge;
 mod hcard_remote;
 mod hcard_snapshot;
 mod hcoach;
@@ -394,6 +396,8 @@ mod facts_tests;
 #[cfg(test)]
 mod field_notes_1127_tests;
 #[cfg(test)]
+mod field_notes_1203_tests;
+#[cfg(test)]
 mod finish_guard_tests;
 #[cfg(test)]
 mod finish_sweep_tests;
@@ -407,6 +411,8 @@ mod guard_git_review1_tests;
 mod guard_git_tests;
 #[cfg(test)]
 mod guard_line_tests;
+#[cfg(test)]
+mod guard_remote_git_tests;
 #[cfg(test)]
 mod guard_remote_tests;
 #[cfg(test)]
@@ -494,6 +500,8 @@ mod nudge_tests;
 mod outward_card_tests;
 #[cfg(test)]
 mod outward_exec_tests;
+#[cfg(test)]
+mod outward_workspace_tests;
 #[cfg(test)]
 mod permit_cmd_tests;
 #[cfg(test)]
@@ -685,6 +693,8 @@ mod workareas_tests;
 pub mod remote_doc_cli;
 #[cfg(test)]
 mod remote_doc_cli_tests;
+#[cfg(test)]
+mod remote_doc_read_tests;
 #[cfg(test)]
 mod remote_doc_studio_tests;
 mod remote_exec;

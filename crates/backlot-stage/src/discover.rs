@@ -191,6 +191,14 @@ pub fn find_session(
                     taken,
                 )
             }),
+        // omp's id is the uuid in its session file name, inside the
+        // role's private `--session-dir` tree; a resume's id sits in
+        // the terminal's own argv.
+        "omp" => runners::session_in_argv(runner, argv)
+            .filter(|id| !taken.contains(id))
+            .or_else(|| {
+                runners::omp::session_at(&role_dir.join("omp-sessions"), started_ms, taken)
+            }),
         _ => None,
     }
 }

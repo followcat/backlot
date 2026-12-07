@@ -5,9 +5,13 @@
 //! 2. Hard-refused escape/detach/tunnel options (`-L`, `-R`, `-D`, `-W`, `-w`,
 //!    `-f`, `-F`, dangerous `-o`, non-ssh `rsync -e`) -> `Refuse` even with a grant.
 //! 3. `-J` / `-o ProxyJump` jump hosts join the required host set.
-//! 4. Any missing host grant -> `GuardVerdict::RemoteCard` (or `Refuse` if role key
+//! 4. Git's own `ssh` transport to a repository the studio recorded
+//!    (`git-upload-pack` / `git-receive-pack` / `git-upload-archive '<path>'`) ->
+//!    `Allow`, like an `https://` remote: `git push` rules and the pre-push hook
+//!    still hold the push itself.
+//! 5. Any missing host grant -> `GuardVerdict::RemoteCard` (or `Refuse` if role key
 //!    is undetermined, Hollywood, or snapshot errored).
-//! 5. All hosts granted -> `Allow`.
+//! 6. All hosts granted -> `Allow`.
 
 use std::collections::BTreeSet;
 
@@ -154,6 +158,15 @@ pub(crate) fn classify_remote(name: &str, args: &[String], ctx: &GitContext<'_>)
             rule: "remote transport".into(),
         };
     }
+    if name == "ssh"
+        && parsed.hosts.len() == 1
+        && parsed
+            .hosts
+            .first()
+            .is_some_and(|host| is_recorded_git_transport(host, &parsed.remote_command, ctx))
+    {
+        return GuardVerdict::Allow;
+    }
     let missing: Vec<String> = parsed
         .hosts
         .into_iter()
@@ -167,6 +180,30 @@ pub(crate) fn classify_remote(name: &str, args: &[String], ctx: &GitContext<'_>)
             command,
         }
     }
+}
+
+/// `git-upload-pack '<path>'` (or `git-receive-pack`, `git-upload-archive`)
+/// to `host`, as git runs it, for a repository in the studio's recorded
+/// remotes. The path is one plain word, quoted or not, so nothing else can
+/// ride along to the remote shell.
+fn is_recorded_git_transport(host: &str, command: &[String], ctx: &GitContext<'_>) -> bool {
+    let joined = command.join(" ");
+    let Some((service, path)) = joined.trim().split_once(' ') else {
+        return false;
+    };
+    if !matches!(
+        service,
+        "git-upload-pack" | "git-receive-pack" | "git-upload-archive"
+    ) {
+        return false;
+    }
+    let path = path.trim();
+    let path = path
+        .strip_prefix('\'')
+        .and_then(|p| p.strip_suffix('\''))
+        .unwrap_or(path);
+    let plain = |c: char| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-' | '/' | '~');
+    !path.is_empty() && path.chars().all(plain) && ctx.policy.records_repo(host, path)
 }
 
 fn strip_scheme(s: &str) -> (bool, &str) {

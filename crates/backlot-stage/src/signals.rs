@@ -100,6 +100,8 @@ pub struct Signal {
     pub tool_name: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tool_input: Option<serde_json::Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub invocation: Option<u64>,
 }
 
 impl Signal {
@@ -276,6 +278,7 @@ fn parse(line: &str, session_id: &str) -> Option<Signal> {
             .and_then(|n| n.as_str())
             .map(String::from),
         tool_input: v.get("tool_input").cloned(),
+        invocation: v.get("invocation").and_then(|n| n.as_u64()),
     })
 }
 
@@ -303,7 +306,7 @@ pub fn last_prompt_submit(tail: &str, session_id: &str) -> Option<Signal> {
     tail.lines()
         .rev()
         .filter_map(|line| parse(line, session_id))
-        .find(|s| s.event == "UserPromptSubmit" || s.event == "PreInvocation")
+        .find(Signal::is_prompt_submit)
 }
 
 /// `true` for a line that is (or was) a permission prompt: the
@@ -313,6 +316,20 @@ impl Signal {
         self.event == "PermissionRequest"
             || (self.event == "Notification"
                 && self.notification_type.as_deref() == Some("permission_prompt"))
+    }
+
+    fn is_prompt_submit(&self) -> bool {
+        matches!(self.event.as_str(), "UserPromptSubmit" | "PreInvocation")
+            && self.invocation.is_none_or(|n| n == 0)
+    }
+
+    fn is_mid_turn_step(&self) -> bool {
+        (self.event == "UserPromptSubmit" && self.invocation.is_some_and(|n| n > 0))
+            || self.event == "ModelStep"
+    }
+
+    fn is_post_invocation(&self) -> bool {
+        self.event == "PostInvocation" || (self.event == "Stop" && self.invocation.is_some())
     }
 }
 
@@ -351,15 +368,16 @@ pub(crate) fn waiting_settled(
     else {
         return true;
     };
-    if sig.event == "PostInvocation" {
+    if sig.is_post_invocation() {
         return now_ms.is_some_and(|now| now.saturating_sub(sig.ts_ms) > POST_INVOCATION_SETTLE_MS);
     }
     true
 }
 
-/// True when a `UserPromptSubmit` / `PreInvocation` signal at `prompt_ts`
-/// follows a settled turn boundary (e.g. `Stop` / `StopFailure`, or a
-/// stale `>500 ms` `PostInvocation`) rather than an `agy` mid-turn step.
+/// True when a turn-start `UserPromptSubmit` (`invocation` `0` or absent) /
+/// `PreInvocation` signal at `prompt_ts` follows a settled turn boundary
+/// (e.g. `Stop` without `invocation`, `StopFailure`, or a stale `>500 ms`
+/// `PostInvocation` / `Stop` with `invocation`) rather than an `agy` mid-turn step.
 pub(crate) fn prompt_after_settled_turn(
     tail: Option<&str>,
     session_id: Option<&str>,
@@ -373,9 +391,7 @@ pub(crate) fn prompt_after_settled_turn(
     let mut prev: Option<Signal> = None;
     for sig in tail.lines().rev().filter_map(|line| parse(line, sid)) {
         if !matched {
-            if sig.ts_ms == prompt_ts
-                && matches!(sig.event.as_str(), "UserPromptSubmit" | "PreInvocation")
-            {
+            if sig.ts_ms == prompt_ts && sig.is_prompt_submit() {
                 matched = true;
             }
             continue;
@@ -389,13 +405,19 @@ pub(crate) fn prompt_after_settled_turn(
     let Some(prev) = prev else {
         return true;
     };
-    match prev.event.as_str() {
-        "PostInvocation" => prompt_ts.saturating_sub(prev.ts_ms) > POST_INVOCATION_SETTLE_MS,
-        "ModelStep" | "PreToolUse" | "PostToolUse" | "PostToolUseFailure" if runner == "agy" => {
-            false
-        }
-        _ => true,
+    if prev.is_post_invocation() {
+        return prompt_ts.saturating_sub(prev.ts_ms) > POST_INVOCATION_SETTLE_MS;
     }
+    if runner == "agy"
+        && (prev.is_mid_turn_step()
+            || matches!(
+                prev.event.as_str(),
+                "PreToolUse" | "PostToolUse" | "PostToolUseFailure"
+            ))
+    {
+        return false;
+    }
+    true
 }
 
 /// The request the role is still waiting on: the first

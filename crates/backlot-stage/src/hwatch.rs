@@ -334,7 +334,7 @@ impl Stage {
 /// whose picker the classifier cannot read still counts. A prompt no
 /// channel can name reads `permission prompt`.
 pub(crate) fn hollywood_prompt(runner: &str, screen: &str, work: Work) -> Option<String> {
-    if work != Work::Blocked {
+    if work != Work::Blocked || runners::work::settings_picker(screen) {
         return None;
     }
     runners::prompt_detail(runner, screen)

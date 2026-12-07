@@ -139,6 +139,7 @@ fn workspace_prompts_name_the_members_and_single_repo_prompts_omit_them() {
         text.contains("This studio's member repositories are: alpha."),
         "{text}"
     );
+    assert!(text.contains("backlot ask --run --cwd <member>"), "{text}");
 
     let mut single = state_with_task();
     single.studio = Some(studio_config(Vec::new()));
@@ -1271,7 +1272,7 @@ fn prompts_forbid_on_screen_questions() {
             .split_whitespace()
             .collect::<Vec<_>>()
             .join(" ")
-            .contains("shortest command or answer the person"),
+            .contains("shortest answer, card key or `backlot` command the person"),
         "producer.md misses copyable answer hint"
     );
     for (kind, name) in [
@@ -1627,13 +1628,13 @@ fn state_with_gate(design_gate: backlot_model::event::DesignGate) -> StudioState
 #[test]
 fn actor_template_and_render_stay_byte_identical_across_design_gates() {
     let raw = template(RoleKind::Actor);
-    assert_eq!(raw.len(), 5873, "actor.md size drifted");
+    assert_eq!(raw.len(), 6251, "actor.md size drifted");
     assert!(raw.contains(
         "Before `backlot deliver --report <file>` — especially after your session compacted — re-read `{acceptance}` and open again every `Binding: #<seq>` whose exact rule you rely on."
     ));
     assert!(raw.contains("job: <what is running, how far>"));
     assert!(raw.contains(
-        "never ask the person to run commands for you or print credentials.\n{/writable}"
+        "never hand them a `git`, `gh` or other shell command to type instead.\n{/writable}"
     ));
     assert!(!raw.contains("design_gate"));
     assert!(!raw.contains("backlot design"));
@@ -1738,7 +1739,7 @@ fn design_gate_off_omits_design_section_byte_identically() {
         (
             RoleKind::Producer,
             "producer",
-            10306usize,
+            10767usize,
             "`--false-positive` when the stop was a false alarm).\n",
         ),
         (
@@ -1750,7 +1751,7 @@ fn design_gate_off_omits_design_section_byte_identically() {
         (
             RoleKind::Director,
             "director",
-            10835usize,
+            11213usize,
             "`--false-positive` if the alarm was false).\n",
         ),
     ] {

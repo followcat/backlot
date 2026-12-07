@@ -1464,3 +1464,122 @@ fn recast_supervisor_identity_is_its_own_work_for_supervision() {
     let v: Value = serde_json::from_str(&ok(&env, "status --json")).unwrap();
     assert_eq!(v["tasks"]["t1"]["status"], "accepted");
 }
+
+const SUPERVISED_GATE_CAST: &str = r#"
+mode = "standard"
+design_gate = "required"
+rework_cap = 2
+
+[producer]
+runner = "fake"
+model = "model-p"
+effort = "high"
+permission_profile = "standard"
+
+[director]
+runner = "fake"
+model = "model-d"
+effort = "high"
+permission_profile = "standard"
+
+[writer]
+runner = "fake"
+model = "model-w"
+effort = "high"
+permission_profile = "standard"
+
+[supervisor]
+runner = "fake"
+model = "model-s"
+effort = "high"
+permission_profile = "standard"
+
+[[candidates]]
+name = "actor-a"
+runner = "fake"
+model = "model-a"
+effort = "high"
+permission_profile = "worktree"
+
+[[candidates]]
+name = "actor-b"
+runner = "fake"
+model = "model-b"
+effort = "high"
+permission_profile = "worktree"
+"#;
+
+#[test]
+fn unsigned_design_defers_supervision_audit_spawn_until_signed() {
+    let (scratch, env) = scratch();
+    setup_studio_with_repo(&scratch, &env, SUPERVISED_GATE_CAST);
+    let sdir = store::studio_dir(&scratch.dir, "acme-shop");
+
+    // Sign v1's design through the skip path so tasks may be cast at all.
+    ok(
+        &env,
+        "design open --as producer --suggest-skip --reason trivial",
+    );
+    ok(&env, "design sign --skip --reason agreed --note go");
+
+    // Accept a delivery into pending supervision, but do not run the pass yet.
+    let acc1 = fixture(&scratch, "acc1.md", "# T1 Acceptance\n- Implement foo().\n");
+    ok(
+        &env,
+        &format!("task new --title BuildFoo --kind feature --acceptance-file {acc1} --as director"),
+    );
+    ok(&env, "cast --task t1 --actor actor-a --as director");
+    let w1 = shared_area(&scratch, "t1");
+    let c1 = commit_in(&w1, "feat1");
+    let rep1 = fixture(&scratch, "rep1.md", "Implemented foo()\n");
+    ok(
+        &env,
+        &format!("deliver --commits {c1}^..{c1} --report {rep1} --as actor-t1-c1 --task t1"),
+    );
+    ok(
+        &env,
+        "review --task t1 --delivery 1 --verdict accepted --conclusion good --as director",
+    );
+    let st = store::load_state(&sdir).unwrap();
+    assert_eq!(st.tasks["t1"].status, TaskStatus::PendingSupervision);
+
+    // A new requirement version resets the design to unsigned — the exact state
+    // that froze a live studio: the audit spawn's `task.created`/`task.cast`
+    // hit `require_signed` and the refusal aborted the studio's whole pass.
+    let req2 = fixture(&scratch, "req2.md", "# Requirements v2\nBigger widget\n");
+    ok(
+        &env,
+        &format!("req revise --file {req2} --summary v2 --as producer"),
+    );
+    let st = store::load_state(&sdir).unwrap();
+    assert_ne!(
+        st.design_phase(),
+        backlot_model::design::DesignPhase::Signed,
+        "req revision must leave the design unsigned"
+    );
+
+    // The pass must defer the spawn, not error: `Ok(false)`, no audit task.
+    let changed = crate::supervisor_review::pass(&sdir, 30_000).unwrap();
+    assert!(
+        !changed,
+        "an unsigned design gate must defer the audit spawn"
+    );
+    let st = store::load_state(&sdir).unwrap();
+    assert!(
+        !st.tasks.contains_key("t2"),
+        "no audit task may spawn while the design is unsigned"
+    );
+    assert_eq!(st.tasks["t1"].status, TaskStatus::PendingSupervision);
+
+    // Once v2 is signed the defer lifts and the same pass spawns the audit.
+    ok(
+        &env,
+        "design open --as producer --suggest-skip --reason trivial --req 2",
+    );
+    ok(&env, "design sign --skip --reason agreed --note go");
+    let changed = crate::supervisor_review::pass(&sdir, 40_000).unwrap();
+    assert!(changed, "a signed design must let the audit spawn");
+    let st = store::load_state(&sdir).unwrap();
+    assert!(st.tasks.contains_key("t2"), "expected audit task t2");
+    assert_eq!(st.tasks["t2"].task_kind, "audit");
+}

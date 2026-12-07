@@ -71,6 +71,27 @@ pub(crate) fn person_exec_env(
     out
 }
 
+/// An approved `git` command falls back to the person's `gh` login for
+/// `https://github.com`: the helper comes after any configured one (a
+/// credential cache that expired answers nothing, then `gh` does),
+/// through git's command scope, so the person's git config never
+/// changes. [`person_exec_env`] has stripped every inherited
+/// `GIT_CONFIG_*`, so this is the only entry.
+pub(crate) fn github_credential_fallback(gh: &Path) -> Vec<(String, String)> {
+    let quoted = format!("'{}'", gh.to_string_lossy().replace('\'', r"'\''"));
+    vec![
+        ("GIT_CONFIG_COUNT".into(), "1".into()),
+        (
+            "GIT_CONFIG_KEY_0".into(),
+            "credential.https://github.com.helper".into(),
+        ),
+        (
+            "GIT_CONFIG_VALUE_0".into(),
+            format!("!{quoted} auth git-credential"),
+        ),
+    ]
+}
+
 /// Cap completion tail to at most 30 lines and 2 KiB at a UTF-8 char boundary.
 pub(crate) fn cap_tail(bytes: &[u8]) -> String {
     let lossy = String::from_utf8_lossy(bytes);

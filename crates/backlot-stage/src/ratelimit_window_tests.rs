@@ -1,6 +1,7 @@
 //! Relative reset windows must not slide minute by minute: repeated
 //! reads inside the tolerance are one episode, while a genuinely later
-//! reset or a different account starts the next one.
+//! reset or a different account starts the next one. A struck `HH:MM`
+//! clock re-read as tomorrow is still the held window.
 
 use std::path::Path;
 use std::sync::{Arc, Mutex};
@@ -31,7 +32,7 @@ fn relative_reset_rereads_within_tolerance_are_same_and_later_is_next() {
         let now = T0 + minutes * MIN;
         let reread = now + 30 * MIN;
         assert_eq!(
-            classify_hit_window(Some(reread), Some(old), false, false, now),
+            classify_hit_window(Some(reread), Some(old), false, now),
             WindowMatch::Same,
             "re-read after {minutes}m"
         );
@@ -40,7 +41,27 @@ fn relative_reset_rereads_within_tolerance_are_same_and_later_is_next() {
     let now = T0 + 11 * MIN;
     let later = now + 36 * MIN;
     assert_eq!(
-        classify_hit_window(Some(later), Some(old), false, false, now),
+        classify_hit_window(Some(later), Some(old), false, now),
+        WindowMatch::Next
+    );
+}
+
+#[test]
+fn a_struck_clock_reread_as_tomorrow_is_the_held_window() {
+    let old = T0 + 21 * MIN;
+    let tomorrow = old + DAY_MS;
+    assert_eq!(
+        classify_hit_window(Some(tomorrow), Some(old), true, old + 1_000),
+        WindowMatch::Passed
+    );
+    // Before the clock strikes, or a reset that is not the same clock
+    // a day on, it is a genuinely later window.
+    assert_eq!(
+        classify_hit_window(Some(tomorrow), Some(old), true, old - MIN),
+        WindowMatch::Next
+    );
+    assert_eq!(
+        classify_hit_window(Some(old + 60 * MIN), Some(old), true, old + 1_000),
         WindowMatch::Next
     );
 }
@@ -269,4 +290,31 @@ async fn a_changed_account_supersedes_even_inside_the_reset_tolerance() {
     rate_pass(&stage, &dir, &term, "usage limit, resets in 30m", T0 + MIN).await;
     assert_eq!(events(&dir, "attention.raised").len(), 2);
     assert_eq!(events(&dir, "attention.cleared").len(), 1);
+}
+
+#[tokio::test]
+async fn a_devin_clock_banner_left_on_screen_past_its_reset_gets_continue() {
+    let dir = TestDir::new("backlot-ratelimit-struck-clock-test");
+    studio(&dir);
+    let term = term();
+    let (stage, fake) = stage().await;
+    // T0 is 12:00 UTC. Devin names the reset both ways and waits for a
+    // message; the banner stays on screen untouched past the reset.
+    let screen = "Reached free model rate limit. Upgrade to Max for higher limits, or switch to a \
+                  different model. Your limit will reset\n   in 21 minutes (at 12:21 UTC). Send a \
+                  message to retry";
+
+    rate_pass(&stage, &dir, &term, screen, T0).await;
+    assert_eq!(events(&dir, "attention.raised").len(), 1);
+
+    rate_pass(&stage, &dir, &term, screen, T0 + 21 * MIN + 1_000).await;
+    rate_pass(&stage, &dir, &term, screen, T0 + 21 * MIN + 10_000).await;
+
+    assert_eq!(
+        events(&dir, "attention.raised").len(),
+        1,
+        "the struck clock is not tomorrow's window"
+    );
+    assert!(events(&dir, "attention.cleared").is_empty());
+    assert_eq!(fake.lock().unwrap().sends, vec![CONTINUE.to_string()]);
 }

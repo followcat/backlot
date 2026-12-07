@@ -36,9 +36,6 @@ pub struct Scheduler {
     pub armed: u64,
     /// Dirty requests taken, whether or not they armed a draw.
     marks: u64,
-    /// Visible-content revision. Animation-only dirt does not bump it,
-    /// so composed chrome can stay cached across spinner frames.
-    revision: u64,
     /// The newest dirty reason not yet consumed by a draw.
     dirty_kind: DirtyKind,
 }
@@ -53,7 +50,6 @@ impl Scheduler {
     /// "immediately allowed" — still a scheduled draw, not a sleep.
     pub fn mark_dirty(&mut self, now: Instant) {
         self.marks += 1;
-        self.revision = self.revision.wrapping_add(1);
         self.dirty_kind = DirtyKind::Content;
         self.arm(now);
     }
@@ -69,11 +65,6 @@ impl Scheduler {
     /// The dirty reason for the frame currently being composed.
     pub fn dirty_kind(&self) -> DirtyKind {
         self.dirty_kind
-    }
-
-    /// The structured content revision composition caches key on.
-    pub fn revision(&self) -> u64 {
-        self.revision
     }
 
     fn arm(&mut self, now: Instant) {

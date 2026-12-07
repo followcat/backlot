@@ -120,6 +120,12 @@ fn has_bottom_composer(tail: &[Line<'_>]) -> bool {
     find_bottom_composer(tail).is_some()
 }
 
+/// Whether `screen` draws a runner's bottom input box at all — the
+/// idle composer an agent leaves after a turn.
+pub(crate) fn bottom_composer_present(screen: &str) -> bool {
+    has_bottom_composer(&tail_window(screen))
+}
+
 /// Non-empty user draft inside the runner's bottom composer input box
 /// (excluding empty prompts and idle placeholder/mode banners).
 pub(crate) fn has_non_empty_draft(screen: &str) -> bool {
@@ -260,6 +266,21 @@ fn has_explicit_boxed_options(lines: &[Line<'_>]) -> bool {
 
 fn leading_spaces(l: &str) -> usize {
     l.bytes().take_while(|&b| b == b' ').count()
+}
+
+/// Whether `screen` carries any option-cursor line (`❯`, `>`, `→` or
+/// `›` + text) — the menu-shape half a caller pairs with a title of its
+/// own when it wants a picker it knows is not a prompt.
+pub(crate) fn has_option_cursor(screen: &str) -> bool {
+    screen.lines().any(|l| {
+        let indent = leading_spaces(l);
+        let after = &l[indent..];
+        let mut chars = after.chars();
+        let Some(marker) = chars.next() else {
+            return false;
+        };
+        matches!(marker, '❯' | '>' | '→' | '›') && !chars.as_str().trim().is_empty()
+    })
 }
 
 /// Parse an option cursor (`❯`, `>`, `→`, or `›` + at least one space +

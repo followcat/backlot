@@ -654,6 +654,7 @@ fn the_exchange_carries_hollywood_s_own_cards_only() {
                     argv: vec!["git".into(), "push".into(), "origin".into(), "HEAD".into()],
                     cwd: "/home/user/work".into(),
                     repo: "repo-a".into(),
+                    repo_label: None,
                     remote_url: "git@host-a:acme/repo-a.git".into(),
                     rule: "recorded".into(),
                     commits: Vec::new(),

@@ -46,6 +46,7 @@ fn sig(event: &str, ts_ms: u64) -> Signal {
         cwd: None,
         tool_name: None,
         tool_input: None,
+        invocation: None,
     }
 }
 

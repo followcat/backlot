@@ -191,6 +191,8 @@ re-raise one `stall_limit_s` later.
   re-read reset is within `max(15 minutes, 10% of the time remaining)`, a usage meter below
   100% is not a hit even when it carries reset words, and a 100% meter is the limit; a genuinely
   later reset or changed account supersedes the open attention and raises once as the next window,
+  except that an untouched `HH:MM` banner re-read after its clock struck (it then names the same
+  clock tomorrow) stays the held window, so Devin's `at 04:45 UTC` banner gets its `continue`,
   while working again clears it `resumed` and unknown resets fall back to the bounded retry path.
   A short limit waits the parsed retry cadence and sends `continue` three times before escalating;
   a weekly or monthly quota escalates `needs the user` at once instead of burning those retries.
@@ -222,7 +224,11 @@ re-raise one `stall_limit_s` later.
   `last_stall_ms` and prior `reset_at_ms` intact. `backlot status`, `backlot status --all`, and
   `backlot status --all --json` render shared account membership, active/working counts, last
   stall, and reset time, falling back locally to ledgers, config, and `accounts.json` when
-  `live.json` is absent or predates `accounts`.
+  `live.json` is absent or predates `accounts`. When an account's roles span more than one model
+  group — agy's Gemini and Claude on one account — the quota state is shown per group
+  (`agy:default/gemini STALLED`, `agy:default/claude ok`), so one limited group never reads as the
+  whole account stalled while the other works normally; the group is read from each role's model
+  id (`gemini-*`/orchestrators, `claude-*`, `gpt-*`, …).
 - **Stall detection tracks six evidence sources on one clock, with local-only OS probes.**
   Hook signals, activity revisions (for `revision_stalls` runners), per-runner normalised screens,
   local process trees (descendants of `term.pid`, `cutime+cstime`, and root CPU/I/O strictly
@@ -433,7 +439,12 @@ re-raise one `stall_limit_s` later.
   `rsync -e`), while allowing ungranted local `scp`/`rsync` or `ssh -V`/`-G` (no connection) and
   raising a one-time per-`(role key, host)` `RemoteAccess` connection card (`PermitKind::Remote`) on
   the first `ssh`/`scp`/remote `rsync` to an unapproved host (`hollywood` and unreadable machine
-  snapshots fail closed with a hard refusal), alongside read-only `gh` (`pr`/`repo`/`issue`/`release`/`gist` reads,
+  snapshots fail closed with a hard refusal). Git's own `ssh` transport to a repository the studio
+  recorded (`git-upload-pack`, `git-receive-pack` or `git-upload-archive` with one plain path, the
+  same host and repository as a recorded remote over any URL form) needs no card, exactly like an
+  `https://` remote: the `git push` rules and the pre-push hook still hold the push. A recorded remote
+  also matches when it moves between `https://`, `ssh://` and `git@host:` URLs for the same
+  repository. This sits alongside read-only `gh` (`pr`/`repo`/`issue`/`release`/`gist` reads,
   `--help`), `git` metadata (`--version`/`--help`), layout-only `git rev-parse`, and studio-wide
   read-only `git` queries (`work/*`, bound repo, members; with `GIT_OPTIONAL_LOCKS=0` outside a
   role's own worktree so status probes never contend for index locks); evidence-backed noisy

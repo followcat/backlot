@@ -304,6 +304,7 @@ fn withdraw_refuses_the_stages_card() {
                         argv: vec!["git".into(), "push".into()],
                         cwd: "/home/user/acme-shop".into(),
                         repo: "/home/user/acme-shop".into(),
+                        repo_label: None,
                         remote_url: "git@host-a:shop.git".into(),
                         rule: "push".into(),
                         commits: Vec::new(),

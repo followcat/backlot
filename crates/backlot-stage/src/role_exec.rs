@@ -568,7 +568,14 @@ pub async fn execute_action(
                     .await
                     .map_err(|e| Fail::refused(format!("ask --run check task: {e}")))??
                 }
-                None => commands::validate_ask_run(dir, &state, &caller, env, &argv)?,
+                None => commands::validate_ask_run(
+                    dir,
+                    &state,
+                    &caller,
+                    env,
+                    cwd.as_deref().map(Path::new),
+                    &argv,
+                )?,
             };
             run_build(
                 stage,

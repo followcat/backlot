@@ -189,7 +189,7 @@ fn producer_prompt_covers_terminal_question_visibility_decide_and_model_ids() {
     );
     let norm = prod.split_whitespace().collect::<Vec<_>>().join(" ");
     assert!(
-        norm.contains("also print one short line in your terminal: the decision needed, plus the shortest command or answer the person can copy"),
+        norm.contains("also print one short line in your terminal: the decision needed, plus the shortest answer, card key or `backlot` command the person can copy — never a `git`/`gh` command for them to run in your place"),
         "{prod}"
     );
     assert!(
