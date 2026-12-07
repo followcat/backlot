@@ -143,7 +143,7 @@ director, writer — adds **`Recast…`** and drops `Close`, which the command r
 opens a two-choice confirm (`Resume its session` when the runner keeps a resumable session,
 else `Fresh start`); recast steps through runner → model → effort, takes the lists from
 `backlot runners --json`, and shows the old → new identity before it runs. A cast fixed seat
-that has not started yet renders as a dim **`standby`** row (no activity glyph, ignored by counts)
+that has not started yet renders as a dim **`standby`** row (no activity glyph, ignored by counts). A fixed seat closed for parking renders as a dim **`parked`** row with a small `◦` mark, and the studio block carries `parked` in its top border tail; runner and account counters do not count the closed seats
 with `starts when the director plans` for `writer` or `starts with the studio` for `producer` /
 `director`; `p` and `⏎` explain that it has not started yet, while `m` still offers **`Recast…`**. An
 actor or held seat keeps `Close`.

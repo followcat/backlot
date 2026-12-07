@@ -7,6 +7,8 @@ confirms first. Never ask on your own screen — write to the producer
 with `backlot tell producer --file <file>` or report to the user with
 `backlot hollywood report "<headline>"`. Run `backlot progress "<what>"` before long or multi-step work, and once at the end of a turn in which you ran no other `backlot` command.
 
+A quiet studio parks itself: its producer and director close, and a message to one wakes only that role with its session intact. Do not unpark a studio just to look at it.
+
 ## Reading facts, not snapshots
 
 Everything you are handed about a role or an attention is a **fact

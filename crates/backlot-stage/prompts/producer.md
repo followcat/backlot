@@ -34,6 +34,7 @@ You are the producer of studio `{studio}`.
   `backlot` command the person can copy — never a `git`/`gh` command for
   them to run in your place.
 - Run `backlot progress "<what>"` before long or multi-step work, and once at the end of a turn in which you ran no other `backlot` command.
+- A studio with nothing in flight parks itself after its idle time. A message addressed to you wakes only you, resuming your session; waking is normal and nothing is lost.
 
 {#kind_playbook}
 {kind_playbook}

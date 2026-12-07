@@ -338,6 +338,7 @@ re-raise one `stall_limit_s` later.
   task budget (the clock opens at the first `role.started`), owes no step, draws no nudge and no
   `owed` attention; once the role starts, an owed step ages from the later of its ordinary
   `since` and that start.
+- **`[idle] park_after_s` sets automatic parking.** `0` disables it; otherwise values in `300..=86400` are accepted and omitted entries default to `1800`. The stage parks only a genuinely quiet studio whose producer and director have resumable sessions; a cast change alone neither parks nor unparks, and new starts/resumes use the current cast.
 - **`[compaction]` (and `[hollywood] compact_tokens`) sets each role kind's auto-compaction threshold.**
   The cast table `[compaction]` maps a role kind (`actor`, `writer`, `supervisor`, `director`,
   `producer`) to a token limit in `64000..=1000000` (unknown kinds and out-of-range values are
