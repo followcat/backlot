@@ -10,6 +10,8 @@ v0.1.20), see [hc-tui's changelog](https://github.com/followcat/hc-tui/blob/main
 
 ## Unreleased
 
+## 0.6.31 — 2026-12-07
+
 ### Changed
 
 - **The lot dock shows the studio you are on as a lit sign.** Its name sits on the warm marquee colour in bold,
