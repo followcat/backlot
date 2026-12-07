@@ -81,6 +81,18 @@ impl App {
         }
     }
 
+    /// `true` when either this core is not a local direct endpoint or the
+    /// local `server.lock` is held by `session` (fast-fail on `SIGKILL`).
+    pub(super) fn local_server_lock_matches(&self, session: &str) -> bool {
+        if !self.local_direct_endpoint() || self.server_pointers.env.is_empty() {
+            return true;
+        }
+        backlot_stage::server_lock::running_server_session_matches(
+            &self.server_pointers.env,
+            session,
+        )
+    }
+
     fn local_direct_endpoint(&self) -> bool {
         !matches!(self.panel_endpoint, Some(Endpoint::Remote(_)))
     }
@@ -176,7 +188,7 @@ impl App {
         }
 
         for (machine, core_id, online) in targets {
-            let running = crate::panel::stage_running(&self.view, machine.as_deref());
+            let running = self.machine_stage_running(machine.as_deref());
             let was_running = self
                 .server_pointers
                 .last_running

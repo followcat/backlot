@@ -2,7 +2,8 @@
 //! per-machine aggregate and the stage's live check.
 use super::summary_json;
 use crate::panel::data::{
-    local_summary, next_step, report_pending, stage_running, studio_label, summaries,
+    local_summary, next_step, report_pending, stage_running, stage_running_at, studio_label,
+    summaries, valid_lease_at,
 };
 use hc_proto::watch::{DocKey, Document, View};
 
@@ -264,4 +265,144 @@ fn an_owed_raise_for_another_step_still_needs_you() {
         crate::studio::glyphs::Person::NeedsYou
     );
     assert_eq!(studio.waiting, 1);
+}
+
+#[test]
+fn stage_running_recognizes_fresh_backlot_lease_without_terminal() {
+    let now_ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_millis() as u64;
+    let mut view = View::default();
+    view.documents_mut().insert(
+        DocKey {
+            machine: None,
+            name: "backlot-lease".into(),
+        },
+        Document {
+            value: serde_json::json!({
+                "v": 1,
+                "session": "backlot",
+                "pid": 4242,
+                "renewed_ms": now_ms,
+                "ttl_ms": 20_000
+            }),
+            version: 1,
+            ..Document::default()
+        }
+        .into(),
+    );
+    assert!(stage_running(&view, None));
+}
+
+fn lease_view(machine: Option<&str>, value: serde_json::Value, error: Option<&str>) -> View {
+    let mut view = View::default();
+    view.documents_mut().insert(
+        DocKey {
+            machine: machine.map(str::to_owned),
+            name: backlot_model::lease_wire::LEASE_DOC_NAME.into(),
+        },
+        Document {
+            value,
+            error: error.map(str::to_owned),
+            ..Document::default()
+        }
+        .into(),
+    );
+    view
+}
+
+fn sample_lease_value(renewed_ms: u64, ttl_ms: u64) -> serde_json::Value {
+    serde_json::json!({
+        "v": backlot_model::lease_wire::LEASE_SCHEMA,
+        "session": "studio-a",
+        "pid": 4242,
+        "renewed_ms": renewed_ms,
+        "ttl_ms": ttl_ms,
+    })
+}
+
+#[test]
+fn stage_running_at_fails_closed_on_invalid_and_expired_leases() {
+    use backlot_model::lease_wire::{LEASE_FUTURE_SKEW_MS, LEASE_MAX_TTL_MS};
+    use serde_json::json;
+
+    let now = 500_000u64;
+    assert!(!stage_running_at(&View::default(), None, now));
+    let cases = [
+        ("null value", json!(null), None, false),
+        (
+            "doc read error",
+            sample_lease_value(now, 20_000),
+            Some("doc read failed"),
+            false,
+        ),
+        ("missing fields", json!({"v": 1}), None, false),
+        (
+            "bad schema",
+            json!({"v": 2, "session": "s", "pid": 1, "renewed_ms": now, "ttl_ms": 20_000}),
+            None,
+            false,
+        ),
+        (
+            "blank session",
+            json!({"v": 1, "session": "  ", "pid": 1, "renewed_ms": now, "ttl_ms": 20_000}),
+            None,
+            false,
+        ),
+        ("zero ttl", sample_lease_value(now, 0), None, false),
+        (
+            "max ttl",
+            sample_lease_value(now, LEASE_MAX_TTL_MS),
+            None,
+            true,
+        ),
+        (
+            "over max ttl",
+            sample_lease_value(now, LEASE_MAX_TTL_MS + 1),
+            None,
+            false,
+        ),
+        (
+            "skew ok",
+            sample_lease_value(now + LEASE_FUTURE_SKEW_MS, 20_000),
+            None,
+            true,
+        ),
+        (
+            "skew exceeded",
+            sample_lease_value(now + LEASE_FUTURE_SKEW_MS + 1, 20_000),
+            None,
+            false,
+        ),
+    ];
+    for (label, value, err, expected) in cases {
+        assert_eq!(
+            stage_running_at(&lease_view(None, value, err), None, now),
+            expected,
+            "{label}"
+        );
+    }
+
+    let timed = lease_view(Some("host-b"), sample_lease_value(100_000, 20_000), None);
+    assert!(valid_lease_at(&timed, Some("host-b"), 120_000).is_some());
+    assert!(stage_running_at(&timed, Some("host-b"), 120_000));
+    assert!(!stage_running_at(&timed, Some("host-b"), 120_001));
+    assert!(!stage_running_at(&timed, None, 100_000));
+
+    // `server_stopped` requires both `backlot-cat` and non-live producer.
+    let mut cat_stopped = lease_view(None, sample_lease_value(now, 0), None);
+    assert!(!crate::panel::data::server_stopped(&cat_stopped, None));
+    cat_stopped.documents_mut().insert(
+        DocKey {
+            machine: None,
+            name: backlot_model::req_wire::CAT_DOC_NAME.into(),
+        },
+        Document {
+            value: serde_json::json!({"v": 1, "session": "studio-a", "studios": []}),
+            ..Document::default()
+        }
+        .into(),
+    );
+    assert!(crate::panel::data::server_stopped(&cat_stopped, None));
 }

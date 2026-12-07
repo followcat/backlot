@@ -23,7 +23,7 @@ impl App {
         };
         let key_to_run = {
             let machines = self.panel_summaries();
-            let status = hollywood::status_of(&self.view);
+            let status = self.hollywood_status();
             let waits = hollywood::waiting_items(&machines, &status);
             waits
                 .iter()

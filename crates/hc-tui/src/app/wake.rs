@@ -137,6 +137,7 @@ impl App {
             .chain(self.selection_autoscroll_deadline)
             .chain(self.selection_highlight_clear_deadline)
             .chain(self.panel_anim_deadline)
+            .chain(self.lease_expiry_deadline)
             .chain(self.opening_anim_deadline)
             .chain(self.opening.cap)
             .chain(self.copy_feedback_deadline)
@@ -268,6 +269,7 @@ impl App {
         // publish-driven ticks already ran inside `on_view`.
         if deadline_due {
             self.tick_waiting(now);
+            dirty |= self.tick_lease_expiry(now);
         }
         if kind.drains() {
             self.drain_bells();

@@ -249,7 +249,7 @@ impl App {
                 (self.hollywood.frame_scroll as isize + delta).clamp(0, max as isize) as usize;
             let machines = self.panel_summaries();
             let frames = crate::hollywood::frames(&machines);
-            let status = crate::hollywood::status_of(&self.view);
+            let status = self.hollywood_status();
             let (waits, _) = crate::hollywood::band_rows_with_echoes(
                 &machines,
                 &status,
@@ -257,7 +257,7 @@ impl App {
                 &self.hollywood.reply_echoes,
             );
             let band_rect = self.hollywood_band_rect();
-            self.hollywood.frame_scroll = crate::hollywood::strip_normalize_scroll(
+            let next_scroll = crate::hollywood::strip_normalize_scroll(
                 band_rect.width,
                 &frames,
                 &waits,
@@ -268,6 +268,8 @@ impl App {
                 next,
                 &self.shell.palette,
             );
+            drop(status);
+            self.hollywood.frame_scroll = next_scroll;
         } else {
             // Expanded frames pin the general frame statically; only the
             // studio/new frames after it use `frame_scroll` (1-based past `0`).

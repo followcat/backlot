@@ -43,7 +43,7 @@ impl App {
     /// press runs. Order is the sheet's own urgency order.
     fn waiting_group(&self) -> HelpGroup {
         let machines = self.panel_summaries();
-        let status = hollywood::status_of(&self.view);
+        let status = self.hollywood_status();
         let local = crate::project::LOCAL_LABEL;
         let multi = data::spans_machines(&machines);
         let mut rows = Vec::new();

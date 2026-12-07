@@ -49,7 +49,25 @@ pub(super) fn view_inputs(app: &App) -> u64 {
         document.error.hash(&mut h);
     }
     app.view.notes.hash(&mut h);
+    hash_stage_liveness(app, &mut h);
     finish(h)
+}
+
+fn hash_stage_liveness(app: &App, state: &mut impl Hasher) {
+    app.machine_stage_running(None).hash(state);
+    for machine in app.view.machines.iter().flatten() {
+        machine.name.hash(state);
+        app.machine_stage_running(Some(machine.name.as_str()))
+            .hash(state);
+    }
+    for key in app.view.documents.keys() {
+        if key.name == backlot_model::lease_wire::LEASE_DOC_NAME
+            && let Some(machine) = key.machine.as_deref()
+        {
+            machine.hash(state);
+            app.machine_stage_running(Some(machine)).hash(state);
+        }
+    }
 }
 
 fn hash_panel_state(app: &App, state: &mut impl Hasher) {

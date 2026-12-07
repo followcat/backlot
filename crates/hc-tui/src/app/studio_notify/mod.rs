@@ -57,7 +57,7 @@ impl super::App {
             // not arrived yet must not latch the seed.
             return;
         }
-        let status = crate::hollywood::status_of(&self.view);
+        let status = self.hollywood_status();
         let server_managed = self.server_managed_set();
         let derived = derive_with_server(&machines, &status, &server_managed);
         drop(status);

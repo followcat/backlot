@@ -96,7 +96,7 @@ fn the_installer_names_backlots_own_release_script() {
 /// The studio's watch parameters name no documents in
 /// `events.subscribe`: on 0.1.21+ cores that would narrow the
 /// subscription to documents alone and silence terminal events. The
-/// `backlot` document rides `documents` (the one place it is named),
+/// `backlot` and `backlot-lease` documents ride `documents`,
 /// and `doc_patterns` stays empty.
 #[test]
 fn studio_mode_names_no_documents_in_the_subscription() {
@@ -106,7 +106,8 @@ fn studio_mode_names_no_documents_in_the_subscription() {
         [
             "herdr-app".to_owned(),
             "hc-tui".to_owned(),
-            "backlot".to_owned()
+            "backlot".to_owned(),
+            "backlot-lease".to_owned(),
         ]
     );
     assert!(params.doc_patterns.is_empty(), "{:?}", params.doc_patterns);
@@ -516,4 +517,21 @@ fn watch_params_for_server_adds_catalog_and_resolve_keeps_local_explicit_session
     .unwrap();
     assert!(target_plain.is_none());
     assert!(matches!(ep_plain, Endpoint::Local(_)));
+}
+
+#[test]
+fn watch_params_for_always_includes_backlot_lease_without_wildcards() {
+    for server_mode in [false, true] {
+        let params = watch_params_for(server_mode);
+        assert!(
+            params.documents.iter().any(|d| d == "backlot-lease"),
+            "server_mode={server_mode}: {:?}",
+            params.documents
+        );
+        assert!(
+            params.doc_patterns.is_empty(),
+            "doc_patterns must stay empty: {:?}",
+            params.doc_patterns
+        );
+    }
 }
