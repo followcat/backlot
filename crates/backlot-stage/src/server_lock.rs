@@ -65,7 +65,7 @@ pub struct ServerLockGuard {
 impl ServerLockGuard {
     /// Acquire `server.lock` exclusively (non-blocking) and publish `server-lease.json`.
     pub fn acquire_for_env(vars: &BTreeMap<String, String>, session: &str) -> Result<Self, String> {
-        Self::acquire(&store::root_dir(vars).join("server"), session).map_err(|e| format!("{e:?}"))
+        Self::acquire(&server_dir(vars), session).map_err(|e| format!("{e:?}"))
     }
 
     pub(crate) fn acquire(base: &Path, session: &str) -> Result<Self, Fail> {
@@ -226,7 +226,13 @@ pub fn check_retired_core(
 
 /// Return `true` iff a live `backlot-server` holds `server.lock` on this machine for `session`.
 pub fn running_server_session_matches(vars: &BTreeMap<String, String>, session: &str) -> bool {
-    running_server(vars).is_some_and(|srv| srv.session == session)
+    if let Some(pinned) = pinned_base(vars)
+        && let Some(srv) = probe_running_in_dir(&pinned)
+    {
+        return srv.session == session;
+    }
+    probe_running_in_dir(&store::root_dir(vars).join("server"))
+        .is_some_and(|srv| srv.session == session)
 }
 
 /// Probe whether a live `backlot-server` holds `server.lock` on this machine.
@@ -237,23 +243,23 @@ pub(crate) fn running_server(vars: &BTreeMap<String, String>) -> Option<RunningS
     {
         candidates.push(pinned);
     }
-    for dir in candidates {
-        let lock_path = dir.join(LOCK_FILE);
-        let Ok(file) = File::open(&lock_path) else {
-            continue;
-        };
-        match try_flock(&file, false) {
-            Ok(true) => {
-                // Lock is unheld: previous server exited or was killed; stale lease is ignored.
-                let _ = unlock_file(&file);
-            }
-            Ok(false) => {
-                return Some(read_running_from_dir(&dir));
-            }
-            Err(_) => {}
+    candidates
+        .into_iter()
+        .find_map(|dir| probe_running_in_dir(&dir))
+}
+
+fn probe_running_in_dir(dir: &Path) -> Option<RunningServer> {
+    let lock_path = dir.join(LOCK_FILE);
+    let file = File::open(&lock_path).ok()?;
+    match try_flock(&file, false) {
+        Ok(true) => {
+            // Lock is unheld: previous server exited or was killed; stale lease is ignored.
+            let _ = unlock_file(&file);
+            None
         }
+        Ok(false) => Some(read_running_from_dir(dir)),
+        Err(_) => None,
     }
-    None
 }
 
 /// Exact single-line refusal when a second server run collides with an active server.

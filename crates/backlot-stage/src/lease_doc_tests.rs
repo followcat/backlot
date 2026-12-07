@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -13,7 +14,7 @@ use tokio::net::UnixListener;
 
 use super::{Publisher, publish_lease};
 use crate::doc_req_fake_core::FakeCore;
-use crate::server_lock::{LEASE_TTL_MS, ServerLockGuard};
+use crate::server_lock::{LEASE_TTL_MS, ServerLockGuard, running_server_session_matches};
 use crate::shutdown_signal::ShutdownSignal;
 use crate::test_support::TestDir;
 
@@ -183,4 +184,41 @@ async fn shutdown_signal_handle_wakes_wait_immediately() {
     tokio::time::timeout(Duration::from_millis(200), sig.wait())
         .await
         .expect("wait completes immediately after trigger");
+}
+
+#[test]
+fn pinned_state_dir_lock_takes_priority_over_default_server_and_falls_back_when_unlocked() {
+    let dir = TestDir::new("lease-pinned");
+    let state = dir.join("state");
+    let pinned = dir.join("pinned");
+    std::fs::create_dir_all(&state).unwrap();
+    std::fs::create_dir_all(&pinned).unwrap();
+
+    let base_vars = BTreeMap::from([
+        ("HOME".into(), dir.join("home").display().to_string()),
+        ("XDG_STATE_HOME".into(), state.display().to_string()),
+        (
+            "XDG_RUNTIME_DIR".into(),
+            dir.join("runtime").display().to_string(),
+        ),
+    ]);
+    let mut pinned_vars = base_vars.clone();
+    pinned_vars.insert("BACKLOT_STATE_DIR".into(), pinned.display().to_string());
+
+    let _default_guard =
+        ServerLockGuard::acquire_for_env(&base_vars, "backlot").expect("acquire default lock");
+    let pinned_guard =
+        ServerLockGuard::acquire_for_env(&pinned_vars, "custom").expect("acquire pinned lock");
+    assert!(pinned.join("server.lock").is_file());
+    assert!(running_server_session_matches(&pinned_vars, "custom"));
+    assert!(!running_server_session_matches(&pinned_vars, "backlot"));
+
+    // Unlocked pinned server.lock falls back to <root>/server.
+    drop(pinned_guard);
+    assert!(!running_server_session_matches(&pinned_vars, "custom"));
+    assert!(running_server_session_matches(&pinned_vars, "backlot"));
+
+    // Absent pinned server.lock also falls back to <root>/server.
+    std::fs::remove_file(pinned.join("server.lock")).unwrap();
+    assert!(running_server_session_matches(&pinned_vars, "backlot"));
 }

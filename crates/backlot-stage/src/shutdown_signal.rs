@@ -95,16 +95,26 @@ impl ShutdownSignal {
             let (rx_std, tx_std) = UnixStream::pair()?;
             rx_std.set_nonblocking(true)?;
             tx_std.set_nonblocking(true)?;
+            let rx = tokio::net::UnixStream::from_std(rx_std)?;
             let mut sig_ids = Vec::new();
             if install_os {
-                for sig in [SIGTERM, SIGINT] {
-                    sig_ids.push(pipe::register(sig, tx_std.try_clone()?)?);
+                let mut register = || -> std::io::Result<()> {
+                    for sig in [SIGTERM, SIGINT] {
+                        sig_ids.push(pipe::register(sig, tx_std.try_clone()?)?);
+                    }
+                    Ok(())
+                };
+                if let Err(err) = register() {
+                    for id in sig_ids.drain(..) {
+                        signal_hook::low_level::unregister(id);
+                    }
+                    return Err(err);
                 }
             }
             let _keep = &tx_std;
             Ok(Self {
                 triggered: Arc::new(AtomicBool::new(false)),
-                rx: tokio::net::UnixStream::from_std(rx_std)?,
+                rx,
                 #[cfg(test)]
                 tx_wake: tx_std,
                 sig_ids,
@@ -149,11 +159,23 @@ impl ShutdownSignal {
     pub(crate) async fn wait(&mut self) {
         #[cfg(unix)]
         loop {
-            if self.is_triggered() {
+            if self.triggered.load(Ordering::SeqCst) {
                 return;
             }
-            if self.rx.readable().await.is_err() {
-                std::future::pending::<()>().await;
+            let mut buf = [0u8; 32];
+            match self.rx.try_read(&mut buf) {
+                Ok(1..) => {
+                    self.triggered.store(true, Ordering::SeqCst);
+                    return;
+                }
+                Ok(0) => std::future::pending::<()>().await,
+                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                    if self.rx.readable().await.is_err() {
+                        std::future::pending::<()>().await;
+                    }
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+                Err(_) => std::future::pending::<()>().await,
             }
         }
         #[cfg(not(unix))]
