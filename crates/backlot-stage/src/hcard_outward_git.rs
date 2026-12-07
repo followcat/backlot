@@ -72,6 +72,7 @@ pub(crate) fn inspect_gh_pr(
     let args = argv.get(3..).unwrap_or(&[]);
     let explicit_head = flag_opt(args, "-H", "--head")
         .map(|h| h.rsplit_once(':').map(|(_, b)| b.to_string()).unwrap_or(h));
+    let named = explicit_head.is_some();
     let head_branch = explicit_head
         .or_else(|| current_branch(cwd, ctx))
         .ok_or("cannot determine head branch for gh pr create")?;
@@ -88,6 +89,12 @@ pub(crate) fn inspect_gh_pr(
         .find(|u| url_matches_policy(u, cwd, ctx))
         .cloned()
         .ok_or_else(|| format!("remote '{remote_name}' URL is not recorded in studio policy"))?;
+    let head_oid = if named {
+        named_head_oid(cwd, ctx.env, &remote_name, &matched_url, &head_branch)?
+    } else {
+        head_oid.to_string()
+    };
+    let head_oid = head_oid.as_str();
     verify_branch_on_remote(
         &cfg.push,
         cwd,
@@ -110,6 +117,38 @@ pub(crate) fn inspect_gh_pr(
         commits,
         commits_total,
     ))
+}
+
+/// The commit `gh pr create --head <branch>` names: the local branch's,
+/// else the recorded remote's — never the proposing checkout's `HEAD`,
+/// which a role often has on another commit (a push by URL leaves no
+/// local branch or tracking ref at all).
+pub(crate) fn named_head_oid(
+    cwd: &Path,
+    clean: &Env,
+    remote_name: &str,
+    remote_url: &str,
+    head_branch: &str,
+) -> Result<String, String> {
+    let ref_full = format!("refs/heads/{head_branch}");
+    if let Some((0, out, _)) = run_real_git(
+        &["rev-parse", "--verify", "--quiet", &ref_full],
+        cwd,
+        clean,
+        None,
+    ) && !out.trim().is_empty()
+    {
+        return Ok(out.trim().to_string());
+    }
+    run_real_git(&["ls-remote", "--heads", remote_url, &ref_full], cwd, clean, None)
+        .and_then(|(code, out, _)| {
+            (code == 0).then(|| out.split_whitespace().next().map(String::from))?
+        })
+        .ok_or_else(|| {
+            format!(
+                "head branch '{head_branch}' is not pushed to recorded remote '{remote_name}' — push it first"
+            )
+        })
 }
 
 pub(crate) fn verify_branch_on_remote(
@@ -141,7 +180,15 @@ pub(crate) fn verify_branch_on_remote(
             .next()
             .and_then(|l| l.split_whitespace().next())
             .unwrap_or("");
-        return if oid == head_oid { Ok(()) } else { Err(msg()) };
+        return match oid {
+            "" => Err(msg()),
+            oid if oid == head_oid => Ok(()),
+            oid => Err(format!(
+                "head branch '{head_branch}' on '{remote_name}' is at {}, not {} — push it first",
+                &oid[..oid.len().min(7)],
+                &head_oid[..head_oid.len().min(7)]
+            )),
+        };
     }
     let tracking = format!("refs/remotes/{remote_name}/{head_branch}");
     let Some((0, tr_out, _)) =

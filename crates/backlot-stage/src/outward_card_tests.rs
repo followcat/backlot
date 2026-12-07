@@ -311,6 +311,83 @@ fn gh_pr_create_requires_pushed_head_on_recorded_remote_and_stales_on_drift() {
     );
 }
 
+/// `gh pr create --head <branch>` is about that branch, not the proposing
+/// checkout: a role on another commit — with no local branch or tracking
+/// ref at all, as a push by URL leaves it — still gets its card, pinned
+/// to the branch's commit on the remote, and only a move there stales it.
+#[test]
+fn gh_pr_create_names_its_head_branch_not_the_checkouts_head() {
+    let (scratch, env, bare, work, sdir) = setup_git_studio();
+    let hdir = store::hollywood_dir(&scratch.dir);
+    let _tokio = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let rt = _tokio.block_on(dummy_stage(&scratch.dir));
+    let feat = git(&work, &["rev-parse", "HEAD"]);
+    git(&work, &["push", "origin", "feat/login"]);
+    git(&work, &["checkout", "-q", "--detach", "main"]);
+    git(&work, &["branch", "-D", "feat/login"]);
+    let _ = std::process::Command::new("git")
+        .args(["update-ref", "-d", "refs/remotes/origin/feat/login"])
+        .current_dir(&work)
+        .output();
+
+    ok(
+        &env,
+        "ask --run --why open_pr -- gh pr create --head feat/login --title Add --body x",
+    );
+    rt.propose_outward(&hdir).unwrap();
+    let hstate = store::load_hstate(&hdir).unwrap();
+    let (events, _) = store::load_events(&sdir).unwrap();
+    let refusals: Vec<_> = events
+        .iter()
+        .filter_map(|e| match &e.kind {
+            EventKind::OutwardCompleted { output_tail, .. } => Some(output_tail.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        hstate.cards.len(),
+        1,
+        "a card for the pushed branch: {refusals:?}"
+    );
+    let card = hstate.cards.values().next().unwrap();
+    let CardBase::GitHead { remote_oid, .. } = &card.base else {
+        panic!("a git-head base: {:?}", card.base);
+    };
+    assert_eq!(*remote_oid, feat, "pinned to the branch's commit");
+    let state = store::load_state(&sdir).unwrap();
+    assert_eq!(
+        crate::hcard_outward::outward_stale(&card.action, &card.base, Some(&state)),
+        None,
+        "the checkout's own HEAD is not the PR's head"
+    );
+
+    // Someone moves the branch on the remote: the card no longer
+    // describes what the PR would contain.
+    let other = scratch.files.join("other");
+    git(
+        &scratch.files,
+        &[
+            "clone",
+            "-q",
+            "-b",
+            "feat/login",
+            bare.to_str().unwrap(),
+            other.to_str().unwrap(),
+        ],
+    );
+    fs::write(other.join("late"), "late\n").unwrap();
+    git(&other, &["add", "."]);
+    git(&other, &["commit", "-q", "-m", "late commit"]);
+    git(&other, &["push", "-q", "origin", "feat/login"]);
+    assert!(
+        crate::hcard_outward::outward_stale(&card.action, &card.base, Some(&state)).is_some(),
+        "a moved remote branch stales the card"
+    );
+}
+
 const HEAD_SHA: &str = "0123456789abcdef0123456789abcdef01234567";
 
 fn gh_merge(rest: &str) -> Vec<String> {

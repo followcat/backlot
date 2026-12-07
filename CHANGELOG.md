@@ -10,6 +10,20 @@ v0.1.20), see [hc-tui's changelog](https://github.com/followcat/hc-tui/blob/main
 
 ## Unreleased
 
+### Fixed
+
+- **Push and PR cards no longer leave the person typing commands.**
+  - An approved `git` card falls back to the person's `gh` login for `https://github.com` when no configured
+    credential answers, for example when a credential cache expired. This happens through git's command scope;
+    the person's git config is not changed.
+  - A `gh pr create --head <branch>` card checks that branch's commit, not the proposing checkout's `HEAD`. A
+    role on another commit, or with no local branch after a push by URL, got "not pushed to recorded remote"
+    for a branch that was pushed. The card stays valid until the branch moves on the remote.
+  - When a branch is on the remote at another commit, the refusal now names both commits.
+  - Producer, director and actor prompts: a failed or refused card is the role's to fix with its own tools,
+    then retry. If it fails again, the role reports the error. A role never hands the person a `git`/`gh`
+    command to type.
+
 ## 0.6.30 — 2026-12-07
 
 ### Added

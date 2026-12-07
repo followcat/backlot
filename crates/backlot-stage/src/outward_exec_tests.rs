@@ -455,3 +455,53 @@ fn non_blocking_poll_and_timeout_kills_slow_outward_child() {
         "{trace:?}"
     );
 }
+
+/// An expired credential cache no longer stops an approved push: the
+/// card's environment asks the person's `gh` for github.com — and only
+/// there (the path has a space to cover the quoting).
+#[test]
+fn approved_git_cards_fall_back_to_gh_for_github_only() {
+    use std::io::Write;
+    use std::process::{Command, Stdio};
+    let (scratch, _env) = crate::cli_testkit::scratch();
+    let bin = scratch.files.join("gh bin");
+    fs::create_dir_all(&bin).unwrap();
+    let gh = bin.join("gh");
+    fs::write(
+        &gh,
+        "#!/bin/sh\n[ \"$1 $2 $3\" = \"auth git-credential get\" ] || exit 1\n\
+         cat >/dev/null\nprintf 'username=x-access-token\\npassword=from-gh\\n'\n",
+    )
+    .unwrap();
+    fs::set_permissions(&gh, fs::Permissions::from_mode(0o755)).unwrap();
+    let fill = |host: &str| {
+        let mut child = Command::new("git")
+            .args(["credential", "fill"])
+            .env_clear()
+            .env("PATH", std::env::var("PATH").unwrap_or_default())
+            .env("HOME", &scratch.files)
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_TERMINAL_PROMPT", "0")
+            .envs(crate::hcard_outward_env::github_credential_fallback(&gh))
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(format!("protocol=https\nhost={host}\n\n").as_bytes())
+            .unwrap();
+        String::from_utf8_lossy(&child.wait_with_output().unwrap().stdout).into_owned()
+    };
+    assert!(
+        fill("github.com").contains("password=from-gh"),
+        "github.com asks gh"
+    );
+    assert!(
+        !fill("gitlab.example").contains("from-gh"),
+        "other hosts never do"
+    );
+}
