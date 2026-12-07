@@ -183,25 +183,16 @@ impl Config {
                 &self.keys.indexed.agents,
                 source
             );
-            apply_action!(keybinds.new_tab, new_tab, source);
-            apply_action!(keybinds.rename_tab, rename_tab, source);
-            apply_action!(keybinds.previous_tab, previous_tab, source);
-            apply_action!(keybinds.next_tab, next_tab, source);
-            apply_action!(keybinds.move_tab_previous, move_tab_previous, source);
-            apply_action!(keybinds.move_tab_next, move_tab_next, source);
-            apply_indexed!(
-                keybinds.switch_tab,
-                switch_tab,
-                &self.keys.indexed.tabs,
-                source
-            );
+            // No tab keys: backlot ignores every `[keys]` tab entry —
+            // herdr's own config included — so its chords (`prefix+t`,
+            // `alt+left`, ...) stay free for the studio. Tabs are opened,
+            // renamed and closed from the tab bar's menu.
             apply_indexed!(
                 keybinds.switch_workspace,
                 switch_workspace,
                 &self.keys.indexed.workspaces,
                 source
             );
-            apply_action!(keybinds.close_tab, close_tab, source);
             apply_action!(keybinds.rename_pane, rename_pane, source);
             apply_action!(keybinds.edit_scrollback, edit_scrollback, source);
             apply_action!(keybinds.clear_pane, clear_pane, source);
@@ -229,14 +220,6 @@ impl Config {
             apply_action!(keybinds.toggle_sidebar, toggle_sidebar, source);
 
             if source == field_source!(indexed) {
-                append_legacy_indexed_bindings(
-                    &mut keybinds.switch_tab,
-                    "keys.indexed.tabs",
-                    &self.keys.indexed.tabs,
-                    &mut registry,
-                    &mut diagnostics,
-                    source,
-                );
                 append_legacy_indexed_bindings(
                     &mut keybinds.switch_workspace,
                     "keys.indexed.workspaces",
