@@ -198,6 +198,25 @@ pub enum ReqAction {
         #[serde(deserialize_with = "de_card_id")]
         id: u64,
     },
+    /// Read-only `hollywood show <seq>` viewer output.
+    HollywoodShow { seq: u64 },
+    /// Read-only `report show --studio <s> --file <rel>` viewer output.
+    ReportShow { studio: String, file: String },
+    /// Read-only `records` viewer output. `studio: None` is the
+    /// every-studio read (including `--all`); `json` preserves the
+    /// command's JSON stdout shape.
+    Records {
+        #[serde(default)]
+        studio: Option<String>,
+        #[serde(default)]
+        json: bool,
+        #[serde(default)]
+        all: bool,
+        /// The `--kind` task-kind filter. It is spelled `task_kind`
+        /// on the wire because `kind` is the enum's serde action tag.
+        #[serde(default, rename = "task_kind")]
+        kind: Option<String>,
+    },
     AttentionClear {
         studio: String,
         #[serde(alias = "seq")]
