@@ -392,6 +392,12 @@ pub(crate) struct Stage {
     /// so dead `bl-hollywood` tombstones from this or an earlier launch
     /// get swept via `terminal.rm` even with no finished studio.
     pub(crate) sweep_hollywood_ticks: std::cell::Cell<u8>,
+    /// Remaining ticks to include finished records after startup or a
+    /// role stop/start/loss — the window in which their tombstones land.
+    pub(crate) sweep_finished_ticks: std::cell::Cell<u8>,
+    /// Ticks since the last periodic finished-record listing; zero asks
+    /// for the next inventory while a studio exists.
+    pub(crate) sweep_finished_clock: std::cell::Cell<u8>,
     /// Last logged suppressed-probe count per studio (`suppressed-probes` file).
     pub(crate) suppressed_logged: std::cell::RefCell<BTreeMap<String, u64>>,
     /// Rate/connection/error watch state for active Hollywood.
@@ -906,6 +912,7 @@ impl Stage {
                 .unwrap_or(0);
             self.seen.insert(name, Seen { len, mtime_ms });
         }
+        self.note_finished_tick();
         // At most one real runner launches per tick, across studios.
         let mut real_slot_free = true;
         // And at most one live role still looking for its post-launch
@@ -1022,6 +1029,14 @@ impl Stage {
             }
             self.act_at(name, &dir, state, &action, real_slot_free, blocked, now_ms)
                 .await?;
+            if matches!(
+                action,
+                reconcile::Action::Lost { .. }
+                    | reconcile::Action::Stop { .. }
+                    | reconcile::Action::Start(_)
+            ) {
+                self.arm_finished_sweep();
+            }
             if self.is_machine_down(machine.as_deref()) {
                 self.sync_line_down_attention(&dir, state, machine.as_deref(), now_ms)?;
                 return Ok(());
@@ -1052,7 +1067,7 @@ impl Stage {
                 return Ok(());
             }
         }
-        for action in reconcile::finish_sweep(name, state, &live.finished) {
+        for action in reconcile::finish_sweep(name, state, &live.terms, &live.finished) {
             if !live_ledger() {
                 return Ok(());
             }
@@ -1191,13 +1206,37 @@ impl Stage {
         Ok(())
     }
 
-    /// Whether any cached studio has finished — the only state the
-    /// finish sweep has work in, so finished records are listed for
-    /// no other reason.
+    /// Advance the finished-record listing clocks once per stage tick.
+    fn note_finished_tick(&self) {
+        let left = self.sweep_finished_ticks.get();
+        if left > 0 {
+            self.sweep_finished_ticks.set(left - 1);
+        }
+        if self.cached.is_empty() {
+            self.sweep_finished_clock.set(0);
+            return;
+        }
+        let next = self.sweep_finished_clock.get() + 1;
+        self.sweep_finished_clock
+            .set(if next >= 15 { 0 } else { next });
+    }
+
+    /// Re-arm the short finished-record listing window after a role
+    /// terminal stopped, started or was lost.
+    pub(crate) fn arm_finished_sweep(&self) {
+        self.sweep_finished_ticks.set(3);
+    }
+
+    /// Whether finished records belong in the next `terminal.list`: a
+    /// finished studio or Hollywood sweep always needs them, startup and
+    /// role churn get a short catch-up window, and an active studio is
+    /// polled again every fifteen ticks for out-of-band core restarts.
     pub(crate) fn sweeps_finished(&self) -> bool {
         self.cached.values().any(|state| state.finished.is_some())
             || self.sweep_hollywood_ticks.get() > 0
             || self.hprevious_until_ms.get().is_some()
+            || self.sweep_finished_ticks.get() > 0
+            || (!self.cached.is_empty() && self.sweep_finished_clock.get() == 0)
     }
 
     /// Recompute the machine-local Agent Skill state now — after an
@@ -1590,6 +1629,8 @@ impl Stage {
             design_tainted: std::cell::RefCell::new(BTreeMap::new()),
             labels_ok: std::cell::Cell::new(true),
             sweep_hollywood_ticks: std::cell::Cell::new(3),
+            sweep_finished_ticks: std::cell::Cell::new(3),
+            sweep_finished_clock: std::cell::Cell::new(0),
             suppressed_logged: std::cell::RefCell::new(BTreeMap::new()),
             hrate_pace: std::cell::RefCell::new(None),
             hconn_pace: std::cell::RefCell::new(None),
@@ -1758,6 +1799,8 @@ async fn run_impl(
         design_tainted: std::cell::RefCell::new(BTreeMap::new()),
         labels_ok: std::cell::Cell::new(true),
         sweep_hollywood_ticks: std::cell::Cell::new(3),
+        sweep_finished_ticks: std::cell::Cell::new(3),
+        sweep_finished_clock: std::cell::Cell::new(0),
         suppressed_logged: std::cell::RefCell::new(BTreeMap::new()),
         hrate_pace: std::cell::RefCell::new(None),
         hconn_pace: std::cell::RefCell::new(None),
