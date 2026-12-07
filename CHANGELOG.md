@@ -10,6 +10,16 @@ v0.1.20), see [hc-tui's changelog](https://github.com/followcat/hc-tui/blob/main
 
 ## Unreleased
 
+## 0.6.32 — 2026-12-07
+
+### Changed
+
+- **The studio you are on stands in a spotlight in the lot dock.** Its block gets a heavy, bold accent frame
+  (`┏━┓`) over a warm wash, around its lit name sign, and the other studios' frames step down to a quiet muted
+  line. Before, every frame was a similar brass and the current one was only a shade brighter. The selected
+  (`╔═╗`) and entered frames still take over while the cursor is on the studio. 16-colour terminals show a bold
+  yellow heavy frame with no wash.
+
 ### Fixed
 
 - **Roles can fetch and push over an SSH git remote.** Git's own SSH transport (`ssh git@github.com
@@ -19,14 +29,6 @@ v0.1.20), see [hc-tui's changelog](https://github.com/followcat/hc-tui/blob/main
   by the push rules and the pre-push hook, and any other command on that host still needs a connection
   card. A recorded remote also still matches after its URL switches between `https://` and `git@host:`
   for the same repository.
-
-### Changed
-
-- **The studio you are on stands in a spotlight in the lot dock.** Its block gets a heavy, bold accent frame
-  (`┏━┓`) over a warm wash, around its lit name sign, and the other studios' frames step down to a quiet muted
-  line. Before, every frame was a similar brass and the current one was only a shade brighter. The selected
-  (`╔═╗`) and entered frames still take over while the cursor is on the studio. 16-colour terminals show a bold
-  yellow heavy frame with no wash.
 
 ## 0.6.31 — 2026-12-07
 
