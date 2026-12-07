@@ -10,6 +10,14 @@ v0.1.20), see [hc-tui's changelog](https://github.com/followcat/hc-tui/blob/main
 
 ## Unreleased
 
+### Fixed
+
+- **Studio checks no longer freeze when a test touches the terminal.** A stage started in a terminal pane
+  left its checks in that terminal's session as a background job, so a test that drives a terminal
+  program (a TUI under test) was stopped by the kernel and the check sat until its timeout: every hc-tui
+  `test` check ran out its full 55 minutes. Each check now runs in its own session with no controlling
+  terminal.
+
 ## 0.6.32 — 2026-12-07
 
 ### Changed
