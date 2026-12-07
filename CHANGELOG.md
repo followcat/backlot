@@ -12,6 +12,7 @@ v0.1.20), see [hc-tui's changelog](https://github.com/followcat/hc-tui/blob/main
 
 ### Fixed
 
+- **A studio no longer freezes when a supervision audit comes due while its design gate is unsigned.** With `design_gate = "required"`, an accepted supervised delivery makes the stage spawn an audit task every tick — but `task.created`/`task.cast` are refused until the person signs the requirement's design, the refusal aborted the studio's whole pass, and the studio froze: no message deliveries, no screen scans, no launches, and the producer could never be told to write the design summary that unlocks the gate. Supervision spawning and audit retries now wait for the sign-off instead of erroring the pass, and the audit spawns on the first pass after the person signs.
 - **A `gh pr merge` card merges exactly what the person approved.** A merge card used to carry the role's command as written: it named no head commit, so a branch pushed after the card was raised merged too, and it could name another repository or carry `--admin`. A merge is now carded only as `gh pr merge <number> -R <owner>/<repo> --match-head-commit <sha>`, with `-R` one of the studio's recorded GitHub remotes; the card shows that remote and `refs/pull/<number>/head`, and `gh` refuses a head that moved. `--admin`, `--auto`, `--delete-branch` and any other option are refused at once with the form to use, and an open merge card from an earlier version no longer runs.
 
 ## 0.6.28 — 2026-12-04
