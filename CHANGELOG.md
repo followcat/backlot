@@ -10,6 +10,10 @@ v0.1.20), see [hc-tui's changelog](https://github.com/followcat/hc-tui/blob/main
 
 ## Unreleased
 
+### Fixed
+
+- **A studio no longer freezes when a supervision audit comes due while its design gate is unsigned.** With `design_gate = "required"`, an accepted supervised delivery makes the stage spawn an audit task every tick — but `task.created`/`task.cast` are refused until the person signs the requirement's design, the refusal aborted the studio's whole pass, and the studio froze: no message deliveries, no screen scans, no launches, and the producer could never be told to write the design summary that unlocks the gate. Supervision spawning and audit retries now wait for the sign-off instead of erroring the pass, and the audit spawns on the first pass after the person signs.
+
 ## 0.6.28 — 2026-12-04
 
 ### Added
