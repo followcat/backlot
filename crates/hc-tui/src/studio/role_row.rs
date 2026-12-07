@@ -306,7 +306,7 @@ impl Person {
                 );
                 (age, detail)
             }
-            Person::Standby | Person::Resumable | Person::Closed => (None, None),
+            Person::Standby | Person::Parked | Person::Resumable | Person::Closed => (None, None),
         };
         let word = if mark == Person::Slot && role.state == "paused" {
             "paused"
@@ -368,7 +368,10 @@ pub(crate) fn render_role_row(
         return;
     }
 
-    let dim = matches!(mark, Person::Standby | Person::Closed | Person::Resumable);
+    let dim = matches!(
+        mark,
+        Person::Standby | Person::Parked | Person::Closed | Person::Resumable
+    );
     let label = role_label(role);
     let flag = role.priority.and_then(PriorityMark::of);
     let detail = inline.detail.clone().or_else(|| {

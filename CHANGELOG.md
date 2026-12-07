@@ -10,6 +10,15 @@ v0.1.20), see [hc-tui's changelog](https://github.com/followcat/hc-tui/blob/main
 
 ## Unreleased
 
+### Added
+
+- **Idle studios park.** A studio with nothing to do for 30 minutes (`[idle] park_after_s`, `0` turns it
+  off) closes its producer and director terminals and records `studio.parked`, so a quiet studio stops
+  holding two agent sessions. A message to the producer or director wakes only that role, with its recorded
+  session, and closes it again five idle minutes after it writes to the ledger. New work (a task to cast, a
+  writer, a consult, a role's next step) unparks the studio. `backlot studio park` and `studio unpark` do it
+  by hand. Status, the panel, Hollywood and metrics show parked studios, and older ledgers replay unchanged.
+
 ## 0.6.36 — 2026-12-08
 
 ### Added

@@ -85,6 +85,8 @@ prints `already at ledger v1`.
 | `studio.resumed` | optional `note`, optional `false_positive` (`bool`, omitted when false) — `director`, `producer`, or `user` only; clears the active halt |
 | `studio.held` | optional `reason` — `user` or `hollywood` only (every studio role is refused); sets `held: true` to quiet `READY` prompts until new work arrives (`task.created`, `req.version`, `studio.reopened`), `studio.unheld`, or `studio.finished` |
 | `studio.unheld` | `user` or `hollywood` only; clears `held` immediately |
+| `studio.parked` | optional `quiet_since_ms` and `reason` — `user`, `hollywood`, or `stage`; marks the fixed seats deliberately parked. The stage closes producer/director with `role.closed` reason `parked`, a deliberate close that is never a loss or restart and sends no recovery notice. |
+| `studio.unparked` | `cause`, optional `reason` — clears the parked mark so producer and director are wanted fixed seats again; causes include new role work, a role-owned `next:` step, or `manual`. |
 | `req.version` | version, file, summary |
 | `plan.published` | kind (plan, acceptance), file, requirement version |
 | `task.created` | id, title, requirement version, acceptance, dependencies, optional `supervised` |
@@ -365,7 +367,7 @@ the answering event, so a finished studio shows no open question (L6).
 studio role is refused naming who can) and reduces into `StudioState.held` / `StudioSummary.held`
 (`bool`, omitted when false so older snapshots deserialize as `false`). It leaves `ready_to_finish`
 unchanged, and clears automatically on `task.created`, `req.version`, `studio.reopened`, or
-`studio.finished` as well as on `studio.unheld`. Old ledgers without these events replay unchanged.
+`studio.finished` as well as on `studio.unheld`. Old ledgers without these events replay unchanged. Finishing a parked studio clears its parked mark; reopening starts unparked.
 
 `design.opened`, `design.entry`, and `design.signed` record the opening design discussion per
 requirement version when `design_gate` is `required` (`required` by default for new studios;

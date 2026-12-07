@@ -39,6 +39,12 @@ only for a command it does not list. Read-only anywhere: `backlot help`,
 
 - `backlot studio unhold`
 
+- `backlot studio park [--reason <r>]`
+  flags: --reason
+
+- `backlot studio unpark [--reason <r>]`
+  flags: --reason
+
 - `backlot hollywood propose <action> [--studio <s>] [--task <t>] [--person <role>] [--level low|normal|high] [--runner <r>] [--model <m>] [--effort <e>] [--title <t>] [--repo <path>] [--member [<name>=]<path>[#<ref>]] [--new-repo <name>[#<branch>]] [--id <slug>] [--text <text>] [--op add|update|retire] [--roles <roles>] [--kinds <kinds>] [--cast <f>] [--brief <f>] [--fresh] [--file <f>] [--answers <seqs>] --why <line>`
   flags: --studio --task --person --level --runner --model --effort --title --repo --member --new-repo --id --text --op --roles --kinds --cast --brief --fresh --file --answers --why
   actions: studio-new | close | reopen | reopen-studio | finish-studio | priority | pause | resume | abandon | recast | restart | cast | setup | repo-note | house-rule

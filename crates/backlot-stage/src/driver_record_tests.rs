@@ -95,6 +95,7 @@ fn seed_with(dir: &Path, with_check: bool, no_git: bool) {
         design_gate: backlot_model::event::DesignGate::Off,
         machine: None,
         compaction: Default::default(),
+        park_after_s: backlot_model::park::default_park_after_s(),
     };
     if with_check {
         let EventKind::StudioCreated { checks, .. } = &mut created else {

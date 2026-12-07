@@ -84,6 +84,7 @@ fn studio(base: &Path, runner: &str) -> PathBuf {
             design_gate: backlot_model::event::DesignGate::Off,
             machine: None,
             compaction: Default::default(),
+            park_after_s: backlot_model::park::default_park_after_s(),
         },
     );
     dir
@@ -271,6 +272,36 @@ async fn a_changed_prompt_on_resume_queues_one_notice_naming_the_file() {
     let out = outbox(&state, &dir);
     let sent = out.iter().find(|o| o.role == "producer").unwrap();
     assert_eq!(sent.text.trim_end(), body.trim_end());
+}
+
+#[tokio::test]
+async fn a_changed_prompt_on_a_parked_wake_queues_the_notice() {
+    let base = tmp("parked-wake");
+    let dir = studio(&base, "fake");
+    append(
+        &dir,
+        EventKind::RoleStarted {
+            role: "producer".into(),
+            terminal: Some("bl-acme-shop-producer".into()),
+            actor: Some(actor("fake")),
+            session_id: Some("sess-1".into()),
+            reason: None,
+            prompt_hash: Some("old-hash".into()),
+        },
+    );
+    let mut start = resume_start("fake");
+    start.resume.as_mut().unwrap().reason = backlot_model::event::PARKED;
+
+    let stage = stage().await;
+    act_start(&stage, &dir, start).await;
+    let notices = prompt_notices(&dir);
+    assert_eq!(
+        notices.len(),
+        1,
+        "a parked wake uses the resume prompt check"
+    );
+    let state = store::load_state(&dir).unwrap();
+    assert!(state.roles["producer"].prompt_hash.is_some());
 }
 
 #[tokio::test]

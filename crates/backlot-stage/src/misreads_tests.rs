@@ -173,6 +173,7 @@ fn setup_studio(dir: &Path, producer_runner: &str, actor_runner: &str) {
             design_gate: backlot_model::event::DesignGate::Off,
             machine: None,
             compaction: Default::default(),
+            park_after_s: backlot_model::park::default_park_after_s(),
         },
     );
     append(

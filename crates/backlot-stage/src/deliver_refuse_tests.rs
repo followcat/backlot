@@ -220,6 +220,7 @@ fn queued_message(dir: &Path) {
             design_gate: backlot_model::event::DesignGate::Off,
             machine: None,
             compaction: Default::default(),
+            park_after_s: backlot_model::park::default_park_after_s(),
         },
     );
     append(

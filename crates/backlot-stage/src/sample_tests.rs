@@ -234,6 +234,7 @@ fn studio_with_limit(dir: &Path, stall_limit_s: u32) {
                     design_gate: backlot_model::event::DesignGate::Off,
                     machine: None,
                     compaction: Default::default(),
+                    park_after_s: backlot_model::park::default_park_after_s(),
                 },
             ),
             files: Vec::new(),
@@ -1907,6 +1908,7 @@ async fn shared_cwd_agy_writer_reads_working_after_producer_rewrites_hooks_while
         design_gate: backlot_model::event::DesignGate::Off,
         machine: None,
         compaction: Default::default(),
+        park_after_s: backlot_model::park::default_park_after_s(),
     };
     for (by, kind) in [
         ("user", created),

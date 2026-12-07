@@ -666,6 +666,8 @@ mod hwood_setup_tests;
 #[cfg(test)]
 mod studio_hold_tests;
 #[cfg(test)]
+mod studio_park_tests;
+#[cfg(test)]
 mod test_support;
 #[cfg(test)]
 mod text_src_tests;

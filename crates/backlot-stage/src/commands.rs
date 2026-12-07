@@ -78,6 +78,13 @@ pub(crate) struct CastPush {
     pub(crate) protect_default_branch: Option<bool>,
 }
 
+/// `[idle]` in a cast file.
+#[derive(Debug, Default, Deserialize)]
+pub(crate) struct CastIdle {
+    #[serde(default)]
+    pub(crate) park_after_s: Option<u32>,
+}
+
 /// `backlot studio new --cast` file: role identities and candidates.
 #[derive(Debug, Deserialize)]
 pub(crate) struct CastFile {
@@ -102,6 +109,9 @@ pub(crate) struct CastFile {
     /// absent kinds use built-in defaults.
     #[serde(default)]
     pub(crate) compaction: std::collections::BTreeMap<String, u32>,
+    /// `[idle]` — automatic fixed-seat parking.
+    #[serde(default)]
+    pub(crate) idle: CastIdle,
     /// The studio-wide actor cap: at most this many actors live at
     /// once; fixed roles never count.
     #[serde(default)]
@@ -156,6 +166,32 @@ pub(crate) fn read_cast(path: &Path) -> Result<CastFile, Fail> {
                     .map_err(Fail::usage)?;
             }
         }
+        if let Some(idle) = value.get("idle") {
+            let table = idle
+                .as_table()
+                .ok_or_else(|| Fail::usage("idle must be a table"))?;
+            for key in table.keys() {
+                if key != "park_after_s" {
+                    return Err(Fail::usage(format!("unknown idle key '{key}'")));
+                }
+            }
+            if let Some(raw) = table.get("park_after_s") {
+                let n = raw
+                    .as_integer()
+                    .ok_or_else(|| Fail::usage("idle.park_after_s must be an integer"))?;
+                if !(n == 0
+                    || u32::try_from(n)
+                        .ok()
+                        .is_some_and(backlot_model::park::validate_park_after_s))
+                {
+                    return Err(Fail::usage(format!(
+                        "idle.park_after_s must be 0 or between {} and {} (got {n})",
+                        backlot_model::park::MIN_PARK_AFTER_S,
+                        backlot_model::park::MAX_PARK_AFTER_S
+                    )));
+                }
+            }
+        }
         if let Some(comp) = value.get("compaction") {
             let table = comp
                 .as_table()
@@ -191,6 +227,13 @@ pub(crate) fn read_cast(path: &Path) -> Result<CastFile, Fail> {
         .map_err(|e| Fail::usage(format!("--cast {}: {e}", path.display())))?;
     backlot_model::compaction::validate_map(&cast.compaction)
         .map_err(|e| Fail::usage(e.to_string()))?;
+    if let Some(seconds) = cast.idle.park_after_s
+        && !backlot_model::park::validate_park_after_s(seconds)
+    {
+        return Err(Fail::usage(
+            backlot_model::Refusal::CastBadParkAfter { seconds }.to_string(),
+        ));
+    }
     // Zero stalls every waiting screen at once — the limit needs a
     // real number like every other cast value.
     if cast.stall_limit_s == Some(0) {
@@ -704,6 +747,10 @@ pub(crate) fn build_studio_new(
                 task_budget_s: cast.task_budget_s,
                 limits: cast.limits,
                 compaction: cast.compaction,
+                park_after_s: cast
+                    .idle
+                    .park_after_s
+                    .unwrap_or_else(backlot_model::park::default_park_after_s),
                 max_actors: cast.max_actors.unwrap_or_else(default_max_actors),
                 push,
                 design_gate: cast
@@ -1251,6 +1298,46 @@ pub fn build(caller: &Caller, cmd: Cmd, env: &Env, base: &Path) -> Result<Pendin
         Cmd::StudioUnhold => Ok(Box::new(move |_, _| {
             Ok(pending(EventKind::StudioUnheld {}, by, Vec::new()))
         })),
+        Cmd::StudioPark { reason } => {
+            if !matches!(caller.role.as_str(), "user" | "hollywood") {
+                return Err(Fail::refused(
+                    "the user or hollywood can park a studio; studio roles cannot",
+                ));
+            }
+            Ok(Box::new(move |state, _| {
+            if let Some(blocker) = backlot_model::park::ledger_blockers(state).first() {
+                return Err(Fail::refused(format!(
+                    "cannot park while {}",
+                    blocker.detail
+                )));
+            }
+            Ok(pending(
+                EventKind::StudioParked {
+                    quiet_since_ms: None,
+                    reason,
+                },
+                by,
+                Vec::new(),
+            ))
+            }))
+        }
+        Cmd::StudioUnpark { reason } => {
+            if !matches!(caller.role.as_str(), "user" | "hollywood") {
+                return Err(Fail::refused(
+                    "the user or hollywood can unpark a studio; studio roles cannot",
+                ));
+            }
+            Ok(Box::new(move |_, _| {
+            Ok(pending(
+                EventKind::StudioUnparked {
+                    cause: "manual".into(),
+                    reason,
+                },
+                by,
+                Vec::new(),
+            ))
+            }))
+        }
         Cmd::Halt { reason } => Ok(Box::new(move |_, _| {
             Ok(pending(
                 EventKind::StudioHalted { reason },

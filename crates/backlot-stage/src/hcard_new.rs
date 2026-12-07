@@ -270,6 +270,10 @@ fn studio_created_kind(
         task_budget_s: cast.task_budget_s,
         limits: cast.limits.clone(),
         compaction: cast.compaction.clone(),
+        park_after_s: cast
+            .idle
+            .park_after_s
+            .unwrap_or_else(backlot_model::park::default_park_after_s),
         max_actors: cast
             .max_actors
             .unwrap_or_else(backlot_model::event::default_max_actors),

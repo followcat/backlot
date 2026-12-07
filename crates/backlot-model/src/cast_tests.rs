@@ -501,3 +501,44 @@ fn compaction_parses_validates_renders_diffs_and_never_recasts() {
         );
     }
 }
+
+#[test]
+fn park_after_s_validates_diffs_and_round_trips() {
+    let state = replay(&base_events());
+    let base_cast = base();
+    assert_eq!(base_cast.park_after_s, crate::park::DEFAULT_PARK_AFTER_S);
+
+    // 0 and both ends of the non-zero range are valid cast settings.
+    for seconds in [0, 300, 86_400] {
+        let mut next = base_cast.clone();
+        next.park_after_s = seconds;
+        assert_eq!(
+            validate(&state, &new_ev("user", next.event_kind(None))),
+            Ok(()),
+            "{seconds}"
+        );
+    }
+    for seconds in [1, 299, 86_401] {
+        let mut bad = base_cast.clone();
+        bad.park_after_s = seconds;
+        assert_eq!(
+            validate(&state, &new_ev("user", bad.event_kind(None))),
+            Err(Refusal::CastBadParkAfter { seconds }),
+            "{seconds}"
+        );
+    }
+
+    // The scalar diff is what `studio cast set --dry-run` prints.
+    let mut off = base_cast.clone();
+    off.park_after_s = 0;
+    let lines = cast::diff(&base_cast, &off).lines();
+    assert!(
+        lines.iter().any(|l| l == "idle.park_after_s 1800 → 0"),
+        "{lines:?}"
+    );
+    assert!(cast::diff(&base_cast, &off).moved_roles().next().is_none());
+
+    // The effective cast file carries the table explicitly.
+    let rendered = cast::to_toml(&off);
+    assert!(rendered.contains("[idle]\npark_after_s = 0"), "{rendered}");
+}

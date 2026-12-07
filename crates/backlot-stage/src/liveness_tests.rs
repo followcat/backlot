@@ -139,6 +139,7 @@ fn setup_studio(dir: &std::path::Path, limit_s: u32) {
             design_gate: backlot_model::event::DesignGate::Off,
             machine: None,
             compaction: Default::default(),
+            park_after_s: backlot_model::park::default_park_after_s(),
         },
         EventKind::ReqVersion {
             version: 1,
@@ -828,6 +829,7 @@ async fn long_job_candidate_stalls_at_10x_stall_limit_while_default_stalls_at_1x
             design_gate: backlot_model::event::DesignGate::Off,
             machine: None,
             compaction: Default::default(),
+            park_after_s: backlot_model::park::default_park_after_s(),
         },
         EventKind::ReqVersion {
             version: 1,

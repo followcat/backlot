@@ -9,6 +9,7 @@ mod draw_tests;
 mod focus_dock_tests;
 mod hold_tests;
 mod keys_tests;
+mod parked_tests;
 mod reader_design_tests;
 mod rows_tests;
 mod strip_scroll_tests;

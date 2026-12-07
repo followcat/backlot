@@ -143,6 +143,11 @@ check_env = ["CI"]      # stage env names a check may see — optional
 claude = 3
 devin = 1
 
+# Seconds of quiet before an idle studio parks its fixed seats —
+# 0 disables automatic parking; otherwise 300..86400.
+[idle]
+park_after_s = 1800
+
 # Auto-compaction threshold in tokens per role kind (64000..=1000000) —
 # optional; omitted roles use built-in defaults.
 [compaction]
@@ -1258,6 +1263,14 @@ attention instead.
 A stalled role's screen track is lost with the stage: an open `stalled` attention clears and can
 raise again one limit later.
 
+## Parking an idle studio
+
+A studio with nothing in flight parks itself after `[idle] park_after_s` seconds of quiet (default 1800; `0` disables it, other accepted values are 300–86400). Quiet means no wanted actor, writer or supervisor consult, no undelivered role message, no role-owned `next:` step or attention, no executing outward request or running check, no recorded `job:` work, every live fixed role idle or waiting, no role/person ledger or hook activity in the window, and producer/director sessions that can resume by id. A step or card waiting on the person does not block parking.
+
+Parking appends `studio.parked`; producer and director close with `role.closed` reason `parked`. This is not a loss or restart and sends no notice. A message addressed to a parked producer or director wakes only that seat, resuming its recorded session with the current cast environment and any prompt-changed notice; after it writes and then sits idle for five minutes it closes as parked again. New work — an actor becoming wanted, the writer, a consult, or a role-owned step — appends `studio.unparked` and makes both fixed seats wanted. A message alone never unparks.
+
+`backlot studio park [--reason <r>]` parks a quiet studio immediately and refuses while work is in flight, naming it; `backlot studio unpark [--reason <r>]` wakes both fixed seats. Both are for the user or Hollywood, never studio roles. Parking is different from `hold` (which only mutes a READY row) and from `finish` (the person's end-of-work decision); finishing a parked studio clears parked, and reopening starts unparked. A stage or server restart does not relaunch parked seats or send them recovery notices.
+
 ## Finishing
 
 When everything is accepted, the producer reports that the studio is ready to finish and what is still yours
@@ -1375,6 +1388,8 @@ archived studio, `studio restore` brings it back finished and it reopens the sam
 | `studio reopen <s>` | Brings a finished studio back; recast, `cast set`, new tasks and permission answers work again. Only `--as user`. | `studio.reopened` appended. |
 | `studio hold [--reason <r>]` | Mutes a ready studio out of the needs-you list until new work arrives (`task.created`, `req.version`, `studio.reopened`) or `unhold`. User (`--as user`) or Hollywood (`--as hollywood`). | `studio.held` appended. |
 | `studio unhold` | Brings a held studio back into needs-you right away. User or Hollywood. | `studio.unheld` appended. |
+| `studio park [--reason <r>]` | Parks a quiet studio now; refuses while work is in flight. User or Hollywood. | `studio.parked` appended; fixed seats close as `parked`. |
+| `studio unpark [--reason <r>]` | Wants producer and director again. User or Hollywood. | `studio.unparked` appended; both fixed seats wake. |
 | `studio prune <s> \| --all-finished` | Reaps a finished studio's `work/` worktrees and `backlot/<studio>/*` branches git considers merged. | Kept; nothing appended. |
 | `studio delete <s>` | Finishes if needed, closes the studio's terminals, prunes safely, records `studio.deleted`, and moves the ledger under `archive/<s>-<stamp>`. | Archived to `archive/`, gone from `studios/`. |
 | `studio list --archived` | Lists what is under `archive/`: name, stamp, repo and last requirement title. | Read-only. |

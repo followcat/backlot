@@ -405,6 +405,11 @@ fn fields(old: &CastSettings, new: &CastSettings) -> Vec<ValueRow> {
         new.max_actors.to_string(),
     );
     row(
+        "idle.park_after_s",
+        old.park_after_s.to_string(),
+        new.park_after_s.to_string(),
+    );
+    row(
         "design_gate",
         old.design_gate.to_string(),
         new.design_gate.to_string(),

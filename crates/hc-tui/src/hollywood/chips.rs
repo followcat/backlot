@@ -130,6 +130,9 @@ pub(super) fn studio_segs(
     if held {
         segs.push((" held".into(), palette.overlay0, false));
     }
+    if studio.studio.parked.is_some() {
+        segs.push((" parked".into(), palette.overlay0, false));
+    }
     segs.push(("]".into(), elev.muted_surface, false));
     segs
 }

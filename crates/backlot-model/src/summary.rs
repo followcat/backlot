@@ -69,6 +69,19 @@ const CAP: usize = 96;
 /// the store's hard limit is 1 MiB).
 const TARGET_BYTES: usize = 60_000;
 
+/// The studio's active parked mark as clients need it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ParkedSummary {
+    pub by: String,
+    pub since_ms: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub quiet_since_ms: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    /// `auto` for the stage's quiet park, `manual` otherwise.
+    pub mode: String,
+}
+
 /// One studio's roles + counters as the panel needs them.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct StudioSummary {
@@ -128,6 +141,9 @@ pub struct StudioSummary {
     /// or `studio.finished`. Documents an older stage wrote read as `false`.
     #[serde(default, skip_serializing_if = "is_false")]
     pub held: bool,
+    /// Active fixed-seat park; independent of `held`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parked: Option<ParkedSummary>,
     /// Tasks in `accepted` or `partially accepted` — the ready row's
     /// `<done>/<total>` (S1). Documents an older stage wrote read 0.
     #[serde(default, skip_serializing_if = "is_zero")]
@@ -799,6 +815,7 @@ pub fn summary_with_bodies(
                     worker_dir: None,
                     ready_to_finish: false,
                     held: false,
+                    parked: None,
                     tasks_done: 0,
                     tasks_total: 0,
                     actors_live: 0,
@@ -944,6 +961,13 @@ pub fn summary_with_bodies(
                 && state.tasks.values().all(|t| t.status.is_terminal())
                 && state.finished.is_none(),
             held: state.held,
+            parked: state.parked.as_ref().map(|p| ParkedSummary {
+                by: cap(&p.by),
+                since_ms: p.since_ms,
+                quiet_since_ms: p.quiet_since_ms,
+                reason: p.reason.as_deref().map(cap),
+                mode: if p.by == "stage" { "auto" } else { "manual" }.into(),
+            }),
             tasks_done: state
                 .tasks
                 .values()

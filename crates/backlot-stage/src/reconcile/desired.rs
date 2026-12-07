@@ -4,7 +4,7 @@
 //! against the live view. `wanted::wanted_roles` owns who is wanted
 //! and the slot order — the runner limit reads the same list.
 
-use backlot_model::event::{REOPENED, RESTARTED};
+use backlot_model::event::{PARKED, REOPENED, RESTARTED};
 use backlot_model::state::StudioState;
 
 use super::{Resume, RoleKind, Start, terminal_name};
@@ -39,6 +39,12 @@ fn resume_of(r: &backlot_model::state::RoleState) -> Option<Resume> {
         return r.session_id.clone().map(|session| Resume {
             session,
             reason: REOPENED,
+        });
+    }
+    if r.close_reason.as_deref() == Some(PARKED) {
+        return r.session_id.clone().map(|session| Resume {
+            session,
+            reason: PARKED,
         });
     }
     None

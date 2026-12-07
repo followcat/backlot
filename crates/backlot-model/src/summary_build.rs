@@ -545,6 +545,9 @@ pub(crate) fn role_summary(
         state: match lifecycle {
             RoleLifecycle::Live => "live",
             RoleLifecycle::Lost => "lost",
+            RoleLifecycle::Closed if r.close_reason.as_deref() == Some(crate::park::PARKED) => {
+                "parked"
+            }
             RoleLifecycle::Closed => "closed",
         }
         .into(),

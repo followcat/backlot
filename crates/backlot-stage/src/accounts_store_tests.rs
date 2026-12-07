@@ -62,6 +62,7 @@ fn studio_dir_with_started_role(base: &Path, name: &str, role: &str, runner: &st
                     design_gate: backlot_model::event::DesignGate::Off,
                     machine: None,
                     compaction: Default::default(),
+                    park_after_s: backlot_model::park::default_park_after_s(),
                 },
             ),
             files: Vec::new(),
