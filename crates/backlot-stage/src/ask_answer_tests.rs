@@ -219,6 +219,23 @@ fn emit_signal(dir: &Path, role: &str, ts_ms: u64, event: &str, sid: &str) {
     std::io::Write::write_all(&mut f, line.as_bytes()).unwrap();
 }
 
+/// One agy hook line with its `invocation` number, as `crate::hook`
+/// writes it.
+fn emit_agy(dir: &Path, role: &str, ts_ms: u64, event: &str, invocation: u64) {
+    let path = signals_path(dir, role);
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let line = format!(
+        "{}\n",
+        json!({"ts_ms": ts_ms, "event": event, "session_id": "s-prod", "invocation": invocation})
+    );
+    let mut f = fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
+        .unwrap();
+    std::io::Write::write_all(&mut f, line.as_bytes()).unwrap();
+}
+
 async fn sample_role(
     st: &Stage,
     dir: &Path,
@@ -539,4 +556,35 @@ async fn existing_tell_role_action_and_finish_clear_paths_still_work() {
         },
     );
     assert!(summary_role(&dir, "producer").0.is_none());
+}
+
+/// The turn that raises an ask goes on: agy fires `Stop` and the next
+/// `PreInvocation` (invocation 11) right after the ask is queued. That
+/// is the same turn, not the person answering in the terminal, so the
+/// ask stays open until a new message (invocation 0) arrives.
+#[tokio::test]
+async fn an_agy_ask_stays_open_through_the_rest_of_its_turn() {
+    let (dir, st, _, tm, ask, t0) = setup_ask("agy").await;
+    emit_agy(&dir, "producer", t0 - 60_000, "UserPromptSubmit", 0);
+    emit_agy(&dir, "producer", t0 + 5, "Stop", 10);
+    emit_agy(&dir, "producer", t0 + 6, "UserPromptSubmit", 11);
+    sample_role(&st, &dir, &tm, "producer", "agy", t0 + 50).await;
+    assert!(
+        answered_targets(&dir, "producer").is_empty(),
+        "first sample"
+    );
+
+    emit_agy(&dir, "producer", t0 + 400, "Stop", 11);
+    emit_agy(&dir, "producer", t0 + 600, "UserPromptSubmit", 12);
+    emit_agy(&dir, "producer", t0 + 900, "Stop", 12);
+    sample_role(&st, &dir, &tm, "producer", "agy", t0 + 1_000).await;
+    assert!(
+        answered_targets(&dir, "producer").is_empty(),
+        "later sample"
+    );
+
+    // The person types in the terminal: a new message, invocation 0.
+    emit_agy(&dir, "producer", t0 + 5_000, "UserPromptSubmit", 0);
+    sample_role(&st, &dir, &tm, "producer", "agy", t0 + 5_100).await;
+    assert_eq!(answered_targets(&dir, "producer"), vec![ask]);
 }
