@@ -568,6 +568,13 @@ async fn agy_mid_turn_continuation_keeps_ask_open_until_real_stop_and_human_repl
         );
         assert_eq!(code, ExitCode::SUCCESS);
     };
+    let last_sig_ts = || -> u64 {
+        let text = std::fs::read_to_string(&sig).unwrap();
+        let last = text.lines().last().unwrap();
+        serde_json::from_str::<Value>(last).unwrap()["ts_ms"]
+            .as_u64()
+            .unwrap()
+    };
 
     // Part 1: live #6833 mid-turn sequence after `tell user --ask`.
     run_hook(json!({
@@ -589,7 +596,7 @@ async fn agy_mid_turn_continuation_keeps_ask_open_until_real_stop_and_human_repl
         state: "waiting".into(),
         ..Default::default()
     });
-    sample_role(&st, &dir, &tm, "producer", "agy", now_ms()).await;
+    sample_role(&st, &dir, &tm, "producer", "agy", last_sig_ts() + 1).await;
     assert!(answered_targets(&dir, "producer").is_empty());
 
     // 3ms-class continuation PreInvocation (`invocationNum: 1`) must NOT clear ask.
@@ -604,7 +611,7 @@ async fn agy_mid_turn_continuation_keeps_ask_open_until_real_stop_and_human_repl
         ..Default::default()
     });
     st.work_looked.borrow_mut().clear();
-    sample_role(&st, &dir, &tm, "producer", "agy", now_ms()).await;
+    sample_role(&st, &dir, &tm, "producer", "agy", last_sig_ts() + 2).await;
     assert!(
         answered_targets(&dir, "producer").is_empty(),
         "mid-turn PreInvocation(invocationNum: 1) must not answer open ask"
@@ -626,7 +633,7 @@ async fn agy_mid_turn_continuation_keeps_ask_open_until_real_stop_and_human_repl
         ..Default::default()
     });
     st.work_looked.borrow_mut().clear();
-    sample_role(&st, &dir, &tm, "producer", "agy", now_ms()).await;
+    sample_role(&st, &dir, &tm, "producer", "agy", last_sig_ts() + 5).await;
     assert!(answered_targets(&dir, "producer").is_empty());
 
     // Fast (< 500ms) genuine human terminal reply after Stop answers immediately.
@@ -642,7 +649,7 @@ async fn agy_mid_turn_continuation_keeps_ask_open_until_real_stop_and_human_repl
         ..Default::default()
     });
     st.work_looked.borrow_mut().clear();
-    sample_role(&st, &dir, &tm, "producer", "agy", now_ms()).await;
+    sample_role(&st, &dir, &tm, "producer", "agy", last_sig_ts() + 2).await;
     assert_eq!(answered_targets(&dir, "producer"), vec![ask1]);
 
     // Part 2: `HooksUnavailable` watch fallback + deterministic timing check:

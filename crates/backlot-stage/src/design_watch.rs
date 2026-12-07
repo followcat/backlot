@@ -186,7 +186,8 @@ impl Stage {
                     w.prompt_ts = Some(w.prompt_ts.map_or(ts, |old| old.max(ts)));
                 }
                 if w.tainted || in_flight_send {
-                    w.tainted_saw_working |= work == Work::Working;
+                    w.tainted_saw_working |=
+                        work == Work::Working || (new_prompt && prompt_settled);
                     should_skip_hook = true;
                     if !in_flight_send
                         && waiting_settled

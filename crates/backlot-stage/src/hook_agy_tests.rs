@@ -675,6 +675,26 @@ fn agy_normalization_splits_continuation_pre_invocation_and_post_invocation() {
     );
     assert!(!tail.contains("continuation must not repeat"));
 
+    // snake_case `invocation_num: 1` also splits to ModelStep without advancing prompt signal.
+    std::thread::sleep(Duration::from_millis(2));
+    let out = run_agy(
+        &args,
+        &env,
+        &s.files,
+        r#"{"conversationId":"conv-s6","hookEventName":"PreInvocation","invocation_num":1,"lastUserInput":"snake continuation must not repeat"}"#,
+    );
+    assert!(out.is_empty());
+    let snake_step = last_work(&sig, "conv-s6").unwrap();
+    assert_eq!(snake_step.event, "ModelStep");
+    assert_eq!(snake_step.work(), Some(Work::Working));
+    assert!(snake_step.ts_ms > step.ts_ms);
+    let tail = std::fs::read_to_string(&sig).unwrap();
+    assert_eq!(
+        signals::last_prompt_submit(&tail, "conv-s6").unwrap().ts_ms,
+        first_prompt_ts
+    );
+    assert!(!tail.contains("snake continuation must not repeat"));
+
     std::thread::sleep(Duration::from_millis(2));
     let out = run_agy(
         &args,
