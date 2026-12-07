@@ -186,6 +186,7 @@ impl App {
         self.synthesize_studio_events(self.now());
         self.share_seen();
         self.sync_hollywood_reply_target();
+        self.hollywood_keep_waiting_selection();
         self.reap_exited();
     }
 
