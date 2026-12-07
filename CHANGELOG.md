@@ -17,6 +17,13 @@ v0.1.20), see [hc-tui's changelog](https://github.com/followcat/hc-tui/blob/main
   program (a TUI under test) was stopped by the kernel and the check sat until its timeout: every hc-tui
   `test` check ran out its full 55 minutes. Each check now runs in its own session with no controlling
   terminal.
+- **`backlot metrics` counts an agy turn once.** agy reports a hook before every model call, so its roles'
+  `turns` counted model calls: a director woken 29 times in 8 hours showed 416 turns. Only the first call
+  after each message counts now (older agy lines still count per call).
+- **`status --json` stops repeating settled review findings.** Only the newest review of an open task keeps
+  its findings; earlier and closed reviews keep their verdict and a `findings_count`, a superseded review
+  drops its conclusion, and only the newest delivery's check runs stay. Long studios' output shrinks by a
+  fifth or more; `--full` is unchanged.
 
 ## 0.6.32 — 2026-12-07
 

@@ -8,7 +8,8 @@
 //! the tasks and their deliveries, the open attention and the pending
 //! messages. [`slim`] keeps exactly that and drops pure bookkeeping
 //! history, including each role's multi-note progress trail (the role's
-//! latest `progress` note stays); every dropped field returns under
+//! latest `progress` note stays) and review findings nobody acts on any
+//! more (see [`slim_task`]); every dropped field returns under
 //! `status --json --full`.
 //!
 //! The projection works on the serialized value, never on
@@ -88,6 +89,7 @@ pub fn slim(state: &StudioState, full: bool) -> serde_json::Value {
                 for key in DROPPED_TASK {
                     t.remove(*key);
                 }
+                slim_task(t);
             }
         }
     }
@@ -101,4 +103,60 @@ pub fn slim(state: &StudioState, full: bool) -> serde_json::Value {
         }
     }
     value
+}
+
+/// Task statuses whose reviews are settled: nothing will be reworked.
+const CLOSED_TASK: &[&str] = &["accepted", "abandoned"];
+
+/// Trim a task's review history to what is still worked on. Review
+/// findings were half of a long studio's default JSON (one task with six
+/// rework rounds carried 49 KB), so:
+/// - `reviews`: every review keeps its delivery and verdict. A review a
+///   later one superseded drops its `conclusion` too; the newest keeps
+///   its conclusion, and its `findings` only while the task is open. Left
+///   out findings become `findings_count`.
+/// - `latest_supervision`: a closed task's audit findings become
+///   `findings_count`.
+/// - `checked`: only the newest delivery's check runs stay.
+fn slim_task(task: &mut serde_json::Map<String, serde_json::Value>) {
+    let closed = task
+        .get("status")
+        .and_then(serde_json::Value::as_str)
+        .is_some_and(|s| CLOSED_TASK.contains(&s));
+    if let Some(serde_json::Value::Array(reviews)) = task.get_mut("reviews") {
+        let newest = reviews.len().checked_sub(1);
+        for (i, review) in reviews.iter_mut().enumerate() {
+            if Some(i) != newest {
+                if let Some(r) = review.as_object_mut() {
+                    r.remove("conclusion");
+                }
+                count_findings(review);
+            } else if closed {
+                count_findings(review);
+            }
+        }
+    }
+    if closed && let Some(sup) = task.get_mut("latest_supervision") {
+        count_findings(sup);
+    }
+    if let Some(serde_json::Value::Array(runs)) = task.get_mut("checked") {
+        let delivery =
+            |r: &serde_json::Value| r.get("delivery").and_then(serde_json::Value::as_u64);
+        if let Some(newest) = runs.iter().filter_map(delivery).max() {
+            runs.retain(|r| delivery(r).is_none_or(|d| d == newest));
+        }
+    }
+}
+
+/// Replace a non-empty `findings` list with its `findings_count`.
+fn count_findings(value: &mut serde_json::Value) {
+    let Some(obj) = value.as_object_mut() else {
+        return;
+    };
+    let n = match obj.get("findings") {
+        Some(serde_json::Value::Array(items)) if !items.is_empty() => items.len(),
+        _ => return,
+    };
+    obj.remove("findings");
+    obj.insert("findings_count".into(), n.into());
 }

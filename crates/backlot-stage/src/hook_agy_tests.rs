@@ -118,6 +118,51 @@ fn agy_normalization_maps_events_and_filters_by_conversation() {
 }
 
 #[test]
+fn agy_signal_lines_keep_the_invocation_number() {
+    let (s, env) = scratch();
+    let sig = s.files.join("signals.jsonl");
+    let args = vec![
+        "--runner".into(),
+        "agy".into(),
+        "--file".into(),
+        sig.to_string_lossy().into_owned(),
+    ];
+    for (event, n) in [
+        ("PreInvocation", 0),
+        ("PostInvocation", 0),
+        ("PreInvocation", 1),
+    ] {
+        let body = format!(
+            r#"{{"conversationId":"conv-1","hookEventName":"{event}","invocationNum":{n},"initialNumSteps":3}}"#
+        );
+        assert!(run_agy(&args, &env, &s.files, &body).is_empty());
+    }
+    let lines: Vec<serde_json::Value> = std::fs::read_to_string(&sig)
+        .unwrap()
+        .lines()
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect();
+    let got: Vec<(&str, u64)> = lines
+        .iter()
+        .map(|v| {
+            (
+                v["event"].as_str().unwrap(),
+                v["invocation"].as_u64().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        got,
+        [
+            ("UserPromptSubmit", 0),
+            ("Stop", 0),
+            ("UserPromptSubmit", 1)
+        ]
+    );
+    assert!(lines.iter().all(|v| v.get("initialNumSteps").is_none()));
+}
+
+#[test]
 fn agy_pre_tool_use_refuses_outward_command_records_once_and_allows_safe_calls() {
     let (s, mut env) = scratch();
     let cast = fixture(&s, "cast.toml", CAST_TOML);

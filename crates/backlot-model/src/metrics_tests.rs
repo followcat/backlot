@@ -248,6 +248,11 @@ fn calls_classification_buckets_percentiles_and_remote_handling() {
         r#"{"ts_ms":2700,"event":"Stop"}"#,
         r#"{"ts_ms":2701,"event":"Stop"}"#,
         r#"{"ts_ms":2800,"event":"PostToolUse"}"#,
+        // agy: one turn of three model calls, then the next message.
+        r#"{"ts_ms":2900,"event":"UserPromptSubmit","invocation":0}"#,
+        r#"{"ts_ms":2901,"event":"UserPromptSubmit","invocation":1}"#,
+        r#"{"ts_ms":2902,"event":"UserPromptSubmit","invocation":2}"#,
+        r#"{"ts_ms":2950,"event":"UserPromptSubmit","invocation":0}"#,
         "",
         "{corrupt trailing line",
     ];
@@ -261,7 +266,7 @@ fn calls_classification_buckets_percentiles_and_remote_handling() {
         }
     }
     assert_eq!(calls, 2);
-    assert_eq!(turns, 1);
+    assert_eq!(turns, 3);
     assert_eq!(classify_signal_line(lines[0], Some(1500)), None);
     assert_eq!(
         classify_signal_line(lines[1], Some(2000)),

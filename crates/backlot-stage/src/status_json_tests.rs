@@ -364,6 +364,102 @@ fn status_json_default_is_under_the_byte_bound() {
     );
 }
 
+/// Review findings stay only where they are still worked on: the newest
+/// review of an open task. Settled reviews keep their verdict and a
+/// `findings_count`, superseded ones lose their conclusion, old
+/// deliveries' check runs go; `--full` keeps everything, and the default
+/// still reads back as a state.
+#[test]
+fn settled_review_findings_are_counted_not_repeated() {
+    use backlot_model::event::{Cause, Verdict};
+    let (scratch, env) = scratch();
+    let dir = studio_dir(&scratch.dir, "acme-shop");
+    fs::create_dir_all(&dir).unwrap();
+    let f = |id: &str| tk::finding(id, Cause::Unattributed);
+    let kinds = vec![
+        ("user", tk::studio_kind()),
+        ("director", tk::task_created("t1", "feature", 1)),
+        ("director", tk::cast("t1", "actor-a", "a")),
+        ("actor-t1-c1", tk::delivered("t1", 1, "a", 1)),
+        (
+            "director",
+            tk::reviewed("t1", 1, Verdict::ChangesRequested, vec![f("D1"), f("D2")]),
+        ),
+        ("actor-t1-c1", tk::delivered("t1", 2, "a", 1)),
+        (
+            "director",
+            tk::reviewed("t1", 2, Verdict::Accepted, vec![f("D3")]),
+        ),
+        ("director", tk::task_created("t2", "feature", 1)),
+        ("director", tk::cast("t2", "actor-a", "a")),
+        ("actor-t2-c1", tk::delivered("t2", 1, "a", 1)),
+        (
+            "director",
+            tk::reviewed("t2", 1, Verdict::ChangesRequested, vec![f("D4")]),
+        ),
+        ("actor-t2-c1", tk::delivered("t2", 2, "a", 1)),
+        (
+            "director",
+            tk::reviewed("t2", 2, Verdict::ChangesRequested, vec![f("D5"), f("D6")]),
+        ),
+    ];
+    let log: Vec<_> = kinds
+        .into_iter()
+        .enumerate()
+        .map(|(i, (role, kind))| tk::ev(i as u64 + 1, role, kind))
+        .collect();
+    write_log(&dir, &log);
+
+    let slim = parse(&env, "status --json");
+    let reviews =
+        |v: &serde_json::Value, t: &str| v["tasks"][t]["reviews"].as_array().unwrap().clone();
+    let counts = |rs: &[serde_json::Value]| -> Vec<(Option<usize>, Option<u64>)> {
+        rs.iter()
+            .map(|r| {
+                (
+                    r.get("findings").and_then(|f| f.as_array()).map(Vec::len),
+                    r["findings_count"].as_u64(),
+                )
+            })
+            .collect()
+    };
+    let t1 = reviews(&slim, "t1");
+    assert_eq!(
+        counts(&t1),
+        [(None, Some(2)), (None, Some(1))],
+        "accepted task: all counted"
+    );
+    assert_eq!(t1[1]["verdict"], "accepted");
+    assert!(
+        t1[0].get("conclusion").is_none(),
+        "superseded review: no conclusion"
+    );
+    assert!(
+        t1[1]["conclusion"].is_string(),
+        "newest review keeps its conclusion"
+    );
+    let t2 = reviews(&slim, "t2");
+    assert_eq!(
+        counts(&t2),
+        [(None, Some(1)), (Some(2), None)],
+        "open task keeps its newest findings"
+    );
+
+    let full = parse(&env, "status --json --full");
+    assert!(reviews(&full, "t1")[0]["conclusion"].is_string());
+    assert_eq!(
+        counts(&reviews(&full, "t1")),
+        [(Some(2), None), (Some(1), None)]
+    );
+    assert_eq!(
+        counts(&reviews(&full, "t2")),
+        [(Some(1), None), (Some(2), None)]
+    );
+
+    let state: backlot_model::state::StudioState = serde_json::from_value(slim).unwrap();
+    assert_eq!(state.tasks.len(), 2);
+}
+
 /// `--full` needs `--json`: the flag shapes the JSON only.
 #[test]
 fn full_without_json_is_a_usage_error() {

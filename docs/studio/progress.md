@@ -28,8 +28,12 @@
     `disputed_audits`) and per-role history (`recent_progress`, the newest-note trail, and `losses`,
     the crash-loop history), while each role keeps its latest `progress` note and its current shape
     (`live`, `closed`, `actor`, `session_id`). `latest_supervision` and `pending_supervision` stay:
-    they say whether a task still waits on an audit. Every dropped key is `#[serde(default)]` on the
-    type, so the
+    they say whether a task still waits on an audit. Settled review findings are counted, not repeated:
+    each review keeps its delivery and verdict, a review a later one superseded drops its
+    `conclusion`, only the newest review of an open task keeps `findings`, the other reviews and a
+    closed (`accepted`/`abandoned`) task's `latest_supervision` carry `findings_count` instead, and
+    `checked` keeps only the newest delivery's runs. Every dropped key is
+    `#[serde(default)]` on the type, so the
     projection still deserialises back into `StudioState` (the panel's path); a test proves the
     round trip. `--full` returns today's complete state, applied to both `status --json` and
     `status --all --json`. `--full` requires `--json` (a usage error otherwise).
