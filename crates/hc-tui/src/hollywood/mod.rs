@@ -195,6 +195,11 @@ pub(crate) struct Hollywood {
     pub last_upper: Option<Target>,
     /// Last focused row in `Lower`, restored when switching back.
     pub last_lower: Option<Target>,
+    /// The selected waiting row's position among the waiting rows,
+    /// kept while it is on screen: when that row retires (a card
+    /// applied or cancelled, an ask answered) the row now at this
+    /// position takes the selection.
+    pub waiting_pos: Option<usize>,
     /// Focused action chip within the selected `Wait` row (`None` uses
     /// `items::default_chip_index` so `allow y` / `show ↵` starts focused).
     pub chip_index: Option<usize>,
@@ -271,6 +276,7 @@ impl Hollywood {
             section: Section::default(),
             last_upper: None,
             last_lower: None,
+            waiting_pos: None,
             chip_index: None,
             frame_scroll: 0,
             scroll: 0,

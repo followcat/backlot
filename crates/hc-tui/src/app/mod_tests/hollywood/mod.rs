@@ -14,6 +14,7 @@ mod keys;
 mod liveness;
 mod menu;
 mod mouse;
+mod next_card;
 mod opening;
 mod ready_hold;
 mod reply_target;
