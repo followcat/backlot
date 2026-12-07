@@ -362,18 +362,24 @@ async fn real_hollywood_oversees_two_studios() {
         .filter(|e| e["kind"] == "role.state" && (e["state"] == "lost" || e["state"] == "resumed"))
         .count();
     assert_eq!(moved, 0, "a stage-only restart recorded a loss");
-    let sends = hledger(&state)
-        .into_iter()
+    // Each recorded send is delivered at most once. Counting every
+    // delivery against the file sends raced the plain `tell hollywood`
+    // lines, whose deliveries land on their own clock.
+    let hw_events = hledger(&state);
+    for send in hw_events
+        .iter()
         .filter(|e| e["kind"] == "message.sent" && e["file"].is_string())
-        .count();
-    let delivered = hledger(&state)
-        .into_iter()
-        .filter(|e| e["kind"] == "message.delivered")
-        .count();
-    assert!(
-        delivered <= sends,
-        "a send repeated past its record: {delivered} > {sends}"
-    );
+    {
+        let delivered = hw_events
+            .iter()
+            .filter(|e| e["kind"] == "message.delivered" && e["target"] == send["seq"])
+            .count();
+        assert!(
+            delivered <= 1,
+            "send #{} repeated past its record: delivered {delivered} times",
+            send["seq"]
+        );
+    }
 
     // A studio-new card: the draft re-validates, `studio.created`
     // lands with the cast in place, and the producer's first
