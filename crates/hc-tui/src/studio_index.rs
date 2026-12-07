@@ -52,8 +52,6 @@ pub(crate) struct Machine {
     /// `None` is this core.
     pub(crate) machine: Option<String>,
     pub(crate) stage_running: bool,
-    /// This machine's parsed `backlot` document answered.
-    pub(crate) has_summary: bool,
 }
 
 #[derive(Debug, Default)]
@@ -149,10 +147,12 @@ impl StudioIndex {
         }
     }
 
-    /// The machines that want a fetch now: whose stage is down or which
-    /// published no document, and whose cached list is absent, older
-    /// than [`REFRESH_EVERY`], or was fetched under another stage state.
-    /// Every returned machine is marked in flight.
+    /// The machines that want a fetch now: every machine whose cached
+    /// list is absent, older than [`REFRESH_EVERY`], or was fetched
+    /// under another stage state — a running stage too, since its
+    /// document drops finished studios to stay small and the ledger
+    /// list is then the only place they show. Every returned machine
+    /// is marked in flight.
     pub(crate) fn want(&mut self, now: Instant, machines: &[Machine]) -> Vec<Option<String>> {
         let mut out = Vec::new();
         for machine in machines {
@@ -161,9 +161,6 @@ impl StudioIndex {
                 // The stage changed since the answer: it is stale.
                 entry.last_stage = Some(machine.stage_running);
                 entry.fetched = None;
-            }
-            if machine.stage_running && machine.has_summary {
-                continue;
             }
             if entry.inflight {
                 continue;
@@ -282,11 +279,10 @@ pub(crate) fn parse_archived(text: &str) -> Result<Vec<ArchivedStudio>, String> 
 mod tests {
     use super::*;
 
-    fn machine(name: Option<&str>, stage_running: bool, has_summary: bool) -> Machine {
+    fn machine(name: Option<&str>, stage_running: bool) -> Machine {
         Machine {
             machine: name.map(str::to_owned),
             stage_running,
-            has_summary,
         }
     }
 
@@ -324,7 +320,7 @@ mod tests {
     fn a_stage_down_machine_is_asked_at_once_then_every_thirty_seconds() {
         let mut index = StudioIndex::default();
         let now = Instant::now();
-        let rows = [machine(None, false, true)];
+        let rows = [machine(None, false)];
         assert_eq!(index.want(now, &rows), vec![None]);
         assert!(index.inflight(None), "asked");
         // In flight — a second pass does not ask again.
@@ -341,27 +337,37 @@ mod tests {
     }
 
     #[test]
-    fn a_stage_that_comes_up_stops_the_asking() {
+    fn a_running_stage_is_asked_too() {
+        // Its document drops finished studios to stay small: only the
+        // ledger list still names them.
         let mut index = StudioIndex::default();
         let now = Instant::now();
-        let rows = [machine(Some("host-b"), true, true)];
-        assert!(index.want(now, &rows).is_empty(), "a live stage needs none");
+        let rows = [machine(Some("host-b"), true)];
+        assert_eq!(index.want(now, &rows), vec![Some("host-b".to_owned())]);
     }
 
     #[test]
     fn a_stage_change_invalidates_the_cached_list() {
         let mut index = StudioIndex::default();
         let now = Instant::now();
-        let down = [machine(Some("host-b"), false, false)];
+        let down = [machine(Some("host-b"), false)];
         let wanted = index.want(now, &down);
         assert_eq!(wanted, vec![Some("host-b".to_owned())]);
         index.note_reply(Some("host-b".into()), false, now, Ok(HOST_B));
         // Still down: the fresh answer stands.
         assert!(index.want(now + Duration::from_secs(5), &down).is_empty());
-        // Up with a document: no ask, and the stored state is marked
-        // stale for later.
-        let up = [machine(Some("host-b"), true, true)];
-        assert!(index.want(now + Duration::from_secs(6), &up).is_empty());
+        // Up with a document: the stage changed under the answer — ask.
+        let up = [machine(Some("host-b"), true)];
+        assert_eq!(
+            index.want(now + Duration::from_secs(6), &up),
+            vec![Some("host-b".to_owned())]
+        );
+        index.note_reply(
+            Some("host-b".into()),
+            true,
+            now + Duration::from_secs(6),
+            Ok(HOST_B),
+        );
         // Down again at once: the stage changed under the answer — ask.
         assert_eq!(
             index.want(now + Duration::from_secs(7), &down),

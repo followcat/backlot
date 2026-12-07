@@ -342,6 +342,18 @@ impl App {
                 self.hw_switch_open(self.hw_switch_prefer_alternative());
             }
             StudioAct::FocusHollywood => self.hollywood_focus_terminal(),
+            StudioAct::Shelf => self.open_shelf_menu(),
+            StudioAct::ShelfEntry(index) => match menu.shelf.get(usize::from(index)) {
+                Some(crate::studio_menu::ShelfEntry::Finished(key)) => {
+                    let finished = self.finished_studio_menu(key);
+                    let point = self.pane_menu_point();
+                    self.open_studio_menu(finished, point);
+                }
+                Some(crate::studio_menu::ShelfEntry::Archived { machine, .. }) => {
+                    self.open_archived(machine.clone());
+                }
+                None => {}
+            },
             StudioAct::ReportShow => {
                 if let (Some(key), crate::studio_menu::MenuKind::StudioTalk(seq), Some(file)) =
                     (&menu.studio, menu.kind, menu.talk_file.as_deref())

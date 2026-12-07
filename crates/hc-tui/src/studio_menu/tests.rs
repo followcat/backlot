@@ -315,12 +315,16 @@ fn every_items_key_hint_is_unique_within_its_menu() {
         compact_tokens: None,
     };
     let unconfigured = labels(&StudioMenu::hollywood_title(None));
-    assert_eq!(unconfigured, vec!["Switch agent…"]);
+    assert_eq!(
+        unconfigured,
+        vec!["Switch agent…", "Finished & archived studios…"]
+    );
     let configured = labels(&StudioMenu::hollywood_title(Some(&cfg)));
     assert_eq!(
         configured,
         vec![
             "Switch agent…",
+            "Finished & archived studios…",
             "Focus Hollywood terminal",
             "Restart Hollywood",
         ]
