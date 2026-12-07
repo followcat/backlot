@@ -159,13 +159,21 @@ pub fn tell_holds(state: &StudioState, role: &str) -> bool {
 }
 
 /// A parked fixed seat's wake condition: any undelivered, undropped
-/// message addressed to it, from anyone. After delivery the seat stays
-/// wanted until the role writes to the ledger again; a newer queued
-/// message keeps it up in either case.
+/// message addressed to it, from anyone, queued after the park. After
+/// delivery the seat stays wanted until the role writes to the ledger
+/// again; a newer queued message keeps it up in either case. Messages
+/// from before the park never wake a seat: parking waits for every
+/// message to be delivered, and a role that read one without writing
+/// must not be woken by it again.
 pub fn park_message_holds(state: &StudioState, role: &str) -> bool {
+    let parked_seq = state.parked.as_ref().map_or(0, |p| p.seq);
     let mut undelivered = false;
     let mut latest_delivered_ms = 0u64;
-    for m in state.messages.iter().filter(|m| m.to == role && !m.dropped) {
+    for m in state
+        .messages
+        .iter()
+        .filter(|m| m.to == role && !m.dropped && m.seq > parked_seq)
+    {
         if !m.delivered {
             undelivered = true;
         } else {

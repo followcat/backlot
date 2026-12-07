@@ -300,6 +300,40 @@ fn parked_wakes_only_the_addressed_fixed_seat_for_any_message() {
 }
 
 #[test]
+fn a_message_delivered_before_the_park_does_not_wake_its_seat() {
+    // The producer read a notice and wrote nothing after it; the studio
+    // then went quiet and parked. That old delivery is not a wake.
+    let mut events = ready_events();
+    events.push(ev(
+        3,
+        "user",
+        EventKind::MessageQueued {
+            to: "producer".into(),
+            file: Some("messages/3.md".into()),
+            purpose: None,
+            source_seq: None,
+            about: None,
+            for_role: None,
+        },
+    ));
+    events.push(ev(4, "stage", EventKind::MessageDelivered { target: 3 }));
+    events.push(ev(
+        5,
+        "stage",
+        EventKind::StudioParked {
+            quiet_since_ms: Some(4_000),
+            reason: None,
+        },
+    ));
+    events.push(ev(6, "stage", started("producer", "sess-p")));
+    events.push(ev(7, "stage", closed("producer")));
+    let state = replay(&events);
+    assert!(!crate::wanted::park_message_holds(&state, "producer"));
+    let wanted = crate::wanted::wanted_roles(&state);
+    assert!(!wanted.iter().any(|w| w.role == "producer"), "{wanted:?}");
+}
+
+#[test]
 fn park_events_round_trip_and_old_created_events_default_idle_config() {
     for kind in [
         EventKind::StudioParked {
