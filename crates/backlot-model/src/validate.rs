@@ -102,11 +102,20 @@ pub fn validate(state: &StudioState, new: &NewEvent) -> Result<(), Refusal> {
     }
     crate::roles::check(state, new)?;
     match &new.kind {
-        EventKind::StudioCreated { compaction, .. } => {
+        EventKind::StudioCreated {
+            compaction,
+            park_after_s,
+            ..
+        } => {
             if state.studio.is_some() {
                 return Err(Refusal::StudioExists);
             }
             crate::compaction::validate_map(compaction)?;
+            if !crate::park::validate_park_after_s(*park_after_s) {
+                return Err(Refusal::CastBadParkAfter {
+                    seconds: *park_after_s,
+                });
+            }
             Ok(())
         }
         // A cast change after creation: the studio exists and is not
@@ -128,29 +137,38 @@ pub fn validate(state: &StudioState, new: &NewEvent) -> Result<(), Refusal> {
             task_budget_s,
             limits,
             compaction,
+            park_after_s,
             max_actors,
             push,
             design_gate,
             ..
-        } => crate::cast::check_runnable(
-            state,
-            &crate::cast::CastSettings {
-                roles: roles.as_ref().clone(),
-                candidates: candidates.clone(),
-                rework_cap: *rework_cap,
-                stall_limit_s: *stall_limit_s,
-                nudge_after_s: *nudge_after_s,
-                escalate_after_s: *escalate_after_s,
-                check_env: check_env.clone(),
-                checks: checks.clone(),
-                task_budget_s: *task_budget_s,
-                limits: limits.clone(),
-                compaction: compaction.clone(),
-                max_actors: *max_actors,
-                push: push.clone(),
-                design_gate: *design_gate,
-            },
-        ),
+        } => {
+            if !crate::park::validate_park_after_s(*park_after_s) {
+                return Err(Refusal::CastBadParkAfter {
+                    seconds: *park_after_s,
+                });
+            }
+            crate::cast::check_runnable(
+                state,
+                &crate::cast::CastSettings {
+                    roles: roles.as_ref().clone(),
+                    candidates: candidates.clone(),
+                    rework_cap: *rework_cap,
+                    stall_limit_s: *stall_limit_s,
+                    nudge_after_s: *nudge_after_s,
+                    escalate_after_s: *escalate_after_s,
+                    check_env: check_env.clone(),
+                    checks: checks.clone(),
+                    task_budget_s: *task_budget_s,
+                    limits: limits.clone(),
+                    compaction: compaction.clone(),
+                    park_after_s: *park_after_s,
+                    max_actors: *max_actors,
+                    push: push.clone(),
+                    design_gate: *design_gate,
+                },
+            )
+        }
         EventKind::StudioConverted {
             workspace,
             name,
@@ -768,6 +786,26 @@ pub fn validate(state: &StudioState, new: &NewEvent) -> Result<(), Refusal> {
                     role: role.clone(),
                     why: user_owned_why(attn),
                 });
+            }
+            Ok(())
+        }
+        EventKind::StudioParked { .. } => {
+            require_studio(state)?;
+            if state.finished.is_some() {
+                return Err(Refusal::AlreadyFinished);
+            }
+            if state.parked.is_some() {
+                return Err(Refusal::AlreadyParked);
+            }
+            if let Some(blocker) = crate::park::ledger_blockers(state).first() {
+                return Err(Refusal::ParkBlocked(blocker.detail.clone()));
+            }
+            Ok(())
+        }
+        EventKind::StudioUnparked { .. } => {
+            require_studio(state)?;
+            if state.parked.is_none() {
+                return Err(Refusal::NotParked);
             }
             Ok(())
         }

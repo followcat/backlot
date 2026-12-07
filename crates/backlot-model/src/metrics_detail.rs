@@ -286,6 +286,48 @@ pub(crate) fn merge_rule_counts(
     }
 }
 
+/// Fold parked time and wake count. `parked_ms` is studio time parked in
+/// the window; `park_wakes` counts fixed-seat resumes that happened while
+/// the studio was still parked (a wake-on-tell, not the unpark restart).
+pub(crate) fn compute_parking(
+    state: &StudioState,
+    events: &[crate::event::Event],
+    since_ms: Option<u64>,
+    now_ms: u64,
+) -> (u64, usize) {
+    let win_start = since_ms.unwrap_or(0);
+    let end_cap = state
+        .finished
+        .as_ref()
+        .map_or(now_ms, |f| now_ms.min(f.ts_ms));
+    let mut parked_ms = 0u64;
+    for ep in &state.parks {
+        let start = ep.since_ms.max(win_start);
+        let end = ep.unparked_ms.unwrap_or(end_cap).min(end_cap);
+        parked_ms += end.saturating_sub(start);
+    }
+    let mut parked = false;
+    let mut park_wakes = 0usize;
+    for e in events {
+        match &e.kind {
+            crate::event::EventKind::StudioParked { .. } => parked = true,
+            crate::event::EventKind::StudioUnparked { .. }
+            | crate::event::EventKind::StudioFinished { .. }
+            | crate::event::EventKind::StudioReopened { .. } => parked = false,
+            crate::event::EventKind::RoleStarted { role, .. }
+            | crate::event::EventKind::RoleResumed { role, .. }
+                if parked
+                    && matches!(role.as_str(), "producer" | "director")
+                    && in_window(e.ts_ms, since_ms) =>
+            {
+                park_wakes += 1;
+            }
+            _ => {}
+        }
+    }
+    (parked_ms, park_wakes)
+}
+
 /// Fold explicit `studio.halted` / `studio.resumed` episodes in the window.
 /// Still-open halts bound duration at `min(finished_ts, now_ms)`.
 pub(crate) fn compute_halts(

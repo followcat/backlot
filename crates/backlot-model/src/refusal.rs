@@ -252,6 +252,16 @@ pub enum Refusal {
         kind: String,
         tokens: u32,
     },
+    /// `[idle] park_after_s` is neither zero nor a real quiet window.
+    CastBadParkAfter {
+        seconds: u32,
+    },
+    /// `studio.parked` while the studio is already parked.
+    AlreadyParked,
+    /// `studio.unparked` or `studio unpark` with no parked mark to clear.
+    NotParked,
+    /// A park request saw ledger-visible work in flight.
+    ParkBlocked(String),
     /// A `role.progress` text that is empty, too long, or holds control characters.
     BadProgress(String),
     /// An invalid `outward.requested` or `outward.completed` payload.
@@ -597,6 +607,15 @@ impl fmt::Display for Refusal {
                 crate::compaction::MIN_COMPACT_TOKENS,
                 crate::compaction::MAX_COMPACT_TOKENS,
             ),
+            Refusal::CastBadParkAfter { seconds } => write!(
+                f,
+                "idle.park_after_s must be 0 or between {} and {} (got {seconds})",
+                crate::park::MIN_PARK_AFTER_S,
+                crate::park::MAX_PARK_AFTER_S,
+            ),
+            Refusal::AlreadyParked => write!(f, "the studio is already parked"),
+            Refusal::NotParked => write!(f, "the studio is not parked"),
+            Refusal::ParkBlocked(why) => write!(f, "cannot park while {why}"),
             Refusal::BadProgress(msg)
             | Refusal::InvalidOutward(msg)
             | Refusal::InvalidDesign(msg)

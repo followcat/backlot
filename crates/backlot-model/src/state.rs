@@ -54,6 +54,10 @@ pub struct StudioConfig {
     /// Role kind → compaction threshold in tokens (`[compaction]`).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub compaction: BTreeMap<String, u32>,
+    /// Seconds of quiet before the stage parks the idle fixed seats;
+    /// zero disables automatic parking.
+    #[serde(default = "crate::park::default_park_after_s")]
+    pub park_after_s: u32,
     /// At most this many actors live at once; fixed roles never count.
     #[serde(default = "default_max_actors")]
     pub max_actors: u32,
@@ -510,6 +514,10 @@ pub struct RoleState {
     /// are kept. A later `role.started`/`role.resumed` clears it.
     #[serde(default)]
     pub closed: bool,
+    /// Why the current closed state was recorded (`role.closed`).
+    /// Rebuilt from the ledger; old serialized states simply lack it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub close_reason: Option<String>,
     /// `role.reopen` asked for this closed person back (R19): the
     /// stage keeps it desired with a resume until `role.release` or
     /// `role.closed` clears the hold. A resumed role stays held — the
@@ -933,6 +941,12 @@ pub struct StudioState {
     /// by `studio.unheld`, or when the studio finishes.
     #[serde(default, skip_serializing_if = "crate::event::is_false")]
     pub held: bool,
+    /// The active parked mark (`studio.parked`); independent of `held`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parked: Option<crate::park::ParkedRecord>,
+    /// Chronological park/unpark episodes for metrics and audit.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub parks: Vec<crate::park::ParkEpisode>,
     /// Every known event `seq` seen in this ledger, rebuilt on replay.
     #[serde(skip)]
     pub event_seqs: std::collections::BTreeSet<u64>,

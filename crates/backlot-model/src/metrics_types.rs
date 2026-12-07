@@ -135,6 +135,10 @@ pub struct StudioMetrics {
     pub hollywood: HollywoodMetrics,
     pub timing: StudioTimingMetrics,
     pub halts: HaltMetrics,
+    /// Milliseconds the studio spent parked in the window.
+    pub parked_ms: u64,
+    /// Role wakes while the studio stayed parked in the window.
+    pub park_wakes: usize,
     /// `None` when signal files are unavailable (e.g. a remote machine studio).
     pub calls: Option<StudioCallsMetrics>,
     /// `None` when usage files are unavailable (e.g. a remote machine studio).
@@ -164,6 +168,10 @@ pub struct AggregateMetrics {
     pub hollywood: HollywoodMetrics,
     pub timing: AggregateTimingMetrics,
     pub halts: HaltMetrics,
+    /// Milliseconds the studio spent parked in the window.
+    pub parked_ms: u64,
+    /// Role wakes while the studio stayed parked in the window.
+    pub park_wakes: usize,
     /// `None` when no studio has available signals and Hollywood signals are excluded.
     pub calls: Option<AggregateCallsMetrics>,
     /// `None` when no studio has available usage files.

@@ -51,6 +51,7 @@ fn seed_state() -> StudioState {
         task_budget_s: None,
         limits: BTreeMap::new(),
         compaction: BTreeMap::new(),
+        park_after_s: crate::park::default_park_after_s(),
         max_actors: 2,
         push: PushPolicy {
             protected_branches: vec!["main".into()],

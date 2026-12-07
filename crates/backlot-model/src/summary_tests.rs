@@ -1368,6 +1368,7 @@ fn summary_exposes_current_requirement_file_when_present() {
         task_budget_s: None,
         limits: BTreeMap::new(),
         compaction: BTreeMap::new(),
+        park_after_s: crate::park::default_park_after_s(),
         max_actors: crate::event::default_max_actors(),
         push: Default::default(),
         design_gate: crate::event::DesignGate::Off,

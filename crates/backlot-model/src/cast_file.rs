@@ -30,6 +30,8 @@ pub fn to_toml(s: &CastSettings) -> String {
             let _ = writeln!(out, "{runner} = {cap}");
         }
     }
+    out.push_str("\n[idle]\n");
+    let _ = writeln!(out, "park_after_s = {}", s.park_after_s);
     if !s.compaction.is_empty() {
         out.push_str("\n[compaction]\n");
         for (kind, tokens) in &s.compaction {

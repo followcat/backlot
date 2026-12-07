@@ -270,6 +270,9 @@ pub const RECOVERED: &str = "recovered";
 /// start that follows: one deliberate stop, never counted as a loss.
 pub const RESTARTED: &str = "restarted";
 
+/// `role.closed` reason for a fixed seat the stage or person parked.
+pub use crate::park::PARKED;
+
 /// `message.dropped` reason when queued mail targets an actor whose
 /// session has closed for good (finished, abandoned, closed, or
 /// replaced) with no resume and no live terminal for that actor id.
@@ -572,6 +575,10 @@ pub enum EventKind {
         /// absent kinds use built-in defaults in stage launch plans.
         #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
         compaction: BTreeMap<String, u32>,
+        /// Seconds of quiet before the stage parks the idle fixed seats;
+        /// zero disables automatic parking.
+        #[serde(default = "crate::park::default_park_after_s")]
+        park_after_s: u32,
         /// The studio-wide actor cap: at most this many actors live at
         /// once, fixed roles never counting. Absent on logs that
         /// predate the field reads as [`default_max_actors`].
@@ -621,6 +628,10 @@ pub enum EventKind {
         limits: BTreeMap<String, u32>,
         #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
         compaction: BTreeMap<String, u32>,
+        /// Seconds of quiet before the stage parks the idle fixed seats;
+        /// zero disables automatic parking.
+        #[serde(default = "crate::park::default_park_after_s")]
+        park_after_s: u32,
         /// The studio-wide actor cap; see [`StudioCreated`]'s.
         #[serde(default = "default_max_actors")]
         max_actors: u32,
@@ -1239,6 +1250,26 @@ pub enum EventKind {
     /// `studio.unheld`: clear `studio.held` immediately. User or Hollywood only.
     #[serde(rename = "studio.unheld")]
     StudioUnheld {},
+    /// `studio.parked`: the fixed seats were deliberately closed while
+    /// the studio was quiet. `quiet_since_ms` is the measured quiet
+    /// window's start for the stage's automatic park; manual parks may
+    /// omit it and carry `reason` instead.
+    #[serde(rename = "studio.parked")]
+    StudioParked {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        quiet_since_ms: Option<u64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reason: Option<String>,
+    },
+    /// `studio.unparked`: producer and director are wanted as fixed
+    /// seats again. `cause` names the ledger condition that ended the
+    /// park (`task.created`, `next step`, `manual`, ...).
+    #[serde(rename = "studio.unparked")]
+    StudioUnparked {
+        cause: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reason: Option<String>,
+    },
     /// `target` is the seq of the event being corrected; `set` holds
     /// the changed fields. The earlier event stays in the log.
     #[serde(rename = "correction")]
@@ -1353,6 +1384,8 @@ impl EventKind {
             EventKind::DisputeDecided { .. } => "dispute.decided",
             EventKind::StudioHeld { .. } => "studio.held",
             EventKind::StudioUnheld { .. } => "studio.unheld",
+            EventKind::StudioParked { .. } => "studio.parked",
+            EventKind::StudioUnparked { .. } => "studio.unparked",
             EventKind::Correction { .. } => "correction",
             EventKind::Unknown { .. } => "unknown",
         }

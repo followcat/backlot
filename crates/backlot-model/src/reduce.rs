@@ -15,6 +15,18 @@ fn bump_stage_touch(state: &mut StudioState, role: &str, seq: u64) {
     *entry = (*entry).max(seq);
 }
 
+fn close_park(state: &mut StudioState, seq: u64, by: &str, ts_ms: u64, cause: &str) {
+    if state.parked.take().is_some()
+        && let Some(ep) = state.parks.last_mut()
+        && ep.unparked_seq.is_none()
+    {
+        ep.unparked_seq = Some(seq);
+        ep.unparked_by = Some(by.into());
+        ep.unparked_ms = Some(ts_ms);
+        ep.unparked_cause = Some(cause.into());
+    }
+}
+
 /// Fold one event into the state. Total: a line that would have been
 /// refused at append time is skipped rather than panicking on replay.
 pub fn apply(state: &mut StudioState, event: &Event) {
@@ -64,6 +76,7 @@ pub fn apply(state: &mut StudioState, event: &Event) {
             task_budget_s,
             limits,
             compaction,
+            park_after_s,
             max_actors,
             push,
             design_gate,
@@ -87,6 +100,7 @@ pub fn apply(state: &mut StudioState, event: &Event) {
                 task_budget_s: *task_budget_s,
                 limits: limits.clone(),
                 compaction: compaction.clone(),
+                park_after_s: *park_after_s,
                 max_actors: *max_actors,
                 push: push.clone(),
                 design_gate: *design_gate,
@@ -126,6 +140,7 @@ pub fn apply(state: &mut StudioState, event: &Event) {
             task_budget_s,
             limits,
             compaction,
+            park_after_s,
             max_actors,
             push,
             design_gate,
@@ -143,6 +158,7 @@ pub fn apply(state: &mut StudioState, event: &Event) {
                 cfg.task_budget_s = *task_budget_s;
                 cfg.limits = limits.clone();
                 cfg.compaction = compaction.clone();
+                cfg.park_after_s = *park_after_s;
                 cfg.max_actors = *max_actors;
                 // The knobs come from the event; the recorded remote
                 // URLs are facts from the bound repository and stay.
@@ -247,6 +263,7 @@ pub fn apply(state: &mut StudioState, event: &Event) {
             let entry = state.roles.entry(role.clone()).or_default();
             entry.live = true;
             entry.closed = false;
+            entry.close_reason = None;
             entry.since_ms = ts;
             entry.session_seq = seq;
             // The prompt a start or resume rendered is the role's latest
@@ -325,6 +342,7 @@ pub fn apply(state: &mut StudioState, event: &Event) {
             let entry = state.roles.entry(role.clone()).or_default();
             entry.live = false;
             entry.closed = true;
+            entry.close_reason = reason.clone();
             entry.held = false;
             entry.since_ms = ts;
             // The stop a restart asked for carries the request on: the
@@ -985,6 +1003,7 @@ pub fn apply(state: &mut StudioState, event: &Event) {
         }
         EventKind::StudioFinished { reason } => {
             state.held = false;
+            close_park(state, seq, &event.by.role, ts, "studio.finished");
             state.finished = Some(FinishRecord {
                 seq,
                 reason: reason.clone(),
@@ -994,6 +1013,7 @@ pub fn apply(state: &mut StudioState, event: &Event) {
         EventKind::StudioReopened { reason, card } => {
             state.finished = None;
             state.held = false;
+            close_park(state, seq, &event.by.role, ts, "studio.reopened");
             state.reopened = Some(crate::state::ReopenRecord {
                 seq,
                 reason: reason.clone(),
@@ -1217,6 +1237,37 @@ pub fn apply(state: &mut StudioState, event: &Event) {
         }
         EventKind::StudioUnheld { .. } => {
             state.held = false;
+            state.targets.insert(seq, SeqTarget::Studio);
+        }
+        EventKind::StudioParked {
+            quiet_since_ms,
+            reason,
+        } => {
+            let record = crate::park::ParkedRecord {
+                seq,
+                by: event.by.role.clone(),
+                since_ms: ts,
+                quiet_since_ms: *quiet_since_ms,
+                reason: reason.clone(),
+            };
+            if state.parked.is_none() {
+                state.parks.push(crate::park::ParkEpisode {
+                    parked_seq: seq,
+                    by: event.by.role.clone(),
+                    since_ms: ts,
+                    quiet_since_ms: *quiet_since_ms,
+                    reason: reason.clone(),
+                    unparked_seq: None,
+                    unparked_by: None,
+                    unparked_ms: None,
+                    unparked_cause: None,
+                });
+            }
+            state.parked = Some(record);
+            state.targets.insert(seq, SeqTarget::Studio);
+        }
+        EventKind::StudioUnparked { cause, .. } => {
+            close_park(state, seq, &event.by.role, ts, cause);
             state.targets.insert(seq, SeqTarget::Studio);
         }
         EventKind::Unknown { .. } => {}

@@ -139,7 +139,7 @@ pub fn writer_wanted(state: &StudioState) -> bool {
 /// the release on the delivery time, never the queue time, keeps a
 /// write the role made before the message reached it from closing the
 /// role first.
-fn tell_holds(state: &StudioState, role: &str) -> bool {
+pub fn tell_holds(state: &StudioState, role: &str) -> bool {
     let Some(m) = state.messages.iter().rev().find(|m| {
         m.to == role
             && (m.purpose.is_none() && m.source_seq.is_none()
@@ -156,6 +156,30 @@ fn tell_holds(state: &StudioState, role: &str) -> bool {
         .last_by_role
         .get(role)
         .is_some_and(|last| last.ts_ms > delivered_ms)
+}
+
+/// A parked fixed seat's wake condition: any undelivered, undropped
+/// message addressed to it, from anyone. After delivery the seat stays
+/// wanted until the role writes to the ledger again; a newer queued
+/// message keeps it up in either case.
+pub fn park_message_holds(state: &StudioState, role: &str) -> bool {
+    let mut undelivered = false;
+    let mut latest_delivered_ms = 0u64;
+    for m in state.messages.iter().filter(|m| m.to == role && !m.dropped) {
+        if !m.delivered {
+            undelivered = true;
+        } else {
+            latest_delivered_ms = latest_delivered_ms.max(m.delivered_ms.unwrap_or(m.ts_ms));
+        }
+    }
+    if undelivered {
+        return true;
+    }
+    latest_delivered_ms != 0
+        && !state
+            .last_by_role
+            .get(role)
+            .is_some_and(|last| last.ts_ms > latest_delivered_ms)
 }
 
 /// The roles the ledger wants live, in slot order. A finished
@@ -176,16 +200,22 @@ pub fn wanted_roles(state: &StudioState) -> Vec<Wanted> {
                 .cloned()
                 .unwrap_or_else(|| fallback.clone())
         };
-        out.push(Wanted {
-            role: "producer".into(),
-            task: None,
-            actor: fixed("producer", &cfg.roles.producer),
-        });
-        out.push(Wanted {
-            role: "director".into(),
-            task: None,
-            actor: fixed("director", &cfg.roles.director),
-        });
+        // While parked the fixed seats stay closed. The one exception
+        // is the wake-on-tell seat itself: an undelivered message for
+        // the producer or director makes that seat alone wanted.
+        let parked = state.parked.is_some();
+        for (role, fallback) in [
+            ("producer", &cfg.roles.producer),
+            ("director", &cfg.roles.director),
+        ] {
+            if !parked || park_message_holds(state, role) {
+                out.push(Wanted {
+                    role: role.into(),
+                    task: None,
+                    actor: fixed(role, fallback),
+                });
+            }
+        }
         if writer_wanted(state) {
             out.push(Wanted {
                 role: "writer".into(),
