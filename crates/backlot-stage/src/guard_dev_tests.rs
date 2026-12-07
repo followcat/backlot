@@ -265,6 +265,24 @@ fn gh_read_pins_and_write_refusals() {
     }
     assert!(matches!(
         classify_command("gh", &argv(&["pr", "merge"]), &policy, &gs.work, &gs.env),
+        GuardVerdict::Refuse { .. }
+    ));
+    assert!(matches!(
+        classify_command(
+            "gh",
+            &argv(&[
+                "pr",
+                "merge",
+                "42",
+                "-R",
+                "acme/shop",
+                "--match-head-commit",
+                "0123456789abcdef0123456789abcdef01234567"
+            ]),
+            &policy,
+            &gs.work,
+            &gs.env
+        ),
         GuardVerdict::Card { .. }
     ));
 }

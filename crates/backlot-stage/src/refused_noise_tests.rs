@@ -704,7 +704,18 @@ fn real_writes_pushes_merges_and_outside_reaches_still_refuse_and_record() {
     );
     // 6. `gh` writes (merge, comment, repo create, workflow run, POST api) + `ssh`.
     for (bin, args) in [
-        ("gh", &["pr", "merge", "42"][..]),
+        (
+            "gh",
+            &[
+                "pr",
+                "merge",
+                "42",
+                "-R",
+                "acme/shop",
+                "--match-head-commit",
+                "0123456789abcdef0123456789abcdef01234567",
+            ][..],
+        ),
         ("gh", &["pr", "comment", "1", "--body", "hi"][..]),
         ("gh", &["repo", "create", "acme-new", "--public"][..]),
         ("gh", &["issue", "comment", "1", "--body", "hi"][..]),

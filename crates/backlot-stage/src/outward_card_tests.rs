@@ -55,6 +55,14 @@ async fn dummy_stage(base: &Path) -> Stage {
 }
 
 fn setup_git_studio() -> (crate::cli_testkit::Scratch, Env, PathBuf, PathBuf, PathBuf) {
+    setup_git_studio_with(None)
+}
+
+/// As [`setup_git_studio`], plus a `github` remote at `github_url` recorded
+/// with the studio (nothing is ever pushed there).
+fn setup_git_studio_with(
+    github_url: Option<&str>,
+) -> (crate::cli_testkit::Scratch, Env, PathBuf, PathBuf, PathBuf) {
     let (scratch, mut env) = scratch();
     let bare = scratch.files.join("bare.git");
     let repo = scratch.files.join("repo");
@@ -70,6 +78,9 @@ fn setup_git_studio() -> (crate::cli_testkit::Scratch, Env, PathBuf, PathBuf, Pa
     git(&bare, &["symbolic-ref", "HEAD", "refs/heads/main"]);
     git(&repo, &["fetch", "origin"]);
     git(&repo, &["remote", "set-head", "origin", "main"]);
+    if let Some(url) = github_url {
+        git(&repo, &["remote", "add", "github", url]);
+    }
 
     let cast = fixture(&scratch, "cast.toml", CAST_TOML);
     ok(
@@ -300,9 +311,20 @@ fn gh_pr_create_requires_pushed_head_on_recorded_remote_and_stales_on_drift() {
     );
 }
 
+const HEAD_SHA: &str = "0123456789abcdef0123456789abcdef01234567";
+
+fn gh_merge(rest: &str) -> Vec<String> {
+    ["gh", "--", "pr", "merge"]
+        .iter()
+        .map(|s| s.to_string())
+        .chain(rest.split_whitespace().map(String::from))
+        .collect()
+}
+
 #[test]
-fn gh_pr_merge_proposes_a_person_card() {
-    let (scratch, env, _bare, work, sdir) = setup_git_studio();
+fn gh_pr_merge_proposes_a_card_pinned_to_its_repository_and_head() {
+    let (scratch, env, _bare, work, sdir) =
+        setup_git_studio_with(Some("https://github.com/acme/shop.git"));
     let hdir = store::hollywood_dir(&scratch.dir);
     let _tokio = tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -310,10 +332,9 @@ fn gh_pr_merge_proposes_a_person_card() {
         .unwrap();
     let rt = _tokio.block_on(dummy_stage(&scratch.dir));
 
-    let args: Vec<String> = ["gh", "--", "pr", "merge", "42"]
-        .iter()
-        .map(|s| s.to_string())
-        .collect();
+    let args = gh_merge(&format!(
+        "42 --squash -R acme/shop --match-head-commit {HEAD_SHA}"
+    ));
     let (code, msg) = run_in_with_stdin(&args, &env, &work, false, "");
     assert_eq!(code, ExitCode::from(126));
     assert!(
@@ -335,16 +356,79 @@ fn gh_pr_merge_proposes_a_person_card() {
                 rule,
                 ..
             },
-            CardBase::GitHead { head_oid, .. },
+            CardBase::GitHead {
+                remote_ref,
+                remote_oid,
+                ..
+            },
         ) => {
             assert_eq!(argv.first().map(String::as_str), Some("gh"));
             assert!(argv.iter().any(|a| a == "merge"), "{argv:?}");
-            assert_eq!(remote_url, "");
+            assert!(argv.iter().any(|a| a == HEAD_SHA), "{argv:?}");
+            assert_eq!(remote_url, "https://github.com/acme/shop.git");
+            assert_eq!(remote_ref, "refs/pull/42/head");
+            assert_eq!(remote_oid, HEAD_SHA);
             assert_eq!(*commits_total, 0);
             assert!(rule.contains("gh pr merge"), "{rule}");
-            assert!(!head_oid.is_empty());
         }
         other => panic!("unexpected merge card: {other:?}"),
     }
     let _ = sdir;
+}
+
+#[test]
+fn a_merge_without_a_pinned_head_is_refused_and_never_carded() {
+    let (scratch, env, _bare, work, sdir) =
+        setup_git_studio_with(Some("https://github.com/acme/shop.git"));
+    let hdir = store::hollywood_dir(&scratch.dir);
+    let _tokio = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let rt = _tokio.block_on(dummy_stage(&scratch.dir));
+
+    for rest in [
+        "42".to_string(),
+        "42 --squash -R acme/shop".to_string(),
+        format!("42 --admin -R acme/shop --match-head-commit {HEAD_SHA}"),
+    ] {
+        let (code, msg) = run_in_with_stdin(&gh_merge(&rest), &env, &work, false, "");
+        assert_eq!(code, ExitCode::from(126), "{rest}");
+        let msg = msg.unwrap_or_default();
+        assert!(msg.contains("card form"), "{rest}: {msg}");
+        assert!(
+            !msg.contains("sent to the person as a card"),
+            "{rest}: {msg}"
+        );
+    }
+    rt.propose_outward(&hdir).unwrap();
+    assert!(store::load_hstate(&hdir).unwrap().cards.is_empty());
+    let _ = sdir;
+}
+
+#[test]
+fn a_merge_card_for_an_unrecorded_repository_is_not_proposed() {
+    let (scratch, env, _bare, work, sdir) =
+        setup_git_studio_with(Some("https://github.com/acme/shop.git"));
+    let hdir = store::hollywood_dir(&scratch.dir);
+    let _tokio = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let rt = _tokio.block_on(dummy_stage(&scratch.dir));
+
+    let args = gh_merge(&format!("42 -R other/repo --match-head-commit {HEAD_SHA}"));
+    let (code, _) = run_in_with_stdin(&args, &env, &work, false, "");
+    assert_eq!(code, ExitCode::from(126));
+    rt.propose_outward(&hdir).unwrap();
+    assert!(
+        store::load_hstate(&hdir).unwrap().cards.is_empty(),
+        "a merge in an unrecorded repository is never carded"
+    );
+    let (events, _) = store::load_events(&sdir).unwrap();
+    assert!(events.iter().any(|e| matches!(
+        &e.kind,
+        EventKind::OutwardCompleted { card: 0, output_tail, .. }
+            if output_tail.contains("not a recorded remote")
+    )));
 }

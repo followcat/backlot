@@ -732,10 +732,20 @@ fn gh_pr_merge_is_sent_to_the_person_as_a_card() {
     env.vars.insert("BACKLOT_TASK".into(), "t1".into());
     env.vars.insert("PATH".into(), "/usr/bin:/bin".into());
     let work = Path::new("/home/user/acme-shop");
-    let argv: Vec<String> = ["gh", "--", "pr", "merge", "42"]
-        .into_iter()
-        .map(String::from)
-        .collect();
+    let argv: Vec<String> = [
+        "gh",
+        "--",
+        "pr",
+        "merge",
+        "42",
+        "-R",
+        "acme/shop",
+        "--match-head-commit",
+        "0123456789abcdef0123456789abcdef01234567",
+    ]
+    .into_iter()
+    .map(String::from)
+    .collect();
     let (code, msg) = run_in(&argv, &env, work, false);
     assert_eq!(code, ExitCode::from(126));
     assert_eq!(
@@ -752,9 +762,21 @@ fn gh_pr_merge_is_sent_to_the_person_as_a_card() {
         EventKind::RoleRefused {
             role: "actor-t1-c1".into(),
             task: Some("t1".into()),
-            command: "gh pr merge 42".into(),
+            command: "gh pr merge 42 -R acme/shop --match-head-commit 0123456789abcdef0123456789abcdef01234567".into(),
             cwd: "/home/user/acme-shop".into(),
-            argv: vec!["gh".into(), "pr".into(), "merge".into(), "42".into()],
+            argv: [
+                "gh",
+                "pr",
+                "merge",
+                "42",
+                "-R",
+                "acme/shop",
+                "--match-head-commit",
+                "0123456789abcdef0123456789abcdef01234567",
+            ]
+            .into_iter()
+            .map(String::from)
+            .collect(),
             rule: Some("gh pr merge".into()),
             disposition: backlot_model::event::RefusalDisposition::Card,
             hosts: Vec::new(),

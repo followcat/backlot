@@ -333,13 +333,54 @@ fn protected_branches_tags_all_and_gh_pr_classification() {
     assert!(matches!(
         classify_command(
             "gh",
-            &argv(&["pr", "merge", "42"]),
+            &argv(&[
+                "pr",
+                "merge",
+                "42",
+                "--squash",
+                "-R",
+                "acme/shop",
+                "--match-head-commit",
+                "0123456789abcdef0123456789abcdef01234567"
+            ]),
             &policy,
             &gs.work,
             &gs.env
         ),
         GuardVerdict::Card { .. }
     ));
+    // A merge that pins no head, names no repository or bypasses
+    // protection is refused outright, with the card form in the rule.
+    for bad in [
+        &["pr", "merge", "42"][..],
+        &["pr", "merge", "42", "-R", "acme/shop"][..],
+        &[
+            "pr",
+            "merge",
+            "42",
+            "--admin",
+            "-R",
+            "acme/shop",
+            "--match-head-commit",
+            "0123456789abcdef0123456789abcdef01234567",
+        ][..],
+        &[
+            "-R",
+            "acme/shop",
+            "pr",
+            "merge",
+            "42",
+            "--match-head-commit",
+            "0123456789abcdef0123456789abcdef01234567",
+        ][..],
+    ] {
+        match classify_command("gh", &argv(bad), &policy, &gs.work, &gs.env) {
+            GuardVerdict::Refuse { rule, .. } => {
+                assert!(rule.contains("card form"), "{bad:?}: {rule}")
+            }
+            v => panic!("{bad:?} should refuse, got {v:?}"),
+        }
+    }
 }
 
 #[test]

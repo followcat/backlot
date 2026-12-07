@@ -205,8 +205,14 @@ fn classify_gh(args: &[String]) -> Option<(&'static str, bool)> {
         "pr" => match action {
             Some("create") => Some(("gh pr create", true)),
             // A merge changes the remote PR, not the role's checkout, and
-            // the person approves it as a card; other gh writes stay refused.
-            Some("merge") => Some(("gh pr merge", true)),
+            // the person approves it as a card — only in the one form that
+            // pins the repository and the head commit; other gh writes stay
+            // refused.
+            Some("merge") => Some(if crate::hcard_outward_merge::merge_args(args).is_ok() {
+                ("gh pr merge", true)
+            } else {
+                (crate::hcard_outward_merge::MERGE_OUTSIDE_FORM, false)
+            }),
             Some("view" | "list" | "status" | "diff" | "checks") => None,
             _ => Some(("gh write", false)),
         },
