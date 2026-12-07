@@ -52,6 +52,7 @@ pub mod reduce;
 pub mod refusal;
 pub mod repo_notes;
 pub mod req_catalog;
+pub mod req_read;
 pub mod req_results;
 pub mod req_wire;
 pub mod role_wire;
@@ -167,6 +168,8 @@ mod records_extra_tests;
 mod records_tests;
 #[cfg(test)]
 mod reopen_tests;
+#[cfg(test)]
+mod req_read_tests;
 #[cfg(test)]
 mod req_wire_tests;
 #[cfg(test)]

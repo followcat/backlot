@@ -3,8 +3,9 @@
 
 use std::time::Duration;
 
+use backlot_model::req_read::{MAX_PAGES, ReadPage};
 use backlot_model::req_results::StudioPlan;
-use backlot_model::req_wire::ReqAction;
+use backlot_model::req_wire::{ReadView, ReqAction};
 use hc_proto::client::Client;
 use hc_proto::endpoint::Endpoint;
 use serde_json::Value;
@@ -56,8 +57,59 @@ pub async fn execute_client_confirmed(
             crate::doc_client::send_request(client, endpoint, action, Some(token), timeout).await?;
         return format_ack_json(action, ack, json);
     }
+    if let ReqAction::Read { view, .. } = action {
+        return read_view(client, endpoint, view, timeout).await;
+    }
     let ack = crate::doc_client::send_request(client, endpoint, action, None, timeout).await?;
     format_ack_json(action, ack, json)
+}
+
+/// A `read` view in full: page after page from offset 0, starting over
+/// (at most three times) when the view changes between pages.
+async fn read_view(
+    client: &Client,
+    endpoint: Option<&Endpoint>,
+    view: &ReadView,
+    timeout: Duration,
+) -> Result<String, Fail> {
+    for _ in 0..4 {
+        let mut text = String::new();
+        let mut tag: Option<String> = None;
+        let mut changed = false;
+        for _ in 0..MAX_PAGES {
+            let action = ReqAction::Read {
+                view: view.clone(),
+                offset: text.len() as u64,
+            };
+            let ack =
+                crate::doc_client::send_request(client, endpoint, &action, None, timeout).await?;
+            if !ack.ok {
+                return format_ack_json(&action, ack, false);
+            }
+            let page: ReadPage = serde_json::from_value(ack.result.unwrap_or_default())
+                .map_err(|e| Fail::core(format!("malformed server page: {e}")))?;
+            if tag.as_ref().is_some_and(|t| *t != page.etag) {
+                changed = true;
+                break;
+            }
+            tag = Some(page.etag);
+            text.push_str(&page.text);
+            if text.len() as u64 >= page.total {
+                return Ok(text);
+            }
+            if page.text.is_empty() {
+                return Err(Fail::core("server sent an empty page"));
+            }
+        }
+        if !changed {
+            return Err(Fail::core(format!(
+                "the view is longer than {MAX_PAGES} pages"
+            )));
+        }
+    }
+    Err(Fail::core(
+        "the view kept changing while it was read; try again",
+    ))
 }
 
 /// A dry run's two answers: the text/JSON the local command prints and

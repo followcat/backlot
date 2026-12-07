@@ -8,7 +8,7 @@ use crate::args::{CardCmd, CastCmd, Cmd, Common, DesignCmd, HollywoodCmd, TextSo
 use crate::cli::{Env, Fail};
 use backlot_model::event::TaskStateChange;
 use backlot_model::hollywood::HOLLYWOOD;
-use backlot_model::req_wire::ReqAction;
+use backlot_model::req_wire::{ReadView, ReqAction};
 
 use super::{MappedCmd, check_user_caller, read_body, read_text_source, task_pin, with_studio};
 
@@ -47,6 +47,42 @@ pub(super) fn map(
             answers: Vec::new(),
         }),
         Cmd::Card(CardCmd::Show { id }) => MappedCmd::Action(ReqAction::CardShow { id: *id }),
+        // The reader's views: read on the hub, a page at a time.
+        Cmd::Hollywood(HollywoodCmd::Show { seq }) => {
+            MappedCmd::Action(read(ReadView::HollywoodShow { seq: *seq }))
+        }
+        Cmd::ReportShow { file } => {
+            let file = file.to_string_lossy().into_owned();
+            with_studio(common, env, move |studio| {
+                read(ReadView::ReportShow { studio, file })
+            })
+        }
+        Cmd::MsgShow { seq, json } => {
+            let (seq, json) = (*seq, *json);
+            with_studio(common, env, move |studio| {
+                read(ReadView::MsgShow { studio, seq, json })
+            })
+        }
+        Cmd::Status {
+            json,
+            all: false,
+            full,
+        } => {
+            let (json, full) = (*json, *full);
+            with_studio(common, env, move |studio| {
+                read(ReadView::Status { studio, json, full })
+            })
+        }
+        Cmd::Records {
+            json,
+            all: false,
+            kind,
+        } => {
+            let (json, kind) = (*json, kind.clone());
+            with_studio(common, env, move |studio| {
+                read(ReadView::Records { studio, json, kind })
+            })
+        }
         Cmd::Card(CardCmd::Apply { id }) => MappedCmd::Action(ReqAction::CardApply { id: *id }),
         Cmd::Card(CardCmd::Cancel { id, reason }) => MappedCmd::Action(ReqAction::CardCancel {
             id: *id,
@@ -464,4 +500,9 @@ fn map_task_state(
         }),
         TaskStateChange::TakenOver | TaskStateChange::Blocked => MappedCmd::Unsupported,
     })
+}
+
+/// A `read` request for `view`, from its first page.
+fn read(view: ReadView) -> ReqAction {
+    ReqAction::Read { view, offset: 0 }
 }

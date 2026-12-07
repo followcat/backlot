@@ -259,6 +259,7 @@ pub fn format_ack_json(action: &ReqAction, ack: ResAck, json: bool) -> Result<St
             }
         }
         ReqAction::Version => parse_res::<String>(&ack)?,
+        ReqAction::Read { .. } => parse_res::<backlot_model::req_read::ReadPage>(&ack)?.text,
         ReqAction::SkillInstall { .. } | ReqAction::SkillUninstall { .. } => {
             let res: backlot_model::req_results::SkillResult = parse_res(&ack)?;
             if json {

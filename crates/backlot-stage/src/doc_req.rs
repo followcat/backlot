@@ -11,7 +11,7 @@ use std::path::Path;
 
 use backlot_model::req_wire::{
     MAX_DOC_BYTES, MAX_REQ_QUEUE, MAX_RES_ACKS, REQ_DOC_NAME, REQ_SCHEMA, RES_DOC_NAME, RES_SCHEMA,
-    ReqDoc, ReqEnvelope, ResAck, ResDoc, validate_timestamp,
+    ReqAction, ReqDoc, ReqEnvelope, ResAck, ResDoc, validate_timestamp,
 };
 use hc_proto::client::{CallError, Client};
 use hc_proto::doc::{DocGetParams, DocSetParams};
@@ -120,6 +120,7 @@ impl Consumer {
                 continue;
             }
 
+            let mut remember = true;
             let ack = if idx >= MAX_REQ_QUEUE {
                 ResAck::err(&envelope.req_id, now_ms, "server busy")
             } else if let Err(msg) = validate_timestamp(envelope.ts_ms, now_ms) {
@@ -127,6 +128,7 @@ impl Consumer {
             } else {
                 match envelope.parse_action() {
                     Ok(action) => {
+                        remember = !matches!(action, ReqAction::Read { .. });
                         let outcome = if crate::doc_dispatch_studio::handles(&action) {
                             crate::doc_dispatch_studio::dispatch(
                                 stage,
@@ -147,7 +149,11 @@ impl Consumer {
                 }
             };
 
-            self.dedupe.record(ack.clone(), now_ms)?;
+            // A `read` page is idempotent and can be 60 KiB: it is answered
+            // again on a replay instead of being kept in the dedupe log.
+            if remember {
+                self.dedupe.record(ack.clone(), now_ms)?;
+            }
             new_acks.push(ack);
         }
 
