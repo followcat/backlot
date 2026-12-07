@@ -10,6 +10,16 @@ v0.1.20), see [hc-tui's changelog](https://github.com/followcat/hc-tui/blob/main
 
 ## Unreleased
 
+### Fixed
+
+- **Roles can fetch and push over an SSH git remote.** Git's own SSH transport (`ssh git@github.com
+  git-upload-pack '…'`) was refused as a remote connection, so a role in a studio whose remote uses
+  `git@host:` could not even `git fetch`, and asking for a card was refused as "already allowed". Transport
+  to a repository the studio recorded now passes like an `https://` remote does; pushes are still judged
+  by the push rules and the pre-push hook, and any other command on that host still needs a connection
+  card. A recorded remote also still matches after its URL switches between `https://` and `git@host:`
+  for the same repository.
+
 ### Changed
 
 - **The studio you are on stands in a spotlight in the lot dock.** Its block gets a heavy, bold accent frame

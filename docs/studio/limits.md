@@ -439,7 +439,12 @@ re-raise one `stall_limit_s` later.
   `rsync -e`), while allowing ungranted local `scp`/`rsync` or `ssh -V`/`-G` (no connection) and
   raising a one-time per-`(role key, host)` `RemoteAccess` connection card (`PermitKind::Remote`) on
   the first `ssh`/`scp`/remote `rsync` to an unapproved host (`hollywood` and unreadable machine
-  snapshots fail closed with a hard refusal), alongside read-only `gh` (`pr`/`repo`/`issue`/`release`/`gist` reads,
+  snapshots fail closed with a hard refusal). Git's own `ssh` transport to a repository the studio
+  recorded (`git-upload-pack`, `git-receive-pack` or `git-upload-archive` with one plain path, the
+  same host and repository as a recorded remote over any URL form) needs no card, exactly like an
+  `https://` remote: the `git push` rules and the pre-push hook still hold the push. A recorded remote
+  also matches when it moves between `https://`, `ssh://` and `git@host:` URLs for the same
+  repository. This sits alongside read-only `gh` (`pr`/`repo`/`issue`/`release`/`gist` reads,
   `--help`), `git` metadata (`--version`/`--help`), layout-only `git rev-parse`, and studio-wide
   read-only `git` queries (`work/*`, bound repo, members; with `GIT_OPTIONAL_LOCKS=0` outside a
   role's own worktree so status probes never contend for index locks); evidence-backed noisy
