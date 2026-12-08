@@ -189,6 +189,7 @@ fn studio_header_draws_role_badge_color_and_degrades_runner_model_effort() {
         key: Some(StudioKey::local("beta-api")),
         studio: "beta-api".into(),
         machine: None,
+        state: None,
         kind: HeaderKind::Role {
             role_key: "producer".into(),
             name: "producer".into(),
@@ -278,6 +279,7 @@ fn studio_header_paints_raised_row_capsule_with_terminal_16_fallback_and_wide_cj
         key: Some(StudioKey::local(name)),
         studio: name.into(),
         machine: None,
+        state: None,
         kind: HeaderKind::Role {
             role_key: "producer".into(),
             name: "producer".into(),

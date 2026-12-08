@@ -181,6 +181,7 @@ impl App {
             server_ack_timeout: crate::server_action::DEFAULT_ACK_TIMEOUT,
             plain: false,
             studio: crate::studio::Studio::default(),
+            studio_rest: None,
             opening: crate::opening::Opening::default(),
             opening_anim_deadline: None,
             hollywood: crate::hollywood::Hollywood::new(),

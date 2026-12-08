@@ -10,6 +10,10 @@ v0.1.20), see [hc-tui's changelog](https://github.com/followcat/hc-tui/blob/main
 
 ## Unreleased
 
+### Fixed
+
+- Studio switching now shows the selected studio-at-rest card instead of retaining another studio's terminal; committed switches to a resumable parked studio wake it once, while keys, paste and mouse input never reach the hidden terminal. The MACHINES tree now marks the machine a studio actually runs on, including hub-ledger studios created with `--machine` and parked studios with no live terminal.
+
 ## 0.6.39 — 2026-12-08
 
 ### Fixed

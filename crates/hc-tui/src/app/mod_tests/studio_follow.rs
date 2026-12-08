@@ -4,7 +4,7 @@
 //! first live shell. A step from a terminal moves the keys to the landed
 //! member's terminal; a step from the lot or the machines tree swaps the
 //! pane but leaves that surface focused, its selection on the studio.
-//! A settled studio with no live member leaves the pane as it is, quietly.
+//! A settled studio with no live member becomes the studio-at-rest card, quietly.
 //! Neutral fixtures only (`acme-shop`, `night-owl`, `ghost`).
 
 use super::*;
@@ -241,7 +241,12 @@ async fn a_settled_studio_with_no_live_member_leaves_the_pane_quietly() {
     assert!(app.notice.is_none(), "stepping is quiet");
     assert!(
         app.ns_pending_focus.is_none(),
-        "a settled studio never queues"
+        "a settled studio has no seat to queue"
+    );
+    assert_eq!(
+        app.studio_rest_active().map(|rest| rest.key.id.as_str()),
+        Some("ghost"),
+        "the main pane is the studio-at-rest card"
     );
 }
 
@@ -335,4 +340,247 @@ async fn a_config_that_keeps_alt_right_still_steps() {
         "the user's alt+right steps studios"
     );
     assert_eq!(app.focused.as_deref(), Some("t7"));
+}
+
+// ---------- studio-at-rest regression coverage ----------
+
+fn step_to_ghost(app: &mut App) {
+    alt(app, hc_vt::Key::PageDown);
+    alt(app, hc_vt::Key::PageDown);
+    assert_eq!(app.studio.current, Some("ghost".into()));
+    assert_eq!(
+        app.studio_rest_active().map(|rest| rest.key.id.as_str()),
+        Some("ghost")
+    );
+}
+
+#[tokio::test]
+async fn the_rest_view_draws_the_studio_card_and_bare_header() {
+    let mut app = follow_app();
+    step_to_ghost(&mut app);
+    let screen = screen_lines(&draw_to(&mut app, 100, 32)).join("\n");
+    assert!(screen.contains("ghost"), "studio title missing:\n{screen}");
+    assert!(screen.contains("eve"), "cast row missing:\n{screen}");
+    assert!(
+        !screen.contains("night-owl ›"),
+        "another studio's terminal header leaked:\n{screen}"
+    );
+}
+
+#[tokio::test]
+async fn typed_keys_and_paste_reach_no_terminal_while_rest_is_visible() {
+    let mut app = follow_app();
+    step_to_ghost(&mut app);
+    let before = app.pane.input_backlog().0;
+    app.on_input(
+        UiEvent::Key(term_key(
+            hc_vt::Key::Char('x'),
+            hc_vt::Mods::NONE,
+            hc_vt::Action::Press,
+        )),
+        app.area.0,
+    );
+    app.on_input(UiEvent::Paste(b"paste".to_vec()), app.area.0);
+    assert_eq!(app.pane.input_backlog().0, before);
+}
+
+#[tokio::test]
+async fn focusing_a_terminal_clears_the_rest_view() {
+    let mut app = follow_app();
+    step_to_ghost(&mut app);
+    app.focus_pane("t7".into());
+    assert!(app.studio_rest_active().is_none());
+    assert_eq!(app.focused.as_deref(), Some("t7"));
+}
+
+#[tokio::test]
+async fn a_committed_switch_to_a_resumable_parked_studio_wakes_once() {
+    let mut app = follow_app();
+    let mut doc = follow_json();
+    doc["studios"][2]["parked"] = serde_json::json!({
+        "by": "stage", "since_ms": 1, "mode": "auto"
+    });
+    doc["studios"][2]["roles"] = serde_json::json!([
+        { "role": "producer", "name": "producer", "state": "closed", "resumable": true }
+    ]);
+    app.view.documents_mut().insert(
+        super::studio::doc_key(),
+        Document {
+            value: doc,
+            ..Document::default()
+        }
+        .into(),
+    );
+    app.reconcile_published_view();
+    let recorded = std::sync::Arc::new(std::sync::Mutex::new(Vec::<Vec<String>>::new()));
+    let sink = recorded.clone();
+    app.set_panel_runner(std::sync::Arc::new(move |argv| {
+        sink.lock().unwrap().push(argv);
+        Box::pin(async { Ok(()) })
+    }));
+    app.focus_studio(&StudioKey::local("ghost"));
+    app.wake_rest_producer(&StudioKey::local("ghost"));
+    let calls = recorded.lock().unwrap();
+    let wakes: Vec<_> = calls
+        .iter()
+        .filter(|argv| argv.starts_with(&["studio".into(), "unpark".into()]))
+        .collect();
+    assert_eq!(wakes.len(), 1, "exactly one wake: {calls:?}");
+}
+
+#[tokio::test]
+async fn stepping_past_a_parked_studio_does_not_wake_it() {
+    let mut app = follow_app();
+    let mut doc = follow_json();
+    doc["studios"][2]["parked"] = serde_json::json!({
+        "by": "stage", "since_ms": 1, "mode": "auto"
+    });
+    doc["studios"][2]["roles"] = serde_json::json!([
+        { "role": "producer", "name": "producer", "state": "closed", "resumable": true }
+    ]);
+    app.view.documents_mut().insert(
+        super::studio::doc_key(),
+        Document {
+            value: doc,
+            ..Document::default()
+        }
+        .into(),
+    );
+    app.reconcile_published_view();
+    let recorded = std::sync::Arc::new(std::sync::Mutex::new(Vec::<Vec<String>>::new()));
+    let sink = recorded.clone();
+    app.set_panel_runner(std::sync::Arc::new(move |argv| {
+        sink.lock().unwrap().push(argv);
+        Box::pin(async { Ok(()) })
+    }));
+    step_to_ghost(&mut app);
+    assert!(recorded.lock().unwrap().is_empty());
+    assert!(app.studio_rest_active().is_some());
+}
+
+fn park_ghost(app: &mut App) {
+    let mut doc = follow_json();
+    doc["studios"][2]["parked"] = serde_json::json!({
+        "by": "stage", "since_ms": 1, "mode": "auto"
+    });
+    doc["studios"][2]["roles"] = serde_json::json!([
+        { "role": "producer", "name": "producer", "state": "closed", "resumable": true }
+    ]);
+    app.view.documents_mut().insert(
+        super::studio::doc_key(),
+        Document {
+            value: doc,
+            ..Document::default()
+        }
+        .into(),
+    );
+    app.reconcile_published_view();
+}
+
+fn argv_recorder(app: &mut App) -> std::sync::Arc<std::sync::Mutex<Vec<Vec<String>>>> {
+    let recorded = std::sync::Arc::new(std::sync::Mutex::new(Vec::<Vec<String>>::new()));
+    let sink = recorded.clone();
+    app.set_panel_runner(std::sync::Arc::new(move |argv| {
+        sink.lock().unwrap().push(argv);
+        Box::pin(async { Ok(()) })
+    }));
+    recorded
+}
+
+#[tokio::test]
+async fn enter_on_the_rest_view_wakes_the_producer_once() {
+    let mut app = follow_app();
+    park_ghost(&mut app);
+    let recorded = argv_recorder(&mut app);
+    app.focus_studio(&StudioKey::local("ghost"));
+    app.on_input(
+        UiEvent::Key(term_key(
+            hc_vt::Key::Enter,
+            hc_vt::Mods::NONE,
+            hc_vt::Action::Press,
+        )),
+        app.area.0,
+    );
+    let calls = recorded.lock().unwrap();
+    let wakes = calls
+        .iter()
+        .filter(|argv| argv.starts_with(&["studio".into(), "unpark".into()]))
+        .count();
+    assert_eq!(wakes, 1, "Enter did not add a second wake: {calls:?}");
+    assert!(
+        screen_lines(&draw_to(&mut app, 100, 32))
+            .join("\n")
+            .contains("waking producer…")
+    );
+}
+
+#[tokio::test]
+async fn a_finished_studio_is_never_woken() {
+    let mut app = follow_app();
+    let mut doc = follow_json();
+    doc["studios"][2]["state"] = serde_json::json!("finished");
+    doc["studios"][2]["parked"] = serde_json::json!({
+        "by": "user", "since_ms": 1, "mode": "manual"
+    });
+    doc["studios"][2]["roles"] = serde_json::json!([
+        { "role": "producer", "name": "producer", "state": "closed", "resumable": true }
+    ]);
+    app.view.documents_mut().insert(
+        super::studio::doc_key(),
+        Document {
+            value: doc,
+            ..Document::default()
+        }
+        .into(),
+    );
+    app.reconcile_published_view();
+    let recorded = argv_recorder(&mut app);
+    app.focus_studio(&StudioKey::local("ghost"));
+    assert!(recorded.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn the_rest_view_stays_readable_in_a_narrow_layout() {
+    let mut app = follow_app();
+    step_to_ghost(&mut app);
+    let screen = screen_lines(&draw_to(&mut app, 42, 14)).join("\n");
+    assert!(screen.contains("ghost"), "narrow title missing:\n{screen}");
+    assert!(
+        screen.contains("settled"),
+        "narrow state missing:\n{screen}"
+    );
+}
+
+#[tokio::test]
+async fn a_member_appearing_while_the_studio_rests_lands_and_clears_the_view() {
+    let mut app = follow_app();
+    step_to_ghost(&mut app);
+    assert!(app.ns_pending_focus.is_none(), "ghost begins settled");
+    let mut doc = follow_json();
+    doc["studios"][2]["roles"] = serde_json::json!([
+        { "role": "producer", "name": "producer", "terminal": "t60", "state": "live" }
+    ]);
+    let mut seat = crate::sidebar::fixture::term("t60");
+    seat.labels.insert("herdr.space".into(), "ghost".into());
+    seat.labels.insert("herdr.tab".into(), "producer".into());
+    let terms: Vec<_> = app
+        .view
+        .inventory
+        .terminals()
+        .values()
+        .cloned()
+        .chain([seat])
+        .collect();
+    app.view.inventory_mut().replace(3, terms);
+    app.view.documents_mut().insert(
+        super::studio::doc_key(),
+        Document {
+            value: doc,
+            ..Document::default()
+        }
+        .into(),
+    );
+    app.reconcile_published_view();
+    assert_eq!(app.focused.as_deref(), Some("t60"));
+    assert!(app.studio_rest_active().is_none());
 }
