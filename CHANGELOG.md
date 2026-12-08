@@ -10,6 +10,8 @@ v0.1.20), see [hc-tui's changelog](https://github.com/followcat/hc-tui/blob/main
 
 ## Unreleased
 
+## 0.6.38 — 2026-12-08
+
 ### Fixed
 
 - **Studios park as intended.** Repo-note proposals waiting for their card, decisions for a closed writer,
