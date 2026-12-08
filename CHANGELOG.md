@@ -10,6 +10,8 @@ v0.1.20), see [hc-tui's changelog](https://github.com/followcat/hc-tui/blob/main
 
 ## Unreleased
 
+## 0.6.42 — 2026-12-08
+
 ### Fixed
 
 - Devin studio roles may run every `backlot` command without a prompt, like roles on claude, cursor, cmd and cline. Before, Devin's judge stopped `backlot progress`, `guide` and `deliver` as outward sends, and the director had to escalate each stop to the person. backlot still refuses what a role may not do, and Hollywood keeps its narrow set.
