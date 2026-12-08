@@ -379,6 +379,18 @@ copy-mode `Ctrl+B`/`Ctrl+F` page keys only fire when you have bound a different 
 
 Entering copy mode drops any mouse selection in progress.
 
+## Mouse selection
+
+Drag in a pane to select; releasing copies the selection through OSC 52. Rows the terminal wrapped
+come back as one line. Rows a program wrapped itself (agy and many TUIs break long lines at a space
+and indent the continuation) keep their line breaks.
+
+Hold `Alt` while you drag to copy the selection as one line, ready to paste as a command: each row is
+trimmed, blank rows drop, and rows join with one space (none between two CJK characters). In a pane
+that captures the mouse, `Shift`+drag or `Alt`+drag still selects locally. `Alt` joins the rows there
+too, so use copy mode for a multi-line copy from such a pane when your terminal keeps `Shift`+drag
+for itself.
+
 Inside a popup terminal there is no copy mode: drag with the mouse to select over the popup's visible
 frame and the selection copies on release, through the same OSC 52 path as pane selection.
 

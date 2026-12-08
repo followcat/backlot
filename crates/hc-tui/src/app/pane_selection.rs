@@ -109,12 +109,18 @@ impl App {
             if mouse.mods.is_empty() {
                 self.last_pane_click = Some(click.clone());
             }
-            self.selection = Some(Selection::anchor(
+            let selection = Selection::anchor(
                 hit.pane_id.clone(),
                 click.viewport_row,
                 click.col,
                 hit.scroll,
-            ));
+            );
+            // Alt+drag copies the selection as one line (backlot).
+            self.selection = Some(if mouse.mods.contains(hc_vt::Mods::ALT) {
+                selection.join_lines()
+            } else {
+                selection
+            });
         }
     }
 
