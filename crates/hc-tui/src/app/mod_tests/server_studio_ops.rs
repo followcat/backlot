@@ -79,7 +79,8 @@ pub(super) fn plan_ack(report: Value, token: &str) -> ResAck {
     )
 }
 
-/// Every request the client queued, in order, with its confirm token.
+/// Every request the client queued, in order, with its confirm token —
+/// without the machines tree's background `studio list` reads.
 pub(super) fn queued(store: &Mutex<MemDocs>) -> Vec<(ReqAction, Option<String>)> {
     let st = store.lock().unwrap();
     let (_, val) = st.docs.get(REQ_DOC_NAME).expect("a request was written");
@@ -91,6 +92,15 @@ pub(super) fn queued(store: &Mutex<MemDocs>) -> Vec<(ReqAction, Option<String>)>
             (
                 serde_json::from_value(env.action).unwrap(),
                 env.confirm_token,
+            )
+        })
+        .filter(|(action, _)| {
+            !matches!(
+                action,
+                ReqAction::Read {
+                    view: backlot_model::req_wire::ReadView::StudioList { .. },
+                    ..
+                }
             )
         })
         .collect()
