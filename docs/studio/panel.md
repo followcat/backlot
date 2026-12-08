@@ -350,8 +350,9 @@ trust prompt awaiting the person's decision (`permission prompt` with `needs_use
 `launch refused` and the `<runner> prep failed` / `not supported` / `config malformed` /
 `not a git repository` / `work area failed` launches only the person can fix, `over budget`,
 fixed-role `agent error`, and the escalated `owed` step. `permission prompt` and `agent error`
-on an actor start `needs_user: false` (`stuck`, first triaged or advised by the director) and therefore do not
-increment `StudioSummary.waiting` until escalated. `outward action` is `info`: the guard stopped a role's command and told the role to
+on an actor start `needs_user: false` (`stuck`, first triaged by the director) and therefore do not
+increment `StudioSummary.waiting` until the director escalates or advises on them — advice makes the prompt the
+person's, with a `PROMPT` row carrying it. `outward action` is `info`: the guard stopped a role's command and told the role to
 `backlot ask` if it still needs it, so the refusal stays on the studio's attention list and the
 role's row but never counts as the person's to-do — it clears as `role moved on` once the role
 writes anything else to the ledger after it (or the stage delivers it new work). A carded

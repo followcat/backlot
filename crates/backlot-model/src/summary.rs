@@ -953,10 +953,13 @@ pub fn summary_with_bodies(
                 .count() as u32,
             // Only attentions needing the person count toward `waiting`
             // (`Stuck` is handled by another role or the stage; `Info`
-            // is bookkeeping).
+            // is bookkeeping). An advised actor prompt is the person's.
             waiting: state
                 .open_attention()
-                .filter(|a| AttentionClass::of(&a.reason, a.needs_user) == AttentionClass::NeedsYou)
+                .filter(|a| {
+                    AttentionClass::of(&a.reason, a.needs_user) == AttentionClass::NeedsYou
+                        || crate::summary_build::prompt_advised(state, a)
+                })
                 .count() as u32,
             error,
             next: crate::steps::next_steps(state).first().map(|s| {

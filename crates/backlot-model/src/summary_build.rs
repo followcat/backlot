@@ -209,9 +209,7 @@ pub(crate) fn role_open_attention<'a>(
 /// as the user's (S9b).
 pub(crate) fn role_attention(state: &StudioState, role: &str) -> Option<String> {
     role_open_attention(state, role).map(|a| {
-        if a.reason == crate::event::PERMISSION_PROMPT
-            && (a.needs_user || crate::state::actor_task(&a.role).is_none())
-        {
+        if a.reason == crate::event::PERMISSION_PROMPT && prompt_is_users(state, a) {
             cap(&format!("{} — needs the user", a.reason))
         } else {
             cap(&a.reason)
@@ -258,10 +256,28 @@ pub(crate) fn trim_tail(s: &str) -> &str {
 /// without re-reading the text (the lot pill's urgent count).
 pub(crate) fn role_attention_user(state: &StudioState, role: &str) -> bool {
     state.open_attention().any(|a| {
-        a.role == role
-            && a.reason == crate::event::PERMISSION_PROMPT
-            && (a.needs_user || crate::state::actor_task(&a.role).is_none())
+        a.role == role && a.reason == crate::event::PERMISSION_PROMPT && prompt_is_users(state, a)
     })
+}
+
+/// A permission prompt is the person's when it was raised as theirs, sits
+/// on a role that is not an actor, or carries open advice: an actor prompt
+/// starts as the director's, and the director's advice is what puts it in
+/// front of the person, who alone approves it.
+pub(crate) fn prompt_is_users(state: &StudioState, a: &crate::state::Attention) -> bool {
+    a.needs_user || crate::state::actor_task(&a.role).is_none() || prompt_advised(state, a)
+}
+
+/// The prompt attention `a` carries advice nobody has closed yet.
+pub(crate) fn prompt_advised(state: &StudioState, a: &crate::state::Attention) -> bool {
+    a.reason == crate::event::PERMISSION_PROMPT
+        && state.messages.iter().any(|m| {
+            !m.dropped
+                && m.prompt
+                    .as_ref()
+                    .is_some_and(|p| p.role == a.role && p.attention == a.seq)
+                && !state.ask_answers.iter().any(|x| x.target == m.seq)
+        })
 }
 
 /// The first ledger action `role` recorded after `seq`, as

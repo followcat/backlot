@@ -255,3 +255,70 @@ fn old_message_queued_ledgers_replay_without_prompt_field() {
         EventKind::MessageQueued { prompt: None, .. }
     ));
 }
+
+/// An actor prompt starts as the director's (`needs_user: false`), so the
+/// Call Sheet shows no PROMPT row for it. Advice hides the ASKS row, so the
+/// advice itself must make the prompt the person's — otherwise the person
+/// never sees either.
+#[test]
+fn advice_on_an_actor_prompt_puts_it_in_front_of_the_person() {
+    let mut events = base_events();
+    events.push(ev(4, "director", cast("t1", "actor-a", "a")));
+    events.push(ev(5, "actor-t1-c1", role_started("actor-t1-c1")));
+    events.push(ev(
+        6,
+        "actor-t1-c1",
+        EventKind::AttentionRaised {
+            role: "actor-t1-c1".into(),
+            reason: PERMISSION_PROMPT.into(),
+            detail: "backlot deliver --task t1".into(),
+            needs_user: false,
+            account: None,
+            reset_at_ms: None,
+        },
+    ));
+    let view = |events: &[crate::event::Event]| {
+        let s = summary(
+            &[("acme-shop".into(), replay(events))],
+            &BTreeMap::new(),
+            &BTreeMap::new(),
+            &BTreeMap::new(),
+            &BTreeMap::new(),
+            0,
+        );
+        let studio = s.studios[0].clone();
+        let actor = studio
+            .roles
+            .iter()
+            .find(|r| r.role == "actor-t1-c1")
+            .unwrap()
+            .clone();
+        (studio.waiting, actor.attention_user, actor.attention)
+    };
+    let (waiting, user, _) = view(&events);
+    assert_eq!((waiting, user), (0, false), "unadvised: the director's");
+
+    events.push(ev(7, "director", advice(6, ApprovalDecision::Allow)));
+    let (waiting, user, attention) = view(&events);
+    assert_eq!((waiting, user), (1, true), "advised: the person's");
+    assert!(attention.unwrap().contains("needs the user"));
+
+    events.push(ev(
+        8,
+        "user",
+        EventKind::RoleApproval {
+            role: "actor-t1-c1".into(),
+            decision: ApprovalDecision::Allow,
+        },
+    ));
+    events.push(ev(
+        9,
+        "stage",
+        EventKind::AttentionCleared {
+            target: 6,
+            reason: Some("answered".into()),
+        },
+    ));
+    let (waiting, user, _) = view(&events);
+    assert_eq!((waiting, user), (0, false), "answered: gone");
+}
