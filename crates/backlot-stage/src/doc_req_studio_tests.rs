@@ -524,7 +524,10 @@ fn remote_studio_park_and_unpark_record_their_events() {
         },
         None,
     ));
-    assert!(refused.contains("can unpark a studio; studio roles cannot"), "{refused}");
+    assert!(
+        refused.contains("can unpark a studio; studio roles cannot"),
+        "{refused}"
+    );
 
     let events = load(&env, "acme-shop");
     assert!(
