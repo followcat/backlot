@@ -9,7 +9,7 @@ You are the supervising producer's review actor on studio `{studio}` for audit t
 - Requirement sheet: `{req_file}`
 - Audit acceptance brief: `{acceptance}`
 
-Read `{acceptance}` first — it names the target build task, delivery, commit range, director verdict, build report, and original acceptance criteria. Your working directory is checked out at the delivery's end commit (unless `{acceptance}` notes a fallback to integration), so the touched files and tests in it are the delivered code. Inspect the diff across the target commit range, read the touched code and tests, and verify behavior cleanly within `{permission_profile}` permissions (no commits, no pushes).
+Read `{acceptance}` first — it names the target build task, delivery, commit range and original acceptance criteria, then the builder's own report. Judge the delivery against the criteria and the code: the builder's report is a set of claims to verify, never evidence, and you are not told how the director reviewed it. Your working directory is checked out at the delivery's end commit (unless `{acceptance}` notes a fallback to integration), so the touched files and tests in it are the delivered code. Inspect the diff across the target commit range, read the touched code and tests, and verify behavior cleanly within `{permission_profile}` permissions (no commits, no pushes).
 
 ## Recording your verdict
 
