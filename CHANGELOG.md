@@ -13,6 +13,7 @@ v0.1.20), see [hc-tui's changelog](https://github.com/followcat/hc-tui/blob/main
 ### Fixed
 
 - Devin studio roles may run every `backlot` command without a prompt, like roles on claude, cursor, cmd and cline. Before, Devin's judge stopped `backlot progress`, `guide` and `deliver` as outward sends, and the director had to escalate each stop to the person. backlot still refuses what a role may not do, and Hollywood keeps its narrow set.
+- `studio park` and `studio unpark` now work through a backlot server (`--server`, and a TUI connected to a server core). Before, a committed switch to a parked studio in such a TUI failed with "not available through the server yet" and the rest card kept saying `waking producer…`; a refused wake now shows `wake failed: <reason>` on the card, and Enter retries.
 
 ## 0.6.41 — 2026-12-08
 

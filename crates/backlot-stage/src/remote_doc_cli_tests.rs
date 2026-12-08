@@ -491,3 +491,45 @@ fn approve_and_permit_verbs_map_to_server_actions() {
         }
     );
 }
+
+/// `studio park` / `studio unpark` map to server requests (a TUI on a
+/// server core wakes a parked studio this way), never to
+/// `not available through the server yet`.
+#[test]
+fn studio_park_and_unpark_map_to_server_requests() {
+    let env = Env {
+        vars: BTreeMap::new(),
+    };
+    for (line, want_unpark) in [
+        ("studio unpark --studio acme-shop --as user", true),
+        (
+            "studio park --studio acme-shop --reason quiet --as user",
+            false,
+        ),
+    ] {
+        let (common, cmd) = args::parse(&words(line)).unwrap();
+        let action = match map_cmd(&common, &cmd, &env, None).unwrap() {
+            MappedCmd::Action(a) => a,
+            MappedCmd::NeedsStudio(mk) => mk("acme-shop".into()),
+            MappedCmd::Unsupported => panic!("{line} is not available through the server"),
+        };
+        match action {
+            ReqAction::StudioUnpark {
+                studio, as_role, ..
+            } if want_unpark => {
+                assert_eq!(studio, "acme-shop");
+                assert_eq!(as_role.as_deref(), Some("user"));
+            }
+            ReqAction::StudioPark {
+                studio,
+                reason,
+                as_role,
+            } if !want_unpark => {
+                assert_eq!(studio, "acme-shop");
+                assert_eq!(reason.as_deref(), Some("quiet"));
+                assert_eq!(as_role.as_deref(), Some("user"));
+            }
+            other => panic!("{line} mapped to {other:?}"),
+        }
+    }
+}
