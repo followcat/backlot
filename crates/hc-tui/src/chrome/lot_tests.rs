@@ -190,6 +190,7 @@ fn studio_header_draws_role_badge_color_and_degrades_runner_model_effort() {
         studio: "beta-api".into(),
         machine: None,
         state: None,
+        experimental: false,
         kind: HeaderKind::Role {
             role_key: "producer".into(),
             name: "producer".into(),
@@ -280,6 +281,7 @@ fn studio_header_paints_raised_row_capsule_with_terminal_16_fallback_and_wide_cj
         studio: name.into(),
         machine: None,
         state: None,
+        experimental: false,
         kind: HeaderKind::Role {
             role_key: "producer".into(),
             name: "producer".into(),
@@ -347,4 +349,41 @@ fn studio_header_paints_raised_row_capsule_with_terminal_16_fallback_and_wide_cj
     assert_eq!(cbuf[(0, 0)].bg, elev.raised_row);
     assert_eq!(cbuf[(9, 0)].bg, elev.raised_row);
     assert_eq!(cbuf[(10, 0)].symbol(), "›");
+}
+
+#[test]
+fn an_experimental_studio_header_capsule_carries_the_teal_wash() {
+    let palette = Palette::backlot();
+    let counts = LotCounts {
+        studios: 1,
+        ..LotCounts::default()
+    };
+    let header = StudioHeader {
+        key: Some(StudioKey::local("acme-shop")),
+        studio: "acme-shop".into(),
+        machine: None,
+        state: None,
+        experimental: true,
+        kind: HeaderKind::Bare,
+    };
+    let frame = LotFrame {
+        counts,
+        agent: true,
+        pill: true,
+        header: Some(&header),
+        unfocused_cue: false,
+        cols: 120,
+        spin: 0,
+        studio_chrome: true,
+    };
+    let area = Rect::new(0, 0, 80, 1);
+    let mut buf = Buffer::empty(area);
+    let mut hits = ShellHitMap::default();
+    render_studio_header(&mut buf, area, &frame, PillTier::Wide, &palette, &mut hits);
+    let x = col_of(&buf, area, "acme-shop");
+    assert_eq!(
+        buf[(x, 0)].bg,
+        crate::chrome::elevation::experimental_wash(&palette, true).unwrap()
+    );
+    assert_ne!(buf[(x + 11, 0)].bg, buf[(x, 0)].bg);
 }

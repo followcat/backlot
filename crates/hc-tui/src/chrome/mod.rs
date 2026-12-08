@@ -11,6 +11,7 @@ pub mod detect;
 pub(crate) mod dialogs;
 pub(crate) mod elevation;
 mod elevation_deco;
+mod elevation_experimental;
 #[cfg(test)]
 mod elevation_tests;
 pub mod endpoint_agents;

@@ -120,6 +120,7 @@ fn focus_dock_size_and_focus_matrix_on_six_studios() {
             mobile,
             suppress_highlights: false,
             no_shadow: true,
+            plain: false,
         };
         for (focus_name, target) in [
             ("WAITING", Target::Card("c1372".into())),
@@ -293,6 +294,7 @@ fn height_planner_is_monotonic_and_never_drops_compose_or_selected_wait() {
                     mobile,
                     suppress_highlights: false,
                     no_shadow: true,
+                    plain: false,
                 };
                 let base_hw = hw_with(Target::Title);
                 let base_plan = crate::hollywood::plan::plan(area, &waits, &rows, &base_hw, opts);
@@ -413,6 +415,7 @@ fn three_row_micro_frame_renders_when_only_four_rows_remain_for_studios() {
             mobile: false,
             suppress_highlights: false,
             no_shadow: true,
+            plain: false,
         },
         &palette,
     );

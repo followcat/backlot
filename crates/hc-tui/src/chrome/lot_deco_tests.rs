@@ -35,6 +35,7 @@ fn header_and_pill_at_120_cols_calm_blocking_and_herdr_bypass() {
         studio: "beta-api".into(),
         machine: None,
         state: None,
+        experimental: false,
         kind: HeaderKind::Role {
             role_key: "producer".into(),
             name: "producer".into(),

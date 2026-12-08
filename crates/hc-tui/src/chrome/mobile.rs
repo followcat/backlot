@@ -165,17 +165,48 @@ fn render_header_status(
     // actor-a t1` — with no tab status: the workspace's tabs are its
     // cast, not herdr tabs.
     if let Some(header) = lot.and_then(|l| l.header) {
-        put_text(
-            buffer,
-            area.x,
-            area.y,
-            area.width,
-            &format!(" {}", super::lot::header_text(header)),
-            Style::default()
-                .fg(palette.text)
-                .bg(bar_bg)
-                .add_modifier(Modifier::BOLD),
-        );
+        let text = super::lot::header_text(header);
+        let wash = (config.studio_chrome && header.experimental)
+            .then(|| crate::chrome::elevation::experimental_wash(palette, true))
+            .flatten();
+        if let Some(wash) = wash.filter(|_| text.starts_with(&header.studio)) {
+            let name = format!(" {}", header.studio);
+            let name_w = display_width(&name);
+            put_text(
+                buffer,
+                area.x,
+                area.y,
+                area.width,
+                &name,
+                Style::default()
+                    .fg(palette.text)
+                    .bg(wash)
+                    .add_modifier(Modifier::BOLD),
+            );
+            put_text(
+                buffer,
+                area.x.saturating_add(name_w),
+                area.y,
+                area.width.saturating_sub(name_w),
+                &text[header.studio.len()..],
+                Style::default()
+                    .fg(palette.text)
+                    .bg(bar_bg)
+                    .add_modifier(Modifier::BOLD),
+            );
+        } else {
+            put_text(
+                buffer,
+                area.x,
+                area.y,
+                area.width,
+                &format!(" {text}"),
+                Style::default()
+                    .fg(palette.text)
+                    .bg(bar_bg)
+                    .add_modifier(Modifier::BOLD),
+            );
+        }
         if area.height > 1 {
             render_agent_summary(
                 buffer,

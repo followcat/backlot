@@ -77,7 +77,7 @@ pub(crate) fn render(
     summary: Option<&backlot_model::summary::StudioSummary>,
     palette: &Palette,
 ) -> SheetRender {
-    render_with_shadow(buf, band, sheet, summary, palette, true)
+    render_with_shadow(buf, band, sheet, summary, palette, true, false)
 }
 
 pub(crate) fn render_with_shadow(
@@ -87,6 +87,7 @@ pub(crate) fn render_with_shadow(
     summary: Option<&backlot_model::summary::StudioSummary>,
     palette: &Palette,
     shadow: bool,
+    plain: bool,
 ) -> SheetRender {
     let desired = sheet_rect(band);
     if desired.width < 4 || desired.height < 4 {
@@ -116,24 +117,47 @@ pub(crate) fn render_with_shadow(
     let bg = overlay_bg(palette);
 
     // The title: `<studio> · task <id>` in the top border — the task
-    // part only when the sheet opened on one.
-    let title = match &sheet.task {
-        Some(task) => format!(" {} · task {task} ", sheet.studio.id),
-        None => format!(" {} ", sheet.studio.id),
-    };
+    // part only when the sheet opened on one. An experimental studio's
+    // name is its own capsule; the task suffix stays on the modal ground.
+    let studio_title = format!(" {} ", sheet.studio.id);
+    let task_title = sheet
+        .task
+        .as_ref()
+        .map(|task| format!("· task {task} "))
+        .unwrap_or_default();
+    let title = format!("{studio_title}{task_title}");
     let title_w = display_width(&title) as u16;
+    let title_bg = if !plain
+        && summary
+            .is_some_and(|studio| studio.mode == backlot_model::event::StudioMode::Experimental)
+    {
+        crate::chrome::elevation::experimental_wash(palette, true).unwrap_or(bg)
+    } else {
+        bg
+    };
     if title_w < frame.width.saturating_sub(4) {
+        let studio_w = display_width(&studio_title) as u16;
+        let title_style = Style::default()
+            .fg(palette.text)
+            .add_modifier(Modifier::BOLD);
         put_text(
             buf,
             frame.x + 2,
             frame.y,
-            title_w,
-            &title,
-            Style::default()
-                .fg(palette.text)
-                .bg(bg)
-                .add_modifier(Modifier::BOLD),
+            studio_w,
+            &studio_title,
+            title_style.bg(title_bg),
         );
+        if !task_title.is_empty() {
+            put_text(
+                buf,
+                frame.x + 2 + studio_w,
+                frame.y,
+                title_w - studio_w,
+                &task_title,
+                title_style.bg(bg),
+            );
+        }
     }
 
     // The tab row under the top border: ` 1 Overview & Casts  2 …` —

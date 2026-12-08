@@ -196,6 +196,21 @@ impl Wait<'_> {
         }
     }
 
+    /// The studio this row belongs to, when it carries one.
+    pub fn studio(&self) -> Option<&StudioSummary> {
+        match self {
+            Wait::Prompt(item) => Some(item.studio),
+            Wait::Role(item) => Some(item.studio),
+            Wait::Upgrade(item) => Some(item.studio),
+            Wait::Halted(item) => Some(item.studio),
+            Wait::Decision(item) => Some(item.studio),
+            Wait::NoRequirement(item) => Some(item.studio),
+            Wait::Outward(item) => Some(item.studio),
+            Wait::Ready(item) => Some(item.studio),
+            _ => None,
+        }
+    }
+
     /// Whether the row can offer a detail line — prompts, roles,
     /// Hollywood and cards always can; a ready row gets one while the
     /// wrap report is still owed (R3-3's dim `report pending`); stage

@@ -286,6 +286,7 @@ impl App {
             mobile: self.area.0 <= self.shell.mobile_width_threshold,
             suppress_highlights: false,
             no_shadow: true,
+            plain: !self.shell.studio_chrome,
         }
     }
 

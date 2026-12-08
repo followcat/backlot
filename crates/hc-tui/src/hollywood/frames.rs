@@ -57,6 +57,8 @@ pub(crate) struct FramesView<'a> {
     /// Compose's current target, marked while compose has focus.
     pub compose_target: &'a ComposeTarget,
     pub compose_focused: bool,
+    /// Plain / `source = "herdr"` chrome: keep the legacy studio wells.
+    pub plain: bool,
 }
 
 /// What the frames drew.
@@ -218,6 +220,7 @@ pub(crate) fn render(
                     server_managed,
                     view.compose_focused
                         && matches!(view.compose_target, ComposeTarget::Studio(key) if key == &studio.key()),
+                    view.plain,
                     palette,
                 )
             }

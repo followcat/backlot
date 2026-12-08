@@ -23,6 +23,7 @@ pub(super) struct RowExtras {
     pub wait_scroll_badge: Option<(usize, usize, usize)>,
     pub talk_earlier: usize,
     pub hide_talk_age: bool,
+    pub plain: bool,
 }
 
 /// Draw one band row across `rect` and record its hit rect.
@@ -85,6 +86,7 @@ pub(super) fn draw_row(
         Row::Wait(i) => {
             let detail = rect.height > 1;
             let zone_focused = extras.wait_focused && !suppress_highlights;
+            let wash = super::band_wait::wait_wash(&waits[*i], hollywood, extras.plain, palette);
             super::band_wait::draw_wait(
                 buf,
                 Rect::new(rect.x, rect.y, rect.width, 1),
@@ -97,6 +99,7 @@ pub(super) fn draw_row(
                 selected,
                 zone_focused,
                 extras.wait_scroll_badge,
+                wash,
                 palette,
                 hits,
             );
@@ -108,6 +111,7 @@ pub(super) fn draw_row(
                     hollywood,
                     selected,
                     zone_focused,
+                    wash,
                     palette,
                 );
             }
