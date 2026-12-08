@@ -172,6 +172,9 @@ pub(crate) struct LayerOpts {
     pub suppress_highlights: bool,
     /// Disable the external 1-row bottom drop shadow (`[ui] popup_shadow = false`).
     pub no_shadow: bool,
+    /// Plain / `source = "herdr"` chrome: studio-owned rows keep their
+    /// legacy grounds instead of the experimental wash.
+    pub plain: bool,
 }
 
 /// Which waiting moment armed Compose's reply target.

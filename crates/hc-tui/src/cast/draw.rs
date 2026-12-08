@@ -44,6 +44,13 @@ pub(crate) fn render_cast(
     let header = Rect::new(area.x, area.y + 1, area.width, 1);
     match view.studio {
         Some(studio) => {
+            if config.studio_chrome
+                && studio.studio.mode == backlot_model::event::StudioMode::Experimental
+                && let Some(wash) =
+                    crate::chrome::elevation::experimental_wash(palette, view.studio_focused)
+            {
+                buffer.set_style(header, Style::default().bg(wash));
+            }
             // R3-N2: no `cast · ` prefix under a studio label — the
             // section is the studio's own; the label needs the cells.
             let id_width = header

@@ -37,6 +37,7 @@ pub(super) fn draw_studio(
     status: &super::sheet::Status<'_>,
     server_managed: bool,
     compose: bool,
+    plain: bool,
     palette: &Palette,
 ) {
     if rect.width < 4 || rect.height < 3 {
@@ -44,10 +45,13 @@ pub(super) fn draw_studio(
     }
     let elev = palette.elevation();
     let border = if selected { palette.accent } else { elev.gilt };
+    let wash = (!plain && studio.studio.mode == backlot_model::event::StudioMode::Experimental)
+        .then(|| crate::chrome::elevation::experimental_wash(palette, active))
+        .flatten();
     let bg = if selected {
         elev.raised_row
     } else {
-        elev.stage_well
+        wash.unwrap_or(elev.stage_well)
     };
     for y in rect.y + 1..rect.y + rect.height - 1 {
         for x in rect.x + 1..rect.x + rect.width - 1 {
@@ -55,6 +59,11 @@ pub(super) fn draw_studio(
             buf[(x, y)].set_style(on(border, bg));
         }
     }
+    let chrome_ground = if wash.is_some() && !selected {
+        bg
+    } else {
+        elev.surface
+    };
     draw_chrome(
         buf,
         rect,
@@ -63,6 +72,7 @@ pub(super) fn draw_studio(
         selected,
         active,
         compose,
+        chrome_ground,
         palette,
     );
 
@@ -109,21 +119,14 @@ fn draw_chrome(
     selected: bool,
     active: bool,
     compose: bool,
+    ground: Color,
     palette: &Palette,
 ) {
     let elev = palette.elevation();
     let (tl, h, tr, v, bl, br, edge) = if selected {
-        (
-            "╔",
-            "═",
-            "╗",
-            "║",
-            "╚",
-            "╝",
-            on(palette.accent, elev.surface),
-        )
+        ("╔", "═", "╗", "║", "╚", "╝", on(palette.accent, ground))
     } else {
-        ("╭", "─", "╮", "│", "╰", "╯", elev.gilt_style(elev.surface))
+        ("╭", "─", "╮", "│", "╰", "╯", elev.gilt_style(ground))
     };
     put_text(buf, rect.x, rect.y, 1, tl, edge);
     put_text(buf, rect.x + 1, rect.y, 1, h, edge);
@@ -155,7 +158,7 @@ fn draw_chrome(
         } else {
             palette.text
         },
-        elev.surface,
+        ground,
     )
     .add_modifier(Modifier::BOLD);
     let title_w = title.chars().count() as u16;
@@ -173,7 +176,7 @@ fn draw_chrome(
             rect.y,
             tag_w,
             &tag_text,
-            on(elev.muted_surface, elev.surface),
+            on(elev.muted_surface, ground),
         );
         used += tag_w;
     }
@@ -184,7 +187,7 @@ fn draw_chrome(
             rect.y,
             1,
             "▸",
-            on(palette.accent, elev.surface).add_modifier(Modifier::BOLD),
+            on(palette.accent, ground).add_modifier(Modifier::BOLD),
         );
     }
     if used + 1 < rect.width {

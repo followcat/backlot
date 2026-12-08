@@ -12,6 +12,7 @@ v0.1.20), see [hc-tui's changelog](https://github.com/followcat/hc-tui/blob/main
 
 ### Changed
 
+- Experimental studios now carry a contrast-guarded teal ground across the Lot, cast header, rest card, studio header, Call Sheet rows, Hollywood frames/chips, and compact/mobile studio rows; standard studios and `--plain`/`herdr` chrome are unchanged.
 - Prompt advice now rides on the prompt itself: `backlot ask --prompt <role> --advise allow|deny --why <text>` renders on the Call Sheet PROMPT row, closes with the prompt decision or attention clear, and never creates a separate ASKS row; free-form questions label `r reply`, `x mark read`, and `↵ read it` explicitly.
 
 ### Fixed

@@ -562,3 +562,33 @@ fn height_pressure_drops_unfocused_model_lines_before_focused_and_cjk_truncates_
         .expect("alice meta");
     assert!(meta_row.ends_with('…'), "{meta_row}");
 }
+
+#[test]
+fn an_experimental_studios_header_carries_the_teal_wash() {
+    let mut val = summary_json();
+    val["studios"][0]["mode"] = serde_json::json!("experimental");
+    let summary: Summary = serde_json::from_value(val).unwrap();
+    let palette = config().palette;
+    let mut view = cast_view(&summary, vec![], false, Some("t4"));
+    view.studio_focused = true;
+    let area = Rect::new(0, 0, 26, 20);
+    let mut buf = Buffer::empty(area);
+    let mut hits = ShellHitMap::default();
+    let mut scroll = 0usize;
+    let mut reveal = false;
+    let mut cfg = config();
+    cfg.studio_chrome = true;
+    render_cast(
+        &mut buf,
+        area,
+        &view,
+        &cfg,
+        &mut scroll,
+        &mut reveal,
+        &mut hits,
+    );
+    assert_eq!(
+        buf[(1, 1)].bg,
+        crate::chrome::elevation::experimental_wash(&palette, true).unwrap()
+    );
+}
