@@ -10,6 +10,13 @@ v0.1.20), see [hc-tui's changelog](https://github.com/followcat/hc-tui/blob/main
 
 ## Unreleased
 
+### Fixed
+
+- **Studios park as intended.** Repo-note proposals waiting for their card, decisions for a closed writer,
+  mail for an actor whose task is gone, and the last `job:` line of a closed role used to count as work in
+  flight, so in practice no studio ever parked. Only mail the stage would deliver now and a live role's
+  `job:` line block parking.
+
 ## 0.6.37 — 2026-12-08
 
 ### Added
