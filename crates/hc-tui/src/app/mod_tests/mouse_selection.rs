@@ -175,6 +175,41 @@ async fn alt_drag_selects_inside_a_mouse_tracking_pane() {
     );
 }
 
+/// A program that wraps its own text (agy) writes hard rows with an
+/// indented continuation: a plain drag copies them as they are, an
+/// Alt+drag copies one line ready to paste as a command (backlot).
+#[tokio::test]
+async fn alt_drag_copies_program_wrapped_rows_as_one_line() {
+    let wrapped = b"  backlot status --studio\r\n  acme-shop --as user";
+    let copy = |mods: Mods| {
+        let mut vt = hc_vt::Vt::new(60, 10, 0);
+        vt.feed(wrapped);
+        let mut app = selection_app(vt);
+        let out = capture_host(&mut app);
+        let hit = pane_hit(&app, "t1");
+        app.on_mouse(mouse_mods(
+            MouseEventKind::Down(MouseButton::Left),
+            hit.inner_rect.x,
+            hit.inner_rect.y,
+            mods,
+        ));
+        drag(&mut app, hit.inner_rect.x + 40, hit.inner_rect.y + 1);
+        release(&mut app, hit.inner_rect.x + 40, hit.inner_rect.y + 1);
+        host_text(&out)
+    };
+    assert_eq!(
+        copy(Mods::ALT),
+        crate::selection::osc52_sequence(b"backlot status --studio acme-shop --as user")
+            .into_bytes(),
+    );
+    assert_eq!(
+        copy(Mods::NONE),
+        crate::selection::osc52_sequence(b"  backlot status --studio\n  acme-shop --as user")
+            .into_bytes(),
+        "a plain drag keeps the rows",
+    );
+}
+
 #[tokio::test]
 async fn plain_click_writes_nothing_and_clears_a_prior_selection() {
     let mut vt = hc_vt::Vt::new(60, 10, 0);

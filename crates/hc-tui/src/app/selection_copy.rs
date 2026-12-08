@@ -53,6 +53,7 @@ impl App {
 
     /// Extract the selection's text from the pane's own displayed VT —
     /// atomic at release — and write it to the host terminal as OSC 52.
+    /// An Alt+drag selection is copied as one line (backlot).
     /// Empty reads (a blank stretch, a pane without a VT) write nothing.
     /// A written copy raises the reference's `copied to clipboard` card.
     pub(super) fn request_selection_copy(&mut self) {
@@ -61,6 +62,7 @@ impl App {
         };
         let ((start_row, start_col), (end_row, end_col)) = selection.ordered_cells();
         let pane_id = selection.pane_id.clone();
+        let one_line = selection.one_line();
         let text = self
             .displayed_pane(&pane_id)
             .and_then(|pane| pane.vt_ref())
@@ -68,6 +70,11 @@ impl App {
                 vt.read_text_screen((start_col, start_row), (end_col, end_row), false)
                     .ok()
             });
+        let text = if one_line {
+            text.map(|text| crate::selection::one_line_text(&text))
+        } else {
+            text
+        };
         let Some(text) = text.filter(|text| !text.is_empty()) else {
             return;
         };
