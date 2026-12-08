@@ -34,6 +34,7 @@ fn header_and_pill_at_120_cols_calm_blocking_and_herdr_bypass() {
         key: Some(StudioKey::local("beta-api")),
         studio: "beta-api".into(),
         machine: None,
+        state: None,
         kind: HeaderKind::Role {
             role_key: "producer".into(),
             name: "producer".into(),

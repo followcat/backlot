@@ -14,6 +14,12 @@ v0.1.20), see [hc-tui's changelog](https://github.com/followcat/hc-tui/blob/main
 
 - A supervision audit's brief no longer carries the director's verdict and conclusion, and the builder's report now comes after the acceptance criteria, labelled as claims to verify, so the audit judges the delivery on its own rather than anchoring on the call that already accepted it. In an experimental studio, audits get reviewer guidance (multiple comparisons, reused evaluation windows, leakage, conclusions stronger or weaker than the evidence) instead of the builder's, and the supervisor seat gets research guidance for consults.
 
+## 0.6.40 — 2026-12-08
+
+### Fixed
+
+- Studio switching now shows the selected studio-at-rest card instead of retaining another studio's terminal; committed switches to a resumable parked studio wake it once, while keys, paste and mouse input never reach the hidden terminal. The MACHINES tree now marks the machine a studio actually runs on, including hub-ledger studios created with `--machine` and parked studios with no live terminal.
+
 ## 0.6.39 — 2026-12-08
 
 ### Fixed

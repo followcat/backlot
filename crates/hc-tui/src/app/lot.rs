@@ -173,6 +173,23 @@ impl super::App {
     /// Hollywood terminal. Any other workspace: `None`, the tab bar
     /// stays Herdr's.
     fn studio_header(&self, machines: &[MachineSummary]) -> Option<StudioHeader> {
+        if let Some(rest) = self.studio_rest_active()
+            && let Some(studio) = crate::panel::data::studio(machines, &rest.key)
+        {
+            let machine = self.header_machine(&rest.key, machines);
+            let state = crate::app::studio_rest::state_line(
+                studio.studio,
+                rest.wake_sent,
+                crate::update_state::now_ms(),
+            );
+            return Some(StudioHeader {
+                key: Some(rest.key.clone()),
+                studio: rest.key.id.clone(),
+                machine,
+                state: Some(state),
+                kind: HeaderKind::Bare,
+            });
+        }
         let focused = self.focused.as_deref()?;
         let terminal = self.view.inventory.get(focused)?;
         let labels = &terminal.labels;
@@ -188,6 +205,7 @@ impl super::App {
                 key: None,
                 studio: String::new(),
                 machine: None,
+                state: None,
                 kind: HeaderKind::Hollywood,
             });
         }
@@ -212,6 +230,7 @@ impl super::App {
                 key: Some(key),
                 studio: s.id.clone(),
                 machine,
+                state: None,
                 kind: HeaderKind::Role {
                     role_key: role.role.clone(),
                     name: role.name.clone(),
@@ -239,6 +258,7 @@ impl super::App {
                 key: Some(key),
                 studio: id,
                 machine,
+                state: None,
                 kind: HeaderKind::Shell(n),
             });
         }
@@ -260,6 +280,7 @@ impl super::App {
             key: Some(key),
             studio: id,
             machine,
+            state: None,
             kind,
         })
     }
@@ -268,8 +289,9 @@ impl super::App {
     /// aggregate spans machines, like the cast sidebar's labels.
     fn header_machine(&self, key: &StudioKey, machines: &[MachineSummary]) -> Option<String> {
         data::spans_machines(machines).then(|| {
-            key.machine
-                .clone()
+            data::studio(machines, key)
+                .map(|studio| data::execution_machine(key, studio.studio))
+                .unwrap_or_else(|| key.machine.clone())
                 .unwrap_or_else(|| LOCAL_LABEL.to_string())
         })
     }

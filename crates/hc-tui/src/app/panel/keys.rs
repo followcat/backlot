@@ -210,6 +210,8 @@ impl App {
                     if right {
                         match cur {
                             Some(Target::Studio(k) | Target::Block(k) | Target::Strip(k)) => {
+                                self.studio.set_studio_focus(k.clone());
+                                self.land_studio_member_mode(&k, true);
                                 self.enter_studio_in_lot(&k);
                             }
                             Some(_) => self.panel_activate(),
@@ -447,7 +449,7 @@ impl App {
                 self.studio.set_studio_focus(id.clone());
                 self.last_current_studio = self.studio.current.clone();
                 self.ns_pending_focus = None;
-                self.land_studio_member(&id);
+                self.land_studio_member_mode(&id, true);
                 self.enter_studio_in_lot(&id);
             }
             Some(Target::Strip(id)) => {

@@ -209,6 +209,13 @@ pub fn draw(app: &mut App, frame: &mut ratatui::Frame, _now: Instant) {
             None => None,
         })
         .flatten();
+    let machine_of_studio = |key: &crate::studio::StudioKey| {
+        crate::panel::data::studio(&machines, key)
+            .map(|studio| crate::panel::data::execution_machine(key, studio.studio))
+            .unwrap_or_else(|| key.machine.clone())
+    };
+    let current_studio_machine = current_studio.as_ref().map(&machine_of_studio);
+    let lot_selected_machine = lot_selected_studio.as_ref().map(&machine_of_studio);
     let state = crate::chrome::render::ShellRenderState {
         machine_diagnostics: &app.shell_state.machine_diagnostics,
         federated,
@@ -239,7 +246,9 @@ pub fn draw(app: &mut App, frame: &mut ratatui::Frame, _now: Instant) {
         focused_studio: focused_studio.as_ref(),
         studio_tree: studio_tree.as_ref(),
         current_studio: current_studio.as_ref(),
+        current_studio_machine,
         lot_selected_studio: lot_selected_studio.as_ref(),
+        lot_selected_machine,
         reveal_studio_row: &mut app.shell_state.reveal_studio_row,
         reveal_tree_row: &mut app.shell_state.reveal_tree_row,
         tree_cursor: app.tree_focus.as_ref(),
@@ -455,6 +464,25 @@ pub fn draw(app: &mut App, frame: &mut ratatui::Frame, _now: Instant) {
         );
     }
     probe_add(&probe, &probe.pane_ns, panes_started);
+    // A current studio with no live member covers the pane surface too:
+    // the old terminal stays attached underneath but neither its screen
+    // nor its input is reachable while the card is up.
+    if let Some(rest) = app.studio_rest_active().cloned()
+        && let Some(studio) = crate::panel::data::studio(&machines, &rest.key)
+    {
+        let waking = rest.wake_sent;
+        let can_wake = app.rest_can_wake(studio.studio);
+        crate::app::studio_rest::draw_studio_rest(
+            buf,
+            layout.pane_surface,
+            studio.studio,
+            can_wake,
+            waking,
+            app.panel.spin,
+            crate::update_state::now_ms(),
+            &app.shell.palette,
+        );
+    }
     // U2: the opening page covers the pane surface while it is up —
     // the terminals beneath stay attached, overlays still paint on top.
     if app.opening_visible() {

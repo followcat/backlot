@@ -96,6 +96,8 @@ pub(crate) struct StudioHeader {
     pub studio: String,
     /// `· host-b` when the aggregate spans machines.
     pub machine: Option<String>,
+    /// Rest-state text for a bare studio header (`parked since …`).
+    pub state: Option<String>,
     pub kind: HeaderKind,
 }
 
@@ -178,7 +180,10 @@ pub(crate) fn header_text(header: &StudioHeader) -> String {
     };
     match &header.kind {
         HeaderKind::Hollywood => "hollywood".to_string(),
-        HeaderKind::Bare => id,
+        HeaderKind::Bare => match &header.state {
+            Some(state) => format!("{id} · {state}"),
+            None => id,
+        },
         HeaderKind::Shell(n) => format!("{id} › shell {n}"),
         HeaderKind::Role {
             role_key,
@@ -253,6 +258,9 @@ fn header_spans(
     match &header.kind {
         HeaderKind::Bare => {
             spans.pop();
+            if let Some(state) = &header.state {
+                spans.push((format!(" · {state}"), dim));
+            }
         }
         HeaderKind::Shell(n) => {
             spans.push((format!("shell {n}"), text));

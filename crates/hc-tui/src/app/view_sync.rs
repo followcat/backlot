@@ -59,6 +59,9 @@ impl App {
         // Focus settled: park the old owner's float, restore the new
         // one's — before `reconcile_popups` sees the publish.
         self.sync_float_focus();
+        // A terminal focus move is the one way out of the studio-at-rest
+        // surface; the old attach itself stays connected underneath it.
+        self.clear_rest_on_focus_move();
         // U1: the studio-mode latch follows the last good document and
         // the focus; a flip re-derives the sidebar width.
         self.sync_studio();
@@ -161,6 +164,9 @@ impl App {
         // reports `Done` only while its workspace stayed background.
         self.mark_active_seen();
         self.sync_target();
+        // A resting studio whose member appeared in this publish leaves
+        // the card through the ordinary terminal-focus path first.
+        self.land_rest_member_if_seated();
         // A `studio new` just published its studio — focus its
         // producer. The publish also refreshed the projection, so the
         // new terminal's pane exists and `focus_pane` sticks.

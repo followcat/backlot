@@ -176,6 +176,7 @@ impl App {
     /// Focus a pane without discarding non-Terminal workspace focus
     /// (used by studio-nav and Decision #2 single clicks in Lot).
     pub(in crate::app) fn focus_pane_preserving_focus(&mut self, pane_id: String) {
+        self.clear_rest_for_terminal_focus();
         self.focused = Some(pane_id);
         self.studio.clear_focus_latch();
         self.refresh_projection();
@@ -204,15 +205,22 @@ impl App {
             boot_id: String::new(),
             generation: None,
         };
-        if let Some(id) = self.workspace_terminal(&target) {
+        let terminal = self.workspace_terminal(&target);
+        if let Some(id) = terminal.clone() {
             self.focus_pane(id);
         }
         if self.studio.active
             && let Some(key) = self.studio_for_workspace(endpoint_id, workspace_id)
         {
-            self.studio.set_studio_focus(key);
+            self.studio.set_studio_focus(key.clone());
             let machines = self.panel_summaries();
             self.sync_lot(&machines);
+            // A studio workspace without a terminal is a committed
+            // switch to that studio: show its rest view and wake a
+            // resumable parked producer once.
+            if terminal.is_none() {
+                self.land_studio_member_mode(&key, true);
+            }
         }
     }
 
