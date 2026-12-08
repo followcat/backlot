@@ -167,6 +167,7 @@ fn delivered_and_cleared_links_validate() {
             source_seq: None,
             about: None,
             for_role: None,
+            prompt: None,
         },
     ));
     base.push(ev(
@@ -527,6 +528,7 @@ fn ask_answered_is_the_stages_and_requires_an_open_ask() {
             source_seq: None,
             about: None,
             for_role: None,
+            prompt: None,
         },
     ));
     base.push(ev(
@@ -539,6 +541,7 @@ fn ask_answered_is_the_stages_and_requires_an_open_ask() {
             source_seq: None,
             about: None,
             for_role: None,
+            prompt: None,
         },
     ));
     let state = replay(&base);
@@ -596,6 +599,7 @@ fn a_tell_to_an_actor_of_a_closed_task_is_refused() {
         source_seq: None,
         about: None,
         for_role: None,
+        prompt: None,
     };
 
     // Running task: a tell to its actor is fine.
@@ -638,6 +642,7 @@ fn a_tell_to_an_actor_of_a_closed_task_is_refused() {
                     source_seq: Some(9),
                     about: None,
                     for_role: None,
+                    prompt: None,
                 }
             )
         ),

@@ -258,8 +258,9 @@ pub(crate) fn render(
                     | Row::Input { .. }
                     | Row::ReopenProducer { .. }
             );
-        // The spotlight's warm wash under every row of the current
-        // studio's block, borders included, before anything draws on it.
+        // The current studio's warm wash — or an experimental studio's
+        // teal wash — under every row of its block, borders included,
+        // before anything draws on it.
         if let Some(owner) = row.owning_studio()
             && !matches!(
                 row,
@@ -269,12 +270,19 @@ pub(crate) fn render(
                     | Row::StripRole { .. }
                     | Row::StripSummary { .. }
             )
-            && weight_of(&owner) == BlockWeight::Spotlight
         {
-            buf.set_style(
-                rect,
-                Style::default().bg(block_bg(BlockWeight::Spotlight, palette)),
-            );
+            let owner_ref = studio_refs.iter().find(|studio| studio.key() == owner);
+            let experimental = !panel.plain_chrome
+                && owner_ref.is_some_and(|studio| {
+                    studio.studio.mode == backlot_model::event::StudioMode::Experimental
+                });
+            let weight = weight_of(&owner);
+            if weight == BlockWeight::Spotlight || experimental {
+                buf.set_style(
+                    rect,
+                    Style::default().bg(block_bg(weight, experimental, palette)),
+                );
+            }
         }
         let paints_row_bg = paints
             && !matches!(row, Row::Input { .. })
@@ -445,6 +453,7 @@ pub(crate) fn render(
                     &label(*studio),
                     paints,
                     mark == Some(&studio.key()),
+                    panel.plain_chrome,
                     panel.is_server_managed(studio.machine),
                     now_ms,
                     palette,
@@ -549,9 +558,12 @@ pub(crate) fn render(
             Row::InputDivider { studio } => {
                 let key = studio.key();
                 let weight = weight_of(&key);
-                let rule = Style::default()
-                    .fg(elev.border_muted)
-                    .bg(block_bg(weight, palette));
+                let rule = Style::default().fg(elev.border_muted).bg(block_bg(
+                    weight,
+                    !panel.plain_chrome
+                        && studio.studio.mode == backlot_model::event::StudioMode::Experimental,
+                    palette,
+                ));
                 draw_divider(buf, rect, weight, frame_of(&key), Some(rule));
             }
             Row::Input { studio, .. } => {
@@ -628,6 +640,7 @@ pub(crate) fn render(
                     selected_studio.as_ref() == Some(&studio.key()),
                     lot_focused,
                     mark == Some(&studio.key()),
+                    panel.plain_chrome,
                     panel.spin,
                     palette,
                     &mut hits,
@@ -642,6 +655,7 @@ pub(crate) fn render(
                     selected_studio.as_ref() == Some(&studio.key()),
                     lot_focused,
                     mark == Some(&studio.key()),
+                    panel.plain_chrome,
                     multi,
                     local,
                     palette,
@@ -712,7 +726,19 @@ pub(crate) fn render(
                     | Row::Input { .. }
             );
         if interior_border && let Some(owner) = row.owning_studio() {
-            stamp_block_sides(buf, rect, weight_of(&owner), palette);
+            stamp_block_sides(
+                buf,
+                rect,
+                weight_of(&owner),
+                studio_refs
+                    .iter()
+                    .find(|studio| studio.key() == owner)
+                    .is_some_and(|studio| {
+                        !panel.plain_chrome
+                            && studio.studio.mode == backlot_model::event::StudioMode::Experimental
+                    }),
+                palette,
+            );
         }
         let bar_x = if interior { rect.x + 1 } else { rect.x };
         if paints_row_bg {

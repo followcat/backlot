@@ -84,7 +84,10 @@ pub fn check(state: &StudioState, new: &NewEvent) -> Result<(), Refusal> {
             EventKind::MessageQueued {
                 purpose: Some(p), ..
             } if p == "coach" => Ok(()),
-            EventKind::StudioHeld { .. } | EventKind::StudioUnheld { .. } => Ok(()),
+            EventKind::StudioHeld { .. }
+            | EventKind::StudioUnheld { .. }
+            | EventKind::StudioParked { .. }
+            | EventKind::StudioUnparked { .. } => Ok(()),
             _ => Err(cannot(
                 role,
                 "its 'tell <studio> producer' or a studio person",
@@ -352,6 +355,16 @@ pub fn check(state: &StudioState, new: &NewEvent) -> Result<(), Refusal> {
             Err(cannot(role, who_can(&new.kind)))
         };
     }
+    if matches!(
+        &new.kind,
+        EventKind::StudioParked { .. } | EventKind::StudioUnparked { .. }
+    ) {
+        return if matches!(role, "user" | crate::hollywood::HOLLYWOOD | "stage") {
+            Ok(())
+        } else {
+            Err(cannot(role, who_can(&new.kind)))
+        };
+    }
     match &new.kind {
         EventKind::DesignOpened { .. } => {
             if !matches!(role, "producer" | "user") {
@@ -499,5 +512,8 @@ fn who_can(kind: &EventKind) -> &'static str {
         EventKind::StudioResumed { .. } => "the user, the producer or the director",
         EventKind::StudioCoach { .. } => "the user",
         EventKind::StudioHeld { .. } | EventKind::StudioUnheld { .. } => "the user or hollywood",
+        EventKind::StudioParked { .. } | EventKind::StudioUnparked { .. } => {
+            "the user, hollywood, or the stage"
+        }
     }
 }

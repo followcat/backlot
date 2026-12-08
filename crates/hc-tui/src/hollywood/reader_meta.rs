@@ -214,6 +214,7 @@ pub(crate) fn role_state_word(role: &RoleSummary) -> &'static str {
         | Person::Stuck
         | Person::Failed => "blocked",
         Person::Resumable | Person::Closed | Person::Standby => "closed",
+        Person::Parked => "parked",
     }
 }
 

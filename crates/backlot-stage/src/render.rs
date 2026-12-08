@@ -224,6 +224,23 @@ pub fn status(
         let age = age_short(now_ms.saturating_sub(h.since_ms));
         let _ = writeln!(out, "  halted: by {} ({age} ago) — {}", h.by, h.reason);
     }
+    if let Some(p) = &state.parked {
+        let who = if p.by == "stage" {
+            "auto".to_string()
+        } else {
+            format!("by {}", p.by)
+        };
+        let reason = p
+            .reason
+            .as_deref()
+            .map(|r| format!(" — {r}"))
+            .unwrap_or_default();
+        let _ = writeln!(
+            out,
+            "  parked since {} ({who}){reason}",
+            age_short(now_ms.saturating_sub(p.since_ms))
+        );
+    }
     // The producer's own stall or unresumable terminal is the one
     // problem no role in the studio can fix; put it above everything
     // else so a glance at `backlot status` says why nothing moves.
@@ -323,6 +340,11 @@ pub fn status(
         let life = match role_state {
             _ if held.contains_key(role) => held[role].waiting_text(),
             Some(r) if r.live => "live".into(),
+            Some(r)
+                if r.closed && r.close_reason.as_deref() == Some(backlot_model::park::PARKED) =>
+            {
+                "parked".into()
+            }
             Some(r) if r.closed => "closed".into(),
             Some(_) => "lost".into(),
             None if role == "supervisor" => "standby — starts when it is first asked".into(),

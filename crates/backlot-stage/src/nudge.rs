@@ -485,6 +485,7 @@ impl Stage {
                             source_seq: Some(step.key),
                             about: None,
                             for_role: None,
+                            prompt: None,
                         },
                     )?;
                     eprintln!(
@@ -510,6 +511,7 @@ impl Stage {
                             source_seq: Some(step.key),
                             about: None,
                             for_role: None,
+                            prompt: None,
                         },
                     )?;
                     eprintln!(

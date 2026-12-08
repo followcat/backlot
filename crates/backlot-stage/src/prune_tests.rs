@@ -651,6 +651,7 @@ fn binding(repo: &str, members: &[&str], no_git: bool) -> StudioConfig {
         machine: None,
         worker_dir: None,
         compaction: Default::default(),
+        park_after_s: backlot_model::park::default_park_after_s(),
     }
 }
 

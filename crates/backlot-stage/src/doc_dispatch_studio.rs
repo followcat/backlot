@@ -8,8 +8,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use backlot_model::event::StudioMode;
 use backlot_model::req_results::{
-    StudioFinishResult, StudioHoldResult, StudioKindResult, StudioNewResult, StudioPlan,
-    StudioReopenResult, StudioUnholdResult,
+    StudioFinishResult, StudioHoldResult, StudioKindResult, StudioNewResult, StudioParkResult,
+    StudioPlan, StudioReopenResult, StudioUnholdResult,
 };
 use backlot_model::req_wire::ReqAction;
 use serde_json::Value;
@@ -30,6 +30,8 @@ pub(crate) fn handles(action: &ReqAction) -> bool {
             | ReqAction::StudioReopen { .. }
             | ReqAction::StudioHold { .. }
             | ReqAction::StudioUnhold { .. }
+            | ReqAction::StudioPark { .. }
+            | ReqAction::StudioUnpark { .. }
             | ReqAction::StudioPrune { .. }
             | ReqAction::StudioDelete { .. }
             | ReqAction::StudioRestore { .. }
@@ -100,6 +102,30 @@ pub(crate) async fn dispatch(
         ReqAction::StudioUnhold { studio, as_role } => {
             studio_unhold(&stage.base, env, studio, as_role)
         }
+        ReqAction::StudioPark {
+            studio,
+            reason,
+            as_role,
+        } => studio_park(
+            &stage.base,
+            env,
+            studio,
+            as_role,
+            Cmd::StudioPark { reason },
+            "studio.parked",
+        ),
+        ReqAction::StudioUnpark {
+            studio,
+            reason,
+            as_role,
+        } => studio_park(
+            &stage.base,
+            env,
+            studio,
+            as_role,
+            Cmd::StudioUnpark { reason },
+            "studio.unparked",
+        ),
         ReqAction::StudioPrune {
             studio,
             all_finished,
@@ -388,6 +414,28 @@ fn studio_unhold(
     to_json(StudioUnholdResult {
         studio: id,
         seq: event.seq,
+    })
+}
+
+/// `studio park` / `studio unpark` through the server: the same command
+/// build (and its user-or-Hollywood rule) the local CLI runs.
+fn studio_park(
+    base: &Path,
+    env: &Env,
+    studio: String,
+    as_role: Option<String>,
+    cmd: Cmd,
+    event: &str,
+) -> Result<Value, Fail> {
+    let id = check_studio_name(&studio)?;
+    let mut caller = Caller::doc_user(&id);
+    caller.role = as_role.unwrap_or_else(|| "user".into());
+    let built = commands::build(&caller, cmd, env, base)?;
+    let appended = store::append(&store::studio_dir(base, &id), built)?;
+    to_json(StudioParkResult {
+        studio: id,
+        seq: appended.seq,
+        event: event.into(),
     })
 }
 

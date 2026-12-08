@@ -83,6 +83,10 @@ pub(super) fn map(
                 read(ReadView::Records { studio, json, kind })
             })
         }
+        Cmd::StudioList { json, archived } => MappedCmd::Action(read(ReadView::StudioList {
+            json: *json,
+            archived: *archived,
+        })),
         Cmd::Card(CardCmd::Apply { id }) => MappedCmd::Action(ReqAction::CardApply { id: *id }),
         Cmd::Card(CardCmd::Cancel { id, reason }) => MappedCmd::Action(ReqAction::CardCancel {
             id: *id,
@@ -141,6 +145,15 @@ pub(super) fn map(
             with_studio(common, env, move |studio| ReqAction::AttentionClear {
                 studio,
                 target,
+            })
+        }
+        Cmd::AskPrompt { role, advise, why } => {
+            let (role, advise, why) = (role.clone(), *advise, why.clone());
+            with_studio(common, env, move |studio| ReqAction::AskPrompt {
+                studio,
+                role,
+                advise,
+                why,
             })
         }
         Cmd::Recast {
@@ -360,6 +373,30 @@ pub(super) fn map(
                 .or_else(|| env.get("BACKLOT_ROLE").map(String::from));
             with_studio(common, env, move |studio| ReqAction::StudioUnhold {
                 studio,
+                as_role,
+            })
+        }
+        Cmd::StudioPark { reason } => {
+            let reason = reason.clone();
+            let as_role = common
+                .role
+                .clone()
+                .or_else(|| env.get("BACKLOT_ROLE").map(String::from));
+            with_studio(common, env, move |studio| ReqAction::StudioPark {
+                studio,
+                reason,
+                as_role,
+            })
+        }
+        Cmd::StudioUnpark { reason } => {
+            let reason = reason.clone();
+            let as_role = common
+                .role
+                .clone()
+                .or_else(|| env.get("BACKLOT_ROLE").map(String::from));
+            with_studio(common, env, move |studio| ReqAction::StudioUnpark {
+                studio,
+                reason,
                 as_role,
             })
         }

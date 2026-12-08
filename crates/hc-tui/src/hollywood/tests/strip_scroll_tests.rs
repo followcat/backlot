@@ -130,6 +130,7 @@ fn narrow_strip_shows_carets_and_keeps_selected_chip_fully_visible() {
         mobile: false,
         suppress_highlights: false,
         no_shadow: true,
+        plain: false,
     };
 
     let targets = [
@@ -239,6 +240,7 @@ fn reveal_target_scroll_reveals_compose_target_when_input_is_selected() {
         mobile: false,
         suppress_highlights: false,
         no_shadow: true,
+        plain: false,
     };
 
     let mut hw = layer(LayerMode::Expanded);

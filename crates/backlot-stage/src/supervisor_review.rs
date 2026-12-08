@@ -110,36 +110,40 @@ fn format_audit_acceptance(
         }
     };
 
+    // The director's verdict and conclusion stay out of the brief, and the
+    // builder's report comes last, labelled as claims: an independent
+    // audit judges the criteria against the code, not the narrative that
+    // already persuaded the director (the director's own manual audits
+    // never carry the builder's report either).
     let mut out = format!(
         "# Supervision audit {audit_id}: {} delivery {}\n\n\
          Target task: `{}` — {}\n\
          Delivery: {}\n\
-         Commit range: `{}`\n\
-         Director verdict: `{:?}` ({})\n",
-        target.id,
-        pending.delivery,
-        target.id,
-        target.title,
-        pending.delivery,
-        commits,
-        pending.verdict,
-        pending.conclusion.trim(),
+         Commit range: `{}`\n",
+        target.id, pending.delivery, target.id, target.title, pending.delivery, commits,
     );
     if let Some(line) = worktree_line {
         out.push_str(&line);
-    }
-    if !report_rel.is_empty() {
-        out.push_str(&format!("Build report file: `{report_rel}`\n"));
     }
     if !acc_body.trim().is_empty() {
         out.push_str("\n## Target acceptance criteria\n\n");
         out.push_str(acc_body.trim_end());
         out.push('\n');
     }
-    if !rep_body.trim().is_empty() {
-        out.push_str("\n## Build delivery report\n\n");
-        out.push_str(rep_body.trim_end());
-        out.push('\n');
+    if !rep_body.trim().is_empty() || !report_rel.is_empty() {
+        out.push_str(
+            "\n## Builder's own claims (verify, don't trust)\n\n\
+             The builder wrote this report. Treat every statement and number in it as a claim to check \
+             against the code, the checks and your own runs; it is not evidence.\n",
+        );
+        if !report_rel.is_empty() {
+            out.push_str(&format!("\nReport file: `{report_rel}`\n"));
+        }
+        if !rep_body.trim().is_empty() {
+            out.push('\n');
+            out.push_str(rep_body.trim_end());
+            out.push('\n');
+        }
     }
     out.push_str(
         "\n## Verdict command and evidence rule\n\n\

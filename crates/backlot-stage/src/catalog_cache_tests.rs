@@ -65,6 +65,7 @@ fn studio_created(dir: &Path, name: &str, tag: &str) -> EventKind {
         design_gate: DesignGate::Off,
         machine: None,
         compaction: Default::default(),
+        park_after_s: backlot_model::park::default_park_after_s(),
     }
 }
 

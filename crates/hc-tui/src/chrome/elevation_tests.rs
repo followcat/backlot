@@ -4,7 +4,7 @@
 use ratatui::buffer::Cell;
 use ratatui::style::{Color, Modifier};
 
-use super::elevation::{contrast_ratio, lstar};
+use super::elevation::{contrast_ratio, experimental_wash, lstar, spotlight_wash};
 use super::palette::Palette;
 use crate::config::THEME_NAMES;
 
@@ -199,4 +199,74 @@ fn dim_cell_attenuates_rgb_fills_reset_and_falls_back_to_dim_for_indexed() {
     term_elev.shadow_cell(&mut term_sh, &term);
     assert_eq!(term_sh.bg, Color::Reset);
     assert_eq!(term_sh.fg, Color::Gray);
+}
+
+#[test]
+fn every_bundled_rgb_theme_has_a_contrast_safe_experimental_wash() {
+    let mut names: Vec<&str> = vec!["backlot", "backlot-day", "backlot-midnight"];
+    names.extend(THEME_NAMES.iter().copied());
+
+    for name in names {
+        let palette = Palette::from_name(name).expect("valid bundled theme");
+        if name == "terminal" {
+            assert_eq!(experimental_wash(&palette, false), None);
+            assert_eq!(experimental_wash(&palette, true), None);
+            continue;
+        }
+        let elev = palette.elevation();
+        let rest =
+            experimental_wash(&palette, false).unwrap_or_else(|| panic!("{name}: no rest wash"));
+        let spotlit =
+            experimental_wash(&palette, true).unwrap_or_else(|| panic!("{name}: no spotlit wash"));
+        assert_ne!(rest, elev.surface, "{name} rest wash is invisible");
+        assert_ne!(spotlit, elev.surface, "{name} spotlit wash is invisible");
+        // Themes whose own text contrast leaves no room for the stronger
+        // mix keep the rest wash while current; the gold frame marks it.
+        const TIGHT: [&str; 4] = [
+            "one-dark",
+            "solarized",
+            "solarized-light",
+            "tokyo-night-day",
+        ];
+        if !TIGHT.contains(&name) {
+            assert_ne!(rest, spotlit, "{name} rest and spotlit washes match");
+        }
+        if let Some(warm) = spotlight_wash(&palette) {
+            assert_ne!(rest, warm, "{name} reuses the warm wash at rest");
+        }
+        if let Some(warm) = spotlight_wash(&palette) {
+            assert_ne!(spotlit, warm, "{name} reuses the warm wash when spotlit");
+        }
+        let text = rgb(palette.text, "text", name);
+        let subtext = rgb(palette.subtext0, "subtext0", name);
+        let surface = rgb(elev.surface, "surface", name);
+        // 4.5:1 and 3:1, or 92% of the theme's own contrast on `surface`
+        // when the theme itself sits below them.
+        let text_floor = super::elevation_experimental::text_floor(text, surface);
+        let subtext_floor = super::elevation_experimental::subtext_floor(subtext, surface);
+        if contrast_ratio(text, surface) >= 4.5 / 0.92 {
+            assert_eq!(text_floor, 4.5, "{name} keeps the absolute text floor");
+        }
+        for (case, wash_color) in [("rest", rest), ("spotlit", spotlit)] {
+            let wash = rgb(wash_color, case, name);
+            assert!(
+                contrast_ratio(text, wash) >= text_floor,
+                "{name} {case} text contrast {} < {text_floor}",
+                contrast_ratio(text, wash)
+            );
+            assert!(
+                contrast_ratio(subtext, wash) >= subtext_floor,
+                "{name} {case} subtext0 contrast {} < {subtext_floor}",
+                contrast_ratio(subtext, wash)
+            );
+            // A tint, never a different ground: solarized-light once came
+            // out near-black (L* 89 away) to meet a floor its own surface
+            // misses.
+            let distance = (lstar(wash) - lstar(surface)).abs();
+            assert!(
+                distance <= 15.0,
+                "{name} {case} wash moves {distance:.1} L* from the surface"
+            );
+        }
+    }
 }

@@ -33,6 +33,7 @@ fn plan_request() -> EventKind {
         source_seq: None,
         about: None,
         for_role: None,
+        prompt: None,
     }
 }
 
@@ -44,6 +45,7 @@ fn dispatch() -> EventKind {
         source_seq: None,
         about: None,
         for_role: None,
+        prompt: None,
     }
 }
 
@@ -424,6 +426,7 @@ fn a_nudge_is_no_call() {
                 source_seq: Some(3),
                 about: None,
                 for_role: None,
+                prompt: None,
             },
         ),
     ]);

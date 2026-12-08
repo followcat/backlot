@@ -118,13 +118,16 @@ pub(super) fn spotlight_frame(palette: &Palette) -> Style {
 
 /// The background a block's rows sit on: the spotlight's warm wash, or
 /// the plain `surface` (also the spotlight's on 16-color terminals).
-pub(super) fn block_bg(weight: BlockWeight, palette: &Palette) -> Color {
-    let wash = if weight == BlockWeight::Spotlight {
+pub(super) fn block_bg(weight: BlockWeight, experimental: bool, palette: &Palette) -> Color {
+    let elev = palette.elevation();
+    let wash = if experimental {
+        crate::chrome::elevation::experimental_wash(palette, weight == BlockWeight::Spotlight)
+    } else if weight == BlockWeight::Spotlight {
         crate::chrome::elevation::spotlight_wash(palette)
     } else {
         None
     };
-    wash.unwrap_or(palette.elevation().surface)
+    wash.unwrap_or(elev.surface)
 }
 
 /// Draw a horizontal border rule across `[start_x, end_x)` on row `y`.
@@ -201,6 +204,7 @@ pub(super) fn stamp_block_sides(
     buf: &mut Buffer,
     rect: Rect,
     weight: BlockWeight,
+    experimental: bool,
     palette: &Palette,
 ) {
     if weight == BlockWeight::Resting || rect.width == 0 {
@@ -211,7 +215,7 @@ pub(super) fn stamp_block_sides(
     } else {
         Style::default().fg(palette.accent)
     };
-    let style = edge.bg(block_bg(weight, palette));
+    let style = edge.bg(block_bg(weight, experimental, palette));
     let sym = weight.side_sym();
     for dy in 0..rect.height {
         let y = rect.y + dy;

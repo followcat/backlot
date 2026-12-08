@@ -419,18 +419,20 @@ stdout + exit 0 lets prompts proceed. `PermissionRequest` includes `tool_name` (
 `devin::prepare` skips writing it, logs `hooks unavailable`, and raises an Info `hooks unavailable`
 attention.
 
-Devin takes no argv allow list; `--permission-mode smart` stays the gate. The role's shared
-read-only set is written instead into the same per-work-area `permissions.allow` (the member the
-file already carries), as one `Exec(<cmd>)` per command in Devin's own rule syntax — `Exec(git
+Devin takes no argv allow list; `--permission-mode smart` stays the gate. A studio role's rules are
+written instead into the same per-work-area `permissions.allow` (the member the file already
+carries), in Devin's own rule syntax. First `Exec(backlot)`: every `backlot` command, as claude's
+`Bash(backlot *)` and cursor's and cmd's `Shell(backlot)` — backlot itself refuses what the role may
+not do. Without it Devin's judge stopped `backlot progress`, `guide` and `deliver` as outward sends,
+and each stop went to the person. Then the shared read-only set, one `Exec(<cmd>)` per command — `Exec(git
 status)`, `Exec(git log)`, `Exec(git show)`, `Exec(git diff)`, `Exec(git branch --list)`, `Exec(git
 branch --show-current)`, `Exec(ls)`, `Exec(wc)`, `Exec(head)`, `Exec(backlot msg show)`, `Exec(backlot check-run)`. Devin's rules are prefix
 matches (`Exec(ls)` permits `ls -a`, `Exec(grep)` permits `grep -n x`), so a single entry per
 command is the whole rule — there is no ` *` form and no `Bash(...)`, unlike claude. The splice
 replaces only `allow`; any other `permissions` member (`deny` and the rest) keeps its bytes, and
 Hollywood, the overseer, gets none. Nothing a role's job adds (an actor's commits, the director's
-merge, a check's `run`) is pre-allowed here. This rule set is measured only as far as the file
-format; whether Devin honours `permissions.allow` under `smart` is not yet verified (see
-`limits.md`).
+merge, a check's `run`) is pre-allowed here. Tests pin only the file format; field prompts suggest
+`smart` honours the member (see `limits.md`).
 
 ## Per-session files (cline)
 

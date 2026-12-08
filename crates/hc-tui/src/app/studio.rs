@@ -380,10 +380,14 @@ impl App {
             // The member's terminal is machine-qualified on an added
             // machine — the same address shape a sidebar focus takes.
             Some(terminal) => self.focus_pane(terminal),
-            None if self.studio_still_seating(key, studio.studio) => {
-                self.ns_pending_focus = Some(key.clone());
+            None => {
+                let seating = self.studio_still_seating(key, studio.studio);
+                self.show_studio_rest(key);
+                self.wake_rest_producer(key);
+                self.ns_pending_focus = (seating
+                    || self.studio_rest_active().is_some_and(|rest| rest.wake_sent))
+                .then(|| key.clone());
             }
-            None => self.show_notice("Studio", &format!("{} has no live terminal", key.id)),
         }
     }
 
@@ -431,16 +435,29 @@ impl App {
     /// `studio_landing`; a studio still seating queues the landing for
     /// the next publish, a settled one leaves the pane as it is.
     pub(crate) fn land_studio_member(&mut self, key: &StudioKey) {
+        self.land_studio_member_mode(key, false);
+    }
+
+    /// Land a studio member, with `committed` naming the person's
+    /// deliberate studio switch. A committed switch may wake a parked
+    /// producer; passing through with Alt+PgUp/PgDn only shows the card.
+    pub(crate) fn land_studio_member_mode(&mut self, key: &StudioKey, committed: bool) {
         let machines = self.panel_summaries();
         let Some(studio) = crate::panel::data::studio(&machines, key) else {
             return;
         };
         match self.studio_landing(key, &studio) {
             Some(terminal) => self.focus_pane(terminal),
-            None if self.studio_still_seating(key, studio.studio) => {
-                self.ns_pending_focus = Some(key.clone());
+            None => {
+                let seating = self.studio_still_seating(key, studio.studio);
+                self.show_studio_rest(key);
+                if committed {
+                    self.wake_rest_producer(key);
+                }
+                self.ns_pending_focus = (seating
+                    || self.studio_rest_active().is_some_and(|rest| rest.wake_sent))
+                .then(|| key.clone());
             }
-            None => {}
         }
     }
 
@@ -476,10 +493,8 @@ impl App {
         }
     }
 
-    /// R3-M4: `key` can still seat a member — unfinished, at least
-    /// one open role in its cast, its machine reachable and its
-    /// `backlot-stage` live — so a landing on it queues instead of
-    /// failing with `has no live terminal`.
+    /// `key` can still seat a member — unfinished, at least one open
+    /// role in its cast, its machine reachable and its stage live.
     fn studio_still_seating(
         &self,
         key: &StudioKey,

@@ -535,6 +535,8 @@ pub(crate) fn exec_event(
         | Cmd::StudioCoach { .. }
         | Cmd::StudioHold { .. }
         | Cmd::StudioUnhold
+        | Cmd::StudioPark { .. }
+        | Cmd::StudioUnpark { .. }
         | Cmd::StudioKind { .. }
         | Cmd::Halt { .. }
         | Cmd::Resume { .. }
@@ -622,7 +624,13 @@ pub(crate) fn exec_event(
     // before proposing a cast card.
     if caller.role == "hollywood"
         && !matches!(&cmd, Cmd::Tell { role, .. } if role == "producer")
-        && !matches!(&cmd, Cmd::StudioHold { .. } | Cmd::StudioUnhold)
+        && !matches!(
+            &cmd,
+            Cmd::StudioHold { .. }
+                | Cmd::StudioUnhold
+                | Cmd::StudioPark { .. }
+                | Cmd::StudioUnpark { .. }
+        )
         && !matches!(
             &cmd,
             Cmd::StudioCast(crate::args::CastCmd::Set { dry_run: true, .. })

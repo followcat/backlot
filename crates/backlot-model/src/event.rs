@@ -213,6 +213,21 @@ pub enum ApprovalDecision {
     Deny,
 }
 
+/// Advice one role or the person attaches to another role's open
+/// permission prompt. It rides on the ask-purpose `message.queued`
+/// that carries it; `attention` is the prompt attention's seq.
+/// Additive: ledgers written before it replay unchanged.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PromptAdvice {
+    /// The prompted role (`actor-t1-c1`, …), not the adviser.
+    pub role: String,
+    /// The open `permission prompt` attention this advice answers.
+    pub attention: u64,
+    pub advise: ApprovalDecision,
+    /// The adviser's complete reason, shown behind the prompt's peek.
+    pub why: String,
+}
+
 /// Disposition of a `role.refused` guard verdict.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -269,6 +284,9 @@ pub const RECOVERED: &str = "recovered";
 /// restart it, and the `role.started`/`role.resumed` reason of the
 /// start that follows: one deliberate stop, never counted as a loss.
 pub const RESTARTED: &str = "restarted";
+
+/// `role.closed` reason for a fixed seat the stage or person parked.
+pub use crate::park::PARKED;
 
 /// `message.dropped` reason when queued mail targets an actor whose
 /// session has closed for good (finished, abandoned, closed, or
@@ -572,6 +590,10 @@ pub enum EventKind {
         /// absent kinds use built-in defaults in stage launch plans.
         #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
         compaction: BTreeMap<String, u32>,
+        /// Seconds of quiet before the stage parks the idle fixed seats;
+        /// zero disables automatic parking.
+        #[serde(default = "crate::park::default_park_after_s")]
+        park_after_s: u32,
         /// The studio-wide actor cap: at most this many actors live at
         /// once, fixed roles never counting. Absent on logs that
         /// predate the field reads as [`default_max_actors`].
@@ -621,6 +643,10 @@ pub enum EventKind {
         limits: BTreeMap<String, u32>,
         #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
         compaction: BTreeMap<String, u32>,
+        /// Seconds of quiet before the stage parks the idle fixed seats;
+        /// zero disables automatic parking.
+        #[serde(default = "crate::park::default_park_after_s")]
+        park_after_s: u32,
         /// The studio-wide actor cap; see [`StudioCreated`]'s.
         #[serde(default = "default_max_actors")]
         max_actors: u32,
@@ -924,6 +950,11 @@ pub enum EventKind {
         /// unchanged.
         #[serde(default, rename = "for", skip_serializing_if = "Option::is_none")]
         for_role: Option<String>,
+        /// Permission-prompt advice linked to the prompt's attention.
+        /// Present only on an ask-purpose message to the user. Additive:
+        /// ledgers written before this field replay unchanged.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        prompt: Option<PromptAdvice>,
     },
     /// `target` is the seq of the `message.queued` event.
     #[serde(rename = "message.delivered")]
@@ -1239,6 +1270,26 @@ pub enum EventKind {
     /// `studio.unheld`: clear `studio.held` immediately. User or Hollywood only.
     #[serde(rename = "studio.unheld")]
     StudioUnheld {},
+    /// `studio.parked`: the fixed seats were deliberately closed while
+    /// the studio was quiet. `quiet_since_ms` is the measured quiet
+    /// window's start for the stage's automatic park; manual parks may
+    /// omit it and carry `reason` instead.
+    #[serde(rename = "studio.parked")]
+    StudioParked {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        quiet_since_ms: Option<u64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reason: Option<String>,
+    },
+    /// `studio.unparked`: producer and director are wanted as fixed
+    /// seats again. `cause` names the ledger condition that ended the
+    /// park (`task.created`, `next step`, `manual`, ...).
+    #[serde(rename = "studio.unparked")]
+    StudioUnparked {
+        cause: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reason: Option<String>,
+    },
     /// `target` is the seq of the event being corrected; `set` holds
     /// the changed fields. The earlier event stays in the log.
     #[serde(rename = "correction")]
@@ -1353,6 +1404,8 @@ impl EventKind {
             EventKind::DisputeDecided { .. } => "dispute.decided",
             EventKind::StudioHeld { .. } => "studio.held",
             EventKind::StudioUnheld { .. } => "studio.unheld",
+            EventKind::StudioParked { .. } => "studio.parked",
+            EventKind::StudioUnparked { .. } => "studio.unparked",
             EventKind::Correction { .. } => "correction",
             EventKind::Unknown { .. } => "unknown",
         }

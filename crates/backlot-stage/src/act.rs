@@ -503,6 +503,7 @@ fn record_resume(
                 source_seq: None,
                 about: None,
                 for_role: None,
+                prompt: None,
             })
         }
         None => None,

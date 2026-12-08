@@ -255,6 +255,7 @@ fn the_cap_review_owes_the_producer_not_the_actor() {
         ts_ms: 0,
         via: None,
         delivered_ms: None,
+        prompt: None,
     });
     let owed = notices::owed(&state, dir());
     assert!(owed.iter().all(|n| n.label != "at-cap"), "{owed:?}");
@@ -361,6 +362,7 @@ fn a_cannot_resume_owes_one_lost_notice_on_the_stalled_route() {
             ts_ms: 0,
             via: None,
             delivered_ms: None,
+            prompt: None,
         });
     }
     assert!(
@@ -505,6 +507,7 @@ fn a_recovered_resume_owes_the_role_one_notice() {
         ts_ms: 0,
         via: None,
         delivered_ms: None,
+        prompt: None,
     });
     assert!(
         notices::owed(&state, dir())
@@ -705,6 +708,7 @@ fn a_dropped_notice_still_counts_as_handled() {
                     source_seq: Some(5),
                     about: None,
                     for_role: None,
+                    prompt: None,
                 },
             ),
             (
@@ -749,6 +753,7 @@ fn queued_notice(seq: u64, source_seq: u64, label: &str, to: &str) -> Message {
         ts_ms: 0,
         via: None,
         delivered_ms: None,
+        prompt: None,
     }
 }
 

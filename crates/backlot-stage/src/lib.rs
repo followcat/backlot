@@ -426,6 +426,8 @@ mod guide_tests;
 #[cfg(test)]
 mod machine_backlot_tests;
 #[cfg(test)]
+mod machine_env_file_tests;
+#[cfg(test)]
 mod machine_files_tests;
 #[cfg(test)]
 mod machine_git_tests;
@@ -522,6 +524,8 @@ mod producer_inbox_inflight_tests;
 mod producer_inbox_tests;
 #[cfg(test)]
 mod progress_cmd_tests;
+#[cfg(test)]
+mod prompt_ask_cmd_tests;
 #[cfg(test)]
 mod prompt_fixtures;
 #[cfg(test)]
@@ -665,6 +669,8 @@ mod hswitch_cli_tests;
 mod hwood_setup_tests;
 #[cfg(test)]
 mod studio_hold_tests;
+#[cfg(test)]
+mod studio_park_tests;
 #[cfg(test)]
 mod test_support;
 #[cfg(test)]

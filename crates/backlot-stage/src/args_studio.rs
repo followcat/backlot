@@ -511,6 +511,60 @@ pub(crate) fn studio_unhold(common: &mut Common, it: &mut It) -> Result<(Common,
     Ok((std::mem::take(common), Cmd::StudioUnhold))
 }
 
+/// `studio park [--reason <r>]`: close the quiet studio's fixed seats now.
+pub(crate) fn studio_park(common: &mut Common, it: &mut It) -> Result<(Common, Cmd), Fail> {
+    let mut reason = None;
+    while let Some(arg) = it.next() {
+        if arg == "-h" || arg == "--help" {
+            return Ok((std::mem::take(common), Cmd::Help(U_STUDIO)));
+        }
+        if common_flag(it, common, &arg, U_STUDIO)? {
+            continue;
+        }
+        let val = if arg == "--reason" {
+            Some(it.value("--reason", U_STUDIO)?)
+        } else if let Some(v) = eq(&arg, "--reason") {
+            Some(v.to_string())
+        } else {
+            return Err(usage(format!("unexpected argument '{arg}'"), U_STUDIO));
+        };
+        if let Some(r) = val {
+            if r.trim().is_empty() {
+                return Err(usage("--reason must not be empty", U_STUDIO));
+            }
+            reason = Some(r);
+        }
+    }
+    Ok((std::mem::take(common), Cmd::StudioPark { reason }))
+}
+
+/// `studio unpark [--reason <r>]`: want producer and director again.
+pub(crate) fn studio_unpark(common: &mut Common, it: &mut It) -> Result<(Common, Cmd), Fail> {
+    let mut reason = None;
+    while let Some(arg) = it.next() {
+        if arg == "-h" || arg == "--help" {
+            return Ok((std::mem::take(common), Cmd::Help(U_STUDIO)));
+        }
+        if common_flag(it, common, &arg, U_STUDIO)? {
+            continue;
+        }
+        let val = if arg == "--reason" {
+            Some(it.value("--reason", U_STUDIO)?)
+        } else if let Some(v) = eq(&arg, "--reason") {
+            Some(v.to_string())
+        } else {
+            return Err(usage(format!("unexpected argument '{arg}'"), U_STUDIO));
+        };
+        if let Some(r) = val {
+            if r.trim().is_empty() {
+                return Err(usage("--reason must not be empty", U_STUDIO));
+            }
+            reason = Some(r);
+        }
+    }
+    Ok((std::mem::take(common), Cmd::StudioUnpark { reason }))
+}
+
 pub(crate) fn studio_coach(common: &mut Common, it: &mut It) -> Result<(Common, Cmd), Fail> {
     let (mut mute, mut unmute, mut reason) = (false, false, None);
     while let Some(arg) = it.next() {
@@ -1388,6 +1442,8 @@ pub(crate) fn ask(common: &mut Common, it: &mut It) -> Result<(Common, Cmd), Fai
     let mut file = None;
     let mut run = false;
     let mut remote: Option<String> = None;
+    let mut prompt = None;
+    let mut advise = None;
     let mut why = None;
     let mut cwd = None;
     let mut raw_cmd = None;
@@ -1425,6 +1481,10 @@ pub(crate) fn ask(common: &mut Common, it: &mut It) -> Result<(Common, Cmd), Fai
             "--file" => file = Some(PathBuf::from(it.value("--file", U_ASK)?)),
             _ if eq(&arg, "--file").is_some() => file = eq(&arg, "--file").map(PathBuf::from),
             "--run" => run = true,
+            "--prompt" => prompt = Some(it.value("--prompt", U_ASK)?),
+            _ if eq(&arg, "--prompt").is_some() => prompt = eq(&arg, "--prompt").map(String::from),
+            "--advise" => advise = Some(it.value("--advise", U_ASK)?),
+            _ if eq(&arg, "--advise").is_some() => advise = eq(&arg, "--advise").map(String::from),
             "--cwd" => cwd = Some(PathBuf::from(it.value("--cwd", U_ASK)?)),
             _ if eq(&arg, "--cwd").is_some() => cwd = eq(&arg, "--cwd").map(PathBuf::from),
             "--why" => why = Some(it.value("--why", U_ASK)?),
@@ -1433,9 +1493,18 @@ pub(crate) fn ask(common: &mut Common, it: &mut It) -> Result<(Common, Cmd), Fai
             _ => return Err(usage(format!("unexpected argument '{arg}'"), U_ASK)),
         }
     }
-    let modes = usize::from(file.is_some()) + usize::from(run) + usize::from(remote.is_some());
+    let modes = usize::from(file.is_some())
+        + usize::from(run)
+        + usize::from(remote.is_some())
+        + usize::from(prompt.is_some());
     if modes > 1 {
-        return Err(usage("pick one of --file, --run, or --remote", U_ASK));
+        return Err(usage(
+            "pick one of --file, --run, --remote, or --prompt",
+            U_ASK,
+        ));
+    }
+    if advise.is_some() && prompt.is_none() {
+        return Err(usage("--advise needs --prompt", U_ASK));
     }
     if let Some(ref w) = why
         && w.trim().is_empty()
@@ -1447,6 +1516,16 @@ pub(crate) fn ask(common: &mut Common, it: &mut It) -> Result<(Common, Cmd), Fai
     }
     if cwd.is_some() && !run {
         return Err(usage("--cwd needs --run", U_ASK));
+    }
+    if let Some(role) = prompt {
+        let advise = advise.ok_or_else(|| usage("missing --advise", U_ASK))?;
+        let advise = match advise.as_str() {
+            "allow" => backlot_model::event::ApprovalDecision::Allow,
+            "deny" => backlot_model::event::ApprovalDecision::Deny,
+            _ => return Err(usage("--advise must be allow or deny", U_ASK)),
+        };
+        let why = why.ok_or_else(|| usage("missing --why", U_ASK))?;
+        return Ok((std::mem::take(common), Cmd::AskPrompt { role, advise, why }));
     }
     if let Some(raw_hosts) = remote {
         let mut set = std::collections::BTreeSet::new();

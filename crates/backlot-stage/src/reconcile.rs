@@ -6,12 +6,13 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use backlot_model::event::{ActorIdentity, RESTARTED};
+use backlot_model::event::{ActorIdentity, PARKED, RESTARTED};
 use backlot_model::state::{RoleLifecycle, StudioState};
 
 mod budget;
 pub(crate) mod desired;
 mod finish;
+pub(crate) mod park;
 mod recover;
 
 pub use finish::finish_sweep;
@@ -322,7 +323,13 @@ pub fn reconcile(
                             terminal: name,
                             address,
                             close: true,
-                            reason: "no longer desired".into(),
+                            reason: if state.parked.is_some()
+                                && matches!(key.as_str(), "producer" | "director")
+                            {
+                                PARKED.into()
+                            } else {
+                                "no longer desired".into()
+                            },
                         });
                     } else {
                         // Undesired but recorded live with the terminal
@@ -514,6 +521,14 @@ mod budget_tests;
 mod finish_tests;
 #[cfg(test)]
 mod limits_tests;
+#[cfg(test)]
+mod park_auto_tests;
+#[cfg(test)]
+mod park_pass_tests;
+#[cfg(test)]
+mod park_tests;
+#[cfg(test)]
+mod park_wake_tests;
 #[cfg(test)]
 mod recast_tests;
 #[cfg(test)]

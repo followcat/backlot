@@ -165,6 +165,7 @@ fn babylon_dock_renders_across_all_sizes_and_focuses_preserving_sill_rails_cross
             mobile,
             suppress_highlights: false,
             no_shadow: true,
+            plain: false,
         };
         for (focus_name, selected, editing) in [
             ("WAITING", Target::Card("c1372".into()), false),
@@ -390,6 +391,7 @@ fn short_terminal_24_rows_8_waits_blocking_prompt_keeps_sill_and_red_tally() {
             mobile: false,
             suppress_highlights: false,
             no_shadow: true,
+            plain: false,
         };
         let prompt_target = Target::Prompt(StudioKey::local("gamma-web"), "producer".into());
 

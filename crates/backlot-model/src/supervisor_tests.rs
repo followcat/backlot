@@ -35,6 +35,7 @@ fn consult(seq: u64, from: &str) -> crate::event::Event {
             source_seq: None,
             about: None,
             for_role: None,
+            prompt: None,
         },
     )
 }
@@ -50,6 +51,7 @@ fn answer(seq: u64, consult_seq: u64, to: &str) -> crate::event::Event {
             source_seq: Some(consult_seq),
             about: None,
             for_role: None,
+            prompt: None,
         },
     )
 }
@@ -164,6 +166,7 @@ fn supervisor_whitelist_refuses_production_steps() {
             source_seq: None,
             about: None,
             for_role: None,
+            prompt: None,
         },
     );
     assert!(crate::validate::validate(&state, &write).is_err());
@@ -842,6 +845,7 @@ fn stage_consult(seq: u64, for_role: &str, source_seq: u64) -> crate::event::Eve
             source_seq: Some(source_seq),
             about: None,
             for_role: Some(for_role.into()),
+            prompt: None,
         },
     )
 }
@@ -918,6 +922,7 @@ fn stage_consult_validation_restricts_for_field_to_stage_consults() {
             source_seq: None,
             about: None,
             for_role: Some("actor-t1-c1".into()),
+            prompt: None,
         },
     );
     assert!(crate::validate::validate(&state, &non_stage_for).is_err());
@@ -931,6 +936,7 @@ fn stage_consult_validation_restricts_for_field_to_stage_consults() {
             source_seq: Some(1),
             about: None,
             for_role: None,
+            prompt: None,
         },
     );
     assert!(crate::validate::validate(&state, &stage_without_for).is_err());
@@ -944,6 +950,7 @@ fn stage_consult_validation_restricts_for_field_to_stage_consults() {
             source_seq: None,
             about: None,
             for_role: Some("director".into()),
+            prompt: None,
         },
     );
     assert!(crate::validate::validate(&state, &for_on_plain_tell).is_err());
@@ -957,6 +964,7 @@ fn stage_consult_validation_restricts_for_field_to_stage_consults() {
             source_seq: Some(2),
             about: None,
             for_role: Some("director".into()),
+            prompt: None,
         },
     );
     assert!(crate::validate::validate(&state, &valid_stage).is_ok());
@@ -976,6 +984,7 @@ fn stage_closure_answer_closes_consult_without_waking_closed_role() {
             source_seq: Some(2),
             about: None,
             for_role: None,
+            prompt: None,
         },
     ));
     let state = replay(&events);

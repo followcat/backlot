@@ -8,7 +8,7 @@ use crate::panel::{Panel, PanelMode, Target, render};
 use crate::studio::glyphs::Person;
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
-use ratatui::style::Style;
+use ratatui::style::{Modifier, Style};
 
 fn palette() -> Palette {
     Palette::from_name("catppuccin").unwrap()
@@ -1434,5 +1434,79 @@ fn paused_machine_role_renders_with_waiting_style_and_down_reason() {
     assert!(
         text.contains("◌") && text.contains("line to host-b down since 2m"),
         "Lot should render paused role using waiting/slot style and down reason:\n{text}"
+    );
+}
+
+#[test]
+fn experimental_blocks_carry_the_teal_wash_and_standard_blocks_do_not() {
+    let mut value = summary_json();
+    let mut second = value["studios"][0].clone();
+    second["id"] = serde_json::json!("night-owl");
+    second["title"] = serde_json::json!("Night owl");
+    second["mode"] = serde_json::json!("experimental");
+    value["studios"].as_array_mut().unwrap().push(second);
+    value["studios"][0]["mode"] = serde_json::json!("standard");
+    let summary: Summary = serde_json::from_value(value).unwrap();
+    let panel = panel(PanelMode::Expanded);
+    let area = Rect::new(0, 0, 34, 34);
+    let (buf, _) = draw(area, Some(&summary), &panel, Some("night-owl"));
+    let rows = lines(&buf, area);
+    let row_of = |id: &str| rows.iter().position(|line| line.contains(id)).unwrap() as u16;
+    let elev = palette().elevation();
+    let standard_y = row_of("acme-shop");
+    let experimental_y = row_of("night-owl");
+    assert_eq!(buf[(1, standard_y)].bg, elev.surface);
+    assert_eq!(
+        buf[(1, experimental_y)].bg,
+        crate::chrome::elevation::experimental_wash(&palette(), true).unwrap()
+    );
+    assert_eq!(buf[(1, experimental_y)].fg, palette().accent);
+    assert!(buf[(1, experimental_y)].modifier.contains(Modifier::BOLD));
+    assert_eq!(buf[(1, standard_y)].fg, elev.border_muted);
+}
+
+#[test]
+fn an_experimental_collapsed_strip_carries_the_teal_wash() {
+    let mut value = summary_json();
+    value["studios"][0]["mode"] = serde_json::json!("experimental");
+    let summary: Summary = serde_json::from_value(value).unwrap();
+    let panel = panel(PanelMode::Collapsed);
+    let area = Rect::new(0, 0, 24, 12);
+
+    let (buf, _) = draw(area, Some(&summary), &panel, None);
+    let rows = lines(&buf, area);
+    let y = rows
+        .iter()
+        .position(|line| line.contains("acme-shop"))
+        .unwrap() as u16;
+    assert_eq!(
+        buf[(1, y)].bg,
+        crate::chrome::elevation::experimental_wash(&palette(), false).unwrap()
+    );
+
+    let (buf, _) = draw(area, Some(&summary), &panel, Some("acme-shop"));
+    assert_eq!(
+        buf[(1, y)].bg,
+        crate::chrome::elevation::experimental_wash(&palette(), true).unwrap()
+    );
+}
+
+#[test]
+fn plain_chrome_never_carries_the_experimental_wash() {
+    let mut value = summary_json();
+    value["studios"][0]["mode"] = serde_json::json!("experimental");
+    let summary: Summary = serde_json::from_value(value).unwrap();
+    let mut panel = panel(PanelMode::Expanded);
+    panel.plain_chrome = true;
+    let area = Rect::new(0, 0, 34, 30);
+    let (buf, _) = draw(area, Some(&summary), &panel, Some("acme-shop"));
+    let rows = lines(&buf, area);
+    let y = rows
+        .iter()
+        .position(|line| line.contains("acme-shop"))
+        .unwrap() as u16;
+    assert_ne!(
+        buf[(3, y)].bg,
+        crate::chrome::elevation::experimental_wash(&palette(), true).unwrap()
     );
 }

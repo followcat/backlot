@@ -72,6 +72,7 @@ pub fn studio_kind() -> EventKind {
         task_budget_s: None,
         limits: BTreeMap::new(),
         compaction: BTreeMap::new(),
+        park_after_s: crate::park::default_park_after_s(),
         max_actors: default_max_actors(),
         push: PushPolicy::default(),
         design_gate: DesignGate::Off,

@@ -54,10 +54,17 @@ pub(super) fn draw_stacked(
     selected: bool,
     focused: bool,
     focused_terminal: bool,
+    plain_chrome: bool,
     spin: usize,
     palette: &Palette,
     hits: &mut PanelRender,
 ) {
+    if !plain_chrome
+        && studio.studio.mode == backlot_model::event::StudioMode::Experimental
+        && let Some(wash) = crate::chrome::elevation::experimental_wash(palette, focused_terminal)
+    {
+        buf.set_style(rect, Style::default().bg(wash));
+    }
     put_text(
         buf,
         rect.x,
@@ -110,10 +117,17 @@ pub(super) fn draw_strip(
     selected: bool,
     focused: bool,
     focused_terminal: bool,
+    plain_chrome: bool,
     multi: bool,
     local: Option<&str>,
     palette: &Palette,
 ) {
+    if !plain_chrome
+        && studio.studio.mode == backlot_model::event::StudioMode::Experimental
+        && let Some(wash) = crate::chrome::elevation::experimental_wash(palette, focused_terminal)
+    {
+        buf.set_style(rect, Style::default().bg(wash));
+    }
     let (glyph, glyph_fg) = if focused_terminal {
         (crate::studio::glyphs::FOCUSED_STUDIO, palette.accent)
     } else {

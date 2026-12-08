@@ -143,6 +143,11 @@ check_env = ["CI"]      # stage env names a check may see — optional
 claude = 3
 devin = 1
 
+# Seconds of quiet before an idle studio parks its fixed seats —
+# 0 disables automatic parking; otherwise 300..86400.
+[idle]
+park_after_s = 1800
+
 # Auto-compaction threshold in tokens per role kind (64000..=1000000) —
 # optional; omitted roles use built-in defaults.
 [compaction]
@@ -216,7 +221,7 @@ timeout_s = 120
 | `effort` | Optional. Thinking depth, passed to the runner's own flag where it has one (Claude `--effort` — `low`, `medium`, `high`, `xhigh` or `max`; Codex `model_reasoning_effort` — the same plus `ultra`; agy `--effort` — `low` through `max`; cline `--thinking` — `none`, `low`, `medium`, `high` or `xhigh`). `cursor` and `devin` carry the depth in the model id, `cmd`'s flag writes global config and `opencode`'s launch carries none, so all four omit it — a set `effort` on `cursor` or `cmd` is refused, on `devin` or `opencode` ignored. |
 | `permission_profile` | `standard`, `worktree` or `readonly`. On Claude `standard` maps to `--permission-mode manual` and `worktree` to `acceptEdits` plus worktree diagnostics/path rules; on `cmd` `worktree` also writes `permissions.defaultMode = "acceptEdits"`, pre-allows the build and test runners (`node`, `npm`, `npx`, `pnpm`, `yarn`, `cargo`, `make`, `pytest`, `uv`, `go`, `python`, `python3`), the read-only diagnostics (`which`, `nproc`, `df`, `free`, `test`, `ps`, `tail`), per-segment `cd <own worktree>` / `git -C <own worktree> <read>`, and the worktree's encoded `/tmp/commandcode-<uid>/<encoded cwd>` scratch directory; `cursor` adds the diagnostics and path rules only; on `devin`, `agy`, `cline`, `codex` and `opencode` `worktree` and `standard` are identical (`runners.md`). `readonly` keeps working modes/sandboxes with native edit-tool deny rules (`backlot cast --readonly`, required for `--kind audit`). Under `worktree` the edit tools are confined to the worktree, the studio directory and the scratch directory; shell commands are not path-confined — backlot's guard shims are the boundary for outward pushes, `gh` writes, unapproved remote `ssh`/`scp`/`rsync` (plus SSH tunnels, port forwarding, and background control masters), `hc` control, sockets and `git` outside the work area. |
 | `runner_version` | Optional. Recorded on the role's identity as the configuration that did the work; the stage fills it from the launch program's own `--version` (cursor's is `cursor-agent`, not the `cursor` IDE launcher) when you leave it out. |
-| `mode` | Optional. `standard` is the default. `experimental` (R14) marks the studio an experimental production — `backlot studio new --mode` overrides it, the wizard and the New Studio dialog offer both, each role's prompt gains research-level guidance (hypotheses, competing variants, honest negatives), a task may be created with no recorded requirement for direct-to-task exploration, and `status` plus the dock/sheet flag it `[experimental]`/`exp`. |
+| `mode` | Optional. `standard` is the default. `experimental` (R14) marks the studio an experimental production — `backlot studio new --mode` overrides it, the wizard and the New Studio dialog offer both, each role's prompt gains research-level guidance (hypotheses, competing variants, honest negatives), a task may be created with no recorded requirement for direct-to-task exploration, and `status` plus the dock/sheet flag it `[experimental]`/`exp`; in the Backlot theme its studio surfaces also carry a quiet teal ground. |
 | `design_gate` | Optional opening design policy: `"required"` (the default for new studios) or `"off"`. Historical studios whose `studio.created` event predates `design_gate` keep `"off"`; set `design_gate = "off"` in `cast.toml` or apply it later with `backlot studio cast set` to skip the opening design discussion for a studio. |
 | `check_env` | Optional list of stage environment names a check may see, valued from the stage's own environment. Names that could carry identity or credentials — `BACKLOT_*`, `HC_*`, proxies — are refused at `studio new`. |
 | `[[checks]]` | One table per check the stage runs itself on every delivery: `name`, the `run` command (`sh -c` in a detached worktree at the delivery's tip, under a stripped environment, with stdin from `/dev/null` and in its own session without a controlling terminal), `timeout_s` — past it the run is TERM'd, then KILL'd five seconds later — plus optional `expect` (regex) and `min_matches` (`>= 1`, default `1` when `expect` is set) so exit-0 no-ops record `expect_failed` instead of a false green. Actors (in `work/<task>`) and the director (in `work/integration`) can run declared checks directly with `backlot check-run [<name>]` without appending to the ledger. Results of delivery checks land as `task.checked`; an accepting review waits for them and names each failure in its conclusion. Checks can also be proposed at opening design (`design write --checks-file`) and activated atomically on sign-off (`design sign`), or added/removed live via `studio check add|remove` (`origin = "user"`). A single-repository feature — refused on a workspace or no-git studio. |
@@ -832,8 +837,8 @@ Drawing the tree is only half of it: `Ctrl+B t` moves the keyboard into it (open
 if it is collapsed), `↑`/`↓` move the highlight, `Enter` runs the row's click action — a studio's
 space, `stage down` start, the finished fold, a finished studio's menu — and `m` opens the row's
 menu; `Esc` returns the keys to the terminal. The same rows are in `Ctrl+B ?`'s `machines` group.
-Every machine is asked for `backlot studio list --json` (locally, or over `terminal.run` for a
-remote), and the answer is cached and refreshed when the stage state changes or every 30 s at most.
+Every machine is asked for `backlot studio list --json` (locally, over `terminal.run` for a
+remote, or as the server's `studio-list` reader view for the hub a client is connected to), and the answer is cached and refreshed when the stage state changes or every 30 s at most.
 A running stage's document drops finished studios to stay small, so this list is what keeps them
 in the tree. When a machine's stage is down, or it published no document, its studios come from
 this list alone: they draw dim under the machine row, tagged `stage down`, and Enter or a click on
@@ -893,38 +898,51 @@ first with the channel's own upgrade command. An upgraded machine whose stage ra
 afterwards: the ledger replays, so no studio state is lost. The same restart sits on the menu,
 and a `stage stopped` row in the dock starts the stage on `s`, Enter or click.
 
+
+### Advising a permission prompt
+
+Only the person approves or denies a permission prompt. Another
+role can attach advice without answering it:
+
+```sh
+backlot ask --prompt <role> --advise allow --why "the change stays in the task worktree"
+backlot ask --prompt <role> --advise deny --why "it would touch a production account"
+```
+
+The command refuses when `<role>` has no open prompt and a role cannot advise
+its own prompt. The advice rides on the ask-purpose ledger message, records
+the prompt attention's seq, appears on the PROMPT row as `<adviser> advises
+allow|deny — <first sentence>`, and closes automatically when the person
+answers the prompt or the attention is cleared. It never becomes a separate
+stale ASKS row. Peek the prompt to read the complete reason. A free-form
+question remains an ASKS row until it is answered or marked read; on a
+selected row `r` replies, `x` marks it read, and Enter reads it.
+
 ## Permission prompts
 
 A role whose screen sits on a permission prompt for two seconds raises a `permission prompt`
 attention — one per blocked episode — and the visible screen is saved under `attention/<seq>.txt`
-in the state directory.
+in the state directory. The decision itself is always the person's: roles do not approve prompts.
+A user-owned prompt appears on the Call Sheet as `PROMPT #<seq>`; `y` allows once, `d` denies,
+`p` peeks, and Enter opens the role terminal.
 
-- An **actor's** prompt goes to the director, who may approve it when the command stays inside
-  that actor's own work area.
-- A prompt touching **real sessions, production, accounts or global settings**, or destructive
-  outside the work area, is yours — and so is any prompt on a role that is not an actor (the
-  producer, the director, the writer).
-- A prompt reaching for **the role-identity variables or environment-clearing flags**
-  — `BACKLOT_*`, `env -i`, `--ignore-environment` — is yours outright: the stage marks it
-  `needs the user`, the director gets no notice and its `backlot approve` refuses.
-- An actor's prompt the **director cannot answer** — it is rate-limited, stalled or gone — is
-  routed to you after a one-minute grace (see below).
+A role that wants the person to see its judgement attaches advice to the prompt rather than
+opening a free-form question:
 
-Read-only commands do not prompt at all: `git status`, `git log`, `git show`, `git diff`,
-`git branch --list`, `git branch --show-current`, `ls`, `rg`, `wc`, `head`, `backlot msg show` and `backlot check-run`
-are pre-allowed for every role on every runner that has an allow list (`runners.md` says which). One plain command per
-shell call: a `cd x && git log`, a pipe or `git -C` does not match the rule and prompts.
+```sh
+backlot ask --prompt actor-t1-c1 --advise allow --why "it only writes inside the task worktree"
+backlot ask --prompt actor-t1-c1 --advise deny --why "it would touch a production account"
+```
 
-**A prompt the director cannot answer reaches you with the reason.** An actor's prompt is the
-director's to answer, but a director that is rate-limited, stalled or closed cannot. Past a
-one-minute grace the stage clears the director-owned attention `routed to the user`, raises a fresh
-`needs the user` one, and its detail says why and how long — *the director is rate-limited until
-12:10; waiting 14m* — with the same screen saved under `attention/<seq>.txt`. From then the prompt
-is yours: the panel and Hollywood's `prompt` notice show it, and the director's `backlot approve`
-refuses like any user-owned prompt.
+The command is refused when that role has no open prompt, and a role cannot advise its own
+prompt. The advice records the prompt attention's seq, appears on the `PROMPT` row as
+`Ⓓ advises allow — <first sentence>` (with the adviser's badge), and peek shows the complete
+reason. When you answer the prompt, or the attention clears because it was answered elsewhere,
+the linked advice closes with it; it never leaves a stale ASKS row. A genuine free-form question
+still appears as ASKS and, when selected, offers `r reply`, `x mark read`, and Enter to read it.
 
-Answer with `backlot approve`, naming the role's key — `producer`, `director`, `writer` or
-`actor-<task>-c<n>` (the panel and `backlot status` show it):
+Answer the prompt with `backlot approve`, naming the role's key — `producer`, `director`,
+`writer` or `actor-<task>-c<n>` (the panel and `backlot status` show it):
 
 ```sh
 backlot approve --person actor-t1-c1 --decision allow --studio acme-shop --as user
@@ -938,7 +956,6 @@ terminal itself and the next was already up — nothing is sent: the stale atten
 you approve what is actually there. A prompt answered in the terminal itself closes
 `prompt answered elsewhere` a couple of seconds later, so the next prompt raises fresh either way.
 A denied role gets a notice telling it the command did not run.
-
 
 ## Remembered permissions
 
@@ -1182,7 +1199,7 @@ stage can raise:
 
 | Reason | Meaning | What to do |
 |---|---|---|
-| `permission prompt` | A role's screen has sat on a permission prompt — an approval control (an Allow/Deny or Yes/No choice tied to a command or action) — for two seconds. A model or settings picker and an empty input box are neither a prompt nor a question. | An actor's starts as `stuck` for the director and escalates to you (`needs you`) at once if the director is rate-limited, stalled, or not live, or after ten minutes (`default_stall_limit_s`) unanswered; anything on a fixed role or reaching for secrets/outside the work area is yours at once. Answer with `backlot approve`; the saved screen is under `attention/<seq>.txt`. |
+| `permission prompt` | A role's screen has sat on a permission prompt — an approval control (an Allow/Deny or Yes/No choice tied to a command or action) — for two seconds. A model or settings picker and an empty input box are neither a prompt nor a question. | The prompt is surfaced to the person as a `PROMPT` row; advice from another role is attached to that row with `backlot ask --prompt`. Only the person answers it with `backlot approve`; the saved screen is under `attention/<seq>.txt`. |
 | `outward action` | An outward-action guard layer stopped a role from running a blocked outward command, or queued a cardable push/PR/connection action. | Informational (`needs_user: false`): the role was told to `backlot ask` if it still needs the command, so nothing waits on you and it never counts as "needs you". For a carded push or `gh pr create` (or `backlot ask --run [--cwd <dir>] [--why <r>] -- <cmd>`), or a `RemoteAccess` connection card raised by an ungranted `ssh`/`scp`/`rsync` or `backlot ask --remote <host>[,<host>] [--why <r>]`, apply (`a`/`y`), cancel (`x`/`d`), or inspect (`s`/Enter `card show`) the open card in the Call Sheet or Studio Dock (works with or without `[hollywood]`). Approving a connection card grants a role-scoped `remote` permit for that normalized host across subsequent tasks cast to the same candidate (never studio-wide) until revoked (`backlot permit revoke`); cancelling it suppresses auto-reproposal for that session unless the role calls `backlot ask --remote`. Hard-refused commands (including SSH tunnels `-L`/`-R`/`-D`/`-W`, `ProxyCommand`, `LocalCommand`, `-f`, `-F`, background control masters, and `rsync -e`) cannot run via a card — run them outside backlot yourself if wanted. An open `outward action` attention clears (`role moved on`) as soon as the role writes anything else to the ledger after it, or the stage delivers it new work (`outward` completion notices report push/PR and connection-approval results back to the role). |
 | `question` | A role's screen has sat on a non-permission question or unrecognised dialog picker for two seconds (`agy` `kind: "question"`, a recognised question picker, or D2's generic picker rule). | An actor's notices its task reviewer; `director` and `writer` notice `producer`; `producer` and Hollywood wait for you (`needs you`). The saved screen is under `attention/<seq>.txt`; it clears `dialog closed` after two seconds out of the dialog. |
 | `stalled` | A live role's screen did not change for `stall_limit_s` while it counts as working — an actor whose task is `running` and whose work reads working or waiting (`blocked` never counts — a prompt has its own attention), or a fixed role sampled `working` — or, for a hook-wired Claude, its last signal reported working and went quiet for the limit. An idle one is normal and never stalls. | Look at the saved screen file — the detail says `screen unchanged` or `no hook signal for <n>s`. The role's reviewer is told; a producer's stall also tells a live director, and `backlot status` leads with a `producer alert:` line. A changed screen or a newer signal clears the attention. |
@@ -1257,6 +1274,14 @@ attention instead.
 
 A stalled role's screen track is lost with the stage: an open `stalled` attention clears and can
 raise again one limit later.
+
+## Parking an idle studio
+
+A studio with nothing in flight parks itself after `[idle] park_after_s` seconds of quiet (default 1800; `0` disables it, other accepted values are 300–86400). Quiet means no wanted actor, writer or supervisor consult, no message the stage would deliver now (repo-note proposals and mail for a role that is not up, such as a decision for a closed writer, wait without blocking), no role-owned `next:` step or attention, no executing outward request or running check, no `job:` line from a live role, every live fixed role idle or waiting, no role/person ledger or hook activity in the window, and producer/director sessions that can resume by id. A step or card waiting on the person does not block parking.
+
+Parking appends `studio.parked`; producer and director close with `role.closed` reason `parked`. This is not a loss or restart and sends no notice. A message addressed to a parked producer or director wakes only that seat, resuming its recorded session with the current cast environment and any prompt-changed notice; after it writes and then sits idle for five minutes it closes as parked again. New work — an actor becoming wanted, the writer, a consult, or a role-owned step — appends `studio.unparked` and makes both fixed seats wanted. A message alone never unparks.
+
+`backlot studio park [--reason <r>]` parks a quiet studio immediately and refuses while work is in flight, naming it; `backlot studio unpark [--reason <r>]` wakes both fixed seats. Both are for the user or Hollywood, never studio roles. Parking is different from `hold` (which only mutes a READY row) and from `finish` (the person's end-of-work decision); finishing a parked studio clears parked, and reopening starts unparked. A stage or server restart does not relaunch parked seats or send them recovery notices.
 
 ## Finishing
 
@@ -1375,6 +1400,8 @@ archived studio, `studio restore` brings it back finished and it reopens the sam
 | `studio reopen <s>` | Brings a finished studio back; recast, `cast set`, new tasks and permission answers work again. Only `--as user`. | `studio.reopened` appended. |
 | `studio hold [--reason <r>]` | Mutes a ready studio out of the needs-you list until new work arrives (`task.created`, `req.version`, `studio.reopened`) or `unhold`. User (`--as user`) or Hollywood (`--as hollywood`). | `studio.held` appended. |
 | `studio unhold` | Brings a held studio back into needs-you right away. User or Hollywood. | `studio.unheld` appended. |
+| `studio park [--reason <r>]` | Parks a quiet studio now; refuses while work is in flight. User or Hollywood. | `studio.parked` appended; fixed seats close as `parked`. |
+| `studio unpark [--reason <r>]` | Wants producer and director again. User or Hollywood. | `studio.unparked` appended; both fixed seats wake. |
 | `studio prune <s> \| --all-finished` | Reaps a finished studio's `work/` worktrees and `backlot/<studio>/*` branches git considers merged. | Kept; nothing appended. |
 | `studio delete <s>` | Finishes if needed, closes the studio's terminals, prunes safely, records `studio.deleted`, and moves the ledger under `archive/<s>-<stamp>`. | Archived to `archive/`, gone from `studios/`. |
 | `studio list --archived` | Lists what is under `archive/`: name, stamp, repo and last requirement title. | Read-only. |
@@ -1535,7 +1562,9 @@ The stage also reads `[runner_env.<runner>]` from the **user config**
 runner's `PATH`, and the `[hollywood]` table there applies to every session on the machine, so its
 `PATH` must too. The per-core table wins on any key both set; the user config's `[env_file]` is
 never read. Every role reads the pair through the same lookup, Hollywood included, so one
-`hollywood setup` covers the overseer and every studio role on the machine.
+`hollywood setup` covers the overseer and every studio role on the machine. A machine studio's
+roles (`studio new --machine`) read neither: they take the worker machine's own user config, its
+`[env_file]` files and `[runner_env.<runner>]` strings, read on that machine.
 
 Larger env sets — a company proxy's whole bundle, say — live in dotenv files rather than inline.
 An `agent.env` beside the `config.toml` applies to every runner the moment it exists, and

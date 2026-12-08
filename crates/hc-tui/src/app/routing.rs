@@ -18,6 +18,10 @@ impl App {
     /// Keep the pane aimed at the desired spec and the sidebar's
     /// selection aligned in Normal mode.
     pub(super) fn sync_target(&mut self) {
+        // Focus moves that do not project immediately (the layout key
+        // actions assign `focused` and then arrive here) still leave
+        // the studio-at-rest surface before the attach is retargeted.
+        self.clear_rest_on_focus_move();
         // Normal mode: the pane follows `focused`; if it vanished,
         // fall back to the projection's first pane (navigation order) —
         // never the client's own host, whose attach the core refuses.

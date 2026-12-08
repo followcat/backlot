@@ -79,6 +79,8 @@ pub fn hollywood_commands() -> &'static [&'static str] {
         "backlot studio cast set --dry-run",
         "backlot studio hold",
         "backlot studio unhold",
+        "backlot studio park",
+        "backlot studio unpark",
         "backlot house-rule list",
         "backlot house-rule show",
         "backlot --help",

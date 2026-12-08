@@ -40,6 +40,7 @@ fn message(seq: u64, to: &str, file: Option<&str>, source_seq: Option<u64>) -> M
         ts_ms: seq * 1000,
         via: None,
         delivered_ms: None,
+        prompt: None,
     }
 }
 

@@ -130,7 +130,7 @@ impl App {
                             | crate::panel::Target::Strip(key) => {
                                 self.studio.set_studio_focus(key.clone());
                                 self.last_current_studio = self.studio.current.clone();
-                                self.land_studio_member(key);
+                                self.land_studio_member_mode(key, true);
                                 self.panel.collapsed_blocks.remove(key);
                                 self.set_workspace_focus(crate::focus::WorkspaceRegion::Lot(
                                     crate::focus::LotLevel::InsideStudio(key.clone()),

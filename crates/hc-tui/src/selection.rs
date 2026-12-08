@@ -43,6 +43,8 @@ pub(crate) struct Selection<P = String> {
     cursor: (u32, u16),
     /// Selection phase.
     phase: Phase,
+    /// Alt+drag (backlot): copy the selected rows as one line.
+    one_line: bool,
 }
 
 impl<P> Selection<P> {
@@ -55,6 +57,7 @@ impl<P> Selection<P> {
             anchor,
             cursor: anchor,
             phase: Phase::Anchored,
+            one_line: false,
         }
     }
 
@@ -66,6 +69,7 @@ impl<P> Selection<P> {
             anchor,
             cursor,
             phase: Phase::Dragging,
+            one_line: false,
         }
     }
 
@@ -77,6 +81,7 @@ impl<P> Selection<P> {
             anchor,
             cursor: anchor,
             phase: Phase::Anchored,
+            one_line: false,
         }
     }
 
@@ -94,6 +99,7 @@ impl<P> Selection<P> {
             anchor: (anchor_row, anchor_col),
             cursor: (cursor_row, cursor_col),
             phase: Phase::Dragging,
+            one_line: false,
         }
     }
 
@@ -117,6 +123,18 @@ impl<P> Selection<P> {
             pane_inner.x + pane_inner.width.saturating_sub(1),
         );
         (row, col)
+    }
+
+    /// Copy this selection as one line (Alt+drag, backlot): see
+    /// [`one_line_text`].
+    pub(crate) fn join_lines(mut self) -> Self {
+        self.one_line = true;
+        self
+    }
+
+    /// Whether the copy joins the selected rows into one line.
+    pub(crate) fn one_line(&self) -> bool {
+        self.one_line
     }
 
     /// Extend the selection as the mouse drags. Activates highlighting
@@ -306,6 +324,27 @@ fn clamp_to_pane(screen_col: u16, screen_row: u16, pane_inner: Rect) -> (u16, u1
     (clamped_row - pane_inner.y, clamped_col - pane_inner.x)
 }
 
+/// Alt+drag's copy (backlot): the selected rows as one line, for pasting a
+/// command. Programs that wrap their own text (agy and many TUIs) break a
+/// long line across rows at a space and indent the continuation; a soft
+/// wrap never reaches here, the formatter already joins it. Each row is
+/// trimmed, blank rows drop, and rows join with one space — none where
+/// both sides of the seam are wide (CJK) characters, which wrap with no
+/// space between them.
+pub(crate) fn one_line_text(text: &str) -> String {
+    let wide = |c: char| hc_vt::codepoint_width(u32::from(c)) == 2;
+    let mut out = String::new();
+    for row in text.lines().map(str::trim).filter(|row| !row.is_empty()) {
+        if let (Some(prev), Some(next)) = (out.chars().last(), row.chars().next())
+            && !(wide(prev) && wide(next))
+        {
+            out.push(' ');
+        }
+        out.push_str(row);
+    }
+    out
+}
+
 /// OSC 52 format: `ESC ] 52 ; c ; <base64> BEL`.
 ///
 /// Some terminals still only honor BEL-terminated OSC 52 writes, so herdr
@@ -376,6 +415,25 @@ pub(crate) fn base64_decode(text: &str) -> Option<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn one_line_text_joins_rows_a_program_wrapped_itself() {
+        // A command agy wrapped at a space, continuation indented.
+        assert_eq!(
+            one_line_text("  backlot recast --person supervisor\n  --studio acme-shop --as user\n"),
+            "backlot recast --person supervisor --studio acme-shop --as user"
+        );
+        // CJK wrapped between two wide characters: no space at the seam;
+        // a CJK/ASCII seam was a space before the program wrapped it.
+        assert_eq!(
+            one_line_text("按规则暂缓\n  继续等待\n  Node 2"),
+            "按规则暂缓继续等待 Node 2"
+        );
+        // Blank rows and trailing blanks drop; one row stays as it is.
+        assert_eq!(one_line_text("a  \n\n   \n  b"), "a b");
+        assert_eq!(one_line_text("hello"), "hello");
+        assert_eq!(one_line_text(""), "");
+    }
 
     #[test]
     fn visible_rects_match_selection_cells_when_scrolled_and_reversed() {

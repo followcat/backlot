@@ -201,6 +201,15 @@ pub enum ReadView {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         kind: Option<String>,
     },
+    /// `studio list [--json] [--archived]`: every studio the hub holds,
+    /// finished ones included, or its archive — the machines tree's
+    /// finished and archived rows for the hub.
+    StudioList {
+        #[serde(default, skip_serializing_if = "crate::event::is_false")]
+        json: bool,
+        #[serde(default, skip_serializing_if = "crate::event::is_false")]
+        archived: bool,
+    },
 }
 
 fn is_zero(n: &u64) -> bool {
@@ -265,6 +274,13 @@ pub enum ReqAction {
         studio: String,
         role: String,
         target: u64,
+    },
+    /// `ask --prompt`: one person's advice attached to a role's open prompt.
+    AskPrompt {
+        studio: String,
+        role: String,
+        advise: crate::event::ApprovalDecision,
+        why: String,
     },
     Recast {
         studio: String,
@@ -414,6 +430,23 @@ pub enum ReqAction {
     /// `studio unhold`: clear `studio.held` immediately.
     StudioUnhold {
         studio: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        as_role: Option<String>,
+    },
+    /// `studio park`: close the studio's fixed seats now.
+    StudioPark {
+        studio: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reason: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        as_role: Option<String>,
+    },
+    /// `studio unpark`: want both fixed seats again (a TUI's committed
+    /// switch to a parked studio sends this through the server too).
+    StudioUnpark {
+        studio: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reason: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         as_role: Option<String>,
     },

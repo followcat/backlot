@@ -268,6 +268,10 @@ What works after this slice:
     `[runner_env].PATH`, probe the machine's `$PATH` and `$XDG_CONFIG_HOME/backlot/config.toml`
     `[runner_env.<runner>]` via `machine.exec{on}` + `file.read{on}`, prepend
     `<base>/roles/<role>/bin` cleanly, and configure `core.hooksPath` for `<base>/roles/<role>/git-hooks`.
+    That machine config's `[env_file]` dotenv files (`default`, then the runner's own key; `~/` is the
+    machine's home) are read on the machine with `file.read{on}` beneath its `[runner_env]` strings, so
+    a company proxy stays in one file on the machine. A missing, unreadable or malformed file is
+    skipped, and no value reaches the ledger, a log or the summary.
     `studio new --machine`, `studio new --dry-run --machine`, `studio new --interactive --machine`,
     `recast`, and `studio cast set` on machine studios skip hub-local runner probing and
     `config.toml` `[runner_env]` writes.

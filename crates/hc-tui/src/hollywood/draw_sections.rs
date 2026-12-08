@@ -112,7 +112,7 @@ pub(super) fn draw_waiting(
                 RowExtras {
                     wait_focused: ctx.wait_focused,
                     wait_scroll_badge,
-                    talk_earlier: 0,
+                    plain: ctx.opts.plain,
                     ..RowExtras::default()
                 },
                 ctx.palette,
@@ -163,6 +163,7 @@ pub(super) fn draw_studios(
                 suppress_highlights: ctx.opts.suppress_highlights,
                 compose_target: &ctx.hollywood.compose_target,
                 compose_focused: ctx.hollywood.selected == Some(Target::Input),
+                plain: ctx.opts.plain,
             },
             ctx.palette,
         );
@@ -196,6 +197,7 @@ pub(super) fn draw_studios(
             ctx.local,
             ctx.multi,
             ctx.opts.suppress_highlights,
+            ctx.opts.plain,
             ctx.palette,
         );
         if hits.studios_label.is_empty() {

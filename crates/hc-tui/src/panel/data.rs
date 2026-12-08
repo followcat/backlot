@@ -149,6 +149,21 @@ pub(crate) fn studio<'a>(machines: &'a [MachineSummary], key: &StudioKey) -> Opt
     studios(machines).into_iter().find(|s| &s.key() == key)
 }
 
+/// The machine this studio's roles run on: a `--machine` worker recorded
+/// in the summary wins; otherwise the ledger endpoint (`None` is the hub's
+/// own machine). This is deliberately not just `StudioKey.machine`, which
+/// names where the ledger lives.
+pub(crate) fn execution_machine(
+    key: &StudioKey,
+    studio: &backlot_model::summary::StudioSummary,
+) -> Option<String> {
+    studio
+        .machine
+        .clone()
+        .filter(|machine| !machine.is_empty())
+        .or_else(|| key.machine.clone())
+}
+
 /// Whether the wrap report is still owed on a ready-to-finish studio
 /// (R3-3): every task is accepted but `next` is the `node report`
 /// step — the director's (or producer's) wrap-up has not landed yet.

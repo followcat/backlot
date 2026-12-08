@@ -154,6 +154,7 @@ fn held_roles_show_the_waiting_line() {
                 source_seq: None,
                 about: None,
                 for_role: None,
+                prompt: None,
             },
         ),
         ev(4, "director", task_created("t1", "feature", 1)),
@@ -357,6 +358,7 @@ fn a_held_next_step_names_the_open_ask() {
                 source_seq: None,
                 about: None,
                 for_role: None,
+                prompt: None,
             },
         ),
     ]);
@@ -376,4 +378,59 @@ fn a_held_next_step_names_the_open_ask() {
             .any(|l| l.contains("unblock t1") && l.contains("owed")),
         "{out}"
     );
+}
+
+#[test]
+fn parked_status_line_and_role_rows() {
+    let mut events = base_events();
+    events.push(ev(
+        4,
+        "stage",
+        EventKind::StudioParked {
+            quiet_since_ms: Some(1_000),
+            reason: Some("idle".into()),
+        },
+    ));
+    events.push(ev(
+        5,
+        "stage",
+        EventKind::RoleClosed {
+            role: "producer".into(),
+            reason: Some(backlot_model::park::PARKED.into()),
+        },
+    ));
+    let out = status(
+        "acme-shop",
+        &replay(&events),
+        &Default::default(),
+        10_000,
+        &Default::default(),
+    );
+    assert!(
+        out.contains("parked since 6s (auto) — idle"),
+        "parked status line: {out}"
+    );
+    assert!(
+        out.lines()
+            .any(|l| l.contains("producer") && l.contains("parked")),
+        "parked role row: {out}"
+    );
+
+    let mut events = base_events();
+    events.push(ev(
+        4,
+        "user",
+        EventKind::StudioParked {
+            quiet_since_ms: None,
+            reason: None,
+        },
+    ));
+    let out = status(
+        "acme-shop",
+        &replay(&events),
+        &Default::default(),
+        10_000,
+        &Default::default(),
+    );
+    assert!(out.contains("parked since 6s (by user)"), "{out}");
 }

@@ -1022,8 +1022,18 @@ impl Stage {
         } else {
             state
         };
+        let reloaded_after_park;
+        let state = if reconcile::park::pass(self, name, &dir, state, now_ms)? {
+            reloaded_after_park = load_studio(&dir)?;
+            &reloaded_after_park
+        } else {
+            state
+        };
         let view = reconcile::studio_view(name, &live.terms);
         for action in reconcile::reconcile(name, state, &view, now_ms) {
+            if reconcile::park::defer_close(self, name, state, &action, now_ms) {
+                continue;
+            }
             if !live_ledger() {
                 return Ok(());
             }

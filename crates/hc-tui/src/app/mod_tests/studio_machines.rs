@@ -310,13 +310,17 @@ async fn focused_lot_marks_selected_studios_endpoint_and_server_row_without_scro
             as u16
     };
 
-    // Unfocused Lot: neither Local nor host-b endpoint/server row shows the `▎` mark.
+    // Unfocused Lot: the current studio's own machine keeps the `▎`
+    // current-machine mark; the unselected host-b rows do not.
     let unfocused = draw_to(&mut app, 140, 30);
     let ubuf = unfocused.buffer();
     let (u_local, u_local_srv) = find_endpoint_ys(ubuf, "▾ Local");
     let (u_host, u_host_srv) = find_endpoint_ys(ubuf, "▾ host-b");
-    for y in [u_local, u_local_srv, u_host, u_host_srv] {
-        assert_eq!(ubuf[(0, y)].symbol(), " ", "unfocused col 0 at y={y}");
+    for y in [u_local, u_local_srv] {
+        assert_eq!(ubuf[(0, y)].symbol(), "▎", "current machine at y={y}");
+    }
+    for y in [u_host, u_host_srv] {
+        assert_eq!(ubuf[(0, y)].symbol(), " ", "unselected machine at y={y}");
     }
     assert!(
         !ubuf[(find_backlot_col(ubuf, u_local_srv), u_local_srv)]
@@ -347,7 +351,7 @@ async fn focused_lot_marks_selected_studios_endpoint_and_server_row_without_scro
     assert_eq!(fbuf[(0, u_host)].symbol(), " ");
     assert_eq!(fbuf[(0, u_host_srv)].symbol(), " ");
 
-    // Step across to `beta-tools` (on `host-b`) via Tab: mark follows to `host-b`.
+    // Step across to `beta-tools` (on `host-b`) via Tab: its Lot mark joins the current machine mark on `host-b`.
     let press = |app: &mut App, k: hc_vt::Key| {
         app.on_input(
             crate::app::input::UiEvent::Key(term_key(k, hc_vt::Mods::NONE, hc_vt::Action::Press)),
@@ -371,8 +375,8 @@ async fn focused_lot_marks_selected_studios_endpoint_and_server_row_without_scro
     let rbuf = focused_remote.buffer();
     let (r_local, r_local_srv) = find_endpoint_ys(rbuf, "▾ Local");
     let (r_host, r_host_srv) = find_endpoint_ys(rbuf, "▾ host-b");
-    assert_eq!(rbuf[(0, r_local)].symbol(), " ");
-    assert_eq!(rbuf[(0, r_local_srv)].symbol(), " ");
+    assert_eq!(rbuf[(0, r_local)].symbol(), "▎");
+    assert_eq!(rbuf[(0, r_local_srv)].symbol(), "▎");
     assert_eq!(rbuf[(0, r_host)].symbol(), "▎");
     assert_eq!(rbuf[(0, r_host)].fg, accent);
     assert_eq!(rbuf[(0, r_host_srv)].symbol(), "▎");
@@ -479,3 +483,99 @@ const EXPECTED_PLAIN_TAIL: &str = concat!(
     "                         │\n",
     "                        «│",
 );
+
+// ---------- item 5: execution-machine marking ----------
+
+fn endpoint_row_y(buf: &ratatui::buffer::Buffer, label: &str) -> u16 {
+    let height = buf.area.height;
+    (0..height)
+        .find(|y| {
+            let row: String = (0..26).map(|x| buf[(x, *y)].symbol()).collect();
+            row.contains(label)
+        })
+        .unwrap_or_else(|| panic!("missing endpoint row {label}"))
+}
+
+#[tokio::test]
+async fn a_hub_local_studio_marks_the_local_machine_row() {
+    let mut app = two_machine_studio_app();
+    let buf = draw_to(&mut app, 140, 30);
+    let buf = buf.buffer();
+    let local = endpoint_row_y(buf, "▾ Local");
+    let host = endpoint_row_y(buf, "▾ host-b");
+    assert_eq!(buf[(0, local)].symbol(), "▎");
+    assert_eq!(buf[(0, host)].symbol(), " ");
+}
+
+#[tokio::test]
+async fn a_live_hub_machine_studio_marks_its_worker_not_local() {
+    let mut app = two_machine_studio_app();
+    let mut doc = local_summary_json();
+    doc["studios"][0]["machine"] = serde_json::json!("host-b");
+    doc["studios"][0]["roles"] = serde_json::json!([
+        { "role": "producer", "name": "producer", "terminal": "host-b/t60", "state": "live" }
+    ]);
+    app.view.documents_mut().insert(
+        doc_key(None),
+        Document {
+            value: doc,
+            ..Document::default()
+        }
+        .into(),
+    );
+    let mut seat = crate::sidebar::fixture::term("host-b/t60");
+    seat.labels.insert("herdr.space".into(), "acme-shop".into());
+    seat.labels.insert("herdr.tab".into(), "producer".into());
+    let terms: Vec<_> = app
+        .view
+        .inventory
+        .terminals()
+        .values()
+        .cloned()
+        .chain([seat])
+        .collect();
+    app.view.inventory_mut().replace(3, terms);
+    app.reconcile_published_view();
+    app.focus_studio(&crate::studio::StudioKey::local("acme-shop"));
+    assert_eq!(app.focused.as_deref(), Some("host-b/t60"));
+    let buf = draw_to(&mut app, 140, 30);
+    let buf = buf.buffer();
+    let local = endpoint_row_y(buf, "▾ Local");
+    let host = endpoint_row_y(buf, "▾ host-b");
+    assert_eq!(buf[(0, local)].symbol(), " ", "Local must be unmarked");
+    assert_eq!(buf[(0, host)].symbol(), "▎", "host-b must be marked");
+}
+
+#[tokio::test]
+async fn a_parked_hub_machine_studio_marks_its_worker_not_local() {
+    let mut app = two_machine_studio_app();
+    let mut doc = local_summary_json();
+    doc["studios"][0]["machine"] = serde_json::json!("host-b");
+    doc["studios"][0]["parked"] = serde_json::json!({
+        "by": "stage", "since_ms": 1, "mode": "auto"
+    });
+    doc["studios"][0]["roles"] = serde_json::json!([
+        { "role": "producer", "name": "producer", "state": "closed" },
+        { "role": "director", "name": "director", "state": "closed" }
+    ]);
+    app.view.documents_mut().insert(
+        doc_key(None),
+        Document {
+            value: doc,
+            ..Document::default()
+        }
+        .into(),
+    );
+    app.reconcile_published_view();
+    app.focus_studio(&crate::studio::StudioKey::local("acme-shop"));
+    assert_eq!(
+        app.studio_rest_active().map(|rest| rest.key.id.as_str()),
+        Some("acme-shop")
+    );
+    let buf = draw_to(&mut app, 140, 30);
+    let buf = buf.buffer();
+    let local = endpoint_row_y(buf, "▾ Local");
+    let host = endpoint_row_y(buf, "▾ host-b");
+    assert_eq!(buf[(0, local)].symbol(), " ", "Local must be unmarked");
+    assert_eq!(buf[(0, host)].symbol(), "▎", "host-b must be marked");
+}

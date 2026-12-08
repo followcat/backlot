@@ -77,6 +77,7 @@ fn seed(dir: &Path, machine: Option<&str>, repo: &str) {
         design_gate: backlot_model::event::DesignGate::Off,
         machine: machine.map(String::from),
         compaction: Default::default(),
+        park_after_s: backlot_model::park::default_park_after_s(),
     };
     for (role, kind) in [
         ("user", created),
@@ -825,6 +826,7 @@ async fn machine_audit_task_branches_at_delivery_end_and_falls_back_on_missing_s
             design_gate: backlot_model::event::DesignGate::Off,
             machine: Some("host-b".into()),
             compaction: Default::default(),
+            park_after_s: backlot_model::park::default_park_after_s(),
         };
         let plan_dir = dir.join("plan");
         std::fs::create_dir_all(&plan_dir).unwrap();
@@ -1044,6 +1046,7 @@ async fn machine_audit_task_branches_at_delivery_end_and_falls_back_on_missing_s
             design_gate: backlot_model::event::DesignGate::Off,
             machine: Some("host-b".into()),
             compaction: Default::default(),
+            park_after_s: backlot_model::park::default_park_after_s(),
         };
         let plan_dir = dir.join("plan");
         std::fs::create_dir_all(&plan_dir).unwrap();

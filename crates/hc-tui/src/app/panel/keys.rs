@@ -210,6 +210,8 @@ impl App {
                     if right {
                         match cur {
                             Some(Target::Studio(k) | Target::Block(k) | Target::Strip(k)) => {
+                                self.studio.set_studio_focus(k.clone());
+                                self.land_studio_member_mode(&k, true);
                                 self.enter_studio_in_lot(&k);
                             }
                             Some(_) => self.panel_activate(),
@@ -447,7 +449,7 @@ impl App {
                 self.studio.set_studio_focus(id.clone());
                 self.last_current_studio = self.studio.current.clone();
                 self.ns_pending_focus = None;
-                self.land_studio_member(&id);
+                self.land_studio_member_mode(&id, true);
                 self.enter_studio_in_lot(&id);
             }
             Some(Target::Strip(id)) => {
@@ -525,7 +527,23 @@ impl App {
                 let role = crate::panel::data::studio(&machines, &key)
                     .and_then(|s| s.studio.roles.iter().find(|r| r.role == role_name).cloned());
                 if let Some(role) = role {
-                    self.panel_person_enter(&role);
+                    let ask = if role.asks.as_ref().is_some_and(|a| !a.is_empty()) {
+                        crate::panel::data::studio(&machines, &key).and_then(|s| {
+                            s.studio
+                                .exchange
+                                .iter()
+                                .filter(|e| e.ask && e.who == role.role)
+                                .max_by_key(|e| e.seq)
+                                .cloned()
+                        })
+                    } else {
+                        None
+                    };
+                    if let Some(entry) = ask {
+                        self.open_studio_exchange_entry(&machines, &key, &entry);
+                    } else {
+                        self.panel_person_enter(&role);
+                    }
                 }
             }
             _ => {}

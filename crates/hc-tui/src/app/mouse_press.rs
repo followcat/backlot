@@ -16,6 +16,13 @@ impl App {
         self.tab_press = None;
         self.tab_drag_index = None;
         self.tab_dragged = false;
+        // The rest card is not transparent to mouse input: a press in
+        // the covered pane neither reaches nor refocuses the hidden terminal.
+        if self.studio_rest_active().is_some()
+            && hits.panes.iter().any(|hit| contains(hit.rect, point))
+        {
+            return;
+        }
         // Mobile: the header's switch chip opens the Navigate switcher.
         if self.mobile() && contains(hits.mobile_switch, point) {
             self.enter_workspace_picker();

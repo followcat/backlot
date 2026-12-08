@@ -263,6 +263,15 @@ pub struct StudioUnholdResult {
     pub seq: u64,
 }
 
+/// Result of `studio park` and `studio unpark`: the recorded event.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StudioParkResult {
+    pub studio: String,
+    pub seq: u64,
+    /// `studio.parked` or `studio.unparked`.
+    pub event: String,
+}
+
 /// Result of `studio cast show`: the effective cast as a cast file
 /// (`cast`), or the same settings structured (`settings`, when `--json`).
 /// `cast` is always the printable form — the CLI prints `cast` verbatim

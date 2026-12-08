@@ -13,10 +13,13 @@ use crate::summary::{DesignSummary, PermitSummary, RoleSummary, TaskSummary, Wor
 
 /// A studio is finished when its ledger carries `studio.finished`,
 /// or — for ledgers that predate the marker — when every task it
-/// knows is terminal and no recorded role is still live.
+/// knows is terminal and no recorded role is still live. A parked
+/// studio closed its fixed seats on purpose and is never finished by
+/// that fallback.
 pub(crate) fn finished(state: &StudioState) -> bool {
     state.finished.is_some()
-        || (!state.tasks.is_empty()
+        || (state.parked.is_none()
+            && !state.tasks.is_empty()
             && state.tasks.values().all(|t| t.status.is_terminal())
             && state
                 .roles
@@ -130,6 +133,7 @@ fn standby_role_summary(state: &StudioState, role: &str) -> Option<RoleSummary> 
         attention: None,
         attention_class: None,
         asks: None,
+        prompt_advice: None,
         attention_user: false,
         attention_seq: None,
         attention_detail: None,
@@ -205,9 +209,7 @@ pub(crate) fn role_open_attention<'a>(
 /// as the user's (S9b).
 pub(crate) fn role_attention(state: &StudioState, role: &str) -> Option<String> {
     role_open_attention(state, role).map(|a| {
-        if a.reason == crate::event::PERMISSION_PROMPT
-            && (a.needs_user || crate::state::actor_task(&a.role).is_none())
-        {
+        if a.reason == crate::event::PERMISSION_PROMPT && prompt_is_users(state, a) {
             cap(&format!("{} — needs the user", a.reason))
         } else {
             cap(&a.reason)
@@ -254,10 +256,28 @@ pub(crate) fn trim_tail(s: &str) -> &str {
 /// without re-reading the text (the lot pill's urgent count).
 pub(crate) fn role_attention_user(state: &StudioState, role: &str) -> bool {
     state.open_attention().any(|a| {
-        a.role == role
-            && a.reason == crate::event::PERMISSION_PROMPT
-            && (a.needs_user || crate::state::actor_task(&a.role).is_none())
+        a.role == role && a.reason == crate::event::PERMISSION_PROMPT && prompt_is_users(state, a)
     })
+}
+
+/// A permission prompt is the person's when it was raised as theirs, sits
+/// on a role that is not an actor, or carries open advice: an actor prompt
+/// starts as the director's, and the director's advice is what puts it in
+/// front of the person, who alone approves it.
+pub(crate) fn prompt_is_users(state: &StudioState, a: &crate::state::Attention) -> bool {
+    a.needs_user || crate::state::actor_task(&a.role).is_none() || prompt_advised(state, a)
+}
+
+/// The prompt attention `a` carries advice nobody has closed yet.
+pub(crate) fn prompt_advised(state: &StudioState, a: &crate::state::Attention) -> bool {
+    a.reason == crate::event::PERMISSION_PROMPT
+        && state.messages.iter().any(|m| {
+            !m.dropped
+                && m.prompt
+                    .as_ref()
+                    .is_some_and(|p| p.role == a.role && p.attention == a.seq)
+                && !state.ask_answers.iter().any(|x| x.target == m.seq)
+        })
 }
 
 /// The first ledger action `role` recorded after `seq`, as
@@ -372,6 +392,7 @@ pub(crate) fn latest_ask<'a>(
                 && !m.dropped
                 && m.purpose.as_deref() == Some("ask")
                 && m.source_seq.is_none()
+                && m.prompt.is_none()
         })
         .max_by_key(|m| m.seq)
 }
@@ -405,7 +426,7 @@ pub(crate) fn ask_answered_at(state: &StudioState, role: &str, ask_seq: u64) -> 
     for a in state
         .ask_answers
         .iter()
-        .filter(|a| a.target == ask_seq || (a.role == role && a.seq > ask_seq))
+        .filter(|a| a.target == ask_seq || (a.target == 0 && a.role == role && a.seq > ask_seq))
     {
         hit(a.seq, a.ts_ms);
     }
@@ -444,6 +465,39 @@ pub(crate) fn role_asks(
         .get(&(studio.to_string(), ask.seq))
         .map(String::as_str)
         .unwrap_or("question — see the studio dock")))
+}
+
+fn prompt_advice_summary(
+    state: &StudioState,
+    role: &str,
+) -> Option<crate::summary::PromptAdviceSummary> {
+    let attn = role_open_attention(state, role)?;
+    if attn.reason != crate::event::PERMISSION_PROMPT {
+        return None;
+    }
+    state
+        .messages
+        .iter()
+        .filter(|m| {
+            m.to == "user"
+                && !m.dropped
+                && m.purpose.as_deref() == Some("ask")
+                && !state.ask_answers.iter().any(|a| a.target == m.seq)
+                && m.prompt
+                    .as_ref()
+                    .is_some_and(|p| p.role == role && p.attention == attn.seq)
+        })
+        .max_by_key(|m| m.seq)
+        .and_then(|m| {
+            m.prompt
+                .as_ref()
+                .map(|p| crate::summary::PromptAdviceSummary {
+                    advisor: m.from.clone(),
+                    advise: p.advise,
+                    why: p.why.clone(),
+                    seq: m.seq,
+                })
+        })
 }
 
 /// One role's summary. `live` maps a terminal address to what the
@@ -545,6 +599,9 @@ pub(crate) fn role_summary(
         state: match lifecycle {
             RoleLifecycle::Live => "live",
             RoleLifecycle::Lost => "lost",
+            RoleLifecycle::Closed if r.close_reason.as_deref() == Some(crate::park::PARKED) => {
+                "parked"
+            }
             RoleLifecycle::Closed => "closed",
         }
         .into(),
@@ -563,6 +620,7 @@ pub(crate) fn role_summary(
         attention_class: open
             .map(|a| crate::attention::AttentionClass::of(&a.reason, a.needs_user)),
         asks: role_asks(studio, state, role, snippets),
+        prompt_advice: prompt_advice_summary(state, role),
         attention_user: role_attention_user(state, role),
         attention_seq: open.map(|a| a.seq),
         attention_detail: open.map(attention_detail),

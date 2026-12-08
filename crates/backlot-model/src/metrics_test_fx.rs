@@ -31,6 +31,7 @@ fn msg(
         source_seq: src,
         about: None,
         for_role: None,
+        prompt: None,
     };
     evt(seq, ts_ms, from, kind)
 }

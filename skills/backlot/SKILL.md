@@ -54,9 +54,12 @@ backlot guide
 backlot guide agents
 ```
 
-`status` shows the requirement, every task and the `next:` steps still owed; `records` shows
+`status` shows the requirement, parked state, every task and the `next:` steps still owed; `records` shows
 what each actor delivered and how reviews went; `msg show <seq>` prints one recorded message,
 ask, design note or report. `backlot guide <topic>` prints the installed version's own docs.
+
+
+A studio with nothing in flight parks itself after its cast's idle time: producer and director close, and a message to one wakes only that role with its session intact. Parking is normal; do not unpark just to inspect a studio.
 
 ## Act
 
@@ -76,6 +79,8 @@ backlot task takeover --task t1 --reason "the actor is stuck" --studio acme-shop
 backlot task abandon --task t1 --reason "no longer needed" --studio acme-shop --as user
 backlot studio hold --studio acme-shop --reason "keep it for now" --as user
 backlot studio unhold --studio acme-shop --as user
+backlot studio park --studio acme-shop --reason "offline for now" --as user
+backlot studio unpark --studio acme-shop --reason "work resumed" --as user
 backlot studio member add --member api=/home/user/acme-api --reason "add the API repository" --studio acme-shop --as user
 ```
 
@@ -105,7 +110,7 @@ file, a dry-run command or the card request text, and tell the person.
 - Sign off or skip opening design (`backlot design sign`, including `--skip` and `--no-checks`).
 - Finish or reopen your studio with a `finish-studio`/`reopen-studio` card (`--as producer`); deleting or restoring a studio stays a person-only command (`backlot studio delete`, `backlot studio restore <archived-name>`).
 - Configure, switch, or cancel Hollywood setup (`backlot hollywood setup --runner <r> --model <m>`, `backlot hollywood switch --status` or `--cancel`).
-- Answer non-actor, self, or user-owned permission prompts (`backlot approve --person <role> --decision allow`, or `deny`, for `producer`, `director`, `writer`, `hollywood`, self, or `needs_user` prompts).
+- Answer permission prompts (`backlot approve --person <role> --decision allow`, or `deny`); approvals are person-only, while roles may attach prompt-linked advice.
 - Accept a delivery while declared `[[checks]]` still have no recorded run (`backlot review --task <task> --delivery 1 --verdict accepted --conclusion <r>`).
 - List or revoke remembered permissions (`backlot permit list`, `backlot permit revoke --id <id>`).
 - Start, stop, adopt, or manage the server (`backlot server start`, `run`, `stop`, `adopt`, `service`).

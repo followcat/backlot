@@ -20,10 +20,11 @@ fn sheet_key(
     summary: Option<&backlot_model::summary::StudioSummary>,
     palette: &crate::chrome::palette::Palette,
     shadow: bool,
+    plain: bool,
 ) -> u64 {
     use std::hash::{Hash, Hasher};
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
-    (band.x, band.y, band.width, band.height, shadow).hash(&mut hasher);
+    (band.x, band.y, band.width, band.height, shadow, plain).hash(&mut hasher);
     (
         &sheet.studio.machine,
         &sheet.studio.id,
@@ -219,6 +220,7 @@ pub(super) fn render_overlays_and_cursor(
                 mobile: app.area.0 <= app.shell.mobile_width_threshold,
                 suppress_highlights: !active_surface,
                 no_shadow: true,
+                plain: !app.shell.studio_chrome,
             },
         )
     } else {
@@ -387,6 +389,7 @@ pub(super) fn render_overlays_and_cursor(
             mobile: app.area.0 <= app.shell.mobile_width_threshold,
             suppress_highlights: !active_surface,
             no_shadow: true,
+            plain: !app.shell.studio_chrome,
         };
         let inputs = crate::app::composition_inputs::combine(
             crate::app::composition_inputs::view_inputs(app),
@@ -827,6 +830,7 @@ pub(super) fn render_overlays_and_cursor(
             summary,
             &app.shell.palette,
             app.shell.popup_shadow,
+            !app.shell.studio_chrome,
         );
         let rendered_sheet = {
             let hit = sheet
@@ -848,6 +852,7 @@ pub(super) fn render_overlays_and_cursor(
                     summary,
                     &app.shell.palette,
                     app.shell.popup_shadow,
+                    !app.shell.studio_chrome,
                 );
                 *sheet.render_cache.borrow_mut() = Some(crate::sheet::SheetFrameCache {
                     key,

@@ -66,6 +66,8 @@ pub const KNOWN_EVENT_KINDS: &[&str] = &[
     "dispute.decided",
     "studio.held",
     "studio.unheld",
+    "studio.parked",
+    "studio.unparked",
     "design.opened",
     "design.entry",
     "design.signed",

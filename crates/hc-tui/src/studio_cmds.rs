@@ -197,6 +197,20 @@ fn push_token(argv: &mut Vec<String>, token: Option<&str>) {
     }
 }
 
+/// `studio unpark` — the existing user-owned stage action that resumes
+/// a parked studio's fixed seats without sending text into either agent.
+pub(crate) fn unpark(key: &StudioKey) -> Action {
+    let mut a = action(
+        format!("waking {}", key.id),
+        format!("woke {}", key.id),
+        format!("wake {}", key.id),
+        key,
+        mark::studio(key),
+    );
+    a.argv = studio_argv(&["studio".into(), "unpark".into()], key);
+    a
+}
+
 /// `reopen --person <role>` (§4).
 pub(crate) fn reopen(key: &StudioKey, role: &str) -> Action {
     let mut a = action(

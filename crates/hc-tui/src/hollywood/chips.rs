@@ -130,6 +130,9 @@ pub(super) fn studio_segs(
     if held {
         segs.push((" held".into(), palette.overlay0, false));
     }
+    if studio.studio.parked.is_some() {
+        segs.push((" parked".into(), palette.overlay0, false));
+    }
     segs.push(("]".into(), elev.muted_surface, false));
     segs
 }
@@ -169,6 +172,7 @@ pub(crate) fn render(
     local: Option<&str>,
     multi: bool,
     suppress_highlights: bool,
+    plain: bool,
     palette: &Palette,
 ) -> ChipsRender {
     let mut out = ChipsRender::default();
@@ -234,7 +238,7 @@ pub(crate) fn render(
 
     // Pinned `[+ new]` on the right.
     let new_selected = !suppress_highlights && selected == Some(&Target::NewStudio);
-    let new_bg = chip_bg(new_selected, palette);
+    let new_bg = chip_bg(new_selected, None, palette);
     if new_x > label_x + label_w {
         let mut cx = new_x;
         let parts = [
@@ -270,7 +274,17 @@ pub(crate) fn render(
         };
         let w = segs_width(&segs);
         let sel = !suppress_highlights && selected == Some(&target);
-        let bg = chip_bg(sel, palette);
+        let wash = studio.and_then(|studio| {
+            (!plain && studio.studio.mode == backlot_model::event::StudioMode::Experimental)
+                .then(|| {
+                    crate::chrome::elevation::experimental_wash(
+                        palette,
+                        view.active_studio == Some(&studio.key()),
+                    )
+                })
+                .flatten()
+        });
+        let bg = chip_bg(sel, wash, palette);
         let mut cx = x;
         for (text, fg, seg_bold) in &segs {
             let sw = display_width(text) as u16;
@@ -315,10 +329,12 @@ pub(crate) fn render(
     out
 }
 
-fn chip_bg(selected: bool, palette: &Palette) -> Color {
+fn chip_bg(selected: bool, wash: Option<Color>, palette: &Palette) -> Color {
     let elev = palette.elevation();
     if selected {
         elev.raised_row
+    } else if let Some(wash) = wash {
+        wash
     } else if elev.is_dark {
         palette.surface0
     } else {

@@ -76,6 +76,9 @@ impl App {
 
     /// Return true if pane input consumed the event before chrome routing.
     pub(super) fn route_pane_mouse(&mut self, mouse: MouseInput) -> bool {
+        if self.studio_rest_active().is_some() {
+            return false;
+        }
         if let Some(mut gesture) = self.pane_mouse_gesture.take() {
             let matches = matches!(mouse.kind,
                 MouseEventKind::Drag(button) | MouseEventKind::Up(button) if button == gesture.button);

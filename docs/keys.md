@@ -379,6 +379,18 @@ copy-mode `Ctrl+B`/`Ctrl+F` page keys only fire when you have bound a different 
 
 Entering copy mode drops any mouse selection in progress.
 
+## Mouse selection
+
+Drag in a pane to select; releasing copies the selection through OSC 52. Rows the terminal wrapped
+come back as one line. Rows a program wrapped itself (agy and many TUIs break long lines at a space
+and indent the continuation) keep their line breaks.
+
+Hold `Alt` while you drag to copy the selection as one line, ready to paste as a command: each row is
+trimmed, blank rows drop, and rows join with one space (none between two CJK characters). In a pane
+that captures the mouse, `Shift`+drag or `Alt`+drag still selects locally. `Alt` joins the rows there
+too, so use copy mode for a multi-line copy from such a pane when your terminal keeps `Shift`+drag
+for itself.
+
 Inside a popup terminal there is no copy mode: drag with the mouse to select over the popup's visible
 frame and the selection copies on release, through the same OSC 52 path as pane selection.
 
@@ -492,3 +504,7 @@ bytes, the same way as a drop.
 A paste that cannot work never fails silently. When the clipboard holds no image and no readable image file, `Ctrl+V`
 still reaches the program, and a notice says so. When nothing can read the clipboard at all (no display, no tool, or a
 clipboard owner that stopped answering), the notice says why.
+
+## Studio-at-rest main pane
+
+When a committed studio switch selects a studio with no live terminal, the main pane shows that studio's studio-at-rest card rather than the previous studio's terminal. The card uses the bare studio header, lists the cast and next step, and isolates keyboard, paste and pane mouse input from the hidden attach. Enter wakes a resumable parked producer once; passing a parked studio with Alt+PgUp/PgDn does not wake it. The view clears as soon as any terminal is focused, including a producer seated through the pending-focus path. The MACHINES tree marks the studio's execution machine — a `--machine` worker when recorded, otherwise the ledger machine — even while the studio is parked or has no live terminal.

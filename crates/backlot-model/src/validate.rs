@@ -32,6 +32,33 @@ fn valid_member_name(name: &str) -> bool {
             .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '_' | '-'))
 }
 
+fn check_prompt_advice(
+    state: &StudioState,
+    by_role: &str,
+    link: &PromptAdvice,
+) -> Result<(), Refusal> {
+    if by_role == link.role {
+        return Err(Refusal::InvalidOutward(format!(
+            "role '{}' cannot advise its own permission prompt",
+            link.role
+        )));
+    }
+    if link.why.trim().is_empty() {
+        return Err(Refusal::InvalidOutward(
+            "prompt advice requires a non-empty why".into(),
+        ));
+    }
+    let attn = state
+        .attention
+        .iter()
+        .find(|a| a.seq == link.attention)
+        .filter(|a| a.open && a.role == link.role && a.reason == PERMISSION_PROMPT);
+    if attn.is_none() {
+        return Err(Refusal::NoPermissionPrompt(link.role.clone()));
+    }
+    Ok(())
+}
+
 fn state_name(state: &StudioState) -> &str {
     // StudioState does not carry the directory name; the CLI names it in
     // its own refusal. Validation still keeps the actionable workspace hint.
@@ -102,11 +129,20 @@ pub fn validate(state: &StudioState, new: &NewEvent) -> Result<(), Refusal> {
     }
     crate::roles::check(state, new)?;
     match &new.kind {
-        EventKind::StudioCreated { compaction, .. } => {
+        EventKind::StudioCreated {
+            compaction,
+            park_after_s,
+            ..
+        } => {
             if state.studio.is_some() {
                 return Err(Refusal::StudioExists);
             }
             crate::compaction::validate_map(compaction)?;
+            if !crate::park::validate_park_after_s(*park_after_s) {
+                return Err(Refusal::CastBadParkAfter {
+                    seconds: *park_after_s,
+                });
+            }
             Ok(())
         }
         // A cast change after creation: the studio exists and is not
@@ -128,29 +164,38 @@ pub fn validate(state: &StudioState, new: &NewEvent) -> Result<(), Refusal> {
             task_budget_s,
             limits,
             compaction,
+            park_after_s,
             max_actors,
             push,
             design_gate,
             ..
-        } => crate::cast::check_runnable(
-            state,
-            &crate::cast::CastSettings {
-                roles: roles.as_ref().clone(),
-                candidates: candidates.clone(),
-                rework_cap: *rework_cap,
-                stall_limit_s: *stall_limit_s,
-                nudge_after_s: *nudge_after_s,
-                escalate_after_s: *escalate_after_s,
-                check_env: check_env.clone(),
-                checks: checks.clone(),
-                task_budget_s: *task_budget_s,
-                limits: limits.clone(),
-                compaction: compaction.clone(),
-                max_actors: *max_actors,
-                push: push.clone(),
-                design_gate: *design_gate,
-            },
-        ),
+        } => {
+            if !crate::park::validate_park_after_s(*park_after_s) {
+                return Err(Refusal::CastBadParkAfter {
+                    seconds: *park_after_s,
+                });
+            }
+            crate::cast::check_runnable(
+                state,
+                &crate::cast::CastSettings {
+                    roles: roles.as_ref().clone(),
+                    candidates: candidates.clone(),
+                    rework_cap: *rework_cap,
+                    stall_limit_s: *stall_limit_s,
+                    nudge_after_s: *nudge_after_s,
+                    escalate_after_s: *escalate_after_s,
+                    check_env: check_env.clone(),
+                    checks: checks.clone(),
+                    task_budget_s: *task_budget_s,
+                    limits: limits.clone(),
+                    compaction: compaction.clone(),
+                    park_after_s: *park_after_s,
+                    max_actors: *max_actors,
+                    push: push.clone(),
+                    design_gate: *design_gate,
+                },
+            )
+        }
         EventKind::StudioConverted {
             workspace,
             name,
@@ -356,16 +401,27 @@ pub fn validate(state: &StudioState, new: &NewEvent) -> Result<(), Refusal> {
             to,
             purpose: Some(purpose),
             source_seq,
+            prompt,
             ..
         } if purpose == "ask" => {
             require_studio(state)?;
-            if to == "user" && source_seq.is_none() {
-                Ok(())
-            } else {
-                Err(Refusal::InvalidOutward(
+            if to != "user" || source_seq.is_some() {
+                return Err(Refusal::InvalidOutward(
                     "an ask-purpose message is an explicit question to the user".into(),
-                ))
+                ));
             }
+            if let Some(link) = prompt {
+                check_prompt_advice(state, &new.by.role, link)?;
+            }
+            Ok(())
+        }
+        EventKind::MessageQueued {
+            prompt: Some(_), ..
+        } => {
+            require_studio(state)?;
+            Err(Refusal::InvalidOutward(
+                "prompt advice rides on an ask-purpose message to the user".into(),
+            ))
         }
         EventKind::MessageQueued {
             purpose: Some(purpose),
@@ -768,6 +824,26 @@ pub fn validate(state: &StudioState, new: &NewEvent) -> Result<(), Refusal> {
                     role: role.clone(),
                     why: user_owned_why(attn),
                 });
+            }
+            Ok(())
+        }
+        EventKind::StudioParked { .. } => {
+            require_studio(state)?;
+            if state.finished.is_some() {
+                return Err(Refusal::AlreadyFinished);
+            }
+            if state.parked.is_some() {
+                return Err(Refusal::AlreadyParked);
+            }
+            if let Some(blocker) = crate::park::ledger_blockers(state).first() {
+                return Err(Refusal::ParkBlocked(blocker.detail.clone()));
+            }
+            Ok(())
+        }
+        EventKind::StudioUnparked { .. } => {
+            require_studio(state)?;
+            if state.parked.is_none() {
+                return Err(Refusal::NotParked);
             }
             Ok(())
         }

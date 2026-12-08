@@ -79,6 +79,9 @@ All ratios return `null` in JSON (and `-` in tables) when their denominator or s
   - `false_positives`: `studio.resumed` events in window with `false_positive = true`.
   - `false_positive_share`: `false_positives / resumes` (`null` in JSON and `-` in tables when `resumes = 0`).
   - `halted_ms`: total halted duration across `[since_ms, ..]`, bounding open halts at `min(now_ms, finished_ts_ms)` if finished, or `now_ms`.
+- **Parking**
+  - `parked_ms`: time the studio carried an active parked mark in the window, clipped at the window and finish time.
+  - `park_wakes`: producer/director starts or resumes that happened while the studio was still parked (a wake-on-message; the ordinary restart after `studio.unparked` does not count).
 - **Calls (`calls`)**
   - Reads every hub studio's `<studio>/roles/<role>/signals.jsonl` whole, streaming line by line within `[since_ms, ..]` (not the 16 KB `signals::tail` window).
   - **Tool calls (`tool_calls`)**: lines with `event = "PreToolUse"` (or `"beforeShellExecution"` on cursor). `PermitAutoAllow` is ignored.

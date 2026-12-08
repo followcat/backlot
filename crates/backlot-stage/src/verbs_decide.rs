@@ -122,6 +122,7 @@ pub(crate) fn decide(
                         source_seq: None,
                         about: None,
                         for_role: None,
+                        prompt: None,
                     },
                 ),
                 files,

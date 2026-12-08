@@ -303,6 +303,7 @@ fn compute_studio(
         since_ms,
     );
     timing_samples.build_task_calls = build_task_calls;
+    let (parked_ms, park_wakes) = detail::compute_parking(&state, &input.events, since_ms, now_ms);
     let metrics = StudioMetrics {
         studio: input.studio.clone(),
         events_total,
@@ -320,6 +321,8 @@ fn compute_studio(
         hollywood: detail::compute_hollywood(hstate, Some(&input.studio), since_ms),
         timing: timing_metrics,
         halts: detail::compute_halts(&state, since_ms, now_ms),
+        parked_ms,
+        park_wakes,
         calls,
         tokens: token_metrics,
     };
@@ -420,6 +423,8 @@ fn aggregate(
         all.halts.resumes += s.halts.resumes;
         all.halts.false_positives += s.halts.false_positives;
         all.halts.halted_ms += s.halts.halted_ms;
+        all.parked_ms += s.parked_ms;
+        all.park_wakes += s.park_wakes;
 
         if !hollywood_include_unscoped {
             all.hollywood.notices_sent += s.hollywood.notices_sent;

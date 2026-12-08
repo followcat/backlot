@@ -281,14 +281,18 @@ async fn a_settled_studio_with_no_live_member_is_stepped_quietly() {
         app.ns_pending_focus.is_none(),
         "a settled studio never queues"
     );
-    // The explicit role key keeps today's notice.
+    // The explicit role key gets the same rest surface, not the old notice.
     alt(&mut app, hc_vt::Key::ArrowDown);
     assert_eq!(
         app.focused.as_deref(),
         Some("t7"),
         "no focus move — nobody live to land on"
     );
-    assert!(app.notice.is_some(), "the explicit key says so");
+    assert!(app.notice.is_none(), "the rest view replaces the notice");
+    assert_eq!(
+        app.studio_rest_active().map(|rest| rest.key.id.as_str()),
+        Some("ghost")
+    );
 }
 
 // ---------- routing ----------

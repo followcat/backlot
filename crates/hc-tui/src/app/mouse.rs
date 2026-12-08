@@ -311,6 +311,15 @@ impl App {
             return;
         }
         let point = (mouse.col, mouse.row);
+        if self.studio_rest_active().is_some()
+            && self
+                .hit_map
+                .panes
+                .iter()
+                .any(|hit| contains(hit.rect, point))
+        {
+            return;
+        }
         match mouse.kind {
             MouseEventKind::Drag(MouseButton::Left) => {
                 self.mouse_drag(point);
@@ -336,6 +345,15 @@ impl App {
     /// list ±2; the close chip cancels; a target press commits.
     fn mobile_navigate_mouse(&mut self, mouse: MouseInput) {
         let point = (mouse.col, mouse.row);
+        if self.studio_rest_active().is_some()
+            && self
+                .hit_map
+                .panes
+                .iter()
+                .any(|hit| contains(hit.rect, point))
+        {
+            return;
+        }
         match mouse.kind {
             MouseEventKind::ScrollUp | MouseEventKind::ScrollDown => {
                 let delta: isize = if matches!(mouse.kind, MouseEventKind::ScrollUp) {

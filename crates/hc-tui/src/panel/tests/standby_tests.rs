@@ -130,3 +130,41 @@ fn standby_producer_drawer_carries_studio_start_hint() {
         "expected studio start hint in Space drawer: {lines:?}"
     );
 }
+
+#[test]
+fn parked_rows_and_border_mark_render_dim() {
+    let mut value = serde_json::to_value(standby_summary("parked", "parked")).unwrap();
+    value["studios"][0]["parked"] = serde_json::json!({
+        "by": "stage",
+        "since_ms": 1,
+        "quiet_since_ms": 1,
+        "mode": "auto"
+    });
+    // Producer and writer are already parked in this fixture; park the director too.
+    value["studios"][0]["roles"][1]["state"] = serde_json::json!("parked");
+    value["studios"][0]["roles"][1]["terminal"] = serde_json::Value::Null;
+    let summary: Summary = serde_json::from_value(value).unwrap();
+
+    let palette = Palette::from_name("catppuccin").unwrap();
+    let area = Rect::new(0, 0, 48, 30);
+    let (buf, hits) = draw_panel(&summary, area.width, area.height);
+    let all_text = (area.y..area.y + area.height)
+        .map(|y| line_at(&buf, area, y))
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(all_text.contains("parked"), "parked mark/row: {all_text}");
+
+    let producer_rect = hits
+        .rows
+        .iter()
+        .find(|(_, t)| matches!(t, Target::Person(_, r) if r == "producer"))
+        .map(|(r, _)| *r)
+        .expect("producer row");
+    let row = line_at(&buf, area, producer_rect.y);
+    assert!(row.contains("parked"), "{row}");
+    let state_x = row[..row.find("parked").unwrap()].chars().count() as u16;
+    assert_eq!(
+        buf[(area.x + state_x, producer_rect.y)].fg,
+        palette.overlay0
+    );
+}

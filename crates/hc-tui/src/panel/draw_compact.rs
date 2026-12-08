@@ -93,12 +93,19 @@ pub(super) fn draw_compact_studio(
     label: &StudioLabel,
     selected: bool,
     focused_terminal: bool,
+    plain_chrome: bool,
     server_managed: bool,
     now_ms: u64,
     palette: &Palette,
 ) {
     if rect.width < 4 || rect.height == 0 {
         return;
+    }
+    if !plain_chrome
+        && studio.studio.mode == backlot_model::event::StudioMode::Experimental
+        && let Some(wash) = crate::chrome::elevation::experimental_wash(palette, focused_terminal)
+    {
+        buf.set_style(rect, Style::default().bg(wash));
     }
     let (glyph, glyph_fg) = match kind {
         CompactKind::Ready => ("✓", palette.teal),

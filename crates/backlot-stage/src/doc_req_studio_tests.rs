@@ -466,3 +466,77 @@ fn remote_studio_kind_records_the_event_and_applies_the_role_rules() {
         }
     )));
 }
+
+/// A TUI connected to a server wakes a parked studio with `studio
+/// unpark`; it and `studio park` travel the request doc like `hold`, as
+/// the user or Hollywood only.
+#[test]
+fn remote_studio_park_and_unpark_record_their_events() {
+    use backlot_model::req_results::StudioParkResult;
+
+    let dir = TestDir::new("blops-remote-park");
+    let env = env_for(&dir, &make_fake_runner(&dir));
+    let mut server = Server::start(&env);
+    server.typed::<StudioNewResult>(
+        &ReqAction::StudioNew {
+            id: "acme-shop".into(),
+            title: "Shop".into(),
+            repo: "/home/user/acme-shop".into(),
+            cast: FAKE_CAST.into(),
+            mode: None,
+            studio_kind: None,
+            init: false,
+            no_git: true,
+            members: Vec::new(),
+            new_repos: Vec::new(),
+            ask: None,
+            dry_run: false,
+        },
+        None,
+    );
+
+    let parked: StudioParkResult = server.typed(
+        &ReqAction::StudioPark {
+            studio: "acme-shop".into(),
+            reason: Some("quiet".into()),
+            as_role: None,
+        },
+        None,
+    );
+    assert_eq!(parked.event, "studio.parked");
+    let woke: StudioParkResult = server.typed(
+        &ReqAction::StudioUnpark {
+            studio: "acme-shop".into(),
+            reason: None,
+            as_role: None,
+        },
+        None,
+    );
+    assert_eq!(woke.event, "studio.unparked");
+    assert!(woke.seq > parked.seq);
+
+    // A studio role may not wake the studio through the server either.
+    let refused = err_line(&server.send(
+        &ReqAction::StudioUnpark {
+            studio: "acme-shop".into(),
+            reason: None,
+            as_role: Some("producer".into()),
+        },
+        None,
+    ));
+    assert!(
+        refused.contains("can unpark a studio; studio roles cannot"),
+        "{refused}"
+    );
+
+    let events = load(&env, "acme-shop");
+    assert!(
+        events
+            .iter()
+            .any(|e| matches!(e.kind, backlot_model::EventKind::StudioParked { .. }))
+    );
+    assert!(events.iter().any(|e| matches!(
+        &e.kind,
+        backlot_model::EventKind::StudioUnparked { cause, .. } if cause == "manual"
+    )));
+}

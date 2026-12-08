@@ -133,6 +133,7 @@ fn a_lost_role_not_wanted_is_closed() {
             source_seq: None,
             about: None,
             for_role: None,
+            prompt: None,
         },
     ));
     events.push(started(4, "writer", Some("sess-w")));
@@ -146,6 +147,7 @@ fn a_lost_role_not_wanted_is_closed() {
             source_seq: None,
             about: None,
             for_role: None,
+            prompt: None,
         },
     ));
     events.push(lost(6, "writer"));

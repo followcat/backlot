@@ -93,6 +93,7 @@ impl App {
         self.open_peek(terminal);
         if let Some(peek) = self.peek.as_mut() {
             peek.studio_title = Some(studio_title);
+            peek.prompt_advice = crate::studio::role_row::prompt_advice_full_text(role);
             if role.attention_user && role.can_answer_prompt {
                 peek.prompt = Some((key.clone(), role.role.clone()));
             }

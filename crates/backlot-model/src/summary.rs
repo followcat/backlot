@@ -69,6 +69,19 @@ const CAP: usize = 96;
 /// the store's hard limit is 1 MiB).
 const TARGET_BYTES: usize = 60_000;
 
+/// The studio's active parked mark as clients need it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ParkedSummary {
+    pub by: String,
+    pub since_ms: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub quiet_since_ms: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    /// `auto` for the stage's quiet park, `manual` otherwise.
+    pub mode: String,
+}
+
 /// One studio's roles + counters as the panel needs them.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct StudioSummary {
@@ -128,6 +141,9 @@ pub struct StudioSummary {
     /// or `studio.finished`. Documents an older stage wrote read as `false`.
     #[serde(default, skip_serializing_if = "is_false")]
     pub held: bool,
+    /// Active fixed-seat park; independent of `held`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parked: Option<ParkedSummary>,
     /// Tasks in `accepted` or `partially accepted` — the ready row's
     /// `<done>/<total>` (S1). Documents an older stage wrote read 0.
     #[serde(default, skip_serializing_if = "is_zero")]
@@ -249,6 +265,18 @@ pub struct TaskSummary {
     pub latest_verdict: Option<crate::event::Verdict>,
 }
 
+/// Newest open advice attached to this role's current permission prompt.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PromptAdviceSummary {
+    /// The adviser (`director`, `producer`, `user`, …).
+    pub advisor: String,
+    pub advise: crate::event::ApprovalDecision,
+    /// The complete reason; the row shows its first sentence, peek all of it.
+    pub why: String,
+    /// The ask message seq carrying this advice.
+    pub seq: u64,
+}
+
 /// One permission grant a role summary exposes for its Permissions list.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PermitSummary {
@@ -336,6 +364,9 @@ pub struct RoleSummary {
     /// — shown as `asks you · <question>`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub asks: Option<String>,
+    /// Advice linked to this role's open permission prompt, if any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prompt_advice: Option<PromptAdviceSummary>,
     /// The open `attention` is a `permission prompt` only the user may
     /// answer — a flagged screen, or a prompt on a non-actor role
     /// (D9). Documents an older stage wrote read as `false`.
@@ -799,6 +830,7 @@ pub fn summary_with_bodies(
                     worker_dir: None,
                     ready_to_finish: false,
                     held: false,
+                    parked: None,
                     tasks_done: 0,
                     tasks_total: 0,
                     actors_live: 0,
@@ -879,6 +911,7 @@ pub fn summary_with_bodies(
                 attention: None,
                 attention_class: None,
                 asks: None,
+                prompt_advice: None,
                 attention_user: false,
                 attention_seq: None,
                 attention_detail: None,
@@ -920,10 +953,13 @@ pub fn summary_with_bodies(
                 .count() as u32,
             // Only attentions needing the person count toward `waiting`
             // (`Stuck` is handled by another role or the stage; `Info`
-            // is bookkeeping).
+            // is bookkeeping). An advised actor prompt is the person's.
             waiting: state
                 .open_attention()
-                .filter(|a| AttentionClass::of(&a.reason, a.needs_user) == AttentionClass::NeedsYou)
+                .filter(|a| {
+                    AttentionClass::of(&a.reason, a.needs_user) == AttentionClass::NeedsYou
+                        || crate::summary_build::prompt_advised(state, a)
+                })
                 .count() as u32,
             error,
             next: crate::steps::next_steps(state).first().map(|s| {
@@ -944,6 +980,13 @@ pub fn summary_with_bodies(
                 && state.tasks.values().all(|t| t.status.is_terminal())
                 && state.finished.is_none(),
             held: state.held,
+            parked: state.parked.as_ref().map(|p| ParkedSummary {
+                by: cap(&p.by),
+                since_ms: p.since_ms,
+                quiet_since_ms: p.quiet_since_ms,
+                reason: p.reason.as_deref().map(cap),
+                mode: if p.by == "stage" { "auto" } else { "manual" }.into(),
+            }),
             tasks_done: state
                 .tasks
                 .values()

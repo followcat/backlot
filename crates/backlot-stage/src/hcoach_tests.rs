@@ -259,6 +259,7 @@ fn open_producer_ask_respects_bootstrap_exemption_and_timeout() {
                 source_seq: None,
                 about: None,
                 for_role: None,
+                prompt: None,
             },
         ),
     ]);
@@ -287,6 +288,7 @@ fn open_producer_ask_respects_bootstrap_exemption_and_timeout() {
                 source_seq: None,
                 about: None,
                 for_role: None,
+                prompt: None,
             },
         ),
     );
@@ -303,6 +305,7 @@ fn open_producer_ask_respects_bootstrap_exemption_and_timeout() {
                 source_seq: None,
                 about: None,
                 for_role: None,
+                prompt: None,
             },
         ),
     );
@@ -332,6 +335,7 @@ fn open_producer_ask_respects_bootstrap_exemption_and_timeout() {
                 source_seq: None,
                 about: None,
                 for_role: None,
+                prompt: None,
             },
         ),
     );

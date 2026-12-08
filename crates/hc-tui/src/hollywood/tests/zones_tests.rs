@@ -190,6 +190,7 @@ fn busy_callsheet_200x44_and_100x40_preserve_focus_dock_zones_without_shadow() {
         mobile: false,
         suppress_highlights: false,
         no_shadow: true,
+        plain: false,
     };
 
     // 1. WAITING focused at 200x44: col-0 `▌` down the zone, single unfocused talk line + strip, zero shadow.

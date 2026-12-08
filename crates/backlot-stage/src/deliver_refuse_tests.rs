@@ -220,6 +220,7 @@ fn queued_message(dir: &Path) {
             design_gate: backlot_model::event::DesignGate::Off,
             machine: None,
             compaction: Default::default(),
+            park_after_s: backlot_model::park::default_park_after_s(),
         },
     );
     append(
@@ -231,6 +232,7 @@ fn queued_message(dir: &Path) {
             source_seq: None,
             about: None,
             for_role: None,
+            prompt: None,
         },
     );
     // A started role is live with a terminal; the stage reads `live`

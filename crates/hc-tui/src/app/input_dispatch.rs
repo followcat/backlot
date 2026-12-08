@@ -49,7 +49,7 @@ impl App {
                 // claims an empty paste (image-only Ctrl+Shift+V) or a
                 // single dropped image path on remote-capable targets;
                 // anything else stays text exactly as before.
-                if !self.try_image_paste_bridge(&text) {
+                if self.studio_rest_active().is_some() || !self.try_image_paste_bridge(&text) {
                     // The reference's Paste arm: an open copy-mode search
                     // prompt takes the text first, and a popup selection
                     // clears on the same event.
@@ -83,7 +83,10 @@ impl App {
                         // The popup terminal owns paste while open.
                     } else if self.peek.is_some() {
                         // Peek is observe-only — eat it.
-                    } else if self.mode == Mode::Normal && !self.prefix.armed() {
+                    } else if self.mode == Mode::Normal
+                        && !self.prefix.armed()
+                        && self.studio_rest_active().is_none()
+                    {
                         self.reset_displayed_scroll();
                         self.pane.paste(&text);
                     }
@@ -117,7 +120,10 @@ impl App {
                     // The popup terminal owns IME text while open.
                 } else if self.peek.is_some() {
                     // Peek is observe-only — eat it.
-                } else if self.mode == Mode::Normal && !self.prefix.armed() {
+                } else if self.mode == Mode::Normal
+                    && !self.prefix.armed()
+                    && self.studio_rest_active().is_none()
+                {
                     self.reset_displayed_scroll();
                     self.pane.input_encoded(text.into_bytes());
                 }
@@ -178,6 +184,7 @@ impl App {
     /// only non-ASCII text on this route; non-ASCII has no key.
     pub(super) fn host_text_commit(&self, key: &input::TerminalKey) -> Option<String> {
         if !self.host_reports_all_keys
+            || self.studio_rest_active().is_some()
             || key.input.action != hc_vt::Action::Press
             || self.mode != Mode::Normal
             || self.help

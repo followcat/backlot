@@ -231,18 +231,22 @@ fn collect(env: &Env, common: &Common) -> Result<Listing, Fail> {
             }
         }
     }
-    // Recency first, then a stable name/core order for the ties —
-    // including the `failed` rows that carry no clock at all.
+    sort_rows(&mut rows);
+    Ok(Listing {
+        pinned,
+        studios: rows,
+    })
+}
+
+/// Recency first, then a stable name/core order for the ties —
+/// including the `failed` rows that carry no clock at all.
+fn sort_rows(rows: &mut [Row]) {
     rows.sort_by(|a, b| {
         b.last_ms
             .cmp(&a.last_ms)
             .then_with(|| a.name.cmp(&b.name))
             .then_with(|| a.core.cmp(&b.core))
     });
-    Ok(Listing {
-        pinned,
-        studios: rows,
-    })
 }
 
 /// Every archived studio the command can see, newest ledger first.
@@ -346,19 +350,51 @@ fn render_table(header: &[&str; 5], cells: &[[String; 5]]) -> String {
 /// `backlot studio list [--json] [--archived]`.
 pub fn run(env: &Env, common: &Common, json: bool, archived: bool) -> Result<String, Fail> {
     if archived {
-        let listing = collect_archived(env, common)?;
-        if json {
-            return serde_json::to_string_pretty(&listing)
-                .map_err(|e| Fail::refused(format!("studio list: {e}")));
-        }
-        return Ok(table_archived(&listing.archived).trim_end().to_string());
+        return render_archived(&collect_archived(env, common)?, json);
     }
-    let listing = collect(env, common)?;
+    render(&collect(env, common)?, json)
+}
+
+/// One state directory's listing — the hub's own base, answered over
+/// the server's `studio-list` reader view. It resolves no core, so it
+/// runs inside the stage's runtime; the directory's name is each row's
+/// core, as a scan of the state root names it.
+pub(crate) fn run_for_base(base: &Path, json: bool, archived: bool) -> Result<String, Fail> {
+    let core = base.file_name().and_then(|n| n.to_str()).map(str::to_owned);
+    if archived {
+        let mut rows = Vec::new();
+        scan_archived(base, core.as_deref(), None, &mut rows);
+        rows.sort_by(|a, b| b.last_ms.cmp(&a.last_ms).then_with(|| a.name.cmp(&b.name)));
+        let listing = ArchivedListing {
+            pinned: true,
+            archived: rows,
+        };
+        return render_archived(&listing, json);
+    }
+    let mut rows = Vec::new();
+    scan(base, core.as_deref(), None, &mut rows);
+    sort_rows(&mut rows);
+    let listing = Listing {
+        pinned: true,
+        studios: rows,
+    };
+    render(&listing, json)
+}
+
+fn render(listing: &Listing, json: bool) -> Result<String, Fail> {
     if json {
-        return serde_json::to_string_pretty(&listing)
+        return serde_json::to_string_pretty(listing)
             .map_err(|e| Fail::refused(format!("studio list: {e}")));
     }
     Ok(table(&listing.studios).trim_end().to_string())
+}
+
+fn render_archived(listing: &ArchivedListing, json: bool) -> Result<String, Fail> {
+    if json {
+        return serde_json::to_string_pretty(listing)
+            .map_err(|e| Fail::refused(format!("studio list: {e}")));
+    }
+    Ok(table_archived(&listing.archived).trim_end().to_string())
 }
 
 /// Archived studios stored under one base directory (`backlot-cat.archived`).

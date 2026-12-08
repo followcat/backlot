@@ -60,6 +60,7 @@ fn plan_request(seq: u64) -> Event {
             source_seq: None,
             about: None,
             for_role: None,
+            prompt: None,
         },
     )
 }
@@ -75,6 +76,7 @@ fn dispatch(seq: u64) -> Event {
             source_seq: None,
             about: None,
             for_role: None,
+            prompt: None,
         },
     )
 }
@@ -270,6 +272,7 @@ fn a_tell_to_a_closed_writer_starts_it() {
             source_seq: None,
             about: None,
             for_role: None,
+            prompt: None,
         },
     ));
     let actions = reconcile(STUDIO, &log(events), &live(&[]), NOW);
@@ -297,6 +300,7 @@ fn an_answered_tell_releases_the_writer() {
             source_seq: None,
             about: None,
             for_role: None,
+            prompt: None,
         },
     ));
     events.push(ev(8, "stage", EventKind::MessageDelivered { target: 7 }));
@@ -319,6 +323,7 @@ fn an_answered_tell_releases_the_writer() {
             source_seq: None,
             about: None,
             for_role: None,
+            prompt: None,
         },
     ));
     let state = log(events);
@@ -345,6 +350,7 @@ fn a_finished_studio_wakes_no_one_for_a_tell() {
             source_seq: None,
             about: None,
             for_role: None,
+            prompt: None,
         },
     ));
     events.push(ev(

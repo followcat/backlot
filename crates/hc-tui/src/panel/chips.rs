@@ -78,7 +78,7 @@ pub(crate) fn row_chips_for_person(role: &RoleSummary) -> Vec<RowChip> {
             },
             RowChip {
                 key: 'x',
-                label: "ack x",
+                label: "mark read x",
                 kind: RowChipKind::Ack,
             },
             RowChip {
@@ -88,8 +88,8 @@ pub(crate) fn row_chips_for_person(role: &RoleSummary) -> Vec<RowChip> {
             },
             RowChip {
                 key: '↵',
-                label: "open ↵",
-                kind: RowChipKind::Open,
+                label: "read it ↵",
+                kind: RowChipKind::Read,
             },
         ];
     }

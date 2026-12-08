@@ -108,6 +108,7 @@ fn dispatch(seq: u64) -> Event {
             source_seq: None,
             about: None,
             for_role: None,
+            prompt: None,
         },
     )
 }
@@ -341,6 +342,7 @@ fn gate_off_steps_and_wanted_are_byte_identical_to_baseline() {
                 source_seq: None,
                 about: None,
                 for_role: None,
+                prompt: None,
             },
         ),
     ];

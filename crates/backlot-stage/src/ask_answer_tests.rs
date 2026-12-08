@@ -126,6 +126,7 @@ fn queue_ask(dir: &Path, from: &str, text: &str) -> u64 {
                     source_seq: None,
                     about: None,
                     for_role: None,
+                    prompt: None,
                 },
             ),
             files: vec![store::PendingFile {
@@ -180,6 +181,7 @@ async fn setup_ask(runner: &str) -> (TestDir, Stage, Arc<Mutex<FakeCore>>, LiveT
             design_gate: backlot_model::event::DesignGate::Off,
             machine: None,
             compaction: Default::default(),
+            park_after_s: backlot_model::park::default_park_after_s(),
         },
     );
     append(
@@ -512,6 +514,7 @@ async fn existing_tell_role_action_and_finish_clear_paths_still_work() {
             source_seq: None,
             about: None,
             for_role: None,
+            prompt: None,
         },
     );
     assert!(summary_role(&dir, "producer").0.is_none());

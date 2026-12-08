@@ -10,6 +10,81 @@ v0.1.20), see [hc-tui's changelog](https://github.com/followcat/hc-tui/blob/main
 
 ## Unreleased
 
+## 0.6.44 — 2026-12-08
+
+### Added
+
+- `Alt`+drag in a pane copies the selection as one line: each row trimmed, rows joined with one space (none between two CJK characters). Programs such as agy wrap their own text and indent the continuation, so a plain drag over a long command copied its line breaks and indentation too.
+
+## 0.6.43 — 2026-12-08
+
+### Changed
+
+- Experimental studios now carry a contrast-guarded teal ground across the Lot, cast header, rest card, studio header, Call Sheet rows, Hollywood frames/chips, and compact/mobile studio rows; standard studios and `--plain`/`herdr` chrome are unchanged.
+- Prompt advice now rides on the prompt itself: `backlot ask --prompt <role> --advise allow|deny --why <text>` renders on the Call Sheet PROMPT row, closes with the prompt decision or attention clear, and never creates a separate ASKS row; free-form questions label `r reply`, `x mark read`, and `↵ read it` explicitly.
+
+### Fixed
+
+- Role prompts no longer tell directors or other roles to approve permission prompts or escalate them with free-form asks, and answering a prompt no longer leaves that stale ASKS row behind.
+
+## 0.6.42 — 2026-12-08
+
+### Fixed
+
+- Devin studio roles may run every `backlot` command without a prompt, like roles on claude, cursor, cmd and cline. Before, Devin's judge stopped `backlot progress`, `guide` and `deliver` as outward sends, and the director had to escalate each stop to the person. backlot still refuses what a role may not do, and Hollywood keeps its narrow set.
+- `studio park` and `studio unpark` now work through a backlot server (`--server`, and a TUI connected to a server core). Before, a committed switch to a parked studio in such a TUI failed with "not available through the server yet" and the rest card kept saying `waking producer…`; a refused wake now shows `wake failed: <reason>` on the card, and Enter retries.
+- An actor in a machine studio (`studio new --machine`) can deliver again. The hub ran the delivery's git range check inline on its single-threaded runtime, so the check's `machine.exec` could not be sent before the 120 s client timeout: the delivery was refused with `has no work area` for a work area that existed, and every other role request waited meanwhile. The check, and a cast's dependency check, now run off that thread.
+
+## 0.6.41 — 2026-12-08
+
+### Fixed
+
+- A supervision audit's brief no longer carries the director's verdict and conclusion, and the builder's report now comes after the acceptance criteria, labelled as claims to verify, so the audit judges the delivery on its own rather than anchoring on the call that already accepted it. In an experimental studio, audits get reviewer guidance (multiple comparisons, reused evaluation windows, leakage, conclusions stronger or weaker than the evidence) instead of the builder's, and the supervisor seat gets research guidance for consults.
+
+## 0.6.40 — 2026-12-08
+
+### Fixed
+
+- Studio switching now shows the selected studio-at-rest card instead of retaining another studio's terminal; committed switches to a resumable parked studio wake it once, while keys, paste and mouse input never reach the hidden terminal. The MACHINES tree now marks the machine a studio actually runs on, including hub-ledger studios created with `--machine` and parked studios with no live terminal.
+
+## 0.6.39 — 2026-12-08
+
+### Fixed
+
+- **Parked studios stay in the Lot.** A parked studio whose tasks were all done has no live role, so the
+  summary counted it finished and, once the document was over its size target, dropped it: parked studios
+  vanished from the Lot and the Call Sheet. A parked studio now always reads live.
+- **The hub's finished and archived studios show when connected to a server.** `studio list` (and
+  `--archived`) was not available through the server, so a client connected to one drew no `finished (n)`
+  or `Archived (n)` rows for the hub. The server answers it as a reader view now, and `backlot --server
+  <host> studio list` works too.
+- **Machine studio roles get the machine's dotenv files.** A role on another machine (`studio new
+  --machine`) read only the `[runner_env]` strings of that machine's `~/.config/backlot/config.toml`, so a
+  proxy kept in a dotenv file never reached it. Its `[env_file]` files (`default` and the runner's own) are
+  now read on the machine beneath those strings.
+
+## 0.6.38 — 2026-12-08
+
+### Fixed
+
+- **Studios park as intended.** Repo-note proposals waiting for their card, decisions for a closed writer,
+  mail for an actor whose task is gone, and the last `job:` line of a closed role used to count as work in
+  flight, so in practice no studio ever parked. Only mail the stage would deliver now and a live role's
+  `job:` line block parking.
+
+## 0.6.37 — 2026-12-08
+
+### Added
+
+- **Idle studios park.** A studio with nothing to do for 30 minutes (`[idle] park_after_s`, `0` turns it
+  off) closes its producer and director terminals and records `studio.parked`, so a quiet studio stops
+  holding two agent sessions. A message to the producer or director wakes only that role, with its recorded
+  session, and closes it again five idle minutes after it writes to the ledger. New work (a task to cast, a
+  writer, a consult, a role's next step) unparks the studio. `backlot studio park` and `studio unpark` do it
+  by hand. Status, the panel, Hollywood and metrics show parked studios, and older ledgers replay unchanged.
+
+## 0.6.36 — 2026-12-08
+
 ### Added
 
 - **The server publishes a `backlot-lease` document on its core**, renewed every 5 s with a 20 s TTL and

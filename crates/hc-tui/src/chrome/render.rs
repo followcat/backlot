@@ -258,9 +258,16 @@ pub(crate) struct ShellRenderState<'a> {
     /// The current studio — the machines tree highlights its row and
     /// keeps its machine in view.
     pub current_studio: Option<&'a crate::studio::StudioKey>,
+    /// The machine the current studio's roles run on (`None` inside the
+    /// outer option is `Local`). This differs from `StudioKey.machine`
+    /// for a hub-ledger studio created with `--machine`.
+    pub current_studio_machine: Option<Option<String>>,
     /// The studio selected inside a focused Lot — quietly marks the
     /// endpoint row and backlot server row that host it without scrolling.
     pub lot_selected_studio: Option<&'a crate::studio::StudioKey>,
+    /// The Lot-selected studio's execution machine, same representation
+    /// as `current_studio_machine`.
+    pub lot_selected_machine: Option<Option<String>>,
     /// The machines tree must scroll to the current studio's machine
     /// row this frame (W1, M4).
     pub reveal_studio_row: &'a mut bool,

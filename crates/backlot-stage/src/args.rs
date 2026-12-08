@@ -161,6 +161,11 @@ pub enum Cmd {
     Ask {
         file: PathBuf,
     },
+    AskPrompt {
+        role: String,
+        advise: ApprovalDecision,
+        why: String,
+    },
     AskAcknowledge {
         role: String,
         target: u64,
@@ -328,6 +333,14 @@ pub enum Cmd {
     },
     /// `studio unhold`: user or Hollywood clears `studio.held`.
     StudioUnhold,
+    /// `studio park [--reason <r>]`: user or Hollywood closes the fixed seats now.
+    StudioPark {
+        reason: Option<String>,
+    },
+    /// `studio unpark [--reason <r>]`: user or Hollywood wants both fixed seats again.
+    StudioUnpark {
+        reason: Option<String>,
+    },
     /// `studio kind --kind <k> --reason <r>`: record the studio's kind
     /// after creation — the person's, or the producer writing down what
     /// the person agreed.
@@ -718,6 +731,8 @@ pub fn parse(args: &[String]) -> Result<(Common, Cmd), Fail> {
                 "reopen" => args_studio::studio_reopen(&mut common, &mut it),
                 "hold" => args_studio::studio_hold(&mut common, &mut it),
                 "unhold" => args_studio::studio_unhold(&mut common, &mut it),
+                "park" => args_studio::studio_park(&mut common, &mut it),
+                "unpark" => args_studio::studio_unpark(&mut common, &mut it),
                 "prune" => args_studio::studio_prune(&mut common, &mut it),
                 "delete" => args_studio::studio_delete(&mut common, &mut it),
                 "migrate" => args_studio::studio_migrate(&mut common, &mut it),

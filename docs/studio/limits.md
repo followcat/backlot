@@ -14,9 +14,9 @@ small sample repository — `claude-haiku-5-5` at low effort, on `hc` from the f
 five or six sessions each; Claude Code 2.1.319 for the first three, 2.1.321 for the fourth. The
 first, third and fourth runs finished the loop, from the requirement through plan, tasks,
 deliveries and reviews to an integration branch; the second stopped on a stage bug, fixed
-before the third. Between them the runs covered permission prompts answered by the director and
-by the person, a denied command, two actors at once, and merging two task branches into the
-integration branch. The fourth stopped the hc core twice: once while both actors were working,
+before the third. Between them the runs covered permission prompts (answered by the director
+under the historical flow; that path is now person-only, with roles limited to advice), a denied
+command, two actors at once, and merging two task branches into the integration branch. The fourth stopped the hc core twice: once while both actors were working,
 once while the director was merging.
 
 The mixed cast ran twice on a small sample repository, on `hc` from the followcat fork: Devin
@@ -25,8 +25,9 @@ The mixed cast ran twice on a small sample repository, on `hc` from the followca
 (2026-11-13) had one actor and went from the requirement to an accepted, merged task, leaving
 only the user's `finish` owed. The second (2026-11-14) had two actors working at once: 323
 ledger events in 1 h 48 min, two deliveries, the stage's own check on each, two accepted
-reviews, the merge, both reports and `studio.finished`. In both, the director answered the
-actors' prompts with `backlot approve`, the person answered the director's and the writer's,
+reviews, the merge, both reports and `studio.finished`. In those historical runs the director answered the
+actors' prompts with `backlot approve`; that approval path is now person-only, with roles limited
+to `ask --prompt` advice. The person answered the director's and the writer's prompts,
 and every attention raised was cleared by the end of the second run. Neither run had a stall
 to recover from or a rate limit to retry, and the producer was never a real agent.
 
@@ -47,8 +48,8 @@ exactly what was measured for each runner. Per runner:
 - **Devin 3000.12.32** — launched; its permission prompt and `enter`/`esc` keys were observed
   live. `devin list`'s exact JSON field names are as documented, not re-measured, and its
   resume ignores `--prompt-file` (the stage sends the prompt after the session opens). As the
-  director of both mixed-cast runs it created and cast the tasks, approved the actors' prompts,
-  reviewed and merged; its session id was found within seconds and its state came from the
+  director of both mixed-cast runs it created and cast the tasks, triaged the actors' prompts
+  under the then-current approval flow, reviewed and merged; its session id was found within seconds and its state came from the
   structured status it reports. Every one of its own prompts needed the person.
 - **OpenCode 2.2.5** — launched; its replies were not confirmed. Its working marker is guessed,
   not measured, and a recorded approval sends it **no key at all** — there is none mapped, so
@@ -79,7 +80,7 @@ exactly what was measured for each runner. Per runner:
 - **cmd 1.88.5** (Command Code) — measured live, then the actor of both mixed-cast runs. The
   stage writes `.commandcode/settings.json` (mode 600) into the actor's worktree: `backlot`, the
   git subcommands an actor needs and the declared check ran with no prompt; reads outside the
-  worktree and file edits prompted, and the director answered them. `enter` takes the picker's
+  worktree and file edits prompted, and the director triaged them under the then-current flow. `enter` takes the picker's
   run-once option; `esc` ends the turn. cmd writes its session file only when its first turn
   starts, minutes late when that turn waits on a prompt: its discovery window is 240 s, and the
   attention raised at that mark cleared itself when the id was found (17 s and 53 s later in
@@ -338,6 +339,7 @@ re-raise one `stall_limit_s` later.
   task budget (the clock opens at the first `role.started`), owes no step, draws no nudge and no
   `owed` attention; once the role starts, an owed step ages from the later of its ordinary
   `since` and that start.
+- **`[idle] park_after_s` sets automatic parking.** `0` disables it; otherwise values in `300..=86400` are accepted and omitted entries default to `1800`. The stage parks only a genuinely quiet studio whose producer and director have resumable sessions; a cast change alone neither parks nor unparks, and new starts/resumes use the current cast.
 - **`[compaction]` (and `[hollywood] compact_tokens`) sets each role kind's auto-compaction threshold.**
   The cast table `[compaction]` maps a role kind (`actor`, `writer`, `supervisor`, `director`,
   `producer`) to a token limit in `64000..=1000000` (unknown kinds and out-of-range values are
@@ -425,7 +427,7 @@ re-raise one `stall_limit_s` later.
   `/proc` that sweep is skipped. A permission prompt whose own block reaches for
   `BACKLOT_*` — read, `unset`, `export`/`declare` — `env -i`, `--ignore-environment`,
   `env -u`/`--unset`, a `/proc/` `environ` read, or an `env`/`printenv` dump coupled with a
-  secret or `.env` path is the user's: the director gets no notice and cannot approve it.
+  secret or `.env` path is the user's: the director gets no notice and cannot even advise on it.
   `report show --file` and the file readers stay inside their directory — absolute paths,
   `..`, NUL bytes and symlinks that resolve outside are refused — and studio, card and task
   identifiers are validated before any path or argv is built. The limit: every role runs
@@ -479,9 +481,10 @@ re-raise one `stall_limit_s` later.
 - **Hollywood's exact pre-allow list is wired for `claude`, `cursor` and `cmd` only.** On `codex`
   and `opencode` the runner's own permission mode is the gate — the ledger's role rules still refuse
   what they must, but nothing trims the prompt set at launch. `devin` takes no argv list either, but
-  its per-work-area `permissions.allow` carries the shared read-only set (`Exec(<cmd>)` rules, the
-  same commands every role on `claude`, `cursor`, `cmd` and `cline` gets); whether `smart` honours
-  that member is unverified.
+  its per-work-area `permissions.allow` carries `Exec(backlot)` and the shared read-only set
+  (`Exec(<cmd>)` rules, the same commands every role on `claude`, `cursor`, `cmd` and `cline` gets).
+  `smart` appears to honour that member: across the studios' saved prompt screens, Devin never asked
+  for a listed command, only for `backlot` verbs that were not on the list yet. No test pins it.
 - **A cursor role's `cli-config.json` holds the account's `authInfo`** once the agent has run —
   the agent writes it into the role's isolated `roles/<role>/cursor/config/`. The studio state
   directory is private: do not share or publish it.

@@ -39,6 +39,7 @@ fn drop_candidates() -> Event {
             design_gate: DesignGate::Off,
             card: None,
             compaction: Default::default(),
+            park_after_s: backlot_model::park::default_park_after_s(),
         },
     )
 }

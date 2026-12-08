@@ -42,6 +42,7 @@ pub mod lease_wire;
 pub mod limits;
 pub mod members;
 pub mod metrics;
+pub mod park;
 pub mod permit;
 pub mod progress;
 pub mod push_policy;
@@ -155,11 +156,15 @@ mod metrics_tokens_tests;
 #[cfg(test)]
 mod migrate_tests;
 #[cfg(test)]
+mod park_tests;
+#[cfg(test)]
 mod permit_tests;
 #[cfg(test)]
 mod priority_tests;
 #[cfg(test)]
 mod progress_tests;
+#[cfg(test)]
+mod prompt_advice_tests;
 #[cfg(test)]
 mod readonly_audit_tests;
 #[cfg(test)]

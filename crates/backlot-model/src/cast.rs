@@ -60,6 +60,10 @@ pub struct CastSettings {
     pub limits: BTreeMap<String, u32>,
     #[serde(default)]
     pub compaction: BTreeMap<String, u32>,
+    /// Seconds of quiet before the stage parks the idle fixed seats;
+    /// zero disables automatic parking.
+    #[serde(default = "crate::park::default_park_after_s")]
+    pub park_after_s: u32,
     /// At most this many actors live at once; fixed roles never count.
     #[serde(default = "default_max_actors")]
     pub max_actors: u32,
@@ -101,6 +105,7 @@ impl CastSettings {
             task_budget_s: cfg.task_budget_s,
             limits: cfg.limits.clone(),
             compaction: cfg.compaction.clone(),
+            park_after_s: cfg.park_after_s,
             max_actors: cfg.max_actors,
             push: cfg.push.clone(),
             design_gate: cfg.design_gate,
@@ -139,6 +144,7 @@ impl CastSettings {
             && self.task_budget_s == other.task_budget_s
             && self.limits == other.limits
             && self.compaction == other.compaction
+            && self.park_after_s == other.park_after_s
             && self.max_actors == other.max_actors
             && self.push.protected_branches == other.push.protected_branches
             && self.push.protect_tags == other.push.protect_tags
@@ -161,6 +167,7 @@ impl CastSettings {
             task_budget_s: self.task_budget_s,
             limits: self.limits.clone(),
             compaction: self.compaction.clone(),
+            park_after_s: self.park_after_s,
             max_actors: self.max_actors,
             push: self.push.clone(),
             design_gate: self.design_gate,
@@ -222,6 +229,11 @@ pub fn check_runnable(state: &StudioState, new: &CastSettings) -> Result<(), Ref
         }
     }
     crate::compaction::validate_map(&new.compaction)?;
+    if !crate::park::validate_park_after_s(new.park_after_s) {
+        return Err(Refusal::CastBadParkAfter {
+            seconds: new.park_after_s,
+        });
+    }
     // A studio with no actor slot can never cast: the cap is a real
     // number like every other cast value.
     if new.max_actors < 1 {

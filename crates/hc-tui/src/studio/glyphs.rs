@@ -84,6 +84,8 @@ pub(crate) enum Person {
     Resumable,
     /// Closed, nothing to reopen — `✓` `overlay0`.
     Closed,
+    /// Closed because the studio is parked — dim `parked`, like standby.
+    Parked,
     /// Fixed role cast on the studio but not started yet — blank `overlay0`.
     Standby,
 }
@@ -115,6 +117,7 @@ impl Person {
             "lost" => return Person::Lost,
             "waiting" | "paused" => return Person::Slot,
             "standby" => return Person::Standby,
+            "parked" => return Person::Parked,
             _ => {}
         }
         if let Some(attention) = role.attention.as_deref() {
@@ -170,6 +173,7 @@ impl Person {
             Person::Idle | Person::Ready => "○",
             Person::Slot => "◌",
             Person::Standby => " ",
+            Person::Parked => "◦",
             Person::UserPrompt | Person::DirPrompt => "×",
             Person::NeedsYou => "■",
             Person::Asks => "?",
@@ -195,7 +199,7 @@ impl Person {
             Person::Slot | Person::DirPrompt | Person::Asks | Person::Stuck => palette.peach,
             Person::UserPrompt | Person::NeedsYou | Person::Failed | Person::Lost => palette.red,
             Person::Resumable => palette.teal,
-            Person::Closed | Person::Standby => palette.overlay0,
+            Person::Closed | Person::Standby | Person::Parked => palette.overlay0,
         }
     }
 
@@ -239,6 +243,7 @@ impl Person {
             Person::Failed => "failed",
             Person::Lost => "lost",
             Person::Resumable | Person::Closed => "closed",
+            Person::Parked => "parked",
             Person::Standby => "standby",
         }
     }

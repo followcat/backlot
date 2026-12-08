@@ -221,8 +221,8 @@ pub(super) fn focused_hint_pairs(
             } else if role.is_some_and(|r| r.asks.as_ref().is_some_and(|a| !a.is_empty())) {
                 vec![
                     (3, ("r", "reply")),
-                    (2, ("←→", "chip")),
-                    TAB,
+                    (3, ("x", "mark read")),
+                    (3, ("⏎", "read it")),
                     (1, ("esc", esc_verb)),
                 ]
             } else if role.is_some_and(|r| r.attention_seq.is_some() && r.can_answer_prompt) {

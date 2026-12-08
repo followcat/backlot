@@ -48,6 +48,7 @@ fn script() -> Vec<Event> {
                 source_seq: None,
                 about: None,
                 for_role: None,
+                prompt: None,
             },
         ),
         ev(11, "stage", EventKind::MessageDelivered { target: 10 }),
@@ -254,6 +255,7 @@ fn message_dropped_marks_the_message() {
                     source_seq: Some(3),
                     about: None,
                     for_role: None,
+                    prompt: None,
                 },
             ),
             (

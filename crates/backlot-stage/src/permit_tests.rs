@@ -186,7 +186,7 @@ fn actor_keys() {
 }
 
 /// The director is told about an actor's episode with the saved
-/// screen's path and the approve command; a non-actor gets none —
+/// screen's path and the advice command; a non-actor gets none —
 /// and a flagged `needs_user` attention gets none either, actor or
 /// not (S9b).
 #[test]
@@ -195,7 +195,7 @@ fn director_notice_is_actor_only() {
     let body = director_notice(&a, "/state/studios/acme-shop/attention/9.txt").unwrap();
     assert!(body.contains("actor-t1-c1"));
     assert!(body.contains("/state/studios/acme-shop/attention/9.txt"));
-    assert!(body.contains("backlot approve --person actor-t1-c1 --decision allow"));
+    assert!(body.contains("backlot ask --prompt actor-t1-c1 --advise allow"));
     let w = attn(11, "writer", true, 10);
     assert!(director_notice(&w, "/state/studios/acme-shop/attention/11.txt").is_none());
     let mut flagged = attn(13, "actor-t1-c1", true, 10);
@@ -403,6 +403,7 @@ fn attention_notice_owed_once() {
         ts_ms: 0,
         via: None,
         delivered_ms: None,
+        prompt: None,
     });
     assert!(notices::owed(&state, dir).iter().all(|n| n.source_seq != 7));
 }
@@ -1001,6 +1002,7 @@ fn deny_notice_owed_once() {
         ts_ms: 0,
         via: None,
         delivered_ms: None,
+        prompt: None,
     });
     assert!(notices::owed(&state, dir).iter().all(|n| n.source_seq != 4));
 }

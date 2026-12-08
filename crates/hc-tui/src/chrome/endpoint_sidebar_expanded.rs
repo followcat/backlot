@@ -17,7 +17,7 @@ use super::sidebar_render::{
     displayed_workspace_status, render_parent_group_toggle, render_workspace_rows,
     workspace_entries_for_sidebar, workspace_rows,
 };
-use super::snapshot::{ClientEndpointId, ClientEndpointStatus, ClientShellSnapshot};
+use super::snapshot::{ClientEndpointStatus, ClientShellSnapshot};
 use super::spans::{expanded_sidebar_sections, sidebar_section_divider_rect};
 use super::studio_rows::endpoint_is_machine;
 use super::studio_tree::SidebarRow;
@@ -277,16 +277,24 @@ pub(crate) fn render_expanded(
             );
         }
     }
+    let current_machine = state
+        .current_studio_machine
+        .clone()
+        .or_else(|| state.current_studio.map(|key| key.machine.clone()));
+    let lot_machine = state
+        .lot_selected_machine
+        .clone()
+        .or_else(|| state.lot_selected_studio.map(|key| key.machine.clone()));
     // W1/M4: the current studio's machine row never falls out of a
     // short sidebar — the section scrolls to that machine instead of
-    // dropping it. A stage-down or finished studio has no focused
-    // terminal to reveal, so its own row cannot move the list.
+    // dropping it. A studio at rest has no focused terminal either, so
+    // this reads its recorded execution machine rather than the attach.
     if !body.is_empty()
         && std::mem::take(state.reveal_studio_row)
-        && let Some(key) = state.current_studio
+        && let Some(machine) = current_machine.as_ref()
         && let Some(machine_row) = rows.iter().position(|row| match row {
             Row::Endpoint(index) => {
-                endpoint_is_machine(&state.endpoints[*index].endpoint_id, key.machine.as_deref())
+                endpoint_is_machine(&state.endpoints[*index].endpoint_id, machine.as_deref())
             }
             _ => false,
         })
@@ -345,14 +353,14 @@ pub(crate) fn render_expanded(
                 let rect = Rect::new(body.x, y, content_width, height);
                 let name_row = Rect::new(rect.x, rect.y, rect.width, 1);
                 let lot_marked = !is_cursor
-                    && state.lot_selected_studio.is_some_and(|key| {
-                        endpoint_is_machine(&endpoint.endpoint_id, key.machine.as_deref())
+                    && lot_machine.as_ref().is_some_and(|machine| {
+                        endpoint_is_machine(&endpoint.endpoint_id, machine.as_deref())
                     });
                 let collapsed = state.collapsed_endpoints.contains(&endpoint.endpoint_id);
                 let marker = if collapsed { "▸" } else { "▾" };
-                let current_machine = config.studio_chrome
-                    && state.current_studio.is_some_and(|key| {
-                        endpoint_is_machine(&endpoint.endpoint_id, key.machine.as_deref())
+                let current_machine_row = config.studio_chrome
+                    && current_machine.as_ref().is_some_and(|machine| {
+                        endpoint_is_machine(&endpoint.endpoint_id, machine.as_deref())
                     });
                 let status_badge = super::endpoint_sidebar_row::render_endpoint_row(
                     buffer,
@@ -360,7 +368,7 @@ pub(crate) fn render_expanded(
                     marker,
                     endpoint,
                     collapsed && &endpoint.endpoint_id == state.active_endpoint_id,
-                    current_machine,
+                    current_machine_row,
                     state.machine_diagnostics,
                     palette,
                 );
@@ -380,7 +388,7 @@ pub(crate) fn render_expanded(
                 } else {
                     false
                 };
-                if lot_marked {
+                if lot_marked || current_machine_row {
                     let bar_style = Style::default().fg(palette.accent);
                     put_text(buffer, rect.x, rect.y, 1, "▎", bar_style);
                     if has_machine_line {
@@ -444,10 +452,12 @@ pub(crate) fn render_expanded(
                 );
                 let endpoint_active = &endpoint.endpoint_id == state.active_endpoint_id;
                 let studio_focused = state.focused_studio.is_some_and(|key| {
-                    let machine_matches = match (&endpoint.endpoint_id, &key.machine) {
-                        (ClientEndpointId::Local, None) => true,
-                        (ClientEndpointId::Remote(ep), Some(m)) => ep == m,
-                        _ => false,
+                    let machine_matches = if state.current_studio == Some(key) {
+                        current_machine.as_ref().is_some_and(|machine| {
+                            endpoint_is_machine(&endpoint.endpoint_id, machine.as_deref())
+                        })
+                    } else {
+                        endpoint_is_machine(&endpoint.endpoint_id, key.machine.as_deref())
                     };
                     machine_matches && workspace.label == key.id
                 });

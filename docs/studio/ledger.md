@@ -85,6 +85,8 @@ prints `already at ledger v1`.
 | `studio.resumed` | optional `note`, optional `false_positive` (`bool`, omitted when false) — `director`, `producer`, or `user` only; clears the active halt |
 | `studio.held` | optional `reason` — `user` or `hollywood` only (every studio role is refused); sets `held: true` to quiet `READY` prompts until new work arrives (`task.created`, `req.version`, `studio.reopened`), `studio.unheld`, or `studio.finished` |
 | `studio.unheld` | `user` or `hollywood` only; clears `held` immediately |
+| `studio.parked` | optional `quiet_since_ms` and `reason` — `user`, `hollywood`, or `stage`; marks the fixed seats deliberately parked. The stage closes producer/director with `role.closed` reason `parked`, a deliberate close that is never a loss or restart and sends no recovery notice. |
+| `studio.unparked` | `cause`, optional `reason` — clears the parked mark so producer and director are wanted fixed seats again; causes include new role work, a role-owned `next:` step, or `manual`. |
 | `req.version` | version, file, summary |
 | `plan.published` | kind (plan, acceptance), file, requirement version |
 | `task.created` | id, title, requirement version, acceptance, dependencies, optional `supervised` |
@@ -103,7 +105,7 @@ prints `already at ledger v1`.
 | `task.checked` | task, delivery number, check name, exit code, `timed_out`, optional `expect_failed`, output log, duration — `stage` only (not scheduled for `readonly`/`audit` empty-commit deliveries) |
 | `task.finding` | task, delivery number, findings, by |
 | `task.state` | task, paused, resumed, abandoned, or taken over, with reason |
-| `message.queued` / `message.delivered` | from, to, file, purpose, optional `source_seq`, optional `for` (JSON key for the target role on a stage consult); `delivered` carries the target seq |
+| `message.queued` / `message.delivered` | from, to, file, purpose, optional `source_seq`, optional `for` (JSON key for the target role on a stage consult), optional `prompt` (prompt-linked advice on an ask); `delivered` carries the target seq |
 | `message.dropped` | target seq, reason — `stage` only |
 | `report.sent` | from, to, node, file |
 | `attention.raised` / `attention.escalated` / `attention.cleared` | role, reason, detail, `needs_user`; `attention.raised` carries optional `account` and `reset_at_ms` when `reason == "rate limited"`; `escalated` carries the target attention seq and replacement detail — `stage` only |
@@ -188,6 +190,13 @@ and URL query strings (`?key=`), the CLI requires either `--ask` (record a quest
 delivery until the role writes to the ledger again — so a tell to a role closed as `no longer
 desired` starts it again and delivers the message, the way a `plan` request does. A `tell` to an
 actor whose task is finished or abandoned is refused; the note names the task and its state.
+
+`message.queued` with `purpose: "ask"` may additionally carry `prompt` for
+permission-prompt advice. The object is additive and optional (`role`,
+`attention`, `advise`, `why`); old ledgers omit it and replay unchanged. It
+records the target role's open prompt-attention seq. The reducer closes such
+an ask when a `role.approval` lands for the target role or when the linked
+attention is cleared. Free-form asks are unchanged.
 
 Two `message.queued` purposes carry supervision: `consult` is every tell to `supervisor` (including stage-initiated trouble consults from `"stage"` with `for` naming the target role and `source_seq` naming the triggering review or attention event), and `consult-answer` is the supervisor's source-linked answer (`source_seq` names the consult). Only `stage` may set `for`, and old ledgers without it replay unchanged (`Option::is_none`). An unanswered consult makes the supervisor wanted after the writer and before actors, and emits a `supervisor owes an answer to consult <seq>` step naming the asker or `for` role; the answer routes back to that role (stage-generated closure notices do not keep closed seats wanted) and releases the supervisor seat when no consult remains owed. Both an actor's consult and a stage consult for an actor owe the director a source-linked `consult-copy` that does not keep the director wanted on its own. Stage trouble consults are bounded to one unanswered per task or role, one per review round or attention seq, and at most 3 per task, or per role for the director (separate from actors' `consult_cap`), and close as `consult-answer` (`consult-closed`) if the task closes or the target role is released before the supervisor answers. For Phase 2 audit outcomes, stage notices (`supervision`, `rework`, `at-cap`, and deferred `verdict`) relay `supervision.verdict` / `dispute.decided`, and open `task.disputed` events propose `CardAction::Dispute` (`CardBase::DisputePending`) on Hollywood's ledger (`card.applied` records `dispute.decided` `overrule`; `card.cancelled` records `uphold`).
 
@@ -290,12 +299,11 @@ Like every added field they are serde-optional: old logs and old summaries read 
 
 Proposed checks can enter the studio during opening design via `backlot design write --slot buildability --checks-file <toml>`: the director runs a stripped + guarded preflight once per check in the director's worktree before recording `design.entry.checks`, and `backlot design sign` (user only) atomically appends `design.signed` + `studio.cast` replacing `origin == "design"` checks while keeping `cast` and `user` checks untouched (`--no-checks` and `--skip` activate none). Live studios also support user-only `backlot studio check add|remove`, which appends `studio.cast` with `origin == "user"`.
 
-`role.approval` records a director's or user's decision on an open `permission prompt` attention —
-refused without one, and refused for the director when the prompt is the user's (S9b): a flagged
-attention, or a prompt on a role that is not an actor. An actor's unflagged `permission prompt`
-opens `needs_user: false` (`stuck` — handled by the director) and escalates via `attention.escalated`
+`role.approval` records the person's decision on an open `permission prompt` attention —
+refused without one, and refused for every role caller: approvals are person-only. An actor's unflagged `permission prompt`
+opens `needs_user: false` (`stuck` — triaged by the director, who may attach `ask --prompt` advice) and escalates via `attention.escalated`
 to `needs_user: true` with its wait time and reason either at once when the director is rate-limited,
-stalled, or not live, or after `default_stall_limit_s` (10 minutes) if the director does not answer.
+stalled, or not live, or after `default_stall_limit_s` (10 minutes) if the director does not triage it.
 A permission prompt is flagged
 `needs_user` when its saved screen, flattened of whitespace and box-drawing, reached for
 `BACKLOT_*`, `env -i` or `--ignore-environment`; such an attention owes the director no notice and
@@ -365,7 +373,7 @@ the answering event, so a finished studio shows no open question (L6).
 studio role is refused naming who can) and reduces into `StudioState.held` / `StudioSummary.held`
 (`bool`, omitted when false so older snapshots deserialize as `false`). It leaves `ready_to_finish`
 unchanged, and clears automatically on `task.created`, `req.version`, `studio.reopened`, or
-`studio.finished` as well as on `studio.unheld`. Old ledgers without these events replay unchanged.
+`studio.finished` as well as on `studio.unheld`. Old ledgers without these events replay unchanged. Finishing a parked studio clears its parked mark; reopening starts unparked.
 
 `design.opened`, `design.entry`, and `design.signed` record the opening design discussion per
 requirement version when `design_gate` is `required` (`required` by default for new studios;

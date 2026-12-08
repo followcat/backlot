@@ -120,6 +120,7 @@ fn studio_config(checks: Vec<CheckDecl>) -> StudioConfig {
         machine: None,
         worker_dir: None,
         compaction: Default::default(),
+        park_after_s: backlot_model::park::default_park_after_s(),
     }
 }
 
@@ -707,7 +708,9 @@ fn hollywood_prompt_commands_parse_and_stay_preallowed() {
             | args::Cmd::Guide { .. }
             | args::Cmd::Progress { .. }
             | args::Cmd::StudioHold { .. }
-            | args::Cmd::StudioUnhold => {}
+            | args::Cmd::StudioUnhold
+            | args::Cmd::StudioPark { .. }
+            | args::Cmd::StudioUnpark { .. } => {}
             args::Cmd::Tell { role, .. } => assert_eq!(role, "producer"),
             args::Cmd::StudioNew { dry_run, .. } => {
                 assert!(dry_run, "`{concrete}` is not the dry run")
@@ -872,6 +875,12 @@ fn experimental_mode_appends_the_research_guidance() {
             Some("t1"),
             "Never fabricate a metric",
         ),
+        (
+            RoleKind::Supervisor,
+            "supervisor",
+            None,
+            "competing explanation",
+        ),
     ] {
         let st = start(kind, role, task);
         // Standard: no appendix at all — the template is the text.
@@ -909,6 +918,40 @@ fn experimental_mode_appends_the_research_guidance() {
             );
         }
     }
+}
+
+/// R14: a supervision audit runs under an actor key, but in an
+/// experimental studio it gets the reviewer's research guidance, never
+/// the builder's "isolate the variant on your task branch".
+#[test]
+fn an_experimental_audit_gets_the_reviewer_guidance() {
+    let dir = tmp();
+    let mut state = state_with_task();
+    state.studio = Some(StudioConfig {
+        mode: StudioMode::Experimental,
+        ..studio_config(Vec::new())
+    });
+    let mut audit_task = state.tasks["t1"].clone();
+    audit_task.id = "t2".into();
+    audit_task.task_kind = "audit".into();
+    audit_task.acceptance = "plan/10-t2-acceptance.md".into();
+    audit_task.audit_for = Some(backlot_model::state::AuditTarget {
+        task: "t1".into(),
+        delivery: 1,
+        review_seq: 5,
+    });
+    state.tasks.insert("t2".into(), audit_task);
+    let mut st = start(RoleKind::Actor, "actor-t2-c1", Some("t2"));
+    st.actor.permission_profile = "readonly".into();
+    let file = prepare(&dir, "acme-shop", &st, &state).unwrap();
+    let text = fs::read_to_string(&file).unwrap();
+    assert!(text.contains("## Experimental production"), "{text}");
+    assert!(text.contains("multiple comparisons"), "{text}");
+    assert!(text.contains("the code path fired"), "{text}");
+    assert!(
+        !text.contains("isolate the variant"),
+        "an audit must not get the builder's guidance:\n{text}"
+    );
 }
 
 /// A recast start's prompt says it takes the role over and names the
@@ -1628,7 +1671,7 @@ fn state_with_gate(design_gate: backlot_model::event::DesignGate) -> StudioState
 #[test]
 fn actor_template_and_render_stay_byte_identical_across_design_gates() {
     let raw = template(RoleKind::Actor);
-    assert_eq!(raw.len(), 6251, "actor.md size drifted");
+    assert_eq!(raw.len(), 6454, "actor.md size drifted");
     assert!(raw.contains(
         "Before `backlot deliver --report <file>` — especially after your session compacted — re-read `{acceptance}` and open again every `Binding: #<seq>` whose exact rule you rely on."
     ));
@@ -1739,19 +1782,19 @@ fn design_gate_off_omits_design_section_byte_identically() {
         (
             RoleKind::Producer,
             "producer",
-            10767usize,
+            11271usize,
             "`--false-positive` when the stop was a false alarm).\n",
         ),
         (
             RoleKind::Writer,
             "writer",
-            4363usize,
+            4566usize,
             "(`backlot tell user --text <note> --note`).\n",
         ),
         (
             RoleKind::Director,
             "director",
-            11213usize,
+            11579usize,
             "`--false-positive` if the alarm was false).\n",
         ),
     ] {
@@ -1910,6 +1953,8 @@ fn hollywood_allow_list_contains_withdraw_and_cast_dry_run_for_every_runner() {
         "backlot studio cast set --dry-run",
         "backlot studio hold",
         "backlot studio unhold",
+        "backlot studio park",
+        "backlot studio unpark",
     ] {
         assert!(
             crate::runners::claude::hollywood_commands().contains(&needed),
@@ -2432,4 +2477,19 @@ fn requirement_bump_does_not_move_a_director_hash_when_design_gate_is_off() {
         hash(&changed),
         "req/design fields are unrendered here, so the hash must not move"
     );
+}
+
+/// The D9 regression: a director advises a user-owned prompt; it is
+/// never told to approve anything or open a free-form question about it.
+#[test]
+fn director_prompt_advises_instead_of_approving_prompts() {
+    let text = include_str!("../prompts/director.md");
+    let start = text.find("## Permission prompts (D9)").expect("D9 section");
+    let section = &text[start..];
+    assert!(!section.contains("backlot approve"), "{section}");
+    assert!(
+        section.contains("backlot ask --prompt <role> --advise allow"),
+        "{section}"
+    );
+    assert!(section.contains("never open a free-form ask"), "{section}");
 }

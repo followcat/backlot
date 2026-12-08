@@ -183,6 +183,7 @@ async fn task_cap_three_allows_three_and_blocks_fourth_and_preserves_after_actor
             source_seq: None,
             about: None,
             for_role: None,
+            prompt: None,
         },
     );
 
@@ -217,6 +218,7 @@ async fn task_cap_three_allows_three_and_blocks_fourth_and_preserves_after_actor
                     source_seq: Some(cseq),
                     about: None,
                     for_role: None,
+                    prompt: None,
                 },
             );
         } else {

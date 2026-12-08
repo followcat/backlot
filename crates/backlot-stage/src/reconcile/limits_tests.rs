@@ -87,6 +87,7 @@ fn msg(seq: u64, to: &str, purpose: &str) -> Event {
             source_seq: None,
             about: None,
             for_role: None,
+            prompt: None,
         },
     )
 }

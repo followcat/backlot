@@ -112,7 +112,7 @@ async fn sidebar_26_cols_marks_local_remote_none_and_drops_star_on_long_name() {
     let hy = find_machine_y(buf, 24, "▾ host-b");
     let local_lines = sidebar_lines(buf, 24);
     assert!(
-        local_lines[ly as usize].starts_with(" ▾ Local ✦"),
+        local_lines[ly as usize].starts_with("▎▾ Local ✦"),
         "{}",
         local_lines[ly as usize]
     );
@@ -152,7 +152,7 @@ async fn sidebar_26_cols_marks_local_remote_none_and_drops_star_on_long_name() {
         remote_lines[ly as usize]
     );
     assert!(
-        remote_lines[hy as usize].starts_with(" ▾ host-b ✦"),
+        remote_lines[hy as usize].starts_with("▎▾ host-b ✦"),
         "{}",
         remote_lines[hy as usize]
     );
@@ -215,7 +215,7 @@ async fn sidebar_26_cols_marks_local_remote_none_and_drops_star_on_long_name() {
     let fbuf = draw_to(&mut fit_app, 120, 24);
     let f_hy = find_machine_y(fbuf.buffer(), 24, "▾ remote-build-hos18");
     let f_line = &sidebar_lines(fbuf.buffer(), 24)[f_hy as usize];
-    assert!(f_line.starts_with(" ▾ remote-build-hos18 ✦"), "{f_line:?}");
+    assert!(f_line.starts_with("▎▾ remote-build-hos18 ✦"), "{f_line:?}");
     assert_eq!(fbuf.buffer()[(24, f_hy)].symbol(), "●");
 
     let trunc_name = "very-long-remote-machine-x"; // 26 cols -> truncates to 20 with `…`

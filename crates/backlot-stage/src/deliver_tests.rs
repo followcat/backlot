@@ -40,6 +40,7 @@ fn message(seq: u64, to: &str, delivered: bool) -> Message {
         ts_ms: 0,
         via: None,
         delivered_ms: None,
+        prompt: None,
     }
 }
 
@@ -130,6 +131,7 @@ fn the_digest_orders_by_label_then_seq() {
         ts_ms: 0,
         via: None,
         delivered_ms: None,
+        prompt: None,
     };
     let mut state = StudioState::default();
     // Ranks 1–14 queued so a seq sort alone inverts them.
@@ -209,6 +211,7 @@ fn the_plan_request_says_what_is_wanted() {
         ts_ms: 0,
         via: None,
         delivered_ms: None,
+        prompt: None,
     });
     let out = outbox(&state, dir());
     assert_eq!(out.len(), 1);
@@ -524,6 +527,7 @@ fn notices_are_owed_once_per_source_event() {
             ts_ms: 0,
             via: None,
             delivered_ms: None,
+            prompt: None,
         });
     }
     assert!(notices::owed(&state, dir()).is_empty());

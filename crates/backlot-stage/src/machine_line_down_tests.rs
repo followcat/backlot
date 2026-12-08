@@ -100,6 +100,7 @@ fn append_message_at(
                     source_seq,
                     about: None,
                     for_role: None,
+                    prompt: None,
                 },
             ),
             files: Vec::new(),
@@ -155,6 +156,7 @@ fn seed_studio_with(
         design_gate: backlot_model::event::DesignGate::Off,
         machine: machine.map(String::from),
         compaction: Default::default(),
+        park_after_s: backlot_model::park::default_park_after_s(),
     };
     let t0 = t0_base();
     append_at(dir, "user", created, t0 - 500_000);

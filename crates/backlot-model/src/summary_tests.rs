@@ -352,6 +352,7 @@ fn the_first_owed_step_names_label_and_owner() {
                 source_seq: None,
                 about: None,
                 for_role: None,
+                prompt: None,
             },
         ),
         ev(
@@ -577,6 +578,85 @@ fn finished_studios_drop_for_size_but_live_stay() {
     assert_eq!(s.studios.len(), 1);
     assert_eq!(s.studios[0].id, "big-live");
     assert_eq!(s.studios[0].roles.len(), 353);
+}
+
+/// A parked studio whose tasks are all done has no live role — parking
+/// closed its fixed seats — yet it is not finished: it reads `live`,
+/// carries its parked mark, and stays in a document trimmed for size.
+#[test]
+fn a_parked_studio_with_every_task_done_stays_live_and_listed() {
+    let big_finished = |tag: &str| {
+        let mut events = base_events();
+        closed_actors(&mut events, tag, 80);
+        let seq = events.len() as u64 + 1;
+        events.push(ev(
+            seq,
+            "director",
+            EventKind::TaskState {
+                task: "t1".into(),
+                state: crate::event::TaskStateChange::Abandoned,
+                reason: "done".into(),
+            },
+        ));
+        replay(&events)
+    };
+    let mut events = base_events();
+    for (role, tag) in [("producer", "p"), ("director", "d")] {
+        let seq = events.len() as u64 + 1;
+        events.push(ev(seq, "stage", started(role, "t1", tag)));
+    }
+    let seq = events.len() as u64 + 1;
+    events.push(ev(
+        seq,
+        "director",
+        EventKind::TaskState {
+            task: "t1".into(),
+            state: crate::event::TaskStateChange::Abandoned,
+            reason: "done".into(),
+        },
+    ));
+    let seq = events.len() as u64 + 1;
+    events.push(ev(
+        seq,
+        "stage",
+        EventKind::StudioParked {
+            quiet_since_ms: Some(1),
+            reason: Some("stage".into()),
+        },
+    ));
+    for role in ["producer", "director"] {
+        let seq = events.len() as u64 + 1;
+        events.push(ev(
+            seq,
+            "stage",
+            EventKind::RoleClosed {
+                role: role.into(),
+                reason: Some(crate::park::PARKED.into()),
+            },
+        ));
+    }
+    let parked = replay(&events);
+    assert!(parked.parked.is_some());
+    let mut studios = vec![("parked-0".to_string(), parked)];
+    for i in 0..6 {
+        studios.push((format!("done-{i}"), big_finished(&format!("d{i}"))));
+    }
+    let s = summary(
+        &studios,
+        &BTreeMap::new(),
+        &BTreeMap::new(),
+        &BTreeMap::new(),
+        &BTreeMap::new(),
+        1,
+    );
+    let st = s
+        .studios
+        .iter()
+        .find(|st| st.id == "parked-0")
+        .unwrap_or_else(|| panic!("parked studio dropped: {:?}", s.studios.len()));
+    assert_eq!(st.state, "live");
+    assert!(st.parked.is_some());
+    assert!(s.studios.len() < studios.len(), "{}", s.studios.len());
 }
 
 /// A studio that never created a task still reads `finished` once
@@ -1368,6 +1448,7 @@ fn summary_exposes_current_requirement_file_when_present() {
         task_budget_s: None,
         limits: BTreeMap::new(),
         compaction: BTreeMap::new(),
+        park_after_s: crate::park::default_park_after_s(),
         max_actors: crate::event::default_max_actors(),
         push: Default::default(),
         design_gate: crate::event::DesignGate::Off,
@@ -1484,6 +1565,7 @@ fn a_report_is_not_a_question_and_an_explicit_ask_is() {
         source_seq: None,
         about: None,
         for_role: None,
+        prompt: None,
     };
     let state = state_with(
         &base_events(),
@@ -1517,6 +1599,7 @@ fn acknowledge_clears_the_question_and_keeps_the_exchange() {
         source_seq: None,
         about: None,
         for_role: None,
+        prompt: None,
     };
     let mut events = base_events();
     events.push(ev(8, "stage", started("producer", "t1", "prod")));
@@ -1602,6 +1685,7 @@ fn ask_user(seq: u64, role: &str) -> Event {
             source_seq: None,
             about: None,
             for_role: None,
+            prompt: None,
         },
     )
 }
@@ -1669,6 +1753,7 @@ fn real_role_actions_still_answer_the_roles_ask() {
             source_seq: None,
             about: None,
             for_role: None,
+            prompt: None,
         },
     ] {
         let mut events = blocked_unblock_events();

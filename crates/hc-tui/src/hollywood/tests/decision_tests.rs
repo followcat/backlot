@@ -132,6 +132,7 @@ fn callsheet_decision_200x44_and_100x40_render_summary_q1_q3_and_chips() {
         mobile: false,
         suppress_highlights: false,
         no_shadow: false,
+        plain: false,
     };
 
     for (cols, rows) in [(200u16, 44u16), (100u16, 40u16)] {

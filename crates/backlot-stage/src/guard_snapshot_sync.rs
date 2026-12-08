@@ -2,8 +2,8 @@
 //!
 //! Writes one minimal [`GuardSnapshot`] JSON file to `<machine base>/guard.json`
 //! via `file.write{on}` at role launch and whenever any guard input changes,
-//! and reads the machine's own `PATH` / `[runner_env.<runner>]` without leaking
-//! the hub's `exe_dir` or `PATH`.
+//! and reads the machine's own `PATH`, `[env_file]` dotenv files and
+//! `[runner_env.<runner>]` without leaking the hub's `exe_dir` or `PATH`.
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -97,8 +97,9 @@ impl Stage {
         }
     }
 
-    /// Probe the machine's own `PATH` and optional `[runner_env.<runner>]`
-    /// table on that machine, never inheriting the hub's `exe_dir` or `PATH`.
+    /// Probe the machine's own `PATH`, its config's optional `[env_file]`
+    /// dotenv files and `[runner_env.<runner>]` table on that machine, never
+    /// inheriting the hub's `exe_dir` or `PATH`.
     pub(crate) async fn machine_launch_env(
         &self,
         machine: &str,
@@ -133,7 +134,7 @@ impl Stage {
             out.insert("PATH".to_string(), machine_path);
         }
         if !machine_home.is_empty() {
-            out.insert("HOME".to_string(), machine_home);
+            out.insert("HOME".to_string(), machine_home.clone());
         }
         if !cfg_path.is_empty()
             && let Ok(file) = self
@@ -145,10 +146,57 @@ impl Stage {
                 })
                 .await
             && !file.text.trim().is_empty()
-            && let Ok(cfg_env) = crate::config::runner_env_in(&file.text, runner)
         {
-            out.extend(cfg_env);
+            let home = (!machine_home.is_empty()).then(|| Path::new(machine_home.as_str()));
+            out.extend(
+                self.machine_env_files(machine, &file.text, runner, home)
+                    .await,
+            );
+            if let Ok(cfg_env) = crate::config::runner_env_in(&file.text, runner) {
+                out.extend(cfg_env);
+            }
         }
         out
+    }
+
+    /// The machine config's `[env_file]` dotenv files, read on the machine:
+    /// `default`, then the runner's own key, each beneath `[runner_env]`. A
+    /// missing, unreadable or malformed file is skipped; values never reach a
+    /// log, the ledger or the summary.
+    async fn machine_env_files(
+        &self,
+        machine: &str,
+        cfg_text: &str,
+        runner: &str,
+        home: Option<&Path>,
+    ) -> BTreeMap<String, String> {
+        let mut env = BTreeMap::new();
+        let Ok(files) = crate::config::env_files_in(cfg_text) else {
+            return env;
+        };
+        let keys = if runner == "default" {
+            vec!["default"]
+        } else {
+            vec!["default", runner]
+        };
+        for key in keys {
+            let Some(p) = files.get(key) else {
+                continue;
+            };
+            let path = crate::config::env_file_path(p, home);
+            if let Ok(file) = self
+                .client
+                .file_read(FileReadParams {
+                    on: Some(machine.to_string()),
+                    path: path.to_string_lossy().into_owned(),
+                    ..Default::default()
+                })
+                .await
+                && let Ok(map) = crate::config::env_file_map(&file.text)
+            {
+                env.extend(map);
+            }
+        }
+        env
     }
 }

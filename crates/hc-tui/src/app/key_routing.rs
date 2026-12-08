@@ -201,7 +201,10 @@ impl App {
         // routing byte-for-byte. Re-dispatched repeats of a consumed
         // press stop here. Copy mode keeps the key for its own dispatch —
         // the reference's modal-paste arm never pastes into the pane.
-        if self.copy_or_terminal_mode() != Mode::Copy && self.route_image_paste_key(key).is_some() {
+        if self.copy_or_terminal_mode() != Mode::Copy
+            && self.studio_rest_active().is_none()
+            && self.route_image_paste_key(key).is_some()
+        {
             return None;
         }
         // The floating popup eats every key while open — the reference
@@ -299,6 +302,9 @@ impl App {
         }
         if self.keyboard_locked {
             self.clear_popup_selection();
+            if self.studio_rest_active().is_some() {
+                return None;
+            }
             return self.pane.target().map(|_| self.pane.generation());
         }
         // A popup still opening swallows input — the reference's
@@ -580,6 +586,19 @@ impl App {
         if self.action_toast_key(&press) {
             return None;
         }
+        // The rest card owns Enter as its wake action; every other
+        // otherwise-terminal key is swallowed here. Global navigation
+        // and region keys have already run above, so they keep working.
+        if let Some(rest) = self.studio_rest_active().cloned() {
+            let combo = crate::input::terminal_key_of(&press);
+            if combo.code == KeyCode::Enter
+                && combo.modifiers.is_empty()
+                && press.input.action == Action::Press
+            {
+                self.wake_rest_producer(&rest.key);
+                return None;
+            }
+        }
         match (!self.prefix.armed())
             .then(|| {
                 crate::input::resolve_direct_binding(
@@ -611,6 +630,10 @@ impl App {
                     // S1: the stage log is read-only — no key ever
                     // reaches the stage process (Ctrl+C included).
                     Decision::ToTerm(_) if self.stage_terminal_focused() => None,
+                    // The studio-at-rest card is observe-only: global
+                    // bindings above still run, but a terminal key never
+                    // crosses into the hidden attach underneath it.
+                    Decision::ToTerm(_) if self.studio_rest_active().is_some() => None,
                     // U2: the opening page owns every remaining key —
                     // direct bindings and prefix chords already ran,
                     // and nothing reaches the terminals beneath.

@@ -145,7 +145,7 @@ async fn a_queued_focus_leaves_the_overlays_when_it_lands() {
 }
 
 #[tokio::test]
-async fn a_dead_studio_still_reports_no_live_terminal() {
+async fn a_dead_studio_shows_its_rest_view_without_a_notice() {
     // ghost's only role is closed and it has no shell — entering its roles
     // from its studio focus reports no live terminal.
     let mut app = two_studio_app();
@@ -154,7 +154,11 @@ async fn a_dead_studio_still_reports_no_live_terminal() {
     assert_eq!(app.studio.current, Some("ghost".into()));
     alt(&mut app, hc_vt::Key::ArrowDown);
     assert_eq!(app.ns_pending_focus, None, "nothing to seat — no queue");
-    assert!(app.notice.is_some(), "the notice says so");
+    assert!(app.notice.is_none(), "the rest view replaces the notice");
+    assert_eq!(
+        app.studio_rest_active().map(|rest| rest.key.id.as_str()),
+        Some("ghost")
+    );
 }
 
 // ---------- R3-N6: the `?` launcher's studio rows ----------
