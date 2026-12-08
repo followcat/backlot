@@ -1276,6 +1276,7 @@ fn live_notice_idle_gated_per_role_and_no_repeat_after_restart() {
             ts_ms: 10,
             via: None,
             delivered_ms: None,
+            prompt: None,
         };
         let newer = backlot_model::state::Message {
             seq: 11,

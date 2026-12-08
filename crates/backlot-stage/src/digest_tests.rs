@@ -36,6 +36,7 @@ fn message(
         ts_ms: 0,
         via: None,
         delivered_ms: None,
+        prompt: None,
     }
 }
 

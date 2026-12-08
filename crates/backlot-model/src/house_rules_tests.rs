@@ -289,6 +289,7 @@ fn only_stage_may_queue_house_rules_message() {
         source_seq: None,
         about: None,
         for_role: None,
+        prompt: None,
     };
     assert_eq!(validate(&state, &new_ev("stage", msg.clone())), Ok(()));
     assert!(validate(&state, &new_ev("director", msg)).is_err());
@@ -301,6 +302,7 @@ fn only_stage_may_queue_house_rules_message() {
         source_seq: Some(2),
         about: None,
         for_role: None,
+        prompt: None,
     };
     assert!(validate(&state, &new_ev("stage", with_source_seq)).is_err());
 
@@ -311,6 +313,7 @@ fn only_stage_may_queue_house_rules_message() {
         source_seq: None,
         about: None,
         for_role: None,
+        prompt: None,
     };
     assert!(validate(&state, &new_ev("stage", bad_target)).is_err());
 }

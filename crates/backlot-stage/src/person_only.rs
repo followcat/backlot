@@ -98,7 +98,7 @@ pub(crate) const ENTRIES: &[PersonOnlyEntry] = &[
     },
     PersonOnlyEntry {
         kind: GuardKind::Approve,
-        bullet: "Answer non-actor, self, or user-owned permission prompts (`backlot approve --person <role> --decision allow`, or `deny`, for `producer`, `director`, `writer`, `hollywood`, self, or `needs_user` prompts).",
+        bullet: "Answer permission prompts (`backlot approve --person <role> --decision allow`, or `deny`); approvals are person-only, while roles may attach prompt-linked advice.",
     },
     PersonOnlyEntry {
         kind: GuardKind::ReviewMissingChecks,

@@ -154,6 +154,7 @@ async fn a_delivery_send_issues_one_terminal_send() {
                     source_seq: None,
                     about: None,
                     for_role: None,
+                    prompt: None,
                 },
             ),
             files: Vec::new(),

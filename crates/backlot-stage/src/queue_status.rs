@@ -138,6 +138,7 @@ mod tests {
             ts_ms: 1_000,
             via: None,
             delivered_ms: None,
+            prompt: None,
         }
     }
 
@@ -166,6 +167,7 @@ mod tests {
             attention: None,
             attention_class: None,
             asks: None,
+            prompt_advice: None,
             attention_user: false,
             attention_seq: None,
             attention_detail: None,

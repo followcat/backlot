@@ -2508,7 +2508,62 @@ fn the_selected_asks_row_reads_exactly_and_shows_its_chips() {
     assert!(!text.contains("· +1"), "{text}");
     assert!(text.contains("CARD c3  acme-shop · pause t1"), "{text}");
     assert!(text.contains("‹ r reply ›"), "{text}");
-    assert!(text.contains(" x ack "), "{text}");
+    assert!(text.contains(" x mark read "), "{text}");
+    assert!(text.contains(" ↵ read it "), "{text}");
+}
+
+/// The capture case for prompt-linked advice: one user-owned PROMPT
+/// row carries the director's advice while a separate genuinely
+/// free-form ask remains selected with its answer keys.
+#[test]
+fn an_advised_prompt_and_a_selected_freeform_ask_draw_together() {
+    let mut value = summary_json();
+    let alice = &mut value["studios"][0]["roles"][1];
+    alice["attention"] = serde_json::json!("permission prompt");
+    alice["attention_class"] = serde_json::json!("needs_you");
+    alice["attention_user"] = serde_json::json!(true);
+    alice["attention_seq"] = serde_json::json!(9);
+    alice["attention_detail"] = serde_json::json!("git push origin feature");
+    alice["prompt_advice"] = serde_json::json!({
+        "advisor": "director",
+        "advise": "allow",
+        "why": "It stays inside the task worktree. The complete reason is in peek.",
+        "seq": 12
+    });
+    value["studios"][0]["roles"][0]["asks"] =
+        serde_json::json!("What should we build? Start small.");
+    value["studios"][0]["exchange"] = serde_json::json!([
+        { "seq": 10, "who": "producer", "to": "user", "kind": "tell", "ask": true,
+          "ts_ms": 1, "text": "What should we build? Start small." }
+    ]);
+    let summary: Summary = serde_json::from_value(value).unwrap();
+    let palette = palettes()[0].clone();
+    let area = Rect::new(0, 0, 120, 45);
+    let target = Target::Role(
+        crate::studio::StudioKey::local("acme-shop"),
+        "producer".into(),
+    );
+    let (buf, _) = draw(
+        area,
+        Some(&summary),
+        true,
+        &selecting(LayerMode::Expanded, target),
+        false,
+        &palette,
+    );
+    let text = lines(&buf, area).join(
+        "
+",
+    );
+    assert!(text.contains("× PROMPT #9  acme-shop"), "{text}");
+    assert!(
+        text.contains("Ⓓ advises allow — It stays inside the task worktree."),
+        "{text}"
+    );
+    assert!(text.contains("? ASKS acme-shop · Ⓟ"), "{text}");
+    assert!(text.contains("‹ r reply ›"), "{text}");
+    assert!(text.contains(" x mark read "), "{text}");
+    assert!(text.contains(" ↵ read it "), "{text}");
 }
 
 #[test]

@@ -59,6 +59,7 @@ fn decision(seq: u64, ad: u32) -> EventKind {
         source_seq: None,
         about: None,
         for_role: None,
+        prompt: None,
     }
 }
 

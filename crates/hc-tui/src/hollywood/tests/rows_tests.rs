@@ -763,3 +763,100 @@ fn paused_machine_role_uses_slot_style_on_call_sheet() {
         "paused machine role must not be promoted to active Wait::Role"
     );
 }
+
+/// Linked prompt advice rides on the PROMPT row: the row carries the
+/// adviser's badge, decision and first sentence, and no ASKS row appears.
+#[test]
+fn prompt_advice_draws_on_the_prompt_row_without_an_asks_row() {
+    let mut summary = summary();
+    {
+        let role = summary.studios[0]
+            .roles
+            .iter_mut()
+            .find(|r| r.role == "actor-alice")
+            .expect("alice");
+        role.attention_user = true;
+        role.attention_seq = Some(9);
+        role.attention_detail = Some("git push origin main".into());
+        role.can_answer_prompt = true;
+        role.prompt_advice = Some(backlot_model::summary::PromptAdviceSummary {
+            advisor: "director".into(),
+            advise: backlot_model::event::ApprovalDecision::Allow,
+            why: "It stays inside the task worktree. The rest of the reason is behind peek.".into(),
+            seq: 12,
+        });
+    }
+    let list = machines(Some(&summary));
+    let (waits, _) = band_rows(&list, &all_live, true);
+    let prompt = waits
+        .iter()
+        .find(|w| matches!(w, Wait::Prompt(_)))
+        .expect("one prompt row");
+    assert_eq!(
+        crate::hollywood::items::detail_text(prompt).as_deref(),
+        Some("Ⓓ advises allow — It stays inside the task worktree.")
+    );
+    assert!(
+        !waits
+            .iter()
+            .any(|w| matches!(w, Wait::Role(item) if item.asks)),
+        "linked advice must not draw an ASKS row"
+    );
+    let keys: Vec<(&str, &str)> = crate::hollywood::items::chips_of(prompt)
+        .iter()
+        .map(|c| (c.key, c.label))
+        .collect();
+    assert_eq!(
+        keys,
+        [("y", "allow"), ("d", "deny"), ("p", "peek"), ("↵", "open")]
+    );
+
+    // After the approval the projected prompt and its advice are both
+    // gone; no replacement ASKS row appears either.
+    {
+        let role = summary.studios[0]
+            .roles
+            .iter_mut()
+            .find(|r| r.role == "actor-alice")
+            .expect("alice");
+        role.attention_user = false;
+        role.attention_seq = None;
+        role.prompt_advice = None;
+    }
+    let list = machines(Some(&summary));
+    let (waits, _) = band_rows(&list, &all_live, true);
+    assert!(!waits.iter().any(|w| matches!(w, Wait::Prompt(_))));
+    assert!(
+        !waits
+            .iter()
+            .any(|w| matches!(w, Wait::Role(item) if item.asks))
+    );
+}
+
+/// A free-form question keeps its own row and names the answer keys on
+/// its selected chips: reply, mark read, then read the question itself.
+#[test]
+fn a_freeform_ask_names_reply_mark_read_and_read_it() {
+    let mut value = summary_json();
+    value["studios"][0]["roles"][0]["asks"] = serde_json::json!("What should we build?");
+    let summary: Summary = serde_json::from_value(value).unwrap();
+    let list = machines(Some(&summary));
+    let (waits, _) = band_rows(&list, &all_live, true);
+    let ask = waits
+        .iter()
+        .find(|w| matches!(w, Wait::Role(item) if item.asks))
+        .expect("free-form ask row");
+    let keys: Vec<(&str, &str)> = crate::hollywood::items::chips_of(ask)
+        .iter()
+        .map(|c| (c.key, c.label))
+        .collect();
+    assert_eq!(
+        keys,
+        [
+            ("r", "reply"),
+            ("x", "mark read"),
+            ("p", "peek"),
+            ("↵", "read it")
+        ]
+    );
+}

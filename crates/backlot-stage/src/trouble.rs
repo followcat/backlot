@@ -194,6 +194,7 @@ pub(crate) fn closed_consult_pending(
                 source_seq: Some(consult_seq),
                 about: None,
                 for_role: None,
+                prompt: None,
             },
         ),
         files: vec![PendingFile {
@@ -304,6 +305,7 @@ pub(crate) fn queue_consult(dir: &Path, c: StageConsult) -> Result<bool, Fail> {
                     source_seq: Some(source_seq),
                     about: None,
                     for_role: Some(for_role),
+                    prompt: None,
                 },
             ),
             files: vec![PendingFile {

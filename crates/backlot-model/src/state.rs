@@ -608,6 +608,9 @@ pub struct Message {
     /// (`"for"` in JSON).
     #[serde(default, rename = "for", skip_serializing_if = "Option::is_none")]
     pub for_role: Option<String>,
+    /// Permission-prompt advice when this ask is linked to a prompt.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prompt: Option<crate::event::PromptAdvice>,
     pub delivered: bool,
     /// `message.dropped` landed: a queued message skipped at send time
     /// — never pending again.

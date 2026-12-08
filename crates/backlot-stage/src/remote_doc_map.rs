@@ -147,6 +147,15 @@ pub(super) fn map(
                 target,
             })
         }
+        Cmd::AskPrompt { role, advise, why } => {
+            let (role, advise, why) = (role.clone(), *advise, why.clone());
+            with_studio(common, env, move |studio| ReqAction::AskPrompt {
+                studio,
+                role,
+                advise,
+                why,
+            })
+        }
         Cmd::Recast {
             person,
             runner,

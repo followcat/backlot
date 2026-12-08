@@ -227,6 +227,7 @@ async fn rework_queues_one_consult_with_context_and_director_copy_and_skips_at_c
             source_seq: Some(c.seq),
             about: None,
             for_role: None,
+            prompt: None,
         },
     );
     append_ev(&dir, "actor-t1-c1", delivered("t1", 2, "a", 1));
@@ -367,6 +368,7 @@ async fn director_stuck_consults_stop_at_the_cap() {
                     source_seq: Some(c.seq),
                     about: None,
                     for_role: None,
+                    prompt: None,
                 },
             );
         }

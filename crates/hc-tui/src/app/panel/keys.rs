@@ -527,7 +527,23 @@ impl App {
                 let role = crate::panel::data::studio(&machines, &key)
                     .and_then(|s| s.studio.roles.iter().find(|r| r.role == role_name).cloned());
                 if let Some(role) = role {
-                    self.panel_person_enter(&role);
+                    let ask = if role.asks.as_ref().is_some_and(|a| !a.is_empty()) {
+                        crate::panel::data::studio(&machines, &key).and_then(|s| {
+                            s.studio
+                                .exchange
+                                .iter()
+                                .filter(|e| e.ask && e.who == role.role)
+                                .max_by_key(|e| e.seq)
+                                .cloned()
+                        })
+                    } else {
+                        None
+                    };
+                    if let Some(entry) = ask {
+                        self.open_studio_exchange_entry(&machines, &key, &entry);
+                    } else {
+                        self.panel_person_enter(&role);
+                    }
                 }
             }
             _ => {}

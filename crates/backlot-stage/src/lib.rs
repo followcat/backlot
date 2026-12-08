@@ -525,6 +525,8 @@ mod producer_inbox_tests;
 #[cfg(test)]
 mod progress_cmd_tests;
 #[cfg(test)]
+mod prompt_ask_cmd_tests;
+#[cfg(test)]
 mod prompt_fixtures;
 #[cfg(test)]
 mod prompts_tests;

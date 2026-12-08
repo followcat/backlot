@@ -211,6 +211,44 @@ pub(crate) struct InlineState {
     pub(crate) detail: Option<String>,
 }
 
+fn first_sentence(text: &str) -> &str {
+    let end = text
+        .char_indices()
+        .find(|(_, c)| matches!(c, '.' | '?' | '!' | '。' | '？' | '！' | '\n'))
+        .map(|(i, c)| i + c.len_utf8())
+        .unwrap_or(text.len());
+    text[..end].trim()
+}
+
+fn prompt_advice_prefix(advice: &backlot_model::summary::PromptAdviceSummary) -> String {
+    let badge = RoleBadge::of_role(&advice.advisor)
+        .map(|b| b.glyph().to_string())
+        .unwrap_or_else(|| advice.advisor.clone());
+    let decision = match advice.advise {
+        backlot_model::event::ApprovalDecision::Allow => "allow",
+        backlot_model::event::ApprovalDecision::Deny => "deny",
+    };
+    format!("{badge} advises {decision}")
+}
+
+/// The complete prompt-linked advice, for peek where truncation would
+/// hide the reason the adviser wrote.
+pub(crate) fn prompt_advice_full_text(role: &RoleSummary) -> Option<String> {
+    let advice = role.prompt_advice.as_ref()?;
+    Some(format!("{} — {}", prompt_advice_prefix(advice), advice.why))
+}
+
+/// The one-line form of prompt-linked advice: the adviser's badge,
+/// its decision, and the first sentence of its complete reason.
+pub(crate) fn prompt_advice_text(role: &RoleSummary) -> Option<String> {
+    let advice = role.prompt_advice.as_ref()?;
+    Some(format!(
+        "{} — {}",
+        prompt_advice_prefix(advice),
+        first_sentence(&advice.why)
+    ))
+}
+
 fn clean_single_line(raw: Option<&str>) -> Option<String> {
     let text = raw?.trim();
     if text.is_empty() {
@@ -246,9 +284,11 @@ impl Person {
                 .as_deref()
                 .or(role.attention.as_deref()),
         );
+        let advice = prompt_advice_text(role);
         let (age, detail) = match mark {
-            Person::UserPrompt | Person::NeedsYou | Person::Stuck => {
-                (elapsed_age(role.since_ms, now_ms), attention)
+            Person::UserPrompt => (elapsed_age(role.since_ms, now_ms), advice.or(attention)),
+            Person::NeedsYou | Person::Stuck => {
+                (elapsed_age(role.since_ms, now_ms), advice.or(attention))
             }
             Person::Failed => (
                 elapsed_age(role.since_ms, now_ms),
@@ -264,7 +304,9 @@ impl Person {
             ),
             Person::DirPrompt => (
                 elapsed_age(role.since_ms, now_ms),
-                attention.or_else(|| Some("director reviewing".into())),
+                advice
+                    .or(attention)
+                    .or_else(|| Some("director reviewing".into())),
             ),
             Person::Working => {
                 let progress = role.progress.as_ref().map(|p| {

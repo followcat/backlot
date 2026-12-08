@@ -94,6 +94,7 @@ pub(crate) fn run_at(
                 source_seq: Some(about),
                 about: None,
                 for_role: None,
+                prompt: None,
             },
         );
         validate(state, &new).map_err(|r| Fail::refused(r.to_string()))?;

@@ -126,6 +126,24 @@ pub async fn execute_action(
             let (_keep, file) = staged("message", &text)?;
             run_build(stage, env, dir, caller, Cmd::Ask { file })
         }
+        RoleAction::AskPrompt {
+            role: prompt_role,
+            advise,
+            why,
+        } => {
+            caller.task = request_task(role, None, env);
+            run_build(
+                stage,
+                env,
+                dir,
+                caller,
+                Cmd::AskPrompt {
+                    role: prompt_role,
+                    advise,
+                    why,
+                },
+            )
+        }
         RoleAction::Block { task, reason } => {
             caller.task = request_task(role, task, env);
             run_build(stage, env, dir, caller, Cmd::Block { reason })

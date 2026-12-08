@@ -327,7 +327,7 @@ pub fn director_notice(attn: &Attention, detail_file: &str) -> Option<String> {
         return None;
     }
     Some(format!(
-        "# permission prompt on {}\n\n`{}` is waiting on a permission prompt; its screen was saved to `{detail_file}`.\n\nApprove only when the prompt stays inside that actor's own work area — a prompt touching real sessions, production, accounts or global settings, or destructive outside the work area, goes to the user.\n\n`backlot approve --person {} --decision allow` (or `deny`)\n",
+        "# permission prompt on {}\n\n`{}` is waiting on a permission prompt; its screen was saved to `{detail_file}`.\n\nOnly the person approves or denies it. Never approve it yourself or open a free-form ask about the prompt. When you have a view the person should see, attach it and carry on with other work:\n\n`backlot ask --prompt {} --advise allow --why \"<one sentence: what it touches and why it is safe>\"` (use `deny` when unsafe)\n",
         attn.role, attn.role, attn.role,
     ))
 }

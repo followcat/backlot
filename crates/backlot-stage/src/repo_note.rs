@@ -256,6 +256,7 @@ pub(crate) fn propose_in_studio(
                     source_seq: None,
                     about: None,
                     for_role: None,
+                    prompt: None,
                 },
             ),
             files: vec![PendingFile {

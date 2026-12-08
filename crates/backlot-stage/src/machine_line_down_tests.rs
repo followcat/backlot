@@ -100,6 +100,7 @@ fn append_message_at(
                     source_seq,
                     about: None,
                     for_role: None,
+                    prompt: None,
                 },
             ),
             files: Vec::new(),

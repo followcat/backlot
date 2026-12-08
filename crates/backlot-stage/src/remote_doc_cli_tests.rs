@@ -6,6 +6,7 @@ use std::fs;
 use std::path::Path;
 use std::time::Duration;
 
+use backlot_model::event::{EventKind, PERMISSION_PROMPT};
 use backlot_model::req_wire::{
     MAX_REQ_QUEUE, REQ_DOC_NAME, REQ_SCHEMA, RES_DOC_NAME, RES_SCHEMA, ReqAction, ResAck,
 };
@@ -490,6 +491,75 @@ fn approve_and_permit_verbs_map_to_server_actions() {
             id: "p7".into(),
         }
     );
+}
+
+#[test]
+fn prompt_advice_maps_dispatches_and_formats_through_the_request_doc() {
+    let dir = TestDir::new("blrem-prompt-advice");
+    let (rt, env, base, core, stage, mut consumer, _, _, _) = seeded_fake_core(&dir);
+    let studio = store::studio_dir(&base, "acme-shop");
+    let attention = store::append(&studio, |_, _| {
+        Ok::<_, std::convert::Infallible>(store::Pending {
+            event: backlot_model::NewEvent::new(
+                backlot_model::EventBy::role("stage"),
+                EventKind::AttentionRaised {
+                    role: "writer".into(),
+                    reason: PERMISSION_PROMPT.into(),
+                    detail: "cargo publish".into(),
+                    needs_user: true,
+                    account: None,
+                    reset_at_ms: None,
+                },
+            ),
+            files: Vec::new(),
+        })
+    })
+    .unwrap();
+
+    let argv =
+        words("ask --studio acme-shop --prompt writer --advise deny --why production-account");
+    let (common, cmd) = args::parse(&argv).unwrap();
+    let action = match map_cmd(&common, &cmd, &env, None).unwrap() {
+        MappedCmd::Action(a) => a,
+        MappedCmd::NeedsStudio(mk) => mk("acme-shop".into()),
+        MappedCmd::Unsupported => panic!("ask --prompt must be supported on the server wire"),
+    };
+    assert!(matches!(action, ReqAction::AskPrompt { .. }));
+
+    let (client, ep) = rt.block_on(async { (core.client().await, core.endpoint()) });
+    let action_for_send = action.clone();
+    let out = rt.block_on(async {
+        let fut = tokio::spawn(async move {
+            execute_client(&client, Some(&ep), &action_for_send, Duration::from_secs(2)).await
+        });
+        loop {
+            if fut.is_finished() {
+                break fut.await.unwrap().unwrap();
+            }
+            let _ = consumer
+                .process(&stage, crate::live::now_ms())
+                .await
+                .unwrap();
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    });
+    assert!(out.contains("advice recorded"), "{out}");
+    assert!(!out.contains(ERR_NOT_AVAILABLE), "{out}");
+
+    let (events, _) = store::load_events(&studio).unwrap();
+    let advice = events.last().expect("server-doc advice event");
+    assert_eq!(advice.by.role, "user");
+    assert_eq!(advice.by.via.as_deref(), Some("doc"));
+    let EventKind::MessageQueued {
+        prompt: Some(prompt),
+        ..
+    } = &advice.kind
+    else {
+        panic!("expected prompt-linked ask, got {:?}", advice.kind);
+    };
+    assert_eq!(prompt.role, "writer");
+    assert_eq!(prompt.attention, attention.seq);
+    assert_eq!(prompt.why, "production-account");
 }
 
 /// `studio park` / `studio unpark` map to server requests (a TUI on a

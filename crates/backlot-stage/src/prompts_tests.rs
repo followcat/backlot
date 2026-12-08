@@ -1671,7 +1671,7 @@ fn state_with_gate(design_gate: backlot_model::event::DesignGate) -> StudioState
 #[test]
 fn actor_template_and_render_stay_byte_identical_across_design_gates() {
     let raw = template(RoleKind::Actor);
-    assert_eq!(raw.len(), 6251, "actor.md size drifted");
+    assert_eq!(raw.len(), 6454, "actor.md size drifted");
     assert!(raw.contains(
         "Before `backlot deliver --report <file>` — especially after your session compacted — re-read `{acceptance}` and open again every `Binding: #<seq>` whose exact rule you rely on."
     ));
@@ -1782,19 +1782,19 @@ fn design_gate_off_omits_design_section_byte_identically() {
         (
             RoleKind::Producer,
             "producer",
-            10939usize,
+            11271usize,
             "`--false-positive` when the stop was a false alarm).\n",
         ),
         (
             RoleKind::Writer,
             "writer",
-            4363usize,
+            4566usize,
             "(`backlot tell user --text <note> --note`).\n",
         ),
         (
             RoleKind::Director,
             "director",
-            11385usize,
+            11579usize,
             "`--false-positive` if the alarm was false).\n",
         ),
     ] {
@@ -2477,4 +2477,19 @@ fn requirement_bump_does_not_move_a_director_hash_when_design_gate_is_off() {
         hash(&changed),
         "req/design fields are unrendered here, so the hash must not move"
     );
+}
+
+/// The D9 regression: a director advises a user-owned prompt; it is
+/// never told to approve anything or open a free-form question about it.
+#[test]
+fn director_prompt_advises_instead_of_approving_prompts() {
+    let text = include_str!("../prompts/director.md");
+    let start = text.find("## Permission prompts (D9)").expect("D9 section");
+    let section = &text[start..];
+    assert!(!section.contains("backlot approve"), "{section}");
+    assert!(
+        section.contains("backlot ask --prompt <role> --advise allow"),
+        "{section}"
+    );
+    assert!(section.contains("never open a free-form ask"), "{section}");
 }

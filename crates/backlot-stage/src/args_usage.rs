@@ -12,7 +12,8 @@ pub(crate) const U_PLAN: &str =
 pub(crate) const U_DISPATCH: &str = "usage: backlot dispatch --file <f>";
 pub(crate) const U_REPORT: &str = "usage: backlot report --node <n> --file <f>\n       backlot report show --studio <s> --file <relpath>";
 pub(crate) const U_ASK: &str = "usage: backlot ask --file <f>
-       backlot ask acknowledged --person <role> --target <seq>\n       backlot ask --run [--cwd <dir>] [--why <text>] (-- <prog> <args...> | \"<cmd>\")\n       backlot ask --remote <host>[,<host>] [--why <text>]";
+       backlot ask acknowledged --person <role> --target <seq>\n       backlot ask --run [--cwd <dir>] [--why <text>] (-- <prog> <args...> | \"<cmd>\")\n       backlot ask --remote <host>[,<host>] [--why <text>]
+       backlot ask --prompt <role> --advise allow|deny --why <text>";
 pub(crate) const U_TELL: &str = "usage: backlot tell <role> (--file <f> | --text <msg> | --stdin) [--ask | --note]\n       backlot tell hollywood (\"<text>\" | --text <msg> | --stdin) [--about <studio>]";
 pub(crate) const U_DECIDE: &str = "usage: backlot decide --id AD-<n> --file <path> [--supersedes AD-<m>] [--notify <roles>|active-actors]";
 pub(crate) const U_REPO_NOTE: &str = "usage: backlot repo-note propose --id <slug> --text <text> --why <reason> [--member <name> | --repo <path>]\n       backlot repo-note show [--member <name> | --repo <path>]\n       backlot repo-note remove --id <slug> [--member <name> | --repo <path>]";

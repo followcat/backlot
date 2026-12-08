@@ -17,7 +17,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use backlot_model::design::DesignSlot;
-use backlot_model::event::{EventKind, PlanKind, Priority};
+use backlot_model::event::{ApprovalDecision, EventKind, PERMISSION_PROMPT, PlanKind, Priority};
 use backlot_model::role_wire::{RoleAction, RoleBody, role_req_doc};
 
 use crate::cli::Env;
@@ -1462,4 +1462,102 @@ fn a_hub_studios_carried_verbs_append_locally_and_issue_no_documents() {
         .expect("a local studio.halted");
     assert_eq!(halt.by.via, None, "a hub role carries no via");
     assert!(!dir.join("role-docs.json").exists(), "no role documents");
+}
+
+// ---------------------------------------------------------------------
+// Prompt advice: `ask --prompt` is carried on the machine-role wire and
+// the hub stores the open attention seq on the linked ask event.
+// ---------------------------------------------------------------------
+
+#[tokio::test]
+async fn prompt_advice_maps_and_dispatches_through_the_role_wire() {
+    let root = tmp("prompt-advice");
+    let dir = crate::store::studio_dir(&root, "acme");
+    seed(&dir);
+    let mut attention_seq = 0;
+    for (by, kind) in [
+        (
+            "stage",
+            EventKind::RoleStarted {
+                role: "actor-t1-c1".into(),
+                terminal: Some("t9".into()),
+                actor: None,
+                session_id: None,
+                reason: None,
+                prompt_hash: None,
+            },
+        ),
+        (
+            "stage",
+            EventKind::AttentionRaised {
+                role: "actor-t1-c1".into(),
+                reason: PERMISSION_PROMPT.into(),
+                detail: "git push origin main".into(),
+                needs_user: true,
+                account: None,
+                reset_at_ms: None,
+            },
+        ),
+    ] {
+        let stamped = crate::store::append(&dir, |_, _| {
+            Ok::<_, std::convert::Infallible>(crate::store::Pending {
+                event: backlot_model::NewEvent::new(backlot_model::EventBy::role(by), kind.clone()),
+                files: Vec::new(),
+            })
+        })
+        .unwrap();
+        if matches!(kind, EventKind::AttentionRaised { .. }) {
+            attention_seq = stamped.seq;
+        }
+    }
+
+    let argv = [
+        "ask",
+        "--prompt",
+        "actor-t1-c1",
+        "--advise",
+        "allow",
+        "--why",
+        "worktree-only",
+    ]
+    .map(String::from);
+    let (_common, cmd) = crate::args::parse(&argv).unwrap();
+    assert!(crate::role_map::carries(&cmd), "ask --prompt must carry");
+    let action = crate::role_map::to_action(&cmd, None).expect("map ask --prompt");
+    assert!(matches!(
+        action,
+        RoleAction::AskPrompt {
+            ref role,
+            advise: ApprovalDecision::Allow,
+            ref why,
+        } if role == "actor-t1-c1" && why == "worktree-only"
+    ));
+
+    let core = FakeHcCore::spawn(root.join("hc.sock"), "core-a");
+    let stage = stage_for(&core, &root, &dir, "director").await;
+    let mut docs = RoleDocs::load(&dir);
+    let (_rid, token) = docs
+        .issue("acme", "director", "bl-acme-director", 1)
+        .unwrap();
+    post_drain_answer(&core, &stage, &dir, &mut docs, &token, action)
+        .await
+        .expect("prompt advice dispatch answers ok");
+
+    let (events, _) = crate::store::load_events(&dir).unwrap();
+    let advice = events.last().expect("linked advice event");
+    assert_eq!(advice.by.role, "director");
+    assert_eq!(advice.by.via.as_deref(), Some("doc"));
+    let EventKind::MessageQueued {
+        prompt: Some(prompt),
+        purpose,
+        ..
+    } = &advice.kind
+    else {
+        panic!("expected prompt-linked ask, got {:?}", advice.kind);
+    };
+    assert_eq!(purpose.as_deref(), Some("ask"));
+    assert_eq!(prompt.role, "actor-t1-c1");
+    assert_eq!(prompt.attention, attention_seq);
+    assert_eq!(prompt.advise, ApprovalDecision::Allow);
+    assert_eq!(prompt.why, "worktree-only");
 }

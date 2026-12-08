@@ -26,7 +26,9 @@ use serde_json::Value;
 use sha2::Sha256;
 
 use crate::design::DesignSlot;
-use crate::event::{Check, PlanKind, Priority, RefusalDisposition, TaskStateChange, Verdict};
+use crate::event::{
+    ApprovalDecision, Check, PlanKind, Priority, RefusalDisposition, TaskStateChange, Verdict,
+};
 use crate::usage::Usage;
 
 type HmacSha256 = Hmac<Sha256>;
@@ -720,6 +722,12 @@ pub enum RoleAction {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         command: Option<String>,
     },
+    /// `ask --prompt <role> --advise allow|deny --why <why>`.
+    AskPrompt {
+        role: String,
+        advise: ApprovalDecision,
+        why: String,
+    },
     /// `ask --remote <host>[,<host>] [--why <why>]`.
     AskRemote {
         hosts: Vec<String>,
@@ -891,6 +899,11 @@ mod tests {
                 why: Some("ship feature".into()),
                 cwd: Some("/m/work/t1".into()),
                 command: Some("git push origin HEAD:main".into()),
+            },
+            RoleAction::AskPrompt {
+                role: "actor-t1-c1".into(),
+                advise: ApprovalDecision::Allow,
+                why: "the delivery stays inside the task worktree".into(),
             },
             RoleAction::AskRemote {
                 hosts: vec!["host-a".into(), "host-b".into()],

@@ -15,6 +15,35 @@ fn bump_stage_touch(state: &mut StudioState, role: &str, seq: u64) {
     *entry = (*entry).max(seq);
 }
 
+fn close_prompt_advice(
+    state: &mut StudioState,
+    seq: u64,
+    ts_ms: u64,
+    role: &str,
+    attention: Option<u64>,
+) {
+    let mut targets: Vec<(u64, String)> = state
+        .messages
+        .iter()
+        .filter(|m| {
+            m.prompt
+                .as_ref()
+                .is_some_and(|p| p.role == role && attention.is_none_or(|seq| p.attention == seq))
+                && !state.ask_answers.iter().any(|a| a.target == m.seq)
+        })
+        .map(|m| (m.seq, m.from.clone()))
+        .collect();
+    targets.sort_unstable();
+    for (target, owner) in targets {
+        state.ask_answers.push(AskAnswerRecord {
+            seq,
+            role: owner,
+            target,
+            ts_ms,
+        });
+    }
+}
+
 fn close_park(state: &mut StudioState, seq: u64, by: &str, ts_ms: u64, cause: &str) {
     if state.parked.take().is_some()
         && let Some(ep) = state.parks.last_mut()
@@ -734,6 +763,7 @@ pub fn apply(state: &mut StudioState, event: &Event) {
             purpose,
             source_seq,
             for_role,
+            prompt,
             ..
         } => {
             state.messages.push(Message {
@@ -744,6 +774,7 @@ pub fn apply(state: &mut StudioState, event: &Event) {
                 purpose: purpose.clone(),
                 source_seq: *source_seq,
                 for_role: for_role.clone(),
+                prompt: prompt.clone(),
                 delivered: false,
                 dropped: false,
                 dropped_reason: None,
@@ -836,6 +867,12 @@ pub fn apply(state: &mut StudioState, event: &Event) {
             }
         }
         EventKind::AttentionCleared { target, reason } => {
+            if let Some(SeqTarget::Attention(idx)) = state.targets.get(target)
+                && let Some(a) = state.attention.get(*idx)
+            {
+                let role = a.role.clone();
+                close_prompt_advice(state, seq, ts, &role, Some(*target));
+            }
             let mut touched_role = None;
             if let Some(SeqTarget::Attention(idx)) = state.targets.get(target)
                 && let Some(a) = state.attention.get_mut(*idx)
@@ -993,6 +1030,7 @@ pub fn apply(state: &mut StudioState, event: &Event) {
         }
         EventKind::PermitUsed { .. } => {}
         EventKind::RoleApproval { role, decision } => {
+            close_prompt_advice(state, seq, ts, role, None);
             state.approvals.push(ApprovalRecord {
                 seq,
                 role: role.clone(),

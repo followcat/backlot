@@ -275,6 +275,13 @@ pub enum ReqAction {
         role: String,
         target: u64,
     },
+    /// `ask --prompt`: one person's advice attached to a role's open prompt.
+    AskPrompt {
+        studio: String,
+        role: String,
+        advise: crate::event::ApprovalDecision,
+        why: String,
+    },
     Recast {
         studio: String,
         #[serde(alias = "role")]

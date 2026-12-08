@@ -461,6 +461,7 @@ fn audit_start_prompt_clean_context_and_role_instructions() {
         ts_ms: 1,
         via: None,
         delivered_ms: None,
+        prompt: None,
     });
     state.tasks.insert(
         "t1".into(),

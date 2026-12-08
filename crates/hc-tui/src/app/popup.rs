@@ -135,6 +135,9 @@ pub(super) struct PeekState {
     pub seen: bool,
     /// The Call Sheet prompt this peek is answering, when it is one.
     pub prompt: Option<(crate::studio::StudioKey, String)>,
+    /// The complete advice attached to that prompt; painted over the
+    /// top of the observe-only screen so no part of the why is lost.
+    pub prompt_advice: Option<String>,
     /// Backlot studio role title (`<studio>[ · <machine>] · <role>`),
     /// `None` for Herdr's plain navigator peek (`R3-M14`).
     pub studio_title: Option<String>,
@@ -949,6 +952,7 @@ impl App {
             owner_tab: self.projection.snapshot.focused_tab_id.clone(),
             seen: true,
             prompt: None,
+            prompt_advice: None,
             studio_title: None,
             window: Default::default(),
         });

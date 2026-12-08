@@ -164,6 +164,8 @@ mod priority_tests;
 #[cfg(test)]
 mod progress_tests;
 #[cfg(test)]
+mod prompt_advice_tests;
+#[cfg(test)]
 mod readonly_audit_tests;
 #[cfg(test)]
 mod recast_tests;

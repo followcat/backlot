@@ -27,6 +27,7 @@ fn queued_notice(seq: u64, source_seq: u64, label: &str, to: &str) -> Message {
         ts_ms: 0,
         via: None,
         delivered_ms: None,
+        prompt: None,
     }
 }
 

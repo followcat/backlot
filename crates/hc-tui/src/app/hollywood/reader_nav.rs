@@ -273,7 +273,7 @@ impl App {
         }
     }
 
-    fn open_studio_exchange_entry(
+    pub(crate) fn open_studio_exchange_entry(
         &mut self,
         machines: &[MachineSummary],
         key: &StudioKey,

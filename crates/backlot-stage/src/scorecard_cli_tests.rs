@@ -58,6 +58,7 @@ fn ledger() -> Vec<backlot_model::Event> {
                 source_seq: None,
                 about: None,
                 for_role: None,
+                prompt: None,
             },
         ),
         evt(
@@ -141,6 +142,7 @@ fn ledger() -> Vec<backlot_model::Event> {
                 source_seq: None,
                 about: None,
                 for_role: None,
+                prompt: None,
             },
         ),
         evt(

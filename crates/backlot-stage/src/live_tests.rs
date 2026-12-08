@@ -35,6 +35,7 @@ fn role_summary(role: &str, work: Option<Work>, doing: Option<&str>) -> RoleSumm
         attention: None,
         attention_class: None,
         asks: None,
+        prompt_advice: None,
         attention_user: false,
         attention_seq: None,
         attention_detail: None,

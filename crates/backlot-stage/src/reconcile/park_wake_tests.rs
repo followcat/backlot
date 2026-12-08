@@ -51,6 +51,7 @@ fn wake_state() -> StudioState {
             source_seq: None,
             about: None,
             for_role: None,
+            prompt: None,
         },
     ));
     events.push(ev(11, "stage", EventKind::MessageDelivered { target: 10 }));
@@ -128,6 +129,7 @@ async fn a_new_queued_message_or_missing_write_keeps_the_wake_open() {
             source_seq: None,
             about: None,
             for_role: None,
+            prompt: None,
         },
     ));
     events.push(ev(11, "stage", EventKind::MessageDelivered { target: 10 }));
@@ -158,6 +160,7 @@ async fn a_new_queued_message_or_missing_write_keeps_the_wake_open() {
                 source_seq: None,
                 about: None,
                 for_role: None,
+                prompt: None,
             },
         ),
     );

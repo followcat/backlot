@@ -194,6 +194,7 @@ fn ask_answered_drops_asks_and_waiting_count_while_exchange_keeps_question() {
             source_seq: None,
             about: None,
             for_role: None,
+            prompt: None,
         },
     ));
     let mut snippets = BTreeMap::new();
