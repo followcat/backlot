@@ -245,6 +245,22 @@ fn the_read_only_set_holds_no_writes() {
     ] {
         assert!(!rules.iter().any(|r| r == bad), "{bad}: {rules:?}");
     }
-    // One rule per read-only command — no doubled ` *` variant.
-    assert_eq!(rules.len(), crate::runners::native_read_only().count());
+    // `Exec(backlot)`, then one rule per read-only command — no
+    // doubled ` *` variant.
+    assert_eq!(rules[0], "Exec(backlot)");
+    assert_eq!(rules.len(), 1 + crate::runners::native_read_only().count());
+}
+
+/// Studio roles may run every `backlot` command without Devin's judge
+/// stopping it (it took `backlot deliver` for an outward send), like
+/// the other runners; Hollywood keeps its narrow overseer set.
+#[test]
+fn studio_roles_run_backlot_commands_but_hollywood_keeps_its_set() {
+    assert!(allow_rules().iter().any(|r| r == "Exec(backlot)"));
+    let hollywood = super::devin::hollywood_allow_rules();
+    assert!(
+        !hollywood.iter().any(|r| r == "Exec(backlot)"),
+        "{hollywood:?}"
+    );
+    assert!(hollywood.iter().any(|r| r == "Exec(backlot status)"));
 }
