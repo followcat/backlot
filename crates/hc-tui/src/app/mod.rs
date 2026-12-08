@@ -82,6 +82,7 @@ mod studio_dialog;
 mod studio_menu;
 mod studio_notify;
 mod studio_peek;
+mod studio_rest;
 mod studio_shell;
 mod studio_tree;
 mod synthesize;
@@ -381,6 +382,9 @@ pub struct App {
     /// Studio mode's client-local state (U1): the mode latch, the
     /// current studio and per-studio remembered persons.
     studio: crate::studio::Studio,
+    /// The current studio-at-rest surface; its old terminal attach
+    /// stays connected but hidden underneath the card.
+    studio_rest: Option<studio_rest::StudioRest>,
     /// The opening page's client-local state (U2) — dismissed by Esc,
     /// re-shown by `new_workspace`; drawn while studio mode is off
     /// and `--plain` was not given.
