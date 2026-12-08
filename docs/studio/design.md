@@ -662,8 +662,8 @@ with both options named, and the flags are refused on repositories and workspace
 
 Each role starts with a permission profile from `runners.md`. A live role sampled `blocked` on two samples two seconds
 apart raises one `permission prompt` attention per blocked episode, with the visible screen saved to
-`attention/<seq>.txt`. An actor's episode notices the director, who may approve it when it stays inside the actor's own
-work area; `backlot approve --person <role> --decision allow|deny` records `role.approval` and the stage sends the
+`attention/<seq>.txt`. An actor's episode notices the director, who may inspect it and attach advice with
+`backlot ask --prompt`; only the person approves or denies it. `backlot approve --person <role> --decision allow|deny` records `role.approval` and the stage sends the
 runner's approval key — never without a recorded decision — then clears the attention. A prompt that touches real
 sessions, production, accounts or global settings, or is destructive outside the work area, goes to the user and shows
 in the panel; so does a prompt on any role that is not an actor.
@@ -677,8 +677,8 @@ it, noticed like any new prompt. A screen with no comparable block refuses the s
 keys is untouched. A prompt answered in the terminal itself — no decision recorded and the role out of its blocked
 episode for a whole episode window — clears `prompt answered elsewhere`, so the next prompt always raises fresh.
 
-Three prompts are the user's outright (S9b, S12f), and the director's `role.approval` on each is refused: a prompt on
-a role that is not an actor — the director answers only an actor's; a prompt whose own block reaches for the
+Three prompts bypass director triage and are the user's outright (S9b, S12f); like every prompt, only the person answers them: a prompt on
+a role that is not an actor; a prompt whose own block reaches for the
 role-identity variables or the environment-clearing env flags; and a cursor file picker whose target the stage cannot
 vouch for — `runners.md` lists the shapes — because the target must resolve strictly inside the role's own work area
 and name no protected state, and anything outside, escaping, relative, `~`-rooted, truncated or unreadable is the
@@ -688,14 +688,13 @@ runner maps none — with whitespace and box-drawing characters removed, so a wr
 prompt. It flags the attention `needs_user`: no notice to the director, `backlot status` and the panel mark it as the
 user's.
 
-**A prompt the director cannot answer is routed to the person.** An actor's prompt is the director's to answer, but a
-director that is rate-limited, stalled or closed cannot. The deliver pass (`route.rs`) reads the director's open
+**A prompt the director cannot triage is routed to the person.** An actor's prompt is first the director's to inspect and advise on, but a
+director that is rate-limited, stalled or closed cannot do even that. The deliver pass (`route.rs`) reads the director's open
 `rate limited` / `stalled` attention and its lifecycle — a rate limit outranks a stall, which outranks a closed or
 never-started role — and once the actor's open, director-owned prompt is past a one-minute grace (`ROUTE_GRACE_MS`),
 it clears that attention `routed to the user` and re-raises it `needs_user` with the same saved screen. The detail
 names the reason and the wait — `the director is rate-limited until 12:10; waiting 14m; screen saved to attention/<n>.txt`
-— so the panel and Hollywood's `prompt` notice read as one line. From then it is the user's: the director's
-`backlot approve` is refused like any `needs_user` prompt, and an already-flagged or non-actor prompt is never touched.
+— so the panel and Hollywood's `prompt` notice read as one line. From then it is person-visible; roles may still advise with `ask --prompt` but never approve, and an already-flagged or non-actor prompt is never rerouted.
 Only the re-raise's own reason text distinguishes a routed prompt in the ledger; the flag is what routes it. The state
 is reloaded before the notices are built, so the new seq lands in the same pass.
 

@@ -898,38 +898,51 @@ first with the channel's own upgrade command. An upgraded machine whose stage ra
 afterwards: the ledger replays, so no studio state is lost. The same restart sits on the menu,
 and a `stage stopped` row in the dock starts the stage on `s`, Enter or click.
 
+
+### Advising a permission prompt
+
+Only the person approves or denies a permission prompt. Another
+role can attach advice without answering it:
+
+```sh
+backlot ask --prompt <role> --advise allow --why "the change stays in the task worktree"
+backlot ask --prompt <role> --advise deny --why "it would touch a production account"
+```
+
+The command refuses when `<role>` has no open prompt and a role cannot advise
+its own prompt. The advice rides on the ask-purpose ledger message, records
+the prompt attention's seq, appears on the PROMPT row as `<adviser> advises
+allow|deny — <first sentence>`, and closes automatically when the person
+answers the prompt or the attention is cleared. It never becomes a separate
+stale ASKS row. Peek the prompt to read the complete reason. A free-form
+question remains an ASKS row until it is answered or marked read; on a
+selected row `r` replies, `x` marks it read, and Enter reads it.
+
 ## Permission prompts
 
 A role whose screen sits on a permission prompt for two seconds raises a `permission prompt`
 attention — one per blocked episode — and the visible screen is saved under `attention/<seq>.txt`
-in the state directory.
+in the state directory. The decision itself is always the person's: roles do not approve prompts.
+A user-owned prompt appears on the Call Sheet as `PROMPT #<seq>`; `y` allows once, `d` denies,
+`p` peeks, and Enter opens the role terminal.
 
-- An **actor's** prompt goes to the director, who may approve it when the command stays inside
-  that actor's own work area.
-- A prompt touching **real sessions, production, accounts or global settings**, or destructive
-  outside the work area, is yours — and so is any prompt on a role that is not an actor (the
-  producer, the director, the writer).
-- A prompt reaching for **the role-identity variables or environment-clearing flags**
-  — `BACKLOT_*`, `env -i`, `--ignore-environment` — is yours outright: the stage marks it
-  `needs the user`, the director gets no notice and its `backlot approve` refuses.
-- An actor's prompt the **director cannot answer** — it is rate-limited, stalled or gone — is
-  routed to you after a one-minute grace (see below).
+A role that wants the person to see its judgement attaches advice to the prompt rather than
+opening a free-form question:
 
-Read-only commands do not prompt at all: `git status`, `git log`, `git show`, `git diff`,
-`git branch --list`, `git branch --show-current`, `ls`, `rg`, `wc`, `head`, `backlot msg show` and `backlot check-run`
-are pre-allowed for every role on every runner that has an allow list (`runners.md` says which). One plain command per
-shell call: a `cd x && git log`, a pipe or `git -C` does not match the rule and prompts.
+```sh
+backlot ask --prompt actor-t1-c1 --advise allow --why "it only writes inside the task worktree"
+backlot ask --prompt actor-t1-c1 --advise deny --why "it would touch a production account"
+```
 
-**A prompt the director cannot answer reaches you with the reason.** An actor's prompt is the
-director's to answer, but a director that is rate-limited, stalled or closed cannot. Past a
-one-minute grace the stage clears the director-owned attention `routed to the user`, raises a fresh
-`needs the user` one, and its detail says why and how long — *the director is rate-limited until
-12:10; waiting 14m* — with the same screen saved under `attention/<seq>.txt`. From then the prompt
-is yours: the panel and Hollywood's `prompt` notice show it, and the director's `backlot approve`
-refuses like any user-owned prompt.
+The command is refused when that role has no open prompt, and a role cannot advise its own
+prompt. The advice records the prompt attention's seq, appears on the `PROMPT` row as
+`Ⓓ advises allow — <first sentence>` (with the adviser's badge), and peek shows the complete
+reason. When you answer the prompt, or the attention clears because it was answered elsewhere,
+the linked advice closes with it; it never leaves a stale ASKS row. A genuine free-form question
+still appears as ASKS and, when selected, offers `r reply`, `x mark read`, and Enter to read it.
 
-Answer with `backlot approve`, naming the role's key — `producer`, `director`, `writer` or
-`actor-<task>-c<n>` (the panel and `backlot status` show it):
+Answer the prompt with `backlot approve`, naming the role's key — `producer`, `director`,
+`writer` or `actor-<task>-c<n>` (the panel and `backlot status` show it):
 
 ```sh
 backlot approve --person actor-t1-c1 --decision allow --studio acme-shop --as user
@@ -943,7 +956,6 @@ terminal itself and the next was already up — nothing is sent: the stale atten
 you approve what is actually there. A prompt answered in the terminal itself closes
 `prompt answered elsewhere` a couple of seconds later, so the next prompt raises fresh either way.
 A denied role gets a notice telling it the command did not run.
-
 
 ## Remembered permissions
 
@@ -1187,7 +1199,7 @@ stage can raise:
 
 | Reason | Meaning | What to do |
 |---|---|---|
-| `permission prompt` | A role's screen has sat on a permission prompt — an approval control (an Allow/Deny or Yes/No choice tied to a command or action) — for two seconds. A model or settings picker and an empty input box are neither a prompt nor a question. | An actor's starts as `stuck` for the director and escalates to you (`needs you`) at once if the director is rate-limited, stalled, or not live, or after ten minutes (`default_stall_limit_s`) unanswered; anything on a fixed role or reaching for secrets/outside the work area is yours at once. Answer with `backlot approve`; the saved screen is under `attention/<seq>.txt`. |
+| `permission prompt` | A role's screen has sat on a permission prompt — an approval control (an Allow/Deny or Yes/No choice tied to a command or action) — for two seconds. A model or settings picker and an empty input box are neither a prompt nor a question. | The prompt is surfaced to the person as a `PROMPT` row; advice from another role is attached to that row with `backlot ask --prompt`. Only the person answers it with `backlot approve`; the saved screen is under `attention/<seq>.txt`. |
 | `outward action` | An outward-action guard layer stopped a role from running a blocked outward command, or queued a cardable push/PR/connection action. | Informational (`needs_user: false`): the role was told to `backlot ask` if it still needs the command, so nothing waits on you and it never counts as "needs you". For a carded push or `gh pr create` (or `backlot ask --run [--cwd <dir>] [--why <r>] -- <cmd>`), or a `RemoteAccess` connection card raised by an ungranted `ssh`/`scp`/`rsync` or `backlot ask --remote <host>[,<host>] [--why <r>]`, apply (`a`/`y`), cancel (`x`/`d`), or inspect (`s`/Enter `card show`) the open card in the Call Sheet or Studio Dock (works with or without `[hollywood]`). Approving a connection card grants a role-scoped `remote` permit for that normalized host across subsequent tasks cast to the same candidate (never studio-wide) until revoked (`backlot permit revoke`); cancelling it suppresses auto-reproposal for that session unless the role calls `backlot ask --remote`. Hard-refused commands (including SSH tunnels `-L`/`-R`/`-D`/`-W`, `ProxyCommand`, `LocalCommand`, `-f`, `-F`, background control masters, and `rsync -e`) cannot run via a card — run them outside backlot yourself if wanted. An open `outward action` attention clears (`role moved on`) as soon as the role writes anything else to the ledger after it, or the stage delivers it new work (`outward` completion notices report push/PR and connection-approval results back to the role). |
 | `question` | A role's screen has sat on a non-permission question or unrecognised dialog picker for two seconds (`agy` `kind: "question"`, a recognised question picker, or D2's generic picker rule). | An actor's notices its task reviewer; `director` and `writer` notice `producer`; `producer` and Hollywood wait for you (`needs you`). The saved screen is under `attention/<seq>.txt`; it clears `dialog closed` after two seconds out of the dialog. |
 | `stalled` | A live role's screen did not change for `stall_limit_s` while it counts as working — an actor whose task is `running` and whose work reads working or waiting (`blocked` never counts — a prompt has its own attention), or a fixed role sampled `working` — or, for a hook-wired Claude, its last signal reported working and went quiet for the limit. An idle one is normal and never stalls. | Look at the saved screen file — the detail says `screen unchanged` or `no hook signal for <n>s`. The role's reviewer is told; a producer's stall also tells a live director, and `backlot status` leads with a `producer alert:` line. A changed screen or a newer signal clears the attention. |

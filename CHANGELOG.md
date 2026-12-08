@@ -10,6 +10,14 @@ v0.1.20), see [hc-tui's changelog](https://github.com/followcat/hc-tui/blob/main
 
 ## Unreleased
 
+### Changed
+
+- Prompt advice now rides on the prompt itself: `backlot ask --prompt <role> --advise allow|deny --why <text>` renders on the Call Sheet PROMPT row, closes with the prompt decision or attention clear, and never creates a separate ASKS row; free-form questions label `r reply`, `x mark read`, and `↵ read it` explicitly.
+
+### Fixed
+
+- Role prompts no longer tell directors or other roles to approve permission prompts or escalate them with free-form asks, and answering a prompt no longer leaves that stale ASKS row behind.
+
 ## 0.6.41 — 2026-12-08
 
 ### Fixed
