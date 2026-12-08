@@ -10,6 +10,10 @@ v0.1.20), see [hc-tui's changelog](https://github.com/followcat/hc-tui/blob/main
 
 ## Unreleased
 
+### Fixed
+
+- A supervision audit's brief no longer carries the director's verdict and conclusion, and the builder's report now comes after the acceptance criteria, labelled as claims to verify, so the audit judges the delivery on its own rather than anchoring on the call that already accepted it. In an experimental studio, audits get reviewer guidance (multiple comparisons, reused evaluation windows, leakage, conclusions stronger or weaker than the evidence) instead of the builder's, and the supervisor seat gets research guidance for consults.
+
 ## 0.6.40 — 2026-12-08
 
 ### Fixed
