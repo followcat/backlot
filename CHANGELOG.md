@@ -10,6 +10,10 @@ v0.1.20), see [hc-tui's changelog](https://github.com/followcat/hc-tui/blob/main
 
 ## Unreleased
 
+### Changed
+
+- Experimental studios now carry a contrast-guarded teal ground across the Lot, cast header, rest card, studio header, Call Sheet rows, Hollywood frames/chips, and compact/mobile studio rows; standard studios and `--plain`/`herdr` chrome are unchanged.
+
 ## 0.6.40 — 2026-12-08
 
 ### Fixed
