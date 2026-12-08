@@ -367,6 +367,30 @@ pub(super) fn map(
                 as_role,
             })
         }
+        Cmd::StudioPark { reason } => {
+            let reason = reason.clone();
+            let as_role = common
+                .role
+                .clone()
+                .or_else(|| env.get("BACKLOT_ROLE").map(String::from));
+            with_studio(common, env, move |studio| ReqAction::StudioPark {
+                studio,
+                reason,
+                as_role,
+            })
+        }
+        Cmd::StudioUnpark { reason } => {
+            let reason = reason.clone();
+            let as_role = common
+                .role
+                .clone()
+                .or_else(|| env.get("BACKLOT_ROLE").map(String::from));
+            with_studio(common, env, move |studio| ReqAction::StudioUnpark {
+                studio,
+                reason,
+                as_role,
+            })
+        }
         Cmd::StudioCast(CastCmd::Show { json }) => {
             let json = *json;
             with_studio(common, env, move |studio| ReqAction::StudioCastShow {
