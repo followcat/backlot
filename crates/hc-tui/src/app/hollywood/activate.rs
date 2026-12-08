@@ -66,8 +66,27 @@ impl App {
                 self.hollywood_leave();
             }
             Some(Target::NewStudio) => self.hollywood_new_studio(),
-            Some(Target::Prompt(studio, role)) | Some(Target::Role(studio, role)) => {
+            Some(Target::Prompt(studio, role)) => {
                 self.hollywood_prompt_open(&studio, &role);
+            }
+            Some(Target::Role(studio, role)) => {
+                let machines = self.panel_summaries();
+                let ask = machines
+                    .iter()
+                    .flat_map(|m| m.summary.studios.iter())
+                    .find(|s| s.id == studio.id && s.machine == studio.machine)
+                    .and_then(|s| {
+                        s.exchange
+                            .iter()
+                            .filter(|e| e.ask && e.who == role)
+                            .max_by_key(|e| e.seq)
+                            .cloned()
+                    });
+                if let Some(entry) = ask {
+                    self.open_studio_exchange_entry(&machines, &studio, &entry);
+                } else {
+                    self.hollywood_prompt_open(&studio, &role);
+                }
             }
             Some(Target::HollywoodQuestion) => self.hollywood_question_open(),
             Some(Target::Hollywood | Target::HollywoodLive) => self.hollywood_focus_terminal(),

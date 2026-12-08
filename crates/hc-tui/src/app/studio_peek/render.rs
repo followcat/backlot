@@ -35,10 +35,15 @@ pub(super) fn draw_studio_peek(
         &palette,
         app.shell.popup_shadow,
     );
-    let Some((title, prompt, window)) = app.peek.as_ref().and_then(|peek| {
-        peek.studio_title
-            .as_ref()
-            .map(|title| (title.clone(), peek.prompt.is_some(), peek.window))
+    let Some((title, prompt, advice, window)) = app.peek.as_ref().and_then(|peek| {
+        peek.studio_title.as_ref().map(|title| {
+            (
+                title.clone(),
+                peek.prompt.is_some(),
+                peek.prompt_advice.clone(),
+                peek.window,
+            )
+        })
     }) else {
         return;
     };
@@ -87,6 +92,9 @@ pub(super) fn draw_studio_peek(
             mark_row_wide_tail_slots(buf, geom.inner.y + row);
         }
         draw_cut_marks(buf, geom.inner, &cut_rows, &palette);
+        if let Some(why) = advice.as_deref() {
+            draw_advice(buf, geom.inner, why, &palette);
+        }
     }
     // The peek surface is composed into the rebuilt ratatui frame: its
     // extended underline bits drop too, as in the reference peek.
@@ -99,6 +107,49 @@ pub(super) fn draw_studio_peek(
     draw_footer(buf, geom.border, prompt, counter_width(below), &palette);
     draw_counter(buf, geom.border, true, above, &palette);
     draw_counter(buf, geom.border, false, below, &palette);
+}
+
+/// The prompt advice's complete reason, wrapped over the observe-only
+/// screen. It deliberately overlays terminal rows rather than trimming:
+/// the person asked for the whole why before deciding.
+fn draw_advice(buf: &mut Buffer, area: Rect, why: &str, palette: &Palette) {
+    if area.width < 8 || area.height == 0 {
+        return;
+    }
+    let width = usize::from(area.width.saturating_sub(2)).max(1);
+    let mut row = area.y;
+    let mut line = String::from("advice: ");
+    for word in why.split_whitespace() {
+        if display_width(&line) + display_width(word) + usize::from(!line.ends_with(' ')) > width {
+            put_text(
+                buf,
+                area.x + 1,
+                row,
+                width as u16,
+                &line,
+                Style::default().fg(palette.text).bg(palette.surface0),
+            );
+            row += 1;
+            if row >= area.bottom() {
+                return;
+            }
+            line.clear();
+        }
+        if !line.is_empty() && line != "advice: " {
+            line.push(' ');
+        }
+        line.push_str(word);
+    }
+    if !line.is_empty() && row < area.bottom() {
+        put_text(
+            buf,
+            area.x + 1,
+            row,
+            width as u16,
+            &line,
+            Style::default().fg(palette.text).bg(palette.surface0),
+        );
+    }
 }
 
 fn copy_window(

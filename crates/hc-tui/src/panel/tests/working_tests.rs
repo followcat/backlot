@@ -31,6 +31,7 @@ fn base_role(work: Work, since_ms: u64) -> RoleSummary {
         attention: None,
         attention_class: None,
         asks: None,
+        prompt_advice: None,
         attention_user: false,
         attention_seq: None,
         attention_detail: None,

@@ -226,6 +226,35 @@ async fn studio_peek_deco_frame_title_shadow_and_cjk_cut() {
     assert_eq!(buf[(border.right() - 1, last_y)].symbol(), "║");
 }
 
+/// Prompt advice in peek is not the row's first-sentence truncation:
+/// the whole reason, including later sentences, paints on the peek.
+#[tokio::test]
+async fn studio_peek_shows_the_complete_prompt_advice_why() {
+    let cells = Vec::new();
+    let mut app = peek_app(120, 30, 160, 40, true, &cells);
+    app.peek.as_mut().unwrap().prompt_advice = Some(
+        "Ⓓ advises allow — It only writes inside the task worktree. The second sentence remains visible."
+            .into(),
+    );
+    let drawn = draw_to(&mut app, 185, 41);
+    let buf = drawn.buffer();
+    let text = (0..buf.area.height)
+        .map(|y| row_string(buf, Rect::new(0, y, buf.area.width, 1)))
+        .collect::<Vec<_>>()
+        .join(
+            "
+",
+        );
+    assert!(
+        text.contains("Ⓓ advises allow — It only writes inside the task worktree."),
+        "{text}"
+    );
+    assert!(
+        text.contains("The second sentence remains visible."),
+        "{text}"
+    );
+}
+
 fn bottom_footer(app: &mut App, cols: u16, rows: u16) -> String {
     let drawn = draw_to(app, cols, rows);
     let border = deco_border(drawn.buffer()).expect("studio peek Deco frame");

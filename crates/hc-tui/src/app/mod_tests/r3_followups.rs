@@ -174,6 +174,7 @@ async fn alt_arrows_work_across_all_non_text_contexts_and_yield_to_modals() {
                 owner_tab: None,
                 seen: true,
                 prompt: None,
+                prompt_advice: None,
                 studio_title: None,
                 window: Default::default(),
             });

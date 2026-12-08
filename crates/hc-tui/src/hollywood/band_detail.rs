@@ -128,6 +128,14 @@ pub(super) fn draw_detail(
         return;
     }
     if let Some(text) = super::items::detail_text(wait) {
+        // Compact rows collapse their chips to bare keys. Keep the
+        // complete free-form-ask vocabulary visible on the detail row
+        // there; wide rows already spell it out in the chips.
+        let text = if rect.width < 90 && matches!(wait, Wait::Role(item) if item.asks) {
+            format!("r reply · x mark read · ⏎ read it — {text}")
+        } else {
+            text
+        };
         if show_branch {
             put_text(buf, branch_x, rect.y, 2, "└─", elev.gilt_style(bg));
         }

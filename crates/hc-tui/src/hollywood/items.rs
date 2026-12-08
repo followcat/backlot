@@ -110,7 +110,7 @@ pub(crate) fn chips_of(wait: &Wait<'_>) -> Vec<Chip> {
                 primary: true,
             },
             Chip {
-                label: "ack",
+                label: "mark read",
                 key: "x",
                 primary: false,
             },
@@ -120,7 +120,7 @@ pub(crate) fn chips_of(wait: &Wait<'_>) -> Vec<Chip> {
                 primary: false,
             },
             Chip {
-                label: "open",
+                label: "read it",
                 key: "↵",
                 primary: false,
             },
@@ -482,12 +482,18 @@ pub(crate) fn wait_parts_with_server(
             } else {
                 format!("{machine} · ")
             };
+            let advice = crate::studio::role_row::prompt_advice_text(role)
+                .map(|text| format!(" — {text}"))
+                .unwrap_or_default();
             WaitParts {
                 glyph: "×",
                 verb: format!("PROMPT #{seq}"),
                 gap: "  ",
                 studio: studio.id.clone(),
-                rest: format!(" · {machine}{}", crate::studio::glyphs::role_label(role)),
+                rest: format!(
+                    " · {machine}{}{advice}",
+                    crate::studio::glyphs::role_label(role)
+                ),
             }
         }
         Wait::Role(RoleItem {
@@ -725,11 +731,17 @@ pub(crate) fn detail_text(wait: &Wait<'_>) -> Option<String> {
         // instead of naming keys that would send nothing; the command
         // the picker asks about stays the detail.
         Wait::Prompt(item) if !item.role.can_answer_prompt => {
-            Some(match item.role.attention_detail.as_deref() {
-                Some(ask) => format!("{ask} · answer in its terminal (Enter)"),
-                None => "answer in its terminal (Enter)".into(),
+            let advice = crate::studio::role_row::prompt_advice_text(item.role);
+            Some(match (item.role.attention_detail.as_deref(), advice) {
+                (Some(ask), Some(advice)) => {
+                    format!("{ask} · {advice} · answer in its terminal (Enter)")
+                }
+                (Some(ask), None) => format!("{ask} · answer in its terminal (Enter)"),
+                (None, Some(advice)) => format!("{advice} · answer in its terminal (Enter)"),
+                (None, None) => "answer in its terminal (Enter)".into(),
             })
         }
+        Wait::Prompt(item) => crate::studio::role_row::prompt_advice_text(item.role),
         Wait::Role(item) if item.asks => Some(
             item.role
                 .asks

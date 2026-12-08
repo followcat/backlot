@@ -185,6 +185,7 @@ fn person_of_reads_a_role() {
         attention: None,
         attention_class: None,
         asks: None,
+        prompt_advice: None,
         attention_user: false,
         attention_seq: None,
         attention_detail: None,
@@ -342,6 +343,50 @@ fn inline_state_uses_the_priority_words() {
     assert_eq!(
         st.detail.as_deref(),
         Some("rate limited; auto-retry after the reset")
+    );
+}
+
+/// Lot/Cast/mobile role rows use the same linked advice sentence as the
+/// Call Sheet's PROMPT row rather than surfacing a separate ask.
+#[test]
+fn prompt_advice_is_the_user_prompt_inline_detail() {
+    let mut role: RoleSummary = serde_json::from_value(serde_json::json!({
+        "role": "actor-t1-c1",
+        "name": "actor-a",
+        "state": "live",
+        "task": "t1",
+        "attention": "permission prompt",
+        "attention_user": true,
+        "attention_detail": "git push origin main",
+        "prompt_advice": {
+            "advisor": "director",
+            "advise": "allow",
+            "why": "It only writes inside the task worktree. More detail follows.",
+            "seq": 12
+        }
+    }))
+    .unwrap();
+    let st = Person::inline_state(&role, 60_000);
+    assert_eq!(st.word, "USER");
+    assert_eq!(
+        st.detail.as_deref(),
+        Some("Ⓓ advises allow — It only writes inside the task worktree.")
+    );
+
+    role.attention_user = false;
+    role.attention = Some("permission prompt".into());
+    role.work = Some(Work::Blocked);
+    assert_eq!(
+        Person::inline_state(&role, 60_000).detail.as_deref(),
+        Some("Ⓓ advises allow — It only writes inside the task worktree."),
+        "director-triaged prompt rows carry the same advice"
+    );
+
+    role.prompt_advice = None;
+    role.attention_user = true;
+    assert_eq!(
+        Person::inline_state(&role, 60_000).detail.as_deref(),
+        Some("git push origin main")
     );
 }
 
