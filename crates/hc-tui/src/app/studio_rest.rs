@@ -452,7 +452,9 @@ mod tests {
         let palette = Palette::from_name("catppuccin").unwrap();
         let area = Rect::new(0, 0, 60, 20);
         let mut buf = Buffer::empty(area);
-        draw_studio_rest(&mut buf, area, &studio, false, false, 0, 0, true, &palette);
+        draw_studio_rest(
+            &mut buf, area, &studio, false, false, None, 0, 0, true, &palette,
+        );
         assert_eq!(
             buf[(30, 10)].bg,
             crate::chrome::elevation::experimental_wash(&palette, true).unwrap()
@@ -465,6 +467,7 @@ mod tests {
             &studio,
             false,
             false,
+            None,
             0,
             0,
             true,
