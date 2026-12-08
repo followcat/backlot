@@ -200,9 +200,15 @@ pub(crate) fn state_line(studio: &StudioSummary, waking: bool, now_ms: u64) -> S
     "seating…".into()
 }
 
-fn draw_frame(buf: &mut Buffer, rect: Rect, palette: &Palette) {
+fn draw_frame(buf: &mut Buffer, rect: Rect, experimental: bool, palette: &Palette) {
     let edge = Style::default().fg(palette.overlay0);
-    let bg = Style::default().bg(palette.elevation().surface);
+    let ground = if experimental {
+        crate::chrome::elevation::experimental_wash(palette, true)
+            .unwrap_or(palette.elevation().surface)
+    } else {
+        palette.elevation().surface
+    };
+    let bg = Style::default().bg(ground);
     buf.set_style(rect, bg);
     if rect.width < 2 || rect.height < 2 {
         return;
@@ -233,6 +239,7 @@ pub(crate) fn draw_studio_rest(
     waking: bool,
     spin: usize,
     now_ms: u64,
+    studio_chrome: bool,
     palette: &Palette,
 ) {
     // The card replaces the terminal surface, it does not float over
@@ -264,7 +271,12 @@ pub(crate) fn draw_studio_rest(
     let want_h = (roles.len() as u16 + 8).clamp(10, area.height.min(22));
     let want_w = area.width.saturating_sub(8).clamp(24, 64).min(area.width);
     let rect = center_rect(area, want_w, want_h);
-    draw_frame(buf, rect, palette);
+    draw_frame(
+        buf,
+        rect,
+        studio_chrome && studio.mode == backlot_model::event::StudioMode::Experimental,
+        palette,
+    );
     if rect.height < 6 || rect.width < 16 {
         return;
     }
@@ -389,5 +401,36 @@ mod tests {
             "parked since 1h (auto)"
         );
         assert_eq!(state_line(&studio, true, 0), "waking producer…");
+    }
+    #[test]
+    fn an_experimental_rest_card_uses_the_teal_ground() {
+        let mut studio: StudioSummary = serde_json::from_value(serde_json::json!({
+            "id": "acme-shop", "title": "Acme", "state": "live",
+            "requirement_version": 1, "mode": "experimental", "open_reviews": 0,
+            "waiting": 0, "roles": []
+        }))
+        .unwrap();
+        let palette = Palette::from_name("catppuccin").unwrap();
+        let area = Rect::new(0, 0, 60, 20);
+        let mut buf = Buffer::empty(area);
+        draw_studio_rest(&mut buf, area, &studio, false, false, 0, 0, true, &palette);
+        assert_eq!(
+            buf[(30, 10)].bg,
+            crate::chrome::elevation::experimental_wash(&palette, true).unwrap()
+        );
+        studio.mode = backlot_model::event::StudioMode::Standard;
+        let mut standard = Buffer::empty(area);
+        draw_studio_rest(
+            &mut standard,
+            area,
+            &studio,
+            false,
+            false,
+            0,
+            0,
+            true,
+            &palette,
+        );
+        assert_eq!(standard[(30, 10)].bg, palette.elevation().surface);
     }
 }

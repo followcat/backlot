@@ -477,6 +477,7 @@ fn the_strip_tag_drops_first_at_a_narrow_width() {
             None,
             false,
             false,
+            false,
             &palette,
         );
         row_of(&buf, rect, 0)
@@ -1174,6 +1175,7 @@ fn every_studio_is_a_frame_and_the_selected_one_is_accent() {
     let other = frame_hit(&hits, &Target::Studio("beta-tools".into())).expect("beta-tools");
     assert_eq!(buf[(other.x + 1, other.y + 1)].bg, elev.stage_well);
     assert_eq!(buf[(other.x, other.y)].fg, elev.gilt);
+    assert_eq!(buf[(other.x, other.y)].bg, elev.surface);
 }
 
 #[test]
@@ -2989,5 +2991,148 @@ fn hollywood_open_question_paints_at_top_and_talk_line_has_accent_chip() {
         buf.cell((q_x, talk_y)).unwrap().fg,
         palette.accent,
         "talk `?` chip must use palette.accent"
+    );
+}
+
+#[test]
+fn an_experimental_studio_frame_carries_the_teal_wash() {
+    let mut value = summary_json();
+    value["studios"][0]["mode"] = serde_json::json!("experimental");
+    let summary: Summary = serde_json::from_value(value).unwrap();
+    let palette = palettes()[0].clone();
+    let area = Rect::new(0, 0, 160, 45);
+    let target = Target::Studio("acme-shop".into());
+    let rest_layer = selecting(LayerMode::Expanded, Target::Studio("beta-tools".into()));
+    let (buf, hits) = draw(area, Some(&summary), true, &rest_layer, false, &palette);
+    let frame = frame_hit(&hits, &target).expect("acme-shop frame");
+    assert_eq!(
+        buf[(frame.x + 2, frame.y + 1)].bg,
+        crate::chrome::elevation::experimental_wash(&palette, false).unwrap()
+    );
+    assert_eq!(
+        buf[(frame.x + 3, frame.y)].bg,
+        buf[(frame.x + 2, frame.y + 1)].bg
+    );
+
+    let mut active = selecting(LayerMode::Expanded, Target::Studio("beta-tools".into()));
+    active.active_studio = Some(crate::studio::StudioKey::local("acme-shop"));
+    let (buf, hits) = draw(area, Some(&summary), true, &active, false, &palette);
+    let frame = frame_hit(&hits, &target).expect("acme-shop frame");
+    assert_eq!(
+        buf[(frame.x + 2, frame.y + 1)].bg,
+        crate::chrome::elevation::experimental_wash(&palette, true).unwrap()
+    );
+}
+
+#[test]
+fn an_experimental_studio_chip_carries_the_teal_wash() {
+    use crate::hollywood::chips;
+    let mut value = summary_json();
+    value["studios"][0]["mode"] = serde_json::json!("experimental");
+    let summary: Summary = serde_json::from_value(value).unwrap();
+    let ms = machines(Some(&summary));
+    let frames = crate::hollywood::rows::frames(&ms);
+    let palette = palettes()[0].clone();
+    let status: &crate::hollywood::sheet::Status = &stage_up;
+    let compose = crate::hollywood::ComposeTarget::Hollywood;
+    let rect = Rect::new(0, 0, 120, 1);
+    let mut buf = Buffer::empty(rect);
+    chips::render(
+        &mut buf,
+        rect,
+        &frames,
+        &[],
+        status,
+        None,
+        None,
+        &compose,
+        false,
+        0,
+        false,
+        None,
+        false,
+        false,
+        false,
+        &palette,
+    );
+    let row = row_of(&buf, rect, 0);
+    let x = row.find("acme-shop").expect("acme chip") as u16;
+    assert_eq!(
+        buf[(x, 0)].bg,
+        crate::chrome::elevation::experimental_wash(&palette, false).unwrap(),
+        "chip row: {row}"
+    );
+}
+
+#[test]
+fn an_experimental_studios_call_sheet_row_carries_the_teal_wash() {
+    let mut value = summary_json();
+    value["studios"][0]["mode"] = serde_json::json!("experimental");
+    for role in value["studios"][0]["roles"].as_array_mut().unwrap() {
+        if role["role"] == "actor-alice" {
+            role["attention_user"] = true.into();
+        }
+    }
+    let summary: Summary = serde_json::from_value(value).unwrap();
+    let palette = palettes()[0].clone();
+    let area = Rect::new(0, 0, 160, 45);
+    let mut active = layer(LayerMode::Expanded);
+    active.active_studio = Some(crate::studio::StudioKey::local("acme-shop"));
+    let (buf, hits) = draw(area, Some(&summary), true, &active, false, &palette);
+    let target = Target::Prompt(
+        crate::studio::StudioKey::local("acme-shop"),
+        "actor-alice".into(),
+    );
+    let row = hits
+        .rows
+        .iter()
+        .find(|(_, hit)| hit == &target)
+        .map(|(rect, _)| *rect)
+        .expect("prompt row");
+    assert_eq!(
+        buf[(row.x + 2, row.y)].bg,
+        crate::chrome::elevation::experimental_wash(&palette, true).unwrap()
+    );
+}
+
+#[test]
+fn plain_chrome_keeps_experimental_hollywood_rows_on_legacy_grounds() {
+    let mut value = summary_json();
+    value["studios"][0]["mode"] = serde_json::json!("experimental");
+    for role in value["studios"][0]["roles"].as_array_mut().unwrap() {
+        if role["role"] == "actor-alice" {
+            role["attention_user"] = true.into();
+        }
+    }
+    let summary: Summary = serde_json::from_value(value).unwrap();
+    let palette = palettes()[0].clone();
+    let area = Rect::new(0, 0, 160, 45);
+    let mut layer = selecting(LayerMode::Expanded, Target::Studio("beta-tools".into()));
+    layer.active_studio = Some(crate::studio::StudioKey::local("acme-shop"));
+    let opts = LayerOpts {
+        agent: true,
+        plain: true,
+        ..LayerOpts::default()
+    };
+    let (buf, hits) = draw_with(area, Some(&summary), true, &layer, opts, &palette);
+    let frame = frame_hit(&hits, &Target::Studio("acme-shop".into())).expect("acme frame");
+    assert_eq!(
+        buf[(frame.x + 2, frame.y + 1)].bg,
+        palette.elevation().stage_well
+    );
+    let prompt = hits
+        .rows
+        .iter()
+        .find(|(_, hit)| {
+            hit == &Target::Prompt(
+                crate::studio::StudioKey::local("acme-shop"),
+                "actor-alice".into(),
+            )
+        })
+        .map(|(rect, _)| *rect)
+        .expect("prompt row");
+    assert_eq!(
+        buf[(prompt.x + 2, prompt.y)].bg,
+        palette.elevation().surface
     );
 }

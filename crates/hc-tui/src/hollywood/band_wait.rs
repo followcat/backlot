@@ -12,6 +12,29 @@ use crate::chrome::palette::Palette;
 use crate::chrome::render::{put_role_badged_text, put_text};
 use crate::chrome::text::{display_width, truncate_end};
 
+/// The waiting row's experimental wash, unless plain/herdr chrome is in
+/// force. `spotlit` follows the studio currently open in the main pane.
+pub(super) fn wait_wash(
+    wait: &Wait<'_>,
+    hollywood: &Hollywood,
+    plain: bool,
+    palette: &Palette,
+) -> Option<ratatui::style::Color> {
+    if plain {
+        return None;
+    }
+    let key = super::rows::wait_studio_key(wait);
+    let current = key.is_some_and(|(machine, id)| {
+        hollywood
+            .active_studio
+            .as_ref()
+            .is_some_and(|active| active.id == id && active.machine.as_deref() == machine)
+    });
+    wait.studio()
+        .filter(|studio| studio.mode == backlot_model::event::StudioMode::Experimental)
+        .and_then(|_| crate::chrome::elevation::experimental_wash(palette, current))
+}
+
 /// Draw a waiting row's main line: col-0 `▌` across the entire focused
 /// WAITING zone, `▸` + action chips on the selected row, severity bar,
 /// glyph + head text, and an optional `{top}–{bot}/{total}` scroll mark
@@ -29,6 +52,7 @@ pub(super) fn draw_wait(
     selected: bool,
     zone_focused: bool,
     scroll_badge: Option<(usize, usize, usize)>,
+    wash: Option<ratatui::style::Color>,
     palette: &Palette,
     hits: &mut HollywoodRender,
 ) {
@@ -36,7 +60,7 @@ pub(super) fn draw_wait(
     let bg = if selected {
         elev.raised_row
     } else {
-        elev.surface
+        wash.unwrap_or(elev.surface)
     };
     buf.set_style(rect, Style::default().bg(bg));
     let stopped_server = matches!(wait, Wait::Stage(item) if !item.offline && item.machine.is_none())
@@ -58,7 +82,12 @@ pub(super) fn draw_wait(
         parts.gap = " ";
     }
     let head_plain = format!("{}{}{}{}", parts.verb, parts.gap, parts.studio, parts.rest);
-    let rail = elev.gilt_style(elev.surface);
+    let rail_ground = if wash.is_some() && !selected {
+        bg
+    } else {
+        elev.surface
+    };
+    let rail = elev.gilt_style(rail_ground);
     if zone_focused || selected {
         put_text(
             buf,

@@ -98,6 +98,8 @@ pub(crate) struct StudioHeader {
     pub machine: Option<String>,
     /// Rest-state text for a bare studio header (`parked since …`).
     pub state: Option<String>,
+    /// R14 experimental mode — the name capsule carries the teal wash.
+    pub experimental: bool,
     pub kind: HeaderKind,
 }
 
@@ -223,7 +225,16 @@ fn header_spans(
     studio_chrome: bool,
 ) -> Vec<(String, Style)> {
     let header_bg = pill::deco::header_bg(palette, studio_chrome);
-    let capsule = crate::studio::glyphs::studio_capsule_style(palette);
+    let capsule = {
+        let style = crate::studio::glyphs::studio_capsule_style(palette);
+        if studio_chrome && header.experimental {
+            crate::chrome::elevation::experimental_wash(palette, true)
+                .map(|wash| style.bg(wash))
+                .unwrap_or(style)
+        } else {
+            style
+        }
+    };
     let text = Style::default().fg(palette.text).bg(header_bg);
     let dim = Style::default().fg(palette.overlay0).bg(header_bg);
     if let HeaderKind::Hollywood = header.kind {

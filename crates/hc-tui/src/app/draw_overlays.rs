@@ -219,6 +219,7 @@ pub(super) fn render_overlays_and_cursor(
                 mobile: app.area.0 <= app.shell.mobile_width_threshold,
                 suppress_highlights: !active_surface,
                 no_shadow: true,
+                plain: !app.shell.studio_chrome,
             },
         )
     } else {
@@ -387,6 +388,7 @@ pub(super) fn render_overlays_and_cursor(
             mobile: app.area.0 <= app.shell.mobile_width_threshold,
             suppress_highlights: !active_surface,
             no_shadow: true,
+            plain: !app.shell.studio_chrome,
         };
         let inputs = crate::app::composition_inputs::combine(
             crate::app::composition_inputs::view_inputs(app),

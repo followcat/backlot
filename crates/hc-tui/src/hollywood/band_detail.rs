@@ -13,6 +13,7 @@ use crate::chrome::render::put_text;
 use crate::chrome::text::truncate_end;
 
 /// Draw left rail (`▌` if focused/selected else `║`) and right gilt rail (`║`).
+#[allow(clippy::too_many_arguments)]
 fn draw_detail_rails(
     buf: &mut Buffer,
     rect: Rect,
@@ -20,10 +21,11 @@ fn draw_detail_rails(
     colour: ratatui::style::Color,
     bg: ratatui::style::Color,
     active_rail: bool,
+    washed: bool,
     palette: &Palette,
 ) {
     let elev = palette.elevation();
-    let rail = elev.gilt_style(elev.surface);
+    let rail = elev.gilt_style(if washed { bg } else { elev.surface });
     if active_rail {
         put_text(
             buf,
@@ -51,6 +53,7 @@ fn draw_detail_rails(
 
 /// A waiting row's second line: indented directly under the head verb,
 /// keeping the col-2 severity bar and `└─` tree branch.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn draw_detail(
     buf: &mut Buffer,
     rect: Rect,
@@ -58,18 +61,20 @@ pub(super) fn draw_detail(
     hollywood: &Hollywood,
     selected: bool,
     zone_focused: bool,
+    wash: Option<ratatui::style::Color>,
     palette: &Palette,
 ) {
     let elev = palette.elevation();
     let bg = if selected {
         elev.raised_row
     } else {
-        elev.surface
+        wash.unwrap_or(elev.surface)
     };
     buf.set_style(rect, Style::default().bg(bg));
     let colour = super::items::glyph_colour(wait, palette);
     let active_rail = zone_focused || selected;
-    draw_detail_rails(buf, rect, rect.y, colour, bg, active_rail, palette);
+    let washed = wash.is_some() && !selected;
+    draw_detail_rails(buf, rect, rect.y, colour, bg, active_rail, washed, palette);
 
     let branch_x = rect.x + MARGIN + 4;
     let show_branch = rect.width >= MARGIN * 2 + 10;
@@ -110,7 +115,7 @@ pub(super) fn draw_detail(
         for (idx, line) in lines.into_iter().take(take).enumerate() {
             let y = rect.y + idx as u16;
             if idx > 0 {
-                draw_detail_rails(buf, rect, y, colour, bg, active_rail, palette);
+                draw_detail_rails(buf, rect, y, colour, bg, active_rail, washed, palette);
             }
             if show_branch {
                 let b = if idx + 1 == take { "└─" } else { "├─" };

@@ -480,6 +480,7 @@ pub fn draw(app: &mut App, frame: &mut ratatui::Frame, _now: Instant) {
             waking,
             app.panel.spin,
             crate::update_state::now_ms(),
+            app.shell.studio_chrome,
             &app.shell.palette,
         );
     }
