@@ -875,6 +875,12 @@ fn experimental_mode_appends_the_research_guidance() {
             Some("t1"),
             "Never fabricate a metric",
         ),
+        (
+            RoleKind::Supervisor,
+            "supervisor",
+            None,
+            "competing explanation",
+        ),
     ] {
         let st = start(kind, role, task);
         // Standard: no appendix at all — the template is the text.
@@ -912,6 +918,40 @@ fn experimental_mode_appends_the_research_guidance() {
             );
         }
     }
+}
+
+/// R14: a supervision audit runs under an actor key, but in an
+/// experimental studio it gets the reviewer's research guidance, never
+/// the builder's "isolate the variant on your task branch".
+#[test]
+fn an_experimental_audit_gets_the_reviewer_guidance() {
+    let dir = tmp();
+    let mut state = state_with_task();
+    state.studio = Some(StudioConfig {
+        mode: StudioMode::Experimental,
+        ..studio_config(Vec::new())
+    });
+    let mut audit_task = state.tasks["t1"].clone();
+    audit_task.id = "t2".into();
+    audit_task.task_kind = "audit".into();
+    audit_task.acceptance = "plan/10-t2-acceptance.md".into();
+    audit_task.audit_for = Some(backlot_model::state::AuditTarget {
+        task: "t1".into(),
+        delivery: 1,
+        review_seq: 5,
+    });
+    state.tasks.insert("t2".into(), audit_task);
+    let mut st = start(RoleKind::Actor, "actor-t2-c1", Some("t2"));
+    st.actor.permission_profile = "readonly".into();
+    let file = prepare(&dir, "acme-shop", &st, &state).unwrap();
+    let text = fs::read_to_string(&file).unwrap();
+    assert!(text.contains("## Experimental production"), "{text}");
+    assert!(text.contains("multiple comparisons"), "{text}");
+    assert!(text.contains("the code path fired"), "{text}");
+    assert!(
+        !text.contains("isolate the variant"),
+        "an audit must not get the builder's guidance:\n{text}"
+    );
 }
 
 /// A recast start's prompt says it takes the role over and names the

@@ -771,3 +771,74 @@ fn machine_ask_remote_grants_and_refreshes_snapshot() {
         "{after_text}"
     );
 }
+
+/// A machine actor's `deliver` resolves its range on the machine without
+/// stalling the hub. Role requests run on the server's `current_thread`
+/// runtime; the range gate's blocking `machine.exec` used to hold that
+/// thread, so the exec could not leave before the client's 120 s timeout
+/// and the delivery was refused with `has no work area` for a work area
+/// that existed. The fake machine runs real git on the test's repos.
+#[tokio::test]
+async fn a_machine_actor_delivers_through_the_role_wire_without_stalling() {
+    use backlot_model::role_wire::{RoleAction, RoleBody};
+
+    let root = tmp("deliver");
+    let (sdir, _mbase, work, _bare, head, _) = setup_machine_repo(&root);
+    git(&work, &["branch", "backlot/acme/t1", head.trim()]);
+    let core = FakeHcCore::spawn(root.join("hc.sock"), "core-a");
+    core.set_exec_handler(std::sync::Arc::new(|p: &hc_proto::exec::ExecParams| {
+        if p.on.as_deref() != Some("host-b") || p.argv.first().map(String::as_str) != Some("git") {
+            return None;
+        }
+        let out = std::process::Command::new("git")
+            .args(&p.argv[1..])
+            .current_dir(p.cwd.as_deref()?)
+            .output()
+            .ok()?;
+        Some(Ok(hc_proto::exec::ExecResult {
+            stdout: hc_proto::base64::encode(&out.stdout),
+            stderr: hc_proto::base64::encode(&out.stderr),
+            code: out.status.code(),
+            signal: None,
+            timed_out: false,
+            truncated: false,
+            ms: 1,
+        }))
+    }));
+    let stage = crate::role_docs_tests::stage_for(&core, &root, &sdir, "actor-t1-c1").await;
+    let mut docs = RoleDocs::load(&sdir);
+    let (_rid, token) = docs
+        .issue("acme", "actor-t1-c1", "bl-acme-actor-t1-c1", 1)
+        .unwrap();
+
+    let started = Instant::now();
+    let answer = crate::role_docs_tests::post_drain_answer(
+        &core,
+        &stage,
+        &sdir,
+        &mut docs,
+        &token,
+        RoleAction::Deliver {
+            task: Some("t1".into()),
+            commits: Some("main..HEAD".into()),
+            report: RoleBody::named("# delivery\n", "t1-report.md"),
+            checks: Vec::new(),
+            usage: None,
+        },
+    )
+    .await
+    .expect("deliver answered ok");
+    assert!(
+        started.elapsed() < Duration::from_secs(30),
+        "the gate held the runtime for {:?}",
+        started.elapsed()
+    );
+    assert!(answer.contains("task.delivered"), "{answer}");
+    assert!(
+        core.execs()
+            .iter()
+            .any(|p| p.on.as_deref() == Some("host-b")
+                && p.argv.iter().any(|a| a == "--is-inside-work-tree")),
+        "the work-area probe ran on the machine"
+    );
+}

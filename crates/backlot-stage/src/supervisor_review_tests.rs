@@ -387,6 +387,18 @@ fn supervised_all_accept_holds_creates_audit_and_pass_completes() {
     );
     assert!(audit_acc.contains(&c1), "{audit_acc}");
     assert!(audit_acc.to_lowercase().contains("evidence"), "{audit_acc}");
+    // The audit judges the criteria, not the director's call or the
+    // builder's narrative: no director verdict, and the builder's report
+    // comes after the criteria, labelled as claims to verify.
+    assert!(!audit_acc.contains("Director verdict"), "{audit_acc}");
+    let criteria = audit_acc
+        .find("## Target acceptance criteria")
+        .expect("criteria");
+    let claims = audit_acc
+        .find("## Builder's own claims (verify, don't trust)")
+        .expect("claims section");
+    let report = audit_acc.find("Implemented foo()").expect("report body");
+    assert!(criteria < claims && claims < report, "{audit_acc}");
 
     // Prepare readonly audit worktree & submit verdict: pass.
     let _w3 = shared_area(&scratch, "t3");

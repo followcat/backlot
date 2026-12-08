@@ -43,17 +43,23 @@ pub(crate) const HOOK_EVENTS: &[&str] = &[
     "SessionEnd",
 ];
 
-/// The read-only pre-allow rules a role's `permissions.allow` gets —
-/// one `Exec(<cmd>)` per shared read-only command ([`super::READ_ONLY`]).
-/// Devin's rules are prefix-matched on the command line (`Exec(ls)`
-/// permits `ls -a`, `Exec(grep)` permits `grep -n x`), so a single
-/// entry per command is the whole rule; there is no ` *` form and no
-/// `Bash(...)`. Nothing a role's job adds (an actor's commits, the
-/// director's merge, a check's `run`) is pre-allowed here: Devin
-/// takes no argv allow list and its smart mode governs the rest.
+/// The pre-allow rules a studio role's `permissions.allow` gets:
+/// `Exec(backlot)` — every `backlot` command, as claude's
+/// `Bash(backlot *)` and cursor's and cmd's `Shell(backlot)`; backlot
+/// itself refuses what a role may not do and turns outward actions into
+/// cards — then one `Exec(<cmd>)` per shared read-only command
+/// ([`super::READ_ONLY`]). Without the first rule Devin's smart judge
+/// stopped `backlot progress`, `guide` and `deliver` as "sending
+/// repository contents to an unknown destination", and every such stop
+/// went to the person. Devin's rules are prefix-matched on the command
+/// line (`Exec(ls)` permits `ls -a`, `Exec(grep)` permits `grep -n x`),
+/// so a single entry per command is the whole rule; there is no ` *`
+/// form and no `Bash(...)`. Nothing a role's job adds (an actor's
+/// commits, the director's merge, a check's `run`) is pre-allowed here:
+/// Devin takes no argv allow list and its smart mode governs the rest.
 pub(crate) fn allow_rules() -> Vec<String> {
-    super::native_read_only()
-        .map(|cmd| format!("Exec({cmd})"))
+    std::iter::once("Exec(backlot)".to_string())
+        .chain(super::native_read_only().map(|cmd| format!("Exec({cmd})")))
         .collect()
 }
 

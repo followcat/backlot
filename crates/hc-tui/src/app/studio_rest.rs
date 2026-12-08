@@ -24,6 +24,9 @@ pub(crate) struct StudioRest {
     pub key: StudioKey,
     pub covered: Option<String>,
     pub wake_sent: bool,
+    /// The last wake's refusal (first line), shown on the card until the
+    /// person retries with Enter or leaves the view.
+    pub wake_failed: Option<String>,
 }
 
 impl App {
@@ -43,6 +46,7 @@ impl App {
             key: key.clone(),
             covered,
             wake_sent: false,
+            wake_failed: None,
         });
         self.pane_mouse_gesture = None;
         self.selection = None;
@@ -143,8 +147,36 @@ impl App {
         }
         if let Some(rest) = self.studio_rest.as_mut() {
             rest.wake_sent = true;
+            rest.wake_failed = None;
         }
         self.run_action(crate::studio_cmds::unpark(key));
+    }
+
+    /// A refused wake (a server that cannot carry it, a stage refusal)
+    /// must not leave the card saying `waking producer…` forever: the
+    /// rest view shows why and Enter may try again.
+    pub(crate) fn rest_wake_reply(
+        &mut self,
+        action: &crate::action::Action,
+        result: &Result<String, String>,
+    ) {
+        let Err(error) = result else {
+            return;
+        };
+        let Some(rest) = self.studio_rest.as_mut() else {
+            return;
+        };
+        if !rest.wake_sent
+            || action.mark != crate::action::mark::studio(&rest.key)
+            || action.name != format!("wake {}", rest.key.id)
+        {
+            return;
+        }
+        rest.wake_sent = false;
+        rest.wake_failed = Some(error.lines().next().unwrap_or(error).trim().to_owned());
+        if self.ns_pending_focus.as_ref() == Some(&rest.key) {
+            self.ns_pending_focus = None;
+        }
     }
 }
 
@@ -178,6 +210,15 @@ pub(crate) fn state_line(studio: &StudioSummary, waking: bool, now_ms: u64) -> S
     if waking {
         return "waking producer…".into();
     }
+    state_line_at_rest(studio, now_ms)
+}
+
+/// The card's state line when a wake failed: the reason first.
+pub(crate) fn failed_line(reason: &str) -> String {
+    format!("wake failed: {reason}")
+}
+
+fn state_line_at_rest(studio: &StudioSummary, now_ms: u64) -> String {
     if studio.state == "finished" {
         return "finished".into();
     }
@@ -237,6 +278,7 @@ pub(crate) fn draw_studio_rest(
     studio: &StudioSummary,
     can_wake: bool,
     waking: bool,
+    failed: Option<&str>,
     spin: usize,
     now_ms: u64,
     studio_chrome: bool,
@@ -253,10 +295,10 @@ pub(crate) fn draw_studio_rest(
         }
     }
     if area.width < 18 || area.height < 7 {
-        let text = if waking {
-            format!("{} — waking producer…", studio.id)
-        } else {
-            format!("{} — {}", studio.id, state_line(studio, false, now_ms))
+        let text = match failed {
+            _ if waking => format!("{} — waking producer…", studio.id),
+            Some(reason) => format!("{} — {}", studio.id, failed_line(reason)),
+            None => format!("{} — {}", studio.id, state_line(studio, false, now_ms)),
         };
         line(
             buf,
@@ -301,17 +343,12 @@ pub(crate) fn draw_studio_rest(
     );
 
     let mut y = title_y + 2;
-    line(
-        buf,
-        rect,
-        y,
-        &state_line(studio, waking, now_ms),
-        Style::default().fg(if waking {
-            palette.peach
-        } else {
-            palette.subtext0
-        }),
-    );
+    let (state, state_fg) = match failed {
+        Some(reason) if !waking => (failed_line(reason), palette.red),
+        _ if waking => (state_line(studio, true, now_ms), palette.peach),
+        _ => (state_line(studio, false, now_ms), palette.subtext0),
+    };
+    line(buf, rect, y, &state, Style::default().fg(state_fg));
     y += 2;
 
     let rows_end = rect.bottom().saturating_sub(4);
@@ -353,6 +390,8 @@ pub(crate) fn draw_studio_rest(
         let hint = if can_wake {
             if waking {
                 "producer is seating… · alt+pgup/pgdn step studios"
+            } else if failed.is_some() {
+                "⏎ retry wake · tell producer in the Lot · alt+pgup/pgdn step"
             } else {
                 "⏎ wake producer · tell producer in the Lot · f finish when ready · alt+pgup/pgdn step"
             }
