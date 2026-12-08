@@ -10,6 +10,8 @@ v0.1.20), see [hc-tui's changelog](https://github.com/followcat/hc-tui/blob/main
 
 ## Unreleased
 
+## 0.6.44 — 2026-12-08
+
 ### Added
 
 - `Alt`+drag in a pane copies the selection as one line: each row trimmed, rows joined with one space (none between two CJK characters). Programs such as agy wrap their own text and indent the continuation, so a plain drag over a long command copied its line breaks and indentation too.
