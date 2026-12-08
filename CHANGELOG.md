@@ -10,6 +10,8 @@ v0.1.20), see [hc-tui's changelog](https://github.com/followcat/hc-tui/blob/main
 
 ## Unreleased
 
+## 0.6.39 — 2026-12-08
+
 ### Fixed
 
 - **Parked studios stay in the Lot.** A parked studio whose tasks were all done has no live role, so the
