@@ -426,6 +426,23 @@ pub enum ReqAction {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         as_role: Option<String>,
     },
+    /// `studio park`: close the studio's fixed seats now.
+    StudioPark {
+        studio: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reason: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        as_role: Option<String>,
+    },
+    /// `studio unpark`: want both fixed seats again (a TUI's committed
+    /// switch to a parked studio sends this through the server too).
+    StudioUnpark {
+        studio: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reason: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        as_role: Option<String>,
+    },
     /// `studio cast show`: the effective cast as a cast file (or the
     /// settings as JSON). Read-only; answered from the hub.
     StudioCastShow {

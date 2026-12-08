@@ -177,11 +177,14 @@ impl super::App {
             && let Some(studio) = crate::panel::data::studio(machines, &rest.key)
         {
             let machine = self.header_machine(&rest.key, machines);
-            let state = crate::app::studio_rest::state_line(
-                studio.studio,
-                rest.wake_sent,
-                crate::update_state::now_ms(),
-            );
+            let state = match rest.wake_failed.as_deref() {
+                Some(reason) if !rest.wake_sent => crate::app::studio_rest::failed_line(reason),
+                _ => crate::app::studio_rest::state_line(
+                    studio.studio,
+                    rest.wake_sent,
+                    crate::update_state::now_ms(),
+                ),
+            };
             return Some(StudioHeader {
                 key: Some(rest.key.clone()),
                 studio: rest.key.id.clone(),

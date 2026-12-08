@@ -10,6 +10,10 @@ v0.1.20), see [hc-tui's changelog](https://github.com/followcat/hc-tui/blob/main
 
 ## Unreleased
 
+### Fixed
+
+- `studio park` and `studio unpark` now work through a backlot server (`--server`, and a TUI connected to a server core). Before, a committed switch to a parked studio in such a TUI failed with "not available through the server yet" and the rest card kept saying `waking producer…`; a refused wake now shows `wake failed: <reason>` on the card, and Enter retries.
+
 ## 0.6.40 — 2026-12-08
 
 ### Fixed
