@@ -426,6 +426,8 @@ mod guide_tests;
 #[cfg(test)]
 mod machine_backlot_tests;
 #[cfg(test)]
+mod machine_env_file_tests;
+#[cfg(test)]
 mod machine_files_tests;
 #[cfg(test)]
 mod machine_git_tests;

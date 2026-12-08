@@ -124,7 +124,7 @@ pub fn env_file_map(text: &str) -> Result<BTreeMap<String, String>, String> {
 
 /// `~/` and `$HOME/` in a configured env-file path expand under
 /// `home`; anything else is used as given.
-fn env_file_path(p: &str, home: Option<&Path>) -> PathBuf {
+pub(crate) fn env_file_path(p: &str, home: Option<&Path>) -> PathBuf {
     for prefix in ["~/", "$HOME/"] {
         if let Some(rest) = p.strip_prefix(prefix)
             && let Some(home) = home

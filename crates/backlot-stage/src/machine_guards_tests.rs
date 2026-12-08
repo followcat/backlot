@@ -28,9 +28,9 @@ use crate::server_fake_core::{ExecScript, FakeHcCore, FileReadScript};
 use crate::store::{Pending, append, load_events, load_state, studio_dir};
 use crate::test_support::TestDir;
 
-const BASE: &str = "/home/user/.local/state/backlot/remote/acme";
+pub(crate) const BASE: &str = "/home/user/.local/state/backlot/remote/acme";
 
-fn tmp(name: &str) -> TestDir {
+pub(crate) fn tmp(name: &str) -> TestDir {
     TestDir::new(&format!("backlot-mguard-{name}"))
 }
 
@@ -44,7 +44,7 @@ fn actor(profile: &str) -> ActorIdentity {
     }
 }
 
-fn seed_machine(dir: &Path, bare: &str, worker: &str) {
+pub(crate) fn seed_machine(dir: &Path, bare: &str, worker: &str) {
     std::fs::create_dir_all(dir).unwrap();
     let created = EventKind::StudioCreated {
         studio_kind: None,
@@ -135,7 +135,7 @@ fn seed_machine(dir: &Path, bare: &str, worker: &str) {
     }
 }
 
-fn script_repo_area(core: &FakeHcCore, base: &str) {
+pub(crate) fn script_repo_area(core: &FakeHcCore, base: &str) {
     core.script_backlot_match_for_base(base);
     core.script_exec(ExecScript {
         on: Some("host-b".into()),
@@ -167,7 +167,7 @@ fn script_repo_area(core: &FakeHcCore, base: &str) {
     });
 }
 
-async fn stage_on(core: &FakeHcCore, base: &Path) -> Stage {
+pub(crate) async fn stage_on(core: &FakeHcCore, base: &Path) -> Stage {
     let endpoint = Endpoint::Local(Local {
         session: "fake".into(),
         socket: core.socket.clone(),
@@ -184,7 +184,7 @@ async fn stage_on(core: &FakeHcCore, base: &Path) -> Stage {
     stage
 }
 
-async fn act_start(stage: &Stage, dir: &Path, role: &str) {
+pub(crate) async fn act_start(stage: &Stage, dir: &Path, role: &str) {
     let state = load_state(dir).unwrap();
     let start = crate::reconcile::reconcile("acme", &state, &BTreeMap::new(), 10_000)
         .into_iter()
