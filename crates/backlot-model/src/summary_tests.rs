@@ -352,6 +352,7 @@ fn the_first_owed_step_names_label_and_owner() {
                 source_seq: None,
                 about: None,
                 for_role: None,
+                prompt: None,
             },
         ),
         ev(
@@ -1564,6 +1565,7 @@ fn a_report_is_not_a_question_and_an_explicit_ask_is() {
         source_seq: None,
         about: None,
         for_role: None,
+        prompt: None,
     };
     let state = state_with(
         &base_events(),
@@ -1597,6 +1599,7 @@ fn acknowledge_clears_the_question_and_keeps_the_exchange() {
         source_seq: None,
         about: None,
         for_role: None,
+        prompt: None,
     };
     let mut events = base_events();
     events.push(ev(8, "stage", started("producer", "t1", "prod")));
@@ -1682,6 +1685,7 @@ fn ask_user(seq: u64, role: &str) -> Event {
             source_seq: None,
             about: None,
             for_role: None,
+            prompt: None,
         },
     )
 }
@@ -1749,6 +1753,7 @@ fn real_role_actions_still_answer_the_roles_ask() {
             source_seq: None,
             about: None,
             for_role: None,
+            prompt: None,
         },
     ] {
         let mut events = blocked_unblock_events();

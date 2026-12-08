@@ -151,6 +151,7 @@ fn serde_defaults_a_missing_v_and_writes_it() {
             source_seq: None,
             about: None,
             for_role: None,
+            prompt: None,
         },
     )
     .stamp(1, 1);
@@ -178,6 +179,7 @@ fn testkit_events_are_versioned() {
                 source_seq: None,
                 about: None,
                 for_role: None,
+                prompt: None,
             }
         )
         .v,

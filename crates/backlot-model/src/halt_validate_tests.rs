@@ -53,6 +53,7 @@ fn halted_studio_refuses_new_task_cast_but_running_work_continues() {
                     source_seq: None,
                     about: None,
                     for_role: None,
+                    prompt: None,
                 },
             ),
         )
@@ -92,6 +93,7 @@ fn halted_studio_refuses_new_task_cast_but_running_work_continues() {
                     source_seq: None,
                     about: None,
                     for_role: None,
+                    prompt: None,
                 },
             ),
         ),
@@ -109,6 +111,7 @@ fn halted_studio_refuses_new_task_cast_but_running_work_continues() {
                     source_seq: None,
                     about: None,
                     for_role: None,
+                    prompt: None,
                 },
             ),
         ),

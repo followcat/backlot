@@ -238,6 +238,7 @@ fn queued(seq: u64, from: &str, to: &str, purpose: Option<&str>) -> crate::event
             source_seq: None,
             about: None,
             for_role: None,
+            prompt: None,
         },
     )
 }
@@ -374,6 +375,7 @@ fn parked_wakes_only_the_addressed_fixed_seat_for_any_message() {
             source_seq: None,
             about: None,
             for_role: None,
+            prompt: None,
         },
     ));
     let state = replay(&events);
@@ -397,6 +399,7 @@ fn a_message_delivered_before_the_park_does_not_wake_its_seat() {
             source_seq: None,
             about: None,
             for_role: None,
+            prompt: None,
         },
     ));
     events.push(ev(4, "stage", EventKind::MessageDelivered { target: 3 }));

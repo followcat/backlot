@@ -18,6 +18,7 @@ fn decision_msg(to: &str, file: Option<&str>) -> EventKind {
         source_seq: None,
         about: None,
         for_role: None,
+        prompt: None,
     }
 }
 
@@ -139,6 +140,7 @@ fn decision_never_wakes_closed_role_or_writer() {
             source_seq: None,
             about: None,
             for_role: None,
+            prompt: None,
         },
     ));
     assert!(
@@ -197,6 +199,7 @@ fn studio_exchange_surfaces_user_decision_not_internal_role_decision() {
         ts_ms: 1000,
         via: None,
         delivered_ms: Some(1100),
+        prompt: None,
     });
     state.messages.push(Message {
         seq: 11,
@@ -212,6 +215,7 @@ fn studio_exchange_surfaces_user_decision_not_internal_role_decision() {
         ts_ms: 1200,
         via: None,
         delivered_ms: Some(1300),
+        prompt: None,
     });
     let files = BTreeMap::from([
         (10u64, "# AD-1\n\nUse Postgres JSONB.\n".to_string()),

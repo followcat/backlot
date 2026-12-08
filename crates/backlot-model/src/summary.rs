@@ -265,6 +265,18 @@ pub struct TaskSummary {
     pub latest_verdict: Option<crate::event::Verdict>,
 }
 
+/// Newest open advice attached to this role's current permission prompt.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PromptAdviceSummary {
+    /// The adviser (`director`, `producer`, `user`, …).
+    pub advisor: String,
+    pub advise: crate::event::ApprovalDecision,
+    /// The complete reason; the row shows its first sentence, peek all of it.
+    pub why: String,
+    /// The ask message seq carrying this advice.
+    pub seq: u64,
+}
+
 /// One permission grant a role summary exposes for its Permissions list.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PermitSummary {
@@ -352,6 +364,9 @@ pub struct RoleSummary {
     /// — shown as `asks you · <question>`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub asks: Option<String>,
+    /// Advice linked to this role's open permission prompt, if any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prompt_advice: Option<PromptAdviceSummary>,
     /// The open `attention` is a `permission prompt` only the user may
     /// answer — a flagged screen, or a prompt on a non-actor role
     /// (D9). Documents an older stage wrote read as `false`.
@@ -896,6 +911,7 @@ pub fn summary_with_bodies(
                 attention: None,
                 attention_class: None,
                 asks: None,
+                prompt_advice: None,
                 attention_user: false,
                 attention_seq: None,
                 attention_detail: None,

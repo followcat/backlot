@@ -133,6 +133,7 @@ fn standby_role_summary(state: &StudioState, role: &str) -> Option<RoleSummary> 
         attention: None,
         attention_class: None,
         asks: None,
+        prompt_advice: None,
         attention_user: false,
         attention_seq: None,
         attention_detail: None,
@@ -375,6 +376,7 @@ pub(crate) fn latest_ask<'a>(
                 && !m.dropped
                 && m.purpose.as_deref() == Some("ask")
                 && m.source_seq.is_none()
+                && m.prompt.is_none()
         })
         .max_by_key(|m| m.seq)
 }
@@ -408,7 +410,7 @@ pub(crate) fn ask_answered_at(state: &StudioState, role: &str, ask_seq: u64) -> 
     for a in state
         .ask_answers
         .iter()
-        .filter(|a| a.target == ask_seq || (a.role == role && a.seq > ask_seq))
+        .filter(|a| a.target == ask_seq || (a.target == 0 && a.role == role && a.seq > ask_seq))
     {
         hit(a.seq, a.ts_ms);
     }
@@ -447,6 +449,39 @@ pub(crate) fn role_asks(
         .get(&(studio.to_string(), ask.seq))
         .map(String::as_str)
         .unwrap_or("question — see the studio dock")))
+}
+
+fn prompt_advice_summary(
+    state: &StudioState,
+    role: &str,
+) -> Option<crate::summary::PromptAdviceSummary> {
+    let attn = role_open_attention(state, role)?;
+    if attn.reason != crate::event::PERMISSION_PROMPT {
+        return None;
+    }
+    state
+        .messages
+        .iter()
+        .filter(|m| {
+            m.to == "user"
+                && !m.dropped
+                && m.purpose.as_deref() == Some("ask")
+                && !state.ask_answers.iter().any(|a| a.target == m.seq)
+                && m.prompt
+                    .as_ref()
+                    .is_some_and(|p| p.role == role && p.attention == attn.seq)
+        })
+        .max_by_key(|m| m.seq)
+        .and_then(|m| {
+            m.prompt
+                .as_ref()
+                .map(|p| crate::summary::PromptAdviceSummary {
+                    advisor: m.from.clone(),
+                    advise: p.advise,
+                    why: p.why.clone(),
+                    seq: m.seq,
+                })
+        })
 }
 
 /// One role's summary. `live` maps a terminal address to what the
@@ -569,6 +604,7 @@ pub(crate) fn role_summary(
         attention_class: open
             .map(|a| crate::attention::AttentionClass::of(&a.reason, a.needs_user)),
         asks: role_asks(studio, state, role, snippets),
+        prompt_advice: prompt_advice_summary(state, role),
         attention_user: role_attention_user(state, role),
         attention_seq: open.map(|a| a.seq),
         attention_detail: open.map(attention_detail),

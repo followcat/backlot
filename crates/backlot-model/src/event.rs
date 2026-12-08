@@ -213,6 +213,21 @@ pub enum ApprovalDecision {
     Deny,
 }
 
+/// Advice one role or the person attaches to another role's open
+/// permission prompt. It rides on the ask-purpose `message.queued`
+/// that carries it; `attention` is the prompt attention's seq.
+/// Additive: ledgers written before it replay unchanged.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PromptAdvice {
+    /// The prompted role (`actor-t1-c1`, …), not the adviser.
+    pub role: String,
+    /// The open `permission prompt` attention this advice answers.
+    pub attention: u64,
+    pub advise: ApprovalDecision,
+    /// The adviser's complete reason, shown behind the prompt's peek.
+    pub why: String,
+}
+
 /// Disposition of a `role.refused` guard verdict.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -935,6 +950,11 @@ pub enum EventKind {
         /// unchanged.
         #[serde(default, rename = "for", skip_serializing_if = "Option::is_none")]
         for_role: Option<String>,
+        /// Permission-prompt advice linked to the prompt's attention.
+        /// Present only on an ask-purpose message to the user. Additive:
+        /// ledgers written before this field replay unchanged.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        prompt: Option<PromptAdvice>,
     },
     /// `target` is the seq of the `message.queued` event.
     #[serde(rename = "message.delivered")]

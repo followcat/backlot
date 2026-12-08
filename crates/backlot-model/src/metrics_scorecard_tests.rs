@@ -34,6 +34,7 @@ fn dispatch() -> EventKind {
         source_seq: None,
         about: None,
         for_role: None,
+        prompt: None,
     }
 }
 
@@ -177,6 +178,7 @@ fn ledger(usage: Option<Usage>) -> Vec<Event> {
                 source_seq: None,
                 about: None,
                 for_role: None,
+                prompt: None,
             },
         ),
         evt(
