@@ -243,6 +243,13 @@ pub(crate) fn spotlight_wash(palette: &Palette) -> Option<Color> {
     Some(to_color(mix(surface, accent, 0.10)))
 }
 
+/// The teal wash grounding an experimental studio: `surface` moved a
+/// short way toward `teal`, stronger while the studio is current. `None`
+/// on 16-color terminals and non-RGB custom themes.
+pub(crate) fn experimental_wash(palette: &Palette, spotlit: bool) -> Option<Color> {
+    super::elevation_experimental::wash(palette, spotlit).map(to_color)
+}
+
 #[inline]
 pub(super) fn to_color((r, g, b): (u8, u8, u8)) -> Color {
     Color::Rgb(r, g, b)
@@ -298,7 +305,7 @@ pub(super) fn mix(a: (u8, u8, u8), b: (u8, u8, u8), t: f64) -> (u8, u8, u8) {
 }
 
 #[inline]
-fn scale_rgb((r, g, b): (u8, u8, u8), factor: f64) -> (u8, u8, u8) {
+pub(super) fn scale_rgb((r, g, b): (u8, u8, u8), factor: f64) -> (u8, u8, u8) {
     let sc = |v: u8| -> u8 { (f64::from(v) * factor).round().clamp(0.0, 255.0) as u8 };
     (sc(r), sc(g), sc(b))
 }
