@@ -1,6 +1,6 @@
 //! The server's `read` views: the same read-only commands the CLI runs
 //! locally (`hollywood show`, `report show`, `msg show`, `status`,
-//! `records`), rendered on the hub and answered a page at a time so a
+//! `records`, `studio list`), rendered on the hub and answered a page at a time so a
 //! large status or design discussion fits the ack cap. Nothing is
 //! appended to any ledger.
 
@@ -53,6 +53,9 @@ fn render(base: &Path, env: &Env, view: &ReadView) -> Result<String, Fail> {
                 kind: kind.clone(),
             },
         ),
+        ReadView::StudioList { json, archived } => {
+            crate::studio_list::run_for_base(base, *json, *archived)
+        }
     }
 }
 

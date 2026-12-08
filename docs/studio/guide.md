@@ -837,8 +837,8 @@ Drawing the tree is only half of it: `Ctrl+B t` moves the keyboard into it (open
 if it is collapsed), `↑`/`↓` move the highlight, `Enter` runs the row's click action — a studio's
 space, `stage down` start, the finished fold, a finished studio's menu — and `m` opens the row's
 menu; `Esc` returns the keys to the terminal. The same rows are in `Ctrl+B ?`'s `machines` group.
-Every machine is asked for `backlot studio list --json` (locally, or over `terminal.run` for a
-remote), and the answer is cached and refreshed when the stage state changes or every 30 s at most.
+Every machine is asked for `backlot studio list --json` (locally, over `terminal.run` for a
+remote, or as the server's `studio-list` reader view for the hub a client is connected to), and the answer is cached and refreshed when the stage state changes or every 30 s at most.
 A running stage's document drops finished studios to stay small, so this list is what keeps them
 in the tree. When a machine's stage is down, or it published no document, its studios come from
 this list alone: they draw dim under the machine row, tagged `stage down`, and Enter or a click on

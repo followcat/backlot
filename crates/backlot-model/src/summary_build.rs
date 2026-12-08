@@ -13,10 +13,13 @@ use crate::summary::{DesignSummary, PermitSummary, RoleSummary, TaskSummary, Wor
 
 /// A studio is finished when its ledger carries `studio.finished`,
 /// or — for ledgers that predate the marker — when every task it
-/// knows is terminal and no recorded role is still live.
+/// knows is terminal and no recorded role is still live. A parked
+/// studio closed its fixed seats on purpose and is never finished by
+/// that fallback.
 pub(crate) fn finished(state: &StudioState) -> bool {
     state.finished.is_some()
-        || (!state.tasks.is_empty()
+        || (state.parked.is_none()
+            && !state.tasks.is_empty()
             && state.tasks.values().all(|t| t.status.is_terminal())
             && state
                 .roles
