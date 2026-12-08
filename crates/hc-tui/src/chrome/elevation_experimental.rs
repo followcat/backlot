@@ -1,138 +1,106 @@
 //! The experimental studio's teal ground. Kept outside `elevation.rs`
 //! so the elevation derivation stays within the file-size budget; the
 //! public token wrapper remains beside `spotlight_wash`.
+//!
+//! The rule: `surface` mixed toward `teal`, 0.08 at rest and 0.14 when
+//! spotlit, pulled back in 0.005 steps until `text` and `subtext0` keep
+//! their floors on the wash. A floor is 4.5:1 for `text` and 3:1 for
+//! `subtext0` — or 92% of that token's own contrast on `surface` when the
+//! theme itself sits below it (solarized, one-dark, tokyo-night-day). A
+//! low-contrast theme therefore gets a quiet tint near its own surface,
+//! never an extreme colour bought to meet a floor its surface misses.
+//!
+//! The rest mix stops at 0.04, below which the tint stops reading; a theme
+//! with no legible rest mix has no wash (`None`) and only the `exp` tag
+//! marks it. The spotlit mix stops 0.03 above the rest mix; a theme too
+//! tight for that keeps its rest wash while current, where the gold frame
+//! already marks the current studio.
 use ratatui::style::Color;
 
-use super::elevation::{contrast_ratio, mix, scale_rgb};
+use super::elevation::{contrast_ratio, mix};
 use super::palette::Palette;
 
 type Rgb = (u8, u8, u8);
-type WashChoice = (f64, Rgb, Rgb);
 
-fn rgb(color: Color) -> Option<(u8, u8, u8)> {
+const REST: f64 = 0.08;
+const SPOTLIT: f64 = 0.14;
+const QUIETEST: f64 = 0.04;
+const SPOT_GAP: f64 = 0.03;
+const STEP: f64 = 0.005;
+/// A theme below a floor keeps this share of its own contrast.
+const OWN_SHARE: f64 = 0.92;
+
+fn rgb(color: Color) -> Option<Rgb> {
     match color {
         Color::Rgb(r, g, b) => Some((r, g, b)),
         _ => None,
     }
 }
 
-fn legible(text: (u8, u8, u8), subtext: (u8, u8, u8), wash: (u8, u8, u8)) -> bool {
-    contrast_ratio(text, wash) >= 4.5 && contrast_ratio(subtext, wash) >= 3.0
+/// The colours and floors one theme's wash is measured against.
+struct Inks {
+    surface: Rgb,
+    teal: Rgb,
+    text: Rgb,
+    subtext: Rgb,
+    text_floor: f64,
+    subtext_floor: f64,
 }
 
-/// Find a legible mix toward `target`, preferring `preferred` exactly.
-/// Dark themes first keep that strength and pull the mixed colour down
-/// in lightness: their teals are often much brighter than the surface,
-/// and a slightly deepened teal reads better than an invisible mix.
-/// Every theme then pulls the mix toward zero, and finally strengthens
-/// it, before the caller tries another target.
-fn mixed_wash(
-    surface: (u8, u8, u8),
-    target: (u8, u8, u8),
-    preferred: f64,
-    text: (u8, u8, u8),
-    subtext: (u8, u8, u8),
-    dark: bool,
-) -> Option<(f64, (u8, u8, u8))> {
-    if dark {
-        let mixed = mix(surface, target, preferred);
-        for step in 0..=100 {
-            let wash = scale_rgb(mixed, 1.0 - f64::from(step) / 200.0);
-            if wash != surface && legible(text, subtext, wash) {
-                return Some((preferred, wash));
-            }
+impl Inks {
+    fn of(palette: &Palette) -> Option<Self> {
+        let elev = palette.elevation();
+        if elev.is_terminal_16 {
+            return None;
         }
-    }
-    for step in 0..1000 {
-        let t = preferred * (1.0 - f64::from(step) / 1000.0);
-        let wash = mix(surface, target, t);
-        if wash == surface {
-            break;
-        }
-        if legible(text, subtext, wash) {
-            return Some((t, wash));
-        }
-    }
-    for step in 1..=200 {
-        let t = preferred + (1.0 - preferred) * f64::from(step) / 200.0;
-        let wash = mix(surface, target, t);
-        if legible(text, subtext, wash) {
-            return Some((t, wash));
-        }
-    }
-    None
-}
-
-/// The last resort for a palette whose own text tokens already miss
-/// the contrast floors on `surface`: keep teal's hue and lower its
-/// lightness until the floors are met.
-fn scaled_teal_wash(
-    surface: (u8, u8, u8),
-    teal: (u8, u8, u8),
-    text: (u8, u8, u8),
-    subtext: (u8, u8, u8),
-) -> Option<(f64, (u8, u8, u8))> {
-    for step in 0..=200 {
-        let wash = scale_rgb(teal, 1.0 - f64::from(step) / 200.0);
-        if wash != surface && legible(text, subtext, wash) {
-            return Some((1.0, wash));
-        }
-    }
-    None
-}
-
-/// The wash before the rest/spotlit distinction is enforced. Light
-/// themes prefer teal itself, so their ground darkens in the same way
-/// the other elevation tokens invert; when that cannot meet the floors
-/// they try a high-key teal target instead.
-fn base_wash(palette: &Palette, spotlit: bool) -> Option<WashChoice> {
-    let elev = palette.elevation();
-    if elev.is_terminal_16 {
-        return None;
-    }
-    let surface = rgb(elev.surface)?;
-    let teal = rgb(palette.teal)?;
-    let text = rgb(palette.text)?;
-    let subtext = rgb(palette.subtext0)?;
-    let preferred = if spotlit { 0.14 } else { 0.08 };
-    let direct = mixed_wash(surface, teal, preferred, text, subtext, elev.is_dark);
-    if direct.is_some() || elev.is_dark {
-        return direct
-            .or_else(|| scaled_teal_wash(surface, teal, text, subtext))
-            .map(|(t, wash)| (t, teal, wash));
-    }
-    let high_key = mix(teal, (255, 255, 255), 0.90);
-    mixed_wash(surface, high_key, preferred, text, subtext, false)
-        .map(|(t, wash)| (t, high_key, wash))
-        .or_else(|| scaled_teal_wash(surface, teal, text, subtext).map(|(t, wash)| (t, teal, wash)))
-}
-
-pub(super) fn wash(palette: &Palette, spotlit: bool) -> Option<(u8, u8, u8)> {
-    let (_, target, mut ground) = base_wash(palette, spotlit)?;
-    if spotlit && base_wash(palette, false).map(|(_, _, rest)| rest) == Some(ground) {
-        // Rounding can collapse the two strengths on a theme sitting
-        // exactly on a contrast floor. First strengthen toward the same
-        // target until one RGB step separates them; only then walk teal's
-        // lightness scale for another legible colour.
-        let teal = rgb(palette.teal)?;
+        let surface = rgb(elev.surface)?;
         let text = rgb(palette.text)?;
         let subtext = rgb(palette.subtext0)?;
-        for step in 1..=1000 {
-            let candidate = mix(ground, target, f64::from(step) / 1000.0);
-            if candidate != ground && legible(text, subtext, candidate) {
-                ground = candidate;
-                break;
-            }
-        }
-        if base_wash(palette, false).map(|(_, _, rest)| rest) == Some(ground) {
-            for step in 0..=1000 {
-                let candidate = scale_rgb(teal, 1.0 - f64::from(step) / 1000.0);
-                if candidate != ground && legible(text, subtext, candidate) {
-                    ground = candidate;
-                    break;
-                }
-            }
-        }
+        Some(Self {
+            surface,
+            teal: rgb(palette.teal)?,
+            text,
+            subtext,
+            text_floor: text_floor(text, surface),
+            subtext_floor: subtext_floor(subtext, surface),
+        })
     }
-    Some(ground)
+
+    fn legible(&self, wash: Rgb) -> bool {
+        wash != self.surface
+            && contrast_ratio(self.text, wash) >= self.text_floor
+            && contrast_ratio(self.subtext, wash) >= self.subtext_floor
+    }
+
+    /// The strongest legible mix from `from` down to `to`, inclusive.
+    fn strongest(&self, from: f64, to: f64) -> Option<(f64, Rgb)> {
+        let steps = ((from - to) / STEP).round().max(0.0) as u32;
+        (0..=steps)
+            .map(|i| from - f64::from(i) * STEP)
+            .map(|t| (t, mix(self.surface, self.teal, t)))
+            .find(|&(_, wash)| self.legible(wash))
+    }
+}
+
+/// `text`'s floor on a wash: 4.5:1, or 92% of its own contrast on
+/// `surface` when the theme itself sits below that.
+pub(super) fn text_floor(text: Rgb, surface: Rgb) -> f64 {
+    (OWN_SHARE * contrast_ratio(text, surface)).min(4.5)
+}
+
+/// `subtext0`'s floor on a wash: 3:1, or 92% of its own contrast.
+pub(super) fn subtext_floor(subtext: Rgb, surface: Rgb) -> f64 {
+    (OWN_SHARE * contrast_ratio(subtext, surface)).min(3.0)
+}
+
+pub(super) fn wash(palette: &Palette, spotlit: bool) -> Option<Rgb> {
+    let inks = Inks::of(palette)?;
+    let (rest_t, rest) = inks.strongest(REST, QUIETEST)?;
+    if !spotlit {
+        return Some(rest);
+    }
+    Some(
+        inks.strongest(SPOTLIT, rest_t + SPOT_GAP)
+            .map_or(rest, |(_, wash)| wash),
+    )
 }
