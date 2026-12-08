@@ -113,6 +113,7 @@ pub fn carries(cmd: &Cmd) -> bool {
         | Cmd::Progress { .. }
         | Cmd::Tell { .. }
         | Cmd::Ask { .. }
+        | Cmd::AskPrompt { .. }
         | Cmd::AskRun { .. }
         | Cmd::AskRemote { .. }
         | Cmd::Block { .. }
@@ -202,6 +203,11 @@ pub fn to_action(cmd: &Cmd, task: Option<String>) -> Result<RoleAction, Fail> {
         },
         Cmd::Ask { file } => RoleAction::Ask {
             text: read_named(file, "--file")?,
+        },
+        Cmd::AskPrompt { role, advise, why } => RoleAction::AskPrompt {
+            role: role.clone(),
+            advise: *advise,
+            why: why.clone(),
         },
         Cmd::AskRun {
             argv,

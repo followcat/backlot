@@ -288,6 +288,7 @@ fn decision_message_delivers_formats_digest_and_drops_on_closed_actor() {
         ts_ms: 1000,
         via: None,
         delivered_ms: None,
+        prompt: None,
     });
 
     let out = outbox(&state, dir);
@@ -335,6 +336,7 @@ fn decision_message_delivers_formats_digest_and_drops_on_closed_actor() {
         ts_ms: 2000,
         via: None,
         delivered_ms: None,
+        prompt: None,
     };
     closed.messages.push(m);
     assert_eq!(

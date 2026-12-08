@@ -479,6 +479,7 @@ pub(crate) fn tell_cmd(
                     source_seq: Some(target),
                     about: None,
                     for_role: None,
+                    prompt: None,
                 },
                 by,
                 vec![pf],
@@ -537,6 +538,7 @@ pub(crate) fn tell_cmd(
                     source_seq: None,
                     about: None,
                     for_role: None,
+                    prompt: None,
                 },
                 by,
                 vec![pf],
@@ -575,9 +577,51 @@ fn message_cmd(
                 source_seq: None,
                 about: None,
                 for_role: None,
+                prompt: None,
             },
             by,
             vec![pf],
+        ))
+    }))
+}
+
+/// `ask --prompt`: advice on the target role's currently open permission
+/// prompt. The attention seq is resolved inside the append lock, so the
+/// event always names the prompt the writer saw.
+pub(crate) fn ask_prompt_cmd(
+    by: EventBy,
+    caller_role: &str,
+    role: String,
+    advise: ApprovalDecision,
+    why: String,
+) -> Result<PendingBuilder, Fail> {
+    if caller_role == role {
+        return Err(Fail::refused(format!(
+            "role '{role}' cannot advise its own permission prompt"
+        )));
+    }
+    Ok(Box::new(move |state, _| {
+        let attention = state
+            .open_attention()
+            .find(|a| a.role == role && a.reason == PERMISSION_PROMPT)
+            .ok_or_else(|| Fail::refused(format!("role '{role}' has no open permission prompt")))?;
+        Ok(pending(
+            EventKind::MessageQueued {
+                to: "user".into(),
+                file: None,
+                purpose: Some("ask".into()),
+                source_seq: None,
+                about: None,
+                for_role: None,
+                prompt: Some(PromptAdvice {
+                    role: role.clone(),
+                    attention: attention.seq,
+                    advise,
+                    why: why.clone(),
+                }),
+            },
+            by,
+            Vec::new(),
         ))
     }))
 }
@@ -598,6 +642,7 @@ pub(crate) fn ask_cmd(by: EventBy, file: PathBuf) -> Result<PendingBuilder, Fail
                 source_seq: None,
                 about: None,
                 for_role: None,
+                prompt: None,
             },
             by,
             vec![pf],
@@ -892,9 +937,10 @@ pub fn build(caller: &Caller, cmd: Cmd, env: &Env, base: &Path) -> Result<Pendin
                     file: None,
                     purpose: Some("plan".into()),
                     source_seq: None,
-                                    about: None,
-                                    for_role: None,
-},
+                    about: None,
+                    for_role: None,
+                    prompt: None,
+                },
                 by,
                 Vec::new(),
             ))
@@ -927,6 +973,11 @@ pub fn build(caller: &Caller, cmd: Cmd, env: &Env, base: &Path) -> Result<Pendin
             }
             message_cmd(by, file, "producer".into(), None)
         }
+        Cmd::AskPrompt {
+            role,
+            advise,
+            why,
+        } => ask_prompt_cmd(by, &caller.role, role, advise, why),
         Cmd::AskAcknowledge { role, target } => {
             if caller.role != "user" {
                 return Err(Fail::refused("acknowledging a question is the user's"));

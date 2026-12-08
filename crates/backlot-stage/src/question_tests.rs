@@ -114,6 +114,7 @@ fn question_notice_body_and_staleness() {
         ts_ms: 0,
         via: None,
         delivered_ms: None,
+        prompt: None,
     };
     assert_eq!(
         stale::stale_reason(&fixed, &pending),

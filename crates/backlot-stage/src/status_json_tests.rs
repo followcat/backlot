@@ -150,6 +150,7 @@ fn boundary_studio(scratch: &crate::cli_testkit::Scratch, tasks: usize, pairs: u
                 source_seq: None,
                 about: None,
                 for_role: None,
+                prompt: None,
             },
         );
         if p % 2 == 1 {

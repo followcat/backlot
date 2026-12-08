@@ -175,6 +175,7 @@ fn setup_two_studios(scratch: &Scratch, now: u64) {
                 source_seq: None,
                 about: None,
                 for_role: None,
+                prompt: None,
             },
         ),
         evt(
@@ -201,6 +202,7 @@ fn setup_two_studios(scratch: &Scratch, now: u64) {
                 source_seq: None,
                 about: None,
                 for_role: None,
+                prompt: None,
             },
         ),
         deliv(7, recent + 10_000, "t1", 1, "abc123..def456"),
@@ -470,6 +472,7 @@ fn metrics_counts_superseded_ads_from_decision_bodies() {
                 source_seq: None,
                 about: None,
                 for_role: None,
+                prompt: None,
             },
         ),
     ];

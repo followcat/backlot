@@ -154,6 +154,7 @@ fn held_roles_show_the_waiting_line() {
                 source_seq: None,
                 about: None,
                 for_role: None,
+                prompt: None,
             },
         ),
         ev(4, "director", task_created("t1", "feature", 1)),
@@ -357,6 +358,7 @@ fn a_held_next_step_names_the_open_ask() {
                 source_seq: None,
                 about: None,
                 for_role: None,
+                prompt: None,
             },
         ),
     ]);

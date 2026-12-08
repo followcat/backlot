@@ -90,6 +90,7 @@ fn append_msg(dir: &std::path::Path, to: &str) {
                     source_seq: None,
                     about: None,
                     for_role: None,
+                    prompt: None,
                 },
             ),
             files: Vec::new(),

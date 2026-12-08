@@ -1119,6 +1119,7 @@ fn queue_message(dir: &Path, to: &str, file: &str) {
                     source_seq: None,
                     about: None,
                     for_role: None,
+                    prompt: None,
                 },
             ),
             files: Vec::new(),

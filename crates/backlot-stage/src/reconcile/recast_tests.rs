@@ -178,6 +178,7 @@ fn a_queued_message_keeps_targeting_the_roles_terminal() {
             source_seq: None,
             about: None,
             for_role: None,
+            prompt: None,
         },
     ));
     events.push(recast(4, "director"));

@@ -141,6 +141,19 @@ pub(crate) fn dispatch_action(base: &Path, env: &Env, action: ReqAction) -> Resu
             let caller = Caller::doc_user(studio);
             to_json(verbs::attention_clear(base, &caller, target, false)?)
         }
+        ReqAction::AskPrompt {
+            studio,
+            role,
+            advise,
+            why,
+        } => {
+            let studio = cli::check_studio_name(&studio)?;
+            let caller = Caller::doc_user(&studio);
+            let built =
+                crate::commands::ask_prompt_cmd(caller.by(), &caller.role, role, advise, why)?;
+            let event = crate::store::append(&crate::store::studio_dir(base, &studio), built)?;
+            to_json(format!("advice recorded (seq {})", event.seq))
+        }
         ReqAction::Recast {
             studio,
             person,

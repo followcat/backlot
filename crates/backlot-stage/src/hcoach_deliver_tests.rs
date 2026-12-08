@@ -144,6 +144,7 @@ async fn hdeliver_reads_core_config_timeout_and_delivers_coach_notice_on_fake_co
                 source_seq: None,
                 about: None,
                 for_role: None,
+                prompt: None,
             },
         )
         .stamp(3, wall),

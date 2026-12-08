@@ -178,6 +178,7 @@ fn msg_show_rejects_out_of_range_non_message_and_usage_errors() {
                     source_seq: None,
                     about: None,
                     for_role: None,
+                    prompt: None,
                 },
             ),
             files: Vec::new(),

@@ -19,6 +19,7 @@ fn plan_request(seq: u64) -> Event {
             source_seq: None,
             about: None,
             for_role: None,
+            prompt: None,
         },
     )
 }
@@ -34,6 +35,7 @@ fn dispatch(seq: u64) -> Event {
             source_seq: None,
             about: None,
             for_role: None,
+            prompt: None,
         },
     )
 }

@@ -725,6 +725,7 @@ impl Stage {
                     source_seq: Some(n.source_seq),
                     about: None,
                     for_role: None,
+                    prompt: None,
                 },
             )?;
             grew = true;
@@ -757,6 +758,7 @@ impl Stage {
                         source_seq: None,
                         about: None,
                         for_role: None,
+                        prompt: None,
                     },
                 )?;
                 crate::house_rule::record_studio_role_revision(

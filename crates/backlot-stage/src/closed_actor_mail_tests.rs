@@ -113,6 +113,7 @@ fn seed_base_with_actor(dir: &Path) -> u64 {
             source_seq: None,
             about: None,
             for_role: None,
+            prompt: None,
         },
     )
 }
@@ -130,6 +131,7 @@ fn verdict_sent(dir: &Path, review_seq: u64) {
             source_seq: Some(review_seq),
             about: None,
             for_role: None,
+            prompt: None,
         },
     );
     append_ev(dir, "stage", EventKind::MessageDelivered { target: q });
@@ -163,6 +165,7 @@ async fn drops_mail_when_actor_is_closed_exited_finished_or_recast() {
             source_seq: Some(deliv_seq),
             about: None,
             for_role: None,
+            prompt: None,
         },
     );
     append_ev(
@@ -262,6 +265,7 @@ async fn drops_mail_when_actor_is_closed_exited_finished_or_recast() {
             source_seq: None,
             about: None,
             for_role: None,
+            prompt: None,
         },
     );
     let live_c2 = [LiveTerminal {
@@ -456,6 +460,7 @@ async fn never_drops_fixed_role_mail() {
                 source_seq: None,
                 about: None,
                 for_role: None,
+                prompt: None,
             },
         );
         append_ev(
@@ -524,6 +529,7 @@ async fn old_ledger_with_stale_actor_mail_is_cleaned_without_rewrite() {
                 source_seq: None,
                 about: None,
                 for_role: None,
+                prompt: None,
             },
         ),
         ev(7, "actor-t1-c1", delivered("t1", 1, "a", 1)),
@@ -598,6 +604,7 @@ async fn dropped_actor_mail_no_longer_counts_as_pending_and_stays_visible() {
             source_seq: None,
             about: None,
             for_role: None,
+            prompt: None,
         },
     );
     let deliv_seq = append_ev(&dir, "actor-t1-c1", delivered("t1", 1, "a", 1));
@@ -611,6 +618,7 @@ async fn dropped_actor_mail_no_longer_counts_as_pending_and_stays_visible() {
             source_seq: Some(deliv_seq),
             about: None,
             for_role: None,
+            prompt: None,
         },
     );
     append_ev(

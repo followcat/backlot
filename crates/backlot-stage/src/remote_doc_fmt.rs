@@ -127,6 +127,7 @@ pub fn format_ack_json(action: &ReqAction, ack: ResAck, json: bool) -> Result<St
             let r: AskAcknowledgeResult = parse_res(&ack)?;
             format!("question #{} in {} marked seen", r.target, r.studio)
         }
+        ReqAction::AskPrompt { .. } => parse_res::<String>(&ack)?,
         ReqAction::Approve { .. } | ReqAction::PermitRevoke { .. } => parse_res::<String>(&ack)?,
         ReqAction::PermitList { .. } => {
             let rows: serde_json::Value = parse_res(&ack)?;

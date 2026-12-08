@@ -205,6 +205,7 @@ fn stalled_notice_routes_per_role() {
         ts_ms: 0,
         via: None,
         delivered_ms: None,
+        prompt: None,
     });
     assert!(notices::owed(&state, dir()).is_empty());
 

@@ -23,6 +23,7 @@ fn msg(i: impl std::fmt::Display) -> NewEvent {
             source_seq: None,
             about: None,
             for_role: None,
+            prompt: None,
         },
     )
 }

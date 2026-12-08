@@ -169,6 +169,7 @@ fn a_message_wakes_only_its_parked_addressee_with_the_recorded_session() {
             source_seq: None,
             about: None,
             for_role: None,
+            prompt: None,
         },
     ));
     let actions = reconcile(STUDIO, &log(events), &live(&[]), 20_000);
@@ -203,6 +204,7 @@ fn unpark_conditions_are_the_work_conditions_not_a_message() {
             source_seq: None,
             about: None,
             for_role: None,
+            prompt: None,
         },
     ));
     assert_eq!(park::unpark_cause(&log(events.clone())), None);
@@ -226,6 +228,7 @@ fn unpark_conditions_are_the_work_conditions_not_a_message() {
             source_seq: None,
             about: None,
             for_role: None,
+            prompt: None,
         },
     ));
     assert_eq!(park::unpark_cause(&log(events)), Some("writer wanted"));
@@ -294,6 +297,7 @@ fn automatic_blockers_cover_live_work_sessions_and_the_quiet_clock() {
                 source_seq: None,
                 about: None,
                 for_role: None,
+                prompt: None,
             },
         ),
     );

@@ -161,6 +161,11 @@ pub enum Cmd {
     Ask {
         file: PathBuf,
     },
+    AskPrompt {
+        role: String,
+        advise: ApprovalDecision,
+        why: String,
+    },
     AskAcknowledge {
         role: String,
         target: u64,

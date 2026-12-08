@@ -91,6 +91,7 @@ fn plan_request() -> EventKind {
         source_seq: None,
         about: None,
         for_role: None,
+        prompt: None,
     }
 }
 
@@ -282,6 +283,7 @@ async fn working_or_busy_owners_are_never_nudged() {
             source_seq: Some(9),
             about: None,
             for_role: None,
+            prompt: None,
         },
     );
     let state = store::load_state(&dir).unwrap();
@@ -500,6 +502,7 @@ async fn the_owed_attention_follows_its_step_not_the_role() {
             source_seq: None,
             about: None,
             for_role: None,
+            prompt: None,
         },
     );
     record(
@@ -608,6 +611,7 @@ fn a_dropped_message_does_not_count_as_queued() {
                 source_seq: Some(3),
                 about: None,
                 for_role: None,
+                prompt: None,
             },
         ),
     );
@@ -657,6 +661,7 @@ fn a_nudge_and_a_notice_share_a_source_seq() {
                 source_seq: Some(5),
                 about: None,
                 for_role: None,
+                prompt: None,
             },
         ),
     );
@@ -681,6 +686,7 @@ fn a_nudge_and_a_notice_share_a_source_seq() {
                 source_seq: Some(5),
                 about: None,
                 for_role: None,
+                prompt: None,
             },
         ),
     );
@@ -771,6 +777,7 @@ fn queue_nudge(
                 source_seq: Some(key),
                 about: None,
                 for_role: None,
+                prompt: None,
             },
         ),
     );
@@ -922,6 +929,7 @@ fn a_commit_or_a_work_area_move_is_activity() {
         source_seq: None,
         about: None,
         for_role: None,
+        prompt: None,
     };
 
     for activity in ["ledger", "work-area"] {
@@ -1026,6 +1034,7 @@ fn ask_user(seq: u64, role: &str) -> backlot_model::Event {
             source_seq: None,
             about: None,
             for_role: None,
+            prompt: None,
         },
     )
 }
@@ -1169,6 +1178,7 @@ fn the_first_nudge_after_an_answer_waits_nudge_after_from_the_answer() {
             source_seq: None,
             about: None,
             for_role: None,
+            prompt: None,
         },
     ));
     let state = replay(&events);
@@ -1374,6 +1384,7 @@ async fn job_progress_clears_owed_and_delays_delivery_nudge_and_raise() {
             source_seq: Some(cast_ev.seq),
             about: None,
             for_role: None,
+            prompt: None,
         },
     );
     record(
@@ -1505,6 +1516,7 @@ async fn job_progress_clears_owed_and_delays_delivery_nudge_and_raise() {
                 source_seq: Some(key),
                 about: None,
                 for_role: None,
+                prompt: None,
             },
         ),
     );
@@ -1582,6 +1594,7 @@ async fn working_progress_clears_owed_while_idle_progress_does_not() {
             source_seq: Some(cast_ev.seq),
             about: None,
             for_role: None,
+            prompt: None,
         },
     );
     record(
@@ -1706,6 +1719,7 @@ fn working_progress_closure_controls_nudge_raise_and_clear() {
                 source_seq: Some(key),
                 about: None,
                 for_role: None,
+                prompt: None,
             },
         ),
     );

@@ -180,6 +180,7 @@ async fn every_ledger_work_condition_blocks_auto_parking() {
             source_seq: None,
             about: None,
             for_role: None,
+            prompt: None,
         },
     );
     assert_blocked(&stage, &writer, "writer is wanted");
@@ -201,6 +202,7 @@ async fn every_ledger_work_condition_blocks_auto_parking() {
             source_seq: None,
             about: None,
             for_role: None,
+            prompt: None,
         },
     );
     assert_blocked(&stage, &consult, "consult 7");
@@ -216,6 +218,7 @@ async fn every_ledger_work_condition_blocks_auto_parking() {
             source_seq: None,
             about: None,
             for_role: None,
+            prompt: None,
         },
     );
     assert_blocked(&stage, &message, "message 7");
