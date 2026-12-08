@@ -1550,7 +1550,9 @@ The stage also reads `[runner_env.<runner>]` from the **user config**
 runner's `PATH`, and the `[hollywood]` table there applies to every session on the machine, so its
 `PATH` must too. The per-core table wins on any key both set; the user config's `[env_file]` is
 never read. Every role reads the pair through the same lookup, Hollywood included, so one
-`hollywood setup` covers the overseer and every studio role on the machine.
+`hollywood setup` covers the overseer and every studio role on the machine. A machine studio's
+roles (`studio new --machine`) read neither: they take the worker machine's own user config, its
+`[env_file]` files and `[runner_env.<runner>]` strings, read on that machine.
 
 Larger env sets — a company proxy's whole bundle, say — live in dotenv files rather than inline.
 An `agent.env` beside the `config.toml` applies to every runner the moment it exists, and

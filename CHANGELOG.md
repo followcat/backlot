@@ -10,6 +10,13 @@ v0.1.20), see [hc-tui's changelog](https://github.com/followcat/hc-tui/blob/main
 
 ## Unreleased
 
+### Fixed
+
+- **Machine studio roles get the machine's dotenv files.** A role on another machine (`studio new
+  --machine`) read only the `[runner_env]` strings of that machine's `~/.config/backlot/config.toml`, so a
+  proxy kept in a dotenv file never reached it. Its `[env_file]` files (`default` and the runner's own) are
+  now read on the machine beneath those strings.
+
 ## 0.6.38 — 2026-12-08
 
 ### Fixed
