@@ -14,6 +14,12 @@ All notable changes to hc-tui are documented here. The format follows
 - When the active remote machine is not Online and has nothing cached, the pane area shows the grey
   placeholder `host-a: reconnecting. Select a connected machine.` instead of a blank pane. The
   local machine never shows either.
+- On official `hc`, which has no `repository_facts`, the sidebar shows each workspace's Git branch, like the
+  Herdr app: hc-tui runs a read-only `git rev-parse` in the terminal's folder through the core's `machine.exec`, on
+  the terminal's own machine. It asks again when the folder changes, when a command or an agent's turn ends, and
+  once a minute. Detached HEAD, a folder that is not a repo and any failure, exec denied included, leave the branch
+  blank. Like the Herdr app, a terminal on the core's own machine in your home folder shows no branch (not with
+  `--remote`). Where the core reports `repository_facts`, nothing changes.
 
 ## 0.1.28 — 2026-12-08
 
