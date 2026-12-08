@@ -83,6 +83,10 @@ pub(super) fn map(
                 read(ReadView::Records { studio, json, kind })
             })
         }
+        Cmd::StudioList { json, archived } => MappedCmd::Action(read(ReadView::StudioList {
+            json: *json,
+            archived: *archived,
+        })),
         Cmd::Card(CardCmd::Apply { id }) => MappedCmd::Action(ReqAction::CardApply { id: *id }),
         Cmd::Card(CardCmd::Cancel { id, reason }) => MappedCmd::Action(ReqAction::CardCancel {
             id: *id,

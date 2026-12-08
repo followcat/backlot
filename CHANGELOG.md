@@ -12,6 +12,13 @@ v0.1.20), see [hc-tui's changelog](https://github.com/followcat/hc-tui/blob/main
 
 ### Fixed
 
+- **Parked studios stay in the Lot.** A parked studio whose tasks were all done has no live role, so the
+  summary counted it finished and, once the document was over its size target, dropped it: parked studios
+  vanished from the Lot and the Call Sheet. A parked studio now always reads live.
+- **The hub's finished and archived studios show when connected to a server.** `studio list` (and
+  `--archived`) was not available through the server, so a client connected to one drew no `finished (n)`
+  or `Archived (n)` rows for the hub. The server answers it as a reader view now, and `backlot --server
+  <host> studio list` works too.
 - **Machine studio roles get the machine's dotenv files.** A role on another machine (`studio new
   --machine`) read only the `[runner_env]` strings of that machine's `~/.config/backlot/config.toml`, so a
   proxy kept in a dotenv file never reached it. Its `[env_file]` files (`default` and the runner's own) are

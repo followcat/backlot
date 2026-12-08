@@ -201,6 +201,15 @@ pub enum ReadView {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         kind: Option<String>,
     },
+    /// `studio list [--json] [--archived]`: every studio the hub holds,
+    /// finished ones included, or its archive — the machines tree's
+    /// finished and archived rows for the hub.
+    StudioList {
+        #[serde(default, skip_serializing_if = "crate::event::is_false")]
+        json: bool,
+        #[serde(default, skip_serializing_if = "crate::event::is_false")]
+        archived: bool,
+    },
 }
 
 fn is_zero(n: &u64) -> bool {

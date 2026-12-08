@@ -103,11 +103,20 @@ fn handle_rpc_req(store: &Mutex<MemDocs>, req: &Value) -> Result<Value, Value> {
                     .and_then(Value::as_str)
                     .unwrap_or("")
                     .to_owned();
+                // The machines tree's background `studio list` reads ride
+                // their own key, so they never take an ack a test scripted
+                // for the action it drives.
+                let index_read = kind == "read" && env.action["view"]["of"] == "studio-list";
+                let kind = if index_read {
+                    "read:studio-list".to_owned()
+                } else {
+                    kind
+                };
                 let mut ack = st
                     .by_kind
                     .get_mut(&kind)
                     .and_then(std::collections::VecDeque::pop_front)
-                    .or_else(|| st.auto_ack.take());
+                    .or_else(|| (!index_read).then(|| st.auto_ack.take()).flatten());
                 if let Some(ack) = ack.as_mut() {
                     ack.req_id = env.req_id;
                     let res_doc = ResDoc {

@@ -163,6 +163,7 @@ Nothing is appended to any ledger.
 | `msg-show` | `studio`, `seq`, `json?` | `msg show <seq> [--json]` |
 | `status` | `studio`, `json?`, `full?` | `status [--json] [--full]` |
 | `records` | `studio`, `json?`, `kind?` | `records [--json] [--kind <k>]` |
+| `studio-list` | `json?`, `archived?` | `studio list [--json] [--archived]` (the hub's studios, finished ones included, or its archive) |
 
 - **Request:** `{ "kind": "read", "view": { "of": "<view>", ... }, "offset": <byte offset> }`. `offset` defaults to 0.
 - **Result:** `{ text, offset, total, etag }`. `text` starts at byte `offset` of the view's full text, `total` is that

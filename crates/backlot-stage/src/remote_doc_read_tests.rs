@@ -60,6 +60,20 @@ fn the_readers_commands_map_to_read_views() {
                 kind: None,
             },
         ),
+        (
+            "studio list --json",
+            ReadView::StudioList {
+                json: true,
+                archived: false,
+            },
+        ),
+        (
+            "studio list --archived --json",
+            ReadView::StudioList {
+                json: true,
+                archived: true,
+            },
+        ),
     ] {
         let words: Vec<String> = line.split(' ').map(str::to_owned).collect();
         let (common, cmd) = args::parse(&words).unwrap();
@@ -173,6 +187,61 @@ fn status_records_and_hollywood_entries_read_as_they_do_locally() {
         )
         .unwrap();
     assert_eq!(records, ok(&env, "records --json"));
+}
+
+/// `studio list` over the server answers the hub's own listing — live
+/// and finished studios, and the archive — with the same rows the local
+/// command prints, so a client's machines tree shows the hub's finished
+/// and archived rows.
+#[test]
+fn studio_list_reads_the_hubs_listing_as_it_does_locally() {
+    let (scratch, env, _sdir) = setup_acme();
+    let names = |text: &str, key: &str| -> Vec<(String, String)> {
+        let v: Value = serde_json::from_str(text).unwrap();
+        v[key]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|r| {
+                (
+                    r["name"].as_str().unwrap_or_default().to_string(),
+                    r["state"].as_str().unwrap_or_default().to_string(),
+                )
+            })
+            .collect()
+    };
+    ok(&env, "studio finish --force --reason done --as user");
+    let mut harness = Harness::start(&env);
+    let listed = harness
+        .run(
+            &read(ReadView::StudioList {
+                json: true,
+                archived: false,
+            }),
+            true,
+        )
+        .unwrap();
+    let local = ok(&env, "studio list --json");
+    assert_eq!(names(&listed, "studios"), names(&local, "studios"));
+    assert_eq!(
+        names(&listed, "studios"),
+        vec![("acme-shop".to_string(), "finished".to_string())]
+    );
+
+    ok(&env, "studio delete acme-shop --json --as user");
+    let archived = harness
+        .run(
+            &read(ReadView::StudioList {
+                json: true,
+                archived: true,
+            }),
+            true,
+        )
+        .unwrap();
+    let local = ok(&env, "studio list --archived --json");
+    assert_eq!(names(&archived, "archived"), names(&local, "archived"));
+    assert_eq!(names(&archived, "archived").len(), 1, "{archived}");
+    assert!(scratch.dir.join("archive").is_dir());
 }
 
 #[test]
