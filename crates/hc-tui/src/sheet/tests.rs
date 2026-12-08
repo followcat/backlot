@@ -7,7 +7,7 @@ use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier, Style};
 
-use super::render;
+use super::{render, render_with_shadow};
 use crate::chrome::palette::Palette;
 use crate::sheet::Sheet;
 use crate::studio::StudioKey;
@@ -85,6 +85,50 @@ fn studio_summary(state: &str, roles_count: usize) -> backlot_model::summary::St
         "roles": roles,
     }))
     .unwrap()
+}
+
+#[test]
+fn an_experimental_sheet_title_capsule_carries_the_teal_wash() {
+    let band = Rect::new(0, 0, 80, 24);
+    let palette = Palette::catppuccin();
+    let key = StudioKey {
+        machine: None,
+        id: "acme-shop".into(),
+    };
+    let sheet = Sheet::new(key, Some("t1".into()), 0);
+    let mut experimental = studio_summary("live", 0);
+    experimental.mode = backlot_model::event::StudioMode::Experimental;
+
+    let mut buf = Buffer::empty(band);
+    render(&mut buf, band, &sheet, Some(&experimental), &palette);
+    let title_y = (0..band.height)
+        .find(|&y| row_text(&buf, 0, band.width, y).contains("acme-shop"))
+        .expect("sheet title row");
+    let title_row = row_text(&buf, 0, band.width, title_y);
+    let title_x = title_row.find("acme-shop").expect("studio title") as u16 - 1;
+    let studio_w = " acme-shop ".chars().count() as u16;
+    let wash = crate::chrome::elevation::experimental_wash(&palette, true).unwrap();
+    let overlay = crate::chrome::popup_frame::overlay_bg(&palette);
+    assert_eq!(buf[(title_x, title_y)].bg, wash);
+    assert_eq!(buf[(title_x + 1, title_y)].bg, wash);
+    assert_eq!(buf[(title_x + studio_w, title_y)].bg, overlay);
+
+    let mut standard_buf = Buffer::empty(band);
+    let standard = studio_summary("live", 0);
+    render(&mut standard_buf, band, &sheet, Some(&standard), &palette);
+    assert_eq!(standard_buf[(title_x, title_y)].bg, overlay);
+
+    let mut plain_buf = Buffer::empty(band);
+    render_with_shadow(
+        &mut plain_buf,
+        band,
+        &sheet,
+        Some(&experimental),
+        &palette,
+        true,
+        true,
+    );
+    assert_eq!(plain_buf[(title_x, title_y)].bg, overlay);
 }
 
 fn row_text(buf: &Buffer, x0: u16, x1: u16, y: u16) -> String {
