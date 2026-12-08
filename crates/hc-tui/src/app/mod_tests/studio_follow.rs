@@ -584,3 +584,52 @@ async fn a_member_appearing_while_the_studio_rests_lands_and_clears_the_view() {
     assert_eq!(app.focused.as_deref(), Some("t60"));
     assert!(app.studio_rest_active().is_none());
 }
+
+/// Through a server that refuses the wake, the card must not keep
+/// saying `waking producer…`: it shows why, and Enter tries again.
+#[tokio::test]
+async fn a_refused_wake_shows_why_and_enter_retries() {
+    let mut app = follow_app();
+    park_ghost(&mut app);
+    let recorded = argv_recorder(&mut app);
+    app.focus_studio(&StudioKey::local("ghost"));
+    let wake = app
+        .actions
+        .pending
+        .iter()
+        .find(|p| p.action.name == "wake ghost")
+        .expect("the committed switch sent a wake")
+        .clone();
+    app.on_action_reply((wake.id, Err("not available through the server yet".into())));
+    let rest = app.studio_rest_active().expect("still at rest");
+    assert!(!rest.wake_sent);
+    assert_eq!(
+        rest.wake_failed.as_deref(),
+        Some("not available through the server yet")
+    );
+    let screen = screen_lines(&draw_to(&mut app, 100, 32)).join("\n");
+    assert!(
+        screen.contains("wake failed: not available through the server yet"),
+        "{screen}"
+    );
+    assert!(screen.contains("⏎ retry wake"), "{screen}");
+    assert!(!screen.contains("waking producer…"), "{screen}");
+
+    app.on_input(
+        UiEvent::Key(term_key(
+            hc_vt::Key::Enter,
+            hc_vt::Mods::NONE,
+            hc_vt::Action::Press,
+        )),
+        app.area.0,
+    );
+    let wakes = recorded
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|argv| argv.starts_with(&["studio".into(), "unpark".into()]))
+        .count();
+    assert_eq!(wakes, 2, "Enter retries the refused wake once");
+    let rest = app.studio_rest_active().expect("still at rest");
+    assert!(rest.wake_sent && rest.wake_failed.is_none());
+}

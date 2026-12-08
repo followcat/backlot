@@ -481,9 +481,10 @@ re-raise one `stall_limit_s` later.
 - **Hollywood's exact pre-allow list is wired for `claude`, `cursor` and `cmd` only.** On `codex`
   and `opencode` the runner's own permission mode is the gate — the ledger's role rules still refuse
   what they must, but nothing trims the prompt set at launch. `devin` takes no argv list either, but
-  its per-work-area `permissions.allow` carries the shared read-only set (`Exec(<cmd>)` rules, the
-  same commands every role on `claude`, `cursor`, `cmd` and `cline` gets); whether `smart` honours
-  that member is unverified.
+  its per-work-area `permissions.allow` carries `Exec(backlot)` and the shared read-only set
+  (`Exec(<cmd>)` rules, the same commands every role on `claude`, `cursor`, `cmd` and `cline` gets).
+  `smart` appears to honour that member: across the studios' saved prompt screens, Devin never asked
+  for a listed command, only for `backlot` verbs that were not on the list yet. No test pins it.
 - **A cursor role's `cli-config.json` holds the account's `authInfo`** once the agent has run —
   the agent writes it into the role's isolated `roles/<role>/cursor/config/`. The studio state
   directory is private: do not share or publish it.

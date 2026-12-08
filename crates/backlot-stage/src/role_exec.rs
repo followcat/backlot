@@ -79,6 +79,7 @@ pub async fn execute_action(
             deliver(
                 stage, env, dir, studio, caller, commits, report, checks, usage,
             )
+            .await
         }
         RoleAction::Progress {
             text,
@@ -281,7 +282,7 @@ pub async fn execute_action(
             readonly,
         } => {
             caller.task = request_task(role, task, env);
-            cast(stage, env, dir, caller, actor, reason, priority, readonly)
+            cast(stage, env, dir, caller, actor, reason, priority, readonly).await
         }
         RoleAction::Report { node, text } => {
             caller.task = request_task(role, None, env);
@@ -632,8 +633,40 @@ fn run_build(
     Ok(crate::render::confirm(&event))
 }
 
+/// Run a git gate (a delivery's range or clean work area, a cast's
+/// dependency merges) off the runtime thread. A machine studio's gate runs
+/// git through the blocking `machine.exec` bridge, whose request is carried
+/// by the stage client's pump on this runtime. Run inline on the server's
+/// `current_thread` runtime, the call could not leave until the client's
+/// 120 s timeout, came back as a failed probe (`task 't3' has no work area
+/// at …` for a work area that existed), and held every other role request
+/// meanwhile (the `machine.exec` rule, as in `deliver.rs`'s mirror).
+async fn git_gate<T: Send + 'static>(
+    stage: &Stage,
+    state: &backlot_model::state::StudioState,
+    gate: impl FnOnce(
+        &dyn crate::driver::MachineDriver,
+        &backlot_model::state::StudioState,
+    ) -> Result<T, Fail>
+    + Send
+    + 'static,
+) -> Result<T, Fail> {
+    let client = stage.client.clone();
+    let state = state.clone();
+    tokio::task::spawn_blocking(move || {
+        let driver = crate::remote_git::driver_for(
+            state.studio.as_ref(),
+            crate::driver::shared_git(),
+            Some(&client),
+        );
+        gate(&*driver, &state)
+    })
+    .await
+    .map_err(|e| Fail::refused(format!("the git gate stopped: {e}")))?
+}
+
 #[allow(clippy::too_many_arguments)]
-fn deliver(
+async fn deliver(
     stage: &Stage,
     env: &Env,
     dir: &Path,
@@ -659,14 +692,11 @@ fn deliver(
     // The gate runs on the hub with the studio's `RemoteGit` (B4 slice 5):
     // a machine studio's range is resolved on the machine, replacing the
     // local CLI's `cli::gate_driver` fallback for a role that now goes
-    // through the queue.
-    let driver = crate::remote_git::driver_for(
-        state.studio.as_ref(),
-        crate::driver::shared_git(),
-        Some(&stage.client),
-    );
+    // through the queue — off the runtime thread ([`git_gate`]).
     let wroot = crate::remote_git::work_base(state.studio.as_ref(), dir)
         .unwrap_or_else(|| dir.to_path_buf());
+    let gate_studio = studio.to_string();
+    let gate_task = task.clone();
     let resolved = if t.audit_for.is_some() {
         return Err(Fail::refused(format!(
             "task '{task}' is a supervision audit task: use 'backlot verdict --verdict pass|changes-requested --report ...' instead"
@@ -677,18 +707,31 @@ fn deliver(
                 "task '{task}' is readonly: omit --commits and pass --report only"
             )));
         }
-        crate::range::check_readonly_clean_with(&*driver, &wroot, studio, &task, &state)?;
+        git_gate(stage, &state, move |driver, state| {
+            crate::range::check_readonly_clean_with(driver, &wroot, &gate_studio, &gate_task, state)
+        })
+        .await?;
         Some(String::new())
     } else {
-        let spec = commits.as_deref().ok_or_else(|| {
+        let spec = commits.clone().ok_or_else(|| {
             Fail::usage(format!(
                 "missing --commits\n\n{}",
                 crate::args_usage::U_DELIVER
             ))
         })?;
-        Some(crate::range::check_range_with(
-            &*driver, &wroot, studio, &task, &state, spec,
-        )?)
+        Some(
+            git_gate(stage, &state, move |driver, state| {
+                crate::range::check_range_with(
+                    driver,
+                    &wroot,
+                    &gate_studio,
+                    &gate_task,
+                    state,
+                    &spec,
+                )
+            })
+            .await?,
+        )
     };
     let built = commands::build(
         &caller,
@@ -706,7 +749,7 @@ fn deliver(
 }
 
 #[allow(clippy::too_many_arguments)]
-fn cast(
+async fn cast(
     stage: &Stage,
     env: &Env,
     dir: &Path,
@@ -721,14 +764,13 @@ fn cast(
     if backlot_model::state::actor_task(&caller.role).is_none() && caller.role != "writer" {
         let task = caller.task.clone().unwrap_or_default();
         let state = crate::cli::load(dir)?;
-        let driver = crate::remote_git::driver_for(
-            state.studio.as_ref(),
-            crate::driver::shared_git(),
-            Some(&stage.client),
-        );
         let wroot = crate::remote_git::work_base(state.studio.as_ref(), dir)
             .unwrap_or_else(|| dir.to_path_buf());
-        crate::range::check_dependencies_with(&*driver, &wroot, &caller.studio, &state, &task)?;
+        let studio = caller.studio.clone();
+        git_gate(stage, &state, move |driver, state| {
+            crate::range::check_dependencies_with(driver, &wroot, &studio, state, &task)
+        })
+        .await?;
     }
     run_build(
         stage,

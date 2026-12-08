@@ -18,6 +18,14 @@ v0.1.20), see [hc-tui's changelog](https://github.com/followcat/hc-tui/blob/main
 
 - Role prompts no longer tell directors or other roles to approve permission prompts or escalate them with free-form asks, and answering a prompt no longer leaves that stale ASKS row behind.
 
+## 0.6.42 — 2026-12-08
+
+### Fixed
+
+- Devin studio roles may run every `backlot` command without a prompt, like roles on claude, cursor, cmd and cline. Before, Devin's judge stopped `backlot progress`, `guide` and `deliver` as outward sends, and the director had to escalate each stop to the person. backlot still refuses what a role may not do, and Hollywood keeps its narrow set.
+- `studio park` and `studio unpark` now work through a backlot server (`--server`, and a TUI connected to a server core). Before, a committed switch to a parked studio in such a TUI failed with "not available through the server yet" and the rest card kept saying `waking producer…`; a refused wake now shows `wake failed: <reason>` on the card, and Enter retries.
+- An actor in a machine studio (`studio new --machine`) can deliver again. The hub ran the delivery's git range check inline on its single-threaded runtime, so the check's `machine.exec` could not be sent before the 120 s client timeout: the delivery was refused with `has no work area` for a work area that existed, and every other role request waited meanwhile. The check, and a cast's dependency check, now run off that thread.
+
 ## 0.6.41 — 2026-12-08
 
 ### Fixed
