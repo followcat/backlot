@@ -328,11 +328,31 @@ fn fields_with_paths(
 /// R14: the appendix an experimental studio adds to each role's
 /// prompt — research-level process guidance on top of the shared
 /// one. A standard studio appends nothing, so its rendered prompts
-/// stay byte-identical.
-fn mode_guidance(kind: RoleKind, state: &StudioState) -> &'static str {
+/// stay byte-identical. A supervision audit runs under an actor key but
+/// reviews rather than builds, so `audit` gives it the reviewer's
+/// guidance instead of the builder's.
+fn mode_guidance(kind: RoleKind, audit: bool, state: &StudioState) -> &'static str {
     use backlot_model::event::StudioMode;
     if state.studio.as_ref().map(|s| s.mode) != Some(StudioMode::Experimental) {
         return "";
+    }
+    if audit {
+        return concat!(
+            "\n## Experimental production\n",
+            "\n",
+            "This studio runs in `experimental` mode: you audit a\n",
+            "research result, so the question is whether the evidence\n",
+            "supports the conclusion. Look for multiple comparisons\n",
+            "and cherry-picked runs, an evaluation window reused across\n",
+            "variants, data leakage between train and evaluation, and\n",
+            "survivorship bias. Check both directions: a conclusion\n",
+            "stronger than its evidence, and a hypothesis declared\n",
+            "failed without a run that shows the code path fired and\n",
+            "the sample was large enough. Rerun what is cheap to rerun;\n",
+            "for expensive runs compare the logs and artifact hashes.\n",
+            "A finding without a location or a reproduction is advice\n",
+            "for the report, not a blocking finding.\n",
+        );
     }
     match kind {
         RoleKind::Producer => concat!(
@@ -373,7 +393,15 @@ fn mode_guidance(kind: RoleKind, state: &StudioState) -> &'static str {
             "criteria a delivery can actually be checked against —\n",
             "numbers, outputs, behaviors — not aspirations.\n",
         ),
-        RoleKind::Supervisor => "",
+        RoleKind::Supervisor => concat!(
+            "\n## Experimental production\n",
+            "\n",
+            "This studio runs in `experimental` mode. When a role\n",
+            "consults you on a research question, weigh the evidence\n",
+            "rather than the framing: name the competing explanation\n",
+            "the asker has not ruled out, and the cheapest run that\n",
+            "would tell them apart.\n",
+        ),
         RoleKind::Actor => concat!(
             "\n## Experimental production\n",
             "\n",
@@ -553,7 +581,7 @@ fn prompt_parts(
         fields,
         recast,
         active_recast,
-        mode: mode_guidance(start.kind, state),
+        mode: mode_guidance(start.kind, audit, state),
         house,
         canonical_work,
         orientation_hash_input,
