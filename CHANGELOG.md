@@ -10,6 +10,8 @@ v0.1.20), see [hc-tui's changelog](https://github.com/followcat/hc-tui/blob/main
 
 ## Unreleased
 
+## 0.6.45 — 2026-12-09
+
 ### Fixed
 
 - A halted studio no longer freezes completely when a delivery is accepted into supervision. The stage tried to cast the supervision audit, the halt refused the cast, and that refusal aborted the studio's whole pass on every tick: queued messages stayed undelivered, machine roles got `hub unreachable` (exit 75) for every request, and rate-limit and stall attentions were never cleared. The audit now waits for the halt to lift, as it already did for an unsigned design.
