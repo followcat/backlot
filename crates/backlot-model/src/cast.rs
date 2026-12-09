@@ -74,6 +74,24 @@ pub struct CastSettings {
     /// Opening design gate policy (`required` or `off`).
     #[serde(default, skip_serializing_if = "DesignGate::is_off")]
     pub design_gate: DesignGate,
+    /// Optional studio default per-check timeout in seconds (`1..=3600`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub check_timeout_s: Option<u64>,
+    /// Optional opt-in for verification hooks to auto-allow safe commands.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub verify_auto_allow: bool,
+}
+
+/// Minimum allowed value for `check_timeout_s` (1 second).
+pub const MIN_CHECK_TIMEOUT_S: u64 = 1;
+/// Maximum allowed value for `check_timeout_s` (1 hour).
+pub const MAX_CHECK_TIMEOUT_S: u64 = 3600;
+/// Fallback default check timeout in seconds when neither check nor studio sets one.
+pub const DEFAULT_CHECK_TIMEOUT_S: u64 = 600;
+
+/// Check that an optional `check_timeout_s` value is unset or within `1..=3600`.
+pub fn validate_check_timeout_s(value: Option<u64>) -> bool {
+    value.is_none_or(|v| (MIN_CHECK_TIMEOUT_S..=MAX_CHECK_TIMEOUT_S).contains(&v))
 }
 
 impl CastSettings {
@@ -109,6 +127,8 @@ impl CastSettings {
             max_actors: cfg.max_actors,
             push: cfg.push.clone(),
             design_gate: cfg.design_gate,
+            check_timeout_s: cfg.check_timeout_s,
+            verify_auto_allow: cfg.verify_auto_allow,
         })
     }
 
@@ -150,6 +170,8 @@ impl CastSettings {
             && self.push.protect_tags == other.push.protect_tags
             && self.push.protect_default_branch == other.push.protect_default_branch
             && self.design_gate == other.design_gate
+            && self.check_timeout_s == other.check_timeout_s
+            && self.verify_auto_allow == other.verify_auto_allow
     }
 
     /// The `studio.cast` event that records these settings, with the
@@ -171,6 +193,8 @@ impl CastSettings {
             max_actors: self.max_actors,
             push: self.push.clone(),
             design_gate: self.design_gate,
+            check_timeout_s: self.check_timeout_s,
+            verify_auto_allow: self.verify_auto_allow,
             card,
         }
     }
@@ -232,6 +256,11 @@ pub fn check_runnable(state: &StudioState, new: &CastSettings) -> Result<(), Ref
     if !crate::park::validate_park_after_s(new.park_after_s) {
         return Err(Refusal::CastBadParkAfter {
             seconds: new.park_after_s,
+        });
+    }
+    if !validate_check_timeout_s(new.check_timeout_s) {
+        return Err(Refusal::CastBadCheckTimeout {
+            seconds: new.check_timeout_s.unwrap_or(0),
         });
     }
     // A studio with no actor slot can never cast: the cap is a real

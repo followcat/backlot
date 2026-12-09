@@ -47,7 +47,7 @@ fn check_cast_and_runners(
     // be the stage's first attention otherwise. Declared checks need
     // one repository (D10) — a workspace or a no-git studio has none
     // to detach a check worktree from.
-    crate::checks::declarations(&cast.check_env, &cast.checks)?;
+    crate::checks::declarations(&cast.check_env, &cast.checks, cast.check_timeout_s)?;
     if !cast.checks.is_empty() && disallow_checks {
         return Err(Fail::refused(
             "[[checks]] need a single git repository — a workspace or no-git studio cannot run them",

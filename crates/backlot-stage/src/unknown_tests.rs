@@ -55,6 +55,8 @@ fn seed_studio(dir: &Path, title: &str) {
         check_env: Vec::new(),
         checks: Vec::new(),
         task_budget_s: None,
+        check_timeout_s: None,
+        verify_auto_allow: false,
         limits: Default::default(),
         max_actors: default_max_actors(),
         push: Default::default(),

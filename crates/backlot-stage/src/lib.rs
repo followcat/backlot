@@ -22,6 +22,7 @@ mod ask_answer;
 pub(crate) mod catalog_doc;
 mod check_cmd;
 mod check_env;
+mod check_subset;
 mod checkrun;
 mod checks;
 mod checks_preflight;

@@ -214,6 +214,8 @@ fn queued_message(dir: &Path) {
             check_env: Vec::new(),
             checks: Vec::new(),
             task_budget_s: None,
+            check_timeout_s: None,
+            verify_auto_allow: false,
             limits: Default::default(),
             max_actors: backlot_model::event::default_max_actors(),
             push: Default::default(),

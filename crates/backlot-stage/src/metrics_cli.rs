@@ -164,7 +164,7 @@ fn is_remote_studio(events: &[Event]) -> bool {
         .unwrap_or(false)
 }
 
-/// Stream a whole `signals.jsonl` line by line (never `signals::tail`'s 16 KB cap)
+/// Results accumulated while streaming `signals.jsonl` line by line.
 struct StreamedSignals {
     counts: CallTurnCounts,
     activity: usize,

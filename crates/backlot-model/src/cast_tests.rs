@@ -542,3 +542,118 @@ fn park_after_s_validates_diffs_and_round_trips() {
     let rendered = cast::to_toml(&off);
     assert!(rendered.contains("[idle]\npark_after_s = 0"), "{rendered}");
 }
+
+#[test]
+fn check_timeout_s_and_verify_auto_allow_validate_diff_and_round_trip() {
+    let state = replay(&base_events());
+    let base_cast = base();
+    assert_eq!(base_cast.check_timeout_s, None);
+    assert!(!base_cast.verify_auto_allow);
+    assert!(cast::validate_check_timeout_s(None));
+    assert!(!cast::validate_check_timeout_s(Some(0)));
+    assert!(!cast::validate_check_timeout_s(Some(3601)));
+
+    for seconds in [1_u64, 600, 3600] {
+        let mut next = base_cast.clone();
+        next.check_timeout_s = Some(seconds);
+        assert_eq!(
+            validate(&state, &new_ev("user", next.event_kind(None))),
+            Ok(()),
+            "{seconds}"
+        );
+    }
+    for seconds in [0_u64, 3601] {
+        let mut bad = base_cast.clone();
+        bad.check_timeout_s = Some(seconds);
+        assert_eq!(
+            validate(&state, &new_ev("user", bad.event_kind(None))),
+            Err(Refusal::CastBadCheckTimeout { seconds }),
+            "{seconds}"
+        );
+        let mut bad_created = studio_kind();
+        if let EventKind::StudioCreated {
+            check_timeout_s, ..
+        } = &mut bad_created
+        {
+            *check_timeout_s = Some(seconds);
+        }
+        assert_eq!(
+            validate(
+                &StudioState::default(),
+                &new_ev("user", bad_created.clone())
+            ),
+            Err(Refusal::CastBadCheckTimeout { seconds }),
+            "{seconds}"
+        );
+        // Existing studio returns StudioExists before validating check_timeout_s.
+        assert_eq!(
+            validate(&state, &new_ev("user", bad_created)),
+            Err(Refusal::StudioExists),
+            "{seconds}"
+        );
+    }
+
+    let mut next = base_cast.clone();
+    next.check_timeout_s = Some(120);
+    next.verify_auto_allow = true;
+    assert_eq!(
+        validate(&state, &new_ev("user", next.event_kind(None))),
+        Ok(())
+    );
+    let lines = cast::diff(&base_cast, &next).lines();
+    assert!(
+        lines.iter().any(|l| l == "check_timeout_s none → 120"),
+        "{lines:?}"
+    );
+    assert!(
+        lines.iter().any(|l| l == "verify_auto_allow false → true"),
+        "{lines:?}"
+    );
+
+    let default_toml = cast::to_toml(&base_cast);
+    assert!(!default_toml.contains("check_timeout_s"), "{default_toml}");
+    assert!(
+        !default_toml.contains("verify_auto_allow"),
+        "{default_toml}"
+    );
+    let custom_toml = cast::to_toml(&next);
+    assert!(
+        custom_toml.contains("check_timeout_s = 120"),
+        "{custom_toml}"
+    );
+    assert!(
+        custom_toml.contains("verify_auto_allow = true"),
+        "{custom_toml}"
+    );
+
+    // Unset values omit keys in JSON and deserialize cleanly from legacy JSON.
+    let legacy_json = serde_json::to_string(&studio_kind()).unwrap();
+    assert!(!legacy_json.contains("check_timeout_s"), "{legacy_json}");
+    assert!(!legacy_json.contains("verify_auto_allow"), "{legacy_json}");
+    let round: EventKind = serde_json::from_str(&legacy_json).unwrap();
+    assert_eq!(round, studio_kind());
+
+    let cast_json = serde_json::to_string(&base_cast).unwrap();
+    assert!(!cast_json.contains("check_timeout_s"), "{cast_json}");
+    assert!(!cast_json.contains("verify_auto_allow"), "{cast_json}");
+    let parsed_cast: CastSettings = serde_json::from_str(&cast_json).unwrap();
+    assert_eq!(parsed_cast, base_cast);
+
+    let cast_kind = base_cast.event_kind(None);
+    let cast_kind_json = serde_json::to_string(&cast_kind).unwrap();
+    assert!(
+        !cast_kind_json.contains("check_timeout_s"),
+        "{cast_kind_json}"
+    );
+    assert!(
+        !cast_kind_json.contains("verify_auto_allow"),
+        "{cast_kind_json}"
+    );
+    let round_cast_kind: EventKind = serde_json::from_str(&cast_kind_json).unwrap();
+    assert_eq!(round_cast_kind, cast_kind);
+
+    let next_kind = next.event_kind(None);
+    let next_kind_json = serde_json::to_string(&next_kind).unwrap();
+    let round_next_kind: EventKind = serde_json::from_str(&next_kind_json).unwrap();
+    assert_eq!(round_next_kind, next_kind);
+}

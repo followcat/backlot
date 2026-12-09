@@ -309,6 +309,7 @@ pub enum Cmd {
     /// inside the caller's work area without appending to `events.jsonl`.
     CheckRun {
         name: Option<String>,
+        subset: Vec<String>,
     },
     StudioCoach {
         muted: bool,

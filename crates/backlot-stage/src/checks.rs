@@ -19,8 +19,8 @@ use crate::cli::Fail;
 pub struct CastCheck {
     pub name: String,
     pub run: String,
-    #[serde(default = "default_timeout_s")]
-    pub timeout_s: u64,
+    #[serde(default)]
+    pub timeout_s: Option<u64>,
     #[serde(default)]
     pub expect: Option<String>,
     #[serde(default)]
@@ -42,10 +42,6 @@ pub fn parse_checks_file(path: &Path) -> Result<Vec<CastCheck>, Fail> {
     let parsed: ChecksFile = toml::from_str(&text)
         .map_err(|e| Fail::usage(format!("bad checks file {}: {e}", path.display())))?;
     Ok(parsed.checks)
-}
-
-fn default_timeout_s() -> u64 {
-    600
 }
 
 fn compile_expect(pattern: &str) -> Result<regex::Regex, regex::Error> {
@@ -77,7 +73,11 @@ fn env_ok(name: &str) -> bool {
 }
 
 /// Validate a single check stanza with the given [`CheckOrigin`].
-pub fn validate_one_check(check: &CastCheck, origin: CheckOrigin) -> Result<CheckDecl, Fail> {
+pub fn validate_one_check(
+    check: &CastCheck,
+    origin: CheckOrigin,
+    default_timeout_s: Option<u64>,
+) -> Result<CheckDecl, Fail> {
     if !name_ok(&check.name) {
         return Err(Fail::usage(format!(
             "check name '{}' must match [a-z0-9_-]+",
@@ -100,12 +100,16 @@ pub fn validate_one_check(check: &CastCheck, origin: CheckOrigin) -> Result<Chec
             check.name
         )));
     }
-    if check.timeout_s == 0 {
-        return Err(Fail::usage(format!(
-            "check '{}' timeout_s must be at least 1",
-            check.name
-        )));
-    }
+    let timeout_s = match check.timeout_s {
+        Some(0) => {
+            return Err(Fail::usage(format!(
+                "check '{}' timeout_s must be at least 1",
+                check.name
+            )));
+        }
+        Some(v) => v,
+        None => default_timeout_s.unwrap_or(backlot_model::cast::DEFAULT_CHECK_TIMEOUT_S),
+    };
     if check.min_matches == Some(0) {
         return Err(Fail::usage(format!(
             "check '{}' min_matches must be at least 1",
@@ -135,7 +139,7 @@ pub fn validate_one_check(check: &CastCheck, origin: CheckOrigin) -> Result<Chec
     Ok(CheckDecl {
         name: check.name.clone(),
         run: check.run.clone(),
-        timeout_s: check.timeout_s,
+        timeout_s,
         expect: check.expect.clone(),
         min_matches: check.min_matches,
         origin,
@@ -147,6 +151,7 @@ pub fn declarations_with_origin(
     check_env: &[String],
     checks: &[CastCheck],
     origin: CheckOrigin,
+    default_timeout_s: Option<u64>,
 ) -> Result<(Vec<String>, Vec<CheckDecl>), Fail> {
     let mut names = BTreeSet::new();
     let mut decls = Vec::with_capacity(checks.len());
@@ -157,7 +162,7 @@ pub fn declarations_with_origin(
                 check.name
             )));
         }
-        decls.push(validate_one_check(check, origin)?);
+        decls.push(validate_one_check(check, origin, default_timeout_s)?);
     }
     for name in check_env {
         if !env_ok(name) {
@@ -173,8 +178,9 @@ pub fn declarations_with_origin(
 pub fn declarations(
     check_env: &[String],
     checks: &[CastCheck],
+    default_timeout_s: Option<u64>,
 ) -> Result<(Vec<String>, Vec<CheckDecl>), Fail> {
-    declarations_with_origin(check_env, checks, CheckOrigin::Cast)
+    declarations_with_origin(check_env, checks, CheckOrigin::Cast, default_timeout_s)
 }
 
 /// Check captured stdout+stderr against `expect` and `min_matches`.

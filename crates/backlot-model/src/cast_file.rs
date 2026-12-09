@@ -21,6 +21,12 @@ pub fn to_toml(s: &CastSettings) -> String {
     if let Some(budget) = s.task_budget_s {
         let _ = writeln!(out, "task_budget_s = {budget}");
     }
+    if let Some(timeout_s) = s.check_timeout_s {
+        let _ = writeln!(out, "check_timeout_s = {timeout_s}");
+    }
+    if s.verify_auto_allow {
+        let _ = writeln!(out, "verify_auto_allow = true");
+    }
     if !s.check_env.is_empty() {
         let _ = writeln!(out, "check_env = {}", array(&s.check_env));
     }

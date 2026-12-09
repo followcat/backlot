@@ -67,6 +67,12 @@ pub struct StudioConfig {
     /// Opening design gate policy; absent on old logs reads as `Off`.
     #[serde(default, skip_serializing_if = "DesignGate::is_off")]
     pub design_gate: DesignGate,
+    /// Optional studio default per-check timeout in seconds (`1..=3600`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub check_timeout_s: Option<u64>,
+    /// Optional opt-in for verification hooks to auto-allow safe commands.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub verify_auto_allow: bool,
     /// The machine the studio's roles run on (B4). `None` — the default
     /// and every ledger written before B4 — is the hub. A named machine
     /// launches its role terminals there and addresses them

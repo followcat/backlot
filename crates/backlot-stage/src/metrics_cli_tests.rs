@@ -1157,7 +1157,7 @@ fn economy_render_handles_billions_tokens_and_five_figure_costs_within_100_cols(
     assert!(out.contains("$12345/$54321"), "{out}");
     assert!(out.contains("$66666"), "{out}");
     assert!(
-        out.contains("note: 3 usage record(s) not attributed to a wake"),
+        out.contains("note: 3 signal/usage record(s) not attributed to a wake"),
         "{out}"
     );
     assert!(out.contains("note: cost covers 1/2 priced tasks"), "{out}");

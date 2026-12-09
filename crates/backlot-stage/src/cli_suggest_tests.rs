@@ -56,6 +56,8 @@ fn studio_created(repo: &str) -> EventKind {
         check_env: Vec::new(),
         checks: Vec::new(),
         task_budget_s: None,
+        check_timeout_s: None,
+        verify_auto_allow: false,
         limits: BTreeMap::new(),
         max_actors: backlot_model::event::default_max_actors(),
         push: Default::default(),

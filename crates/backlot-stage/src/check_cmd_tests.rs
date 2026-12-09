@@ -466,3 +466,390 @@ timeout_s = 30
     assert!(msg_dir.contains("work area"), "{msg_dir}");
     let _ = Path::new(&scratch.dir.as_ref());
 }
+
+#[test]
+fn check_run_subset_quotes_metacharacters_literally() {
+    let (scratch, env) = setup_studio(
+        r#"
+[[checks]]
+name = "echoarg"
+run = "printf '[%s]\\n'"
+timeout_s = 30
+"#,
+    );
+    let work = work_area(&scratch, "t1");
+    let before_events = event_count(&scratch);
+
+    let out = run(
+        &[
+            "check-run".into(),
+            "echoarg".into(),
+            "--as".into(),
+            "actor-t1-c1".into(),
+            "--".into(),
+            "a;touch pwned1".into(),
+            "b|cat".into(),
+            "$(touch pwned2)".into(),
+            "it's ok".into(),
+            "two words".into(),
+        ],
+        &env,
+    )
+    .expect("quoted subset arguments must run cleanly");
+
+    assert_eq!(event_count(&scratch), before_events);
+    assert!(!work.join("pwned1").exists(), "shell ; executed");
+    assert!(!work.join("pwned2").exists(), "shell $() executed");
+    assert!(out.contains("[a;touch pwned1]"), "{out}");
+    assert!(out.contains("[b|cat]"), "{out}");
+    assert!(out.contains("[$(touch pwned2)]"), "{out}");
+    assert!(out.contains("[it's ok]"), "{out}");
+    assert!(out.contains("[two words]"), "{out}");
+}
+
+#[test]
+fn check_run_subset_inserts_before_trailing_dash_and_refuses_rustc_flags() {
+    let (scratch, env) = setup_studio(
+        r#"
+[[checks]]
+name = "passthrough"
+run = "echo prefix -- suffix"
+timeout_s = 30
+
+[[checks]]
+name = "clippylike"
+run = "echo clippy -- -D warnings"
+timeout_s = 30
+
+[[checks]]
+name = "clippylong"
+run = "echo clippy -- --deny warnings"
+timeout_s = 30
+"#,
+    );
+    let _work = work_area(&scratch, "t1");
+
+    let out = run(
+        &[
+            "check-run".into(),
+            "passthrough".into(),
+            "--as".into(),
+            "actor-t1-c1".into(),
+            "--".into(),
+            "my_case".into(),
+            "other_case".into(),
+        ],
+        &env,
+    )
+    .expect("subset before trailing -- must pass");
+    assert!(out.contains("prefix my_case other_case -- suffix"), "{out}");
+
+    let err = match run(
+        &[
+            "check-run".into(),
+            "clippylike".into(),
+            "--as".into(),
+            "actor-t1-c1".into(),
+            "--".into(),
+            "pkg".into(),
+        ],
+        &env,
+    ) {
+        Err(Fail::Refused(msg)) => msg,
+        other => panic!("expected Fail::Refused on trailing -D flags, got {other:?}"),
+    };
+    assert!(
+        err.contains("--") || err.contains("rustc") || err.contains("-D"),
+        "{err}"
+    );
+
+    let err = run(
+        &[
+            "check-run".into(),
+            "clippylong".into(),
+            "--as".into(),
+            "actor-t1-c1".into(),
+            "--".into(),
+            "pkg".into(),
+        ],
+        &env,
+    );
+    assert!(matches!(err, Err(Fail::Refused(_))), "{err:?}");
+
+    for lint_cmd in [
+        "echo clippy -- --warn clippy::all",
+        "echo clippy -- --allow=warnings",
+        "echo clippy -- --forbid unsafe_code",
+    ] {
+        let res = crate::check_subset::build_command(lint_cmd, &["pkg".into()], &scratch.dir);
+        assert!(matches!(res, Err(Fail::Refused(_))), "{lint_cmd}: {res:?}");
+    }
+}
+
+#[test]
+fn check_run_subset_rejects_empty_limit_control_bare_and_compound() {
+    let (scratch, env) = setup_studio(
+        r#"
+[[checks]]
+name = "echoarg"
+run = "printf '%s\\n'"
+timeout_s = 30
+
+[[checks]]
+name = "compound"
+run = "echo a && echo b"
+timeout_s = 30
+"#,
+    );
+    let _work = work_area(&scratch, "t1");
+
+    // Bare `backlot check-run -- <cmd>` remains refused as a usage error.
+    let err = run(
+        &[
+            "check-run".into(),
+            "--as".into(),
+            "actor-t1-c1".into(),
+            "--".into(),
+            "echo".into(),
+            "hi".into(),
+        ],
+        &env,
+    );
+    assert!(matches!(err, Err(Fail::Usage(_))), "{err:?}");
+
+    // Empty subset after `--` is rejected as a usage error.
+    let err = run(
+        &[
+            "check-run".into(),
+            "echoarg".into(),
+            "--as".into(),
+            "actor-t1-c1".into(),
+            "--".into(),
+        ],
+        &env,
+    );
+    assert!(matches!(err, Err(Fail::Usage(_))), "{err:?}");
+
+    // Unknown check with subset stays refused.
+    let err = run(
+        &[
+            "check-run".into(),
+            "nope".into(),
+            "--as".into(),
+            "actor-t1-c1".into(),
+            "--".into(),
+            "foo".into(),
+        ],
+        &env,
+    );
+    assert!(matches!(err, Err(Fail::Refused(_))), "{err:?}");
+
+    // > 64 subset arguments refused.
+    let mut over = vec![
+        "check-run".into(),
+        "echoarg".into(),
+        "--as".into(),
+        "actor-t1-c1".into(),
+        "--".into(),
+    ];
+    for i in 0..65 {
+        over.push(format!("arg{i}"));
+    }
+    let err = run(&over, &env);
+    assert!(matches!(err, Err(Fail::Refused(_))), "{err:?}");
+
+    // Control characters refused.
+    for bad_ctl in ["bad\narg", "bad\rarg", "bad\0arg"] {
+        let err = run(
+            &[
+                "check-run".into(),
+                "echoarg".into(),
+                "--as".into(),
+                "actor-t1-c1".into(),
+                "--".into(),
+                bad_ctl.into(),
+            ],
+            &env,
+        );
+        assert!(matches!(err, Err(Fail::Refused(_))), "{bad_ctl:?}: {err:?}");
+    }
+
+    // Compound shell commands with subset refused with a clear message.
+    let err = match run(
+        &[
+            "check-run".into(),
+            "compound".into(),
+            "--as".into(),
+            "actor-t1-c1".into(),
+            "--".into(),
+            "sub".into(),
+        ],
+        &env,
+    ) {
+        Err(Fail::Refused(msg)) => msg,
+        other => panic!("expected Fail::Refused on compound check, got {other:?}"),
+    };
+    assert!(err.contains("compound") && err.contains("subset"), "{err}");
+    for cmd in [
+        "echo a; echo b",
+        "echo a | cat",
+        "echo a > out.txt",
+        "cat < in.txt",
+        "echo `id`",
+        "echo $(id)",
+    ] {
+        let res = crate::check_subset::build_command(cmd, &["sub".into()], &scratch.dir);
+        assert!(
+            matches!(&res, Err(Fail::Refused(m)) if m.contains("compound") && m.contains("subset")),
+            "{cmd}: {res:?}"
+        );
+    }
+
+    // Defensive guard in check_cmd::run refuses nameless check with subset args.
+    let err = crate::check_cmd::run(
+        &crate::args::Common {
+            role: Some("actor-t1-c1".into()),
+            ..Default::default()
+        },
+        &env,
+        &scratch.dir,
+        None,
+        &["sub".into()],
+    );
+    assert!(matches!(err, Err(Fail::Refused(_))), "{err:?}");
+
+    // Relative work_area works via canonical_root and still refuses `..`.
+    let rel_ok = crate::check_subset::build_command("echo", &[".".into()], Path::new("."))
+        .expect("relative work_area `.` must canonicalize cleanly");
+    assert_eq!(rel_ok, "echo '.'");
+    let rel_err = crate::check_subset::build_command("echo", &["..".into()], Path::new("."));
+    assert!(matches!(rel_err, Err(Fail::Refused(_))), "{rel_err:?}");
+}
+
+#[test]
+fn check_run_subset_rejects_escape_flags_and_path_escapes_while_allowing_work_area() {
+    let (scratch, env) = setup_studio(
+        r#"
+[[checks]]
+name = "echoarg"
+run = "printf '%s\\n'"
+timeout_s = 30
+"#,
+    );
+    let work = work_area(&scratch, "t1");
+    fs::create_dir_all(work.join("tests")).unwrap();
+    fs::write(work.join("tests/case.rs"), "// test\n").unwrap();
+
+    // Valid in-workarea relative path and normal flags pass.
+    let ok_out = run(
+        &[
+            "check-run".into(),
+            "echoarg".into(),
+            "--as".into(),
+            "actor-t1-c1".into(),
+            "--".into(),
+            "tests/case.rs".into(),
+            "-Itests".into(),
+            "-p".into(),
+            "backlot-stage".into(),
+            "--test-threads=1".into(),
+        ],
+        &env,
+    )
+    .expect("in-workarea relative path must pass");
+    assert!(ok_out.contains("tests/case.rs"), "{ok_out}");
+    assert!(ok_out.contains("-Itests"), "{ok_out}");
+
+    // Escape flags and attached/equals variants must be refused.
+    for bad in [
+        vec!["-c", "id"],
+        vec!["--command", "id"],
+        vec!["--command=id"],
+        vec!["--exec", "id"],
+        vec!["--exec=id"],
+        vec!["-exec", "id"],
+        vec!["-exec=id"],
+        vec!["--confcutdir=/tmp"],
+        vec!["-o", "x"],
+        vec!["-ox=1"],
+        vec!["--override-ini=x"],
+        vec!["--manifest-path=Cargo.toml"],
+        vec!["--target-dir=/tmp"],
+        vec!["--config=foo"],
+        vec!["-Zpanic"],
+        vec!["--eval=1"],
+        vec!["-cid"],
+        vec!["-eid"],
+        vec!["/etc/passwd"],
+        vec!["../outside"],
+        vec!["~/secret"],
+        vec!["~"],
+        vec!["--rootdir=/tmp"],
+        vec!["--rootdir", "/tmp"],
+        vec!["--rootdir=../outside"],
+        vec!["--rootdir/outside"],
+        vec!["-C/outside"],
+        vec!["-f/outside/Makefile"],
+        vec!["-p../outside"],
+        vec!["-r/outside"],
+        vec!["-I~/secret"],
+        vec!["-I~"],
+        vec!["-rf/outside"],
+        vec!["-rf~/secret"],
+        vec!["-p.."],
+        vec!["-rf.."],
+        vec!["-α.."],
+        vec!["-C/outside=foo"],
+        vec!["-p..=foo"],
+        vec!["--flag=-C/outside"],
+        vec!["--flag=-p.."],
+        vec!["--flag=~/secret"],
+        vec!["tests/../../outside"],
+        vec![".."],
+    ] {
+        let mut argv = vec![
+            "check-run".into(),
+            "echoarg".into(),
+            "--as".into(),
+            "actor-t1-c1".into(),
+            "--".into(),
+        ];
+        argv.extend(bad.iter().map(|s| (*s).to_string()));
+        let err = run(&argv, &env);
+        assert!(matches!(err, Err(Fail::Refused(_))), "for {bad:?}: {err:?}");
+    }
+
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink("/etc", work.join("escape_link")).unwrap();
+        std::os::unix::fs::symlink("/etc", work.join("-escape_link")).unwrap();
+        std::os::unix::fs::symlink("/etc", work.join("--escape_link")).unwrap();
+        for tok in [
+            "escape_link/passwd",
+            "-fescape_link/passwd",
+            "-fescape_link",
+            "-rfescape_link",
+            "-αescape_link",
+            "-fescape_link=foo",
+            "-escape_link",
+            "--escape_link",
+            "--flag=-escape_link",
+        ] {
+            let err = run(
+                &[
+                    "check-run".into(),
+                    "echoarg".into(),
+                    "--as".into(),
+                    "actor-t1-c1".into(),
+                    "--".into(),
+                    tok.into(),
+                ],
+                &env,
+            );
+            assert!(
+                matches!(err, Err(Fail::Refused(_))),
+                "symlink escape {tok}: {err:?}"
+            );
+        }
+    }
+}

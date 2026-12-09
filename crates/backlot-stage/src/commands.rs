@@ -131,6 +131,10 @@ pub(crate) struct CastFile {
     pub(crate) push: CastPush,
     #[serde(default)]
     pub(crate) design_gate: Option<DesignGate>,
+    #[serde(default)]
+    pub(crate) check_timeout_s: Option<u64>,
+    #[serde(default)]
+    pub(crate) verify_auto_allow: bool,
 }
 
 /// Read and validate a `--cast` file — the same checks `studio new`
@@ -249,6 +253,9 @@ pub(crate) fn read_cast(path: &Path) -> Result<CastFile, Fail> {
     // A zero budget flags every cast the tick it lands.
     if cast.task_budget_s == Some(0) {
         return Err(Fail::usage("task_budget_s must be at least 1"));
+    }
+    if !backlot_model::cast::validate_check_timeout_s(cast.check_timeout_s) {
+        return Err(Fail::usage("check_timeout_s must be between 1 and 3600"));
     }
     // A zero cap seats nobody — a runner is either limited by a real
     // number or absent and unlimited.
@@ -699,7 +706,8 @@ pub(crate) fn build_studio_new(
     }
     let has_members = !members.is_empty() || !new_repos.is_empty();
     let cast = read_cast(&cast_file.expect("non-interactive parses require --cast"))?;
-    let (check_env, checks) = crate::checks::declarations(&cast.check_env, &cast.checks)?;
+    let (check_env, checks) =
+        crate::checks::declarations(&cast.check_env, &cast.checks, cast.check_timeout_s)?;
     if has_members && !checks.is_empty() {
         return Err(Fail::refused(
             "[[checks]] need a single git repository — a workspace or no-git studio cannot run them",
@@ -801,6 +809,8 @@ pub(crate) fn build_studio_new(
                 design_gate: cast
                     .design_gate
                     .unwrap_or_else(DesignGate::default_for_new_studio),
+                check_timeout_s: cast.check_timeout_s,
+                verify_auto_allow: cast.verify_auto_allow,
                 machine,
             },
             by,
