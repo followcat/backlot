@@ -68,12 +68,15 @@ pub(crate) fn audit_actor(state: &StudioState, cast: &ActorIdentity) -> ActorIde
 
 fn format_audit_acceptance(
     dir: &Path,
-    members: &[String],
-    no_git: bool,
+    state: &StudioState,
     target: &Task,
     pending: &PendingSupervision,
     audit_id: &str,
 ) -> String {
+    let (members, no_git) = state
+        .studio
+        .as_ref()
+        .map_or((&[][..], false), |s| (s.members.as_slice(), s.no_git));
     let delivery = target.deliveries.iter().find(|d| d.n == pending.delivery);
     let commits = delivery
         .map(|d| d.commits.as_str())
@@ -129,6 +132,22 @@ fn format_audit_acceptance(
         out.push_str("\n## Target acceptance criteria\n\n");
         out.push_str(acc_body.trim_end());
         out.push('\n');
+    }
+    let ev = crate::review_delta::format_stage_evidence(dir, state, target, pending);
+    let delta =
+        crate::review_delta::format_rework_delta(state, dir, target, pending.delivery, true);
+    for sec in [
+        Some(ev.as_str()),
+        delta.as_ref().map(|d| d.markdown.as_str()),
+    ]
+    .into_iter()
+    .flatten()
+    {
+        if !sec.trim().is_empty() {
+            out.push('\n');
+            out.push_str(sec.trim_end());
+            out.push('\n');
+        }
     }
     if !rep_body.trim().is_empty() || !report_rel.is_empty() {
         out.push_str(
@@ -213,13 +232,7 @@ fn start_audit(
         return Ok(false);
     };
     let audit_id_preview = format!("t{}", audit_id_hint + 1);
-    let members = state
-        .studio
-        .as_ref()
-        .map(|s| s.members.as_slice())
-        .unwrap_or(&[]);
-    let no_git = state.studio.as_ref().is_some_and(|s| s.no_git);
-    let body = format_audit_acceptance(dir, members, no_git, target, pending, &audit_id_preview);
+    let body = format_audit_acceptance(dir, state, target, pending, &audit_id_preview);
     let temp = TempAcceptanceFile::write(&body)?;
 
     let target_owned = target_id.to_string();

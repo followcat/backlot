@@ -10,6 +10,12 @@ v0.1.20), see [hc-tui's changelog](https://github.com/followcat/hc-tui/blob/main
 
 ## Unreleased
 
+### Changed
+
+- Rework reviews are scoped to what changed. A director's `delivered` notice for delivery 2 or later now carries a `Rework delta` section: the commit range since the previous delivery, the files it touched, and the findings still open. When the director already accepted the previous delivery, the notice says so and asks only for those findings to be verified. A supervisor's audit brief gets the same delta plus a factual `Stage-verified evidence` section (stage check results with their logs, and the delivery's diff stat), and the audit prompt adds sampling rules so passing check suites are not re-run.
+- Directors are told not to poll `backlot status` after accepting a supervised delivery: the stage now sends a `supervision-passed` notice when the audit passes. Studios upgrading keep their old passes quiet; only passes recorded after the upgrade send the notice.
+- Actors keep rework history linear (new commits on top of the delivered ones, no amend or rebase), so the delta is exact.
+
 ## 0.6.47 — 2026-12-09
 
 ### Fixed

@@ -87,6 +87,14 @@ A `[backlot]` dispatch from the producer is your cue.
   delivery from here with a plain `git show <commit>` or
   `git diff <a> <b>` — no `-C`, no `cd` — and read its report
   with your file-reading tool.
+- **Scoped `d >= 2` delta review:** rework `delivered` notices append a
+  `## Rework delta` section (`d(n-1)..dn`, touched files, and open
+  findings). Focus your review on that delta — verify open findings
+  closed, read the new commits, and check callers/siblings where those
+  edits reach rather than re-reviewing unchanged `d1` code from scratch.
+  If the notice carries `Fast path: director already accepted d<n>`,
+  only verify the remaining open supervision findings and touched hunks
+  before recording your verdict.
 - Keep to the rework cap; at the cap the call goes to the producer.
 - A `stalled` notice means look at the screen file it names before
   acting.
@@ -271,6 +279,11 @@ a readonly audit task under the supervisor's identity:
   `rebase`, `cherry-pick`) and dependent casts stay held while the task is
   `pending_supervision`. Merge only after supervision finishes with `pass`
   (or `supervision skipped` / overruled dispute).
+- **Do not poll `backlot status`:** once you accept a supervised
+  delivery, stay idle or work on other tasks — never poll `backlot status`
+  waiting for audit completion. The stage sends a `supervision-passed`
+  notice when supervision passes (unblocking integration and dependent
+  casts), or a `supervision` notice if it asks for changes.
 - **If `changes-requested`:** concrete blocking findings return to the
   actor as rework (and count against `rework_cap`). If you disagree once
   with a `changes-requested` audit verdict before a newer delivery lands,

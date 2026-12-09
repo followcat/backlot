@@ -1671,7 +1671,7 @@ fn state_with_gate(design_gate: backlot_model::event::DesignGate) -> StudioState
 #[test]
 fn actor_template_and_render_stay_byte_identical_across_design_gates() {
     let raw = template(RoleKind::Actor);
-    assert_eq!(raw.len(), 6454, "actor.md size drifted");
+    assert_eq!(raw.len(), 6731, "actor.md size drifted");
     assert!(raw.contains(
         "Before `backlot deliver --report <file>` — especially after your session compacted — re-read `{acceptance}` and open again every `Binding: #<seq>` whose exact rule you rely on."
     ));
@@ -1794,7 +1794,7 @@ fn design_gate_off_omits_design_section_byte_identically() {
         (
             RoleKind::Director,
             "director",
-            11579usize,
+            12106usize,
             "`--false-positive` if the alarm was false).\n",
         ),
     ] {
@@ -2492,4 +2492,76 @@ fn director_prompt_advises_instead_of_approving_prompts() {
         "{section}"
     );
     assert!(section.contains("never open a free-form ask"), "{section}");
+}
+
+/// S7-1b A+B prompt and skill rules: supervisor audit evidence/sampling,
+/// director `d >= 2` delta review & no polling, actor linear rework commits,
+/// matching SKILL.md summary, and no unshipped CLI flags.
+#[test]
+fn s7_1b_prompts_and_skill_encode_a_and_b_rules_without_unshipped_flags() {
+    let audit = include_str!("../prompts/supervisor_audit.md");
+    for want in [
+        "Audit evidence and sampling rule",
+        "task.checked",
+        "checks/*.log",
+        "Targeted read-only runs",
+        "100%",
+        ">= 5",
+        ">= 2",
+        "prior supervision audit",
+        "first supervision audit",
+        "full delivery commit range",
+        "Stage-verified evidence (factual)",
+    ] {
+        assert!(audit.contains(want), "supervisor_audit.md misses {want}");
+    }
+
+    let director = template(RoleKind::Director);
+    for want in [
+        "Scoped `d >= 2` delta review",
+        "## Rework delta",
+        "Fast path: director already accepted",
+        "Do not poll `backlot status`",
+        "supervision-passed",
+    ] {
+        assert!(director.contains(want), "director.md misses {want}");
+    }
+
+    let actor = template(RoleKind::Actor);
+    for want in [
+        "Keep rework (`d >= 2`) history linear",
+        "git commit --amend",
+        "git rebase",
+    ] {
+        assert!(actor.contains(want), "actor.md misses {want}");
+    }
+
+    let skill = include_str!("../../../skills/backlot/SKILL.md");
+    for want in [
+        "Linear `d >= 2` rework commits",
+        "Scoped `d >= 2` delta review",
+        "No post-accept polling",
+        "Supervisor audit evidence & sampling",
+        "supervision-passed",
+        "prior supervision audit",
+        "first supervision audit",
+        "full delivery commit range",
+        "Stage-verified evidence (factual)",
+    ] {
+        assert!(skill.contains(want), "SKILL.md misses {want}");
+    }
+
+    for (name, doc) in [
+        ("supervisor_audit.md", audit),
+        ("director.md", director),
+        ("actor.md", actor),
+        ("SKILL.md", skill),
+    ] {
+        for forbidden in ["--full", "--verbose", "--follow-ups", "check-run --"] {
+            assert!(
+                !doc.contains(forbidden),
+                "{name} contains unshipped CLI flag `{forbidden}`"
+            );
+        }
+    }
 }

@@ -6,7 +6,9 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use backlot_model::event::{CANNOT_RESUME, Cause, EventKind, TaskStateChange, Verdict};
+use backlot_model::event::{
+    AuditVerdict, CANNOT_RESUME, Cause, EventKind, TaskStateChange, Verdict,
+};
 use backlot_model::state::{Attention, Message, StudioState, apply, replay};
 use backlot_model::testkit::*;
 
@@ -1072,4 +1074,486 @@ fn an_over_budget_raise_notices_director_and_producer() {
             assert!(n.body.contains(want), "body misses {want}: {}", n.body);
         }
     }
+}
+
+/// Passing supervision emits one `supervision-passed` notice to the
+/// reviewer (`director`), dedups across replay via `review_sent`,
+/// ignores superseded passes, links report paths without inlining
+/// report bodies, and leaves producer hold behavior untouched.
+#[test]
+fn supervision_passed_emits_once_and_dedups_across_replay() {
+    let dir = TestDir::new("backlot-supervision-passed");
+    std::fs::create_dir_all(dir.join("reports")).unwrap();
+    std::fs::write(
+        dir.join("reports/audit-t1-d1.md"),
+        "SECRET_AUDIT_BODY\ndetails\n",
+    )
+    .unwrap();
+
+    let mut base = base_events();
+    base.push(ev(4, "director", task_created("t2", "feature", 1)));
+    let mut state = state_with(
+        &base,
+        vec![
+            ("director", cast("t1", "actor-a", "a")),
+            ("director", cast("t2", "actor-b", "b")),
+            ("actor-t1-c1", delivered("t1", 1, "a", 1)),
+            (
+                "director",
+                reviewed_supervised("t1", 1, Verdict::Accepted, vec![]),
+            ),
+            ("stage", task_created("audit-t1-d1", "audit", 1)),
+            (
+                "stage",
+                EventKind::SupervisionStarted {
+                    task: "t1".into(),
+                    delivery: 1,
+                    review_seq: 8,
+                    audit_task: "audit-t1-d1".into(),
+                },
+            ),
+            (
+                "stage",
+                EventKind::SupervisionVerdict {
+                    task: "audit-t1-d1".into(),
+                    verdict: AuditVerdict::Pass,
+                    report: "reports/audit-t1-d1.md".into(),
+                    findings: vec![],
+                    usage: None,
+                },
+            ),
+        ],
+    );
+
+    let owed = notices::owed(&state, &dir);
+    let passed: Vec<_> = owed
+        .iter()
+        .filter(|n| n.label == "supervision-passed")
+        .collect();
+    assert_eq!(passed.len(), 1, "expected one supervision-passed: {owed:?}");
+    let p = passed[0];
+    assert_eq!(p.to, "director");
+    assert_eq!(p.source_seq, 11);
+    assert!(p.body.contains("t1"), "{}", p.body);
+    assert!(p.body.contains("delivery 1"), "{}", p.body);
+    assert!(p.body.contains("reports/audit-t1-d1.md"), "{}", p.body);
+    assert!(
+        !p.body.contains("SECRET_AUDIT_BODY"),
+        "report body leaked into notice: {}",
+        p.body
+    );
+
+    // Producer routine hold behavior (`Option 3B`) remains untouched: while t2
+    // is still open, t1's factual producer verdict copy still holds.
+    let producer_verdicts: Vec<_> = owed
+        .into_iter()
+        .filter(|n| n.to == "producer" && n.label == "verdict")
+        .collect();
+    assert_eq!(producer_verdicts.len(), 1);
+    let held = crate::producer_inbox::select(&state, &dir, producer_verdicts);
+    assert!(held.queue.is_empty(), "{held:?}");
+    assert_eq!(held.held.len(), 1);
+
+    // Simulated stage restart: once recorded in `messages/`, replay skips it.
+    state
+        .messages
+        .push(queued_notice(20, 11, "supervision-passed", "director"));
+    let after_restart = notices::owed(&state, &dir);
+    assert!(
+        after_restart
+            .iter()
+            .all(|n| n.label != "supervision-passed"),
+        "supervision-passed re-emitted after restart: {after_restart:?}"
+    );
+
+    // A later supervision/delivery/review event supersedes an older pass.
+    let superseded_state = state_with(
+        &base,
+        vec![
+            ("director", cast("t1", "actor-a", "a")),
+            ("actor-t1-c1", delivered("t1", 1, "a", 1)),
+            (
+                "director",
+                reviewed_supervised("t1", 1, Verdict::Accepted, vec![]),
+            ),
+            ("stage", task_created("audit-t1-d1", "audit", 1)),
+            (
+                "stage",
+                EventKind::SupervisionStarted {
+                    task: "t1".into(),
+                    delivery: 1,
+                    review_seq: 8,
+                    audit_task: "audit-t1-d1".into(),
+                },
+            ),
+            (
+                "stage",
+                EventKind::SupervisionVerdict {
+                    task: "audit-t1-d1".into(),
+                    verdict: AuditVerdict::Pass,
+                    report: "reports/audit-t1-d1.md".into(),
+                    findings: vec![],
+                    usage: None,
+                },
+            ),
+            ("actor-t1-c1", delivered("t1", 2, "a", 1)),
+        ],
+    );
+    let superseded_owed = notices::owed(&superseded_state, &dir);
+    assert!(
+        superseded_owed
+            .iter()
+            .all(|n| !(n.label == "supervision-passed" && n.source_seq == 11)),
+        "superseded pass still emitted: {superseded_owed:?}"
+    );
+}
+
+/// A `d >= 2` delivery notice to the director includes `review_delta`
+/// (`for_audit = false`, with the fast-path cue when the director already
+/// accepted `d1`) and keeps linking the report path without inlining it.
+#[test]
+fn d2_delivery_notice_includes_review_delta_and_fast_path_without_inlining_report() {
+    // Case A: director accepted d1, supervision asked for changes -> d2 fast path.
+    let dir = TestDir::new("backlot-d2-delta-fast");
+    std::fs::create_dir_all(dir.join("reports")).unwrap();
+    std::fs::write(dir.join("reports/t1-d1.md"), "SECRET_D1_REPORT\n").unwrap();
+    std::fs::write(dir.join("reports/t1-d2.md"), "SECRET_D2_REPORT\n").unwrap();
+
+    let state = state_with(
+        &base_events(),
+        vec![
+            ("director", cast("t1", "actor-a", "a")),
+            ("actor-t1-c1", delivered("t1", 1, "a", 1)),
+            (
+                "director",
+                reviewed_supervised("t1", 1, Verdict::Accepted, vec![]),
+            ),
+            ("stage", task_created("audit-t1-d1", "audit", 1)),
+            (
+                "stage",
+                EventKind::SupervisionStarted {
+                    task: "t1".into(),
+                    delivery: 1,
+                    review_seq: 6,
+                    audit_task: "audit-t1-d1".into(),
+                },
+            ),
+            (
+                "stage",
+                EventKind::SupervisionVerdict {
+                    task: "audit-t1-d1".into(),
+                    verdict: AuditVerdict::ChangesRequested,
+                    report: "reports/audit-t1-d1.md".into(),
+                    findings: vec![finding("F_SUP_A", Cause::DeliveryDefect)],
+                    usage: None,
+                },
+            ),
+            ("actor-t1-c1", delivered("t1", 2, "a", 1)),
+        ],
+    );
+    let owed = notices::owed(&state, &dir);
+    let d1 = owed
+        .iter()
+        .find(|n| n.label == "delivered" && n.source_seq == 5)
+        .expect("d1 notice");
+    assert!(
+        !d1.body.contains("## Rework delta"),
+        "d1 should have no delta: {}",
+        d1.body
+    );
+
+    let d2 = owed
+        .iter()
+        .find(|n| n.label == "delivered" && n.source_seq == 10)
+        .expect("d2 notice");
+    assert_eq!(d2.to, "director");
+    for want in [
+        "## Rework delta (d1 -> d2)",
+        "Fast path: director already accepted d1; only remaining findings require verification.",
+        "### Open findings from d1",
+        "F_SUP_A",
+        "- report:",
+        "reports/t1-d2.md",
+    ] {
+        assert!(d2.body.contains(want), "d2 misses {want}: {}", d2.body);
+    }
+    for secret in ["SECRET_D1_REPORT", "SECRET_D2_REPORT"] {
+        assert!(
+            !d2.body.contains(secret),
+            "report body {secret} leaked into d2 notice: {}",
+            d2.body
+        );
+    }
+
+    // Case B: director rejected d1 -> d2 delta without fast path.
+    let rejected = state_with(
+        &base_events(),
+        vec![
+            ("director", cast("t1", "actor-a", "a")),
+            ("actor-t1-c1", delivered("t1", 1, "a", 1)),
+            (
+                "director",
+                reviewed(
+                    "t1",
+                    1,
+                    Verdict::ChangesRequested,
+                    vec![finding("F_DIR_1", Cause::DeliveryDefect)],
+                ),
+            ),
+            ("actor-t1-c1", delivered("t1", 2, "a", 1)),
+        ],
+    );
+    let rej_d2 = notices::owed(&rejected, &dir)
+        .into_iter()
+        .find(|n| n.label == "delivered" && n.source_seq == 7)
+        .expect("rejected d2 notice");
+    assert!(rej_d2.body.contains("## Rework delta (d1 -> d2)"));
+    assert!(rej_d2.body.contains("F_DIR_1"));
+    assert!(!rej_d2.body.contains("Fast path: director already accepted"));
+}
+
+/// Upgrading an existing studio with historic `SupervisionStep::Passed`
+/// events records `supervision-passed-horizon` at `state.last_seq`,
+/// keeping historic passes quiet while post-horizon passes still emit.
+#[test]
+fn supervision_passed_horizon_upgrades_existing_studio_without_replaying_historic_passes() {
+    let dir = TestDir::new("backlot-sup-pass-upgrade");
+    std::fs::write(dir.join("events.jsonl"), "").unwrap();
+
+    let mut base = base_events();
+    base.push(ev(4, "director", task_created("t2", "feature", 1)));
+    let mut state = state_with(
+        &base,
+        vec![
+            ("director", cast("t1", "actor-a", "a")),
+            ("director", cast("t2", "actor-b", "b")),
+            ("actor-t1-c1", delivered("t1", 1, "a", 1)),
+            (
+                "director",
+                reviewed_supervised("t1", 1, Verdict::Accepted, vec![]),
+            ),
+            ("stage", task_created("audit-t1-d1", "audit", 1)),
+            (
+                "stage",
+                EventKind::SupervisionStarted {
+                    task: "t1".into(),
+                    delivery: 1,
+                    review_seq: 8,
+                    audit_task: "audit-t1-d1".into(),
+                },
+            ),
+            (
+                "stage",
+                EventKind::SupervisionVerdict {
+                    task: "audit-t1-d1".into(),
+                    verdict: AuditVerdict::Pass,
+                    report: "reports/audit-t1-d1.md".into(),
+                    findings: vec![],
+                    usage: None,
+                },
+            ),
+        ],
+    );
+
+    let first_owed = notices::owed(&state, &dir);
+    assert!(
+        first_owed.iter().all(|n| n.label != "supervision-passed"),
+        "historic supervision pass replayed on upgrade: {first_owed:?}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(dir.join("supervision-passed-horizon")).unwrap(),
+        "11\n"
+    );
+
+    for (seq, by, kind) in [
+        (12, "actor-t2-c1", delivered("t2", 1, "b", 1)),
+        (
+            13,
+            "director",
+            reviewed_supervised("t2", 1, Verdict::Accepted, vec![]),
+        ),
+        (14, "stage", task_created("audit-t2-d1", "audit", 1)),
+        (
+            15,
+            "stage",
+            EventKind::SupervisionStarted {
+                task: "t2".into(),
+                delivery: 1,
+                review_seq: 13,
+                audit_task: "audit-t2-d1".into(),
+            },
+        ),
+        (
+            16,
+            "stage",
+            EventKind::SupervisionVerdict {
+                task: "audit-t2-d1".into(),
+                verdict: AuditVerdict::Pass,
+                report: "reports/audit-t2-d1.md".into(),
+                findings: vec![],
+                usage: None,
+            },
+        ),
+    ] {
+        apply(&mut state, &ev(seq, by, kind));
+    }
+
+    let next_owed = notices::owed(&state, &dir);
+    let passed: Vec<_> = next_owed
+        .iter()
+        .filter(|n| n.label == "supervision-passed")
+        .collect();
+    assert_eq!(passed.len(), 1, "expected post-horizon pass: {next_owed:?}");
+    assert_eq!(passed[0].source_seq, 16);
+    assert_eq!(passed[0].to, "director");
+    assert_eq!(
+        std::fs::read_to_string(dir.join("supervision-passed-horizon")).unwrap(),
+        "11\n",
+        "horizon moved"
+    );
+}
+
+/// A fresh studio writes `0` to `supervision-passed-horizon` before any
+/// supervision pass exists, so its very first pass emits.
+#[test]
+fn supervision_passed_horizon_fresh_studio_writes_zero_and_emits_first_pass() {
+    let dir = TestDir::new("backlot-sup-pass-fresh");
+    std::fs::write(dir.join("events.jsonl"), "").unwrap();
+
+    let mut state = state_with(
+        &base_events(),
+        vec![
+            ("director", cast("t1", "actor-a", "a")),
+            ("actor-t1-c1", delivered("t1", 1, "a", 1)),
+            (
+                "director",
+                reviewed_supervised("t1", 1, Verdict::Accepted, vec![]),
+            ),
+            ("stage", task_created("audit-t1-d1", "audit", 1)),
+            (
+                "stage",
+                EventKind::SupervisionStarted {
+                    task: "t1".into(),
+                    delivery: 1,
+                    review_seq: 6,
+                    audit_task: "audit-t1-d1".into(),
+                },
+            ),
+        ],
+    );
+
+    let _ = notices::owed(&state, &dir);
+    assert_eq!(
+        std::fs::read_to_string(dir.join("supervision-passed-horizon")).unwrap(),
+        "0\n"
+    );
+
+    apply(
+        &mut state,
+        &ev(
+            9,
+            "stage",
+            EventKind::SupervisionVerdict {
+                task: "audit-t1-d1".into(),
+                verdict: AuditVerdict::Pass,
+                report: "reports/audit-t1-d1.md".into(),
+                findings: vec![],
+                usage: None,
+            },
+        ),
+    );
+
+    let owed = notices::owed(&state, &dir);
+    assert!(
+        owed.iter()
+            .any(|n| n.label == "supervision-passed" && n.source_seq == 9),
+        "first supervision pass suppressed: {owed:?}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(dir.join("supervision-passed-horizon")).unwrap(),
+        "0\n",
+        "horizon moved"
+    );
+}
+
+/// Restarting reads an existing `supervision-passed-horizon` unchanged,
+/// suppressing `seq <= horizon` and emitting `seq > horizon`.
+#[test]
+fn supervision_passed_horizon_restart_preserves_existing_file_and_gates_by_seq() {
+    let dir = TestDir::new("backlot-sup-pass-restart");
+    std::fs::write(dir.join("events.jsonl"), "").unwrap();
+    std::fs::write(dir.join("supervision-passed-horizon"), "11\n").unwrap();
+
+    let mut base = base_events();
+    base.push(ev(4, "director", task_created("t2", "feature", 1)));
+    let state = state_with(
+        &base,
+        vec![
+            ("director", cast("t1", "actor-a", "a")),
+            ("director", cast("t2", "actor-b", "b")),
+            ("actor-t1-c1", delivered("t1", 1, "a", 1)),
+            (
+                "director",
+                reviewed_supervised("t1", 1, Verdict::Accepted, vec![]),
+            ),
+            ("stage", task_created("audit-t1-d1", "audit", 1)),
+            (
+                "stage",
+                EventKind::SupervisionStarted {
+                    task: "t1".into(),
+                    delivery: 1,
+                    review_seq: 8,
+                    audit_task: "audit-t1-d1".into(),
+                },
+            ),
+            (
+                "stage",
+                EventKind::SupervisionVerdict {
+                    task: "audit-t1-d1".into(),
+                    verdict: AuditVerdict::Pass,
+                    report: "reports/audit-t1-d1.md".into(),
+                    findings: vec![],
+                    usage: None,
+                },
+            ),
+            ("actor-t2-c1", delivered("t2", 1, "b", 1)),
+            (
+                "director",
+                reviewed_supervised("t2", 1, Verdict::Accepted, vec![]),
+            ),
+            ("stage", task_created("audit-t2-d1", "audit", 1)),
+            (
+                "stage",
+                EventKind::SupervisionStarted {
+                    task: "t2".into(),
+                    delivery: 1,
+                    review_seq: 13,
+                    audit_task: "audit-t2-d1".into(),
+                },
+            ),
+            (
+                "stage",
+                EventKind::SupervisionVerdict {
+                    task: "audit-t2-d1".into(),
+                    verdict: AuditVerdict::Pass,
+                    report: "reports/audit-t2-d1.md".into(),
+                    findings: vec![],
+                    usage: None,
+                },
+            ),
+        ],
+    );
+
+    let owed = notices::owed(&state, &dir);
+    let passed: Vec<_> = owed
+        .iter()
+        .filter(|n| n.label == "supervision-passed")
+        .collect();
+    assert_eq!(passed.len(), 1, "expected only post-horizon pass: {owed:?}");
+    assert_eq!(passed[0].source_seq, 16);
+    assert_eq!(
+        std::fs::read_to_string(dir.join("supervision-passed-horizon")).unwrap(),
+        "11\n",
+        "horizon moved"
+    );
 }
