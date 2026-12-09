@@ -138,6 +138,7 @@ mod members;
 mod members_ops;
 mod metrics_cli;
 mod metrics_digest_render;
+mod metrics_economy_render;
 mod metrics_render;
 mod metrics_tokens_render;
 mod migrate;

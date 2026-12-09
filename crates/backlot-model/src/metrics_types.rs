@@ -8,10 +8,11 @@ use crate::event::Event;
 use crate::hollywood::HollywoodEvent;
 
 use super::token_types::{AggregateTokensMetrics, RoleUsageLine, StudioTokensMetrics, TokenPrice};
+use super::wakes::{WakeReason, WakeReasonBucket};
 use super::{DesignMetrics, SupervisionMetrics};
 
 /// Schema version for `MetricsReport` JSON output.
-pub const METRICS_SCHEMA_VERSION: u32 = 1;
+pub const METRICS_SCHEMA_VERSION: u32 = 2;
 
 /// Read-only input for `compute_metrics`.
 #[derive(Debug, Clone)]
@@ -143,6 +144,10 @@ pub struct StudioMetrics {
     pub calls: Option<StudioCallsMetrics>,
     /// `None` when usage files are unavailable (e.g. a remote machine studio).
     pub tokens: Option<StudioTokensMetrics>,
+    /// Wake-reason attribution across signal and usage records.
+    pub wakes: Option<StudioWakesMetrics>,
+    /// End-to-end economy across tasks accepted within the window.
+    pub accepted_tasks: Option<AcceptedTasksEconomy>,
 }
 
 /// Cross-studio aggregate metrics document.
@@ -176,6 +181,50 @@ pub struct AggregateMetrics {
     pub calls: Option<AggregateCallsMetrics>,
     /// `None` when no studio has available usage files.
     pub tokens: Option<AggregateTokensMetrics>,
+    /// Merged wake-reason attribution across studios with available logs.
+    pub wakes: Option<StudioWakesMetrics>,
+    /// Pooled accepted-task economy across studios with available logs.
+    pub accepted_tasks: Option<AcceptedTasksEconomy>,
+}
+
+/// Per-studio or cross-studio wake attribution breakdown.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct StudioWakesMetrics {
+    pub by_reason: BTreeMap<WakeReason, WakeReasonBucket>,
+    pub total: WakeReasonBucket,
+    pub unattributed_records: u64,
+}
+
+/// Percentile and mean distribution summary for an accepted-task stage metric.
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+pub struct MetricDist {
+    pub samples: usize,
+    pub p50: Option<u64>,
+    pub p90: Option<u64>,
+    pub mean: Option<f64>,
+    pub total: Option<u64>,
+}
+
+/// Per-stage call, token, and cost distributions across accepted tasks.
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+pub struct EconomyStageSummary {
+    pub llm_calls: MetricDist,
+    pub tool_calls: MetricDist,
+    pub total_tokens: MetricDist,
+    pub cost_micros_usd: MetricDist,
+}
+
+/// Pooled end-to-end economy across non-audit tasks accepted inside the window.
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+pub struct AcceptedTasksEconomy {
+    pub samples: usize,
+    pub deliveries_mean: Option<f64>,
+    pub accepted_with_follow_ups: usize,
+    pub total: EconomyStageSummary,
+    pub build: EconomyStageSummary,
+    pub director_review: EconomyStageSummary,
+    pub supervision_audit: EconomyStageSummary,
+    pub verdict_overhead: EconomyStageSummary,
 }
 
 /// Delivery, review, and early-task quality metrics.

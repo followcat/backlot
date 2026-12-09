@@ -355,7 +355,7 @@ fn metrics_table_fits_100_cols_and_json_matches_ledger_read_only() {
 
     let json_raw = ok(&env, "metrics --studio acme-shop --since 48h --json");
     let v: serde_json::Value = serde_json::from_str(&json_raw).unwrap();
-    assert_eq!(v["schema_version"], 1);
+    assert_eq!(v["schema_version"], 2);
     assert_eq!(v["unknown_events_skipped"], 1);
     assert_eq!(v["studios"].as_array().unwrap().len(), 1);
     let s = &v["studios"][0];
@@ -759,4 +759,410 @@ fn metrics_calls_streams_full_signals_and_marks_remote_unavailable() {
             line.chars().count()
         );
     }
+}
+
+#[test]
+fn metrics_streams_wakes_and_accepted_economy_end_to_end() {
+    use backlot_model::event::ActorIdentity;
+
+    let (scratch, mut env) = scratch();
+    let now = now_ms();
+    let old_ts = now - 2 * 3_600_000;
+    let in_win = now - 600_000;
+
+    let mut studio_created = studio_ev(1, old_ts, "Acme", "/home/user/acme", Vec::new());
+    if let EventKind::StudioCreated { roles, .. } = &mut studio_created.kind {
+        roles.producer = ActorIdentity {
+            runner: "agy".into(),
+            runner_version: None,
+            model: "unpriced-m".into(),
+            effort: None,
+            permission_profile: "standard".into(),
+        };
+    }
+
+    let role_start_ev = |seq: u64, ts: u64, role: &str, runner: &str, model: &str, sid: &str| {
+        evt(
+            seq,
+            ts,
+            "stage",
+            EventKind::RoleStarted {
+                role: role.into(),
+                terminal: None,
+                actor: Some(ActorIdentity {
+                    runner: runner.into(),
+                    runner_version: None,
+                    model: model.into(),
+                    effort: None,
+                    permission_profile: "standard".into(),
+                }),
+                session_id: Some(sid.into()),
+                reason: None,
+                prompt_hash: None,
+            },
+        )
+    };
+
+    let events = vec![
+        studio_created,
+        evt(2, old_ts + 50, "director", task_created("t1", "feature", 1)),
+        evt(3, old_ts + 100, "director", cast("t1", "actor-a", "a")),
+        role_start_ev(4, old_ts + 150, "actor-t1-c1", "cmd", "priced-m", "s-a1"),
+        role_start_ev(5, in_win + 50, "director", "cmd", "priced-m", "s-dir"),
+        role_start_ev(6, in_win + 60, "producer", "agy", "unpriced-m", "s-prod"),
+        evt(7, in_win + 100, "actor", delivered("t1", 1, "a", 1)),
+        evt(
+            8,
+            in_win + 120,
+            "stage",
+            EventKind::MessageQueued {
+                to: "director".into(),
+                file: Some("t1-d1.md".into()),
+                purpose: Some("review".into()),
+                source_seq: Some(7),
+                about: None,
+                for_role: None,
+                prompt: None,
+            },
+        ),
+        evt(
+            9,
+            in_win + 130,
+            "stage",
+            EventKind::MessageDelivered { target: 8 },
+        ),
+        evt(
+            10,
+            in_win + 200,
+            "director",
+            reviewed("t1", 1, Verdict::Accepted, Vec::new()),
+        ),
+    ];
+    let acme_dir = crate::store::studio_dir(&scratch.dir, "acme-shop");
+    write_events(&acme_dir, &events, None);
+
+    let write_role_file = |role: &str, file: &str, body: &str| {
+        let path = acme_dir.join("roles").join(role).join(file);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, body).unwrap();
+    };
+
+    // actor-t1-c1 has pre-window signals & usage (included in accepted_tasks lifecycle)
+    // plus in-window signals & legacy usage (omitting llm_calls).
+    write_role_file(
+        "actor-t1-c1",
+        "signals.jsonl",
+        &format!(
+            concat!(
+                "{{\"ts_ms\":{t1},\"event\":\"UserPromptSubmit\"}}\n",
+                "{{\"ts_ms\":{t2},\"event\":\"UserPromptSubmit\",\"invocation\":1}}\n",
+                "{{\"ts_ms\":{t3},\"event\":\"PreToolUse\",\"is_status\":true}}\n",
+                "{{\"ts_ms\":{t4},\"event\":\"PreToolUse\"}}\n",
+                "{{\"ts_ms\":{t5},\"event\":\"UserPromptSubmit\",\"invocation\":2}}\n",
+                "{{\"ts_ms\":{t6},\"event\":\"PreToolUse\"}}\n"
+            ),
+            t1 = old_ts + 160,
+            t2 = old_ts + 170,
+            t3 = old_ts + 180,
+            t4 = old_ts + 190,
+            t5 = in_win + 80,
+            t6 = in_win + 90,
+        ),
+    );
+    write_role_file(
+        "actor-t1-c1",
+        "usage.jsonl",
+        &format!(
+            concat!(
+                "{{\"ts_ms\":{u1},\"session\":\"s-a1\",\"model\":\"priced-m\",\"input_tokens\":1000,\"output_tokens\":200,\"llm_calls\":4}}\n",
+                "{{\"ts_ms\":{u2},\"session\":\"s-a1\",\"model\":\"priced-m\",\"input_tokens\":500,\"output_tokens\":100}}\n"
+            ),
+            u1 = old_ts + 200,
+            u2 = in_win + 95,
+        ),
+    );
+    write_role_file(
+        "director",
+        "signals.jsonl",
+        &format!(
+            "{{\"ts_ms\":{},\"event\":\"PreToolUse\",\"is_status\":true}}\n",
+            in_win + 140
+        ),
+    );
+    write_role_file(
+        "director",
+        "usage.jsonl",
+        &format!(
+            "{{\"ts_ms\":{},\"session\":\"s-dir\",\"model\":\"priced-m\",\"input_tokens\":200,\"output_tokens\":50,\"llm_calls\":1}}\n",
+            in_win + 150
+        ),
+    );
+    // Producer uses unpriced model -> cost_micros_usd must stay null / '-' cleanly.
+    write_role_file(
+        "producer",
+        "usage.jsonl",
+        &format!(
+            "{{\"ts_ms\":{},\"session\":\"s-prod\",\"model\":\"unpriced-m\",\"input_tokens\":300,\"output_tokens\":40,\"llm_calls\":2}}\n",
+            in_win + 70
+        ),
+    );
+
+    // Remote studio alongside local studio.
+    let mut remote_created = studio_ev(1, in_win, "Remote", "/home/user/remote", Vec::new());
+    if let EventKind::StudioCreated { machine, .. } = &mut remote_created.kind {
+        *machine = Some("host-b".into());
+    }
+    write_events(
+        &crate::store::studio_dir(&scratch.dir, "remote-box"),
+        &[remote_created],
+        None,
+    );
+
+    let cfg_home = scratch.files.join("cfg");
+    fs::create_dir_all(cfg_home.join("backlot")).unwrap();
+    fs::write(
+        cfg_home.join("backlot/config.toml"),
+        "[prices.\"cmd/priced-m\"]\ninput = 2\noutput = 4\n",
+    )
+    .unwrap();
+    env.vars.insert(
+        "XDG_CONFIG_HOME".into(),
+        cfg_home.to_string_lossy().into_owned(),
+    );
+
+    // 1. Full window JSON: v1 keys + wakes + accepted_tasks + remote nulls.
+    let all_json: serde_json::Value =
+        serde_json::from_str(&ok(&env, "metrics --all --json")).unwrap();
+    assert_eq!(all_json["schema_version"], 2);
+    assert!(all_json["all"]["calls"].is_object());
+    assert!(all_json["all"]["tokens"].is_object());
+    assert!(all_json["all"]["quality"].is_object());
+
+    let acme_wakes = &all_json["studios"][0]["wakes"];
+    assert_eq!(
+        acme_wakes["by_reason"]["dispatch_build"]["status_tool_calls"],
+        1
+    );
+    assert_eq!(acme_wakes["by_reason"]["dispatch_build"]["tool_calls"], 3);
+    assert_eq!(acme_wakes["by_reason"]["dispatch_build"]["llm_calls"], 3);
+    assert_eq!(acme_wakes["by_reason"]["role_start"]["llm_calls"], 2);
+    assert_eq!(acme_wakes["by_reason"]["review_d1"]["status_tool_calls"], 1);
+    assert_eq!(acme_wakes["by_reason"]["role_start"]["unpriced_records"], 1);
+    assert!(acme_wakes["by_reason"]["role_start"]["cost_micros_usd"].is_null());
+
+    let eco = &all_json["all"]["accepted_tasks"];
+    assert_eq!(eco["samples"], 1);
+    assert_eq!(eco["deliveries_mean"], 1.0);
+    assert_eq!(eco["build"]["total_tokens"]["p50"], 1800);
+    assert_eq!(eco["build"]["tool_calls"]["p50"], 3);
+    assert_eq!(eco["director_review"]["total_tokens"]["p50"], 250);
+
+    // Remote studio must report null for wakes & accepted_tasks.
+    let remote_studio = all_json["studios"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["studio"] == "remote-box")
+        .unwrap();
+    assert!(remote_studio["wakes"].is_null());
+    assert!(remote_studio["accepted_tasks"].is_null());
+
+    // 2. `--since 1h` narrows calls/tokens, while accepted_tasks keeps pre-window usage (1800).
+    let win_json: serde_json::Value =
+        serde_json::from_str(&ok(&env, "metrics --studio acme-shop --since 1h --json")).unwrap();
+    assert_eq!(
+        win_json["studios"][0]["tokens"]["total"]["input_tokens"],
+        1000
+    );
+    assert_eq!(win_json["studios"][0]["calls"]["total"]["tool_calls"], 2);
+    assert_eq!(win_json["studios"][0]["calls"]["total"]["turns"], 0);
+    assert_eq!(
+        win_json["all"]["accepted_tasks"]["build"]["total_tokens"]["p50"],
+        1800
+    );
+
+    // 3. Text output contains both economy tables, remote note, and <=100 cols.
+    let all_text = ok(&env, "metrics --all");
+    assert!(
+        all_text.contains("wakes by reason (cost covers priced records only):"),
+        "{all_text}"
+    );
+    assert!(
+        all_text.contains("accepted task economy (build + review + audit):"),
+        "{all_text}"
+    );
+    assert!(all_text.contains("role_start"), "{all_text}");
+    assert!(all_text.contains("director_review"), "{all_text}");
+    assert!(
+        all_text.contains("note: remote studio wake/economy logs unavailable on hub"),
+        "{all_text}"
+    );
+    let role_start_line = all_text
+        .lines()
+        .find(|l| l.starts_with("role_start "))
+        .expect("role_start row");
+    assert!(role_start_line.contains(" - "), "{role_start_line}");
+    assert!(!role_start_line.contains("$0"), "{role_start_line}");
+    let expected_economy = concat!(
+        "wakes by reason (cost covers priced records only):\n",
+        "reason               wakes     llm    tool   stat   coal     ctx      cost    unp\n",
+        "dispatch_build           1       3       3      1      0     500   $0.0042      0\n",
+        "review_d1                1       1       1      1      0     200   $0.0006      0\n",
+        "role_start               2       2       0      0      0     150         -      1\n",
+        "total                    4       6       4      2      0     333   $0.0048      1\n",
+        "\n",
+        "accepted task economy (build + review + audit):\n",
+        "samples: 1, deliveries_mean: 1.00\n",
+        "stage             llm(p50/p90)  tool(p50/p90)  tok(p50/p90)    cost(p50/p90)  cost-tot\n",
+        "total                      4/4            4/4     2.0k/2.0k  $0.0048/$0.0048   $0.0048\n",
+        "build                      3/3            3/3     1.8k/1.8k  $0.0042/$0.0042   $0.0042\n",
+        "director_review            1/1            1/1       250/250  $0.0006/$0.0006   $0.0006\n",
+        "supervision_audit            -            0/0           0/0                -         -\n",
+        "verdict_overhead             -            0/0           0/0                -         -\n",
+        "note: remote studio wake/economy logs unavailable on hub\n",
+    );
+    assert!(
+        all_text.contains(expected_economy),
+        "economy output mismatch:\n{all_text}"
+    );
+    for line in all_text.lines() {
+        assert!(
+            line.chars().count() <= 100,
+            "line > 100 chars ({}): {line}",
+            line.chars().count()
+        );
+    }
+
+    let mut no_studio_vars = env.vars.clone();
+    no_studio_vars.remove("BACKLOT_STUDIO");
+    let no_studio_env = crate::cli::Env {
+        vars: no_studio_vars,
+    };
+    let remote_text = ok(&no_studio_env, "metrics --studio remote-box");
+    let wakes_part = remote_text.split("wakes by reason").nth(1).unwrap();
+    assert!(wakes_part.contains("n/a"), "{wakes_part}");
+}
+
+#[test]
+fn economy_render_handles_billions_tokens_and_five_figure_costs_within_100_cols() {
+    use std::collections::BTreeMap;
+
+    use backlot_model::metrics::{
+        AcceptedTasksEconomy, AggregateMetrics, EconomyStageSummary, MetricDist, MetricsReport,
+        StudioMetrics, StudioWakesMetrics, WakeReason, WakeReasonBucket,
+    };
+
+    let big_bucket = WakeReasonBucket {
+        wakes: 12_345,
+        coalesced_events: 999,
+        llm_calls: Some(2_500_000),
+        tool_calls: 15_000_000,
+        status_tool_calls: 123_456,
+        turns: 12_345,
+        input_tokens: 45_000_000_000,
+        output_tokens: 5_000_000_000,
+        cache_read_tokens: 0,
+        cache_write_tokens: 0,
+        mean_context_tokens: Some(45_000_000_000),
+        cost_micros_usd: Some(45_678_000_000),
+        priced_records: 100,
+        unpriced_records: 5,
+    };
+    let mut by_reason = BTreeMap::new();
+    by_reason.insert(WakeReason::SupervisionVerdict, big_bucket.clone());
+    by_reason.insert(
+        WakeReason::Nudge,
+        WakeReasonBucket {
+            wakes: 2,
+            cost_micros_usd: None,
+            llm_calls: None,
+            mean_context_tokens: None,
+            unpriced_records: 2,
+            ..WakeReasonBucket::default()
+        },
+    );
+    let wakes = StudioWakesMetrics {
+        by_reason,
+        total: big_bucket,
+        unattributed_records: 3,
+    };
+    let big_stage = EconomyStageSummary {
+        llm_calls: MetricDist {
+            samples: 2,
+            p50: Some(1_200_000),
+            p90: Some(9_900_000),
+            mean: Some(5_550_000.0),
+            total: Some(11_100_000),
+        },
+        tool_calls: MetricDist {
+            samples: 2,
+            p50: Some(5_000_000),
+            p90: Some(12_000_000),
+            mean: Some(8_500_000.0),
+            total: Some(17_000_000),
+        },
+        total_tokens: MetricDist {
+            samples: 2,
+            p50: Some(25_000_000_000),
+            p90: Some(95_000_000_000),
+            mean: Some(60_000_000_000.0),
+            total: Some(120_000_000_000),
+        },
+        cost_micros_usd: MetricDist {
+            samples: 1,
+            p50: Some(12_345_000_000),
+            p90: Some(54_321_000_000),
+            mean: Some(33_333_000_000.0),
+            total: Some(66_666_000_000),
+        },
+    };
+    let report = MetricsReport {
+        schema_version: 2,
+        since_ms: None,
+        now_ms: 1_000,
+        unknown_events_skipped: 0,
+        studios: vec![StudioMetrics {
+            studio: "s".into(),
+            wakes: None,
+            accepted_tasks: None,
+            ..StudioMetrics::default()
+        }],
+        all: AggregateMetrics {
+            wakes: Some(wakes),
+            accepted_tasks: Some(AcceptedTasksEconomy {
+                samples: 2,
+                deliveries_mean: Some(1.5),
+                accepted_with_follow_ups: 1,
+                total: big_stage.clone(),
+                build: big_stage,
+                director_review: EconomyStageSummary::default(),
+                supervision_audit: EconomyStageSummary::default(),
+                verdict_overhead: EconomyStageSummary::default(),
+            }),
+            ..AggregateMetrics::default()
+        },
+    };
+
+    let out = crate::metrics_render::render_metrics_table(&report, None);
+    for line in out.lines() {
+        assert!(
+            line.chars().count() <= 100,
+            "line > 100 chars ({}): {line}",
+            line.chars().count()
+        );
+        assert!(!line.contains('…'), "line truncated unexpectedly: {line}");
+    }
+    assert!(out.contains("45.0b"), "{out}");
+    assert!(out.contains("$45678"), "{out}");
+    assert!(out.contains("$12345/$54321"), "{out}");
+    assert!(out.contains("$66666"), "{out}");
+    assert!(
+        out.contains("note: 3 usage record(s) not attributed to a wake"),
+        "{out}"
+    );
+    assert!(out.contains("note: cost covers 1/2 priced tasks"), "{out}");
+    assert!(
+        out.contains("note: remote studio wake/economy logs unavailable on hub"),
+        "{out}"
+    );
 }

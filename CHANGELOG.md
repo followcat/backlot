@@ -11,15 +11,20 @@ records backlot's own releases; for the hc-tui releases selectively merged in
 ## Unreleased
 
 ### Added
+
+- `backlot metrics` explains where a studio's agent time goes. Each role wake is attributed to its reason (dispatch, review, rework, supervision verdict, permission prompt, guard trouble, nudge, design round, coalesced digest, role or user mail, role start), and accepted tasks get an economy table: wakes, LLM calls and tokens per stage. LLM calls are now recorded from the runners' turn transcripts, and a role's own `backlot status` calls are tagged in its hook log, so polling shows up in the counts.
 - **Official-`hc` workspace branch probe** (from `hc-tui` #102): when connected to an official `hc` machine without `repository_facts`, the sidebar displays each workspace's Git branch via a read-only `machine.exec` `git rev-parse` probe while leaving non-repositories, `$HOME`, and denied/unsupported exec blank.
 - **Custom command focus env vars & local targeting** (from `hc-tui` #72, #94): `[[keys.command]]` `popup`, `pane`, and `shell` commands, plus persistent floats, receive `HC_FOCUSED_TERMINAL`, `HC_FOCUSED_MACHINE`, `HC_FOCUSED_SPACE`, and `HC_FOCUSED_TAB` (`shell` commands only when referenced, requiring a POSIX shell). `machine = "local"` (for `shell` and non-persistent `popup` commands) runs on the connected core's machine instead of the focused pane's machine — with `--remote`, that is the SSH/core host, not the client computer.
 - **Grouped agent space folding** (from `hc-tui` #78): space headers in the non-studio agents panel can be folded and unfolded to collapse or expand their grouped agents.
 
 ### Changed
+
+- A supervisor's audit of a rework delivery no longer lists the director's findings in its `Rework delta`, so the audit judges the delivery on its own instead of anchoring on the director's review.
 - **Single-line keybind help rows** (from `hc-tui` #74): keybind help overlay rows lay out each keybind and label cleanly on a single row.
-- **Re-formed folder space adoption** (from `hc-tui` #87): adopting a re-formed folder space creates a fresh tab instead of reusing a live previous generation's tab.
 
 ### Fixed
+
+- **Re-formed folder space adoption** (from `hc-tui` #87): adopting a re-formed folder space creates a fresh tab instead of reusing a live previous generation's tab.
 - **Cross-machine Peek keep guard** (from `hc-tui` #77): refuse Peek keep for a terminal on a different machine than the focused one.
 - **Mouse selection hover bleed** (from `hc-tui` #106): suppress `1003` any-event `Moved` hover packets from reaching a pane while a local mouse selection drag is active (preserving both `Shift+drag` and `Alt+drag`).
 

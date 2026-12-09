@@ -26,6 +26,8 @@ pub(crate) struct UsageRecord {
     pub cache_read_tokens: Option<u64>,
     #[serde(default)]
     pub cache_write_tokens: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub llm_calls: Option<u64>,
 }
 
 impl UsageRecord {
@@ -44,6 +46,7 @@ pub(crate) struct TurnUsage {
     pub output_tokens: u64,
     pub cache_read_tokens: Option<u64>,
     pub cache_write_tokens: Option<u64>,
+    pub llm_calls: Option<u64>,
     /// A reader-supplied timestamp that identifies the turn when the runner
     /// can emit more than one stop-like signal for it (agy). `None` keeps the
     /// caller's stop timestamp, which is already turn-stable elsewhere.
@@ -66,6 +69,11 @@ fn parse_record(line: &str) -> Option<UsageRecord> {
         v.as_u64()?;
     }
     if let Some(v) = obj.get("cache_write_tokens")
+        && !v.is_null()
+    {
+        v.as_u64()?;
+    }
+    if let Some(v) = obj.get("llm_calls")
         && !v.is_null()
     {
         v.as_u64()?;
@@ -131,6 +139,7 @@ pub(crate) fn append_turn_usage(
         output_tokens: usage.output_tokens,
         cache_read_tokens: usage.cache_read_tokens,
         cache_write_tokens: usage.cache_write_tokens,
+        llm_calls: usage.llm_calls,
     };
     write_record(&path, record)
 }
