@@ -1817,6 +1817,24 @@ run = "sleep 5"
             ),
         );
 
+        let mut remote_st = store::load_state(&sdir).unwrap();
+        remote_st.studio.as_mut().unwrap().machine = Some("host-a".into());
+        let pend_remote = remote_st.tasks["t1"]
+            .pending_supervision
+            .clone()
+            .expect("pending_supervision before pass");
+        let ev_remote = crate::review_delta::format_stage_evidence(
+            &sdir,
+            &remote_st,
+            &remote_st.tasks["t1"],
+            &pend_remote,
+        );
+        assert!(
+            !ev_remote.contains(&sdir.display().to_string()),
+            "remote studio check log must remain studio-relative:\n{ev_remote}"
+        );
+        assert!(ev_remote.contains(&format!("checks/{deliv_seq}-unit.log")));
+
         let changed = crate::supervisor_review::pass(&sdir, 40_000).unwrap();
         assert!(changed, "supervision audit should spawn");
         let st = store::load_state(&sdir).unwrap();
@@ -1836,9 +1854,14 @@ run = "sleep 5"
             "evidence must sit after acceptance and before builder claims:\n{audit_acc}"
         );
 
+        let unit_local_log = sdir
+            .join(format!("checks/{deliv_seq}-unit.log"))
+            .display()
+            .to_string();
         for needle in [
             "unit",
             "cargo test -p unit",
+            unit_local_log.as_str(),
             &format!("checks/{deliv_seq}-unit.log"),
             "lint",
             "cargo clippy",
@@ -2001,7 +2024,7 @@ run = "sleep 5"
             "F_SUP",
         );
 
-        let (d2_sha, d2_tracked) = commit_on_branch(
+        let (d2_sha, _) = commit_on_branch(
             &repo,
             "work-d1",
             None,
@@ -2013,7 +2036,7 @@ run = "sleep 5"
             &scratch,
             "t1",
             2,
-            &format!("{d1_sha}..{d2_sha}"),
+            &format!("{base_sha}..{d2_sha}"),
             "CLAIMS_D2_MARKER",
         );
 
@@ -2023,15 +2046,12 @@ run = "sleep 5"
                 .expect("rework delta for d2");
         assert!(delta.director_already_accepted);
         let expected_hdr = format!("## Rework delta (d1 -> d2): {d1_sha}..{d2_sha}");
-        let expected_counts = format!(
-            "Changed files (2), untouched tracked files: {}",
-            d2_tracked - 2
-        );
+        let expected_counts = "Changed files (2), untouched delivery files: 1";
         for needle in [
             expected_hdr.as_str(),
             "app.txt",
             "extra.txt",
-            expected_counts.as_str(),
+            expected_counts,
             "### Open findings from d1",
             "F_SUP",
         ] {
@@ -2041,6 +2061,11 @@ run = "sleep 5"
                 delta.markdown
             );
         }
+        assert!(
+            !delta.markdown.contains("keep.txt"),
+            "unrelated repo file must not appear in delta:\n{}",
+            delta.markdown
+        );
         assert!(!delta.markdown.contains("SECRET_DIR_CONCL_D1"));
         assert!(!delta.markdown.contains("Fast path:"));
 
@@ -2071,6 +2096,7 @@ run = "sleep 5"
         assert!(!audit_acc.contains("SECRET_DIR_CONCL_D1"));
         assert!(!audit_acc.contains("SECRET_DIR_CONCL_D2"));
         assert!(!audit_acc.contains("Fast path:"));
+        assert!(!audit_acc.contains("keep.txt"));
     }
 
     #[test]
@@ -2478,5 +2504,143 @@ run = "sleep 5"
             ev_remote.contains("(git diff skipped: non-local or no-git studio)"),
             "{ev_remote}"
         );
+    }
+
+    #[test]
+    fn rework_delta_multimember_new_repo_and_worktree_resolution() {
+        let (scratch, env) = scratch();
+        let (_repo, sdir, _base_sha) = setup_rework_studio(&scratch, &env);
+
+        let ws = scratch.dir.join("ws");
+        let repo_a = ws.join("repo-a");
+        let repo_b = ws.join("repo-b");
+        for (r, keep) in [(&repo_a, "a_keep.txt"), (&repo_b, "b_keep.txt")] {
+            fs::create_dir_all(r).unwrap();
+            git(r, &["init", "-b", "main"]);
+            fs::write(r.join(keep), "keep\n").unwrap();
+            git(r, &["add", "."]);
+            git(r, &["commit", "-m", "init"]);
+        }
+        let a0 = git(&repo_a, &["rev-parse", "HEAD"]).trim().to_string();
+        let b0 = git(&repo_b, &["rev-parse", "HEAD"]).trim().to_string();
+
+        let (a1, _) = commit_on_branch(
+            &repo_a,
+            "work-a",
+            Some(&a0),
+            &[("a_d1.txt", "d1\n")],
+            "a-d1",
+        );
+        append_delivered(
+            &sdir,
+            &scratch,
+            "t1",
+            1,
+            &format!("repo-a:{a0}..{a1}"),
+            "CLAIMS_D1_MULTI",
+        );
+        ok(
+            &env,
+            "review --task t1 --delivery 1 --verdict accepted --conclusion DIR_MULTI_D1 --as director",
+        );
+        super::tick(&scratch.dir, 10_000);
+        let after_d1 = store::load_state(&sdir).unwrap();
+        let _w2 = shared_area(&scratch, "t2");
+        let f_json = write_finding_json(
+            &scratch,
+            "F_MULTI",
+            "missing member b",
+            "cargo test",
+            "expected failure",
+        );
+        let rep = fixture(&scratch, "rep_multi.md", "audit reject multi\n");
+        ok(
+            &env,
+            &format!(
+                "verdict --task t2 --verdict changes-requested --report {rep} --findings {f_json} --as actor-t2-c1"
+            ),
+        );
+        let cand = after_d1.tasks["t1"]
+            .cast
+            .as_ref()
+            .unwrap()
+            .candidate
+            .clone();
+        ok(
+            &env,
+            &format!("cast --task t1 --actor {cand} --as director"),
+        );
+
+        let (a2, _) = commit_on_branch(&repo_a, "work-a", None, &[("a_d2.txt", "d2\n")], "a-d2");
+        let wt_b = sdir.join("work/t1/repo-b");
+        fs::create_dir_all(wt_b.parent().unwrap()).unwrap();
+        git(
+            &repo_b,
+            &["worktree", "add", "-b", "work-b", wt_b.to_str().unwrap()],
+        );
+        fs::write(wt_b.join("b_new.txt"), "new in d2\n").unwrap();
+        git(&wt_b, &["add", "b_new.txt"]);
+        git(&wt_b, &["commit", "-m", "b-d2"]);
+        let b1 = git(&wt_b, &["rev-parse", "HEAD"]).trim().to_string();
+
+        append_delivered(
+            &sdir,
+            &scratch,
+            "t1",
+            2,
+            &format!("repo-a:{a0}..{a2}, repo-b:{b0}..{b1}"),
+            "CLAIMS_D2_MULTI",
+        );
+        ok(
+            &env,
+            "review --task t1 --delivery 2 --verdict accepted --conclusion DIR_MULTI_D2 --as director",
+        );
+
+        let mut state = store::load_state(&sdir).unwrap();
+        state.studio.as_mut().unwrap().members = vec![
+            repo_a.to_string_lossy().into_owned(),
+            repo_b.to_string_lossy().into_owned(),
+        ];
+        let t1 = &state.tasks["t1"];
+        let delta = crate::review_delta::format_rework_delta(&state, &sdir, t1, 2, true)
+            .expect("multi-member rework delta");
+        for needle in [
+            "## Rework delta (d1 -> d2)\n",
+            &format!("### repo-a: `{a1}..{a2}`"),
+            "a_d2.txt",
+            "Changed files (1), untouched delivery files: 1",
+            &format!("### repo-b (new in d2): `{b0}..{b1}`"),
+            "b_new.txt",
+            "Changed files (1), untouched delivery files: 0",
+            "### Open findings from d1",
+            "F_MULTI",
+        ] {
+            assert!(
+                delta.markdown.contains(needle),
+                "expected '{needle}' in multi-member delta:\n{}",
+                delta.markdown
+            );
+        }
+        assert!(!delta.markdown.contains("a_keep.txt"));
+        assert!(!delta.markdown.contains("b_keep.txt"));
+
+        let pending = t1
+            .pending_supervision
+            .as_ref()
+            .expect("pending_supervision");
+        let ev = crate::review_delta::format_stage_evidence(&sdir, &state, t1, pending);
+        for needle in [
+            &format!("[repo-a] `{a0}..{a2}`:"),
+            &format!("[repo-b] `{b0}..{b1}`:"),
+            "a_d1.txt",
+            "a_d2.txt",
+            "b_new.txt",
+        ] {
+            assert!(
+                ev.contains(needle),
+                "expected '{needle}' in multi-member stage evidence:\n{ev}"
+            );
+        }
+        assert!(!ev.contains("commit objects unavailable locally"), "{ev}");
     }
 }
