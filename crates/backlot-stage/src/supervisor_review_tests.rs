@@ -1595,3 +1595,1039 @@ fn unsigned_design_defers_supervision_audit_spawn_until_signed() {
     assert!(st.tasks.contains_key("t2"), "expected audit task t2");
     assert_eq!(st.tasks["t2"].task_kind, "audit");
 }
+
+mod delta_evidence_tests {
+    use std::fs;
+    use std::path::{Path, PathBuf};
+
+    use backlot_model::EventBy;
+    use backlot_model::event::{ActorIdentity, EventKind, UpstreamChange};
+
+    use crate::cli::Env;
+    use crate::cli_testkit::*;
+    use crate::store::{self, Pending, PendingFile};
+
+    const CAST_WITH_CHECKS: &str = r#"
+mode = "standard"
+design_gate = "off"
+rework_cap = 2
+
+[producer]
+runner = "fake"
+model = "model-p"
+effort = "high"
+permission_profile = "standard"
+
+[director]
+runner = "fake"
+model = "model-d"
+effort = "high"
+permission_profile = "standard"
+
+[writer]
+runner = "fake"
+model = "model-w"
+effort = "high"
+permission_profile = "standard"
+
+[supervisor]
+runner = "fake"
+model = "model-s"
+effort = "high"
+permission_profile = "readonly"
+review = "all"
+
+[[candidates]]
+name = "actor-a"
+runner = "fake"
+model = "model-a"
+effort = "high"
+permission_profile = "worktree"
+
+[[checks]]
+name = "unit"
+run = "cargo test -p unit"
+
+[[checks]]
+name = "lint"
+run = "cargo clippy"
+
+[[checks]]
+name = "smoke"
+run = "echo smoke"
+expect = "OK"
+
+[[checks]]
+name = "slow"
+run = "sleep 5"
+"#;
+
+    fn builder_actor() -> ActorIdentity {
+        ActorIdentity {
+            runner: "fake".into(),
+            runner_version: None,
+            model: "model-a".into(),
+            effort: Some("high".into()),
+            permission_profile: "worktree".into(),
+        }
+    }
+
+    fn setup_studio_with_cast(
+        scratch: &Scratch,
+        env: &Env,
+        cast_toml: &str,
+    ) -> (PathBuf, PathBuf, String) {
+        let repo = shared_repo(scratch);
+        fs::write(repo.join("app.txt"), "base\n").unwrap();
+        fs::write(repo.join("keep.txt"), "untouched\n").unwrap();
+        git(&repo, &["add", "."]);
+        git(&repo, &["commit", "-m", "initial"]);
+        let base_sha = git(&repo, &["rev-parse", "HEAD"]);
+
+        let cast = fixture(scratch, "cast.toml", cast_toml);
+        ok(
+            env,
+            &format!(
+                "studio new --title Shop --repo {} --cast {cast}",
+                repo.display()
+            ),
+        );
+        let req = fixture(scratch, "req.md", "# Req\nBuild feature\n");
+        ok(
+            env,
+            &format!("req revise --file {req} --summary init --as producer"),
+        );
+        let acc = fixture(scratch, "acc.md", "Implement app changes.\n");
+        ok(
+            env,
+            &format!(
+                "task new --title BuildApp --kind feature --acceptance-file {acc} --as director"
+            ),
+        );
+        ok(env, "cast --task t1 --actor actor-a --as director");
+        let sdir = store::studio_dir(&scratch.dir, "acme-shop");
+        (repo, sdir, base_sha)
+    }
+
+    fn setup_checked_studio(scratch: &Scratch, env: &Env) -> (PathBuf, PathBuf, String) {
+        setup_studio_with_cast(scratch, env, CAST_WITH_CHECKS)
+    }
+
+    fn setup_rework_studio(scratch: &Scratch, env: &Env) -> (PathBuf, PathBuf, String) {
+        setup_studio_with_cast(scratch, env, super::SUPERVISED_CAST)
+    }
+
+    fn append_delivered(
+        sdir: &Path,
+        scratch: &Scratch,
+        task: &str,
+        delivery: u32,
+        commits: &str,
+        report_text: &str,
+    ) -> u64 {
+        let rep = fixture(scratch, &format!("{task}-d{delivery}.md"), report_text);
+        let rel = format!("reports/{task}-d{delivery}.md");
+        let ev = store::append(sdir, |_, _| {
+            Ok::<_, std::convert::Infallible>(Pending {
+                event: backlot_model::NewEvent::new(
+                    EventBy::role(format!("actor-{task}-c{delivery}")),
+                    EventKind::TaskDelivered {
+                        task: task.into(),
+                        delivery,
+                        actor: builder_actor(),
+                        commits: commits.into(),
+                        report: rel.clone(),
+                        requirement_version: 1,
+                        checks: Vec::new(),
+                        usage: None,
+                    },
+                ),
+                files: vec![PendingFile {
+                    src: PathBuf::from(&rep),
+                    dest: rel,
+                    append: None,
+                }],
+            })
+        })
+        .unwrap();
+        ev.seq
+    }
+
+    #[test]
+    fn audit_brief_includes_factual_stage_evidence_and_excludes_director_conclusion() {
+        let (sc, env) = scratch();
+        let (repo, sdir, base_sha) = setup_checked_studio(&sc, &env);
+
+        git(&repo, &["checkout", "-b", "work-d1"]);
+        fs::write(repo.join("app.txt"), "base\nupdated line\n").unwrap();
+        fs::write(repo.join("added.txt"), "new module\n").unwrap();
+        git(&repo, &["add", "."]);
+        git(&repo, &["commit", "-m", "d1 changes"]);
+        let d1_sha = git(&repo, &["rev-parse", "HEAD"]);
+        git(&repo, &["checkout", "-"]);
+
+        let deliv_seq = append_delivered(
+            &sdir,
+            &sc,
+            "t1",
+            1,
+            &format!("{base_sha}..{d1_sha}"),
+            "Builder claims everything passes 100%.\n",
+        );
+
+        for (name, exit_code, timed_out, expect_failed, dur) in [
+            ("unit", Some(0), false, None, 42_u64),
+            ("lint", Some(1), false, None, 19_u64),
+            (
+                "smoke",
+                Some(0),
+                false,
+                Some("missing OK".to_string()),
+                8_u64,
+            ),
+            ("slow", None, true, None, 5_000_u64),
+        ] {
+            crate::act::record(
+                &sdir,
+                EventKind::TaskChecked {
+                    task: "t1".into(),
+                    delivery: 1,
+                    name: name.into(),
+                    exit_code,
+                    timed_out,
+                    expect_failed,
+                    output: crate::checks::log_rel(deliv_seq, name),
+                    duration_ms: dur,
+                },
+            )
+            .unwrap();
+        }
+
+        let upstream = serde_json::to_string(&vec![UpstreamChange {
+            summary: "adjusted shared API signature".into(),
+            reason: "downstream contract".into(),
+            defect: Some("D7".into()),
+        }])
+        .unwrap();
+        let up_file = fixture(&sc, "upstream.json", &upstream);
+        ok(
+            &env,
+            &format!(
+                "review --task t1 --delivery 1 --verdict accepted --conclusion DIRECTOR_PRIVATE_CONCLUSION_DO_NOT_ANCHOR:lint,smoke,slow --upstream-changes {up_file} --as director"
+            ),
+        );
+
+        let changed = crate::supervisor_review::pass(&sdir, 40_000).unwrap();
+        assert!(changed, "supervision audit should spawn");
+        let st = store::load_state(&sdir).unwrap();
+        let audit_acc = fs::read_to_string(sdir.join(&st.tasks["t2"].acceptance)).unwrap();
+
+        let target_idx = audit_acc
+            .find("## Target acceptance criteria")
+            .expect("target acceptance section");
+        let evidence_idx = audit_acc
+            .find("## Stage-verified evidence (factual)")
+            .expect("factual stage evidence section");
+        let claims_idx = audit_acc
+            .find("## Builder's own claims (verify, don't trust)")
+            .expect("builder claims section");
+        assert!(
+            target_idx < evidence_idx && evidence_idx < claims_idx,
+            "evidence must sit after acceptance and before builder claims:\n{audit_acc}"
+        );
+
+        for needle in [
+            "unit",
+            "cargo test -p unit",
+            &format!("checks/{deliv_seq}-unit.log"),
+            "lint",
+            "cargo clippy",
+            &format!("checks/{deliv_seq}-lint.log"),
+            "smoke",
+            "expect-failed",
+            &format!("checks/{deliv_seq}-smoke.log"),
+            "slow",
+            "timeout",
+            &format!("checks/{deliv_seq}-slow.log"),
+            "app.txt",
+            "added.txt",
+            "adjusted shared API signature",
+            "downstream contract",
+            "D7",
+        ] {
+            assert!(
+                audit_acc.contains(needle),
+                "expected '{needle}' in audit brief:\n{audit_acc}"
+            );
+        }
+        assert!(
+            !audit_acc.contains("DIRECTOR_PRIVATE_CONCLUSION_DO_NOT_ANCHOR"),
+            "director conclusion must not appear in audit brief:\n{audit_acc}"
+        );
+    }
+
+    fn commit_on_branch(
+        repo: &Path,
+        branch: &str,
+        reset_to: Option<&str>,
+        files: &[(&str, &str)],
+        msg: &str,
+    ) -> (String, usize) {
+        if let Some(base) = reset_to {
+            git(repo, &["checkout", "-B", branch, base]);
+        } else {
+            git(repo, &["checkout", branch]);
+        }
+        for (rel, body) in files {
+            let p = repo.join(rel);
+            if let Some(parent) = p.parent() {
+                fs::create_dir_all(parent).unwrap();
+            }
+            fs::write(&p, body).unwrap();
+            git(repo, &["add", rel]);
+        }
+        git(repo, &["commit", "-m", msg]);
+        let sha = git(repo, &["rev-parse", "HEAD"]).trim().to_string();
+        let tracked = git(repo, &["ls-files"])
+            .lines()
+            .filter(|l| !l.is_empty())
+            .count();
+        git(repo, &["checkout", "-"]);
+        (sha, tracked)
+    }
+
+    fn write_finding_json(
+        scratch: &Scratch,
+        id: &str,
+        summary: &str,
+        cmd: &str,
+        out: &str,
+    ) -> String {
+        let payload = serde_json::json!([{
+            "id": id,
+            "summary": summary,
+            "severity": "high",
+            "cause": "delivery_defect",
+            "evidence": { "command": cmd, "output": out }
+        }]);
+        fixture(scratch, &format!("{id}.json"), &payload.to_string())
+    }
+
+    fn parse_finding(
+        id: &str,
+        summary: &str,
+        cmd: &str,
+        out: &str,
+    ) -> backlot_model::event::Finding {
+        serde_json::from_value(serde_json::json!({
+            "id": id,
+            "summary": summary,
+            "severity": "high",
+            "cause": "delivery_defect",
+            "evidence": { "command": cmd, "output": out }
+        }))
+        .unwrap()
+    }
+
+    fn rework_after_d1_audit_reject(
+        scratch: &Scratch,
+        env: &Env,
+        repo: &Path,
+        sdir: &Path,
+        base_sha: &str,
+        dir_conc: &str,
+        sup_fid: &str,
+    ) -> String {
+        let (d1_sha, _) = commit_on_branch(
+            repo,
+            "work-d1",
+            Some(base_sha),
+            &[("app.txt", "v1\n"), ("added.txt", "a1\n")],
+            "d1",
+        );
+        append_delivered(
+            sdir,
+            scratch,
+            "t1",
+            1,
+            &format!("{base_sha}..{d1_sha}"),
+            "CLAIMS_D1",
+        );
+        ok(
+            env,
+            &format!(
+                "review --task t1 --delivery 1 --verdict accepted --conclusion {dir_conc} --as director"
+            ),
+        );
+        super::tick(&scratch.dir, 10_000);
+        let after_d1 = store::load_state(sdir).unwrap();
+        assert!(after_d1.tasks.contains_key("t2"), "expected t2 audit task");
+        let _w2 = shared_area(scratch, "t2");
+        let f_json = write_finding_json(
+            scratch,
+            sup_fid,
+            "supervision defect in d1",
+            "cargo test",
+            "expected non-zero exit",
+        );
+        let rep = fixture(scratch, &format!("rep_{sup_fid}.md"), "audit reject\n");
+        ok(
+            env,
+            &format!(
+                "verdict --task t2 --verdict changes-requested --report {rep} --findings {f_json} --as actor-t2-c1"
+            ),
+        );
+        let cand = after_d1.tasks["t1"]
+            .cast
+            .as_ref()
+            .expect("t1 cast")
+            .candidate
+            .clone();
+        ok(env, &format!("cast --task t1 --actor {cand} --as director"));
+        d1_sha
+    }
+
+    #[test]
+    fn rework_delta_linear_history_d1_to_d2_and_placed_before_claims() {
+        let (scratch, env) = scratch();
+        let (repo, sdir, base_sha) = setup_rework_studio(&scratch, &env);
+        let d1_sha = rework_after_d1_audit_reject(
+            &scratch,
+            &env,
+            &repo,
+            &sdir,
+            &base_sha,
+            "SECRET_DIR_CONCL_D1",
+            "F_SUP",
+        );
+
+        let (d2_sha, _) = commit_on_branch(
+            &repo,
+            "work-d1",
+            None,
+            &[("app.txt", "v2\n"), ("extra.txt", "e2\n")],
+            "d2",
+        );
+        append_delivered(
+            &sdir,
+            &scratch,
+            "t1",
+            2,
+            &format!("{base_sha}..{d2_sha}"),
+            "CLAIMS_D2_MARKER",
+        );
+
+        let state = store::load_state(&sdir).unwrap();
+        let delta =
+            crate::review_delta::format_rework_delta(&state, &sdir, &state.tasks["t1"], 2, true)
+                .expect("rework delta for d2");
+        assert!(delta.director_already_accepted);
+        let expected_hdr = format!("## Rework delta (d1 -> d2): {d1_sha}..{d2_sha}");
+        let expected_counts = "Changed files (2), untouched delivery files: 1";
+        for needle in [
+            expected_hdr.as_str(),
+            "app.txt",
+            "extra.txt",
+            expected_counts,
+            "### Open findings from d1",
+            "F_SUP",
+        ] {
+            assert!(
+                delta.markdown.contains(needle),
+                "expected '{needle}' in rework delta:\n{}",
+                delta.markdown
+            );
+        }
+        assert!(
+            !delta.markdown.contains("keep.txt"),
+            "unrelated repo file must not appear in delta:\n{}",
+            delta.markdown
+        );
+        assert!(!delta.markdown.contains("SECRET_DIR_CONCL_D1"));
+        assert!(!delta.markdown.contains("Fast path:"));
+
+        ok(
+            &env,
+            "review --task t1 --delivery 2 --verdict accepted --conclusion SECRET_DIR_CONCL_D2 --as director",
+        );
+        super::tick(&scratch.dir, 20_000);
+        let after_d2 = store::load_state(&sdir).unwrap();
+        let t3 = after_d2.tasks.get("t3").expect("expected t3 audit task");
+        let audit_acc = fs::read_to_string(sdir.join(&t3.acceptance)).unwrap();
+
+        let criteria = audit_acc
+            .find("## Target acceptance criteria")
+            .expect("criteria");
+        let evidence = audit_acc
+            .find("## Stage-verified evidence (factual)")
+            .expect("evidence");
+        let rework = audit_acc.find(&expected_hdr).expect("rework delta");
+        let claims = audit_acc
+            .find("## Builder's own claims (verify, don't trust)")
+            .expect("claims");
+        assert!(
+            criteria < evidence && evidence < rework && rework < claims,
+            "unexpected section order in audit brief:\n{audit_acc}"
+        );
+        assert!(audit_acc.contains("CLAIMS_D2_MARKER"));
+        assert!(!audit_acc.contains("SECRET_DIR_CONCL_D1"));
+        assert!(!audit_acc.contains("SECRET_DIR_CONCL_D2"));
+        assert!(!audit_acc.contains("Fast path:"));
+        assert!(!audit_acc.contains("keep.txt"));
+    }
+
+    #[test]
+    fn rework_delta_director_already_accepted_fast_path_and_anti_anchoring() {
+        // Case A: director accepted d1, supervision rejected d1.
+        {
+            let (scratch, env) = scratch();
+            let (repo, sdir, base_sha) = setup_rework_studio(&scratch, &env);
+            let d1_sha = rework_after_d1_audit_reject(
+                &scratch,
+                &env,
+                &repo,
+                &sdir,
+                &base_sha,
+                "SECRET_DIR_CONCL_ACC",
+                "F_SUP_A",
+            );
+            let (d2_sha, _) =
+                commit_on_branch(&repo, "work-d1", None, &[("app.txt", "v2\n")], "d2");
+            append_delivered(
+                &sdir,
+                &scratch,
+                "t1",
+                2,
+                &format!("{d1_sha}..{d2_sha}"),
+                "CLAIMS_D2_A",
+            );
+            let state = store::load_state(&sdir).unwrap();
+            let notice_delta = crate::review_delta::format_rework_delta(
+                &state,
+                &sdir,
+                &state.tasks["t1"],
+                2,
+                false,
+            )
+            .expect("notice delta");
+            assert!(notice_delta.director_already_accepted);
+            assert!(notice_delta.markdown.contains(
+                "Fast path: director already accepted d1; only remaining findings require verification."
+            ));
+            assert!(notice_delta.markdown.contains("### Open findings from d1"));
+            assert!(notice_delta.markdown.contains("F_SUP_A"));
+            assert!(!notice_delta.markdown.contains("SECRET_DIR_CONCL_ACC"));
+
+            let audit_delta = crate::review_delta::format_rework_delta(
+                &state,
+                &sdir,
+                &state.tasks["t1"],
+                2,
+                true,
+            )
+            .expect("audit delta");
+            assert!(audit_delta.director_already_accepted);
+            assert!(!audit_delta.markdown.contains("Fast path:"));
+            assert!(!audit_delta.markdown.contains("director already accepted"));
+            assert!(!audit_delta.markdown.contains("SECRET_DIR_CONCL_ACC"));
+            assert!(audit_delta.markdown.contains("F_SUP_A"));
+        }
+
+        // Case B: director rejected d1 -> director_already_accepted is false, no fast path.
+        {
+            let (scratch, env) = scratch();
+            let (repo, sdir, base_sha) = setup_rework_studio(&scratch, &env);
+            let (d1_sha, _) = commit_on_branch(
+                &repo,
+                "work-d1",
+                Some(&base_sha),
+                &[("app.txt", "v1\n")],
+                "d1",
+            );
+            append_delivered(
+                &sdir,
+                &scratch,
+                "t1",
+                1,
+                &format!("{base_sha}..{d1_sha}"),
+                "CLAIMS_D1_B",
+            );
+            let f_dir_json = write_finding_json(
+                &scratch,
+                "F_DIR_B",
+                "director found regression",
+                "cargo test",
+                "failed case B",
+            );
+            ok(
+                &env,
+                &format!(
+                    "review --task t1 --delivery 1 --verdict changes-requested --conclusion SECRET_DIR_CONCL_REJ --findings {f_dir_json} --as director"
+                ),
+            );
+            let st1 = store::load_state(&sdir).unwrap();
+            let cand = st1.tasks["t1"].cast.as_ref().unwrap().candidate.clone();
+            ok(
+                &env,
+                &format!("cast --task t1 --actor {cand} --as director"),
+            );
+            let (d2_sha, _) =
+                commit_on_branch(&repo, "work-d1", None, &[("app.txt", "v2\n")], "d2");
+            append_delivered(
+                &sdir,
+                &scratch,
+                "t1",
+                2,
+                &format!("{d1_sha}..{d2_sha}"),
+                "CLAIMS_D2_B",
+            );
+            let state = store::load_state(&sdir).unwrap();
+            let notice_delta = crate::review_delta::format_rework_delta(
+                &state,
+                &sdir,
+                &state.tasks["t1"],
+                2,
+                false,
+            )
+            .expect("notice delta B");
+            assert!(!notice_delta.director_already_accepted);
+            assert!(!notice_delta.markdown.contains("Fast path:"));
+            assert!(!notice_delta.markdown.contains("director already accepted"));
+            assert!(!notice_delta.markdown.contains("SECRET_DIR_CONCL_REJ"));
+            assert!(notice_delta.markdown.contains("F_DIR_B"));
+        }
+    }
+
+    #[test]
+    fn open_findings_extracts_director_and_supervision_findings_without_conclusion_prose() {
+        // Case A: end-to-end director changes-requested on d1 -> d2 accepted -> t2 audit brief.
+        {
+            let (scratch, env) = scratch();
+            let (repo, sdir, base_sha) = setup_rework_studio(&scratch, &env);
+            let (d1_sha, _) = commit_on_branch(
+                &repo,
+                "work-d1",
+                Some(&base_sha),
+                &[("app.txt", "v1\n")],
+                "d1",
+            );
+            append_delivered(
+                &sdir,
+                &scratch,
+                "t1",
+                1,
+                &format!("{base_sha}..{d1_sha}"),
+                "CLAIMS_D1",
+            );
+            let f_dir_json = write_finding_json(
+                &scratch,
+                "F_DIR",
+                "missing null check",
+                "cargo test",
+                "panic on None",
+            );
+            ok(
+                &env,
+                &format!(
+                    "review --task t1 --delivery 1 --verdict changes-requested --conclusion SECRET_DIR_PROSE_D1 --findings {f_dir_json} --as director"
+                ),
+            );
+            let st1 = store::load_state(&sdir).unwrap();
+            let cand = st1.tasks["t1"].cast.as_ref().unwrap().candidate.clone();
+            ok(
+                &env,
+                &format!("cast --task t1 --actor {cand} --as director"),
+            );
+            let (d2_sha, _) =
+                commit_on_branch(&repo, "work-d1", None, &[("app.txt", "v2\n")], "d2");
+            append_delivered(
+                &sdir,
+                &scratch,
+                "t1",
+                2,
+                &format!("{d1_sha}..{d2_sha}"),
+                "CLAIMS_D2",
+            );
+            ok(
+                &env,
+                "review --task t1 --delivery 2 --verdict accepted --conclusion SECRET_DIR_PROSE_D2 --as director",
+            );
+            super::tick(&scratch.dir, 10_000);
+            let after = store::load_state(&sdir).unwrap();
+            let t2 = after.tasks.get("t2").expect("t2 audit");
+            let audit_acc = fs::read_to_string(sdir.join(&t2.acceptance)).unwrap();
+            for needle in [
+                "### Open findings from d1",
+                "F_DIR",
+                "missing null check",
+                "cargo test",
+            ] {
+                assert!(
+                    audit_acc.contains(needle),
+                    "missing '{needle}' in:\n{audit_acc}"
+                );
+            }
+            assert!(!audit_acc.contains("SECRET_DIR_PROSE_D1"));
+            assert!(!audit_acc.contains("SECRET_DIR_PROSE_D2"));
+        }
+
+        // Case B: both director ChangesRequested and supervision ChangesRequested on d1.
+        {
+            let (scratch, env) = scratch();
+            let (repo, sdir, base_sha) = setup_rework_studio(&scratch, &env);
+            let d1_sha = rework_after_d1_audit_reject(
+                &scratch,
+                &env,
+                &repo,
+                &sdir,
+                &base_sha,
+                "SECRET_ACC_D1",
+                "F_SUP",
+            );
+            let (d2_sha, _) =
+                commit_on_branch(&repo, "work-d1", None, &[("app.txt", "v2\n")], "d2");
+            append_delivered(
+                &sdir,
+                &scratch,
+                "t1",
+                2,
+                &format!("{d1_sha}..{d2_sha}"),
+                "CLAIMS_D2",
+            );
+            let mut state = store::load_state(&sdir).unwrap();
+            let t1 = state.tasks.get_mut("t1").unwrap();
+            t1.reviews.push(backlot_model::state::ReviewRecord {
+                delivery: 1,
+                reviewer: "director".into(),
+                verdict: backlot_model::event::Verdict::ChangesRequested,
+                conclusion: "SECRET_MIXED_CONCL".into(),
+                findings: vec![parse_finding(
+                    "F_DIR",
+                    "dir found edge bug",
+                    "cargo clippy",
+                    "warning output",
+                )],
+                upstream_changes: vec![],
+                supervised: false,
+                seq: 999,
+                ts_ms: 99_999,
+            });
+            let delta = crate::review_delta::format_rework_delta(
+                &state,
+                &sdir,
+                &state.tasks["t1"],
+                2,
+                true,
+            )
+            .expect("combined delta");
+            for needle in [
+                "### Open findings from d1",
+                "F_DIR",
+                "dir found edge bug",
+                "cargo clippy",
+                "F_SUP",
+                "supervision defect in d1",
+                "cargo test",
+            ] {
+                assert!(
+                    delta.markdown.contains(needle),
+                    "expected '{needle}' in:\n{}",
+                    delta.markdown
+                );
+            }
+            assert!(!delta.markdown.contains("SECRET_MIXED_CONCL"));
+            assert!(!delta.markdown.contains("SECRET_ACC_D1"));
+        }
+    }
+
+    #[test]
+    fn rework_delta_rewritten_history_triggers_range_diff_warning() {
+        let (scratch, env) = scratch();
+        let (repo, sdir, base_sha) = setup_rework_studio(&scratch, &env);
+        let d1_sha = rework_after_d1_audit_reject(
+            &scratch,
+            &env,
+            &repo,
+            &sdir,
+            &base_sha,
+            "DIR_CONCL",
+            "F_REWRITE",
+        );
+        // Pin d1_sha with a tag so history rewrite leaves d1_sha in the local object store.
+        git(&repo, &["tag", "d1-old", &d1_sha]);
+
+        let (d2_sha, _) = commit_on_branch(
+            &repo,
+            "work-d1",
+            Some(&base_sha),
+            &[("app.txt", "v2-rewritten\n"), ("rewritten.txt", "r2\n")],
+            "d2 rewritten",
+        );
+        append_delivered(
+            &sdir,
+            &scratch,
+            "t1",
+            2,
+            &format!("{base_sha}..{d2_sha}"),
+            "CLAIMS_D2_REWRITE",
+        );
+
+        let state = store::load_state(&sdir).unwrap();
+        let delta =
+            crate::review_delta::format_rework_delta(&state, &sdir, &state.tasks["t1"], 2, true)
+                .expect("rewritten delta");
+        for needle in [
+            format!("## Rework delta (d1 -> d2): {d1_sha}..{d2_sha}"),
+            "History rewritten since d1: full commit range review required.".into(),
+            "### Range diff".into(),
+            "### Open findings from d1".into(),
+            "F_REWRITE".into(),
+        ] {
+            assert!(
+                delta.markdown.contains(&needle),
+                "expected '{needle}' in:\n{}",
+                delta.markdown
+            );
+        }
+        assert!(!delta.markdown.contains("Changed files ("));
+    }
+
+    #[test]
+    fn delta_and_evidence_fallback_gracefully_on_missing_objects_no_git_and_remote_machine() {
+        let (scratch, env) = scratch();
+        let (repo, sdir, base_sha) = setup_rework_studio(&scratch, &env);
+        let d1_sha = rework_after_d1_audit_reject(
+            &scratch,
+            &env,
+            &repo,
+            &sdir,
+            &base_sha,
+            "DIR_CONCL",
+            "F_FALLBACK",
+        );
+        append_delivered(
+            &sdir,
+            &scratch,
+            "t1",
+            2,
+            "00000000deadbeef..00000000cafebabe",
+            "CLAIMS_D2_MISSING",
+        );
+        ok(
+            &env,
+            "review --task t1 --delivery 2 --verdict accepted --conclusion DIR_CONCL_D2 --as director",
+        );
+
+        let mut state = store::load_state(&sdir).unwrap();
+        let t1 = state.tasks["t1"].clone();
+        let pending = t1.pending_supervision.clone().expect("pending_supervision");
+
+        // 1) Missing local commit objects for d2.
+        let d_missing = crate::review_delta::format_rework_delta(&state, &sdir, &t1, 2, true)
+            .expect("missing objects delta");
+        assert!(
+            d_missing.markdown.contains(&format!(
+                "## Rework delta (d1 -> d2): {d1_sha}..00000000cafebabe"
+            )),
+            "{}",
+            d_missing.markdown
+        );
+        assert!(
+            d_missing.markdown.to_lowercase().contains("unavailable"),
+            "{}",
+            d_missing.markdown
+        );
+        assert!(d_missing.markdown.contains("### Open findings from d1"));
+        assert!(d_missing.markdown.contains("F_FALLBACK"));
+
+        let ev_missing = crate::review_delta::format_stage_evidence(&sdir, &state, &t1, &pending);
+        assert!(ev_missing.contains("### Delivery diff stat"));
+        assert!(
+            ev_missing.contains("(commit objects unavailable locally)"),
+            "{ev_missing}"
+        );
+
+        // 2) no_git studio.
+        state.studio.as_mut().unwrap().no_git = true;
+        let d_nogit = crate::review_delta::format_rework_delta(&state, &sdir, &t1, 2, true)
+            .expect("no_git delta");
+        assert!(
+            d_nogit.markdown.to_lowercase().contains("skipped"),
+            "{}",
+            d_nogit.markdown
+        );
+        assert!(d_nogit.markdown.contains("### Open findings from d1"));
+        assert!(d_nogit.markdown.contains("F_FALLBACK"));
+        let ev_nogit = crate::review_delta::format_stage_evidence(&sdir, &state, &t1, &pending);
+        assert!(
+            ev_nogit.contains("(git diff skipped: non-local or no-git studio)"),
+            "{ev_nogit}"
+        );
+
+        // 3) Remote machine studio.
+        state.studio.as_mut().unwrap().no_git = false;
+        state.studio.as_mut().unwrap().machine = Some("host-a".into());
+        let d_remote = crate::review_delta::format_rework_delta(&state, &sdir, &t1, 2, true)
+            .expect("remote delta");
+        assert!(
+            d_remote.markdown.to_lowercase().contains("skipped"),
+            "{}",
+            d_remote.markdown
+        );
+        assert!(d_remote.markdown.contains("### Open findings from d1"));
+        assert!(d_remote.markdown.contains("F_FALLBACK"));
+        let ev_remote = crate::review_delta::format_stage_evidence(&sdir, &state, &t1, &pending);
+        assert!(
+            ev_remote.contains("(git diff skipped: non-local or no-git studio)"),
+            "{ev_remote}"
+        );
+    }
+
+    #[test]
+    fn rework_delta_multimember_new_repo_and_worktree_resolution() {
+        let (scratch, env) = scratch();
+        let (_repo, sdir, _base_sha) = setup_rework_studio(&scratch, &env);
+
+        let ws = scratch.dir.join("ws");
+        let repo_a = ws.join("repo-a");
+        let repo_b = ws.join("repo-b");
+        for (r, keep) in [(&repo_a, "a_keep.txt"), (&repo_b, "b_keep.txt")] {
+            fs::create_dir_all(r).unwrap();
+            git(r, &["init", "-b", "main"]);
+            fs::write(r.join(keep), "keep\n").unwrap();
+            git(r, &["add", "."]);
+            git(r, &["commit", "-m", "init"]);
+        }
+        let a0 = git(&repo_a, &["rev-parse", "HEAD"]).trim().to_string();
+        let b0 = git(&repo_b, &["rev-parse", "HEAD"]).trim().to_string();
+
+        let (a1, _) = commit_on_branch(
+            &repo_a,
+            "work-a",
+            Some(&a0),
+            &[("a_d1.txt", "d1\n")],
+            "a-d1",
+        );
+        append_delivered(
+            &sdir,
+            &scratch,
+            "t1",
+            1,
+            &format!("repo-a:{a0}..{a1}"),
+            "CLAIMS_D1_MULTI",
+        );
+        ok(
+            &env,
+            "review --task t1 --delivery 1 --verdict accepted --conclusion DIR_MULTI_D1 --as director",
+        );
+        super::tick(&scratch.dir, 10_000);
+        let after_d1 = store::load_state(&sdir).unwrap();
+        let _w2 = shared_area(&scratch, "t2");
+        let f_json = write_finding_json(
+            &scratch,
+            "F_MULTI",
+            "missing member b",
+            "cargo test",
+            "expected failure",
+        );
+        let rep = fixture(&scratch, "rep_multi.md", "audit reject multi\n");
+        ok(
+            &env,
+            &format!(
+                "verdict --task t2 --verdict changes-requested --report {rep} --findings {f_json} --as actor-t2-c1"
+            ),
+        );
+        let cand = after_d1.tasks["t1"]
+            .cast
+            .as_ref()
+            .unwrap()
+            .candidate
+            .clone();
+        ok(
+            &env,
+            &format!("cast --task t1 --actor {cand} --as director"),
+        );
+
+        let (a2, _) = commit_on_branch(&repo_a, "work-a", None, &[("a_d2.txt", "d2\n")], "a-d2");
+        let wt_b = sdir.join("work/t1/repo-b");
+        fs::create_dir_all(wt_b.parent().unwrap()).unwrap();
+        git(
+            &ws,
+            &["clone", repo_b.to_str().unwrap(), wt_b.to_str().unwrap()],
+        );
+        fs::write(wt_b.join("b_new.txt"), "new in d2\n").unwrap();
+        git(&wt_b, &["add", "b_new.txt"]);
+        git(&wt_b, &["commit", "-m", "b-d2"]);
+        let b1 = git(&wt_b, &["rev-parse", "HEAD"]).trim().to_string();
+        assert_ne!(
+            crate::gitcmd::real_git_with_timeout(
+                &["cat-file", "-e", &format!("{b1}^{{commit}}")],
+                &repo_b.to_string_lossy(),
+                std::time::Duration::from_secs(5),
+            )
+            .code,
+            0,
+            "members[1] must lack b1 so repo_dir falls back to work/t1/repo-b"
+        );
+
+        append_delivered(
+            &sdir,
+            &scratch,
+            "t1",
+            2,
+            &format!("repo-a:{a0}..{a2}, repo-b:{b0}..{b1}"),
+            "CLAIMS_D2_MULTI",
+        );
+        ok(
+            &env,
+            "review --task t1 --delivery 2 --verdict accepted --conclusion DIR_MULTI_D2 --as director",
+        );
+
+        let mut state = store::load_state(&sdir).unwrap();
+        state.studio.as_mut().unwrap().members = vec![
+            repo_a.to_string_lossy().into_owned(),
+            repo_b.to_string_lossy().into_owned(),
+        ];
+        let t1 = &state.tasks["t1"];
+        let delta = crate::review_delta::format_rework_delta(&state, &sdir, t1, 2, true)
+            .expect("multi-member rework delta");
+        for needle in [
+            "## Rework delta (d1 -> d2)\n",
+            &format!("### repo-a: `{a1}..{a2}`"),
+            "a_d2.txt",
+            "Changed files (1), untouched delivery files: 1",
+            &format!("### repo-b (new in d2): `{b0}..{b1}`"),
+            "b_new.txt",
+            "Changed files (1), untouched delivery files: 0",
+            "### Open findings from d1",
+            "F_MULTI",
+        ] {
+            assert!(
+                delta.markdown.contains(needle),
+                "expected '{needle}' in multi-member delta:\n{}",
+                delta.markdown
+            );
+        }
+        assert!(!delta.markdown.contains("a_keep.txt"));
+        assert!(!delta.markdown.contains("b_keep.txt"));
+
+        let pending = t1
+            .pending_supervision
+            .as_ref()
+            .expect("pending_supervision");
+        let ev = crate::review_delta::format_stage_evidence(&sdir, &state, t1, pending);
+        for needle in [
+            &format!("[repo-a] `{a0}..{a2}`:"),
+            &format!("[repo-b] `{b0}..{b1}`:"),
+            "a_d1.txt",
+            "a_d2.txt",
+            "b_new.txt",
+        ] {
+            assert!(
+                ev.contains(needle),
+                "expected '{needle}' in multi-member stage evidence:\n{ev}"
+            );
+        }
+        assert!(!ev.contains("commit objects unavailable locally"), "{ev}");
+    }
+}
