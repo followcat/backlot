@@ -59,6 +59,16 @@ mod sidebar_compact_chrome;
 mod sidebar_compact_expanded;
 mod sidebar_compact_panels;
 mod sidebar_compact_workspace_row;
+mod sidebar_rail;
+mod sidebar_rail_agents;
+#[cfg(test)]
+mod sidebar_rail_boundary_tests;
+mod sidebar_rail_entries;
+#[cfg(test)]
+mod sidebar_rail_parity_tests;
+mod sidebar_rail_spaces;
+#[cfg(test)]
+mod sidebar_rail_tests;
 pub mod sidebar_render;
 pub mod snapshot;
 pub(crate) mod space_marks;
@@ -75,6 +85,7 @@ pub(crate) mod title_text;
 pub mod tokens;
 pub(crate) mod update_modal;
 pub(crate) mod update_status;
+mod version_badge;
 pub(crate) mod wide;
 pub mod workspace;
 
