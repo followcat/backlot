@@ -523,3 +523,51 @@ fn shell_append_assign_env_split_bare_cd_and_gitfile_init_refusals() {
         );
     }
 }
+
+#[test]
+fn shell_leading_append_assign_and_cd_double_dash_dash_refusals() {
+    let gs = crate::guard_git_tests::setup_git_studio(crate::cli_testkit::CAST_TOML);
+    let policy = crate::guard_git_tests::studio_policy(&gs.sdir);
+    let tmp = crate::test_support::TestDir::new("bl-line-edges-tmp");
+    let mut vars = gs.env.vars.clone();
+    vars.insert("TMPDIR".into(), tmp.path().to_string_lossy().into_owned());
+    let env = Env { vars };
+    let rscratch = gs.role_dir.join("scratch");
+    std::fs::create_dir_all(&rscratch).unwrap();
+
+    let mut ctx = crate::guard_git::GitContext::bare(&policy, &gs.work, &env);
+    ctx.role_dir = Some(&gs.role_dir);
+    ctx.work_area = Some(&gs.work);
+    ctx.repo_root = Some(&gs.repo);
+
+    for allow in [
+        r#"FOO+=1 env FOO=bar git -C "$ROLE_SCRATCH_DIR/append-env-ok" init"#,
+        r#"FOO+=1 git -C "$ROLE_SCRATCH_DIR/append-ok" init"#,
+        r#"mkdir -p "$ROLE_SCRATCH_DIR/cd-ok" && cd "$ROLE_SCRATCH_DIR" && cd -- cd-ok && git init"#,
+    ] {
+        let m = crate::guard_shell::classify_command_line_with_ctx(allow, &ctx);
+        assert_eq!(
+            m.verdict,
+            GuardVerdict::Allow,
+            "must allow `{allow}`, got {m:?}"
+        );
+    }
+
+    for refuse in [
+        // Leading `NAME+=VAL` before wrapped command in same segment.
+        r#"ROLE_SCRATCH_DIR+=/../../etc git -C "$ROLE_SCRATCH_DIR" init"#,
+        r#"ROLE_SCRATCH_DIR+=/../../etc bash -c 'git -C "$ROLE_SCRATCH_DIR" init'"#,
+        r#"cd "$ROLE_SCRATCH_DIR/x" && git init && FOO+=1 cd /etc && git commit --allow-empty -m x"#,
+        r#"cd "$ROLE_SCRATCH_DIR/x" && git init && FOO+=1 rm -rf "$ROLE_SCRATCH_DIR/x" && git commit --allow-empty -m x"#,
+        // `cd -- -` and `cd -P -- -` switch to OLDPWD and must reset eff_cwd away from scratch.
+        r#"cd "$ROLE_SCRATCH_DIR/x" && git init && cd -- - && git commit --allow-empty -m x"#,
+        r#"cd "$ROLE_SCRATCH_DIR" && cd -- - && git diff --no-index a.txt b.txt"#,
+        r#"cd "$ROLE_SCRATCH_DIR" && cd -P -- - && git status"#,
+    ] {
+        let m = crate::guard_shell::classify_command_line_with_ctx(refuse, &ctx);
+        assert!(
+            matches!(m.verdict, GuardVerdict::Refuse { .. }),
+            "must refuse `{refuse}`, got {m:?}"
+        );
+    }
+}

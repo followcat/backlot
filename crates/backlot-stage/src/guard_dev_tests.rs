@@ -1,6 +1,7 @@
 //! Guard regression tests for ordinary development repositories (0.5.0 B1).
 
 use std::fs;
+use std::path::Path;
 use std::process::ExitCode;
 
 use crate::cli_testkit::{CAST_TOML, git};
@@ -761,4 +762,267 @@ fn init_gitfile_and_commondir_resolution_hardening() {
         .0,
         GuardVerdict::Allow
     );
+}
+
+#[test]
+fn global_bare_before_init_hardening() {
+    let gs = setup_git_studio(CAST_TOML);
+    let tmp = TestDir::new("bl-global-bare-tmp");
+    let env = dev_env(&gs.env, &tmp);
+    let policy = studio_policy(&gs.sdir);
+    let rscratch = gs.role_dir.join("scratch");
+    fs::create_dir_all(&rscratch).unwrap();
+
+    let outside = gs.scratch.files.join("global-bare-outside");
+    fs::create_dir_all(&outside).unwrap();
+    git(&outside, &["init", "-b", "main"]);
+
+    let mk_bare_commondir = |dir: &Path, common: &Path| {
+        fs::create_dir_all(dir.join("objects")).unwrap();
+        fs::create_dir_all(dir.join("refs")).unwrap();
+        fs::write(dir.join("HEAD"), "ref: refs/heads/main\n").unwrap();
+        fs::write(dir.join("commondir"), format!("{}\n", common.display())).unwrap();
+    };
+    let bare_outside = rscratch.join("bare-outside");
+    mk_bare_commondir(&bare_outside, &outside.join(".git"));
+    let bare_studio = rscratch.join("bare-studio");
+    mk_bare_commondir(&bare_studio, &gs.repo.join(".git"));
+
+    let mut ctx = GitContext::bare(&policy, &gs.work, &env);
+    ctx.role_dir = Some(&gs.role_dir);
+    ctx.work_area = Some(&gs.work);
+    ctx.repo_root = Some(&gs.repo);
+
+    let mut bare_out_ctx = GitContext::bare(&policy, &bare_outside, &env);
+    bare_out_ctx.role_dir = Some(&gs.role_dir);
+    bare_out_ctx.work_area = Some(&gs.work);
+    bare_out_ctx.repo_root = Some(&gs.repo);
+
+    let ok_scratch = rscratch.join("bare-ok");
+    fs::create_dir_all(&ok_scratch).unwrap();
+
+    // Global `--bare` after `-C <bare_outside>` or `-C <bare_studio>` targets the bare scratch dir
+    // and must be refused when its commondir resolves outside scratch or to studio_common.
+    for (label, test_ctx, args) in [
+        (
+            "-C bare_outside --bare init",
+            &ctx,
+            vec!["-C", bare_outside.to_str().unwrap(), "--bare", "init"],
+        ),
+        (
+            "-C bare_studio --bare init",
+            &ctx,
+            vec!["-C", bare_studio.to_str().unwrap(), "--bare", "init"],
+        ),
+        (
+            "--bare -C ok_scratch init from work_area cwd",
+            &ctx,
+            vec!["--bare", "-C", ok_scratch.to_str().unwrap(), "init"],
+        ),
+        (
+            "--bare -C ok_scratch init from bare_outside cwd",
+            &bare_out_ctx,
+            vec!["--bare", "-C", ok_scratch.to_str().unwrap(), "init"],
+        ),
+    ] {
+        let a = argv(&args);
+        let (v, _, _) = classify_git(&a, test_ctx);
+        assert!(
+            matches!(v, GuardVerdict::Refuse { .. }),
+            "must refuse `{label}`: {v:?}"
+        );
+        let parsed = crate::guard_git_parse::parse_git_invocation(&a);
+        let git_eff = crate::guard_git_env::effective_cwd(test_ctx.cwd, &parsed.c_dirs);
+        assert_eq!(
+            crate::guard_git::pending_init_pair(test_ctx, &parsed, &git_eff),
+            None,
+            "pending_init_pair must reject `{label}`"
+        );
+        let mut shim = vec!["git".to_string(), "--".to_string()];
+        shim.extend(a);
+        let (code, msg) = run_in(&shim, &env, test_ctx.cwd, false);
+        assert_ne!(
+            code,
+            ExitCode::SUCCESS,
+            "run_in must refuse `{label}`: {msg:?}"
+        );
+    }
+
+    for (cwd, line) in [
+        (
+            &gs.work,
+            r#"git -C "$ROLE_SCRATCH_DIR/bare-outside" --bare init"#,
+        ),
+        (
+            &gs.work,
+            r#"git --bare -C "$ROLE_SCRATCH_DIR/bare-ok" init"#,
+        ),
+        (
+            &bare_outside,
+            r#"git --bare -C "$ROLE_SCRATCH_DIR/bare-ok" init"#,
+        ),
+    ] {
+        let mut sctx = GitContext::bare(&policy, cwd, &env);
+        sctx.role_dir = Some(&gs.role_dir);
+        sctx.work_area = Some(&gs.work);
+        sctx.repo_root = Some(&gs.repo);
+        let m = crate::guard_shell::classify_command_line_with_ctx(line, &sctx);
+        assert!(
+            matches!(m.verdict, GuardVerdict::Refuse { .. }),
+            "PreToolUse must refuse `{line}`, got {m:?}"
+        );
+    }
+
+    // Control: global `--bare` on an empty scratch dir initializes that dir bare and registers `(dir, dir)`.
+    let empty_global = rscratch.join("precreated-global-bare.git");
+    fs::create_dir_all(&empty_global).unwrap();
+    let allow_args = argv(&["-C", empty_global.to_str().unwrap(), "--bare", "init"]);
+    assert_eq!(classify_git(&allow_args, &ctx).0, GuardVerdict::Allow);
+    let allow_parsed = crate::guard_git_parse::parse_git_invocation(&allow_args);
+    let allow_eff = crate::guard_git_env::effective_cwd(&gs.work, &allow_parsed.c_dirs);
+    assert_eq!(
+        crate::guard_git::pending_init_pair(&ctx, &allow_parsed, &allow_eff),
+        Some((empty_global.clone(), empty_global.clone()))
+    );
+    let m_ok = crate::guard_shell::classify_command_line_with_ctx(
+        r#"mkdir -p "$ROLE_SCRATCH_DIR/gb-ok" && git -C "$ROLE_SCRATCH_DIR/gb-ok" --bare init && git -C "$ROLE_SCRATCH_DIR/gb-ok" status"#,
+        &ctx,
+    );
+    assert_eq!(m_ok.verdict, GuardVerdict::Allow, "{m_ok:?}");
+}
+
+#[test]
+fn init_override_mode_runs_git_probe() {
+    let gs = setup_git_studio(CAST_TOML);
+    let tmp = TestDir::new("bl-init-override-tmp");
+    let env = dev_env(&gs.env, &tmp);
+    let policy = studio_policy(&gs.sdir);
+    let rscratch = gs.role_dir.join("scratch");
+    let remote_gf = rscratch.join("remote-gf");
+    let remote_wt = rscratch.join("remote-wt");
+    let remote_missing_gf = rscratch.join("remote-missing-gf");
+    let remote_ok = rscratch.join("remote-ok");
+    let remote_outside = gs.scratch.files.join("remote-outside-repo/.git");
+
+    let mut ctx = GitContext::bare(&policy, &gs.work, &env);
+    ctx.role_dir = Some(&gs.role_dir);
+    ctx.work_area = Some(&gs.work);
+    ctx.repo_root = Some(&gs.repo);
+
+    // 1. Remote gitfile resolving outside scratch -> MUST refuse via run_real_git override.
+    let gf_dot = remote_gf.join(".git").to_string_lossy().into_owned();
+    let out_s = remote_outside.to_string_lossy().into_owned();
+    let probe_calls = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let calls_ref = probe_calls.clone();
+    let runner_out = std::sync::Arc::new(move |args: &[&str], _cwd: &Path| {
+        calls_ref.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        if args.contains(&gf_dot.as_str()) {
+            Some((0, format!("{out_s}\n{out_s}\n"), String::new()))
+        } else {
+            Some((128, String::new(), "fatal: not a git repository\n".into()))
+        }
+    });
+    crate::guard_git_env::with_git_override(runner_out, || {
+        let a = argv(&["-C", remote_gf.to_str().unwrap(), "init"]);
+        let (v, _, _) = classify_git(&a, &ctx);
+        assert!(
+            matches!(v, GuardVerdict::Refuse { .. }),
+            "override mode must refuse remote outside gitfile init: {v:?}"
+        );
+        let parsed = crate::guard_git_parse::parse_git_invocation(&a);
+        let git_eff = crate::guard_git_env::effective_cwd(&gs.work, &parsed.c_dirs);
+        assert_eq!(
+            crate::guard_git::pending_init_pair(&ctx, &parsed, &git_eff),
+            None
+        );
+    });
+    assert!(
+        probe_calls.load(std::sync::atomic::Ordering::SeqCst) > 0,
+        "override mode must invoke run_real_git probe instead of bypassing it"
+    );
+
+    // 2. Remote linked worktree whose commondir points to studio_common -> MUST refuse.
+    let wt_dot = remote_wt.join(".git").to_string_lossy().into_owned();
+    let studio_dot = gs.repo.join(".git").to_string_lossy().into_owned();
+    let runner_studio = std::sync::Arc::new(move |args: &[&str], _cwd: &Path| {
+        if args.contains(&wt_dot.as_str()) {
+            Some((0, format!("{wt_dot}\n{studio_dot}\n"), String::new()))
+        } else {
+            None
+        }
+    });
+    crate::guard_git_env::with_git_override(runner_studio, || {
+        let a = argv(&["-C", remote_wt.to_str().unwrap(), "init"]);
+        assert!(matches!(
+            classify_git(&a, &ctx).0,
+            GuardVerdict::Refuse { .. }
+        ));
+    });
+
+    // 3. Remote broken/nonexistent-target gitfile error -> MUST refuse.
+    let miss_s = remote_missing_gf
+        .join(".git")
+        .to_string_lossy()
+        .into_owned();
+    let out_s2 = remote_outside.to_string_lossy().into_owned();
+    let runner_miss = std::sync::Arc::new(move |args: &[&str], _cwd: &Path| {
+        if args.contains(&miss_s.as_str()) {
+            Some((
+                128,
+                String::new(),
+                format!("fatal: not a git repository: {out_s2}\n"),
+            ))
+        } else {
+            None
+        }
+    });
+    crate::guard_git_env::with_git_override(runner_miss, || {
+        let a = argv(&["-C", remote_missing_gf.to_str().unwrap(), "init"]);
+        assert!(matches!(
+            classify_git(&a, &ctx).0,
+            GuardVerdict::Refuse { .. }
+        ));
+    });
+
+    // 4. Remote override RPC error (`None`) -> MUST fail closed (refuse).
+    let runner_err = std::sync::Arc::new(|_args: &[&str], _cwd: &Path| None);
+    crate::guard_git_env::with_git_override(runner_err, || {
+        let a = argv(&["-C", remote_ok.to_str().unwrap(), "init"]);
+        assert!(matches!(
+            classify_git(&a, &ctx).0,
+            GuardVerdict::Refuse { .. }
+        ));
+    });
+
+    // 5. Control: fresh remote scratch dir (`not a git repository: '<cand>'`) -> Allow.
+    let ok_dot = remote_ok.join(".git").to_string_lossy().into_owned();
+    let ok_dot_c = ok_dot.clone();
+    let work_path = gs.work.clone();
+    let runner_fresh = std::sync::Arc::new(move |_args: &[&str], cwd: &Path| {
+        assert_eq!(
+            cwd,
+            work_path.as_path(),
+            "probe_cwd must use existing work_area"
+        );
+        Some((
+            128,
+            String::new(),
+            format!("fatal: not a git repository: '{ok_dot_c}'\n"),
+        ))
+    });
+    crate::guard_git_env::with_git_override(runner_fresh, || {
+        let a = argv(&["-C", remote_ok.to_str().unwrap(), "init"]);
+        assert_eq!(classify_git(&a, &ctx).0, GuardVerdict::Allow);
+        let parsed = crate::guard_git_parse::parse_git_invocation(&a);
+        let git_eff = crate::guard_git_env::effective_cwd(&gs.work, &parsed.c_dirs);
+        assert_eq!(
+            crate::guard_git::pending_init_pair(&ctx, &parsed, &git_eff),
+            Some((remote_ok.clone(), remote_ok.join(".git")))
+        );
+        let m = crate::guard_shell::classify_command_line_with_ctx(
+            r#"mkdir -p "$ROLE_SCRATCH_DIR/remote-ok" && cd "$ROLE_SCRATCH_DIR/remote-ok" && git init"#,
+            &ctx,
+        );
+        assert_eq!(m.verdict, GuardVerdict::Allow, "{m:?}");
+    });
 }

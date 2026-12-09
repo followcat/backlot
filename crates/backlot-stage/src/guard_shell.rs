@@ -178,7 +178,7 @@ pub(crate) fn unwrap_command(
     let mut i = 0usize;
     while i < seg.len() {
         let tok = seg[i].as_str();
-        if is_env_assign(tok) {
+        if env_assign_name(tok, true).is_some() {
             i += 1;
             continue;
         }
@@ -398,7 +398,7 @@ fn cd_target(rest: &[String]) -> Option<&str> {
     let mut i = 0;
     while let Some(arg) = rest.get(i).map(String::as_str) {
         if arg == "--" {
-            return rest.get(i + 1).map(String::as_str);
+            return rest.get(i + 1).map(String::as_str).filter(|s| *s != "-");
         }
         if arg.len() >= 2
             && arg.starts_with('-')
