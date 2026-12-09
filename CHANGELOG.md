@@ -10,6 +10,10 @@ v0.1.20), see [hc-tui's changelog](https://github.com/followcat/hc-tui/blob/main
 
 ## Unreleased
 
+### Fixed
+
+- The machine menu's install/upgrade never downgrades a machine any more. It installed the newest release the client knew when it started, so an older client could replace a newer `backlot` on the machine. The install's probe now reads the machine's current version, and an older target is refused with a notice.
+
 ## 0.6.46 — 2026-12-09
 
 ### Fixed

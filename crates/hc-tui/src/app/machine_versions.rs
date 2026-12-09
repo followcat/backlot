@@ -372,6 +372,19 @@ impl App {
         let version = self
             .latest_release()
             .unwrap_or_else(|| env!("CARGO_PKG_VERSION").to_owned());
+        // The probe's fresh `--version` first: the cached one may be hours old.
+        let current = crate::machine_install::parse_probe_version(text).or_else(|| {
+            match self.machine_versions.state(machine, None) {
+                Backlot::Installed { version, .. } => Some(version),
+                _ => None,
+            }
+        });
+        if let Some(refusal) =
+            crate::machine_install::downgrade_refusal(machine, current.as_deref(), &version)
+        {
+            self.show_notice("Install backlot", &refusal);
+            return;
+        }
         let dir = crate::machine_install::install_dir(exe.as_deref());
         let line = match crate::machine_install::install_line(&version, dir.as_deref()) {
             Ok(line) => line,
