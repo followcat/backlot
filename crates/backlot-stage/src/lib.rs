@@ -439,6 +439,8 @@ mod machine_line_down_tests;
 mod machine_outward_tests;
 #[cfg(test)]
 mod machine_tests;
+#[cfg(test)]
+mod role_cli_shim_tests;
 
 #[cfg(test)]
 mod hcard_tests;

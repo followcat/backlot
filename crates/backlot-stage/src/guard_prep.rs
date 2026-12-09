@@ -89,6 +89,9 @@ pub(crate) fn hollywood_role_dir(state_dir: &str) -> PathBuf {
         .join(backlot_model::hollywood::HOLLYWOOD)
 }
 
+/// Marks the `<role>/bin/backlot` shim: it runs the CLI, not a guard.
+pub(crate) const CLI_SHIM_MARKER: &str = "# backlot-cli-shim";
+
 /// Commands wrapped by per-role PATH shims in `<role>/bin`.
 const SHIM_NAMES: &[&str] = &[
     "git",
@@ -189,6 +192,11 @@ pub(crate) fn prepare_role_bin(
         let body = format!("#!/bin/sh\n{SHIM_MARKER}\nexec {quoted_bin} guard {name} -- \"$@\"\n");
         driver.write_executable(&bin_dir.join(name), &body)?;
     }
+    // The role's own `backlot` runs the same program as its guards: the
+    // machine's installed copy for a machine role. An older `backlot`
+    // first on that machine's PATH must never answer for the role.
+    let cli = format!("#!/bin/sh\n{CLI_SHIM_MARKER}\nexec {quoted_bin} \"$@\"\n");
+    driver.write_executable(&bin_dir.join("backlot"), &cli)?;
 
     let hooks_dir = role_dir.join("git-hooks");
     driver.create_dir_all(&hooks_dir)?;
