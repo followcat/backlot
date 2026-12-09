@@ -20,7 +20,7 @@ pub(super) enum WakeKind {
     View,
     /// A `herdr.seen` label-write result.
     Seen,
-    /// A Waiting probe verdict.
+    /// A sidebar probe result: a Waiting verdict or a workspace branch.
     Waiting,
     /// Attach-actor reports, drained as a bounded batch.
     Pane,
@@ -142,6 +142,7 @@ impl App {
             .chain(self.opening.cap)
             .chain(self.copy_feedback_deadline)
             .chain(self.waiting_due)
+            .chain(self.branch.due)
             .chain(self.image_read.as_ref().map(|read| read.deadline))
             .chain(self.action_toast.as_ref().map(|toast| toast.deadline))
             .chain(self.reader_sent_deadline())

@@ -162,3 +162,37 @@ fn ui_popup_backdrop_and_shadow_default_on_and_parse_values() {
     assert_eq!(on.config.ui.popup_backdrop, PopupBackdrop::Dim);
     assert!(on.config.ui.popup_shadow);
 }
+
+#[test]
+fn machine_defaults_to_focused_and_parses_local() {
+    let machines_with_command = |action: &str, command_line: &str, extra: &str| {
+        let loaded = load_text(&format!(
+            "[[keys.command]]\nkey = 'alt+h'\ntype = '{action}'\ncommand = '{command_line}'\n{extra}\n"
+        ));
+        let (live, diagnostics) = loaded.config.live_keybinds_with_diagnostics().unwrap();
+        (live.keybinds.custom_commands[0].local, diagnostics)
+    };
+    let machines = |action: &str, extra: &str| machines_with_command(action, "x", extra);
+    assert_eq!(machines("shell", ""), (false, vec![]));
+    assert_eq!(machines("shell", "machine = 'focused'"), (false, vec![]));
+    assert_eq!(machines("shell", "machine = 'local'"), (true, vec![]));
+    assert_eq!(machines("popup", "machine = 'local'"), (true, vec![]));
+    assert_eq!(machines("popup", "machine = 'focused'"), (false, vec![]));
+    // A bad value, a pane, a plugin action or a persistent float keep the
+    // default, with a diagnostic. The second popup case infers persistence
+    // from the interactive-shell command instead of setting it explicitly.
+    for (action, command_line, extra) in [
+        ("shell", "x", "machine = 'elsewhere'"),
+        ("popup", "x", "machine = 'local'\npersistent = true"),
+        ("popup", "bash", "machine = 'local'"),
+        ("pane", "x", "machine = 'local'"),
+        ("plugin_action", "x", "machine = 'local'"),
+    ] {
+        let (local, diagnostics) = machines_with_command(action, command_line, extra);
+        assert!(!local, "{action} {command_line} {extra}");
+        assert!(
+            diagnostics.iter().any(|d| d.contains("machine")),
+            "{action} {command_line} {extra}: {diagnostics:?}"
+        );
+    }
+}

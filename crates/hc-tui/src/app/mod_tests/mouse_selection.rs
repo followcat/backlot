@@ -515,3 +515,52 @@ async fn dragging_over_the_sidebar_clamps_and_keeps_the_gesture() {
         "clamped single-cell selection copies \"h\"",
     );
 }
+
+#[tokio::test]
+async fn any_event_hover_does_not_reach_pane_during_active_local_selection() {
+    let mut vt = hc_vt::Vt::new(60, 10, 0);
+    vt.feed(b"hello world\r\nfoo bar\x1b[?1003;1006h");
+    let mut app = selection_app(vt);
+    let _out = capture_host(&mut app);
+    let hit = pane_hit(&app, "t1");
+
+    app.on_mouse(mouse_mods(
+        MouseEventKind::Down(MouseButton::Left),
+        hit.inner_rect.x,
+        hit.inner_rect.y,
+        Mods::SHIFT,
+    ));
+    assert!(
+        app.active_selection_pane().is_some(),
+        "Shift+left click inside a 1003-reporting pane starts a local selection"
+    );
+    assert_eq!(app.pane.input_backlog().0, 0);
+
+    let hover = mouse(
+        MouseEventKind::Moved,
+        hit.inner_rect.x + 2,
+        hit.inner_rect.y,
+    );
+    app.on_mouse(hover);
+    assert_eq!(
+        app.pane.input_backlog().0,
+        0,
+        "any-event hover must not reach a 1003-reporting pane during an active local selection"
+    );
+    assert!(
+        !app.route_pane_mouse(hover),
+        "route_pane_mouse must suppress any-event hover while local selection is active"
+    );
+    assert_eq!(app.pane.input_backlog().0, 0);
+
+    drag(&mut app, hit.inner_rect.x + 4, hit.inner_rect.y);
+    release(&mut app, hit.inner_rect.x + 4, hit.inner_rect.y);
+    assert!(app.active_selection_pane().is_none());
+
+    app.on_mouse(hover);
+    assert_eq!(
+        app.pane.input_backlog().0,
+        1,
+        "once the local selection finishes, 1003 hover resumes forwarding to the pane"
+    );
+}

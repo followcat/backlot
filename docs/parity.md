@@ -85,7 +85,7 @@ difference.
 | Manual, reported and OSC titles | All are available: `herdr.title`, status `title`, terminal `title`. Keep separate source fields. The optional core terminal `name` supplies the source name field. Title loss or swapping is a bug. |
 | Shared completion acknowledgement | C3 still supplies no shared acknowledgement or output-consumption fence. Local acknowledgement resets/baselines on activity `(core_id, epoch, scope)` changes; `revision` alone does not reset it or advance recency. It is not synchronized or persisted across clients. |
 | Global state-change ordinal | Optional C3 `activity.records[""].state_ordinal` and `completion_ordinal` are retained with `core_id`, `epoch`, `scope`, `revision` and named records. The maximum present clock orders comparable members of each incoming batch only; display receipts are allocated before watcher coalescing. Changed/new agents allocate from max current cache, unchanged retain, absent prune; foreign counters are never compared. Delayed A10 after A20/B displays A10 > B > A20. No timestamp/turn inference or permanent domain queues. See [chronology](#completion-identity-and-chronology). |
-| Workspace branch | C3 `repository.branch`, displayed only for `state == "ready"`. Pending/stale/unavailable and future states retain their full facts but hide Git presentation; absence means unsupported. No viewer Git probe. Validated against the pinned `.8` fixtures. |
+| Workspace branch | C3 `repository.branch`, displayed only for `state == "ready"`. Pending/stale/unavailable and future states retain their full facts but hide Git presentation; absence means unsupported. Validated against the pinned `.8` fixtures. On a core that does not advertise `repository_facts` (official `hc`), the branch comes from hc-tui's own probe instead, which copies the Herdr app's command and cadence: `git -C <folder> rev-parse --show-toplevel --abbrev-ref HEAD` through `machine.exec` on the terminal's machine, blank when detached or on any failure (see [sidebar](sidebar.md#workspace-branch-without-repository-facts)). The probe never runs where the core's facts apply. |
 | Git ahead/behind counts | Nullable C3 `repository.ahead_behind`, with checked u64-to-usize conversion. Unknown stays absent, distinct from observed `(0,0)`. Promisor configuration, including false/empty values, deliberately suppresses counts. Source policy differences are recorded separately, never passes. Validated against the pinned `.8` fixtures. |
 | Worktree identity and label | Logical C3 identity groups by `(repository.core_id, checkout.repository_key)` and distinguishes `checkout_key`; all keys/paths stay opaque. Ready facts retain names, root, linked and bare flags in neutral checkout metadata. Ordinary linked Git checkouts remain independent workspace/branch rows, matching herdr. Herdr visual groups require explicit `worktree_space` membership, which C3 does not supply; `pending-feature` (M4): managed groups require explicit shared `hc-tui` document membership tied to origin, repository, checkout and parent/child role; tree glyphs, collapse, aggregated attention and branch labels follow that membership. Git linkage alone never creates it. |
 | Repository-root fallback label | C3 `checkout.repo_root` and `repository.auto_label` replace launch-cwd inference; explicit herdr-app/space/tab membership retains precedence. A plain-directory observation is distinct from an unsupported absent repository object. Validated against the pinned `.8` fixtures. |
@@ -794,6 +794,19 @@ Everything else on the compared surfaces still diffs normally.
   machines added (`hc machine add`), each machine's spaces get their own
   headers without naming the machine, so a space of the same name on two
   machines heads two groups.
+- **Agent-panel space folds.** hc-tui extends the grouped panel: each
+  header shows `▾` or `▸`, a left click on its label line (never the blank
+  gap above it) folds the space's agents away or brings them back, and the
+  fold is remembered per machine across restarts, like the sidebar's
+  workspace group collapses (`collapsed_agent_spaces`, plus one list per
+  remote machine, in the same preferences file; older files load with
+  nothing folded). Agent navigation — previous/next/indexed agent, the
+  mobile switcher and the multi-machine walk — onto an agent of a folded
+  space unfolds it first, only while the panel shows space headers (with
+  them off, or sorted by priority, a saved fold is left as it is). Folding
+  never renumbers agents: the agent order still lists every one. The flat
+  and priority panels have no headers and ignore folds. Whether the Herdr
+  app folds or persists its agent list is not verified.
 - **Persistent float default for a shell popup.** Deliberate: a backlot
   `[[keys.command]]` with `type = "popup"` whose command is a bare
   interactive shell is the tab's persistent float unless the entry says
@@ -891,7 +904,8 @@ Everything else on the compared surfaces still diffs normally.
   opens an observe-only attach on the terminal, drawn as the reference's
   80%×80% floating dialog. Keep performs label → layout CAS →
   `terminal.keep` exactly like `terminal.keep` semantics describe; close
-  detaches without writes.
+  detaches without writes. Keep is refused with a notice when the peeked
+  terminal is on another machine than the focused one.
 - **Command-pane unwind.** The reference registers `pane`/`popup`
   command terminals as `overlay_panes` and removes the split, restores
   the previous focus and clears zoom when the command exits. hc-tui

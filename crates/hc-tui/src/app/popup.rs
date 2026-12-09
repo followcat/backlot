@@ -153,12 +153,23 @@ impl App {
     pub(super) fn run_custom_command(&mut self, command: &CustomCommandKeybind) {
         match command.action {
             CustomCommandAction::Shell => {
-                let machine = self
-                    .focused
-                    .as_deref()
-                    .and_then(|s| s.split_once('/').map(|(m, _)| m.to_owned()));
+                let machine = if command.local {
+                    None
+                } else {
+                    self.focused
+                        .as_deref()
+                        .and_then(|s| s.split_once('/').map(|(m, _)| m.to_owned()))
+                };
+                // Only a command that names the variables gets the `export`
+                // prefix, so any other line goes out unchanged (the target
+                // machine may not run a POSIX shell).
+                let prefix = if command.command.contains("HC_FOCUSED_") {
+                    super::creation::export_prefix(&self.focused_command_env())
+                } else {
+                    String::new()
+                };
                 self.submit_action(Action::Exec {
-                    line: command.command.clone(),
+                    line: format!("{prefix}{}", command.command),
                     machine,
                 });
             }
@@ -172,6 +183,7 @@ impl App {
                     creation.params.line = Some(command.command.clone());
                     creation.params.keep = false;
                     creation.params.rm = true;
+                    creation.params.env.extend(self.focused_command_env());
                     creation.report_created = true;
                     self.submit_action(Action::Create(Box::new(creation)));
                 }
@@ -214,15 +226,22 @@ impl App {
             keep: false,
             no_notify: true,
             no_parent: true,
-            env: program_env(),
+            env: {
+                let mut env = program_env();
+                env.extend(self.focused_command_env());
+                env
+            },
             labels: BTreeMap::from([(POPUP_LABEL.into(), "1".into())]),
             display: self.host_facts.display(),
             ..Default::default()
         };
-        if let Some(machine) = self
-            .focused
-            .as_deref()
-            .and_then(|s| s.split_once('/').map(|(m, _)| m.to_owned()))
+        // `machine = "local"` leaves `on` unset, so the popup runs here; the
+        // HC_FOCUSED_* variables above still describe the focused pane.
+        if !command.local
+            && let Some(machine) = self
+                .focused
+                .as_deref()
+                .and_then(|s| s.split_once('/').map(|(m, _)| m.to_owned()))
         {
             params.on = Some(machine);
         }
@@ -997,39 +1016,21 @@ impl App {
         true
     }
 
-    /// `↗ keep`: adopt the peeked terminal into a fresh tab of the focused
-    /// space — the layout CAS plus `terminal.keep`, then dismiss the peek.
+    /// `↗ keep` on a peek: close it first, then keep its terminal.
     fn keep_peek(&mut self) {
         let Some(peek) = self.peek.take() else {
             return;
         };
+        let mut pane = peek.pane;
+        pane.want(None);
         let created_ms = self
             .view
             .inventory
             .get(&peek.terminal)
             .map(|t| t.created_ms)
             .unwrap_or(peek.created_ms);
-        let terminal = peek.terminal.clone();
-        let mut pane = peek.pane;
-        pane.want(None);
-        match self.creation(None, false) {
-            Ok(creation) => {
-                let labels = creation
-                    .params
-                    .labels
-                    .iter()
-                    .filter(|(k, _)| k.as_str() != "herdr.seen")
-                    .map(|(k, v)| (k.clone(), v.clone()))
-                    .collect();
-                self.submit_action(Action::PeekKeep {
-                    edit: creation.edit,
-                    terminal,
-                    created_ms,
-                    labels,
-                    order: creation.order,
-                });
-            }
-            Err(error) => self.show_notice("Keep unavailable", &error),
+        if let Err(error) = self.keep_terminal(peek.terminal, created_ms) {
+            self.show_notice("Keep unavailable", &error);
         }
     }
 }

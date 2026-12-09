@@ -15,7 +15,7 @@ use std::time::Duration;
 pub(super) const OP: Duration = Duration::from_secs(5);
 
 // `ExecResult.stdout` arrives base64; the shared client-side decoder.
-use crate::selection::base64_decode;
+pub(super) use crate::selection::base64_decode;
 
 /// `ExecResult.stdout` as text, `None` on any failure.
 pub(super) async fn exec_stdout(

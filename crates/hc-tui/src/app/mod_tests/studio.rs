@@ -400,6 +400,7 @@ async fn a_shown_float_wins_over_the_studio_keys() {
         width: Some(crate::popup_size::PopupSize::Percent(80)),
         height: Some(crate::popup_size::PopupSize::Percent(80)),
         persistent: true,
+        local: false,
     });
     app.on_popup_spawned("t50".into(), 50);
     assert!(app.popup.is_some(), "the float shows");

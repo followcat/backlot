@@ -3,7 +3,9 @@
 use super::*;
 use crate::clipdrop::{image_path_from_paste, read_image_file};
 use crate::test_support::TestDir;
-use std::path::{Path, PathBuf};
+#[cfg(target_os = "linux")]
+use std::path::Path;
+use std::path::PathBuf;
 
 const PNG: &[u8] = b"\x89PNG\r\n\x1a\n\x00\x00\x00\x0dIHDR";
 const JPEG: &[u8] = &[0xFF, 0xD8, 0xFF, 0xE0, 0, 0, 0, 0];
@@ -50,6 +52,7 @@ impl StubDir {
     fn new() -> Self {
         Self(TestDir::new("hc-tui-clipboard-test"))
     }
+    #[cfg(target_os = "linux")]
     fn stub(&self, name: &str, body: &str) {
         let path = self.0.join(name);
         std::fs::write(
@@ -69,6 +72,7 @@ impl StubDir {
         std::fs::write(&path, bytes).unwrap();
         path
     }
+    #[cfg(target_os = "linux")]
     fn env(&self) -> ClipboardEnv {
         let path = format!("{}:/usr/bin:/bin", self.0.display());
         ClipboardEnv {
@@ -83,6 +87,7 @@ impl StubDir {
 /// (observed as a flaky `wsl_powershell_is_tried_first` failure). The
 /// sentinel probe runs the script as a no-op until that transient
 /// clears; production reads get no retry.
+#[cfg(target_os = "linux")]
 fn wait_executable(path: &Path) {
     for _ in 0..200 {
         match std::process::Command::new(path)
@@ -172,11 +177,12 @@ fn wsl_powershell_is_tried_first() {
 #[test]
 fn missing_tool_is_unavailable_not_no_image() {
     let dir = StubDir::new();
-    let env = ClipboardEnv {
+    let mut env = ClipboardEnv {
         wayland: true,
         display: true,
         ..dir.env()
     };
+    env.path = Some(dir.0.path().into());
     assert!(matches!(
         linux::read(&env, Duration::from_secs(1)),
         ClipboardRead::Unavailable(_)
@@ -228,11 +234,12 @@ fn a_hung_wayland_tool_still_falls_back_to_x11() {
             payload.display()
         ),
     );
-    let env = ClipboardEnv {
+    let mut env = ClipboardEnv {
         wayland: true,
         display: true,
         ..dir.env()
     };
+    env.path = Some(dir.0.path().into());
     let start = Instant::now();
     let ClipboardRead::Image(image) = linux::read(&env, Duration::from_millis(150)) else {
         panic!("expected the X11 image, got nothing")
@@ -260,11 +267,12 @@ fn a_failing_wayland_tool_still_falls_back_to_x11() {
             payload.display()
         ),
     );
-    let env = ClipboardEnv {
+    let mut env = ClipboardEnv {
         wayland: true,
         display: true,
         ..dir.env()
     };
+    env.path = Some(dir.0.path().into());
     assert_eq!(linux_image(&env).bytes, PNG);
 }
 
@@ -276,11 +284,12 @@ fn a_hung_wayland_tool_with_empty_x11_is_unavailable() {
     let dir = StubDir::new();
     dir.stub("wl-paste", "sleep 30");
     dir.stub("xclip", "exit 1");
-    let env = ClipboardEnv {
+    let mut env = ClipboardEnv {
         wayland: true,
         display: true,
         ..dir.env()
     };
+    env.path = Some(dir.0.path().into());
     assert!(matches!(
         linux::read(&env, Duration::from_millis(150)),
         ClipboardRead::Unavailable(_)
@@ -303,11 +312,12 @@ fn every_hung_tool_stays_unavailable_and_is_not_retried() {
         "xclip",
         &format!("echo xclip >> \"{}\"\nsleep 30", calls.display()),
     );
-    let env = ClipboardEnv {
+    let mut env = ClipboardEnv {
         wayland: true,
         display: true,
         ..dir.env()
     };
+    env.path = Some(dir.0.path().into());
     let start = Instant::now();
     assert!(matches!(
         linux::read(&env, Duration::from_millis(150)),
@@ -534,6 +544,7 @@ fn an_image_mime_beats_a_uri_list_offer() {
     assert_eq!(linux_image(&env).bytes, PNG);
 }
 
+#[cfg(target_os = "linux")]
 #[test]
 fn image_paths_from_clipboard_text_covers_the_forms() {
     let cases: &[(&str, &str)] = &[
