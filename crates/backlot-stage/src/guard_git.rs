@@ -614,6 +614,41 @@ fn inspect_init_candidate(
     None
 }
 
+fn push_unique_path(out: &mut Vec<PathBuf>, path: PathBuf) {
+    if !out.contains(&path) {
+        out.push(path);
+    }
+}
+
+fn resolve_flag_variants(
+    out: &mut Vec<PathBuf>,
+    raw: &str,
+    eff_cwd: &Path,
+    init_tdir: Option<&Path>,
+) {
+    let p = Path::new(raw);
+    push_unique_path(out, normalize_resolve(eff_cwd, p));
+    if let Some(tdir) = init_tdir
+        && p.is_relative()
+    {
+        push_unique_path(out, normalize_resolve(tdir, p));
+    }
+}
+
+fn has_symlink_in_tail(path: &Path, root: &Path) -> bool {
+    let Ok(rel) = path.strip_prefix(root) else {
+        return false;
+    };
+    let mut cur = root.to_path_buf();
+    for comp in rel.components() {
+        cur.push(comp);
+        if std::fs::symlink_metadata(&cur).is_ok_and(|m| m.file_type().is_symlink()) {
+            return true;
+        }
+    }
+    false
+}
+
 fn resolve_init_throwaway(
     ctx: &GitContext<'_>,
     parsed: &GitParsed,
@@ -623,32 +658,51 @@ fn resolve_init_throwaway(
         return None;
     }
     let work = init_work_target(ctx, parsed, eff_cwd);
-    let fallback = init_common_dir_fallback(ctx, parsed, eff_cwd);
+    let init_tdir = init_target_dir(parsed, eff_cwd);
+    let mut work_targets = Vec::new();
+    push_unique_path(&mut work_targets, work.clone());
+    if let Some(tdir) = init_tdir.as_ref() {
+        push_unique_path(&mut work_targets, tdir.clone());
+    }
+    for wt in parsed
+        .work_tree_flags
+        .iter()
+        .map(String::as_str)
+        .chain(ctx.env.get("GIT_WORK_TREE").filter(|s| !s.is_empty()))
+    {
+        resolve_flag_variants(&mut work_targets, wt, eff_cwd, init_tdir.as_deref());
+    }
 
+    let fallback = init_common_dir_fallback(ctx, parsed, eff_cwd);
+    let sep = init_separate_git_dir_vals(parsed);
     let mut cands = Vec::new();
-    let mut push_unique = |p: PathBuf| {
-        if !cands.contains(&p) {
-            cands.push(p);
-        }
-    };
-    push_unique(fallback.clone());
-    if let Some(raw) = ctx.env.get("GIT_COMMON_DIR").filter(|s| !s.is_empty()) {
-        push_unique(normalize_resolve(eff_cwd, Path::new(raw)));
+    push_unique_path(&mut cands, fallback.clone());
+    for raw in parsed
+        .git_dir_flags
+        .iter()
+        .map(String::as_str)
+        .chain(ctx.env.get("GIT_DIR").filter(|s| !s.is_empty()))
+        .chain(ctx.env.get("GIT_COMMON_DIR").filter(|s| !s.is_empty()))
+        .chain(sep.iter().copied())
+    {
+        resolve_flag_variants(&mut cands, raw, eff_cwd, init_tdir.as_deref());
     }
     let explicit_only = explicit_only_git_dir_raw(parsed, ctx.env);
-    if let Some(raw) = explicit_only {
-        push_unique(normalize_resolve(eff_cwd, Path::new(raw)));
-    }
-    if let Some(raw) = init_separate_git_dir_vals(parsed).last().copied() {
-        push_unique(normalize_resolve(eff_cwd, Path::new(raw)));
-    }
     if explicit_only.is_none() {
-        push_unique(init_default_git_dir(ctx, parsed, eff_cwd));
+        push_unique_path(&mut cands, init_default_git_dir(ctx, parsed, eff_cwd));
         if global_bare_dir(ctx, parsed).is_some()
-            && let Some(dir) = init_target_dir(parsed, eff_cwd)
+            && let Some(dir) = init_tdir.as_ref()
         {
-            push_unique(normalize_resolve(eff_cwd, &dir));
+            push_unique_path(&mut cands, normalize_resolve(eff_cwd, dir));
         }
+    }
+    if let Some(tdir) = init_tdir.as_ref() {
+        let meta = if init_has_bare_flag(parsed) {
+            tdir.clone()
+        } else {
+            tdir.join(".git")
+        };
+        push_unique_path(&mut cands, normalize_resolve(eff_cwd, &meta));
     }
 
     let probe_cwd = if crate::guard_git_env::has_git_override() {
@@ -661,7 +715,7 @@ fn resolve_init_throwaway(
     for cand in cands {
         let paths = inspect_init_candidate(&cand, probe_cwd, ctx.env, ctx.role_dir)?;
         if cand == fallback
-            && init_separate_git_dir_vals(parsed).is_empty()
+            && sep.is_empty()
             && let Some(last) = paths.last()
         {
             resolved_common = last.clone();
@@ -669,10 +723,20 @@ fn resolve_init_throwaway(
         all_paths.extend(paths);
     }
 
+    let override_mode = crate::guard_git_env::has_git_override();
     let root = throwaway_pair_root(ctx, &work, &resolved_common)?;
+    for wt in &work_targets {
+        if throwaway_pair_root(ctx, wt, &resolved_common).as_ref() != Some(&root)
+            || (!override_mode && has_symlink_in_tail(wt, &root))
+        {
+            return None;
+        }
+    }
     for p in &all_paths {
-        throwaway_pair_root(ctx, &work, p)?;
-        if is_studio_common(ctx, p) {
+        if throwaway_pair_root(ctx, &work, p).as_ref() != Some(&root)
+            || (!override_mode && has_symlink_in_tail(p, &root))
+            || is_studio_common(ctx, p)
+        {
             return None;
         }
     }
@@ -825,23 +889,28 @@ fn check_wt_and_gd_roots(
     git_roots: &[PathBuf],
     temp_root: &mut dyn FnMut() -> Option<PathBuf>,
 ) -> Result<(), String> {
+    let is_init = parsed.subcmd.as_deref() == Some("init");
+    let init_tdir = is_init.then(|| init_target_dir(parsed, eff_cwd)).flatten();
+    let mut wt_paths = Vec::new();
     for wt in parsed
         .work_tree_flags
         .iter()
         .map(String::as_str)
         .chain(ctx.env.get("GIT_WORK_TREE").filter(|s| !s.is_empty()))
     {
-        let np = normalize_resolve(eff_cwd, Path::new(wt));
+        resolve_flag_variants(&mut wt_paths, wt, eff_cwd, init_tdir.as_deref());
+    }
+    for np in wt_paths {
         if !path_inside(&np, work_roots) && !temp_root().is_some_and(|r| path_inside(&np, &[r])) {
             return Err("git path outside work area".into());
         }
     }
-    let sep = if parsed.subcmd.as_deref() == Some("init") {
+    let sep = if is_init {
         init_separate_git_dir_vals(parsed)
     } else {
         Vec::new()
     };
-    let bare_gd = global_bare_dir(ctx, parsed).map(|p| p.to_string_lossy().into_owned());
+    let mut gd_paths = Vec::new();
     for gd in parsed
         .git_dir_flags
         .iter()
@@ -849,9 +918,13 @@ fn check_wt_and_gd_roots(
         .chain(ctx.env.get("GIT_DIR").filter(|s| !s.is_empty()))
         .chain(ctx.env.get("GIT_COMMON_DIR").filter(|s| !s.is_empty()))
         .chain(sep)
-        .chain(bare_gd.as_deref())
     {
-        let np = normalize_resolve(eff_cwd, Path::new(gd));
+        resolve_flag_variants(&mut gd_paths, gd, eff_cwd, init_tdir.as_deref());
+    }
+    if let Some(bd) = global_bare_dir(ctx, parsed) {
+        push_unique_path(&mut gd_paths, normalize_resolve(eff_cwd, &bd));
+    }
+    for np in gd_paths {
         if !path_inside(&np, git_roots) && !temp_root().is_some_and(|r| path_inside(&np, &[r])) {
             return Err("git path outside work area".into());
         }
@@ -978,7 +1051,7 @@ fn check_containment(
     if parsed.subcmd.as_deref() == Some("init")
         && let Some(tdir) = init_target_dir(parsed, eff_cwd)
         && !path_inside(&tdir, &work_roots)
-        && temp_root().is_none()
+        && !temp_root().is_some_and(|r| path_inside(&tdir, &[r]))
     {
         return Err("git path outside work area".into());
     }

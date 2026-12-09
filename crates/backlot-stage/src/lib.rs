@@ -427,6 +427,8 @@ mod guard_git_review1_tests;
 #[cfg(test)]
 mod guard_git_tests;
 #[cfg(test)]
+mod guard_init_target_tests;
+#[cfg(test)]
 mod guard_line_tests;
 #[cfg(test)]
 mod guard_remote_git_tests;
