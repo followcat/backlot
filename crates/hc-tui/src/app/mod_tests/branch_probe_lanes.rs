@@ -160,3 +160,45 @@ async fn under_remote_the_home_folder_is_probed() {
     assert_eq!(sent[0]["argv"][2], HOME);
     serve.abort();
 }
+
+#[tokio::test]
+async fn housekeeping_deadline_reprobes_branch_and_advances_due() {
+    tokio::time::pause();
+    let (mut app, rpc_rx) = waiting_app();
+    app.use_tokio_clock();
+    app.opening.settled = true;
+    let (requests, mut recorded) = mpsc::channel(64);
+    let calls = Arc::new(AtomicUsize::new(0));
+    let answers: Answers = Arc::new(move |_| {
+        if calls.fetch_add(1, Ordering::SeqCst) == 0 {
+            ran(0, false, "/home/user/proj\nmain\n", "")
+        } else {
+            ran(0, false, "/home/user/proj\nfeature-b\n", "")
+        }
+    });
+    let serve = serve(rpc_rx, requests, METHODS, answers);
+    publish(&mut app, vec![term("t1")], &[]);
+    next_reply(&mut app).await;
+    assert_eq!(local_branch(&app).as_deref(), Some("main"));
+    app.sched.unarm();
+    let first_due = app.branch.due.expect("fallback due armed");
+    assert_eq!(app.wake_deadline(), Some(first_due));
+
+    tokio::time::advance(FALLBACK).await;
+    let wake = app.wake_deadline();
+    assert!(wake.is_some_and(|due| app.now() >= due));
+    app.housekeeping(crate::app::wake::WakeKind::Deadline, wake, false);
+
+    assert!(
+        app.branch.due.is_some_and(|due| due > app.now()),
+        "housekeeping must re-arm branch.due past now"
+    );
+    assert!(
+        app.wake_deadline().is_some_and(|due| due > app.now()),
+        "housekeeping must clear the expired wake_deadline"
+    );
+    next_reply(&mut app).await;
+    assert_eq!(local_branch(&app).as_deref(), Some("feature-b"));
+    assert_eq!(execs(&mut recorded).len(), 2);
+    serve.abort();
+}

@@ -270,6 +270,7 @@ impl App {
         // publish-driven ticks already ran inside `on_view`.
         if deadline_due {
             self.tick_waiting(now);
+            self.tick_branch(now);
             dirty |= self.tick_lease_expiry(now);
         }
         if kind.drains() {
