@@ -2,7 +2,7 @@
 
 backlot is a downstream fork of [hc-tui](https://github.com/followcat/hc-tui) (`https://github.com/followcat/hc-tui.git`). Each upstream release is selectively integrated via a two-parent Git merge so Git history records what was examined while backlot keeps its own product identity, studio surfaces, and existing tests.
 
-> **PR landing rule — Merge commit only:** Always land an `hc-tui` sync branch onto the target branch with a **merge commit** (never "Squash and merge" or "Rebase and merge"). Squashing or rebasing discards the second parent (`^2`) pointing to the upstream `hc-tui` commit, which breaks `git merge-base --is-ancestor` and causes `tools/hc-tui-behind.sh` to re-report already-triaged upstream commits.
+> **PR landing rule — Merge commit only:** Always land an `hc-tui` sync branch onto the target branch with a **merge commit** (never "Squash and merge" or "Rebase and merge"). Squashing or rebasing discards the second parent (`^2`) pointing to the upstream `hc-tui` commit, which breaks `git merge-base --is-ancestor` and leaves Git without an updated merge base so future `git merge` runs replay and re-conflict already-triaged commits.
 
 ## Standing policy: `backlot` wins
 
@@ -23,9 +23,9 @@ Whenever an upstream `hc-tui` commit overlaps with, narrows, or conflicts with a
    - Run `git merge --no-ff --no-commit <target>` from the integration branch. Never cherry-pick without recording `<target>` as the second parent (`^2`).
    - Resolve conflicts following the standing backlot-wins policy and the exclusion table below.
    - Preserve key reconciliations when merging nearby areas:
-     - Keep backlot's brand, version, `backlot` binary name, `README.md`, `AGENTS.md`, `docs/{install,plan,requirements,parity}.md`, `.github/pages/*`, and `.github/workflows/{pages,release,nightly-smoke}.yml`.
-     - Preserve `.github/workflows/ci.yml` macOS / `macos-repeat` `actions/cache@v4` `id: zig-cache` step headers (as fixed in `6e4f7136`).
-     - In `crates/hc-tui/src/app/branch_probe.rs` (`branch_probe::publish`), preserve `app.set_server_pointer(Some("host-a".into()), None)` (as reconciled in `7844bd68`), and keep `self.tick_branch(now);` wired in `crates/hc-tui/src/app/wake.rs` (covered by `housekeeping_deadline_reprobes_branch_and_advances_due`, restored in `f20acc89`).
+     - Keep backlot's brand, version, `backlot` binary name, `README.md`, `AGENTS.md`, `docs/{install,plan,requirements}.md`, `.github/pages/*`, and `.github/workflows/{pages,release,nightly-smoke}.yml`. In `docs/{parity,sidebar}.md`, retain backlot's own sections and merge only doc hunks matching taken upstream features.
+     - Preserve `.github/workflows/ci.yml` macOS / `macos-repeat` `actions/cache@v4` `id: zig-cache` step headers alongside backlot's workspace-wide checks/tests (including `real_stage`, `real_two_studios`, and `real_hollywood` in `integration`, as reconciled in `6e4f7136`).
+     - In `crates/hc-tui/src/app/mod_tests/branch_probe.rs` (`publish`, reconciled in `7844bd68`), preserve `app.set_server_pointer(Some("host-a".into()), None)`, and keep `self.tick_branch(now);` wired in `crates/hc-tui/src/app/wake.rs` (covered by `housekeeping_deadline_reprobes_branch_and_advances_due`, restored in `f20acc89`).
      - Keep all fixtures, tests, and docs strictly neutral (`host-a`, `alice`, `/home/user`).
    - Commit the merge (retaining both parents, matching the `v0.1.29` sync merge `438302ca` with `^1 = 1bf6297e`, `^2 = 36edcf15`), plus focused follow-up fix/doc commits on top as needed.
 4. **Update sync metadata:**
@@ -46,7 +46,7 @@ These upstream `hc-tui` items are excluded by default on future merges until exp
 
 | Upstream item | Status | Protected `backlot` behavior & tests |
 |---|---|---|
-| Release bumps (`e5a9d3aa`..`2c47a8f4`), `#85` (`0ecb7255`), `#86` (`708ab6f7`), `#73` (`ad4b4dec`), `#109` (`d3711d8e`), `#110` (`36edcf15`), `26e4f168` (`pages.yml`), upstream `docs/images/*`, `.github/pages/sitemap.xml` | Left out | `backlot` version (`0.6.48`+), `backlot` binary, `README.md`, `AGENTS.md`, `CHANGELOG.md`, `docs/{install,plan,requirements,parity,sidebar}.md`, `.github/pages/*`, `.github/workflows/{pages,release,nightly-smoke}.yml`. |
+| Release bumps `v0.1.21`–`v0.1.29` (`e5a9d3aa`, `0f107e4f`, `57d37fcb`, `c7627a09`, `2ec075fd`, `0bca7dda`, `5940e4a1`, `4a2d65fb`, `2c47a8f4`), `#85` (`0ecb7255`), `#86` (`708ab6f7`), `#73` (`ad4b4dec`: `CONTRIBUTING.md`, `.github/pull_request_template.md`), `#109` (`d3711d8e`), `#110` (`36edcf15`), `26e4f168` (`pages.yml`), upstream `docs/images/*`, `.github/pages/sitemap.xml` | Left out | `backlot` version (`0.6.48`+), `backlot` binary, `README.md`, `AGENTS.md`, `CHANGELOG.md`, `docs/{install,plan,requirements}.md` (plus backlot sections in `docs/{parity,sidebar}.md`, which merge only hunks matching taken upstream features), `.github/pages/*`, `.github/workflows/{pages,release,nightly-smoke}.yml`. |
 | `#97` (`d0d4b630`): `GlobalMenu` on sidebar `menu` launcher | Left out | Preserves `backlot`'s `Ctrl+B ?` keybind launcher (`crates/hc-tui/src/app/mod_tests/studio_mouse.rs::the_menu_button_opens_the_keybind_launcher`) and `--plain` dead hit (`the_menu_button_stays_dead_in_plain`). `global_menu*` omitted. |
 | `#84` (`123ae632`): `New workspace` / drop `Connect` on `ContextMenuTarget::Machine` | Left out *(unsure / test-pinned)* | Preserves studio `StudioMenu` (`machine_menu`) and pinned test `crates/hc-tui/src/chrome/menu_tests.rs::machine_items_are_the_hc_tui_extension` (`["Add machine"]` / `["Connect", "Rename machine", "Remove machine"]`). |
 | `#79` (`a02e2d11`) + `#88` (`8ad73e58`): `nest_worker_terminals` + `WorkerPopup` | Left out *(unsure / scope & UX)* | Preserves flat workspace tab projection, `CastView` studio panel, `#360` `studio_peek`, and `U6c` `install_machine` (`PopupPending.install_machine`, `PopupState.install_machine`). |
