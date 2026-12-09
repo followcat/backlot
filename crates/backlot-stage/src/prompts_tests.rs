@@ -2508,6 +2508,10 @@ fn s7_1b_prompts_and_skill_encode_a_and_b_rules_without_unshipped_flags() {
         "100%",
         ">= 5",
         ">= 2",
+        "prior supervision audit",
+        "first supervision audit",
+        "full delivery commit range",
+        "Stage-verified evidence (factual)",
     ] {
         assert!(audit.contains(want), "supervisor_audit.md misses {want}");
     }
@@ -2539,6 +2543,10 @@ fn s7_1b_prompts_and_skill_encode_a_and_b_rules_without_unshipped_flags() {
         "No post-accept polling",
         "Supervisor audit evidence & sampling",
         "supervision-passed",
+        "prior supervision audit",
+        "first supervision audit",
+        "full delivery commit range",
+        "Stage-verified evidence (factual)",
     ] {
         assert!(skill.contains(want), "SKILL.md misses {want}");
     }
