@@ -12,12 +12,12 @@ records backlot's own releases; for the hc-tui releases selectively merged in
 
 ### Added
 - **Official-`hc` workspace branch probe** (from `hc-tui` #102): when connected to an official `hc` machine without `repository_facts`, the sidebar displays each workspace's Git branch via a read-only `machine.exec` `git rev-parse` probe while leaving non-repositories, `$HOME`, and denied/unsupported exec blank.
-- **Custom command focus env vars & local targeting** (from `hc-tui` #72, #94): `[[keys.command]]` shell and non-persistent popup commands receive `HC_FOCUSED_TERMINAL`, `HC_FOCUSED_MACHINE`, `HC_FOCUSED_SPACE`, and `HC_FOCUSED_TAB`, and can set `machine = "local"` to always run on the client machine.
+- **Custom command focus env vars & local targeting** (from `hc-tui` #72, #94): `[[keys.command]]` `popup`, `pane`, and `shell` commands, plus persistent floats, receive `HC_FOCUSED_TERMINAL`, `HC_FOCUSED_MACHINE`, `HC_FOCUSED_SPACE`, and `HC_FOCUSED_TAB` (`shell` commands only when referenced, requiring a POSIX shell). `machine = "local"` (for `shell` and non-persistent `popup` commands) runs on the connected core's machine instead of the focused pane's machine — with `--remote`, that is the SSH/core host, not the client computer.
 - **Grouped agent space folding** (from `hc-tui` #78): space headers in the non-studio agents panel can be folded and unfolded to collapse or expand their grouped agents.
 
 ### Changed
 - **Single-line keybind help rows** (from `hc-tui` #74): keybind help overlay rows lay out each keybind and label cleanly on a single row.
-- **Re-formed folder space adoption** (from `hc-tui` #87): adopting a re-formed folder space creates a fresh tab instead of keeping stale layout state.
+- **Re-formed folder space adoption** (from `hc-tui` #87): adopting a re-formed folder space creates a fresh tab instead of reusing a live previous generation's tab.
 
 ### Fixed
 - **Cross-machine Peek keep guard** (from `hc-tui` #77): refuse Peek keep for a terminal on a different machine than the focused one.

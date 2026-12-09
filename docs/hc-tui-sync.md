@@ -24,12 +24,12 @@ Whenever an upstream `hc-tui` commit overlaps with, narrows, or conflicts with a
    - Resolve conflicts following the standing backlot-wins policy and the exclusion table below.
    - Preserve key reconciliations when merging nearby areas:
      - Keep backlot's brand, version, `backlot` binary name, `README.md`, `AGENTS.md`, `docs/{install,plan,requirements}.md`, `.github/pages/*`, and `.github/workflows/{pages,release,nightly-smoke}.yml`. In `docs/{parity,sidebar}.md`, retain backlot's own sections and merge only doc hunks matching taken upstream features.
-     - Preserve `.github/workflows/ci.yml` macOS / `macos-repeat` `actions/cache@v4` `id: zig-cache` step headers alongside backlot's workspace-wide checks/tests (including `real_stage`, `real_two_studios`, and `real_hollywood` in `integration`, as reconciled in `6e4f7136`).
+     - Preserve `.github/workflows/ci.yml` macOS / `macos-repeat` `actions/cache@v4` `id: zig-cache` step headers (restored in `6e4f7136`) alongside backlot's workspace-wide checks/tests (including `real_stage`, `real_two_studios`, and `real_hollywood` in `integration`, preserved in `438302ca`).
      - In `crates/hc-tui/src/app/mod_tests/branch_probe.rs` (`publish`, reconciled in `7844bd68`), preserve `app.set_server_pointer(Some("host-a".into()), None)`, and keep `self.tick_branch(now);` wired in `crates/hc-tui/src/app/wake.rs` (covered by `housekeeping_deadline_reprobes_branch_and_advances_due`, restored in `f20acc89`).
      - Keep all fixtures, tests, and docs strictly neutral (`host-a`, `alice`, `/home/user`).
    - Commit the merge (retaining both parents, matching the `v0.1.29` sync merge `438302ca` with `^1 = 1bf6297e`, `^2 = 36edcf15`), plus focused follow-up fix/doc commits on top as needed.
 4. **Update sync metadata:**
-   - Update `hc-tui base: v<tag> (<40-char-sha>)` (keeping the exact format expected by `tools/hc-tui-behind.sh`) and any changed capability rows in [compatibility](compatibility.md).
+   - Update ``hc-tui base: v<tag> (`<40-char-sha>`)`` (keeping the exact format expected by `tools/hc-tui-behind.sh`) and any changed capability rows in [compatibility](compatibility.md).
    - Add user-visible arrived changes under `## Unreleased` in [CHANGELOG.md](../CHANGELOG.md). **Do not** list upstream items that were left out.
    - Update the standing tables below if new exclusions or reconciliations were established.
 5. **Verify before pushing / opening a PR:**
@@ -38,6 +38,7 @@ Whenever an upstream `hc-tui` commit overlaps with, narrows, or conflicts with a
    - `git merge-base --is-ancestor <target> HEAD` exits `0`.
    - `cargo fmt --check`
    - `cargo clippy --all-targets -- -D warnings`
+   - `cargo test -p hc-tui --example parity_cells && python3 -m unittest discover -s scripts/parity -p test_*.py`
    - `sh scripts/check-test-tmp.sh` (or `cargo test`)
 
 ## Standing exclusion list (left out on `backlot`)
@@ -51,7 +52,7 @@ These upstream `hc-tui` items are excluded by default on future merges until exp
 | `#84` (`123ae632`): `New workspace` / drop `Connect` on `ContextMenuTarget::Machine` | Left out *(unsure / test-pinned)* | Preserves studio `StudioMenu` (`machine_menu`) and pinned test `crates/hc-tui/src/chrome/menu_tests.rs::machine_items_are_the_hc_tui_extension` (`["Add machine"]` / `["Connect", "Rename machine", "Remove machine"]`). |
 | `#79` (`a02e2d11`) + `#88` (`8ad73e58`): `nest_worker_terminals` + `WorkerPopup` | Left out *(unsure / scope & UX)* | Preserves flat workspace tab projection, `CastView` studio panel, `#360` `studio_peek`, and `U6c` `install_machine` (`PopupPending.install_machine`, `PopupState.install_machine`). |
 | `#103` (`f29ccf92`): disconnected-machine top banner & empty-pane placeholder | Left out *(unsure / scope & UX)* | Preserves Call Sheet strip, `toast_surface` (`card_top_offset` in `crates/hc-tui/src/app/notices.rs`), server-managed opening screen, and `#412` `draw_studio_rest` pinned by `crates/hc-tui/src/app/mod_tests/studio_machines.rs::a_parked_hub_machine_studio_marks_its_worker_not_local`. |
-| `#106` (`44eb3912`): `Mods::SHIFT`-only local-selection narrowing | Left out (narrowing only) | Preserves `Mods::SHIFT \| Mods::ALT` local selection (`crates/hc-tui/src/app/pane_mouse.rs`, `v0.6.26` `6f350ab6`) and `Alt+drag` single-line join copy (`#423` `cb3b3587`), tested by `crates/hc-tui/src/app/mod_tests/mouse_selection.rs::{shift_drag_selects_inside_a_mouse_tracking_pane,alt_drag_selects_inside_a_mouse_tracking_pane}`. |
+| `#106` (`44eb3912`): `Mods::SHIFT`-only local-selection narrowing | Left out (narrowing only) | Preserves Shift or Alt (`Mods::SHIFT` / `Mods::ALT`) local selection (`crates/hc-tui/src/app/pane_mouse.rs`, `v0.6.26` `6f350ab6`) and `Alt+drag` single-line join copy (`#423` `cb3b3587`), tested by `crates/hc-tui/src/app/mod_tests/mouse_selection.rs::{shift_drag_selects_inside_a_mouse_tracking_pane,alt_drag_selects_inside_a_mouse_tracking_pane}`. |
 
 ## Upstream items superseded by `backlot` implementations
 
