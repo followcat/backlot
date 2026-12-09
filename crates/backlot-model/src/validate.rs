@@ -132,8 +132,14 @@ pub fn validate(state: &StudioState, new: &NewEvent) -> Result<(), Refusal> {
         EventKind::StudioCreated {
             compaction,
             park_after_s,
+            check_timeout_s,
             ..
         } => {
+            if !crate::cast::validate_check_timeout_s(*check_timeout_s) {
+                return Err(Refusal::CastBadCheckTimeout {
+                    seconds: check_timeout_s.unwrap_or(0),
+                });
+            }
             if state.studio.is_some() {
                 return Err(Refusal::StudioExists);
             }
@@ -168,6 +174,8 @@ pub fn validate(state: &StudioState, new: &NewEvent) -> Result<(), Refusal> {
             max_actors,
             push,
             design_gate,
+            check_timeout_s,
+            verify_auto_allow,
             ..
         } => {
             if !crate::park::validate_park_after_s(*park_after_s) {
@@ -193,6 +201,8 @@ pub fn validate(state: &StudioState, new: &NewEvent) -> Result<(), Refusal> {
                     max_actors: *max_actors,
                     push: push.clone(),
                     design_gate: *design_gate,
+                    check_timeout_s: *check_timeout_s,
+                    verify_auto_allow: *verify_auto_allow,
                 },
             )
         }

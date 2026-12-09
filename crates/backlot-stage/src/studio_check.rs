@@ -40,7 +40,7 @@ pub(crate) fn run(base: &Path, env: &Env, caller: &Caller, cmd: CheckCmd) -> Res
             CastCheck {
                 name,
                 run,
-                timeout_s: timeout_s.unwrap_or(600),
+                timeout_s,
                 expect,
                 min_matches,
             },
@@ -57,12 +57,12 @@ fn add(
     raw: CastCheck,
     preflight: bool,
 ) -> Result<String, Fail> {
-    let decl = checks::validate_one_check(&raw, CheckOrigin::User)?;
     let state = store::load_state(dir).map_err(crate::hwood::store_fail)?;
     let studio = state
         .studio
         .as_ref()
         .ok_or_else(|| Fail::refused("no studio recorded yet"))?;
+    let decl = checks::validate_one_check(&raw, CheckOrigin::User, studio.check_timeout_s)?;
     if !studio.members.is_empty() || studio.no_git {
         return Err(Fail::refused(
             "[[checks]] need a single git repository — a workspace or no-git studio cannot run them",

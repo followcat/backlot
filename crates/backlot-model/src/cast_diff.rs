@@ -399,6 +399,16 @@ fn fields(old: &CastSettings, new: &CastSettings) -> Vec<ValueRow> {
         None => "none".into(),
     };
     row("task_budget_s", budget(old), budget(new));
+    let check_timeout = |s: &CastSettings| match s.check_timeout_s {
+        Some(v) => v.to_string(),
+        None => "none".into(),
+    };
+    row("check_timeout_s", check_timeout(old), check_timeout(new));
+    row(
+        "verify_auto_allow",
+        old.verify_auto_allow.to_string(),
+        new.verify_auto_allow.to_string(),
+    );
     row(
         "max_actors",
         old.max_actors.to_string(),

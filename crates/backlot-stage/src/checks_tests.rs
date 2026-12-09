@@ -794,3 +794,80 @@ fn a_report_written_after_an_accept_over_failures_carries_the_section() {
         "{node_copy}"
     );
 }
+
+#[test]
+fn check_timeout_s_and_verify_auto_allow_cli_round_trip() {
+    let (scratch, env) = scratch();
+    let repo = shared_repo(&scratch);
+
+    for bad in [0_u64, 3601_u64] {
+        let bad_cast = fixture(
+            &scratch,
+            &format!("bad-{bad}.toml"),
+            &format!("check_timeout_s = {bad}\n{CAST_TOML}"),
+        );
+        let msg = usage(
+            &env,
+            &format!(
+                "studio new --title bad{bad} --repo {} --cast {bad_cast}",
+                repo.display()
+            ),
+        );
+        assert!(msg.contains("check_timeout_s"), "{msg}");
+    }
+
+    let cast = fixture(
+        &scratch,
+        "good.toml",
+        &cast_with_checks(
+            "check_timeout_s = 120\nverify_auto_allow = true",
+            "[[checks]]\nname = \"unit\"\nrun = \"true\"\n\n[[checks]]\nname = \"slow\"\nrun = \"true\"\ntimeout_s = 900",
+        ),
+    );
+    ok(
+        &env,
+        &format!(
+            "studio new --title Shop --repo {} --cast {cast}",
+            repo.display()
+        ),
+    );
+    let status = ok(&env, "status --json");
+    assert!(status.contains("\"check_timeout_s\": 120"), "{status}");
+    assert!(status.contains("\"verify_auto_allow\": true"), "{status}");
+    assert!(status.contains("\"timeout_s\": 120"), "{status}");
+    assert!(status.contains("\"timeout_s\": 900"), "{status}");
+
+    ok(&env, "studio check add --name added --run true --as user");
+    let status2 = ok(&env, "status --json");
+    assert!(status2.contains("\"name\": \"added\""), "{status2}");
+    // Omitted --timeout inherits studio.check_timeout_s = 120.
+    assert_eq!(
+        status2.matches("\"timeout_s\": 120").count(),
+        2,
+        "{status2}"
+    );
+
+    let shown = ok(&env, "studio cast show");
+    assert!(shown.contains("check_timeout_s = 120"), "{shown}");
+    assert!(shown.contains("verify_auto_allow = true"), "{shown}");
+}
+
+#[test]
+fn effective_preflight_timeout_respects_studio_check_timeout_s() {
+    assert_eq!(
+        crate::checks_preflight::effective_preflight_timeout_s(600, None),
+        120
+    );
+    assert_eq!(
+        crate::checks_preflight::effective_preflight_timeout_s(600, Some(300)),
+        300
+    );
+    assert_eq!(
+        crate::checks_preflight::effective_preflight_timeout_s(600, Some(60)),
+        60
+    );
+    assert_eq!(
+        crate::checks_preflight::effective_preflight_timeout_s(30, Some(300)),
+        30
+    );
+}

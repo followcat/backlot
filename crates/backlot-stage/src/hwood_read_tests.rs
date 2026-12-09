@@ -132,6 +132,8 @@ fn status_all_renders_accounts_block_json_fallback_and_hides_secrets() {
                     check_env: Vec::new(),
                     checks: Vec::new(),
                     task_budget_s: None,
+                    check_timeout_s: None,
+                    verify_auto_allow: false,
                     limits: Default::default(),
                     max_actors: backlot_model::event::default_max_actors(),
                     push: Default::default(),
