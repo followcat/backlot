@@ -30,6 +30,7 @@ fn git_fail(out: &GitOut) -> String {
 /// `work` as the canonical absolute path `/proc/<pid>/cwd` reports
 /// — the parent canonicalized so a deleted tree still resolves to
 /// its last live path.
+#[cfg(target_os = "linux")]
 fn canon_root(work: &Path) -> PathBuf {
     if let Ok(p) = work.canonicalize() {
         return p;

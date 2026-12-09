@@ -10,6 +10,7 @@ use std::sync::{Arc, Mutex};
 use crate::checkrun::{self, CheckChild, CheckSpawn, PollOut};
 use crate::checks;
 use crate::checkwork::Running;
+#[cfg(target_os = "linux")]
 use crate::test_support::TestDir;
 
 /// A scripted child: `exits` queues poll answers — `None` keeps it
