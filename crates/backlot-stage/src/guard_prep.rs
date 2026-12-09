@@ -207,6 +207,13 @@ pub(crate) fn prepare_role_bin(
     for hook in GIT_PASSTHROUGH_HOOKS {
         driver.write_executable(&hooks_dir.join(hook), &passthrough_hook_script(hook))?;
     }
+    let scratch_dir = role_dir.join("scratch");
+    driver.create_dir_all(&scratch_dir)?;
+    match driver.set_dir_mode(&scratch_dir, 0o700) {
+        Ok(()) => {}
+        Err(err) if err.kind() == std::io::ErrorKind::Unsupported => {}
+        Err(err) => return Err(err),
+    }
     Ok(())
 }
 
@@ -227,6 +234,10 @@ pub(crate) fn apply_env(
     env.insert(
         "PATH".into(),
         format!("{}:{base_path}", role_dir.join("bin").display()),
+    );
+    env.insert(
+        "ROLE_SCRATCH_DIR".into(),
+        role_dir.join("scratch").to_string_lossy().into_owned(),
     );
     apply_hooks_path(env, role_dir);
 }

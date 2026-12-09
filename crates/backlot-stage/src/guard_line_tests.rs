@@ -191,3 +191,188 @@ fn plain_command_words_that_name_the_server_are_allowed() {
         assert!(refused_command_line(bad).is_some(), "must refuse `{bad}`");
     }
 }
+
+#[test]
+fn scratch_and_tmp_vars_and_pending_init_dirs_across_line() {
+    let gs = crate::guard_git_tests::setup_git_studio(crate::cli_testkit::CAST_TOML);
+    let policy = crate::guard_git_tests::studio_policy(&gs.sdir);
+    let tmp = crate::test_support::TestDir::new("bl-line-tmp");
+    let mut vars = gs.env.vars.clone();
+    vars.insert("TMPDIR".into(), tmp.path().to_string_lossy().into_owned());
+    let env = Env { vars };
+    let rscratch = gs.role_dir.join("scratch");
+    std::fs::create_dir_all(&rscratch).unwrap();
+    let ctx = crate::guard_git::GitContext {
+        role_dir: Some(&gs.role_dir),
+        work_area: Some(&gs.work),
+        repo_root: Some(&gs.repo),
+        ..crate::guard_git::GitContext::bare(&policy, &gs.work, &env)
+    };
+
+    for allow in [
+        r#"mkdir -p "$ROLE_SCRATCH_DIR/tmp-repo" && cd "$ROLE_SCRATCH_DIR/tmp-repo" && git init && git add . && git commit -m x"#,
+        r#"git init "$ROLE_SCRATCH_DIR/r2" && git -C "$ROLE_SCRATCH_DIR/r2" add . && git -C "$ROLE_SCRATCH_DIR/r2" commit -m x"#,
+        r#"git init --bare "${ROLE_SCRATCH_DIR}/bare.git" && git --git-dir="${ROLE_SCRATCH_DIR}/bare.git" rev-parse --git-dir"#,
+        r#"git -C "$TMPDIR/tr" init -b main && git -C "$TMPDIR/tr" commit --allow-empty -m x"#,
+        r#"git diff --no-index "$ROLE_SCRATCH_DIR/a.txt" "$ROLE_SCRATCH_DIR/b.txt""#,
+        r#"git -C "$ROLE_SCRATCH_DIR/sep-w" init --separate-git-dir="$ROLE_SCRATCH_DIR/sep-g" && git --git-dir="$ROLE_SCRATCH_DIR/sep-g" --work-tree="$ROLE_SCRATCH_DIR/sep-w" commit --allow-empty -m x"#,
+        r#"mkdir -p "$ROLE_SCRATCH_DIR/w2" && git -C "$ROLE_SCRATCH_DIR/w2" init && git -C "$ROLE_SCRATCH_DIR/w2" status"#,
+    ] {
+        let m = crate::guard_shell::classify_command_line_with_ctx(allow, &ctx);
+        assert_eq!(
+            m.verdict,
+            GuardVerdict::Allow,
+            "must allow `{allow}`, got {m:?}"
+        );
+    }
+
+    for refuse in [
+        r#"ROLE_SCRATCH_DIR=/etc && cd "$ROLE_SCRATCH_DIR" && git init"#,
+        r#"ROLE_SCRATCH_DIR=/etc git -C "$ROLE_SCRATCH_DIR/r" status"#,
+        r#"export ROLE_SCRATCH_DIR=/etc; git diff --no-index "$ROLE_SCRATCH_DIR/passwd" /dev/null"#,
+        r#"unset ROLE_SCRATCH_DIR && git -C "$ROLE_SCRATCH_DIR/r" init"#,
+        r#"TMPDIR=/etc && git -C "$TMPDIR/r" init"#,
+        r#"git init "$ROLE_SCRATCH_DIR/cleared" && rm -rf "$ROLE_SCRATCH_DIR/cleared" && git -C "$ROLE_SCRATCH_DIR/cleared" commit -m x"#,
+        r#"git init "$ROLE_SCRATCH_DIR/m1" && mv "$ROLE_SCRATCH_DIR/m1" "$ROLE_SCRATCH_DIR/m2" && git -C "$ROLE_SCRATCH_DIR/m2" commit -m x"#,
+        r#"git init "$ROLE_SCRATCH_DIR/l1" && ln -s /etc "$ROLE_SCRATCH_DIR/l2" && git -C "$ROLE_SCRATCH_DIR/l1" status"#,
+        r#"git init "$ROLE_SCRATCH_DIR/p1" && git --git-dir="$ROLE_SCRATCH_DIR/other-missing" --work-tree="$ROLE_SCRATCH_DIR/p1" status"#,
+        r#"cd "$ROLE_SCRATCH_DIR/../../etc" && git init"#,
+        r#"git diff --no-index "$ROLE_SCRATCH_DIR/../../etc/passwd" /dev/null"#,
+        r#"echo $BACKLOT_SCRATCH_DIR"#,
+    ] {
+        let m = crate::guard_shell::classify_command_line_with_ctx(refuse, &ctx);
+        assert!(
+            matches!(m.verdict, GuardVerdict::Refuse { .. }),
+            "must refuse `{refuse}`, got {m:?}"
+        );
+    }
+
+    // Runtime shim (`run_in`) has empty pending_init_dirs, so uninitialized `-C` commit refuses.
+    let uninit = rscratch.join("never-initialized");
+    std::fs::create_dir_all(&uninit).unwrap();
+    let (code, _) = crate::guard::run_in(
+        &crate::guard_git_tests::argv(&[
+            "git",
+            "--",
+            "-C",
+            uninit.to_str().unwrap(),
+            "commit",
+            "-m",
+            "x",
+        ]),
+        &env,
+        &gs.work,
+        false,
+    );
+    assert_eq!(code, std::process::ExitCode::from(126));
+}
+
+#[test]
+fn symbolic_ref_merge_tree_and_diff_no_index_probes() {
+    use std::fs;
+    use std::process::ExitCode;
+
+    use backlot_model::event::EventKind;
+
+    use crate::cli_testkit::CAST_TOML;
+    use crate::guard::run_in;
+    use crate::guard_git::{GitContext, classify_git};
+    use crate::guard_git_tests::{argv, setup_git_studio, studio_policy};
+
+    let gs = setup_git_studio(CAST_TOML);
+    let policy = studio_policy(&gs.sdir);
+    let mut ctx = GitContext::bare(&policy, &gs.work, &gs.env);
+    ctx.role_dir = Some(&gs.role_dir);
+    ctx.work_area = Some(&gs.work);
+    ctx.repo_root = Some(&gs.repo);
+    ctx.readonly = true;
+    for ok in [
+        &["symbolic-ref", "HEAD"][..],
+        &["symbolic-ref", "--quiet", "--short", "HEAD"][..],
+        &["symbolic-ref", "-q", "refs/remotes/origin/HEAD"][..],
+        &["symbolic-ref", "-qq", "--short", "HEAD"][..],
+        &["symbolic-ref", "--recurse", "--no-short", "HEAD"][..],
+        &["symbolic-ref", "--", "-d"][..],
+    ] {
+        assert_eq!(
+            classify_git(&argv(ok), &ctx).0,
+            GuardVerdict::Allow,
+            "{ok:?}"
+        );
+    }
+    for bad in [
+        &["symbolic-ref"][..],
+        &["symbolic-ref", "HEAD", "refs/heads/main"][..],
+        &["symbolic-ref", "-d", "HEAD"][..],
+        &["symbolic-ref", "--delete", "HEAD"][..],
+        &["symbolic-ref", "-m", "why", "HEAD", "refs/heads/x"][..],
+        &["symbolic-ref", "--message=why", "HEAD", "refs/heads/x"][..],
+        &["merge-tree", "--write-tree", "HEAD", "HEAD"][..],
+    ] {
+        assert!(
+            matches!(
+                classify_git(&argv(bad), &ctx).0,
+                GuardVerdict::Refuse { .. }
+            ),
+            "{bad:?}"
+        );
+    }
+
+    ctx.readonly = false;
+    assert_eq!(
+        classify_git(&argv(&["merge-tree", "--write-tree", "HEAD", "HEAD"]), &ctx).0,
+        GuardVerdict::Allow
+    );
+    let rscratch = gs.role_dir.join("scratch");
+    fs::create_dir_all(&rscratch).unwrap();
+    fs::write(gs.work.join("a.txt"), "a\n").unwrap();
+    let scratch_b = rscratch.join("b.txt");
+    fs::write(&scratch_b, "b\n").unwrap();
+    for ok in [
+        vec!["diff", "--no-index", "a.txt", "/dev/null"],
+        vec!["diff", "--no-index", "a.txt", scratch_b.to_str().unwrap()],
+        vec!["diff", "--no-index", "--", "-", "a.txt"],
+    ] {
+        assert_eq!(
+            classify_git(&argv(&ok), &ctx).0,
+            GuardVerdict::Allow,
+            "{ok:?}"
+        );
+    }
+    for bad in [
+        vec!["diff", "--no-index", "/etc/passwd", "/dev/null"],
+        vec!["diff", "--no-index", "~/secret", "a.txt"],
+        vec!["diff", "--no-index", "../../outside", "a.txt"],
+    ] {
+        let (v, _, _) = classify_git(&argv(&bad), &ctx);
+        assert!(
+            matches!(v, GuardVerdict::Refuse { ref rule, .. } if rule == "git path outside work area"),
+            "{bad:?}: {v:?}"
+        );
+    }
+
+    let before = crate::store::load_events(&gs.sdir).unwrap().0.len();
+    assert_eq!(
+        run_in(
+            &argv(&[
+                "git",
+                "--",
+                "diff",
+                "--no-index",
+                "/etc/passwd",
+                "/dev/null"
+            ]),
+            &gs.env,
+            &gs.work,
+            false
+        )
+        .0,
+        ExitCode::from(126)
+    );
+    let events = crate::store::load_events(&gs.sdir).unwrap().0;
+    assert!(
+        events[before..]
+            .iter()
+            .any(|e| matches!(e.kind, EventKind::RoleRefused { .. }))
+    );
+}

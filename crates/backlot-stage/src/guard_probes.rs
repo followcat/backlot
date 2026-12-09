@@ -124,6 +124,9 @@ pub(crate) fn is_read_only_git_cmd(parsed: &GitParsed) -> bool {
             | "help",
         ) => true,
         Some("branch") => is_read_only_git_branch(&parsed.sub_args),
+        Some("symbolic-ref") => {
+            crate::guard_git_parse::is_read_only_git_symbolic_ref(&parsed.sub_args)
+        }
         Some("remote") => {
             let mut pos = parsed
                 .sub_args
@@ -212,6 +215,7 @@ pub(crate) fn is_suppressed_probe_refusal(env: &Env, argv: &[String], rule: Opti
     }
     let parsed = parse_git_invocation(&argv[1..]);
     if parsed.subcmd.as_deref() == Some("push")
+        || crate::guard_git_parse::is_diff_no_index(&parsed)
         || !parsed
             .subcmd
             .as_deref()

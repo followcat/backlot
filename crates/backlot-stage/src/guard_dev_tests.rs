@@ -286,3 +286,104 @@ fn gh_read_pins_and_write_refusals() {
         GuardVerdict::Card { .. }
     ));
 }
+
+#[test]
+fn throwaway_role_scratch_dir_allows_local_git_and_blocks_escapes() {
+    let gs = setup_git_studio(CAST_TOML);
+    let other_tmp = TestDir::new("bl-unrelated-tmp");
+    let env = dev_env(&gs.env, &other_tmp);
+    let rscratch = gs.role_dir.join("scratch");
+    let repo = rscratch.join("r1");
+    fs::create_dir_all(&repo).unwrap();
+    let rstr = repo.to_str().unwrap();
+    let ok_cmds: &[&[&str]] = &[
+        &["git", "--", "-C", rstr, "init", "-b", "main"],
+        &["git", "--", "-C", rstr, "status"],
+        &["git", "--", "-C", rstr, "add", "."],
+        &[
+            "git",
+            "--",
+            "-C",
+            rstr,
+            "-c",
+            "user.name=alice",
+            "-c",
+            "user.email=alice@host-a",
+            "commit",
+            "-m",
+            "one",
+        ],
+    ];
+    for args in &ok_cmds[..2] {
+        assert_eq!(
+            run_in(&argv(args), &env, &gs.work, false).0,
+            ExitCode::SUCCESS
+        );
+    }
+    fs::write(repo.join("f"), "one\n").unwrap();
+    for args in &ok_cmds[2..] {
+        assert_eq!(
+            run_in(&argv(args), &env, &gs.work, false).0,
+            ExitCode::SUCCESS
+        );
+    }
+    let esc_link = rscratch.join("esc-repo");
+    std::os::unix::fs::symlink(&gs.repo, &esc_link).unwrap();
+    let ext_outside = TestDir::new("bl-outside-sym");
+    let ext_link = rscratch.join("ext-repo");
+    std::os::unix::fs::symlink(ext_outside.path(), &ext_link).unwrap();
+    for bad in [
+        esc_link,
+        ext_link.clone(),
+        rscratch.join("sub/../../outside"),
+    ] {
+        let bstr = bad.to_str().unwrap();
+        let (code, _) = run_in(
+            &argv(&["git", "--", "-C", bstr, "add", "."]),
+            &env,
+            &gs.work,
+            false,
+        );
+        assert_eq!(
+            code,
+            ExitCode::from(126),
+            "escape path must refuse: {bad:?}"
+        );
+    }
+    assert_eq!(
+        run_in(
+            &argv(&["git", "--", "-C", ext_link.to_str().unwrap(), "status"]),
+            &env,
+            &gs.work,
+            false
+        )
+        .0,
+        ExitCode::from(126)
+    );
+    let linked = rscratch.join("linked-studio");
+    git(
+        &gs.repo,
+        &[
+            "worktree",
+            "add",
+            "-b",
+            "wt-scratch",
+            linked.to_str().unwrap(),
+        ],
+    );
+    assert_eq!(
+        run_in(&argv(&["git", "--", "status"]), &env, &linked, false).0,
+        ExitCode::from(126)
+    );
+
+    let policy = studio_policy(&gs.sdir);
+    let mut err_ctx = GitContext::bare(&policy, &gs.work, &env);
+    err_ctx.role_dir = Some(&gs.role_dir);
+    err_ctx.work_area = Some(&gs.work);
+    err_ctx.repo_root = Some(&gs.repo);
+    err_ctx.snapshot_error = Some("bad snapshot");
+    assert!(matches!(
+        classify_git(&argv(&["-C", rstr, "status"]), &err_ctx).0,
+        GuardVerdict::Refuse { .. }
+    ));
+}

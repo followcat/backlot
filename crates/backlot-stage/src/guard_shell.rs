@@ -38,6 +38,28 @@ pub(crate) fn classify_command_line_with_ctx(line: &str, ctx: &GitContext<'_>) -
 }
 
 fn classify_line_depth(line: &str, depth: usize, cwd: &Path, ctx: &GitContext<'_>) -> GuardMatch {
+    let mut state = LineEvalState {
+        allow_role_scratch: true,
+        allow_tmpdir: true,
+        pending_init_dirs: ctx.pending_init_dirs.clone(),
+    };
+    classify_line_depth_state(line, depth, cwd, ctx, &mut state)
+}
+
+#[derive(Clone)]
+struct LineEvalState {
+    allow_role_scratch: bool,
+    allow_tmpdir: bool,
+    pending_init_dirs: Vec<(PathBuf, PathBuf)>,
+}
+
+fn classify_line_depth_state(
+    line: &str,
+    depth: usize,
+    cwd: &Path,
+    ctx: &GitContext<'_>,
+    state: &mut LineEvalState,
+) -> GuardMatch {
     let parsed = match split_shell_segments_checked(line) {
         Ok(p) => p,
         Err(reason) => {
@@ -85,7 +107,8 @@ fn classify_line_depth(line: &str, depth: usize, cwd: &Path, ctx: &GitContext<'_
 
     for sub in &parsed.nested {
         if depth < 4 {
-            let m = classify_line_depth(sub, depth + 1, &eff_cwd, ctx);
+            let mut sub_state = state.clone();
+            let m = classify_line_depth_state(sub, depth + 1, &eff_cwd, ctx, &mut sub_state);
             if let Some(refused) = consider(m) {
                 return refused;
             }
@@ -107,7 +130,7 @@ fn classify_line_depth(line: &str, depth: usize, cwd: &Path, ctx: &GitContext<'_
         {
             return refuse_seg(seg, "server socket or queue write", &eff_cwd);
         }
-        let m = eval_segment(seg, depth, &mut eff_cwd, ctx);
+        let m = eval_segment(seg, depth, &mut eff_cwd, ctx, state);
         if let Some(refused) = consider(m) {
             return refused;
         }
@@ -118,7 +141,8 @@ fn classify_line_depth(line: &str, depth: usize, cwd: &Path, ctx: &GitContext<'_
             if parsed.pipe_ids[idx] != h.pipe_id {
                 break;
             }
-            if let Some(m) = check_heredoc_target(&parsed.segments[idx], h, depth, &eff_cwd, ctx)
+            if let Some(m) =
+                check_heredoc_target(&parsed.segments[idx], h, depth, &eff_cwd, ctx, state)
                 && let Some(refused) = consider(m)
             {
                 return refused;
@@ -296,15 +320,287 @@ pub(crate) fn unwrap_command(
     Ok(Unwrapped::NonExecuting)
 }
 
+fn disable_named_var(name: &str, state: &mut LineEvalState) {
+    match name {
+        "ROLE_SCRATCH_DIR" => state.allow_role_scratch = false,
+        "TMPDIR" => state.allow_tmpdir = false,
+        _ => {}
+    }
+}
+
+fn update_line_state_prefix(prefix: &[String], state: &mut LineEvalState) {
+    let mut in_env = false;
+    let mut unset_next = false;
+    for tok in prefix {
+        if unset_next {
+            disable_named_var(tok, state);
+            unset_next = false;
+            continue;
+        }
+        if is_env_assign(tok) {
+            disable_named_var(tok.split('=').next().unwrap_or(""), state);
+            continue;
+        }
+        let base = tok.rsplit('/').next().unwrap_or(tok);
+        if base == "env" {
+            in_env = true;
+            continue;
+        }
+        if in_env {
+            if tok == "--ignore-environment"
+                || (tok.starts_with('-') && !tok.starts_with("--") && tok[1..].contains('i'))
+            {
+                state.allow_role_scratch = false;
+                state.allow_tmpdir = false;
+                continue;
+            }
+            if tok == "-u" || tok == "--unset" {
+                unset_next = true;
+                continue;
+            }
+            if let Some(v) = tok.strip_prefix("--unset=") {
+                disable_named_var(v, state);
+                continue;
+            }
+            if let Some(v) = tok.strip_prefix("-u")
+                && !tok.starts_with("--")
+                && !v.is_empty()
+            {
+                disable_named_var(v, state);
+                continue;
+            }
+            if !tok.starts_with('-') {
+                in_env = false;
+            }
+        }
+    }
+}
+
+fn expand_var_prefix(raw: &str, name: &str, base: &Path) -> Option<String> {
+    let bare = format!("${name}");
+    let braced = format!("${{{name}}}");
+    if raw == bare || raw == braced {
+        return Some(base.to_string_lossy().into_owned());
+    }
+    let rest = raw
+        .strip_prefix(&format!("{bare}/"))
+        .or_else(|| raw.strip_prefix(&format!("{braced}/")))?;
+    let mut out = base.to_string_lossy().into_owned();
+    if !out.ends_with('/') {
+        out.push('/');
+    }
+    out.push_str(rest);
+    Some(out)
+}
+
+fn expand_known_path_var(raw: &str, ctx: &GitContext<'_>, state: &LineEvalState) -> String {
+    if state.allow_role_scratch
+        && let Some(role_dir) = ctx.role_dir
+        && let Some(out) = expand_var_prefix(raw, "ROLE_SCRATCH_DIR", &role_dir.join("scratch"))
+    {
+        return out;
+    }
+    if state.allow_tmpdir
+        && let Some(out) =
+            expand_var_prefix(raw, "TMPDIR", &crate::guard_git::system_temp_root(ctx))
+    {
+        return out;
+    }
+    raw.to_string()
+}
+
+fn expand_git_path_args(
+    args: &[String],
+    ctx: &GitContext<'_>,
+    state: &LineEvalState,
+) -> Vec<String> {
+    let exp = |s: &str| expand_known_path_var(s, ctx, state);
+    let mut out = Vec::with_capacity(args.len());
+    let mut i = 0usize;
+    let mut subcmd: Option<&str> = None;
+    while i < args.len() {
+        let s = args[i].as_str();
+        if s == "--" {
+            out.push(args[i].clone());
+            out.extend(args[i + 1..].iter().cloned());
+            return out;
+        }
+        if matches!(s, "-C" | "--git-dir" | "--work-tree") {
+            out.push(args[i].clone());
+            if let Some(next) = args.get(i + 1) {
+                out.push(exp(next));
+                i += 2;
+            } else {
+                i += 1;
+            }
+            continue;
+        }
+        if let Some(rest_c) = s.strip_prefix("-C") {
+            out.push(format!("-C{}", exp(rest_c)));
+            i += 1;
+            continue;
+        }
+        if let Some(v) = s.strip_prefix("--git-dir=") {
+            out.push(format!("--git-dir={}", exp(v)));
+            i += 1;
+            continue;
+        }
+        if let Some(v) = s.strip_prefix("--work-tree=") {
+            out.push(format!("--work-tree={}", exp(v)));
+            i += 1;
+            continue;
+        }
+        if matches!(
+            s,
+            "-c" | "--exec-path"
+                | "--namespace"
+                | "--super-prefix"
+                | "--config-env"
+                | "--list-cmds"
+        ) {
+            out.push(args[i].clone());
+            if let Some(next) = args.get(i + 1) {
+                out.push(next.clone());
+                i += 2;
+            } else {
+                i += 1;
+            }
+            continue;
+        }
+        if s.starts_with('-') {
+            out.push(args[i].clone());
+            i += 1;
+            continue;
+        }
+        subcmd = Some(s);
+        out.push(args[i].clone());
+        i += 1;
+        break;
+    }
+    let rest = &args[i..];
+    match subcmd {
+        Some("init") => {
+            let mut after_dd = false;
+            let mut skip_val = false;
+            let mut expand_next = false;
+            for a in rest {
+                let s = a.as_str();
+                if skip_val {
+                    out.push(a.clone());
+                    skip_val = false;
+                    continue;
+                }
+                if expand_next {
+                    out.push(exp(s));
+                    expand_next = false;
+                    continue;
+                }
+                if !after_dd {
+                    if s == "--" {
+                        after_dd = true;
+                        out.push(a.clone());
+                        continue;
+                    }
+                    if s == "--separate-git-dir" {
+                        expand_next = true;
+                        out.push(a.clone());
+                        continue;
+                    }
+                    if let Some(v) = s.strip_prefix("--separate-git-dir=") {
+                        out.push(format!("--separate-git-dir={}", exp(v)));
+                        continue;
+                    }
+                    if matches!(
+                        s,
+                        "-b" | "--initial-branch"
+                            | "--template"
+                            | "--object-format"
+                            | "--ref-format"
+                    ) {
+                        skip_val = true;
+                        out.push(a.clone());
+                        continue;
+                    }
+                    if s.starts_with('-') {
+                        out.push(a.clone());
+                        continue;
+                    }
+                }
+                out.push(if s == "-" { a.clone() } else { exp(s) });
+            }
+        }
+        Some("diff")
+            if rest
+                .iter()
+                .take_while(|a| a.as_str() != "--")
+                .any(|a| a == "--no-index") =>
+        {
+            let mut after_dd = false;
+            let mut skip_pat = false;
+            let mut expand_next = false;
+            for a in rest {
+                let s = a.as_str();
+                if skip_pat {
+                    out.push(a.clone());
+                    skip_pat = false;
+                    continue;
+                }
+                if expand_next {
+                    out.push(exp(s));
+                    expand_next = false;
+                    continue;
+                }
+                if !after_dd {
+                    if s == "--" {
+                        after_dd = true;
+                        out.push(a.clone());
+                        continue;
+                    }
+                    if matches!(s, "-S" | "-G") {
+                        skip_pat = true;
+                        out.push(a.clone());
+                        continue;
+                    }
+                    if s == "--output" {
+                        expand_next = true;
+                        out.push(a.clone());
+                        continue;
+                    }
+                    if let Some(v) = s.strip_prefix("--output=") {
+                        out.push(format!("--output={}", exp(v)));
+                        continue;
+                    }
+                    if s.starts_with('-') {
+                        out.push(a.clone());
+                        continue;
+                    }
+                }
+                out.push(if s == "-" || s == "/dev/null" {
+                    a.clone()
+                } else {
+                    exp(s)
+                });
+            }
+        }
+        _ => out.extend(rest.iter().cloned()),
+    }
+    out
+}
+
 fn eval_segment(
     seg: &[String],
     depth: usize,
     eff_cwd: &mut PathBuf,
     ctx: &GitContext<'_>,
+    state: &mut LineEvalState,
 ) -> GuardMatch {
     let i = match unwrap_command(seg, false, false) {
-        Ok(Unwrapped::Program(idx)) => idx,
+        Ok(Unwrapped::Program(idx)) => {
+            update_line_state_prefix(&seg[..idx], state);
+            idx
+        }
         Ok(Unwrapped::NonExecuting) => {
+            update_line_state_prefix(seg, state);
             return GuardMatch {
                 verdict: GuardVerdict::Allow,
                 argv: Vec::new(),
@@ -322,16 +618,45 @@ fn eval_segment(
     };
     let base = cmd.rsplit('/').next().unwrap_or(cmd);
     let rest = &seg[i + 1..];
+    match base {
+        "export" | "declare" | "local" | "typeset" | "readonly" => {
+            for a in rest {
+                if !a.starts_with('-') {
+                    disable_named_var(a.split('=').next().unwrap_or(a), state);
+                }
+            }
+        }
+        "unset" => {
+            for a in rest {
+                if !a.starts_with('-') {
+                    disable_named_var(a, state);
+                }
+            }
+        }
+        "rm" | "mv" | "ln" => state.pending_init_dirs.clear(),
+        _ => {}
+    }
     if base == "cd" {
-        if let Some(dir) = rest.first()
-            && !dir.starts_with('-')
-        {
-            let p = Path::new(dir);
-            *eff_cwd = if p.is_absolute() {
-                p.to_path_buf()
+        let target = match rest.first().map(String::as_str) {
+            Some("--") => rest.get(1).map(String::as_str),
+            Some(s) if !s.starts_with('-') => Some(s),
+            _ => None,
+        };
+        if let Some(dir) = target {
+            let expanded = expand_known_path_var(dir, ctx, state);
+            if crate::guard_git::has_unexpanded_shell_var(&expanded)
+                || expanded == "~"
+                || expanded.starts_with("~/")
+            {
+                *eff_cwd = PathBuf::from(crate::guard_git::UNEXPANDED_CD_CWD);
             } else {
-                eff_cwd.join(p)
-            };
+                let p = Path::new(&expanded);
+                *eff_cwd = if p.is_absolute() {
+                    p.to_path_buf()
+                } else {
+                    eff_cwd.join(p)
+                };
+            }
         }
         return GuardMatch {
             verdict: GuardVerdict::Allow,
@@ -341,13 +666,26 @@ fn eval_segment(
     }
     match base {
         "sh" | "bash" | "zsh" | "dash" | "ash" if depth < 4 => {
-            eval_nested_shell(rest, depth + 1, eff_cwd, ctx)
+            eval_nested_shell(rest, depth + 1, eff_cwd, ctx, state)
         }
-        "eval" if depth < 4 => classify_line_depth(&rest.join(" "), depth + 1, eff_cwd, ctx),
+        "eval" if depth < 4 => {
+            classify_line_depth_state(&rest.join(" "), depth + 1, eff_cwd, ctx, state)
+        }
         "git" => {
+            let expanded_rest = expand_git_path_args(rest, ctx, state);
             let mut seg_ctx = ctx.clone();
             seg_ctx.cwd = eff_cwd;
-            let (verdict, argv, cwd_used) = classify_git(rest, &seg_ctx);
+            seg_ctx.pending_init_dirs = state.pending_init_dirs.clone();
+            let (verdict, argv, cwd_used) = classify_git(&expanded_rest, &seg_ctx);
+            if matches!(verdict, GuardVerdict::Allow) {
+                let parsed_git = crate::guard_git_parse::parse_git_invocation(&expanded_rest);
+                let git_eff = crate::guard_git_env::effective_cwd(eff_cwd, &parsed_git.c_dirs);
+                if let Some(pair) =
+                    crate::guard_git::pending_init_pair(&seg_ctx, &parsed_git, &git_eff)
+                {
+                    state.pending_init_dirs.push(pair);
+                }
+            }
             GuardMatch {
                 verdict,
                 argv,
@@ -367,6 +705,7 @@ fn eval_nested_shell(
     next_depth: usize,
     eff_cwd: &Path,
     ctx: &GitContext<'_>,
+    state: &LineEvalState,
 ) -> GuardMatch {
     let mut j = 0;
     while j < rest.len() {
@@ -383,7 +722,8 @@ fn eval_nested_shell(
             && arg.contains('c')
         {
             if let Some(script) = rest.get(j + 1) {
-                return classify_line_depth(script, next_depth, eff_cwd, ctx);
+                let mut child = state.clone();
+                return classify_line_depth_state(script, next_depth, eff_cwd, ctx, &mut child);
             }
             break;
         }
@@ -463,6 +803,7 @@ fn check_heredoc_target(
     depth: usize,
     eff_cwd: &Path,
     ctx: &GitContext<'_>,
+    state: &LineEvalState,
 ) -> Option<GuardMatch> {
     let idx = program_index(seg)?;
     let base = seg[idx].rsplit('/').next().unwrap_or(&seg[idx]);
@@ -474,7 +815,8 @@ fn check_heredoc_target(
             return Some(refuse_seg(seg, "server socket or queue write", eff_cwd));
         }
     } else if matches!(base, "sh" | "bash" | "zsh" | "dash" | "ash" | "eval") && depth < 4 {
-        let m = classify_line_depth(&heredoc.body, depth + 1, eff_cwd, ctx);
+        let mut child = state.clone();
+        let m = classify_line_depth_state(&heredoc.body, depth + 1, eff_cwd, ctx, &mut child);
         if !matches!(m.verdict, GuardVerdict::Allow) {
             return Some(m);
         }

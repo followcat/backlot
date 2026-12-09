@@ -194,6 +194,7 @@ pub(crate) fn is_builtin_git_cmd(sub: &str) -> bool {
             | "ls-tree"
             | "merge"
             | "merge-base"
+            | "merge-tree"
             | "mv"
             | "notes"
             | "pull"
@@ -349,4 +350,45 @@ pub(super) fn is_read_only_git_branch(args: &[String]) -> bool {
         i += 1;
     }
     (!has_show_current || (pos == 0 && !has_list)) && (has_list || pos == 0)
+}
+
+/// Allow read-only `git symbolic-ref` forms (single ref read with quiet/short/recurse flags).
+pub(super) fn is_read_only_git_symbolic_ref(args: &[String]) -> bool {
+    let mut after_dashdash = false;
+    let mut positionals = 0usize;
+    for arg in args {
+        let s = arg.as_str();
+        if after_dashdash {
+            positionals += 1;
+            continue;
+        }
+        if s == "--" {
+            after_dashdash = true;
+            continue;
+        }
+        if matches!(
+            s,
+            "-q" | "--quiet" | "--short" | "--no-short" | "--recurse" | "--no-recurse"
+        ) || s
+            .strip_prefix('-')
+            .is_some_and(|rest| !rest.is_empty() && rest.bytes().all(|b| b == b'q'))
+        {
+            continue;
+        }
+        if s.starts_with('-') {
+            return false;
+        }
+        positionals += 1;
+    }
+    positionals == 1
+}
+
+/// True when `parsed` invokes `git diff --no-index` (with `--no-index` before `--`).
+pub(crate) fn is_diff_no_index(parsed: &GitParsed) -> bool {
+    parsed.subcmd.as_deref() == Some("diff")
+        && parsed
+            .sub_args
+            .iter()
+            .take_while(|a| a.as_str() != "--")
+            .any(|a| a == "--no-index")
 }
