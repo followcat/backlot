@@ -10,6 +10,8 @@ v0.1.20), see [hc-tui's changelog](https://github.com/followcat/hc-tui/blob/main
 
 ## Unreleased
 
+## 0.6.48 — 2026-12-09
+
 ### Added
 
 - A native `pi` runner (pi 1.8.0). Cast it like any other runner with a `<provider>/<id>` model, for example `opendesign/deepseek-v4.1-flash-eco`; the effort maps onto `--thinking` (`none` becomes `off`). Each role gets its own `pi-agent` and `pi-sessions` directories, with only `models.json` (and `auth.json` when it exists) linked in from `~/.pi/agent`, resumes by session id, and reports its status natively. A fail-closed guard extension refuses every tool call it cannot prove allowed: `bash` commands go through `backlot hook pi`, the same read-only classifier the other runners use, and interactive `!` shell commands are cancelled. HTTP 429 errors count as rate limits, and a tool that keeps failing on dropped arguments stops the turn instead of looping. See `docs/studio/runners.md`.
