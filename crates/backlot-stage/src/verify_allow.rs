@@ -20,12 +20,11 @@ struct Ctx<'a>(&'a Path, &'a Path, bool);
 
 #[rustfmt::skip]
 const FORBIDDEN_FLAGS: &[&str] = &[
-    "--command", "--exec", "-exec", "-toolexec", "--toolexec", "--confcutdir",
-    "--override-ini", "--config", "--config-file", "--pyproject", "--plugin",
-    "--plugins", "--rulesdir", "--resolve-plugins-relative-to", "--manifest-path",
-    "--target-dir", "--rootdir", "--ini", "--output", "--out", "--out-dir",
-    "--outFile", "--outDir", "--tsBuildInfoFile", "--custom-typeshed-dir",
-    "--python-executable", "--setup-file", "--eval", "-modfile", "-overlay",
+    "--command", "--exec", "-exec", "-toolexec", "--toolexec", "--confcutdir", "--override-ini",
+    "--config", "--config-file", "--pyproject", "--plugin", "--plugins", "--rulesdir",
+    "--resolve-plugins-relative-to", "--manifest-path", "--target-dir", "--rootdir", "--ini",
+    "--output", "--out", "--out-dir", "--outFile", "--outDir", "--tsBuildInfoFile",
+    "--custom-typeshed-dir", "--python-executable", "--setup-file", "--eval", "-modfile", "-overlay",
 ];
 
 pub(super) fn is_allowed(command: &str, cwd: &Path, work_area: &Path, ro: bool) -> bool {
@@ -153,21 +152,26 @@ fn check_uv(rest: &[String], ctx: Ctx<'_>) -> bool {
 }
 
 fn check_args(tool: Tool, args: &[String], ctx: Ctx<'_>) -> bool {
-    let (mut i, mut saw_no_emit, mut saw_check, mut after_dd) = (0, false, false, false);
+    let (mut i, mut saw_no_emit, mut saw_check, mut dd) = (0, false, false, 0usize);
     while let Some(tok) = args.get(i).map(String::as_str) {
-        if tok == "--" && !after_dd {
-            after_dd = true;
+        if tok == "--" {
+            dd += 1;
             i += 1;
             continue;
         }
-        saw_no_emit |= !after_dd && tok == "--noEmit";
-        saw_check |= tok == "--check";
+        let is_f = |s: &str| s.eq_ignore_ascii_case("false");
+        if dd == 0
+            && (tok.strip_prefix("--noEmit=").is_some_and(is_f)
+                || (tok == "--noEmit" && args.get(i + 1).is_some_and(|v| is_f(v))))
+        {
+            return false;
+        }
+        saw_no_emit |= dd == 0 && tok == "--noEmit";
+        saw_check |= tok == "--check" && (dd == 0 || (tool == Tool::Cargo(true) && dd == 1));
         if !tok.starts_with('-') {
             let cand = match tool {
                 Tool::Pytest => tok.split_once("::").map_or(tok, |(p, _)| p),
-                Tool::Go => tok
-                    .strip_suffix("/...")
-                    .map_or(tok, |p| if p.is_empty() { "/" } else { p }),
+                Tool::Go => tok.strip_suffix("/...").unwrap_or(tok),
                 _ => tok,
             };
             if !valid_path(cand, false, ctx) {
@@ -203,38 +207,36 @@ fn ro_bad(tool: Tool, h: &str) -> bool {
 }
 
 fn flag_ok(tool: Tool, tok: &str, ctx: Ctx<'_>) -> bool {
-    if ctx.0.join(tok).symlink_metadata().is_ok() && !valid_path(tok, true, ctx) {
-        return false;
-    }
     let head = tok.split_once('=').map_or(tok, |(h, _)| h);
+    let go_h = &head[usize::from(tool == Tool::Go && head.starts_with("--"))..];
     let short_bad = |p| !tok.starts_with("--") && tok.starts_with(p);
-    if FORBIDDEN_FLAGS.contains(&head)
+    let sym =
+        |s: &str| (1..s.len()).all(|i| !s.is_char_boundary(i) || valid_path(&s[i..], false, ctx));
+    if !valid_path(tok, false, ctx)
+        || !valid_path(head, false, ctx)
+        || head.contains(['/', '\\', '~'])
+        || FORBIDDEN_FLAGS.contains(&head)
+        || FORBIDDEN_FLAGS.contains(&go_h)
         || (tool == Tool::Tsc && (matches!(head, "--build" | "-b") || short_bad("-b")))
-        || (tool == Tool::Go && (matches!(head, "-c" | "-e" | "-Z") || short_bad("-o")))
+        || (tool == Tool::Go && (matches!(go_h, "-c" | "-e" | "-Z") || go_h.starts_with("-o")))
         || (tool != Tool::Go && ["-c", "-o", "-e", "-Z"].iter().any(|p| short_bad(p)))
         || (ctx.2 && ro_bad(tool, head))
+        || (!tok.starts_with("--") && (!sym(head) || !sym(tok)))
     {
         return false;
     }
-    if let Some(val) = tok
-        .strip_prefix("-p=")
-        .or_else(|| tok.strip_prefix("--project="))
-        .or_else(|| (tool != Tool::Go && short_bad("-p") && tok.len() > 2).then(|| &tok[2..]))
-    {
-        return proj_ok(tool, val, ctx);
+    if let Some((_, v)) = tok.split_once('=') {
+        return matches!(head, "-p" | "--project") && proj_ok(tool, v, ctx)
+            || !matches!(head, "-p" | "--project") && val_ok(tool, v, ctx);
     }
-    if let Some((h, val)) = tok.split_once('=') {
-        return !h.contains(['/', '\\', '~'])
-            && !val.starts_with('~')
-            && (!val.starts_with('-') || flag_ok(tool, val, ctx))
-            && (val.is_empty() || valid_path(val, false, ctx));
-    }
-    if tok.starts_with("--") {
-        return !tok.contains(['/', '\\', '~']);
-    }
-    tok[1..]
-        .char_indices()
-        .all(|(i, _)| valid_path(&tok[1 + i..], false, ctx))
+    !(tool != Tool::Go && short_bad("-p") && tok.len() > 2) || proj_ok(tool, &tok[2..], ctx)
+}
+
+fn val_ok(tool: Tool, v: &str, ctx: Ctx<'_>) -> bool {
+    (!v.starts_with('-') || flag_ok(tool, v, ctx))
+        && (v.is_empty() || valid_path(v, false, ctx))
+        && v.split_once('=')
+            .is_none_or(|(l, r)| val_ok(tool, l, ctx) && val_ok(tool, r, ctx))
 }
 
 fn proj_ok(tool: Tool, val: &str, ctx: Ctx<'_>) -> bool {

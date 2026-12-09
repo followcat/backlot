@@ -520,6 +520,7 @@ fn verify_allow_positive_worktree_shapes_across_ecosystems_and_pi() {
         "ruff format --check",
         "uv run --offline ruff format --check",
         "cargo fmt --check",
+        "cargo fmt --all -- --check",
         "cargo test -p backlot-stage",
         "eslint .",
     ] {
@@ -540,7 +541,9 @@ fn verify_allow_rejects_readonly_mutators_online_escapes_shell_and_containment()
     let (_s_ro, env_ro, _sdir_ro, work_ro) = setup_verify_studio(Some(true), true);
     for cmd in [
         "ruff format",
+        "ruff format src -- --check",
         "uv run --offline ruff format",
+        "uv run --offline ruff format src -- --check",
         "ruff check --fix",
         "ruff check --fix-only",
         "ruff check --unsafe-fixes",
@@ -548,6 +551,7 @@ fn verify_allow_rejects_readonly_mutators_online_escapes_shell_and_containment()
         "ruff check --fix=true",
         "uv run --offline ruff check --fix",
         "cargo fmt",
+        "cargo fmt -- -- --check",
         "cargo clippy --fix",
         "cargo clippy --fix-allow-dirty",
         "eslint --fix",
@@ -576,6 +580,7 @@ fn verify_allow_rejects_readonly_mutators_online_escapes_shell_and_containment()
     )
     .unwrap();
     std::os::unix::fs::symlink(&outside, work.join("-escape_link")).unwrap();
+    std::os::unix::fs::symlink(&outside, work.join("escape_eq=1")).unwrap();
 
     for cmd in [
         // Online / wrong / bare tools
@@ -637,6 +642,20 @@ fn verify_allow_rejects_readonly_mutators_online_escapes_shell_and_containment()
         "go test -toolexec=id ./...",
         "go test -o /tmp/t.bin ./...",
         "go test -o/tmp/t.bin ./...",
+        "pytest --exec",
+        "pytest --exec=id",
+        "go test --overlay overlay.json ./...",
+        "go test --modfile alt.mod ./...",
+        "go test --c ./...",
+        "go test --o out.bin ./...",
+        "go vet --o=out.bin ./...",
+        "go test --e=1 ./...",
+        "go test --Z=1 ./...",
+        "tsc --noEmit false",
+        "tsc --noEmit FALSE",
+        "tsc --noEmit --noEmit false",
+        "tsc --noEmit --noEmit=false",
+        "npx --no tsc --noEmit false",
         "pytest -p /tmp/evil",
         "pytest -p",
         "pytest -p --",
@@ -684,8 +703,16 @@ fn verify_allow_rejects_readonly_mutators_online_escapes_shell_and_containment()
         "pytest -I~/secret",
         "pytest -rf/outside",
         "pytest -escape_link",
+        "pytest -fescape_link=1",
+        "pytest -escape_link=1",
+        "pytest -fescape_eq=1",
         "pytest --flag=-c",
         "pytest --flag=escape_link/test_a.py",
+        "pytest --flag=k=../outside",
+        "pytest --flag=k=/etc/passwd",
+        "pytest --flag=k=~/secret",
+        "pytest --flag=k=escape_link/test_a.py",
+        "go test -ldflags=all=-extld=/tmp/evil ./...",
         "tsc --noEmit -I~/secret",
     ] {
         assert!(
