@@ -194,7 +194,7 @@ fn stream_signals_file(
         match classify_signal_line(&line, since_ms) {
             Some(SignalKind::ToolCall) => counts.tool_calls += 1,
             Some(SignalKind::Turn) => counts.turns += 1,
-            None => {}
+            Some(SignalKind::LlmStep) | None => {}
         }
     }
     Ok(Some((counts, activity)))
@@ -273,6 +273,7 @@ fn load_usage_lines(
                     output_tokens: r.output_tokens,
                     cache_read_tokens: r.cache_read_tokens,
                     cache_write_tokens: r.cache_write_tokens,
+                    llm_calls: None,
                 }),
         );
     }

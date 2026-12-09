@@ -31,6 +31,8 @@ mod token_types;
 mod tokens;
 #[path = "metrics_types.rs"]
 mod types;
+#[path = "metrics_wakes.rs"]
+mod wakes;
 
 pub use design_metrics::DesignMetrics;
 pub use supervision::SupervisionMetrics;
@@ -51,13 +53,15 @@ pub use token_types::{
     AggregateTokensMetrics, RoleUsageLine, StudioTokensMetrics, TokenPrice, TokenUsageBucket,
 };
 pub use types::{
-    AggregateCallsMetrics, AggregateMetrics, AggregateTimingMetrics, ApprovalMetrics,
-    AttentionByClass, AttentionClassBucket, AttentionMetrics, BuildActorTaskCalls, CallTurnCounts,
-    ChecksCounts, ContinuityMetrics, CountOpenMs, FindingsMetrics, HaltMetrics, HollywoodMetrics,
-    METRICS_SCHEMA_VERSION, MetricsInput, MetricsReport, QualityMetrics, RateLimitedMetrics,
-    RefusedMetrics, RefusedRuleCounts, RoleSignalCounts, StudioCallsMetrics, StudioChecksMetrics,
-    StudioEventsInput, StudioMetrics, StudioTimingMetrics,
+    AcceptedTasksEconomy, AggregateCallsMetrics, AggregateMetrics, AggregateTimingMetrics,
+    ApprovalMetrics, AttentionByClass, AttentionClassBucket, AttentionMetrics, BuildActorTaskCalls,
+    CallTurnCounts, ChecksCounts, ContinuityMetrics, CountOpenMs, EconomyStageSummary,
+    FindingsMetrics, HaltMetrics, HollywoodMetrics, METRICS_SCHEMA_VERSION, MetricDist,
+    MetricsInput, MetricsReport, QualityMetrics, RateLimitedMetrics, RefusedMetrics,
+    RefusedRuleCounts, RoleSignalCounts, StudioCallsMetrics, StudioChecksMetrics,
+    StudioEventsInput, StudioMetrics, StudioTimingMetrics, StudioWakesMetrics,
 };
+pub use wakes::{WakeReason, WakeReasonBucket};
 
 /// Classification of one line in a role's `signals.jsonl`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -67,6 +71,24 @@ pub enum SignalKind {
     /// One prompt turn (`UserPromptSubmit`; for agy only the first model
     /// call after a message, `invocation` 0).
     Turn,
+    /// One extra model call inside an active agy turn (`UserPromptSubmit`
+    /// with `invocation` above 0).
+    LlmStep,
+}
+
+/// Fine-grained sample classification retained for wake attribution.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SignalSampleKind {
+    LlmCall,
+    ToolCall { is_status: bool },
+    Turn,
+}
+
+/// One in-window or full-history role signal sample extracted by the CLI.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RoleSignalSample {
+    pub ts_ms: u64,
+    pub kind: SignalSampleKind,
 }
 
 #[derive(Deserialize)]
@@ -79,40 +101,54 @@ struct SignalLine<'a> {
     /// message, then one more per call in the same turn.
     #[serde(default)]
     invocation: Option<u64>,
+    #[serde(default)]
+    is_status: bool,
 }
 
-/// Classify a single `signals.jsonl` line within `since_ms`. Ignores
-/// `PermitAutoAllow`, `Stop` (agy writes two per turn), agy's later model
-/// calls within one turn (`invocation` above 0), blank lines, and
-/// malformed trailing lines.
-pub fn classify_signal_line(line: &str, since_ms: Option<u64>) -> Option<SignalKind> {
+fn parse_signal_line(line: &str, since_ms: Option<u64>) -> Option<SignalLine<'_>> {
     let trimmed = line.trim();
     if trimmed.is_empty() {
         return None;
     }
     let parsed: SignalLine<'_> = serde_json::from_str(trimmed).ok()?;
-    if !in_window(parsed.ts_ms, since_ms) {
-        return None;
-    }
-    match parsed.event.as_ref() {
-        "PreToolUse" | "beforeShellExecution" => Some(SignalKind::ToolCall),
-        "UserPromptSubmit" if parsed.invocation.is_none_or(|n| n == 0) => Some(SignalKind::Turn),
-        _ => None,
-    }
+    in_window(parsed.ts_ms, since_ms).then_some(parsed)
+}
+
+/// Parse one line from `signals.jsonl` into a [`RoleSignalSample`], retaining
+/// agy extra LLM steps (`invocation` > 0) and tool `is_status` hints.
+pub fn parse_signal_sample(line: &str, since_ms: Option<u64>) -> Option<RoleSignalSample> {
+    let parsed = parse_signal_line(line, since_ms)?;
+    let kind = match parsed.event.as_ref() {
+        "PreToolUse" | "beforeShellExecution" => SignalSampleKind::ToolCall {
+            is_status: parsed.is_status,
+        },
+        "UserPromptSubmit" if parsed.invocation.is_none_or(|n| n == 0) => SignalSampleKind::Turn,
+        "UserPromptSubmit" => SignalSampleKind::LlmCall,
+        _ => return None,
+    };
+    Some(RoleSignalSample {
+        ts_ms: parsed.ts_ms,
+        kind,
+    })
+}
+
+/// Classify a single `signals.jsonl` line within `since_ms`. Ignores
+/// `PermitAutoAllow`, `Stop` (agy writes two per turn), blank lines, and
+/// malformed trailing lines. Maps agy's later model calls within one turn
+/// (`invocation` above 0) to [`SignalKind::LlmStep`].
+pub fn classify_signal_line(line: &str, since_ms: Option<u64>) -> Option<SignalKind> {
+    Some(match parse_signal_sample(line, since_ms)?.kind {
+        SignalSampleKind::ToolCall { .. } => SignalKind::ToolCall,
+        SignalSampleKind::Turn => SignalKind::Turn,
+        SignalSampleKind::LlmCall => SignalKind::LlmStep,
+    })
 }
 
 /// Whether a line is any parseable in-window hook activity. This is wider
 /// than call/turn counting so runners without `UserPromptSubmit` still
 /// prove that a role was active and therefore expected to report usage.
 pub fn classify_signal_activity(line: &str, since_ms: Option<u64>) -> bool {
-    let trimmed = line.trim();
-    if trimmed.is_empty() {
-        return false;
-    }
-    let Ok(parsed) = serde_json::from_str::<SignalLine<'_>>(trimmed) else {
-        return false;
-    };
-    in_window(parsed.ts_ms, since_ms) && !parsed.event.is_empty()
+    parse_signal_line(line, since_ms).is_some_and(|parsed| !parsed.event.is_empty())
 }
 
 fn add_counts(dst: &mut CallTurnCounts, tool_calls: usize, turns: usize) {
@@ -195,7 +231,12 @@ fn compute_studio(
     now_ms: u64,
     superseded_seqs: &[u64],
     prices: &BTreeMap<String, TokenPrice>,
-) -> (StudioMetrics, timing::StudioTimingSamples) {
+    signal_samples: Option<&BTreeMap<String, Vec<RoleSignalSample>>>,
+) -> (
+    StudioMetrics,
+    timing::StudioTimingSamples,
+    Option<Vec<wakes::TaskLifecycleEconomy>>,
+) {
     let state = state::replay(&input.events);
     let supervision = supervision::compute_supervision(&input.events, &state, since_ms);
     let design = design_metrics::compute_design(&input.events, &state, since_ms, superseded_seqs);
@@ -303,6 +344,14 @@ fn compute_studio(
         since_ms,
     );
     timing_samples.build_task_calls = build_task_calls;
+    let (wakes_metrics, accepted_tasks, accepted_economy_tasks) =
+        match wakes::compute_studio_wakes(input, &state, signal_samples, since_ms, prices) {
+            Some((w, t)) => {
+                let refs: Vec<&_> = t.iter().collect();
+                (Some(w), Some(summarize_economy(&refs)), Some(t))
+            }
+            None => (None, None, None),
+        };
     let (parked_ms, park_wakes) = detail::compute_parking(&state, &input.events, since_ms, now_ms);
     let metrics = StudioMetrics {
         studio: input.studio.clone(),
@@ -325,13 +374,16 @@ fn compute_studio(
         park_wakes,
         calls,
         tokens: token_metrics,
+        wakes: wakes_metrics,
+        accepted_tasks,
     };
-    (metrics, timing_samples)
+    (metrics, timing_samples, accepted_economy_tasks)
 }
 
 fn aggregate(
     studios: &[StudioMetrics],
     samples: &[timing::StudioTimingSamples],
+    economy_tasks: &[Option<Vec<wakes::TaskLifecycleEconomy>>],
     hstate: &hollywood::HollywoodState,
     hollywood_include_unscoped: bool,
     hollywood_signals: Option<CallTurnCounts>,
@@ -468,7 +520,70 @@ fn aggregate(
     all.halts.false_positive_share = ratio(all.halts.false_positives, all.halts.resumes);
     all.calls = aggregate_calls(studios, samples, hollywood_signals);
     all.tokens = tokens::aggregate_tokens(studios);
+    let studio_wakes: Vec<&StudioWakesMetrics> =
+        studios.iter().filter_map(|s| s.wakes.as_ref()).collect();
+    all.wakes = (!studio_wakes.is_empty()).then(|| aggregate_wakes(&studio_wakes));
+    if economy_tasks.iter().any(Option::is_some) {
+        let pooled: Vec<&wakes::TaskLifecycleEconomy> =
+            economy_tasks.iter().flatten().flatten().collect();
+        all.accepted_tasks = Some(summarize_economy(&pooled));
+    }
     all
+}
+
+fn dist(mut v: Vec<u64>) -> MetricDist {
+    if v.is_empty() {
+        return MetricDist::default();
+    }
+    v.sort_unstable();
+    let (n, tot) = (v.len(), v.iter().sum::<u64>());
+    MetricDist {
+        samples: n,
+        p50: timing::percentile_ms(&v, 0.50),
+        p90: timing::percentile_ms(&v, 0.90),
+        mean: Some(tot as f64 / n as f64),
+        total: Some(tot),
+    }
+}
+
+fn stage_sum(tasks: &[&wakes::TaskLifecycleEconomy], i: usize) -> EconomyStageSummary {
+    let d = |f: fn(&WakeReasonBucket) -> Option<u64>| {
+        dist(tasks.iter().filter_map(|t| f(&t.1[i])).collect())
+    };
+    EconomyStageSummary {
+        llm_calls: d(|b| b.llm_calls),
+        tool_calls: d(|b| Some(b.tool_calls)),
+        total_tokens: d(|b| {
+            Some(b.input_tokens + b.output_tokens + b.cache_read_tokens + b.cache_write_tokens)
+        }),
+        cost_micros_usd: d(|b| b.cost_micros_usd),
+    }
+}
+
+fn summarize_economy(tasks: &[&wakes::TaskLifecycleEconomy]) -> AcceptedTasksEconomy {
+    let n = tasks.len();
+    AcceptedTasksEconomy {
+        samples: n,
+        deliveries_mean: (n > 0).then(|| tasks.iter().map(|t| t.0).sum::<u64>() as f64 / n as f64),
+        accepted_with_follow_ups: 0,
+        total: stage_sum(tasks, 0),
+        build: stage_sum(tasks, 1),
+        director_review: stage_sum(tasks, 2),
+        supervision_audit: stage_sum(tasks, 3),
+        verdict_overhead: stage_sum(tasks, 4),
+    }
+}
+
+fn aggregate_wakes(studios: &[&StudioWakesMetrics]) -> StudioWakesMetrics {
+    let mut out = StudioWakesMetrics::default();
+    for sw in studios {
+        out.unattributed_records += sw.unattributed_records;
+        out.total.merge(&sw.total);
+        for (reason, b) in &sw.by_reason {
+            out.by_reason.entry(*reason).or_default().merge(b);
+        }
+    }
+    out
 }
 
 fn aggregate_calls(
@@ -559,8 +674,22 @@ pub fn compute_metrics_with_decisions(
     input: &MetricsInput,
     superseded_seqs: &BTreeMap<String, Vec<u64>>,
 ) -> MetricsReport {
+    compute_metrics_with_signals(input, superseded_seqs, &BTreeMap::new())
+}
+
+/// Like [`compute_metrics_with_decisions`], plus per-role raw `signals.jsonl`
+/// samples used for wake-reason attribution and accepted-task economy metrics.
+pub fn compute_metrics_with_signals(
+    input: &MetricsInput,
+    superseded_seqs: &BTreeMap<String, Vec<u64>>,
+    signal_samples: &BTreeMap<String, BTreeMap<String, Vec<RoleSignalSample>>>,
+) -> MetricsReport {
     let hstate = hollywood::replay(&input.hollywood_events);
-    let mut pairs: Vec<(StudioMetrics, timing::StudioTimingSamples)> = input
+    let mut rows: Vec<(
+        StudioMetrics,
+        timing::StudioTimingSamples,
+        Option<Vec<wakes::TaskLifecycleEconomy>>,
+    )> = input
         .studios
         .iter()
         .map(|s| {
@@ -575,19 +704,25 @@ pub fn compute_metrics_with_decisions(
                 input.now_ms,
                 superseded,
                 &input.prices,
+                signal_samples.get(&s.studio),
             )
         })
         .collect();
-    pairs.sort_by(|a, b| a.0.studio.cmp(&b.0.studio));
+    rows.sort_by(|a, b| a.0.studio.cmp(&b.0.studio));
 
-    let studios: Vec<StudioMetrics> = pairs.iter().map(|(m, _)| m.clone()).collect();
-    let samples: Vec<timing::StudioTimingSamples> = pairs.into_iter().map(|(_, s)| s).collect();
+    let (mut studios, mut samples, mut economy_tasks) = (Vec::new(), Vec::new(), Vec::new());
+    for (m, s, e) in rows {
+        studios.push(m);
+        samples.push(s);
+        economy_tasks.push(e);
+    }
     let hw_signals = input
         .hollywood_include_unscoped
         .then_some(input.hollywood_signals.unwrap_or_default());
     let all = aggregate(
         &studios,
         &samples,
+        &economy_tasks,
         &hstate,
         input.hollywood_include_unscoped,
         hw_signals,
