@@ -98,6 +98,8 @@ fn denied() -> Result<Value, Value> {
 pub(super) fn publish(app: &mut App, terms: Vec<hc_proto::terminal::Terminal>, features: &[&str]) {
     app.view = crate::sidebar::fixture::view(terms, vec![machine("host-a", "connected")]);
     app.view.features = features.iter().map(|f| (*f).to_owned()).collect();
+    // Prevent backlot's server-pointer probe from emitting an extra machine.exec on host-a.
+    app.set_server_pointer(Some("host-a".into()), None);
     app.reconcile_published_view();
 }
 
@@ -171,7 +173,7 @@ async fn a_local_repo_shows_its_branch_without_repository_facts() {
     assert_eq!(local_branch(&app), None, "blank until git answers");
     next_reply(&mut app).await;
     assert_eq!(local_branch(&app).as_deref(), Some("feature-a"));
-    let screen = screen_lines(&draw_to(&mut app, 100, 20)).join("\n");
+    let screen = screen_lines(&draw_to(&mut app, 100, 30)).join("\n");
     assert!(screen.contains("feature-a"), "branch not drawn:\n{screen}");
     // Exactly the read-only rev-parse, on the core's own machine.
     assert_eq!(

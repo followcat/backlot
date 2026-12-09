@@ -234,12 +234,11 @@ fn a_hung_wayland_tool_still_falls_back_to_x11() {
             payload.display()
         ),
     );
-    let mut env = ClipboardEnv {
+    let env = ClipboardEnv {
         wayland: true,
         display: true,
         ..dir.env()
     };
-    env.path = Some(dir.0.path().into());
     let start = Instant::now();
     let ClipboardRead::Image(image) = linux::read(&env, Duration::from_millis(150)) else {
         panic!("expected the X11 image, got nothing")
@@ -267,12 +266,11 @@ fn a_failing_wayland_tool_still_falls_back_to_x11() {
             payload.display()
         ),
     );
-    let mut env = ClipboardEnv {
+    let env = ClipboardEnv {
         wayland: true,
         display: true,
         ..dir.env()
     };
-    env.path = Some(dir.0.path().into());
     assert_eq!(linux_image(&env).bytes, PNG);
 }
 
@@ -284,12 +282,11 @@ fn a_hung_wayland_tool_with_empty_x11_is_unavailable() {
     let dir = StubDir::new();
     dir.stub("wl-paste", "sleep 30");
     dir.stub("xclip", "exit 1");
-    let mut env = ClipboardEnv {
+    let env = ClipboardEnv {
         wayland: true,
         display: true,
         ..dir.env()
     };
-    env.path = Some(dir.0.path().into());
     assert!(matches!(
         linux::read(&env, Duration::from_millis(150)),
         ClipboardRead::Unavailable(_)
@@ -312,12 +309,11 @@ fn every_hung_tool_stays_unavailable_and_is_not_retried() {
         "xclip",
         &format!("echo xclip >> \"{}\"\nsleep 30", calls.display()),
     );
-    let mut env = ClipboardEnv {
+    let env = ClipboardEnv {
         wayland: true,
         display: true,
         ..dir.env()
     };
-    env.path = Some(dir.0.path().into());
     let start = Instant::now();
     assert!(matches!(
         linux::read(&env, Duration::from_millis(150)),
