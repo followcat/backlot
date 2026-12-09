@@ -102,6 +102,7 @@ mod hlife;
 mod hnotice;
 mod hnotice_stale;
 pub mod hook;
+mod hook_pi;
 mod house_rule;
 mod hrender;
 mod hrender_accounts;
@@ -179,8 +180,16 @@ mod ratelimit;
 mod readonly_args;
 pub(crate) mod readonly_cmd;
 mod readonly_fileargs;
+mod readonly_flags;
+mod readonly_flags_ext;
+mod readonly_flags_specs;
+mod readonly_git;
+mod readonly_git_flags;
 mod readonly_hook;
 mod readonly_path;
+mod readonly_scan;
+mod readonly_short_flags;
+mod readonly_tar;
 mod reasons;
 pub mod reconcile;
 mod relabel;
@@ -460,6 +469,8 @@ mod hook_agy_tests;
 #[cfg(test)]
 mod hook_cargo_tests;
 #[cfg(test)]
+mod hook_pi_tests;
+#[cfg(test)]
 mod hook_tests;
 #[cfg(test)]
 mod house_rule_tests;
@@ -545,6 +556,20 @@ mod range_tests;
 mod readonly_audit_tests;
 #[cfg(test)]
 mod readonly_cmd_tests;
+#[cfg(test)]
+mod readonly_pi_matrix_tests;
+#[cfg(test)]
+mod readonly_t15_t16_tests;
+#[cfg(test)]
+mod readonly_t17_rework_tests;
+#[cfg(test)]
+mod readonly_t18_rework_tests;
+#[cfg(test)]
+mod readonly_t19_d3_tests;
+#[cfg(test)]
+mod readonly_t19_tests;
+#[cfg(test)]
+mod readonly_t22_tests;
 #[cfg(test)]
 mod recast_cmd_tests;
 #[cfg(test)]
@@ -660,6 +685,8 @@ mod halt_cli_tests;
 mod handoff_extra_tests;
 #[cfg(test)]
 mod handoff_pkg_tests;
+#[cfg(test)]
+mod handoff_term_tests;
 #[cfg(test)]
 mod handoff_tests;
 #[cfg(test)]

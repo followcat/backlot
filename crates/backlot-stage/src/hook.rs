@@ -20,7 +20,7 @@ const STRING_CAP: usize = 2000;
 /// The written line's hard cap.
 pub(crate) const LINE_CAP: usize = 4096;
 /// The most stdin is read — a hook payload is small.
-const STDIN_CAP: u64 = 1 << 20;
+pub(crate) const STDIN_CAP: u64 = 1 << 20;
 /// Fail-open time budget for `agy` hook calls (under the 2 s limit).
 const AGY_BUDGET: std::time::Duration = std::time::Duration::from_millis(1500);
 
@@ -40,12 +40,20 @@ fn flag_value<'a>(args: &'a [String], flag: &str) -> Option<&'a str> {
 
 /// `hook --file <path>`: the `--file` value, or `None` — and a
 /// missing one still exits 0, since a hook may not fail its runner.
-fn file_arg(args: &[String]) -> Option<PathBuf> {
+pub(crate) fn file_arg(args: &[String]) -> Option<PathBuf> {
     flag_value(args, "--file").map(PathBuf::from)
 }
 
+pub(crate) fn worktree_arg(args: &[String]) -> Option<PathBuf> {
+    flag_value(args, "--worktree").map(PathBuf::from)
+}
+
 fn runner_arg(args: &[String]) -> Option<&str> {
-    flag_value(args, "--runner")
+    flag_value(args, "--runner").or_else(|| {
+        args.first()
+            .map(String::as_str)
+            .filter(|a| !a.starts_with('-'))
+    })
 }
 
 /// `s` cut to at most `cap` bytes on a char boundary.
@@ -236,17 +244,17 @@ fn pre_tool_decision_json(decision: &str, reason: &str) -> String {
     .unwrap_or_else(|_| r#"{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"refused by backlot"}}"#.into())
 }
 
-struct HookRefusal {
-    command: String,
-    argv: Vec<String>,
-    rule: String,
-    disposition: backlot_model::event::RefusalDisposition,
-    hosts: Vec<String>,
-    cwd: PathBuf,
-    reason: String,
+pub(crate) struct HookRefusal {
+    pub(crate) command: String,
+    pub(crate) argv: Vec<String>,
+    pub(crate) rule: String,
+    pub(crate) disposition: backlot_model::event::RefusalDisposition,
+    pub(crate) hosts: Vec<String>,
+    pub(crate) cwd: PathBuf,
+    pub(crate) reason: String,
 }
 
-fn classify_line_for_hook(
+pub(crate) fn classify_line_for_hook(
     line: &str,
     info: &crate::guard::StudioGuardInfo,
     env: &crate::cli::Env,
@@ -350,7 +358,7 @@ fn agy_classify_pre_tool(
     classify_line_for_hook(line, &info, env, cwd)
 }
 
-fn cline_deny_json(reason: &str) -> String {
+pub(crate) fn cline_deny_json(reason: &str) -> String {
     serde_json::to_string(&serde_json::json!({
         "cancel": true,
         "errorMessage": reason,
@@ -481,7 +489,7 @@ impl Drop for DoneGuard {
     }
 }
 
-fn in_role_env(env: &crate::cli::Env) -> bool {
+pub(crate) fn in_role_env(env: &crate::cli::Env) -> bool {
     let has_role = env.get("BACKLOT_ROLE").is_some_and(|s| !s.is_empty());
     if !has_role {
         return false;
@@ -509,6 +517,9 @@ fn run_io_inner(
     #[cfg(not(test))]
     let _ = test_done;
     let runner = runner_arg(args);
+    if runner == Some("pi") {
+        return crate::hook_pi::handle_pi_pre_tool(args, env, stdin, stdout);
+    }
     let is_agy = runner == Some("agy");
     let is_cline = runner == Some("cline");
     let file = if is_agy {

@@ -253,7 +253,7 @@ pub fn can_answer_prompt(runner: &str) -> bool {
 }
 
 /// Whether a frozen `activity.revision` while `status.state ==
-/// "working"` triggers a structured stall; turn-level revisions (`agy`)
+/// "working"` triggers a structured stall; turn-level revisions (`agy`, `pi`)
 /// and runners without revision reporting return `false`.
 pub fn revision_stalls(runner: &str) -> bool {
     get(runner).is_none_or(|c| c.mid_turn_revision)
@@ -534,10 +534,40 @@ pub static FAKE: RunnerCaps = RunnerCaps {
     hooks: CLAUDE_HOOKS,
 };
 
+/// pi coding agent (`@earendil-works/pi-coding-agent` 1.8.0): `--model`
+/// takes `<provider>/<id>`, `--thinking` takes `off`..`max`, first
+/// prompt is positional (kept on resume too), `--session-id` / `--session`
+/// selects the transcript in argv, and `pi-guard.js` registers
+/// `tool_call`, `tool_result`, and `user_bash` hooks with native `PI_PROGRAM_STATUS=1`.
+pub static PI: RunnerCaps = RunnerCaps {
+    name: "pi",
+    label: "pi",
+    effort: Effort::Required(&["none", "low", "medium", "high", "xhigh", "max"]),
+    model: Model::Flag("--model"),
+    first_prompt: FirstPrompt::Positional,
+    resume_keeps_prompt: true,
+    resume: Resume::Argv(&["--session", "--session-id"]),
+    discovery: Discovery::Argv,
+    folder_trust: FolderTrust::NotApplicable,
+    prompt_detection: PromptDetection {
+        block: false,
+        hook: false,
+        structured: true,
+    },
+    approval_allow: None,
+    approval_deny: None,
+    status_source: StatusSource::Native,
+    // Measured live on pi 1.8.0: OSC 7501 `activity.revision` bumps on state
+    // transitions (`idle`/`working`/`done`) and stays frozen throughout `working`.
+    mid_turn_revision: false,
+    compaction: CompactionControl::None,
+    hooks: &["tool_call", "tool_result", "user_bash"],
+};
+
 /// Every runner, in `runners.md`'s column order with `agy` and `fake`
 /// last.
 pub static ALL: &[&RunnerCaps] = &[
-    &CLAUDE, &CODEX, &DEVIN, &OPENCODE, &CURSOR, &CMD, &CLINE, &OMP, &AGY, &FAKE,
+    &CLAUDE, &CODEX, &DEVIN, &OPENCODE, &CURSOR, &CMD, &CLINE, &OMP, &PI, &AGY, &FAKE,
 ];
 
 #[cfg(test)]
@@ -598,6 +628,7 @@ mod tests {
         assert!(!revision_stalls("agy"));
         assert!(!revision_stalls("cline"));
         assert!(!revision_stalls("fake"));
+        assert!(!revision_stalls("pi"));
         for r in ["claude", "codex", "devin", "opencode", "cursor", "cmd"] {
             assert!(revision_stalls(r), "{r}");
         }

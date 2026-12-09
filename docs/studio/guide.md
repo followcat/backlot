@@ -1227,6 +1227,7 @@ stage can raise:
 | `cline prep failed` | A cline role's per-session setup failed — `<cwd>/.cline/hooks/PreToolUse.sh`, the MCP mask file or the worktree's `info/exclude` could not be written. Without the hook the role would run every tool unguarded, so nothing starts. | The role does not start; the detail names what failed. Fix it and the start retries each tick. |
 | `agy prep failed` | An agy role's per-session setup failed — its workdir `.agy-settings.<role>.json` or `.agents/hooks.json` could not be written. | The role does not start; the detail names what failed. Fix it and the start retries each tick. |
 | `devin prep failed` | A devin role's per-session setup failed — its workdir `.devin/config.local.json` or `info/exclude` could not be written. | The role does not start; the detail names what failed. Fix it and the start retries each tick. |
+| `pi prep failed` | A pi role's per-launch setup failed — `HOME` was missing on the stage env, `~/.pi/agent/models.json` could not be linked, or its `roles/<role>/pi-*` tree could not be written. | The role does not start; the detail names what failed. Fix `HOME`, `models.json`, or file permissions and the start retries each tick. |
 | `hooks unavailable` | The repo already tracks the runner's hook config file (`.agents/hooks.json`, `.commandcode/settings.json`, or `.devin/config.local.json`), so the stage left it untouched instead of dirtying git. | Informational only — the role still runs on its remaining evidence (terminal state, session logs, and shims/fallback deny rules). |
 | `rate limited` | Limit text was observed — in the `error` status's message or in the fresh tail of a non-working screen, including a reporting core reading `done`, `idle` or `waiting` — counted separately from `stalled` and rework. A `working` screen is never matched. | Usually nothing: one open attention covers the current `reset_at_ms` window (repeat hits update and raise nothing until a later reset arrives or the role works again, clearing `resumed`), while the stage waits for the reset or falls back to bounded auto-retries when the reset is unknown. An episode that outlives the budget escalates `needs the user` — answer it by hand. A **weekly or monthly** limit raises `needs the user` at once. |
 | `connection error` | A non-working screen — or an `error` status's message — shows `Connection error`, as Devin does when it stops until someone writes to it. A rate limit on the same sample takes precedence. | Usually nothing: the stage sends `continue` after 15 seconds, up to three times, then re-raises `needs the user`. The banner disappearing clears it `resumed`. |
@@ -1548,6 +1549,34 @@ settings file — hooks from every layer just merge, and yours keep running too.
 A cursor role keeps its config, data and sandbox under `roles/<role>/cursor/`; its
 `config/cli-config.json` holds the account's `authInfo` once the agent has run — the studio
 state directory is private, so do not share or publish it.
+
+### Configuring pi providers
+
+`pi` reads custom provider definitions from `~/.pi/agent/models.json`. Keep credentials out of
+plaintext config by using `pi`'s leading-`!` command syntax for `apiKey` (so `pi` runs the command
+at launch to fetch the key instead of storing a static token):
+
+```json
+{
+  "providers": {
+    "opendesign": {
+      "baseUrl": "https://api.example.invalid/v1",
+      "api": "openai-completions",
+      "apiKey": "!secret-tool lookup service opendesign account default",
+      "models": [
+        { "id": "example-model" }
+      ]
+    }
+  }
+}
+```
+
+When a `pi` role starts, backlot symlinks `<home>/.pi/agent/models.json` (required; missing raises
+`pi prep failed`) and `<home>/.pi/agent/auth.json` (optional; cleaned up when absent) into the role's
+isolated `roles/<role>/pi-agent/` directory without copying secrets into studio files (see
+[runners.md](runners.md#per-session-files-pi)). Model entries in `cast.toml` use `<provider>/<id>`
+(validated syntactically by backlot without invoking `pi --list-models`; `pi` resolves the
+configured model from `<home>/.pi/agent/models.json` or its built-in catalog at launch).
 
 `config.toml` holds per-runner environment — profiles, proxy settings — as `[runner_env.<runner>]`
 tables. Values reach the role terminal's environment only; they are never written to the ledger,

@@ -2,49 +2,9 @@
 
 use std::path::{Path, PathBuf};
 
+use crate::readonly_flags::validate_program_flags;
 use crate::readonly_path::{check_path, obvious_path};
-
-pub(super) fn short_cluster_has(arg: &str, flag: char) -> bool {
-    arg.starts_with('-') && !arg.starts_with("--") && arg[1..].contains(flag)
-}
-
-pub(super) fn long_value(arg: &str, name: &str) -> Option<String> {
-    arg.strip_prefix(name)
-        .and_then(|v| v.strip_prefix('='))
-        .map(str::to_string)
-}
-
-pub(super) fn takes_value(args: &[String], i: usize, names: &[&str]) -> bool {
-    names.contains(&args[i].as_str()) && i + 1 < args.len()
-}
-
-pub(super) fn positionals(args: &[String], value_flags: &[&str]) -> Vec<String> {
-    let mut out = Vec::new();
-    let mut i = 0;
-    let mut plain = false;
-    while i < args.len() {
-        let a = &args[i];
-        if plain {
-            out.push(a.clone());
-            i += 1;
-            continue;
-        }
-        if a == "--" {
-            plain = true;
-            i += 1;
-            continue;
-        }
-        if takes_value(args, i, value_flags) {
-            i += 2;
-            continue;
-        }
-        if !a.starts_with('-') || a == "-" {
-            out.push(a.clone());
-        }
-        i += 1;
-    }
-    out
-}
+use crate::readonly_scan::{ProgramScan, scan_program};
 
 pub(super) fn check_all(
     paths: impl IntoIterator<Item = String>,
@@ -74,29 +34,7 @@ pub(super) fn check_obvious(
     Ok(())
 }
 
-pub(super) fn named_file_values(args: &[String], names: &[&str]) -> Vec<String> {
-    let mut out = Vec::new();
-    let mut i = 0;
-    while i < args.len() {
-        let a = args[i].as_str();
-        if names.contains(&a) && i + 1 < args.len() {
-            out.push(args[i + 1].clone());
-            i += 2;
-            continue;
-        }
-        for name in names {
-            if name.starts_with("--")
-                && let Some(v) = long_value(a, name)
-            {
-                out.push(v);
-            }
-        }
-        i += 1;
-    }
-    out
-}
-
-pub(super) fn jq_filter_uses_env(filter: &str) -> bool {
+fn jq_filter_uses_env(filter: &str) -> bool {
     let chars: Vec<char> = filter.chars().collect();
     for i in 0..chars.len() {
         let dollar_env = chars[i] == '$'
@@ -117,51 +55,154 @@ pub(super) fn jq_filter_uses_env(filter: &str) -> bool {
     false
 }
 
-fn format_has_env(spec: &str) -> bool {
-    spec.split(',').any(|field| {
-        let name = field
-            .trim()
-            .split(['=', ':'])
-            .next()
-            .unwrap_or_default()
-            .trim();
-        name.starts_with("env")
-    })
-}
-
-/// `ps` is read-only only when it cannot print process environments.
-/// BSD option letters are words without a leading dash; `e` there asks
-/// for the environment. `-o`/`o` output fields are checked explicitly.
-fn check_ps(
-    args: &[String],
+fn check_jq(
+    scan: ProgramScan,
     cwd: &Path,
     roots: &[PathBuf],
     home: Option<&Path>,
 ) -> Result<(), &'static str> {
-    let mut i = 0;
-    while i < args.len() {
-        let a = args[i].as_str();
-        if matches!(a, "-o" | "o" | "--format") {
-            let Some(spec) = args.get(i + 1) else {
-                return Err("ps output format is incomplete");
-            };
-            if format_has_env(spec) {
-                return Err("ps output format prints process environments");
-            }
-            i += 2;
-            continue;
+    let mut paths = scan.flag_values(&["-L", "--library-path"]);
+    let script_file = scan.has_flag("-f") || scan.has_flag("--from-file");
+    if script_file
+        && scan.positionals.is_empty()
+        && !scan.has_flag("--help")
+        && !scan.has_flag("--version")
+    {
+        return Err("jq -f/--from-file requires a filter file");
+    }
+    if !script_file
+        && let Some(filter) = scan.positionals.first()
+        && jq_filter_uses_env(filter)
+    {
+        return Err("jq filters cannot read the environment");
+    }
+    paths.extend(scan.positionals.into_iter().skip(usize::from(!script_file)));
+    check_all(paths, cwd, roots, home)
+}
+
+fn format_has_env(spec: &str) -> bool {
+    spec.split(|c: char| c == ',' || c.is_whitespace())
+        .any(|field| {
+            let lhs = field.split(['=', ':']).next().unwrap_or_default();
+            lhs.trim_start_matches(['+', '-'])
+                .to_ascii_lowercase()
+                .starts_with("env")
+        })
+}
+
+/// Rejects empty, malformed, `e`, or `env*` sort keys when validating `ps -e --sort`.
+fn valid_ps_sort_spec(spec: &str) -> bool {
+    !spec.is_empty()
+        && spec.split(',').all(|item| {
+            let key = item.strip_prefix(['+', '-']).unwrap_or(item);
+            !key.is_empty()
+                && key
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'%'))
+                && !key.eq_ignore_ascii_case("e")
+                && !key.to_ascii_lowercase().starts_with("env")
+        })
+}
+
+fn is_positive_int(val: Option<&str>) -> bool {
+    val.is_some_and(|v| v.parse::<usize>().is_ok_and(|n| n > 0))
+}
+
+/// Narrows `ps -e` to a strict safe-shape allowlist so `procps-ng` cannot
+/// silently fall back to BSD parsing (where `e` dumps process environments).
+fn check_ps_e(scan: &ProgramScan) -> Result<(), &'static str> {
+    if !scan.positionals.is_empty() {
+        return Err("ps -e cannot take positional arguments");
+    }
+    let mut e_count = 0usize;
+    let mut preset_count = 0usize;
+    let mut custom_count = 0usize;
+    let mut width_short_count = 0usize;
+    let mut forest_count = 0usize;
+    let mut header_count = 0usize;
+    let mut sort_count = 0usize;
+    let mut cols_count = 0usize;
+    let mut lines_count = 0usize;
+
+    for f in &scan.flags {
+        if !f.name.starts_with('-') {
+            return Err("ps -e cannot mix with BSD bare options");
         }
-        if let Some(spec) = a.strip_prefix("-o").filter(|v| !v.is_empty()) {
-            if format_has_env(spec) {
-                return Err("ps output format prints process environments");
+        let val = f
+            .attached
+            .as_deref()
+            .or(f.values.first().map(String::as_str));
+        match f.name.as_str() {
+            "-e" => e_count += 1,
+            "-f" | "-F" | "-l" | "-j" => preset_count += 1,
+            "-o" | "--format" => custom_count += 1,
+            "-w" => width_short_count += 1,
+            "-H" | "--forest" => forest_count += 1,
+            "--headers" | "--no-headers" => header_count += 1,
+            "--cols" | "--columns" | "--width" => {
+                cols_count += 1;
+                if !is_positive_int(val) {
+                    return Err("ps dimension flag requires a positive integer");
+                }
             }
-        } else if !a.starts_with('-')
-            && a.chars().all(|c| c.is_ascii_alphabetic())
-            && a.contains('e')
-        {
-            return Err("ps BSD flags print process environments");
+            "--lines" | "--rows" => {
+                lines_count += 1;
+                if !is_positive_int(val) {
+                    return Err("ps dimension flag requires a positive integer");
+                }
+            }
+            "--sort" => {
+                sort_count += 1;
+                if !val.is_some_and(valid_ps_sort_spec) {
+                    return Err("ps -e --sort requires a safe sort key");
+                }
+            }
+            _ => return Err("ps -e flag combination is not on the safe allowlist"),
         }
-        i += 1;
+    }
+
+    if e_count != 1 {
+        return Err("ps -e must specify -e exactly once");
+    }
+    if preset_count + custom_count > 1 {
+        return Err("ps -e allows at most one output format option");
+    }
+    if (width_short_count > 0 && cols_count > 0)
+        || width_short_count > 2
+        || forest_count > 1
+        || header_count > 1
+        || sort_count > 1
+        || cols_count > 1
+        || lines_count > 1
+    {
+        return Err("ps -e rejects duplicate or conflicting modifier flags");
+    }
+    Ok(())
+}
+
+/// `ps` is read-only only when it cannot print process environments.
+/// BSD option letters are checked upfront in `readonly_scan`; `-o`/`-O`/`o`/`O`/
+/// `--format` output fields, `-e` safe shapes, and remaining positionals are
+/// checked here.
+fn check_ps(
+    args: &[String],
+    scan: &ProgramScan,
+    cwd: &Path,
+    roots: &[PathBuf],
+    home: Option<&Path>,
+) -> Result<(), &'static str> {
+    for spec in scan.flag_values(&["-o", "-O", "o", "O", "--format"]) {
+        if format_has_env(&spec) {
+            return Err("ps output format prints process environments");
+        }
+    }
+    if scan.has_flag("-e") {
+        check_ps_e(scan)?;
+    }
+    for a in &scan.positionals {
+        if a.is_empty() || !a.bytes().all(|b| b.is_ascii_digit()) {
+            return Err("unrecognised non-numeric ps positional");
+        }
     }
     check_obvious(args, cwd, roots, home)
 }
@@ -215,175 +256,57 @@ pub(crate) fn check_program(
         return Err("an argument can execute or write");
     }
     match prog {
-        "find" => crate::readonly_fileargs::check_find(args, cwd, roots, home),
-        "rg" | "grep" | "fd" => {
-            crate::readonly_fileargs::check_pattern_reader(prog, args, cwd, roots, home)
+        "find" => return crate::readonly_fileargs::check_find(args, cwd, roots, home),
+        "git" => return crate::readonly_git::check_git(args, cwd, roots, home),
+        "which" | "echo" | "printf" | "nproc" | "free" | "tr" => {
+            return check_obvious(args, cwd, roots, home);
         }
-        "jq" => crate::readonly_fileargs::check_jq(args, cwd, roots, home),
-        "tar" => crate::readonly_fileargs::check_tar(args, cwd, roots, home),
-        "git" => crate::readonly_fileargs::check_git(args, cwd, roots, home),
+        _ => {}
+    }
+    let scan = scan_program(prog, args)?;
+    validate_program_flags(prog, &scan)?;
+    match prog {
+        "rg" | "grep" | "fd" => {
+            crate::readonly_fileargs::check_pattern_reader(prog, scan, cwd, roots, home)
+        }
+        "jq" => check_jq(scan, cwd, roots, home),
+        "tar" => crate::readonly_tar::check_tar(&scan, cwd, roots, home),
         "sort" => {
-            if args.iter().any(|a| {
-                a == "-T"
-                    || a == "--temporary-directory"
-                    || a.starts_with("--temporary-directory=")
-                    || a == "--files0-from"
-                    || a.starts_with("--files0-from=")
-            }) {
-                return Err("sort temporary or indirect file lists are not read-only-checked");
-            }
-            let mut paths = named_file_values(args, &["--files0-from", "--random-source"]);
-            paths.extend(positionals(
-                args,
-                &[
-                    "-k",
-                    "--key",
-                    "-t",
-                    "--field-separator",
-                    "-S",
-                    "--buffer-size",
-                    "--batch-size",
-                    "--parallel",
-                    "--files0-from",
-                    "--random-source",
-                ],
-            ));
+            let mut paths = scan.flag_values(&["--random-source"]);
+            paths.extend(scan.positionals);
             check_all(paths, cwd, roots, home)
         }
         "uniq" => {
-            let positional = positionals(
-                args,
-                &[
-                    "-c",
-                    "--count",
-                    "-f",
-                    "--skip-fields",
-                    "-s",
-                    "--skip-chars",
-                    "-w",
-                    "--check-chars",
-                ],
-            );
-            if positional.len() > 1 {
+            if scan.positionals.len() > 1 {
                 return Err("uniq's second file operand is an output");
             }
-            check_all(positional, cwd, roots, home)
+            check_all(scan.positionals, cwd, roots, home)
         }
-        "tree" => {
-            if args.iter().any(|a| {
-                a == "-o"
-                    || a == "--output"
-                    || a.starts_with("--output=")
-                    || a == "--fromfile"
-                    || a.starts_with("--fromfile=")
-            }) {
-                return Err("tree output or indirect file lists are not read-only-checked");
-            }
-            let mut paths = named_file_values(args, &["--fromfile"]);
-            paths.extend(positionals(
-                args,
-                &[
-                    "-L",
-                    "-P",
-                    "-I",
-                    "--filelimit",
-                    "--timefmt",
-                    "--sort",
-                    "--charset",
-                    "--fromfile",
-                ],
-            ));
-            check_all(paths, cwd, roots, home)
-        }
+        "tree" => check_all(scan.positionals, cwd, roots, home),
         "file" => {
-            if args
-                .iter()
-                .any(|a| a == "-f" || a == "--files-from" || a.starts_with("--files-from="))
-            {
-                return Err("file's indirect file list is not read-only-checked");
+            for spec in scan.flag_values(&["-m", "--magic-file"]) {
+                for seg in spec.split(':') {
+                    if seg.is_empty() {
+                        return Err("file magic file path entry cannot be empty");
+                    }
+                    check_path(seg, cwd, roots, home)?;
+                }
             }
-            let mut paths = named_file_values(args, &["-m", "--magic-file", "-f", "--files-from"]);
-            paths.extend(positionals(
-                args,
-                &[
-                    "-m",
-                    "--magic-file",
-                    "-f",
-                    "--files-from",
-                    "-F",
-                    "--separator",
-                ],
-            ));
-            check_all(paths, cwd, roots, home)
+            check_all(scan.positionals, cwd, roots, home)
         }
-        "sha256sum" => {
-            if args
-                .iter()
-                .any(|a| a == "-c" || a == "--check" || short_cluster_has(a, 'c'))
-            {
-                return Err("checksum files name indirect paths");
-            }
-            let positional = positionals(args, &[]);
-            check_all(positional, cwd, roots, home)
+        "ls" | "cat" | "head" | "tail" | "wc" | "du" | "df" | "stat" | "cut" | "sha256sum" => {
+            check_all(scan.positionals, cwd, roots, home)
         }
-        "ls" | "cat" | "head" | "tail" | "wc" | "du" | "df" | "stat" | "cut" => {
-            let positional = positionals(
-                args,
-                &[
-                    "-n",
-                    "--lines",
-                    "-c",
-                    "--bytes",
-                    "-m",
-                    "--chars",
-                    "-b",
-                    "--bits",
-                    "-f",
-                    "--fields",
-                    "-d",
-                    "--delimiter",
-                    "--output-delimiter",
-                    "--time-style",
-                    "--sort",
-                    "--block-size",
-                    "--format",
-                    "--quoting-style",
-                    "-I",
-                    "--ignore",
-                    "--hide",
-                    "-T",
-                    "--tabsize",
-                    "-w",
-                    "--width",
-                    "--printf",
-                    "-t",
-                    "--total",
-                    "--exclude",
-                    "--max-depth",
-                    "-B",
-                    "--scale",
-                    "-H",
-                    "--si",
-                ],
-            );
-            check_all(positional, cwd, roots, home)
-        }
-        "test" | "[" => {
-            let positional = positionals(args, &[]);
-            check_all(
-                positional
-                    .into_iter()
-                    .filter(|a| a != "]")
-                    .collect::<Vec<_>>(),
-                cwd,
-                roots,
-                home,
-            )
-        }
-        "ps" => check_ps(args, cwd, roots, home),
-        "which" | "echo" | "printf" | "nproc" | "free" | "tr" => {
-            check_obvious(args, cwd, roots, home)
-        }
+        "test" | "[" => check_all(
+            scan.positionals
+                .into_iter()
+                .filter(|a| a != "]")
+                .collect::<Vec<_>>(),
+            cwd,
+            roots,
+            home,
+        ),
+        "ps" => check_ps(args, &scan, cwd, roots, home),
         _ => Err("program is not in the read-only set"),
     }
 }

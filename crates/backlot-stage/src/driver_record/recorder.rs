@@ -3,7 +3,7 @@
 //! core that answers every terminal method so an action runs.
 
 use std::collections::BTreeMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use hc_proto::client::{CallError, Client};
@@ -22,6 +22,7 @@ use crate::driver::{Fut, LocalDriver, MachineDriver, SendHandle};
 pub(super) struct RecordingDriver {
     inner: LocalDriver,
     log: Log,
+    home: Option<PathBuf>,
 }
 
 impl RecordingDriver {
@@ -31,9 +32,15 @@ impl RecordingDriver {
             Box::new(RecordingDriver {
                 inner: LocalDriver::with_git(git),
                 log: Arc::clone(&log),
+                home: None,
             }),
             log,
         )
+    }
+
+    pub(super) fn with_home(mut self: Box<Self>, home: impl Into<PathBuf>) -> Box<Self> {
+        self.home = Some(home.into());
+        self
     }
 
     fn note(&self, call: String) {
@@ -158,6 +165,28 @@ impl MachineDriver for RecordingDriver {
     fn link_file(&self, from: &Path, to: &Path) -> std::io::Result<()> {
         self.note(format!("link {} -> {}", from.display(), to.display()));
         self.inner.link_file(from, to)
+    }
+
+    fn home_dir(&self) -> std::io::Result<PathBuf> {
+        self.note("home_dir".into());
+        match &self.home {
+            Some(home) => Ok(home.clone()),
+            None => self.inner.home_dir(),
+        }
+    }
+
+    fn link_file_if_exists(&self, from: &Path, to: &Path) -> std::io::Result<bool> {
+        self.note(format!(
+            "link_if_exists {} -> {}",
+            from.display(),
+            to.display()
+        ));
+        self.inner.link_file_if_exists(from, to)
+    }
+
+    fn set_dir_mode(&self, path: &Path, mode: u32) -> std::io::Result<()> {
+        self.note(format!("set_dir_mode {} {mode:04o}", path.display()));
+        self.inner.set_dir_mode(path, mode)
     }
 }
 

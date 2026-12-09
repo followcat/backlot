@@ -14,7 +14,7 @@ use crate::state::StudioState;
 /// Every runner name with an adapter — the same set the stage's
 /// `runners::supported` answers.
 pub const SUPPORTED_RUNNERS: &[&str] = &[
-    "fake", "claude", "codex", "devin", "opencode", "cursor", "cmd", "cline", "omp", "agy",
+    "fake", "claude", "codex", "devin", "opencode", "cursor", "cmd", "cline", "omp", "pi", "agy",
 ];
 
 /// The fixed roles this event may name.

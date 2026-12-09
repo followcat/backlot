@@ -1,0 +1,230 @@
+//! pi adapter tests: exact argv and env order, `<provider>/<id>` validation,
+//! `--thinking` effort mapping, `@`/`-` prompt space-prefixing, hub `HOME`
+//! requirement, and `readonly` vs `worktree` `apply_permits` handling.
+
+use std::collections::BTreeMap;
+
+use backlot_model::ActorIdentity;
+use backlot_model::event::{PermitKind, PermitRecord, PermitScope};
+
+use super::pi::*;
+use super::{LaunchCtx, Prep, apply_permits, plan, session_in_argv};
+
+fn pi_actor(profile: &str) -> ActorIdentity {
+    ActorIdentity {
+        runner: "pi".into(),
+        runner_version: None,
+        model: MODELS[0].into(),
+        effort: Some("high".into()),
+        permission_profile: profile.into(),
+    }
+}
+
+fn hub_ctx<'a>(
+    env: &'a BTreeMap<String, String>,
+    prompt: Option<&'a str>,
+    resume: Option<&'a str>,
+) -> LaunchCtx<'a> {
+    LaunchCtx {
+        terminal: "bl-s-t1",
+        cwd: "/home/user/acme-shop",
+        prompt,
+        resume,
+        studio_dir: "/home/user/state/studios/acme-shop",
+        stage_env: env,
+        role: "actor-t1-c1",
+        checks: &[],
+        answer_trust: true,
+        machine: false,
+        compact_tokens: None,
+    }
+}
+
+#[test]
+fn thinking_maps_efforts_and_refuses_unknown() {
+    assert_eq!(thinking(None).unwrap(), None);
+    assert_eq!(thinking(Some("none")).unwrap(), Some("off"));
+    for level in ["low", "medium", "high", "xhigh", "max"] {
+        assert_eq!(thinking(Some(level)).unwrap(), Some(level));
+    }
+    let err = thinking(Some("ultra")).unwrap_err();
+    assert_eq!(err.reason, EFFORT_NOT_SUPPORTED);
+}
+
+#[test]
+fn valid_model_accepts_provider_slash_id_and_refuses_malformed() {
+    for good in [
+        "opendesign/deepseek-v4.1-flash-eco",
+        "opendesign/deepseek-v4.1-flash",
+        "openrouter/anthropic/claude-opus-4-6",
+        "ollama/qwen3:32b",
+        "provider_a.1/model-2_b:latest",
+    ] {
+        assert!(valid_model(good).is_ok(), "expected valid model: {good}");
+    }
+    for bad in [
+        "",
+        "deepseek-v4.1-flash",
+        "/model",
+        "opendesign/",
+        "-bad/model",
+        "./model",
+        "../model",
+        "opendesign/-model",
+        "opendesign/model/",
+        "opendesign/a//b",
+        "opendesign/.",
+        "opendesign/..",
+        "opendesign/a/./b",
+        "opendesign/a/../b",
+        "opendesign:1/model",
+        "opendesign/bad model",
+    ] {
+        let err = valid_model(bad).unwrap_err();
+        assert_eq!(
+            err.reason, MODEL_NOT_SUPPORTED,
+            "expected refusal for {bad:?}"
+        );
+    }
+}
+
+#[test]
+fn plan_builds_exact_argv_and_env_for_fresh_and_resume() {
+    let env = BTreeMap::from([("HOME".into(), "/home/user".into())]);
+    let mut id = pi_actor("worktree");
+    id.effort = Some("none".into());
+    let fresh = plan(&id, &hub_ctx(&env, Some("begin"), None)).unwrap();
+    let sid = fresh
+        .session_id()
+        .expect("fresh pre-assigned uuid")
+        .to_string();
+    assert_eq!(
+        fresh.argv,
+        [
+            "pi",
+            "--model",
+            "opendesign/deepseek-v4.1-flash-eco",
+            "--thinking",
+            "off",
+            "--agent-dir",
+            "/home/user/state/studios/acme-shop/roles/actor-t1-c1/pi-agent",
+            "--session-dir",
+            "/home/user/state/studios/acme-shop/roles/actor-t1-c1/pi-sessions",
+            "--session-id",
+            &sid,
+            "--no-extensions",
+            "-e",
+            "/home/user/state/studios/acme-shop/roles/actor-t1-c1/pi-guard.js",
+            "--no-mcp",
+            "begin",
+        ]
+    );
+    assert_eq!(
+        session_in_argv("pi", &fresh.argv).as_deref(),
+        Some(sid.as_str())
+    );
+    assert_eq!(
+        fresh.env.get("PI_PROGRAM_STATUS").map(String::as_str),
+        Some("1")
+    );
+    assert_eq!(
+        fresh.env.get("PI_SKIP_VERSION_CHECK").map(String::as_str),
+        Some("1")
+    );
+
+    id.effort = None;
+    let resumed = plan(&id, &hub_ctx(&env, Some("@prompt.txt"), Some("ses-42"))).unwrap();
+    assert_eq!(resumed.session_id().as_deref(), Some("ses-42"));
+    assert_eq!(
+        resumed.argv,
+        [
+            "pi",
+            "--model",
+            "opendesign/deepseek-v4.1-flash-eco",
+            "--agent-dir",
+            "/home/user/state/studios/acme-shop/roles/actor-t1-c1/pi-agent",
+            "--session-dir",
+            "/home/user/state/studios/acme-shop/roles/actor-t1-c1/pi-sessions",
+            "--session",
+            "ses-42",
+            "--no-extensions",
+            "-e",
+            "/home/user/state/studios/acme-shop/roles/actor-t1-c1/pi-guard.js",
+            "--no-mcp",
+            " @prompt.txt",
+        ]
+    );
+    assert_eq!(
+        session_in_argv("pi", &resumed.argv).as_deref(),
+        Some("ses-42")
+    );
+
+    let dash = plan(&id, &hub_ctx(&env, Some("-p"), None)).unwrap();
+    assert_eq!(dash.argv.last().map(String::as_str), Some(" -p"));
+
+    let empty_prompt = plan(&id, &hub_ctx(&env, Some(""), None)).unwrap();
+    assert_eq!(
+        empty_prompt.argv.last().map(String::as_str),
+        Some("--no-mcp")
+    );
+}
+
+#[test]
+fn plan_requires_hub_home_without_process_fallback() {
+    let empty_env = BTreeMap::new();
+    let err = plan(&pi_actor("standard"), &hub_ctx(&empty_env, None, None)).unwrap_err();
+    assert_eq!(err.reason, PI_PREP_FAILED);
+
+    let blank_env = BTreeMap::from([("HOME".into(), String::new())]);
+    let err = plan(&pi_actor("standard"), &hub_ctx(&blank_env, None, None)).unwrap_err();
+    assert_eq!(err.reason, PI_PREP_FAILED);
+
+    let mut machine_ctx = hub_ctx(&empty_env, Some("begin"), None);
+    machine_ctx.machine = true;
+    let Some(Prep::Pi(prep)) = plan(&pi_actor("standard"), &machine_ctx).unwrap().prep else {
+        panic!("pi prep");
+    };
+    assert_eq!(prep.shared_home, None);
+}
+
+#[test]
+fn apply_permits_patches_worktree_pi_hook_and_skips_readonly() {
+    let env = BTreeMap::from([("HOME".into(), "/home/user".into())]);
+    let permits = vec![PermitRecord {
+        id: "p1".into(),
+        scope: PermitScope::Role,
+        role: Some("actor-t1-c1".into()),
+        kind: PermitKind::Path,
+        rule: "/home/user/extra-checkout".into(),
+        outward: false,
+        from: 1,
+        runner: "pi".into(),
+        seq: 1,
+        ts_ms: 1,
+    }];
+
+    let mut wt = plan(&pi_actor("worktree"), &hub_ctx(&env, None, None)).unwrap();
+    apply_permits(&mut wt, "pi", &permits);
+    let Some(Prep::Pi(wt_prep)) = wt.prep else {
+        panic!("pi worktree prep");
+    };
+    assert!(
+        wt_prep
+            .hook_content
+            .contains("'/home/user/extra-checkout'|'/home/user/extra-checkout'/*"),
+        "{}",
+        wt_prep.hook_content
+    );
+
+    let mut ro = plan(&pi_actor("readonly"), &hub_ctx(&env, None, None)).unwrap();
+    let before = match &ro.prep {
+        Some(Prep::Pi(p)) => p.hook_content.clone(),
+        _ => panic!("pi readonly"),
+    };
+    apply_permits(&mut ro, "pi", &permits);
+    let Some(Prep::Pi(ro_prep)) = ro.prep else {
+        panic!("pi readonly prep");
+    };
+    assert_eq!(ro_prep.hook_content, before);
+    assert!(!ro_prep.hook_content.contains("/home/user/extra-checkout"));
+}

@@ -429,6 +429,10 @@ fn the_runners_json_lists_models_and_efforts() {
         row("cline")["efforts"],
         serde_json::json!(["none", "low", "medium", "high", "xhigh"])
     );
+    assert_eq!(
+        row("pi")["efforts"],
+        serde_json::json!(["none", "low", "medium", "high", "xhigh", "max"])
+    );
     // `fake` on a dev build: its tools script, found, with efforts.
     let fake = row("fake");
     assert_eq!(fake["status"], "found");
@@ -467,7 +471,8 @@ fn the_runners_json_lists_each_runners_catalog() {
             .unwrap_or_else(|| panic!("no row for {runner}:\n{out}"))
     };
     for runner in [
-        "claude", "codex", "cursor", "devin", "cline", "omp", "cmd", "opencode", "agy", "fake",
+        "claude", "codex", "cursor", "devin", "cline", "omp", "pi", "cmd", "opencode", "agy",
+        "fake",
     ] {
         let models = row(runner)["models"].as_array().unwrap();
         assert!(!models.is_empty(), "{runner} lists no catalog");
@@ -483,6 +488,7 @@ fn the_runners_json_lists_each_runners_catalog() {
             "devin" => "swe-2-max",
             "cline" => "cline-pass/deepseek-v4.1-flash-1017",
             "omp" => "cline-pass/cline-pass/deepseek-v4.1-flash-1017",
+            "pi" => "opendesign/deepseek-v4.1-flash-eco",
             "cmd" => "deepseek/deepseek-v4.1-flash",
             "opencode" => "anthropic/claude-sonnet-5-5",
             "agy" => "gemini-4-neon-high",

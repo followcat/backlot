@@ -12,10 +12,10 @@ fn runner_id(runner: &str, profile: &str) -> ActorIdentity {
     ActorIdentity {
         runner: runner.into(),
         runner_version: None,
-        model: if runner == "cline" {
-            "cline-pass/sonnet"
-        } else {
-            "m"
+        model: match runner {
+            "cline" => "cline-pass/sonnet",
+            "pi" => "opendesign/deepseek-v4.1-flash-eco",
+            _ => "m",
         }
         .into(),
         effort: (!matches!(runner, "cursor" | "cmd" | "opencode" | "devin")).then(|| "high".into()),
@@ -50,7 +50,7 @@ fn per_runner_plan_configures_readonly_native_settings() {
     // every runner stays in its normal working mode/sandbox so `backlot` commands execute
     // the same way as `standard`, paired with native file-edit deny rules where available.
     for runner in [
-        "codex", "claude", "opencode", "cmd", "cursor", "agy", "devin", "cline", "fake",
+        "codex", "claude", "opencode", "cmd", "cursor", "agy", "devin", "cline", "pi", "fake",
     ] {
         let ro = runners::plan(&runner_id(runner, "readonly"), &ctx).unwrap();
         for forbidden in ["plan", "--plan", "read-only"] {
@@ -249,6 +249,17 @@ fn per_runner_plan_configures_readonly_native_settings() {
         .collect();
     assert!(dev_d.contains(&"Write(*)"), "{dev_d:?}");
 
+    let run_hook = |script: &std::path::Path, payload: &[u8]| -> String {
+        let mut sh = Command::new("sh")
+            .arg(script)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        sh.stdin.take().unwrap().write_all(payload).unwrap();
+        String::from_utf8(sh.wait_with_output().unwrap().stdout).unwrap()
+    };
+
     // cline -> keeps --yolo + hook keeps backlot & omits editor / git add / git commit
     let cln_l = runners::plan(&runner_id("cline", "readonly"), &ctx).unwrap();
     let cln_std = runners::plan(&runner_id("cline", "standard"), &ctx).unwrap();
@@ -264,18 +275,10 @@ fn per_runner_plan_configures_readonly_native_settings() {
     assert!(!cln_p.hook_content.contains("git commit") && !cln_p.hook_content.contains("git add"));
     let cln_hook = dir.join("cline-PreToolUse.sh");
     fs::write(&cln_hook, &cln_p.hook_content).unwrap();
-    let run_cline_hook = |payload: &[u8]| -> String {
-        let mut sh = Command::new("sh")
-            .arg(&cln_hook)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .spawn()
-            .unwrap();
-        sh.stdin.take().unwrap().write_all(payload).unwrap();
-        String::from_utf8(sh.wait_with_output().unwrap().stdout).unwrap()
-    };
-    let sh_edit =
-        run_cline_hook(br#"{"tool_call":{"name":"editor","input":{"path":"src/lib.rs"}}}"#);
+    let sh_edit = run_hook(
+        &cln_hook,
+        br#"{"tool_call":{"name":"editor","input":{"path":"src/lib.rs"}}}"#,
+    );
     assert!(
         sh_edit.contains(r#""cancel":true"#),
         "cline readonly hook allowed editor: {sh_edit}"
@@ -292,10 +295,47 @@ fn per_runner_plan_configures_readonly_native_settings() {
         }
     })
     .to_string();
-    let sh_deliver = run_cline_hook(deliver_call.as_bytes());
+    let sh_deliver = run_hook(&cln_hook, deliver_call.as_bytes());
     assert!(
         sh_deliver.contains(r#""cancel":false"#),
         "cline readonly hook must allow backlot deliver --report - and progress: {sh_deliver}"
+    );
+
+    // pi -> keeps argv (modulo random --session-id) + readonly hook omits editor / git add / git commit
+    let pi_ro = runners::plan(&runner_id("pi", "readonly"), &ctx).unwrap();
+    let pi_std = runners::plan(&runner_id("pi", "standard"), &ctx).unwrap();
+    let norm_sid = |launch: &runners::Launch| -> Vec<String> {
+        let sid = launch.session_id().unwrap();
+        launch
+            .argv
+            .iter()
+            .map(|a| if a == &sid { "<sid>".into() } else { a.clone() })
+            .collect()
+    };
+    assert_eq!(norm_sid(&pi_ro), norm_sid(&pi_std));
+    let Some(Prep::Pi(pi_p)) = pi_ro.prep else {
+        panic!("pi prep")
+    };
+    assert!(pi_p.readonly);
+    assert!(
+        !pi_p.hook_content.contains("editor)")
+            && !pi_p.hook_content.contains("[ \"$name\" = editor ]")
+    );
+    assert!(!pi_p.hook_content.contains("git commit") && !pi_p.hook_content.contains("git add"));
+    let pi_hook = dir.join("pi-readonly-hook.sh");
+    fs::write(&pi_hook, &pi_p.hook_content).unwrap();
+    let pi_edit = run_hook(
+        &pi_hook,
+        br#"{"tool_call":{"name":"editor","input":{"path":"src/lib.rs"}}}"#,
+    );
+    assert!(
+        pi_edit.contains(r#""cancel":true"#),
+        "pi readonly hook allowed editor: {pi_edit}"
+    );
+    let pi_deliver = run_hook(&pi_hook, deliver_call.as_bytes());
+    assert!(
+        pi_deliver.contains(r#""cancel":false"#),
+        "pi readonly hook must allow backlot deliver --report - and progress: {pi_deliver}"
     );
 
     // fake -> accepts readonly
