@@ -97,6 +97,8 @@ jobs:
         with:
           submodules: true
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
       - uses: actions/cache@v4
         id: zig-cache
         with:
@@ -113,6 +115,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
+      - run: cargo clippy --all-targets -- -D warnings
       - run: cargo build --all-targets
       # --no-fail-fast: report every failing test binary in one run.
       - run: cargo test --no-fail-fast
@@ -128,6 +131,8 @@ jobs:
         with:
           submodules: true
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
       - uses: actions/cache@v4
         id: zig-cache
         with:
@@ -144,6 +149,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
+      - run: cargo clippy --all-targets -- -D warnings
       - run: cargo build --all-targets
       - name: Repeat macOS test suite
         run: |
@@ -183,6 +189,11 @@ jobs:
           ZIG=$PWD/target/test-core/zig/zig
           HC_TUI_TEST_CORE=$PWD/target/test-core/herdr-core
           cargo test -p hc-tui --test real_core_smoke --
+          --ignored --test-threads=1
+      - run: >
+          ZIG=$PWD/target/test-core/zig/zig
+          HC_TUI_TEST_CORE=$PWD/target/test-core/herdr-core
+          cargo test -p hc-tui --test real_core_branch --
           --ignored --test-threads=1
       - run: >
           ZIG=$PWD/target/test-core/zig/zig

@@ -47,6 +47,7 @@ impl App {
             }
             self.presentation
                 .project(&self.view, &mut self.projection, &self.waiting);
+            self.apply_branch_overlay();
             self.probe
                 .projections
                 .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -145,6 +146,7 @@ impl App {
         // Probe bookkeeping precedes the reprojection so a fingerprint
         // the publish just invalidated cannot paint a stale Waiting.
         self.tick_waiting(self.now());
+        self.tick_branch(self.now());
         self.refresh_projection();
         // U6c: the publish decides which machines want a version
         // probe — doc answers, reconnects and the 6h throttle all

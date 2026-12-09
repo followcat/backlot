@@ -50,6 +50,7 @@ pub(crate) mod update_run;
 pub mod update_state;
 pub(crate) mod waiting;
 mod word_select;
+pub(crate) mod workspace_branch;
 
 mod mouse_geometry;
 

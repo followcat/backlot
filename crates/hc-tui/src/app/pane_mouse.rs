@@ -206,7 +206,7 @@ impl App {
                 });
                 true
             }
-            MouseEventKind::Moved if reporting => {
+            MouseEventKind::Moved if reporting && self.active_selection_pane().is_none() => {
                 self.send_pane_mouse(&hit, mouse);
                 true
             }

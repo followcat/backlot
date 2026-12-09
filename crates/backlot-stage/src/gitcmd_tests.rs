@@ -155,22 +155,19 @@ fn wait_gone(pid: i32, bounded: Duration) -> bool {
 #[cfg(unix)]
 fn process_gone(pid: i32) -> bool {
     // SAFETY: signal 0 only probes for existence.
-    if unsafe { libc::kill(pid, 0) } != 0 {
-        return true;
-    }
-    #[cfg(target_os = "linux")]
-    {
-        if let Ok(stat) = std::fs::read_to_string(format!("/proc/{pid}/stat"))
-            && stat.split_whitespace().nth(2) == Some("Z")
-        {
-            return true;
-        }
-        false
-    }
-    #[cfg(not(target_os = "linux"))]
-    {
-        false
-    }
+    (unsafe { libc::kill(pid, 0) } != 0) || is_zombie(pid)
+}
+
+/// Linux `/proc` marks a zombie with state `Z`; elsewhere we cannot tell.
+#[cfg(target_os = "linux")]
+fn is_zombie(pid: i32) -> bool {
+    std::fs::read_to_string(format!("/proc/{pid}/stat"))
+        .is_ok_and(|stat| stat.split_whitespace().nth(2) == Some("Z"))
+}
+
+#[cfg(all(unix, not(target_os = "linux")))]
+fn is_zombie(_pid: i32) -> bool {
+    false
 }
 
 /// The probe path and the default runner share the same argv handling:

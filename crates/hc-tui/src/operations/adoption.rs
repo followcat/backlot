@@ -10,6 +10,27 @@ pub(super) fn tab_id(space: &str, raw: &str) -> String {
     format!("{space}/tab:{}:{raw}", raw.len())
 }
 
+/// Merge a proposal into the adoption currently stored by one CAS attempt.
+/// A construction-time stale mapping may be replaced only while the stored
+/// mapping is still the exact stale raw value seen then; if another client
+/// has already written a different mapping, that concurrent mapping wins.
+fn merge_tabs(chosen: &mut crate::structure::Adoption, promotion: &Promotion) {
+    for (key, raw) in &promotion.proposal.tabs {
+        let still_stale = promotion
+            .stale_tabs
+            .get(key)
+            .is_some_and(|stale| chosen.tabs.get(key) == Some(stale));
+        if still_stale {
+            chosen.tabs.insert(key.clone(), raw.clone());
+        } else {
+            chosen
+                .tabs
+                .entry(key.clone())
+                .or_insert_with(|| raw.clone());
+        }
+    }
+}
+
 pub(super) async fn prepare(client: &Client, creation: &mut Creation) -> Result<(), String> {
     let Some(promotion) = &creation.promotion else {
         return Ok(());
@@ -19,12 +40,7 @@ pub(super) async fn prepare(client: &Client, creation: &mut Creation) -> Result<
             .adoptions
             .entry(promotion.key.clone())
             .or_insert_with(|| promotion.proposal.clone());
-        for (key, raw) in &promotion.proposal.tabs {
-            chosen
-                .tabs
-                .entry(key.clone())
-                .or_insert_with(|| raw.clone());
-        }
+        merge_tabs(chosen, promotion);
         if chosen.machine != promotion.proposal.machine {
             return Err("Adoption machine changed".into());
         }
@@ -128,4 +144,43 @@ pub(super) async fn prepare(client: &Client, creation: &mut Creation) -> Result<
             .map_err(|e| e.to_string())?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn promotion(stale_tabs: BTreeMap<String, String>) -> Promotion {
+        Promotion {
+            key: "space-key".into(),
+            proposal: crate::structure::Adoption {
+                tabs: BTreeMap::from([("tab-key".into(), "proposal-tab".into())]),
+                ..Default::default()
+            },
+            members: vec![],
+            stale_tabs,
+        }
+    }
+
+    #[test]
+    fn a_still_stale_mapping_is_replaced() {
+        let mut chosen = crate::structure::Adoption {
+            tabs: BTreeMap::from([("tab-key".into(), "stored-tab".into())]),
+            ..Default::default()
+        };
+        let promotion = promotion(BTreeMap::from([("tab-key".into(), "stored-tab".into())]));
+        merge_tabs(&mut chosen, &promotion);
+        assert_eq!(chosen.tabs["tab-key"], "proposal-tab");
+    }
+
+    #[test]
+    fn a_concurrent_fresh_mapping_wins_on_a_stale_key() {
+        let mut chosen = crate::structure::Adoption {
+            tabs: BTreeMap::from([("tab-key".into(), "concurrent-tab".into())]),
+            ..Default::default()
+        };
+        let promotion = promotion(BTreeMap::from([("tab-key".into(), "stored-tab".into())]));
+        merge_tabs(&mut chosen, &promotion);
+        assert_eq!(chosen.tabs["tab-key"], "concurrent-tab");
+    }
 }

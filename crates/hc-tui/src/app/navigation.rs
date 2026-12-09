@@ -326,7 +326,13 @@ impl App {
                         .find(|p| &p.tab_id == tab_id && !self.is_own_pane(&p.pane_id))
                 })
                 .map(|p| p.pane_id.clone()),
-            T::Agent { pane_id, .. } => Some(pane_id.clone()),
+            T::Agent {
+                endpoint_id,
+                pane_id,
+            } => {
+                self.unfold_agent_space_of(endpoint_id, pane_id);
+                Some(pane_id.clone())
+            }
             T::NewTab => {
                 self.mode = Mode::Normal;
                 self.navigate_target = None;
