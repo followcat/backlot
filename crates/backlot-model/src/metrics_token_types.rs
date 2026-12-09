@@ -2,10 +2,10 @@
 
 use std::collections::BTreeMap;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 /// One numeric usage line streamed from a role's `usage.jsonl`.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RoleUsageLine {
     pub role: String,
     pub ts_ms: u64,
@@ -17,6 +17,9 @@ pub struct RoleUsageLine {
     /// Separately reported cache-write tokens. `None` means the runner
     /// does not expose a separate write bucket; it is never a fabricated zero.
     pub cache_write_tokens: Option<u64>,
+    /// Model call count parsed from a runner transcript when supported.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub llm_calls: Option<u64>,
 }
 
 /// Token price in USD per million tokens for one `<runner>/<model>` key.

@@ -218,7 +218,7 @@ fn metrics_json_shape_contains_expected_keys() {
         now_ms: 200_000,
     });
     let val = serde_json::to_value(&report).expect("serialize metrics report");
-    assert_eq!(val["schema_version"], 1);
+    assert_eq!(val["schema_version"], 2);
     assert!(val["studios"].is_array());
     assert!(val["all"].is_object());
     assert!(val["all"]["quality"]["first_delivery_pass_rate"].is_number());
@@ -262,7 +262,7 @@ fn calls_classification_buckets_percentiles_and_remote_handling() {
         match classify_signal_line(l, None) {
             Some(SignalKind::ToolCall) => calls += 1,
             Some(SignalKind::Turn) => turns += 1,
-            None => {}
+            Some(SignalKind::LlmStep) | None => {}
         }
     }
     assert_eq!(calls, 2);

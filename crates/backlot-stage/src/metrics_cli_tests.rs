@@ -355,7 +355,7 @@ fn metrics_table_fits_100_cols_and_json_matches_ledger_read_only() {
 
     let json_raw = ok(&env, "metrics --studio acme-shop --since 48h --json");
     let v: serde_json::Value = serde_json::from_str(&json_raw).unwrap();
-    assert_eq!(v["schema_version"], 1);
+    assert_eq!(v["schema_version"], 2);
     assert_eq!(v["unknown_events_skipped"], 1);
     assert_eq!(v["studios"].as_array().unwrap().len(), 1);
     let s = &v["studios"][0];

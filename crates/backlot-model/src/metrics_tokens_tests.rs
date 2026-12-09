@@ -85,6 +85,7 @@ fn usage_line() -> RoleUsageLine {
         output_tokens: 20,
         cache_read_tokens: Some(7),
         cache_write_tokens: Some(3),
+        llm_calls: None,
     }
 }
 
