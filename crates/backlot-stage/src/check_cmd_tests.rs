@@ -520,6 +520,11 @@ timeout_s = 30
 name = "clippylike"
 run = "echo clippy -- -D warnings"
 timeout_s = 30
+
+[[checks]]
+name = "clippylong"
+run = "echo clippy -- --deny warnings"
+timeout_s = 30
 "#,
     );
     let _work = work_area(&scratch, "t1");
@@ -557,6 +562,28 @@ timeout_s = 30
         err.contains("--") || err.contains("rustc") || err.contains("-D"),
         "{err}"
     );
+
+    let err = run(
+        &[
+            "check-run".into(),
+            "clippylong".into(),
+            "--as".into(),
+            "actor-t1-c1".into(),
+            "--".into(),
+            "pkg".into(),
+        ],
+        &env,
+    );
+    assert!(matches!(err, Err(Fail::Refused(_))), "{err:?}");
+
+    for lint_cmd in [
+        "echo clippy -- --warn clippy::all",
+        "echo clippy -- --allow=warnings",
+        "echo clippy -- --forbid unsafe_code",
+    ] {
+        let res = crate::check_subset::build_command(lint_cmd, &["pkg".into()], &scratch.dir);
+        assert!(matches!(res, Err(Fail::Refused(_))), "{lint_cmd}: {res:?}");
+    }
 }
 
 #[test]
@@ -632,21 +659,23 @@ timeout_s = 30
     assert!(matches!(err, Err(Fail::Refused(_))), "{err:?}");
 
     // Control characters refused.
-    let err = run(
-        &[
-            "check-run".into(),
-            "echoarg".into(),
-            "--as".into(),
-            "actor-t1-c1".into(),
-            "--".into(),
-            "bad\narg".into(),
-        ],
-        &env,
-    );
-    assert!(matches!(err, Err(Fail::Refused(_))), "{err:?}");
+    for bad_ctl in ["bad\narg", "bad\rarg", "bad\0arg"] {
+        let err = run(
+            &[
+                "check-run".into(),
+                "echoarg".into(),
+                "--as".into(),
+                "actor-t1-c1".into(),
+                "--".into(),
+                bad_ctl.into(),
+            ],
+            &env,
+        );
+        assert!(matches!(err, Err(Fail::Refused(_))), "{bad_ctl:?}: {err:?}");
+    }
 
-    // Compound shell command with subset refused.
-    let err = run(
+    // Compound shell commands with subset refused with a clear message.
+    let err = match run(
         &[
             "check-run".into(),
             "compound".into(),
@@ -656,8 +685,45 @@ timeout_s = 30
             "sub".into(),
         ],
         &env,
+    ) {
+        Err(Fail::Refused(msg)) => msg,
+        other => panic!("expected Fail::Refused on compound check, got {other:?}"),
+    };
+    assert!(err.contains("compound") && err.contains("subset"), "{err}");
+    for cmd in [
+        "echo a; echo b",
+        "echo a | cat",
+        "echo a > out.txt",
+        "cat < in.txt",
+        "echo `id`",
+        "echo $(id)",
+    ] {
+        let res = crate::check_subset::build_command(cmd, &["sub".into()], &scratch.dir);
+        assert!(
+            matches!(&res, Err(Fail::Refused(m)) if m.contains("compound") && m.contains("subset")),
+            "{cmd}: {res:?}"
+        );
+    }
+
+    // Defensive guard in check_cmd::run refuses nameless check with subset args.
+    let err = crate::check_cmd::run(
+        &crate::args::Common {
+            role: Some("actor-t1-c1".into()),
+            ..Default::default()
+        },
+        &env,
+        &scratch.dir,
+        None,
+        &["sub".into()],
     );
     assert!(matches!(err, Err(Fail::Refused(_))), "{err:?}");
+
+    // Relative work_area works via canonical_root and still refuses `..`.
+    let rel_ok = crate::check_subset::build_command("echo", &[".".into()], Path::new("."))
+        .expect("relative work_area `.` must canonicalize cleanly");
+    assert_eq!(rel_ok, "echo '.'");
+    let rel_err = crate::check_subset::build_command("echo", &["..".into()], Path::new("."));
+    assert!(matches!(rel_err, Err(Fail::Refused(_))), "{rel_err:?}");
 }
 
 #[test]
@@ -683,6 +749,7 @@ timeout_s = 30
             "actor-t1-c1".into(),
             "--".into(),
             "tests/case.rs".into(),
+            "-Itests".into(),
             "-p".into(),
             "backlot-stage".into(),
             "--test-threads=1".into(),
@@ -691,6 +758,7 @@ timeout_s = 30
     )
     .expect("in-workarea relative path must pass");
     assert!(ok_out.contains("tests/case.rs"), "{ok_out}");
+    assert!(ok_out.contains("-Itests"), "{ok_out}");
 
     // Escape flags and attached/equals variants must be refused.
     for bad in [
@@ -719,6 +787,23 @@ timeout_s = 30
         vec!["--rootdir=/tmp"],
         vec!["--rootdir", "/tmp"],
         vec!["--rootdir=../outside"],
+        vec!["--rootdir/outside"],
+        vec!["-C/outside"],
+        vec!["-f/outside/Makefile"],
+        vec!["-p../outside"],
+        vec!["-r/outside"],
+        vec!["-I~/secret"],
+        vec!["-I~"],
+        vec!["-rf/outside"],
+        vec!["-rf~/secret"],
+        vec!["-p.."],
+        vec!["-rf.."],
+        vec!["-α.."],
+        vec!["-C/outside=foo"],
+        vec!["-p..=foo"],
+        vec!["--flag=-C/outside"],
+        vec!["--flag=-p.."],
+        vec!["--flag=~/secret"],
         vec!["tests/../../outside"],
         vec![".."],
     ] {
@@ -737,20 +822,34 @@ timeout_s = 30
     #[cfg(unix)]
     {
         std::os::unix::fs::symlink("/etc", work.join("escape_link")).unwrap();
-        let err = run(
-            &[
-                "check-run".into(),
-                "echoarg".into(),
-                "--as".into(),
-                "actor-t1-c1".into(),
-                "--".into(),
-                "escape_link/passwd".into(),
-            ],
-            &env,
-        );
-        assert!(
-            matches!(err, Err(Fail::Refused(_))),
-            "symlink escape: {err:?}"
-        );
+        std::os::unix::fs::symlink("/etc", work.join("-escape_link")).unwrap();
+        std::os::unix::fs::symlink("/etc", work.join("--escape_link")).unwrap();
+        for tok in [
+            "escape_link/passwd",
+            "-fescape_link/passwd",
+            "-fescape_link",
+            "-rfescape_link",
+            "-αescape_link",
+            "-fescape_link=foo",
+            "-escape_link",
+            "--escape_link",
+            "--flag=-escape_link",
+        ] {
+            let err = run(
+                &[
+                    "check-run".into(),
+                    "echoarg".into(),
+                    "--as".into(),
+                    "actor-t1-c1".into(),
+                    "--".into(),
+                    tok.into(),
+                ],
+                &env,
+            );
+            assert!(
+                matches!(err, Err(Fail::Refused(_))),
+                "symlink escape {tok}: {err:?}"
+            );
+        }
     }
 }

@@ -1,7 +1,7 @@
 //! Validated, POSIX-quoted subset arguments for `backlot check-run <name> -- <subset...>`.
 
 use crate::cli::Fail;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 const MAX_SUBSET_ARGS: usize = 64;
 
@@ -19,6 +19,7 @@ const FORBIDDEN_VALUE_FLAGS: &[&str] = &[
 
 const FORBIDDEN_SHORT_PREFIXES: &[&str] = &["-c", "-o", "-Z", "-e"];
 const LINT_FLAG_PREFIXES: &[&str] = &["-D", "-W", "-A", "-F"];
+const LONG_LINT_FLAGS: &[&str] = &["--deny", "--warn", "--allow", "--forbid"];
 
 /// Build an effective shell command for `check_run` narrowed by `subset` inside `work_area`.
 pub(crate) fn build_command(
@@ -30,37 +31,32 @@ pub(crate) fn build_command(
         return Err(Fail::usage("subset arguments after `--` must not be empty"));
     }
     if subset.len() > MAX_SUBSET_ARGS {
-        return Err(Fail::refused(format!(
-            "too many subset arguments ({} > {MAX_SUBSET_ARGS})",
-            subset.len()
-        )));
+        return Err(Fail::refused("too many subset arguments (max 64)"));
     }
     let canonical_root = work_area
         .canonicalize()
         .map_err(|e| Fail::refused(format!("cannot canonicalize work area: {e}")))?;
-    validate_subset(subset, work_area, &canonical_root)?;
+    validate_subset(subset, &canonical_root)?;
     let quoted = subset
         .iter()
-        .map(|a| posix_quote(a))
+        .map(|a| format!("'{}'", a.replace('\'', "'\\''")))
         .collect::<Vec<_>>()
         .join(" ");
 
     if let Some(pos) = find_unquoted_dash_dash(check_run)? {
         let (before, after) = (check_run[..pos].trim_end(), &check_run[pos..]);
-        let has_lint = after[2..]
-            .split_whitespace()
-            .any(|tok| LINT_FLAG_PREFIXES.iter().any(|p| tok.starts_with(p)));
+        let has_lint = after[2..].split_whitespace().any(|t| {
+            LINT_FLAG_PREFIXES.iter().any(|p| t.starts_with(p)) || has_flag(LONG_LINT_FLAGS, t)
+        });
         if has_lint {
-            return Err(Fail::refused(
-                "check `--` forwards lint flags (-D/-W/-A/-F)",
-            ));
+            return Err(Fail::refused("check `--` forwards rustc lint flags"));
         }
         return Ok(format!("{before} {quoted} {after}"));
     }
     Ok(format!("{} {quoted}", check_run.trim_end()))
 }
 
-fn validate_subset(subset: &[String], work_area: &Path, root: &Path) -> Result<(), Fail> {
+fn validate_subset(subset: &[String], root: &Path) -> Result<(), Fail> {
     let mut expect_rootdir = false;
     for arg in subset {
         if arg.chars().any(char::is_control) {
@@ -70,23 +66,14 @@ fn validate_subset(subset: &[String], work_area: &Path, root: &Path) -> Result<(
             return Err(Fail::refused(format!("subset flag `{arg}` is forbidden")));
         }
         if expect_rootdir {
-            check_contained(arg, work_area, root)?;
+            check_contained(arg, root)?;
             expect_rootdir = false;
-            continue;
-        }
-        if arg == "--rootdir" {
+        } else if arg == "--rootdir" {
             expect_rootdir = true;
-            continue;
-        }
-        let target = if arg.starts_with('-') {
-            arg.split_once('=')
-                .map(|(_, v)| v)
-                .filter(|v| is_path_like(v, work_area))
+        } else if arg.starts_with('-') {
+            check_flag_token(arg, root)?;
         } else {
-            is_path_like(arg, work_area).then_some(arg.as_str())
-        };
-        if let Some(path_tok) = target {
-            check_contained(path_tok, work_area, root)?;
+            check_if_path(arg, root)?;
         }
     }
     if expect_rootdir {
@@ -95,32 +82,58 @@ fn validate_subset(subset: &[String], work_area: &Path, root: &Path) -> Result<(
     Ok(())
 }
 
-fn is_forbidden_flag(arg: &str) -> bool {
-    let long_or_eq = FORBIDDEN_VALUE_FLAGS
+fn has_flag(flags: &[&str], tok: &str) -> bool {
+    flags
         .iter()
-        .any(|f| arg == *f || arg.strip_prefix(f).is_some_and(|r| r.starts_with('=')));
-    let short =
-        !arg.starts_with("--") && FORBIDDEN_SHORT_PREFIXES.iter().any(|p| arg.starts_with(p));
-    long_or_eq || short
+        .any(|f| tok == *f || tok.strip_prefix(f).is_some_and(|r| r.starts_with('=')))
 }
 
-fn is_path_like(tok: &str, work_area: &Path) -> bool {
-    tok.starts_with(['/', '~', '.'])
-        || tok == ".."
+fn is_forbidden_flag(arg: &str) -> bool {
+    has_flag(FORBIDDEN_VALUE_FLAGS, arg)
+        || (!arg.starts_with("--") && FORBIDDEN_SHORT_PREFIXES.iter().any(|p| arg.starts_with(p)))
+}
+
+fn check_flag_token(arg: &str, root: &Path) -> Result<(), Fail> {
+    let (head, tail) = arg
+        .split_once('=')
+        .map_or((arg, None), |(f, v)| (f, Some(v)));
+    if head.contains(['/', '\\', '~']) {
+        return Err(Fail::refused(format!(
+            "subset flag `{head}` has path chars"
+        )));
+    }
+    if root.join(head).symlink_metadata().is_ok() {
+        check_contained(head, root)?;
+    }
+    if !head.starts_with("--") {
+        for (i, _) in head[1..].char_indices() {
+            check_if_path(&head[1 + i..], root)?;
+        }
+    }
+    if let Some(val) = tail {
+        check_if_path(val, root)?;
+        if val.starts_with('-') {
+            return check_flag_token(val, root);
+        }
+    }
+    Ok(())
+}
+
+fn check_if_path(tok: &str, root: &Path) -> Result<(), Fail> {
+    let path_like = tok.starts_with(['/', '~', '.'])
         || tok.contains(['/', '\\'])
-        || work_area.join(tok).symlink_metadata().is_ok()
+        || root.join(tok).symlink_metadata().is_ok();
+    if path_like {
+        check_contained(tok, root)?;
+    }
+    Ok(())
 }
 
-fn check_contained(raw: &str, work_area: &Path, canonical_root: &Path) -> Result<(), Fail> {
+fn check_contained(raw: &str, canonical_root: &Path) -> Result<(), Fail> {
     if raw.starts_with('~') {
         return Err(Fail::refused(format!("subset path `{raw}` uses `~`")));
     }
-    let cand = if Path::new(raw).is_absolute() {
-        PathBuf::from(raw)
-    } else {
-        work_area.join(raw)
-    };
-    let resolved = crate::readonly_path::resolve_path(&cand)
+    let resolved = crate::readonly_path::resolve_path(&canonical_root.join(raw))
         .map_err(|reason| Fail::refused(format!("subset path `{raw}` rejected: {reason}")))?;
     if !resolved.starts_with(canonical_root) {
         return Err(Fail::refused(format!(
@@ -130,8 +143,19 @@ fn check_contained(raw: &str, work_area: &Path, canonical_root: &Path) -> Result
     Ok(())
 }
 
-fn posix_quote(arg: &str) -> String {
-    format!("'{}'", arg.replace('\'', "'\\''"))
+fn compound_err(what: &str) -> Fail {
+    Fail::refused(format!(
+        "compound checks do not accept subset arguments ({what})"
+    ))
+}
+
+fn mark_dash(plain: bool, start: Option<usize>, run: &str, end: usize, pos: &mut Option<usize>) {
+    if plain
+        && let Some(s) = start
+        && &run[s..end] == "--"
+    {
+        pos.get_or_insert(s);
+    }
 }
 
 fn find_unquoted_dash_dash(run: &str) -> Result<Option<usize>, Fail> {
@@ -142,15 +166,10 @@ fn find_unquoted_dash_dash(run: &str) -> Result<Option<usize>, Fail> {
 
     while let Some((idx, ch)) = chars.next() {
         if matches!(ch, '\n' | '\r') {
-            return Err(Fail::refused("check command contains unquoted newline"));
+            return Err(compound_err("unquoted newline"));
         }
         if ch.is_whitespace() {
-            if tok_plain
-                && let Some(s) = tok_start
-                && &run[s..idx] == "--"
-            {
-                dash_pos.get_or_insert(s);
-            }
+            mark_dash(tok_plain, tok_start, run, idx, &mut dash_pos);
             tok_start = None;
             tok_plain = true;
             continue;
@@ -158,10 +177,10 @@ fn find_unquoted_dash_dash(run: &str) -> Result<Option<usize>, Fail> {
         tok_start.get_or_insert(idx);
         match ch {
             ';' | '|' | '&' | '>' | '<' | '`' => {
-                return Err(Fail::refused(format!("check command has unquoted `{ch}`")));
+                return Err(compound_err(&format!("unquoted `{ch}`")));
             }
             '$' if chars.peek().is_some_and(|(_, next)| *next == '(') => {
-                return Err(Fail::refused("check command has unquoted `$(`"));
+                return Err(compound_err("unquoted `$(`"));
             }
             '\\' => {
                 tok_plain = false;
@@ -184,12 +203,7 @@ fn find_unquoted_dash_dash(run: &str) -> Result<Option<usize>, Fail> {
             _ => {}
         }
     }
-    if tok_plain
-        && let Some(s) = tok_start
-        && &run[s..] == "--"
-    {
-        dash_pos.get_or_insert(s);
-    }
+    mark_dash(tok_plain, tok_start, run, run.len(), &mut dash_pos);
     Ok(dash_pos)
 }
 

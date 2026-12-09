@@ -850,6 +850,42 @@ fn check_timeout_s_and_verify_auto_allow_cli_round_trip() {
     let shown = ok(&env, "studio cast show");
     assert!(shown.contains("check_timeout_s = 120"), "{shown}");
     assert!(shown.contains("verify_auto_allow = true"), "{shown}");
+
+    let printed_on = fixture(&scratch, "printed-on.toml", &shown);
+    let reparsed_on = crate::commands::read_cast(std::path::Path::new(&printed_on)).unwrap();
+    assert_eq!(reparsed_on.check_timeout_s, Some(120));
+    assert!(reparsed_on.verify_auto_allow);
+
+    // Explicit verify_auto_allow = false and cast_file::to_toml -> read_cast round-trip.
+    let (scratch_off, env_off) = crate::cli_testkit::scratch();
+    let off_toml = cast_with_checks(
+        "check_timeout_s = 300\nverify_auto_allow = false",
+        "[[checks]]\nname = \"unit\"\nrun = \"true\"",
+    );
+    let off_path = fixture(&scratch_off, "off.toml", &off_toml);
+    let parsed_off = crate::commands::read_cast(std::path::Path::new(&off_path)).unwrap();
+    assert_eq!(parsed_off.check_timeout_s, Some(300));
+    assert!(!parsed_off.verify_auto_allow);
+    let off_events = new_studio(&env_off, &scratch_off, &off_toml).expect("studio new");
+    let off_state = backlot_model::state::replay(&off_events);
+    let off_settings = backlot_model::cast::CastSettings::of(&off_state).unwrap();
+    let printed_off = fixture(
+        &scratch_off,
+        "printed-off.toml",
+        &backlot_model::cast::to_toml(&off_settings),
+    );
+    let reparsed_off = crate::commands::read_cast(std::path::Path::new(&printed_off)).unwrap();
+    assert_eq!(reparsed_off.check_timeout_s, Some(300));
+    assert!(!reparsed_off.verify_auto_allow);
+    let off_status = ok(&env_off, "status --json");
+    assert!(
+        off_status.contains("\"check_timeout_s\": 300"),
+        "{off_status}"
+    );
+    assert!(
+        !off_status.contains("\"verify_auto_allow\""),
+        "{off_status}"
+    );
 }
 
 #[test]

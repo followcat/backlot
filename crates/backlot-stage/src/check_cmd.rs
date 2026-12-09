@@ -32,6 +32,9 @@ pub(crate) fn run(
     name: Option<&str>,
     subset: &[String],
 ) -> Result<String, Fail> {
+    if name.is_none() && !subset.is_empty() {
+        return Err(Fail::refused("subset arguments require a check name"));
+    }
     let caller = crate::cli::caller(common, env, false)?;
     let resolved = crate::cli::resolve_base(env, common, base, &caller.studio)?;
     let dir = crate::store::studio_dir(&resolved, &caller.studio);
@@ -115,12 +118,7 @@ pub(crate) fn run(
         );
         let elapsed = started.elapsed();
 
-        let (passed, status_label, expect_failed, raw_output): (
-            bool,
-            String,
-            Option<String>,
-            Vec<u8>,
-        ) = match outcome {
+        let (passed, status_label, expect_failed, raw_output) = match outcome {
             Ok(BoundedOut {
                 exit_code,
                 timed_out,
