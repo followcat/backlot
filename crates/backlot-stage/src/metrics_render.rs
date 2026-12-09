@@ -478,6 +478,7 @@ pub(crate) fn render_metrics_table(report: &MetricsReport, since: Option<&str>) 
 
     push_calls_section(&mut out, report);
     crate::metrics_tokens_render::push_tokens_section(&mut out, report);
+    crate::metrics_economy_render::push_economy_sections(&mut out, report);
     out
 }
 

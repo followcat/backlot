@@ -9,9 +9,9 @@ use backlot_model::decisions::collect_decisions;
 use backlot_model::event::{Event, EventKind};
 use backlot_model::hollywood::HollywoodEvent;
 use backlot_model::metrics::{
-    CallTurnCounts, DigestInput, MetricsInput, RoleSignalCounts, SignalKind, StudioDigestInput,
-    StudioEventsInput, classify_signal_activity, classify_signal_line, compute_digest,
-    compute_metrics_with_decisions,
+    CallTurnCounts, DigestInput, MetricsInput, RoleSignalCounts, RoleSignalSample,
+    SignalSampleKind, StudioDigestInput, StudioEventsInput, classify_signal_activity,
+    compute_digest, compute_metrics_with_signals, parse_signal_sample,
 };
 
 use crate::args::{Common, DigestFormat};
@@ -165,11 +165,24 @@ fn is_remote_studio(events: &[Event]) -> bool {
 }
 
 /// Stream a whole `signals.jsonl` line by line (never `signals::tail`'s 16 KB cap)
-/// and accumulate tool calls and prompt turns within `since_ms`.
+struct StreamedSignals {
+    counts: CallTurnCounts,
+    activity: usize,
+    samples: Vec<RoleSignalSample>,
+}
+
+struct StudioSignalsData {
+    counts: Vec<RoleSignalCounts>,
+    samples: BTreeMap<String, Vec<RoleSignalSample>>,
+}
+
+/// Stream a signals file once, counting in-window tool calls/turns and optionally
+/// retaining full-history typed samples for wake/economy attribution.
 fn stream_signals_file(
     path: &Path,
     since_ms: Option<u64>,
-) -> Result<Option<(CallTurnCounts, usize)>, Fail> {
+    collect_samples: bool,
+) -> Result<Option<StreamedSignals>, Fail> {
     let file = match fs::File::open(path) {
         Ok(f) => f,
         Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
@@ -179,6 +192,7 @@ fn stream_signals_file(
     let mut raw = Vec::new();
     let mut counts = CallTurnCounts::default();
     let mut activity = 0usize;
+    let mut samples = Vec::new();
     loop {
         raw.clear();
         let n = reader
@@ -191,13 +205,24 @@ fn stream_signals_file(
         if classify_signal_activity(&line, since_ms) {
             activity += 1;
         }
-        match classify_signal_line(&line, since_ms) {
-            Some(SignalKind::ToolCall) => counts.tool_calls += 1,
-            Some(SignalKind::Turn) => counts.turns += 1,
-            None => {}
+        if let Some(sample) = parse_signal_sample(&line, None) {
+            if since_ms.is_none_or(|cutoff| sample.ts_ms >= cutoff) {
+                match sample.kind {
+                    SignalSampleKind::ToolCall { .. } => counts.tool_calls += 1,
+                    SignalSampleKind::Turn => counts.turns += 1,
+                    SignalSampleKind::LlmCall => {}
+                }
+            }
+            if collect_samples {
+                samples.push(sample);
+            }
         }
     }
-    Ok(Some((counts, activity)))
+    Ok(Some(StreamedSignals {
+        counts,
+        activity,
+        samples,
+    }))
 }
 
 fn load_studio_signals(
@@ -205,17 +230,23 @@ fn load_studio_signals(
     name: &str,
     events: &[Event],
     since_ms: Option<u64>,
-) -> Result<Option<Vec<RoleSignalCounts>>, Fail> {
+) -> Result<Option<StudioSignalsData>, Fail> {
     if is_remote_studio(events) {
         return Ok(None);
     }
     let roles_dir = store::studio_dir(base, name).join("roles");
     let entries = match fs::read_dir(&roles_dir) {
         Ok(rd) => rd,
-        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(Some(Vec::new())),
+        Err(e) if e.kind() == ErrorKind::NotFound => {
+            return Ok(Some(StudioSignalsData {
+                counts: Vec::new(),
+                samples: BTreeMap::new(),
+            }));
+        }
         Err(e) => return Err(Fail::refused(format!("read {}: {e}", roles_dir.display()))),
     };
     let mut roles = Vec::new();
+    let mut samples = BTreeMap::new();
     for entry in entries {
         let entry =
             entry.map_err(|e| Fail::refused(format!("read {}: {e}", roles_dir.display())))?;
@@ -224,19 +255,21 @@ fn load_studio_signals(
             continue;
         }
         let role = entry.file_name().to_string_lossy().into_owned();
-        if let Some((counts, activity)) =
-            stream_signals_file(&path.join("signals.jsonl"), since_ms)?
-        {
+        if let Some(streamed) = stream_signals_file(&path.join("signals.jsonl"), since_ms, true)? {
             roles.push(RoleSignalCounts {
-                role,
-                tool_calls: counts.tool_calls,
-                turns: counts.turns,
-                activity,
+                role: role.clone(),
+                tool_calls: streamed.counts.tool_calls,
+                turns: streamed.counts.turns,
+                activity: streamed.activity,
             });
+            samples.insert(role, streamed.samples);
         }
     }
     roles.sort_by(|a, b| a.role.cmp(&b.role));
-    Ok(Some(roles))
+    Ok(Some(StudioSignalsData {
+        counts: roles,
+        samples,
+    }))
 }
 
 fn load_usage_lines(
@@ -273,6 +306,7 @@ fn load_usage_lines(
                     output_tokens: r.output_tokens,
                     cache_read_tokens: r.cache_read_tokens,
                     cache_write_tokens: r.cache_write_tokens,
+                    llm_calls: r.llm_calls,
                 }),
         );
     }
@@ -318,12 +352,19 @@ pub(crate) fn metrics(
 
     let mut studios = Vec::with_capacity(names.len());
     let mut superseded_seqs = BTreeMap::new();
+    let mut signal_samples = BTreeMap::new();
     for name in &names {
         let events = load_studio_events(&resolved, name)?;
-        let signals = load_studio_signals(&resolved, name, &events, since_ms)?;
+        let signals = match load_studio_signals(&resolved, name, &events, since_ms)? {
+            Some(data) => {
+                signal_samples.insert(name.clone(), data.samples);
+                Some(data.counts)
+            }
+            None => None,
+        };
         let sdir = store::studio_dir(&resolved, name);
         superseded_seqs.insert(name.clone(), load_superseded_seqs(&sdir, &events));
-        let usage = load_studio_usage(&resolved, name, &events, since_ms)?;
+        let usage = load_studio_usage(&resolved, name, &events, None)?;
         studios.push(StudioEventsInput {
             studio: name.clone(),
             events,
@@ -338,15 +379,15 @@ pub(crate) fn metrics(
             backlot_model::hollywood::HOLLYWOOD,
         );
         Some(
-            stream_signals_file(&hw_signals_path, since_ms)?
-                .map(|(counts, _)| counts)
+            stream_signals_file(&hw_signals_path, since_ms, false)?
+                .map(|s| s.counts)
                 .unwrap_or_default(),
         )
     } else {
         None
     };
 
-    let report = compute_metrics_with_decisions(
+    let report = compute_metrics_with_signals(
         &MetricsInput {
             studios,
             hollywood_events,
@@ -357,6 +398,7 @@ pub(crate) fn metrics(
             now_ms,
         },
         &superseded_seqs,
+        &signal_samples,
     );
 
     if json {

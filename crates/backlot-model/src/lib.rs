@@ -154,6 +154,8 @@ mod metrics_tests;
 #[cfg(test)]
 mod metrics_tokens_tests;
 #[cfg(test)]
+mod metrics_wakes_tests;
+#[cfg(test)]
 mod migrate_tests;
 #[cfg(test)]
 mod park_tests;
