@@ -105,9 +105,13 @@ fn classify_line_depth_state(
         }
     };
 
+    let mut nested_base = state.clone();
+    for seg in &parsed.segments {
+        apply_segment_env_mutations(seg, &mut nested_base);
+    }
     for sub in &parsed.nested {
         if depth < 4 {
-            let mut sub_state = state.clone();
+            let mut sub_state = nested_base.clone();
             let m = classify_line_depth_state(sub, depth + 1, &eff_cwd, ctx, &mut sub_state);
             if let Some(refused) = consider(m) {
                 return refused;
@@ -326,6 +330,69 @@ fn disable_named_var(name: &str, state: &mut LineEvalState) {
         "TMPDIR" => state.allow_tmpdir = false,
         _ => {}
     }
+}
+
+fn apply_segment_env_mutations(seg: &[String], state: &mut LineEvalState) {
+    let prog_idx = match unwrap_command(seg, false, true) {
+        Ok(Unwrapped::Program(idx)) => idx,
+        Ok(Unwrapped::NonExecuting) | Err(_) => {
+            update_line_state_prefix(seg, state);
+            return;
+        }
+    };
+    update_line_state_prefix(&seg[..prog_idx], state);
+    let cmd = &seg[prog_idx];
+    let base = cmd.rsplit('/').next().unwrap_or(cmd);
+    let rest = &seg[prog_idx + 1..];
+    match base {
+        "export" | "declare" | "local" | "typeset" | "readonly" => {
+            let mut after_dd = false;
+            for tok in rest {
+                if !after_dd && tok == "--" {
+                    after_dd = true;
+                    continue;
+                }
+                if !after_dd && tok.starts_with('-') {
+                    continue;
+                }
+                let name = tok.split('=').next().unwrap_or("");
+                disable_named_var(name, state);
+            }
+        }
+        "unset" => {
+            let mut after_dd = false;
+            for tok in rest {
+                if !after_dd && tok == "--" {
+                    after_dd = true;
+                    continue;
+                }
+                if !after_dd && tok.starts_with('-') {
+                    continue;
+                }
+                disable_named_var(tok, state);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn cd_target(rest: &[String]) -> Option<&str> {
+    let mut i = 0;
+    while let Some(arg) = rest.get(i).map(String::as_str) {
+        if arg == "--" {
+            return rest.get(i + 1).map(String::as_str);
+        }
+        if arg.len() >= 2
+            && arg.starts_with('-')
+            && !arg.starts_with("--")
+            && arg[1..].bytes().all(|b| matches!(b, b'L' | b'P' | b'e'))
+        {
+            i += 1;
+            continue;
+        }
+        return (!arg.starts_with('-')).then_some(arg);
+    }
+    None
 }
 
 fn update_line_state_prefix(prefix: &[String], state: &mut LineEvalState) {
@@ -637,17 +704,10 @@ fn eval_segment(
         _ => {}
     }
     if base == "cd" {
-        let target = match rest.first().map(String::as_str) {
-            Some("--") => rest.get(1).map(String::as_str),
-            Some(s) if !s.starts_with('-') => Some(s),
-            _ => None,
-        };
+        let target = cd_target(rest);
         if let Some(dir) = target {
             let expanded = expand_known_path_var(dir, ctx, state);
-            if crate::guard_git::has_unexpanded_shell_var(&expanded)
-                || expanded == "~"
-                || expanded.starts_with("~/")
-            {
+            if crate::guard_git::has_unsafe_path_token(&expanded) {
                 *eff_cwd = PathBuf::from(crate::guard_git::UNEXPANDED_CD_CWD);
             } else {
                 let p = Path::new(&expanded);

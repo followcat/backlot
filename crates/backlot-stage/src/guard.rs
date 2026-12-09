@@ -293,12 +293,16 @@ pub(crate) fn record_verdict_to_dir_counted(
     }
     let cmd_s = cap_command(command);
     let mut stop_rule = None;
+    let mut stop_turn_seq = 0;
+    let mut stop_count = 0;
     if disposition == RefusalDisposition::Refused {
         let turn_seq = crate::refusal_help::role_turn_seq(sdir, &role_s);
         let count =
             crate::guard_probes::record_turn_refusal(sdir, &role_s, turn_seq, rule, &cmd_s)?;
         if count >= crate::liveness_progress::LOOPING_THRESHOLD {
             stop_rule = rule.map(String::from);
+            stop_turn_seq = turn_seq;
+            stop_count = count;
         }
         if count > crate::guard_probes::REFUSAL_TURN_FLOOD_CAP {
             return Ok(stop_rule);
@@ -337,20 +341,35 @@ pub(crate) fn record_verdict_to_dir_counted(
 
     if let Some(ref loop_rule) = stop_rule {
         let loop_role = role_s.clone();
-        let _ = loop_rule;
+        let loop_rule_s = loop_rule.clone();
+        let loop_cmd = cmd_s.clone();
         let res = store::append(sdir, move |state, _| {
             if state
                 .open_attention()
                 .any(|a| a.role == loop_role && a.reason == LOOPING)
+                || state.attention.iter().any(|a| {
+                    a.seq >= stop_turn_seq
+                        && a.role == loop_role
+                        && a.reason == LOOPING
+                        && crate::liveness_progress::looping_detail_matches_rule(
+                            &a.detail,
+                            &loop_rule_s,
+                        )
+                })
             {
                 return Err(Skip::Duplicate);
             }
             let now = store::now_ms().max(state.role_refusals.last().map_or(0, |r| r.ts_ms));
-            let Some(alert) =
+            let alert =
                 crate::liveness_progress::evaluate_looping_floored(state, &loop_role, now, 0)
-            else {
-                return Err(Skip::Duplicate);
-            };
+                    .filter(|a| a.rule.as_deref() == Some(loop_rule_s.as_str()))
+                    .unwrap_or_else(|| crate::liveness_progress::LoopingAlert {
+                        role: loop_role.clone(),
+                        rule: Some(loop_rule_s.clone()),
+                        command: loop_cmd.clone(),
+                        count: stop_count,
+                        reviewer: crate::liveness_progress::reviewer_for_role(state, &loop_role),
+                    });
             Ok(Pending {
                 event: NewEvent::new(
                     EventBy::role("stage"),

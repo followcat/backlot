@@ -49,7 +49,7 @@ pub(crate) fn is_coding_task_kind(kind: &str) -> bool {
     NO_PROGRESS_TASK_KINDS.contains(&lower.as_str())
 }
 
-fn reviewer_for_role(state: &StudioState, role: &str) -> Option<String> {
+pub(crate) fn reviewer_for_role(state: &StudioState, role: &str) -> Option<String> {
     if let Some(task) = actor_task(role) {
         return Some(
             state
@@ -67,6 +67,10 @@ fn reviewer_for_role(state: &StudioState, role: &str) -> Option<String> {
             .then(|| "director".into());
     }
     Some("producer".into())
+}
+
+pub(crate) fn looping_detail_matches_rule(detail: &str, rule: &str) -> bool {
+    detail.contains(&format!("identical `{rule}` guard refusals"))
 }
 
 fn find_looping_burst(

@@ -60,6 +60,7 @@ fn local_refusal_message(
 ) -> String {
     let mut lines = vec![
         header.to_string(),
+        "Scope: local guard refusal, not an outward action — do not run `backlot ask`.".to_string(),
         "Allowed alternatives:".to_string(),
         format!("- {}", scratch_hint(role_dir)),
         "- run declared test subsets with `backlot check-run <name> -- <subset>`".to_string(),

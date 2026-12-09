@@ -308,22 +308,60 @@ fn init_target_dir(parsed: &GitParsed, eff_cwd: &Path) -> Option<PathBuf> {
     init_target_raw(parsed).map(|raw| normalize_resolve(eff_cwd, Path::new(raw)))
 }
 
-fn init_separate_git_dir_raw(parsed: &GitParsed) -> Option<&str> {
+fn init_separate_git_dir_vals(parsed: &GitParsed) -> Vec<&str> {
+    let mut vals = Vec::new();
     let mut i = 0;
     while i < parsed.sub_args.len() {
         let a = &parsed.sub_args[i];
         if a == "--" {
             break;
         }
+        if matches!(
+            a.as_str(),
+            "-b" | "--initial-branch" | "--template" | "--object-format" | "--ref-format"
+        ) {
+            i += 2;
+            continue;
+        }
         if a == "--separate-git-dir" {
-            return parsed.sub_args.get(i + 1).map(String::as_str);
+            if let Some(next) = parsed.sub_args.get(i + 1) {
+                vals.push(next.as_str());
+            }
+            i += 2;
+            continue;
         }
         if let Some(raw) = a.strip_prefix("--separate-git-dir=") {
-            return Some(raw);
+            vals.push(raw);
         }
         i += 1;
     }
-    None
+    vals
+}
+
+fn init_has_bare_flag(parsed: &GitParsed) -> bool {
+    let mut i = 0;
+    while i < parsed.sub_args.len() {
+        let a = &parsed.sub_args[i];
+        if a == "--" {
+            break;
+        }
+        if matches!(
+            a.as_str(),
+            "-b" | "--initial-branch"
+                | "--template"
+                | "--object-format"
+                | "--ref-format"
+                | "--separate-git-dir"
+        ) {
+            i += 2;
+            continue;
+        }
+        if a == "--bare" {
+            return true;
+        }
+        i += 1;
+    }
+    false
 }
 
 fn init_common_dir_fallback(parsed: &GitParsed, eff_cwd: &Path, env: &Env) -> PathBuf {
@@ -339,11 +377,11 @@ fn init_common_dir_fallback(parsed: &GitParsed, eff_cwd: &Path, env: &Env) -> Pa
     {
         return resolve(raw);
     }
-    if let Some(raw) = init_separate_git_dir_raw(parsed) {
+    if let Some(raw) = init_separate_git_dir_vals(parsed).last().copied() {
         return resolve(raw);
     }
     let dir = init_target_dir(parsed, eff_cwd).unwrap_or_else(|| eff_cwd.to_path_buf());
-    if parsed.sub_args.iter().any(|a| a == "--bare") {
+    if init_has_bare_flag(parsed) {
         normalize_resolve(eff_cwd, &dir)
     } else {
         normalize_resolve(eff_cwd, &dir.join(".git"))
@@ -352,12 +390,13 @@ fn init_common_dir_fallback(parsed: &GitParsed, eff_cwd: &Path, env: &Env) -> Pa
 
 pub(crate) fn has_unexpanded_shell_var(s: &str) -> bool {
     s.as_bytes().windows(2).any(|w| {
-        w[0] == b'$' && (matches!(w[1], b'{' | b'_' | b'@' | b'*') || w[1].is_ascii_alphanumeric())
+        w[0] == b'$'
+            && (matches!(w[1], b'{' | b'(' | b'_' | b'@' | b'*') || w[1].is_ascii_alphanumeric())
     })
 }
 
-fn has_unsafe_path_token(s: &str) -> bool {
-    s == "~" || s.starts_with("~/") || has_unexpanded_shell_var(s)
+pub(crate) fn has_unsafe_path_token(s: &str) -> bool {
+    s.starts_with('~') || s.contains('`') || has_unexpanded_shell_var(s)
 }
 
 fn role_scratch_root(ctx: &GitContext<'_>) -> Option<PathBuf> {
@@ -499,6 +538,9 @@ fn temp_repo_exception(
     parsed: &GitParsed,
     eff_cwd: &Path,
 ) -> Option<PathBuf> {
+    if ctx.snapshot_error.is_some() {
+        return None;
+    }
     let neff = init_work_target(ctx, parsed, eff_cwd);
     if parsed.subcmd.as_deref() == Some("init") {
         let common = init_common_dir_fallback(parsed, eff_cwd, ctx.env);
@@ -540,9 +582,7 @@ fn check_flag_path_tokens(ctx: &GitContext<'_>, parsed: &GitParsed) -> Result<()
         if let Some(t) = init_target_raw(parsed) {
             raw_tokens.push(t);
         }
-        if let Some(s) = init_separate_git_dir_raw(parsed) {
-            raw_tokens.push(s);
-        }
+        raw_tokens.extend(init_separate_git_dir_vals(parsed));
     }
     if raw_tokens.into_iter().any(has_unsafe_path_token) {
         return Err("git path outside work area".into());
@@ -569,9 +609,11 @@ fn check_wt_and_gd_roots(
             return Err("git path outside work area".into());
         }
     }
-    let sep = (parsed.subcmd.as_deref() == Some("init"))
-        .then(|| init_separate_git_dir_raw(parsed))
-        .flatten();
+    let sep = if parsed.subcmd.as_deref() == Some("init") {
+        init_separate_git_dir_vals(parsed)
+    } else {
+        Vec::new()
+    };
     for gd in parsed
         .git_dir_flags
         .iter()
@@ -597,11 +639,18 @@ fn check_diff_no_index_containment(
 ) -> Result<(), String> {
     let mut diff_roots = work_roots.to_vec();
     diff_roots.extend_from_slice(git_roots);
+    let mut writable_roots = allowed_roots(ctx, eff_cwd, false).0;
     if ctx.snapshot_error.is_none()
         && let Some(scratch) = role_scratch_root(ctx)
     {
-        diff_roots.push(scratch);
+        diff_roots.push(scratch.clone());
+        writable_roots.push(scratch);
     }
+    let output_allowed = |out: &str| {
+        !has_unsafe_path_token(out)
+            && (out == "/dev/null"
+                || path_inside(&normalize_resolve(eff_cwd, Path::new(out)), &writable_roots))
+    };
     let neff = normalize_resolve(ctx.cwd, eff_cwd);
     if !path_inside(&neff, &diff_roots) {
         return Err("git path outside work area".into());
@@ -610,17 +659,21 @@ fn check_diff_no_index_containment(
     check_wt_and_gd_roots(ctx, parsed, eff_cwd, work_roots, git_roots, &mut no_temp)?;
     let mut after_dashdash = false;
     let mut skip_pattern = false;
-    let mut check_next_path = false;
+    let mut output_next = false;
     for arg in &parsed.sub_args {
         let s = arg.as_str();
         if skip_pattern {
             skip_pattern = false;
             continue;
         }
-        let is_operand = if check_next_path {
-            check_next_path = false;
-            true
-        } else if !after_dashdash {
+        if output_next {
+            output_next = false;
+            if !output_allowed(s) {
+                return Err("git path outside work area".into());
+            }
+            continue;
+        }
+        if !after_dashdash {
             if s == "--" {
                 after_dashdash = true;
                 continue;
@@ -630,12 +683,20 @@ fn check_diff_no_index_containment(
                 continue;
             }
             if s == "--output" {
-                check_next_path = true;
+                output_next = true;
                 continue;
             }
             if let Some(out) = s.strip_prefix("--output=") {
-                if has_unsafe_path_token(out)
-                    || !path_inside(&normalize_resolve(eff_cwd, Path::new(out)), &diff_roots)
+                if !output_allowed(out) {
+                    return Err("git path outside work area".into());
+                }
+                continue;
+            }
+            if let Some(order) = s.strip_prefix("-O")
+                && !order.is_empty()
+            {
+                if has_unsafe_path_token(order)
+                    || !path_inside(&normalize_resolve(eff_cwd, Path::new(order)), &diff_roots)
                 {
                     return Err("git path outside work area".into());
                 }
@@ -644,12 +705,8 @@ fn check_diff_no_index_containment(
             if s.starts_with('-') && s != "-" {
                 continue;
             }
-            true
-        } else {
-            true
-        };
-        if is_operand
-            && s != "-"
+        }
+        if s != "-"
             && s != "/dev/null"
             && (has_unsafe_path_token(s)
                 || !path_inside(&normalize_resolve(eff_cwd, Path::new(s)), &diff_roots))

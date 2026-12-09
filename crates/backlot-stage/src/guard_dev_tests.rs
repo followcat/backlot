@@ -387,3 +387,191 @@ fn throwaway_role_scratch_dir_allows_local_git_and_blocks_escapes() {
         GuardVerdict::Refuse { .. }
     ));
 }
+
+#[test]
+fn init_separate_git_dir_bare_bounds_and_snapshot_error_temp_repo() {
+    let gs = setup_git_studio(CAST_TOML);
+    let tmp = TestDir::new("bl-rework-dev");
+    let env = dev_env(&gs.env, &tmp);
+    let outside = gs.scratch.files.join("outside-git");
+    fs::create_dir_all(&outside).unwrap();
+    let rscratch = gs.role_dir.join("scratch");
+    let scratch_repo = rscratch.join("local-repo");
+    fs::create_dir_all(&scratch_repo).unwrap();
+    git(&scratch_repo, &["init", "-b", "main"]);
+    fs::write(gs.work.join("a.txt"), "a\n").unwrap();
+    fs::write(gs.work.join("b.txt"), "b\n").unwrap();
+
+    let policy = studio_policy(&gs.sdir);
+    let mut ctx = GitContext::bare(&policy, &gs.work, &env);
+    ctx.role_dir = Some(&gs.role_dir);
+    ctx.work_area = Some(&gs.work);
+    ctx.repo_root = Some(&gs.repo);
+
+    let ok1 = rscratch.join("sep1");
+    let ok2 = rscratch.join("sep2");
+    let eq_outside = format!("--separate-git-dir={}", outside.display());
+    for bad in [
+        vec![
+            "init",
+            "--separate-git-dir",
+            ok1.to_str().unwrap(),
+            eq_outside.as_str(),
+        ],
+        vec![
+            "init",
+            "--separate-git-dir",
+            ok1.to_str().unwrap(),
+            "--separate-git-dir",
+            "~/evil",
+        ],
+        vec![
+            "init",
+            "-b",
+            "--separate-git-dir",
+            "--separate-git-dir",
+            outside.to_str().unwrap(),
+        ],
+    ] {
+        let (v, _, _) = classify_git(&argv(&bad), &ctx);
+        assert!(
+            matches!(v, GuardVerdict::Refuse { .. }),
+            "must refuse {bad:?}, got {v:?}"
+        );
+    }
+
+    let parsed_multi = crate::guard_git_parse::parse_git_invocation(&argv(&[
+        "init",
+        "--separate-git-dir",
+        ok1.to_str().unwrap(),
+        "--separate-git-dir",
+        ok2.to_str().unwrap(),
+    ]));
+    assert_eq!(
+        crate::guard_git::pending_init_pair(&ctx, &parsed_multi, &rscratch).map(|(_, g)| g),
+        Some(crate::guard_git_env::normalize_resolve(&rscratch, &ok2))
+    );
+
+    let parsed_dash_bare =
+        crate::guard_git_parse::parse_git_invocation(&argv(&["init", "--", "--bare"]));
+    let expected_bare_wt =
+        crate::guard_git_env::normalize_resolve(&rscratch, &rscratch.join("--bare"));
+    assert_eq!(
+        crate::guard_git::pending_init_pair(&ctx, &parsed_dash_bare, &rscratch),
+        Some((expected_bare_wt.clone(), expected_bare_wt.join(".git")))
+    );
+
+    let git_out = gs.repo.join(".git/diff-out.txt");
+    let out_eq_git = format!("--output={}", git_out.display());
+    let outside_out = outside.join("diff-out.txt");
+    let out_eq_outside = format!("--output={}", outside_out.display());
+    for bad_diff in [
+        vec![
+            "diff",
+            "--no-index",
+            "--output",
+            git_out.to_str().unwrap(),
+            "a.txt",
+            "/dev/null",
+        ],
+        vec![
+            "diff",
+            "--no-index",
+            out_eq_git.as_str(),
+            "a.txt",
+            "/dev/null",
+        ],
+        vec![
+            "diff",
+            "--no-index",
+            "--output",
+            outside_out.to_str().unwrap(),
+            "a.txt",
+            "/dev/null",
+        ],
+        vec![
+            "diff",
+            "--no-index",
+            out_eq_outside.as_str(),
+            "a.txt",
+            "/dev/null",
+        ],
+        vec![
+            "diff",
+            "--no-index",
+            "--output",
+            "~/out",
+            "a.txt",
+            "/dev/null",
+        ],
+        vec!["diff", "--no-index", "-O/etc/passwd", "a.txt", "/dev/null"],
+        vec!["diff", "--no-index", "-O~/secret", "a.txt", "/dev/null"],
+    ] {
+        let (v, _, _) = classify_git(&argv(&bad_diff), &ctx);
+        assert!(
+            matches!(v, GuardVerdict::Refuse { .. }),
+            "must refuse {bad_diff:?}, got {v:?}"
+        );
+    }
+
+    let scratch_out = rscratch.join("patch.diff");
+    let out_eq_scratch = format!("--output={}", scratch_out.display());
+    for ok_diff in [
+        vec![
+            "diff",
+            "--no-index",
+            "--output",
+            "/dev/null",
+            "a.txt",
+            "b.txt",
+        ],
+        vec!["diff", "--no-index", "--output=/dev/null", "a.txt", "b.txt"],
+        vec![
+            "diff",
+            "--no-index",
+            "--output",
+            scratch_out.to_str().unwrap(),
+            "a.txt",
+            "/dev/null",
+        ],
+        vec![
+            "diff",
+            "--no-index",
+            out_eq_scratch.as_str(),
+            "a.txt",
+            "/dev/null",
+        ],
+        vec!["diff", "--no-index", "-Oa.txt", "a.txt", "/dev/null"],
+    ] {
+        assert_eq!(
+            classify_git(&argv(&ok_diff), &ctx).0,
+            GuardVerdict::Allow,
+            "must allow {ok_diff:?}"
+        );
+    }
+
+    let mut err_ctx = GitContext::bare(&policy, &scratch_repo, &env);
+    err_ctx.role_dir = Some(&gs.role_dir);
+    err_ctx.work_area = Some(&gs.work);
+    err_ctx.repo_root = Some(&gs.repo);
+    err_ctx.snapshot_error = Some("bad snapshot");
+    assert!(matches!(
+        classify_git(&argv(&["status"]), &err_ctx).0,
+        GuardVerdict::Refuse { .. }
+    ));
+    assert!(matches!(
+        classify_git(
+            &argv(&[
+                "diff",
+                "--no-index",
+                "--output",
+                scratch_out.to_str().unwrap(),
+                "a.txt",
+                "/dev/null"
+            ]),
+            &err_ctx
+        )
+        .0,
+        GuardVerdict::Refuse { .. }
+    ));
+}

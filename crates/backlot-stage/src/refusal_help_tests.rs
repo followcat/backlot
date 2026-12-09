@@ -197,6 +197,8 @@ fn local_containment_and_readonly_refusal_help_and_outward_suppression() {
     );
     assert!(!msg.contains("ask with backlot ask"), "{msg}");
     assert!(!msg.contains("is the person's to run"), "{msg}");
+    assert!(msg.contains("not an outward action"), "{msg}");
+    assert!(msg.contains("do not run `backlot ask`"), "{msg}");
 
     // 2. Readonly refusal via shim (inside director's worktree) + agy file write tool shows check-run & check logs.
     let integration = gs.sdir.join("work/integration");
@@ -235,6 +237,8 @@ fn local_containment_and_readonly_refusal_help_and_outward_suppression() {
         "expected studio check log hint in readonly refusal: {msg_ro}"
     );
     assert!(!msg_ro.contains("ask with backlot ask"), "{msg_ro}");
+    assert!(msg_ro.contains("not an outward action"), "{msg_ro}");
+    assert!(msg_ro.contains("do not run `backlot ask`"), "{msg_ro}");
 
     let agy_tool = run_hook(
         &["--runner", "agy"],
@@ -255,6 +259,11 @@ fn local_containment_and_readonly_refusal_help_and_outward_suppression() {
     assert!(agy_reason.contains("Allowed alternatives:"), "{agy_reason}");
     assert!(agy_reason.contains("checks/*.log"), "{agy_reason}");
     assert!(!agy_reason.contains("ask with backlot ask"), "{agy_reason}");
+    assert!(agy_reason.contains("not an outward action"), "{agy_reason}");
+    assert!(
+        agy_reason.contains("do not run `backlot ask`"),
+        "{agy_reason}"
+    );
 
     // 3. Claude hook containment (`git -c core.hooksPath=/dev/null status`) suppresses OUTWARD_ACTION.
     let sig = gs.scratch.files.join("claude.signals.jsonl");
@@ -271,6 +280,14 @@ fn local_containment_and_readonly_refusal_help_and_outward_suppression() {
     );
     assert!(
         !claude_reason.contains("ask with backlot ask"),
+        "{claude_reason}"
+    );
+    assert!(
+        claude_reason.contains("not an outward action"),
+        "{claude_reason}"
+    );
+    assert!(
+        claude_reason.contains("do not run `backlot ask`"),
         "{claude_reason}"
     );
 
@@ -548,4 +565,190 @@ fn loop_breaker_stop_trailer_across_all_hooks() {
             "{runner}"
         );
     }
+}
+
+fn start_role_turn(sdir: &Path, role: &str) -> u64 {
+    append(sdir, |_, _| {
+        Ok::<_, std::convert::Infallible>(Pending {
+            event: NewEvent::new(
+                EventBy::role("stage"),
+                EventKind::RoleStarted {
+                    role: role.into(),
+                    terminal: None,
+                    actor: None,
+                    session_id: None,
+                    reason: None,
+                    prompt_hash: None,
+                },
+            ),
+            files: Vec::new(),
+        })
+    })
+    .unwrap()
+    .seq
+}
+
+fn clear_latest_looping(sdir: &Path, role: &str) {
+    let target = load_events(sdir)
+        .unwrap()
+        .0
+        .into_iter()
+        .rev()
+        .find_map(|e| match e.kind {
+            EventKind::AttentionRaised {
+                role: r,
+                reason,
+                needs_user: false,
+                ..
+            } if r == role && reason == LOOPING => Some(e.seq),
+            _ => None,
+        })
+        .expect("open looping attention to clear");
+    append(sdir, move |_, _| {
+        Ok::<_, std::convert::Infallible>(Pending {
+            event: NewEvent::new(
+                EventBy::role("director"),
+                EventKind::AttentionCleared {
+                    target,
+                    reason: Some("cleared".into()),
+                },
+            ),
+            files: Vec::new(),
+        })
+    })
+    .unwrap();
+}
+
+#[test]
+fn looping_attention_reraises_on_new_turn_diff_rule_and_over_10m_window() {
+    let gs = setup_git_studio(CAST_TOML);
+    let (actor_env, _) = env_for(&gs, "actor-t1-c1", Some("t1"));
+    let outside = gs.scratch.files.join("loop-outside");
+    fs::create_dir_all(&outside).unwrap();
+    let out_s = outside.to_str().unwrap();
+
+    // 1. Turn 1: 3 refusals on rule A raise LOOPING #1, then reviewer clears it.
+    let _t1 = start_role_turn(&gs.sdir, "actor-t1-c1");
+    for _ in 0..3 {
+        assert_eq!(
+            run_in(
+                &argv(&["git", "--", "-C", out_s, "status"]),
+                &actor_env,
+                &gs.work,
+                false
+            )
+            .0,
+            ExitCode::from(126)
+        );
+    }
+    assert_eq!(
+        count_attention(&events_of(&gs.sdir), "actor-t1-c1", LOOPING),
+        1
+    );
+    clear_latest_looping(&gs.sdir, "actor-t1-c1");
+
+    // Same turn + same rule (#4) must stay deduplicated after clear.
+    assert_eq!(
+        run_in(
+            &argv(&["git", "--", "-C", out_s, "status"]),
+            &actor_env,
+            &gs.work,
+            false
+        )
+        .0,
+        ExitCode::from(126)
+    );
+    assert_eq!(
+        count_attention(&events_of(&gs.sdir), "actor-t1-c1", LOOPING),
+        1
+    );
+
+    // Same turn + DIFFERENT rule (hooksPath tampered) reaches N=3 -> raises LOOPING #2.
+    for _ in 0..3 {
+        assert_eq!(
+            run_in(
+                &argv(&["git", "--", "-c", "core.hooksPath=/dev/null", "status"]),
+                &actor_env,
+                &gs.work,
+                false
+            )
+            .0,
+            ExitCode::from(126)
+        );
+    }
+    assert_eq!(
+        count_attention(&events_of(&gs.sdir), "actor-t1-c1", LOOPING),
+        2
+    );
+    clear_latest_looping(&gs.sdir, "actor-t1-c1");
+
+    // 2. New turn (Turn 2) within 10m of cleared attention: 3 refusals raise LOOPING #3.
+    let _t2 = start_role_turn(&gs.sdir, "actor-t1-c1");
+    for _ in 0..3 {
+        let _ = run_in(
+            &argv(&["git", "--", "-C", out_s, "status"]),
+            &actor_env,
+            &gs.work,
+            false,
+        );
+    }
+    assert_eq!(
+        count_attention(&events_of(&gs.sdir), "actor-t1-c1", LOOPING),
+        3
+    );
+
+    // 3. New turn while LOOPING #3 is still OPEN must NOT raise another LOOPING attention.
+    let _t3 = start_role_turn(&gs.sdir, "actor-t1-c1");
+    for _ in 0..3 {
+        let _ = run_in(
+            &argv(&["git", "--", "-C", out_s, "status"]),
+            &actor_env,
+            &gs.work,
+            false,
+        );
+    }
+    assert_eq!(
+        count_attention(&events_of(&gs.sdir), "actor-t1-c1", LOOPING),
+        3
+    );
+    clear_latest_looping(&gs.sdir, "actor-t1-c1");
+
+    // 4. Turn 4 with hits spanning >10m (first 2 RoleRefused aged back 15m): #3 raises LOOPING #4.
+    let t4 = start_role_turn(&gs.sdir, "actor-t1-c1");
+    for _ in 0..2 {
+        let _ = run_in(
+            &argv(&["git", "--", "-C", out_s, "status"]),
+            &actor_env,
+            &gs.work,
+            false,
+        );
+    }
+    let aged: Vec<String> = load_events(&gs.sdir)
+        .unwrap()
+        .0
+        .into_iter()
+        .map(|mut e| {
+            if e.seq > t4 && matches!(e.kind, EventKind::RoleRefused { .. }) {
+                e.ts_ms = e.ts_ms.saturating_sub(15 * 60 * 1000);
+            }
+            serde_json::to_string(&e).unwrap()
+        })
+        .collect();
+    fs::write(
+        gs.sdir.join("events.jsonl"),
+        format!("{}\n", aged.join("\n")),
+    )
+    .unwrap();
+
+    let (_, msg3) = run_in(
+        &argv(&["git", "--", "-C", out_s, "status"]),
+        &actor_env,
+        &gs.work,
+        false,
+    );
+    assert!(msg3.unwrap().contains(STOP_MARKER));
+    assert_eq!(
+        count_attention(&events_of(&gs.sdir), "actor-t1-c1", LOOPING),
+        4
+    );
 }

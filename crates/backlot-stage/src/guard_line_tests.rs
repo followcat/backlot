@@ -376,3 +376,62 @@ fn symbolic_ref_merge_tree_and_diff_no_index_probes() {
             .any(|e| matches!(e.kind, EventKind::RoleRefused { .. }))
     );
 }
+
+#[test]
+fn shell_nested_prescan_unsafe_tokens_cd_flags_and_multi_sep_git_dir() {
+    let gs = crate::guard_git_tests::setup_git_studio(crate::cli_testkit::CAST_TOML);
+    let policy = crate::guard_git_tests::studio_policy(&gs.sdir);
+    let rscratch = gs.role_dir.join("scratch");
+    std::fs::create_dir_all(&rscratch).unwrap();
+    let ctx = crate::guard_git::GitContext {
+        role_dir: Some(&gs.role_dir),
+        work_area: Some(&gs.work),
+        repo_root: Some(&gs.repo),
+        ..crate::guard_git::GitContext::bare(&policy, &gs.work, &gs.env)
+    };
+
+    for allow in [
+        r#"git -C "$ROLE_SCRATCH_DIR/sep-w2" init --separate-git-dir="$ROLE_SCRATCH_DIR/sep1" --separate-git-dir="$ROLE_SCRATCH_DIR/sep2" && git --git-dir="$ROLE_SCRATCH_DIR/sep2" --work-tree="$ROLE_SCRATCH_DIR/sep-w2" commit --allow-empty -m x"#,
+        r#"git -C "$ROLE_SCRATCH_DIR" init -- --bare && git --git-dir="$ROLE_SCRATCH_DIR/--bare/.git" --work-tree="$ROLE_SCRATCH_DIR/--bare" status"#,
+        r#"cd -P "$ROLE_SCRATCH_DIR/w" && git init && git status"#,
+        r#"cd -L . && git status"#,
+        r#"git diff --no-index --output="$ROLE_SCRATCH_DIR/patch.diff" "$ROLE_SCRATCH_DIR/a.txt" /dev/null"#,
+        r#"git diff --no-index --output "$ROLE_SCRATCH_DIR/patch.diff" "$ROLE_SCRATCH_DIR/a.txt" /dev/null"#,
+        r#"git diff --no-index --output /dev/null a.txt /dev/null"#,
+    ] {
+        let m = crate::guard_shell::classify_command_line_with_ctx(allow, &ctx);
+        assert_eq!(
+            m.verdict,
+            GuardVerdict::Allow,
+            "must allow `{allow}`, got {m:?}"
+        );
+    }
+
+    for refuse in [
+        r#"git init --separate-git-dir="$ROLE_SCRATCH_DIR/ok" --separate-git-dir=/etc/evil"#,
+        r#"ROLE_SCRATCH_DIR=/etc; echo $(git -C "$ROLE_SCRATCH_DIR" status)"#,
+        r#"export ROLE_SCRATCH_DIR=/etc; echo $(git -C "$ROLE_SCRATCH_DIR" status)"#,
+        r#"declare ROLE_SCRATCH_DIR=/etc; echo $(git -C "$ROLE_SCRATCH_DIR" status)"#,
+        r#"unset ROLE_SCRATCH_DIR; echo $(git -C "$ROLE_SCRATCH_DIR" status)"#,
+        r#"env -i echo $(git -C "$ROLE_SCRATCH_DIR" status)"#,
+        r#"env -u ROLE_SCRATCH_DIR echo $(git -C "$ROLE_SCRATCH_DIR" status)"#,
+        r#"git -C '$(pwd)' status"#,
+        "git -C '`pwd`' status",
+        r#"git -C ~alice/repo status"#,
+        r#"cd ~alice && git status"#,
+        r#"cd '$(pwd)' && git status"#,
+        "cd '`pwd`' && git status",
+        r#"cd -P /etc && git status"#,
+        r#"cd -L /etc && git status"#,
+        r#"cd -L -P -- /etc && git status"#,
+        r#"git diff --no-index --output /etc/evil a.txt /dev/null"#,
+        r#"git diff --no-index --output="$ROLE_SCRATCH_DIR/../../etc/evil" a.txt /dev/null"#,
+        r#"git diff --no-index -O/etc/passwd a.txt /dev/null"#,
+    ] {
+        let m = crate::guard_shell::classify_command_line_with_ctx(refuse, &ctx);
+        assert!(
+            matches!(m.verdict, GuardVerdict::Refuse { .. }),
+            "must refuse `{refuse}`, got {m:?}"
+        );
+    }
+}
