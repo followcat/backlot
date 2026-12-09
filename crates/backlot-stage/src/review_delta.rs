@@ -50,7 +50,7 @@ pub(crate) fn format_rework_delta(
         let _ = write!(out, "\nFast path: director already accepted d{pn}; ");
         out.push_str("only remaining findings require verification.\n");
     }
-    append_open_findings(&mut out, s, t, pn);
+    append_open_findings(&mut out, s, t, pn, audit);
     Some(ReworkDelta {
         markdown: out,
         director_already_accepted: acc,
@@ -221,12 +221,12 @@ fn changed_files(repo: &Path, base: Option<&str>, tip: &str) -> BTreeSet<String>
     ls.map(str::to_owned).collect()
 }
 
-fn append_open_findings(o: &mut String, s: &StudioState, t: &Task, pn: u32) {
+fn append_open_findings(o: &mut String, s: &StudioState, t: &Task, pn: u32, audit: bool) {
     let _ = writeln!(o, "\n### Open findings from d{pn}");
     let before = o.len();
     let is_aud = |a: &&Task| matches!(&a.audit_for, Some(x) if x.task == t.id && x.delivery == pn);
     let rv = t.reviews.iter();
-    let r_fs = rv.filter(|r| r.delivery == pn && r.verdict == Verdict::ChangesRequested);
+    let r_fs = rv.filter(|r| !audit && r.delivery == pn && r.verdict == Verdict::ChangesRequested);
     let at = s.tasks.values().filter(is_aud);
     let av = at.flat_map(|a| &a.audit_verdicts);
     let a_req = av.filter(|v| v.verdict == AuditVerdict::ChangesRequested);

@@ -2256,6 +2256,60 @@ run = "sleep 5"
             let after = store::load_state(&sdir).unwrap();
             let t2 = after.tasks.get("t2").expect("t2 audit");
             let audit_acc = fs::read_to_string(sdir.join(&t2.acceptance)).unwrap();
+            assert!(
+                audit_acc.contains("### Open findings from d1\n- (none)"),
+                "expected empty audit findings section in:\n{audit_acc}"
+            );
+            for forbidden in [
+                "F_DIR",
+                "missing null check",
+                "cargo test",
+                "SECRET_DIR_PROSE_D1",
+                "SECRET_DIR_PROSE_D2",
+            ] {
+                assert!(
+                    !audit_acc.contains(forbidden),
+                    "audit brief leaked '{forbidden}':\n{audit_acc}"
+                );
+            }
+
+            let audit_delta = crate::review_delta::format_rework_delta(
+                &after,
+                &sdir,
+                &after.tasks["t1"],
+                2,
+                true,
+            )
+            .expect("audit delta");
+            assert!(
+                audit_delta
+                    .markdown
+                    .contains("### Open findings from d1\n- (none)"),
+                "expected empty audit findings section in:\n{}",
+                audit_delta.markdown
+            );
+            for forbidden in [
+                "F_DIR",
+                "missing null check",
+                "cargo test",
+                "SECRET_DIR_PROSE_D1",
+                "SECRET_DIR_PROSE_D2",
+            ] {
+                assert!(
+                    !audit_delta.markdown.contains(forbidden),
+                    "audit delta leaked '{forbidden}':\n{}",
+                    audit_delta.markdown
+                );
+            }
+
+            let notice_delta = crate::review_delta::format_rework_delta(
+                &after,
+                &sdir,
+                &after.tasks["t1"],
+                2,
+                false,
+            )
+            .expect("notice delta");
             for needle in [
                 "### Open findings from d1",
                 "F_DIR",
@@ -2263,12 +2317,13 @@ run = "sleep 5"
                 "cargo test",
             ] {
                 assert!(
-                    audit_acc.contains(needle),
-                    "missing '{needle}' in:\n{audit_acc}"
+                    notice_delta.markdown.contains(needle),
+                    "missing '{needle}' in notice delta:\n{}",
+                    notice_delta.markdown
                 );
             }
-            assert!(!audit_acc.contains("SECRET_DIR_PROSE_D1"));
-            assert!(!audit_acc.contains("SECRET_DIR_PROSE_D2"));
+            assert!(!notice_delta.markdown.contains("SECRET_DIR_PROSE_D1"));
+            assert!(!notice_delta.markdown.contains("SECRET_DIR_PROSE_D2"));
         }
 
         // Case B: both director ChangesRequested and supervision ChangesRequested on d1.
@@ -2312,14 +2367,48 @@ run = "sleep 5"
                 seq: 999,
                 ts_ms: 99_999,
             });
-            let delta = crate::review_delta::format_rework_delta(
+            let audit_delta = crate::review_delta::format_rework_delta(
                 &state,
                 &sdir,
                 &state.tasks["t1"],
                 2,
                 true,
             )
-            .expect("combined delta");
+            .expect("audit combined delta");
+            for needle in [
+                "### Open findings from d1",
+                "F_SUP",
+                "supervision defect in d1",
+                "cargo test",
+            ] {
+                assert!(
+                    audit_delta.markdown.contains(needle),
+                    "expected '{needle}' in audit delta:\n{}",
+                    audit_delta.markdown
+                );
+            }
+            for forbidden in [
+                "F_DIR",
+                "dir found edge bug",
+                "cargo clippy",
+                "SECRET_MIXED_CONCL",
+                "SECRET_ACC_D1",
+            ] {
+                assert!(
+                    !audit_delta.markdown.contains(forbidden),
+                    "audit delta leaked '{forbidden}':\n{}",
+                    audit_delta.markdown
+                );
+            }
+
+            let notice_delta = crate::review_delta::format_rework_delta(
+                &state,
+                &sdir,
+                &state.tasks["t1"],
+                2,
+                false,
+            )
+            .expect("notice combined delta");
             for needle in [
                 "### Open findings from d1",
                 "F_DIR",
@@ -2330,13 +2419,13 @@ run = "sleep 5"
                 "cargo test",
             ] {
                 assert!(
-                    delta.markdown.contains(needle),
-                    "expected '{needle}' in:\n{}",
-                    delta.markdown
+                    notice_delta.markdown.contains(needle),
+                    "expected '{needle}' in notice delta:\n{}",
+                    notice_delta.markdown
                 );
             }
-            assert!(!delta.markdown.contains("SECRET_MIXED_CONCL"));
-            assert!(!delta.markdown.contains("SECRET_ACC_D1"));
+            assert!(!notice_delta.markdown.contains("SECRET_MIXED_CONCL"));
+            assert!(!notice_delta.markdown.contains("SECRET_ACC_D1"));
         }
     }
 
