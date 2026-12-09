@@ -8,7 +8,7 @@ use backlot_model::state::{Attention, StudioState, Task, TaskStatus, actor_task}
 /// 10-minute sliding window for counting identical non-probe guard refusals.
 pub(crate) const LOOPING_WINDOW_MS: u64 = 10 * 60 * 1000;
 /// Minimum matching refusals within `LOOPING_WINDOW_MS` to raise `looping`.
-pub(crate) const LOOPING_THRESHOLD: usize = 5;
+pub(crate) const LOOPING_THRESHOLD: usize = 3;
 
 /// Task kinds eligible for Rule B (`no progress` work-area check).
 pub(crate) const NO_PROGRESS_TASK_KINDS: &[&str] = &[
@@ -75,25 +75,32 @@ fn find_looping_burst(
     cutoff: u64,
     now_ms: u64,
 ) -> Option<(Option<String>, String, usize)> {
-    let mut counts: BTreeMap<(Option<String>, String), (usize, u64)> = BTreeMap::new();
+    let mut counts = BTreeMap::new();
     for r in &state.role_refusals {
         if r.role != role || r.is_probe || r.ts_ms < cutoff || r.ts_ms > now_ms {
             continue;
         }
+        let key = match &r.rule {
+            Some(rule) => (Some(rule.clone()), None),
+            None => (None, Some(r.command.clone())),
+        };
         let entry = counts
-            .entry((r.rule.clone(), r.command.clone()))
-            .or_insert((0, 0));
+            .entry(key)
+            .or_insert_with(|| (0usize, 0u64, r.command.clone()));
         entry.0 += 1;
-        entry.1 = entry.1.max(r.seq);
+        if r.seq >= entry.1 {
+            entry.1 = r.seq;
+            entry.2 = r.command.clone();
+        }
     }
     counts
         .into_iter()
-        .filter(|(_, (n, _))| *n >= LOOPING_THRESHOLD)
-        .max_by_key(|(_, (n, seq))| (*n, *seq))
-        .map(|((rule, cmd), (n, _))| (rule, cmd, n))
+        .filter(|(_, (n, _, _))| *n >= LOOPING_THRESHOLD)
+        .max_by_key(|(_, (n, seq, _))| (*n, *seq))
+        .map(|((rule, _), (n, _, cmd))| (rule, cmd, n))
 }
 
-/// Evaluate Rule A (`looping`): `>= 5` identical non-probe `role.refused` hits
+/// Evaluate Rule A (`looping`): `>= 3` matching non-probe `role.refused` hits
 /// within a 10-minute sliding window, repeating at most once per window.
 #[cfg(test)]
 pub(crate) fn evaluate_looping(

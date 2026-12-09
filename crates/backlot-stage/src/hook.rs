@@ -325,15 +325,14 @@ pub(crate) fn classify_line_for_hook(
             })
         }
         crate::guard_rules::GuardVerdict::Refuse { command, rule } => {
-            let reason = if let Some(err) = info.snapshot_error.as_deref() {
-                format!(
-                    "refused by backlot ({err}): {command} blocked until guard snapshot is valid"
-                )
-            } else {
-                format!(
-                    "refused by backlot: {command} is the person's to run; ask with backlot ask ({rule})"
-                )
-            };
+            let studio_dir = crate::guard::studio_role_from_env(env).map(|(s, _)| s);
+            let reason = crate::refusal_help::format_guard_refusal(
+                &command,
+                &rule,
+                info.snapshot_error.as_deref(),
+                info.role_dir.as_deref(),
+                studio_dir.as_deref(),
+            );
             Some(HookRefusal {
                 command,
                 argv: m.argv,
@@ -372,11 +371,13 @@ fn agy_classify_pre_tool(
                 | "NotebookEdit"
         )
     {
-        let reason = if let Some(err) = info.snapshot_error.as_deref() {
-            format!("refused by backlot ({err}): '{tool}' blocked until guard snapshot is valid")
-        } else {
-            format!("refused by backlot: readonly role cannot run '{tool}'")
-        };
+        let studio_dir = crate::guard::studio_role_from_env(env).map(|(s, _)| s);
+        let reason = crate::refusal_help::format_readonly_tool_refusal(
+            tool,
+            info.snapshot_error.as_deref(),
+            info.role_dir.as_deref(),
+            studio_dir.as_deref(),
+        );
         return Some(HookRefusal {
             command: tool.to_string(),
             argv: vec![tool.to_string()],
@@ -429,7 +430,7 @@ fn handle_cline_pre_tool(
         .filter_map(|v| v.as_str());
     for cmd in cmds {
         if let Some(r) = classify_line_for_hook(cmd, &info, env, &eff_cwd) {
-            let _ = crate::guard::record_verdict_with_hosts(
+            let stop_rule = crate::guard::record_verdict_with_hosts_counted(
                 env,
                 &r.cwd,
                 &r.command,
@@ -437,8 +438,11 @@ fn handle_cline_pre_tool(
                 Some(&r.rule),
                 r.disposition,
                 &r.hosts,
-            );
-            let _ = writeln!(stdout, "{}", cline_deny_json(&r.reason));
+            )
+            .ok()
+            .flatten();
+            let reason = crate::refusal_help::append_loop_stop(r.reason, stop_rule.as_deref());
+            let _ = writeln!(stdout, "{}", cline_deny_json(&reason));
             let _ = stdout.flush();
             return ExitCode::SUCCESS;
         }
@@ -620,7 +624,7 @@ fn run_io_inner(
                 if let Some((f, l)) = capture {
                     append(&f, &l);
                 }
-                let _ = crate::guard::record_verdict_with_hosts(
+                let stop_rule = crate::guard::record_verdict_with_hosts_counted(
                     env,
                     &r.cwd,
                     &r.command,
@@ -628,8 +632,11 @@ fn run_io_inner(
                     Some(&r.rule),
                     r.disposition,
                     &r.hosts,
-                );
-                let _ = writeln!(stdout, "{}", pre_tool_decision_json("deny", &r.reason));
+                )
+                .ok()
+                .flatten();
+                let reason = crate::refusal_help::append_loop_stop(r.reason, stop_rule.as_deref());
+                let _ = writeln!(stdout, "{}", pre_tool_decision_json("deny", &reason));
                 let _ = stdout.flush();
                 return ExitCode::SUCCESS;
             }
@@ -723,7 +730,7 @@ fn run_io_inner(
         }
         let outcome = match worker_refused {
             Some((ref cmd, ref argv, ref rule, disp, ref hosts, ref eff_cwd)) => {
-                crate::guard::record_verdict_with_hosts(
+                crate::guard::record_verdict_with_hosts_counted(
                     &worker_env,
                     eff_cwd,
                     cmd,
@@ -733,7 +740,7 @@ fn run_io_inner(
                     hosts,
                 )
             }
-            None => Ok(()),
+            None => Ok(None),
         };
         let _ = tx.send(outcome);
     });
@@ -745,8 +752,9 @@ fn run_io_inner(
 
     let machine_role = crate::guard_machine::is_machine_role(env);
     match (refused_reason, rx.recv_timeout(budget)) {
-        (Some(reason), Ok(Ok(()))) => {
-            let _ = writeln!(stdout, "{}", agy_deny_json(&reason));
+        (Some(reason), Ok(Ok(stop_rule))) => {
+            let full = crate::refusal_help::append_loop_stop(reason, stop_rule.as_deref());
+            let _ = writeln!(stdout, "{}", agy_deny_json(&full));
             let _ = stdout.flush();
         }
         (Some(reason), _) if machine_role => {
