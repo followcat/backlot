@@ -12,13 +12,19 @@ use backlot_model::state::{StudioState, Task, TaskStatus};
 use crate::cli::Fail;
 use crate::store::{self, Pending};
 
-fn is_audit_failure_attention(reason: &str) -> bool {
+/// Whether an open attention on the audit actor means the audit failed.
+/// `session id not found` counts only on a hub studio: session discovery
+/// reads the hub's own runner stores, so every role of a machine studio
+/// raises it a minute after it starts, however well its audit is going.
+fn is_audit_failure_attention(live: &StudioState, reason: &str) -> bool {
+    if reason == crate::watch::SESSION_NOT_FOUND {
+        return live.studio.as_ref().is_none_or(|s| s.machine.is_none());
+    }
     reason == crate::ratelimit::AGENT_ERROR
         || reason == crate::connerr::CONNECTION_ERROR
         || reason == crate::handoff_term::AUTH_ERROR
         || reason == crate::reasons::LAUNCH_REFUSED
         || reason == CANNOT_RESUME
-        || reason == crate::watch::SESSION_NOT_FOUND
         || reason == crate::watch::TRUST_REFUSED
         || reason == crate::runners::RUNNER_NOT_SUPPORTED
         || reason == crate::runners::PROFILE_NOT_SUPPORTED
@@ -50,7 +56,7 @@ fn clear_audit_failure_attentions(
         return;
     };
     for a in &live.attention {
-        if a.open && a.role == role && is_audit_failure_attention(&a.reason) {
+        if a.open && a.role == role && is_audit_failure_attention(live, &a.reason) {
             out.push(Pending {
                 event: NewEvent::new(
                     EventBy::role("stage"),
@@ -254,7 +260,7 @@ pub(super) fn handle_audit_failure(
             .map(|r| {
                 live.attention
                     .iter()
-                    .filter(|a| a.open && a.role == r && is_audit_failure_attention(&a.reason))
+                    .filter(|a| a.open && a.role == r && is_audit_failure_attention(live, &a.reason))
                     .map(|a| a.reason.clone())
                     .collect()
             })

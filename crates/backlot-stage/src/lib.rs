@@ -440,6 +440,8 @@ mod machine_line_down_tests;
 mod machine_outward_tests;
 #[cfg(test)]
 mod machine_tests;
+#[cfg(test)]
+mod role_cli_shim_tests;
 
 #[cfg(test)]
 mod hcard_tests;
@@ -633,6 +635,10 @@ mod studio_members_card_delete_tests;
 mod studio_members_tests;
 #[cfg(test)]
 mod supervisor_reconcile_tests;
+#[cfg(test)]
+mod supervisor_review_halt_tests;
+#[cfg(test)]
+mod supervisor_review_machine_tests;
 #[cfg(test)]
 mod supervisor_review_tests;
 #[cfg(test)]

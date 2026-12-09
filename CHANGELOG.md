@@ -10,6 +10,32 @@ v0.1.20), see [hc-tui's changelog](https://github.com/followcat/hc-tui/blob/main
 
 ## Unreleased
 
+### Changed
+
+- Rework reviews are scoped to what changed. A director's `delivered` notice for delivery 2 or later now carries a `Rework delta` section: the commit range since the previous delivery, the files it touched, and the findings still open. When the director already accepted the previous delivery, the notice says so and asks only for those findings to be verified. A supervisor's audit brief gets the same delta plus a factual `Stage-verified evidence` section (stage check results with their logs, and the delivery's diff stat), and the audit prompt adds sampling rules so passing check suites are not re-run.
+- Directors are told not to poll `backlot status` after accepting a supervised delivery: the stage now sends a `supervision-passed` notice when the audit passes. Studios upgrading keep their old passes quiet; only passes recorded after the upgrade send the notice.
+- Actors keep rework history linear (new commits on top of the delivered ones, no amend or rebase), so the delta is exact.
+
+## 0.6.47 — 2026-12-09
+
+### Fixed
+
+- A role's own `backlot` commands now run the same program as its guard shims: every role gets a `<role>/bin/backlot` shim. On a machine studio this is the machine install's copy. Before, a role's `backlot tell`, `deliver` or `cast` ran whatever `backlot` came first on the machine's PATH, which `backlot machine install` never updates, so the roles could run a client many versions older than the hub.
+- The machine menu's install/upgrade never downgrades a machine any more. It installed the newest release the client knew when it started, so an older client could replace a newer `backlot` on the machine. The install's probe now reads the machine's current version, and an older target is refused with a notice.
+
+## 0.6.46 — 2026-12-09
+
+### Fixed
+
+- `cast` in a machine studio no longer refuses with `merge <task> into integration first` after the dependency was merged. The merge gate looked for `work/integration` on the hub's own filesystem, so on a machine studio it fell back to the bound repository, a separate clone that never holds the studio's branches. It now looks through the machine's `git`, as the deliver gate does.
+
+## 0.6.45 — 2026-12-09
+
+### Fixed
+
+- A halted studio no longer freezes completely when a delivery is accepted into supervision. The stage tried to cast the supervision audit, the halt refused the cast, and that refusal aborted the studio's whole pass on every tick: queued messages stayed undelivered, machine roles got `hub unreachable` (exit 75) for every request, and rate-limit and stall attentions were never cleared. The audit now waits for the halt to lift, as it already did for an unsigned design.
+- Supervision works in machine studios again. Session discovery reads the hub's own runner stores, so every role of a machine studio raises `session id not found` a minute after it starts; the supervision pass counted that as a failed audit, retried once, and then recorded `supervision skipped` for every delivery within two minutes. On a machine studio that attention no longer fails an audit; on a hub studio it still does.
+
 ## 0.6.44 — 2026-12-08
 
 ### Added

@@ -8,7 +8,6 @@ use crate::{checks::log_rel, gitcmd::real_git_with_timeout};
 
 pub(crate) struct ReworkDelta {
     pub markdown: String,
-    #[allow(dead_code)] // Consumed by director review notices (S7-1b) and tests.
     pub director_already_accepted: bool,
 }
 

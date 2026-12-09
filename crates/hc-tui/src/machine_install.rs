@@ -21,7 +21,8 @@ pub(crate) const ENV_KEYS: &[&str] = &[
 ];
 
 /// The read-only classification probe: print `EXE=<canonical
-/// backlot>` when the locate finds a binary (the same chain
+/// backlot>` and that binary's `VERSION=<--version line>` when the
+/// locate finds one (the same chain
 /// `RemoteRunner::LOCATE_SCRIPT` uses — `command -v`, the login
 /// shell's lookup, `~/.local/bin/backlot`), then one `ENV k=v` line
 /// per env var, each value canonicalized with `cd … && pwd -P` so a
@@ -37,6 +38,8 @@ pub(crate) fn env_probe_script() -> String {
 if [ -n \"$p\" ]; then \
 rp=$(readlink -f \"$p\" 2>/dev/null) || rp=$(realpath \"$p\" 2>/dev/null) || rp=\"$p\"; \
 printf 'EXE=%s\\n' \"$rp\"; \
+v=$(\"$rp\" --version </dev/null 2>/dev/null | head -n 1); \
+[ -n \"$v\" ] && printf 'VERSION=%s\\n' \"$v\"; \
 fi; \
 for k in {keys}; do \
 eval \"v=\\${{$k}}\"; \
@@ -70,6 +73,32 @@ pub(crate) fn parse_env_probe(text: &str) -> (Option<String>, BTreeMap<String, S
         }
     }
     (exe, env)
+}
+
+/// The `X.Y.Z` of the probe's `VERSION=backlot X.Y.Z (sha)` line —
+/// the version the machine runs right now, not a cached probe.
+pub(crate) fn parse_probe_version(text: &str) -> Option<String> {
+    text.lines()
+        .filter_map(|line| line.strip_prefix("VERSION="))
+        .flat_map(str::split_whitespace)
+        .find_map(|word| crate::update_check::semver(word).map(|(a, b, c)| format!("{a}.{b}.{c}")))
+}
+
+/// The refusal when installing `target` would replace a newer
+/// `installed` backlot on `machine`. A client that started before a
+/// release still pins the newest version it knew then, and must never
+/// downgrade a machine that someone has since upgraded.
+pub(crate) fn downgrade_refusal(
+    machine: &str,
+    installed: Option<&str>,
+    target: &str,
+) -> Option<String> {
+    let installed = installed?;
+    crate::machine_versions::behind(target, installed).then(|| {
+        format!(
+            "{machine} already runs backlot {installed}, newer than {target}; restart or update this client first"
+        )
+    })
 }
 
 /// The directory `BACKLOT_INSTALL_DIR` gets on an upgrade: the
@@ -171,6 +200,51 @@ ENV HOME=/home/user\nENV MISE_DATA_DIR=/home/user/.local/share/mise\nENV CARGO_H
                 "{hostile:?} must refuse"
             );
         }
+    }
+
+    #[test]
+    fn the_probe_reports_the_machines_current_version() {
+        let text = "EXE=/home/user/.local/bin/backlot\nVERSION=backlot 0.6.45 (585da6f22a16)\nENV HOME=/home/user\n";
+        assert_eq!(parse_probe_version(text).as_deref(), Some("0.6.45"));
+        assert_eq!(parse_probe_version("EXE=/x/backlot\n"), None);
+        assert_eq!(parse_probe_version("VERSION=garbage\n"), None);
+    }
+
+    #[test]
+    fn the_probe_script_prints_the_located_binarys_version() {
+        let dir = std::env::temp_dir().join(format!("hc-tui-probe-{}", std::process::id()));
+        let bin = dir.join("bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        let exe = bin.join("backlot");
+        std::fs::write(&exe, "#!/bin/sh\necho 'backlot 0.6.45 (585da6f22a16)'\n").unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let out = std::process::Command::new("/bin/sh")
+            .args(["-c", &env_probe_script()])
+            .env("PATH", format!("{}:/usr/bin:/bin", bin.display()))
+            .env("HOME", &dir)
+            .output()
+            .unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        let text = String::from_utf8_lossy(&out.stdout);
+        assert_eq!(
+            parse_probe_version(&text).as_deref(),
+            Some("0.6.45"),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn an_install_never_downgrades_the_machine() {
+        // The person's client started at 0.6.39; the machine has 0.6.45 since.
+        let refusal = downgrade_refusal("host-b", Some("0.6.45"), "0.6.39").unwrap();
+        assert!(
+            refusal.contains("host-b already runs backlot 0.6.45"),
+            "{refusal}"
+        );
+        assert_eq!(downgrade_refusal("host-b", Some("0.6.28"), "0.6.39"), None);
+        assert_eq!(downgrade_refusal("host-b", Some("0.6.39"), "0.6.39"), None);
+        assert_eq!(downgrade_refusal("host-b", None, "0.6.39"), None);
     }
 
     #[test]

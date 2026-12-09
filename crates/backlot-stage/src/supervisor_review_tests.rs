@@ -21,7 +21,7 @@ use crate::guard::run_in;
 use crate::ratelimit::AGENT_ERROR;
 use crate::store::{self, Pending};
 
-const SUPERVISED_CAST: &str = r#"
+pub(crate) const SUPERVISED_CAST: &str = r#"
 mode = "standard"
 design_gate = "off"
 rework_cap = 2
@@ -163,7 +163,7 @@ fn tick(base: &Path, now_ms: u64) {
     });
 }
 
-fn setup_studio_with_repo(scratch: &Scratch, env: &Env, cast_toml: &str) -> PathBuf {
+pub(crate) fn setup_studio_with_repo(scratch: &Scratch, env: &Env, cast_toml: &str) -> PathBuf {
     let repo = shared_repo(scratch);
     let cast = fixture(scratch, "cast.toml", cast_toml);
     ok(
