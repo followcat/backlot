@@ -575,3 +575,190 @@ fn init_separate_git_dir_bare_bounds_and_snapshot_error_temp_repo() {
         GuardVerdict::Refuse { .. }
     ));
 }
+
+#[test]
+fn init_gitfile_and_commondir_resolution_hardening() {
+    let gs = setup_git_studio(CAST_TOML);
+    let tmp = TestDir::new("bl-init-gf-tmp");
+    let env = dev_env(&gs.env, &tmp);
+    let policy = studio_policy(&gs.sdir);
+    let rscratch = gs.role_dir.join("scratch");
+    fs::create_dir_all(&rscratch).unwrap();
+
+    // Outside real repository (neither in ROLE_SCRATCH_DIR nor in TMPDIR nor in studio work).
+    let outside = gs.scratch.files.join("outside-repo");
+    fs::create_dir_all(&outside).unwrap();
+    git(&outside, &["init", "-b", "main"]);
+    let outside_git = outside.join(".git");
+
+    // 1. Regular gitfile in scratch pointing outside or to the studio repo.
+    let gf_outside = rscratch.join("gf-outside");
+    fs::create_dir_all(&gf_outside).unwrap();
+    fs::write(
+        gf_outside.join(".git"),
+        format!("gitdir: {}\n", outside_git.display()),
+    )
+    .unwrap();
+    let gf_studio = rscratch.join("gf-studio");
+    fs::create_dir_all(&gf_studio).unwrap();
+    fs::write(
+        gf_studio.join(".git"),
+        format!("gitdir: {}\n", gs.repo.join(".git").display()),
+    )
+    .unwrap();
+
+    let tpl = rscratch.join("empty-tpl");
+    fs::create_dir_all(&tpl).unwrap();
+    let moved = rscratch.join("moved-git");
+    let sep_arg = format!("--separate-git-dir={}", moved.display());
+    let tpl_arg = format!("--template={}", tpl.display());
+    let gf_outside_file = gf_outside.join(".git");
+
+    let mut ctx = GitContext::bare(&policy, &gs.work, &env);
+    ctx.role_dir = Some(&gs.role_dir);
+    ctx.work_area = Some(&gs.work);
+    ctx.repo_root = Some(&gs.repo);
+
+    for bad in [
+        vec!["-C", gf_outside.to_str().unwrap(), "init"],
+        vec!["-C", gf_outside.to_str().unwrap(), "init", &tpl_arg],
+        vec!["-C", gf_outside.to_str().unwrap(), "init", &sep_arg],
+        vec!["-C", gf_studio.to_str().unwrap(), "init"],
+        vec![
+            "--git-dir",
+            gf_outside_file.to_str().unwrap(),
+            "--work-tree",
+            gf_outside.to_str().unwrap(),
+            "init",
+        ],
+    ] {
+        let a = argv(&bad);
+        let (v, _, _) = classify_git(&a, &ctx);
+        assert!(
+            matches!(v, GuardVerdict::Refuse { .. }),
+            "must refuse {bad:?}, got {v:?}"
+        );
+        let parsed = crate::guard_git_parse::parse_git_invocation(&a);
+        assert_eq!(
+            crate::guard_git::pending_init_pair(&ctx, &parsed, &gs.work),
+            None,
+            "pending_init_pair must reject {bad:?}"
+        );
+    }
+
+    // Runtime shim (`run_in`) must also refuse reinitializing a scratch gitfile targeting outside.
+    let (code, msg) = run_in(
+        &argv(&["git", "--", "-C", gf_outside.to_str().unwrap(), "init"]),
+        &env,
+        &gs.work,
+        false,
+    );
+    assert_eq!(
+        code,
+        ExitCode::from(126),
+        "run_in must refuse gitfile init: {msg:?}"
+    );
+
+    // 2. `.git` directory with `commondir` (both full repo and incomplete metadata) and dangling symlink.
+    let cd_full = rscratch.join("cd-full");
+    fs::create_dir_all(cd_full.join(".git/objects")).unwrap();
+    fs::create_dir_all(cd_full.join(".git/refs")).unwrap();
+    fs::write(cd_full.join(".git/HEAD"), "ref: refs/heads/main\n").unwrap();
+    fs::write(
+        cd_full.join(".git/commondir"),
+        format!("{}\n", outside_git.display()),
+    )
+    .unwrap();
+
+    let cd_incomplete = rscratch.join("cd-incomplete");
+    fs::create_dir_all(cd_incomplete.join(".git")).unwrap();
+    fs::write(
+        cd_incomplete.join(".git/commondir"),
+        format!("{}\n", outside_git.display()),
+    )
+    .unwrap();
+
+    let sym_bad = rscratch.join("sym-bad");
+    fs::create_dir_all(&sym_bad).unwrap();
+    std::os::unix::fs::symlink(outside.join("does-not-exist-git"), sym_bad.join(".git")).unwrap();
+
+    for bad_dir in [&cd_full, &cd_incomplete, &sym_bad] {
+        let a = argv(&["-C", bad_dir.to_str().unwrap(), "init"]);
+        assert!(
+            matches!(classify_git(&a, &ctx).0, GuardVerdict::Refuse { .. }),
+            "must refuse init in {}",
+            bad_dir.display()
+        );
+    }
+
+    // 3. `GIT_COMMON_DIR` / `GIT_DIR` split: GIT_DIR in scratch + GIT_COMMON_DIR outside must refuse.
+    let valid_real = rscratch.join("valid-real");
+    fs::create_dir_all(&valid_real).unwrap();
+    git(&valid_real, &["init", "-b", "main"]);
+    let mut split_vars = env.vars.clone();
+    split_vars.insert(
+        "GIT_DIR".into(),
+        valid_real.join(".git").to_string_lossy().into_owned(),
+    );
+    split_vars.insert(
+        "GIT_COMMON_DIR".into(),
+        outside_git.to_string_lossy().into_owned(),
+    );
+    let split_env = crate::cli::Env { vars: split_vars };
+    let mut split_ctx = GitContext::bare(&policy, &gs.work, &split_env);
+    split_ctx.role_dir = Some(&gs.role_dir);
+    split_ctx.work_area = Some(&gs.work);
+    split_ctx.repo_root = Some(&gs.repo);
+    assert!(
+        matches!(
+            classify_git(&argv(&["init"]), &split_ctx).0,
+            GuardVerdict::Refuse { .. }
+        ),
+        "must refuse init when GIT_COMMON_DIR escapes scratch"
+    );
+
+    // 4. Non-existent eff_cwd + regular `--git-dir` gitfile: outside target refuses, scratch target allows.
+    let valid_gf = rscratch.join("valid.gf");
+    fs::write(
+        &valid_gf,
+        format!("gitdir: {}\n", valid_real.join(".git").display()),
+    )
+    .unwrap();
+    let nonexistent_cwd = rscratch.join("does-not-exist-cwd");
+    let mut missing_cwd_ctx = GitContext::bare(&policy, &nonexistent_cwd, &env);
+    missing_cwd_ctx.role_dir = Some(&gs.role_dir);
+    missing_cwd_ctx.work_area = Some(&gs.work);
+    missing_cwd_ctx.repo_root = Some(&gs.repo);
+    assert!(
+        matches!(
+            classify_git(
+                &argv(&["--git-dir", gf_outside_file.to_str().unwrap(), "status"]),
+                &missing_cwd_ctx
+            )
+            .0,
+            GuardVerdict::Refuse { .. }
+        ),
+        "must refuse --git-dir pointing to outside gitfile from missing cwd"
+    );
+    assert_eq!(
+        classify_git(
+            &argv(&["--git-dir", valid_gf.to_str().unwrap(), "status"]),
+            &missing_cwd_ctx
+        )
+        .0,
+        GuardVerdict::Allow,
+        "must allow --git-dir pointing to scratch gitfile even from missing cwd"
+    );
+
+    // 5. Control: pre-created empty bare dir in scratch still allows `git init --bare`.
+    let empty_bare = rscratch.join("precreated-bare.git");
+    fs::create_dir_all(&empty_bare).unwrap();
+    assert_eq!(
+        classify_git(
+            &argv(&["init", "--bare", empty_bare.to_str().unwrap()]),
+            &ctx
+        )
+        .0,
+        GuardVerdict::Allow
+    );
+}

@@ -225,20 +225,60 @@ pub(crate) fn system_temp_root(ctx: &GitContext<'_>) -> PathBuf {
     normalize_resolve(ctx.cwd, Path::new(raw))
 }
 
-fn selected_common_dir(
+fn clean_git_dir_env(env: &Env) -> Env {
+    let mut vars = env.vars.clone();
+    vars.remove("GIT_DIR");
+    vars.remove("GIT_WORK_TREE");
+    vars.remove("GIT_COMMON_DIR");
+    Env { vars }
+}
+
+fn parse_rev_parse_pair(out: &str, base: &Path) -> Option<(PathBuf, PathBuf)> {
+    let mut lines = out.lines().map(str::trim).filter(|s| !s.is_empty());
+    let gd = lines.next()?;
+    let cd = lines.next()?;
+    if lines.next().is_some() {
+        return None;
+    }
+    Some((
+        normalize_resolve(base, Path::new(gd)),
+        normalize_resolve(base, Path::new(cd)),
+    ))
+}
+
+fn selected_dirs(
     ctx: &GitContext<'_>,
     parsed: &GitParsed,
     eff_cwd: &Path,
-) -> Option<PathBuf> {
-    let probe_dir = if eff_cwd.is_dir() || crate::guard_git_env::has_git_override() {
+) -> Option<(Option<PathBuf>, PathBuf)> {
+    let override_mode = crate::guard_git_env::has_git_override();
+    let probe_dir = if eff_cwd.is_dir() || override_mode {
         eff_cwd.to_path_buf()
     } else {
-        explicit_git_dir_raw(parsed, ctx.env)
-            .map(|raw| normalize_resolve(eff_cwd, Path::new(raw)))
-            .filter(|p| p.is_dir())?
+        let exp = explicit_git_dir_raw(parsed, ctx.env)
+            .map(|raw| normalize_resolve(eff_cwd, Path::new(raw)))?;
+        if exp.is_dir() {
+            exp
+        } else if exp.is_file() {
+            exp.parent().filter(|p| p.is_dir())?.to_path_buf()
+        } else {
+            return None;
+        }
     };
     let mut args = Vec::new();
     for gd in &parsed.git_dir_flags {
+        args.extend([
+            "--git-dir".to_string(),
+            normalize_resolve(eff_cwd, Path::new(gd))
+                .to_string_lossy()
+                .into_owned(),
+        ]);
+    }
+    if !override_mode
+        && parsed.git_dir_flags.is_empty()
+        && !eff_cwd.is_dir()
+        && let Some(gd) = ctx.env.get("GIT_DIR").filter(|s| !s.is_empty())
+    {
         args.extend([
             "--git-dir".to_string(),
             normalize_resolve(eff_cwd, Path::new(gd))
@@ -254,17 +294,22 @@ fn selected_common_dir(
                 .into_owned(),
         ]);
     }
-    args.extend([
-        "rev-parse".to_string(),
-        "--path-format=absolute".to_string(),
-        "--git-common-dir".to_string(),
-    ]);
+    args.extend(["rev-parse".into(), "--path-format=absolute".into()]);
+    if !override_mode {
+        args.push("--git-dir".into());
+    }
+    args.push("--git-common-dir".into());
     let refs: Vec<&str> = args.iter().map(String::as_str).collect();
     let (0, out, _) = run_real_git(&refs, &probe_dir, ctx.env, ctx.role_dir)? else {
         return None;
     };
-    let p = Path::new(out.trim());
-    (!p.as_os_str().is_empty()).then(|| normalize_resolve(&probe_dir, p))
+    if override_mode {
+        let p = Path::new(out.trim());
+        (!p.as_os_str().is_empty()).then(|| (None, normalize_resolve(&probe_dir, p)))
+    } else {
+        let (gd, cd) = parse_rev_parse_pair(&out, &probe_dir)?;
+        Some((Some(gd), cd))
+    }
 }
 
 pub(crate) const UNEXPANDED_CD_CWD: &str = "/__unexpanded_shell_var__";
@@ -366,15 +411,7 @@ fn init_has_bare_flag(parsed: &GitParsed) -> bool {
 
 fn init_common_dir_fallback(parsed: &GitParsed, eff_cwd: &Path, env: &Env) -> PathBuf {
     let resolve = |raw: &str| normalize_resolve(eff_cwd, Path::new(raw));
-    if let Some(raw) = env.get("GIT_COMMON_DIR").filter(|s| !s.is_empty()) {
-        return resolve(raw);
-    }
-    if let Some(raw) = parsed
-        .git_dir_flags
-        .last()
-        .map(String::as_str)
-        .or_else(|| env.get("GIT_DIR"))
-    {
+    if let Some(raw) = explicit_git_dir_raw(parsed, env) {
         return resolve(raw);
     }
     if let Some(raw) = init_separate_git_dir_vals(parsed).last().copied() {
@@ -462,6 +499,128 @@ fn init_work_target(ctx: &GitContext<'_>, parsed: &GitParsed, eff_cwd: &Path) ->
     normalize_resolve(ctx.cwd, &target)
 }
 
+const INIT_GIT_METADATA_MARKERS: &[&str] = &[
+    "HEAD",
+    "commondir",
+    "gitdir",
+    "objects",
+    "refs",
+    "config",
+    "index",
+    "packed-refs",
+];
+
+fn inspect_init_candidate(cand: &Path, env: &Env, role_dir: Option<&Path>) -> Option<Vec<PathBuf>> {
+    let meta = match std::fs::symlink_metadata(cand) {
+        Ok(m) => m,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            return Some(vec![cand.to_path_buf()]);
+        }
+        Err(_) => return None,
+    };
+    let ftype = meta.file_type();
+    if ftype.is_symlink() {
+        return None;
+    }
+    let cand_s = cand.to_string_lossy().into_owned();
+    let clean = clean_git_dir_env(env);
+    let args = [
+        "--git-dir",
+        cand_s.as_str(),
+        "rev-parse",
+        "--path-format=absolute",
+        "--git-dir",
+        "--git-common-dir",
+    ];
+    if ftype.is_file() {
+        let parent = cand.parent().filter(|p| p.is_dir())?;
+        let (0, out, _) = run_real_git(&args, parent, &clean, role_dir)? else {
+            return None;
+        };
+        let (gd, cd) = parse_rev_parse_pair(&out, parent)?;
+        return Some(vec![cand.to_path_buf(), gd, cd]);
+    }
+    if ftype.is_dir() {
+        if let Some((0, out, _)) = run_real_git(&args, cand, &clean, role_dir) {
+            let (gd, cd) = parse_rev_parse_pair(&out, cand)?;
+            return Some(vec![cand.to_path_buf(), gd, cd]);
+        }
+        let has_git_metadata = INIT_GIT_METADATA_MARKERS.iter().any(|m| {
+            !matches!(
+                std::fs::symlink_metadata(cand.join(m)),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound
+            )
+        });
+        return (!has_git_metadata).then(|| vec![cand.to_path_buf()]);
+    }
+    None
+}
+
+fn resolve_init_throwaway(
+    ctx: &GitContext<'_>,
+    parsed: &GitParsed,
+    eff_cwd: &Path,
+) -> Option<(PathBuf, PathBuf)> {
+    if ctx.snapshot_error.is_some() {
+        return None;
+    }
+    let work = init_work_target(ctx, parsed, eff_cwd);
+    let fallback = init_common_dir_fallback(parsed, eff_cwd, ctx.env);
+
+    let mut cands = Vec::new();
+    let mut push_unique = |p: PathBuf| {
+        if !cands.contains(&p) {
+            cands.push(p);
+        }
+    };
+    push_unique(fallback.clone());
+    if let Some(raw) = ctx.env.get("GIT_COMMON_DIR").filter(|s| !s.is_empty()) {
+        push_unique(normalize_resolve(eff_cwd, Path::new(raw)));
+    }
+    let explicit_only = explicit_only_git_dir_raw(parsed, ctx.env);
+    if let Some(raw) = explicit_only {
+        push_unique(normalize_resolve(eff_cwd, Path::new(raw)));
+    }
+    if let Some(raw) = init_separate_git_dir_vals(parsed).last().copied() {
+        push_unique(normalize_resolve(eff_cwd, Path::new(raw)));
+    }
+    if explicit_only.is_none() {
+        let dir = init_target_dir(parsed, eff_cwd).unwrap_or_else(|| eff_cwd.to_path_buf());
+        let def = if init_has_bare_flag(parsed) {
+            normalize_resolve(eff_cwd, &dir)
+        } else {
+            normalize_resolve(eff_cwd, &dir.join(".git"))
+        };
+        push_unique(def);
+    }
+
+    let mut resolved_common = fallback.clone();
+    let mut all_paths = Vec::new();
+    if crate::guard_git_env::has_git_override() {
+        all_paths = cands;
+    } else {
+        for cand in cands {
+            let paths = inspect_init_candidate(&cand, ctx.env, ctx.role_dir)?;
+            if cand == fallback
+                && init_separate_git_dir_vals(parsed).is_empty()
+                && let Some(last) = paths.last()
+            {
+                resolved_common = last.clone();
+            }
+            all_paths.extend(paths);
+        }
+    }
+
+    let root = throwaway_pair_root(ctx, &work, &resolved_common)?;
+    for p in &all_paths {
+        throwaway_pair_root(ctx, &work, p)?;
+        if is_studio_common(ctx, p) {
+            return None;
+        }
+    }
+    Some((root, resolved_common))
+}
+
 /// Return normalized `(work_dir, common_dir)` if `parsed` is a valid throwaway `git init`.
 pub(crate) fn pending_init_pair(
     ctx: &GitContext<'_>,
@@ -472,16 +631,22 @@ pub(crate) fn pending_init_pair(
         return None;
     }
     let work = init_work_target(ctx, parsed, eff_cwd);
-    let common = init_common_dir_fallback(parsed, eff_cwd, ctx.env);
-    throwaway_pair_root(ctx, &work, &common)?;
-    (!is_studio_common(ctx, &common)).then_some((work, common))
+    let (_, common) = resolve_init_throwaway(ctx, parsed, eff_cwd)?;
+    Some((work, common))
+}
+
+fn explicit_only_git_dir_raw<'a>(parsed: &'a GitParsed, env: &'a Env) -> Option<&'a str> {
+    parsed
+        .git_dir_flags
+        .last()
+        .map(String::as_str)
+        .or_else(|| env.get("GIT_DIR").filter(|s| !s.is_empty()))
 }
 
 fn explicit_git_dir_raw<'a>(parsed: &'a GitParsed, env: &'a Env) -> Option<&'a str> {
     env.get("GIT_COMMON_DIR")
         .filter(|s| !s.is_empty())
-        .or_else(|| parsed.git_dir_flags.last().map(String::as_str))
-        .or_else(|| env.get("GIT_DIR").filter(|s| !s.is_empty()))
+        .or_else(|| explicit_only_git_dir_raw(parsed, env))
 }
 
 fn explicit_work_tree<'a>(parsed: &'a GitParsed, env: &'a Env) -> Option<&'a str> {
@@ -541,20 +706,24 @@ fn temp_repo_exception(
     if ctx.snapshot_error.is_some() {
         return None;
     }
-    let neff = init_work_target(ctx, parsed, eff_cwd);
     if parsed.subcmd.as_deref() == Some("init") {
-        let common = init_common_dir_fallback(parsed, eff_cwd, ctx.env);
-        let root = throwaway_pair_root(ctx, &neff, &common)?;
-        return (!is_studio_common(ctx, &common)).then_some(root);
+        return resolve_init_throwaway(ctx, parsed, eff_cwd).map(|(root, _)| root);
     }
-    let (common, pending_bare) = match selected_common_dir(ctx, parsed, eff_cwd) {
-        Some(common) => (common, false),
+    let neff = init_work_target(ctx, parsed, eff_cwd);
+    let (git_dir, common, pending_bare) = match selected_dirs(ctx, parsed, eff_cwd) {
+        Some((gd, cd)) => (gd, cd, false),
         None => {
             let (work, common) = pending_init_entry(ctx, parsed, eff_cwd, &neff)?;
             let is_bare = work == common;
-            (common, is_bare)
+            (None, common, is_bare)
         }
     };
+    if let Some(gd) = &git_dir {
+        throwaway_pair_root(ctx, gd, &common)?;
+        if is_studio_common(ctx, gd) {
+            return None;
+        }
+    }
     let root = throwaway_pair_root(ctx, &neff, &common).or_else(|| {
         let read_only = crate::guard_probes::is_read_only_git_cmd(parsed);
         (explicit_work_tree(parsed, ctx.env).is_none()
