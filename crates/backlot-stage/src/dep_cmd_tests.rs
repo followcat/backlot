@@ -5,8 +5,15 @@
 //! CLI's git check — `merge t1 into integration first` — until the
 //! merge lands.
 
+use std::cell::RefCell;
+use std::fs;
+use std::path::Path;
+use std::rc::Rc;
+
 use crate::cli::Env;
 use crate::cli_testkit::*;
+use crate::driver::LocalDriver;
+use crate::gitcmd::{GitRun, real_git};
 use crate::store::studio_dir;
 
 /// The studio t2 waits on: a shared repo, a t1 already delivered
@@ -86,4 +93,41 @@ fn an_accepted_dependency_must_be_merged_before_the_cast() {
     let integ = studio_dir(&scratch.dir, "acme-shop").join("work/integration");
     git(&integ, &["merge", "backlot/acme-shop/t1"]);
     ok(&env, "cast --task t2 --actor actor-b --as director");
+}
+
+/// A machine studio: the gate gets the machine base, a path that is not
+/// on the hub's filesystem, and the bound repository is a separate clone
+/// with no studio branches. The merge check must find `work/integration`
+/// on the machine through `git` instead of falling back to that clone.
+#[test]
+fn a_machine_studio_checks_the_merge_in_its_own_integration_area() {
+    let (scratch, env) = scratch();
+    studio(&scratch, &env);
+    ok(
+        &env,
+        "review --task t1 --delivery 1 --verdict accepted --conclusion done --as director",
+    );
+    let sdir = studio_dir(&scratch.dir, "acme-shop");
+    git(
+        &sdir.join("work/integration"),
+        &["merge", "backlot/acme-shop/t1"],
+    );
+
+    let mut state = crate::store::load_state(&sdir).unwrap();
+    let bound = scratch.files.join("bound");
+    fs::create_dir_all(&bound).unwrap();
+    git(&bound, &["init", "-q"]);
+    state.studio.as_mut().unwrap().repo = bound.to_string_lossy().into_owned();
+
+    // The machine base exists only on the machine; its git reaches it there.
+    let base = "/machine-b/base";
+    let real = sdir.to_string_lossy().into_owned();
+    let run: Box<GitRun<'static>> = Box::new(move |argv: &[&str], cwd: &str| {
+        let argv: Vec<String> = argv.iter().map(|a| a.replacen(base, &real, 1)).collect();
+        let argv: Vec<&str> = argv.iter().map(String::as_str).collect();
+        real_git(&argv, &cwd.replacen(base, &real, 1))
+    });
+    let driver = LocalDriver::with_git(Rc::new(RefCell::new(run)));
+    crate::range::check_dependencies_with(&driver, Path::new(base), "acme-shop", &state, "t2")
+        .unwrap();
 }
