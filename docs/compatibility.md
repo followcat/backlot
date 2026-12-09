@@ -12,7 +12,7 @@ A version suffix is never a capability check: `hello.result.features` and field 
 
 - **Built and tested against:** official `hc` 0.1.22 plus `hc ls --table` (`7cb4de47164f1d65db84dfab294166994f143a15`), the pin
   in [integration](integration.md), and the fork `0.1.21-followcat.1`.
-- hc-tui base: v0.1.20 (`ac529d9516c79839b2ee83bce80066f3bbf7850c`). backlot merges each hc-tui release; run
+- hc-tui base: v0.1.29 (`36edcf151a2f2822bb67a0061b5b79cf0c548a69`) — two post-tag GitHub Pages commits past tag `v0.1.29` (`2c47a8f4`). backlot selectively merges each hc-tui release following [docs/hc-tui-sync.md](hc-tui-sync.md); run
   [`tools/hc-tui-behind.sh`](../tools/hc-tui-behind.sh) to see how many hc-tui commits and releases backlot is behind.
 - **Older official cores:** supported. Anything from 0.1.18 on works; a member or method a core does not know is
   simply absent and its feature stays off. Two examples: `events.subscribe`'s `docs` (0.1.21) is ignored by older
@@ -22,7 +22,7 @@ A version suffix is never a capability check: `hello.result.features` and field 
 | Feature | Fork `hc` | Official `hc` | On official `hc` |
 |---|---|---|---|
 | Protocol generation 1 (framed and plain) | yes | yes | Same |
-| `repository_facts`: Git repo and branch in the sidebar | advertised | absent | Blank. The workspace label uses the cwd folder. |
+| `repository_facts`: Git repo and branch in the sidebar | advertised | absent (fallback via `machine.exec`) | Shows the workspace folder name and probes the current Git branch over read-only `machine.exec` (see [sidebar](sidebar.md)); stays blank for non-repos, `$HOME`, or when `machine.exec` is denied/absent. |
 | `record_activity`: per-record completion ordinals | advertised | absent | Chronology uses `turn` and `herdr.seen` (below). |
 | `os_hostname`: the machine's hostname | advertised | absent | The machine shows its `hello` name. |
 | `quiet_human_release`: attach flag | advertised | absent | The flag isn't sent. |

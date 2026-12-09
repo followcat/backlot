@@ -19,6 +19,7 @@ pub(super) fn command_labeled(label: &str, line: &str) -> CustomCommandKeybind {
         width: Some(PopupSize::Percent(80)),
         height: Some(PopupSize::Percent(80)),
         persistent: true,
+        local: false,
     }
 }
 
@@ -30,6 +31,7 @@ pub(super) fn ephemeral(line: &str) -> CustomCommandKeybind {
     CustomCommandKeybind {
         label: "alt+h".into(),
         persistent: false,
+        local: false,
         ..command(line)
     }
 }
@@ -41,8 +43,7 @@ pub(super) fn pending(app: &mut App) {
 
 pub(super) fn operations(app: &mut App) -> mpsc::Receiver<testcore::FakeCore> {
     let (accepted, rx) = mpsc::channel(4);
-    let (rpc, _sub) = testcore::openers(accepted);
-    app.set_operations(rpc);
+    app.set_operations(testcore::shared_rpc_opener(accepted));
     rx
 }
 

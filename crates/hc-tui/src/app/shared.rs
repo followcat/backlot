@@ -16,6 +16,7 @@ impl App {
         self.start_seen_worker(open.clone());
         self.start_reap_worker(open.clone());
         self.start_waiting_worker(open.clone());
+        self.branch.start(open.clone());
         self.operations = Some(Store::new(open));
     }
 

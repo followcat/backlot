@@ -294,6 +294,7 @@ async fn alt_l_does_not_fire_inside_float_modal_or_compose() {
         width: Some(PopupSize::Percent(80)),
         height: Some(PopupSize::Percent(80)),
         persistent: true,
+        local: false,
     });
     app.on_popup_spawned("t50".into(), 50);
     assert!(app.popup.is_some());
@@ -313,6 +314,7 @@ async fn alt_l_does_not_fire_inside_float_modal_or_compose() {
         width: Some(PopupSize::Percent(80)),
         height: Some(PopupSize::Percent(80)),
         persistent: false,
+        local: false,
     });
     app.on_popup_spawned("t51".into(), 51);
     assert!(app.popup.is_some());

@@ -360,6 +360,15 @@ pub async fn run_with_server(
     app.set_own_pane_id(own);
 
     app.set_operations(rpc.clone());
+    // The branch probe's home rule: this client's own home, only when the
+    // core runs on this machine (no lookup on the core's side).
+    app.set_branch_home(match endpoint {
+        Endpoint::Remote(_) => None,
+        Endpoint::Local(_) => env
+            .get(std::ffi::OsStr::new("HOME"))
+            .and_then(|home| home.to_str())
+            .map(str::to_owned),
+    });
     // A studio on an added machine runs its `backlot` there — one
     // `terminal.run on:` through this same shared RPC connection.
     app.set_remote_runner(crate::panel::RemoteRunner::new(rpc));
