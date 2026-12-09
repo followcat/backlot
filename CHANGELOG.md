@@ -10,6 +10,10 @@ v0.1.20), see [hc-tui's changelog](https://github.com/followcat/hc-tui/blob/main
 
 ## Unreleased
 
+### Fixed
+
+- `cast` in a machine studio no longer refuses with `merge <task> into integration first` after the dependency was merged. The merge gate looked for `work/integration` on the hub's own filesystem, so on a machine studio it fell back to the bound repository, a separate clone that never holds the studio's branches. It now looks through the machine's `git`, as the deliver gate does.
+
 ## 0.6.45 — 2026-12-09
 
 ### Fixed
