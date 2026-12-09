@@ -2,6 +2,9 @@
 
 use std::path::{Path, PathBuf};
 
+#[path = "verify_allow.rs"]
+mod verify_allow;
+
 fn field<'a>(v: &'a serde_json::Value, key: &str) -> Option<&'a str> {
     v.get(key).and_then(|x| x.as_str())
 }
@@ -190,7 +193,8 @@ pub(crate) fn decision(
     if info.snapshot_error.is_some() {
         return None;
     }
-    let studio_dir = if crate::guard_machine::is_machine_role(env) {
+    let is_machine = crate::guard_machine::is_machine_role(env);
+    let studio_dir = if is_machine {
         crate::guard_machine::machine_base_from_env(env, info.role_dir.as_deref())
             .or_else(|| info.work_area.clone())?
     } else {
@@ -206,23 +210,33 @@ pub(crate) fn decision(
         return None;
     }
     let home = env.get("HOME").filter(|h| !h.is_empty()).map(PathBuf::from);
+    let state_cell: std::cell::OnceCell<Option<backlot_model::state::StudioState>> =
+        std::cell::OnceCell::new();
+    let load_studio_state = || -> Option<&backlot_model::state::StudioState> {
+        if is_machine {
+            return None;
+        }
+        state_cell
+            .get_or_init(|| crate::store::load_state(Path::new(&studio_dir)).ok())
+            .as_ref()
+    };
     // The pinned cargo shape is not read-only (compilation writes the pinned
     // target cache), but it is a narrow studio-declared build invocation.
     // It is auto-allowed only in the role's own work area; wrappers, other
     // env assignments, chaining and cargo verbs outside fmt/test/clippy stay
     // on the runner's normal permission path.
     if !info.readonly
-        && !crate::guard_machine::is_machine_role(env)
+        && !is_machine
         && is_actor_role(env)
         && let Some(home) = home.as_deref().and_then(|h| h.to_str())
         && crate::runners::cargo_pins::inside_work_area(&cwd, &work_area)
-        && let Some(checks) = crate::store::load_state(Path::new(&studio_dir))
-            .ok()
-            .and_then(|state| state.studio.map(|s| s.checks))
-        && (crate::runners::cargo_pins::is_pinned_command(&command, &checks, home)
+        && let Some(checks) = load_studio_state()
+            .and_then(|state| state.studio.as_ref())
+            .map(|s| &s.checks)
+        && (crate::runners::cargo_pins::is_pinned_command(&command, checks, home)
             || crate::runners::cargo_pins::is_plain_pinned_command(
                 &command,
-                &checks,
+                checks,
                 home,
                 env.get("RUSTUP_TOOLCHAIN"),
                 env.get("CARGO_TARGET_DIR"),
@@ -243,9 +257,22 @@ pub(crate) fn decision(
             roots.push(canon);
         }
     }
-    crate::readonly_cmd::check_command(&command, &cwd, &roots, home.as_deref()).ok()?;
-    Some((
-        allow_json(runner, "provably read-only command")?,
-        auto_line(&command, &cwd, runner, ts_ms),
-    ))
+    if crate::readonly_cmd::check_command(&command, &cwd, &roots, home.as_deref()).is_ok() {
+        return Some((
+            allow_json(runner, "provably read-only command")?,
+            auto_line(&command, &cwd, runner, ts_ms),
+        ));
+    }
+    let verify_auto_allow = !is_machine
+        && load_studio_state()
+            .and_then(|state| state.studio.as_ref())
+            .is_some_and(|s| s.verify_auto_allow);
+    if verify_auto_allow && verify_allow::is_allowed(&command, &cwd, &work_area, info.readonly) {
+        let reason = "opt-in verify command";
+        return Some((
+            allow_json(runner, reason)?,
+            auto_line_reason(&command, &cwd, runner, ts_ms, reason),
+        ));
+    }
+    None
 }
