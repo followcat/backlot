@@ -14,6 +14,13 @@ v0.1.20), see [hc-tui's changelog](https://github.com/followcat/hc-tui/blob/main
 
 - `cast` in a machine studio no longer refuses with `merge <task> into integration first` after the dependency was merged. The merge gate looked for `work/integration` on the hub's own filesystem, so on a machine studio it fell back to the bound repository, a separate clone that never holds the studio's branches. It now looks through the machine's `git`, as the deliver gate does.
 
+## 0.6.45 — 2026-12-09
+
+### Fixed
+
+- A halted studio no longer freezes completely when a delivery is accepted into supervision. The stage tried to cast the supervision audit, the halt refused the cast, and that refusal aborted the studio's whole pass on every tick: queued messages stayed undelivered, machine roles got `hub unreachable` (exit 75) for every request, and rate-limit and stall attentions were never cleared. The audit now waits for the halt to lift, as it already did for an unsigned design.
+- Supervision works in machine studios again. Session discovery reads the hub's own runner stores, so every role of a machine studio raises `session id not found` a minute after it starts; the supervision pass counted that as a failed audit, retried once, and then recorded `supervision skipped` for every delivery within two minutes. On a machine studio that attention no longer fails an audit; on a hub studio it still does.
+
 ## 0.6.44 — 2026-12-08
 
 ### Added

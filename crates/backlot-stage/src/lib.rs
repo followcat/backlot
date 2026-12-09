@@ -633,6 +633,10 @@ mod studio_members_tests;
 #[cfg(test)]
 mod supervisor_reconcile_tests;
 #[cfg(test)]
+mod supervisor_review_halt_tests;
+#[cfg(test)]
+mod supervisor_review_machine_tests;
+#[cfg(test)]
 mod supervisor_review_tests;
 #[cfg(test)]
 mod supervisor_tests;
