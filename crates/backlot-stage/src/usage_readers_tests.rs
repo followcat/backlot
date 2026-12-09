@@ -140,7 +140,8 @@ fn devin_reads_numeric_current_turn_only_and_never_copies_text() {
             "input_tokens",
             "output_tokens",
             "cache_read_tokens",
-            "cache_write_tokens"
+            "cache_write_tokens",
+            "llm_calls"
         ]
         .into_iter()
         .map(str::to_string)
@@ -149,6 +150,7 @@ fn devin_reads_numeric_current_turn_only_and_never_copies_text() {
     assert_eq!(value["input_tokens"], 111);
     assert_eq!(value["output_tokens"], 13);
     assert_eq!(value["cache_read_tokens"], 9);
+    assert_eq!(value["llm_calls"], 2);
 }
 
 #[test]

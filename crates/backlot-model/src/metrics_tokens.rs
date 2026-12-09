@@ -13,7 +13,7 @@ use super::{
     AggregateTokensMetrics, RoleUsageLine, StudioTokensMetrics, TokenPrice, TokenUsageBucket,
 };
 
-fn runner_map(events: &[Event]) -> BTreeMap<(String, String), String> {
+pub(super) fn runner_map(events: &[Event]) -> BTreeMap<(String, String), String> {
     let mut out = BTreeMap::new();
     for e in events {
         match &e.kind {
@@ -37,7 +37,7 @@ fn runner_map(events: &[Event]) -> BTreeMap<(String, String), String> {
     out
 }
 
-fn runner_for(
+pub(super) fn runner_for(
     line: &RoleUsageLine,
     runners: &BTreeMap<(String, String), String>,
     state: &state::StudioState,
@@ -54,7 +54,7 @@ fn runner_for(
         })
 }
 
-fn line_cost(
+pub(super) fn line_cost(
     line: &RoleUsageLine,
     runner: Option<String>,
     prices: &BTreeMap<String, TokenPrice>,

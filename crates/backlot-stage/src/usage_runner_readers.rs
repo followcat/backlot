@@ -138,6 +138,7 @@ fn read_devin(home: &Path, session: &str) -> Option<TurnUsage> {
             out.model = Some(model.to_string());
         }
     }
+    out.llm_calls = (rows > 0 && !incomplete).then_some(rows as u64);
     (rows > 0 && !incomplete).then_some(out)
 }
 
@@ -229,6 +230,7 @@ fn read_cmd(home: &Path, cwd: &str, session: &str) -> Option<TurnUsage> {
             out.model = Some(model.to_string());
         }
     }
+    out.llm_calls = (rows > 0 && !incomplete).then_some(rows as u64);
     (rows > 0 && !incomplete).then_some(out)
 }
 
@@ -332,6 +334,7 @@ fn read_claude_usage(home: &Path, cwd: &str, session: &str) -> Option<TurnUsage>
             out.model = Some(model.to_string());
         }
     }
+    out.llm_calls = (rows > 0 && !incomplete).then_some(rows as u64);
     (rows > 0 && !incomplete).then_some(out)
 }
 
@@ -395,5 +398,6 @@ fn read_codex_usage(home: &Path, session: &str) -> Option<TurnUsage> {
                 .saturating_add(cache_read),
         );
     }
+    out.llm_calls = (rows > 0 && !incomplete).then_some(rows as u64);
     (rows > 0 && !incomplete).then_some(out)
 }

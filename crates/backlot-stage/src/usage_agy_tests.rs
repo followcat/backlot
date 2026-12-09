@@ -78,6 +78,7 @@ fn agy_sums_planner_rows_of_the_current_turn_and_writes_one_record() {
     assert_eq!(usage.output_tokens, 25);
     assert_eq!(usage.cache_read_tokens, Some(9));
     assert_eq!(usage.cache_write_tokens, None);
+    assert_eq!(usage.llm_calls, Some(2));
     assert_eq!(usage.model.as_deref(), Some("model-a"));
     // The first planner row's timestamp is the turn's stable identity.
     assert_eq!(usage.turn_ts_ms, iso_to_ms("2026-01-02T03:04:05Z"));
@@ -105,6 +106,7 @@ fn agy_sums_planner_rows_of_the_current_turn_and_writes_one_record() {
     assert_eq!(value["output_tokens"], 25);
     assert_eq!(value["cache_read_tokens"], 9);
     assert_eq!(value["cache_write_tokens"], Value::Null);
+    assert_eq!(value["llm_calls"], 2);
     let keys: BTreeSet<_> = value.as_object().unwrap().keys().cloned().collect();
     assert_eq!(
         keys,
@@ -115,7 +117,8 @@ fn agy_sums_planner_rows_of_the_current_turn_and_writes_one_record() {
             "input_tokens",
             "output_tokens",
             "cache_read_tokens",
-            "cache_write_tokens"
+            "cache_write_tokens",
+            "llm_calls"
         ]
         .into_iter()
         .map(str::to_string)
@@ -125,6 +128,7 @@ fn agy_sums_planner_rows_of_the_current_turn_and_writes_one_record() {
     let streamed = stream_usage_file(&usage_path(&studio, "producer"), None).unwrap();
     assert_eq!(streamed.len(), 1);
     assert_eq!(streamed[0].input_tokens, 130);
+    assert_eq!(streamed[0].llm_calls, Some(2));
 }
 
 #[test]
@@ -352,4 +356,171 @@ fn agy_iso_timestamps_convert_to_epoch_millis() {
     assert_eq!(iso_to_ms("2026-01-02T03:04:05"), None);
     assert_eq!(iso_to_ms("not-a-time"), None);
     assert_eq!(iso_to_ms("2026-13-02T03:04:05Z"), None);
+}
+
+#[test]
+fn usage_stream_accepts_legacy_omitted_and_skips_malformed_llm_calls() {
+    let tmp = TestDir::new("usage-llm-calls-stream");
+    let path = usage_path(tmp.path(), "producer");
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let lines = [
+        json!({
+            "ts_ms": 1_000,
+            "session": "s1",
+            "model": "m1",
+            "input_tokens": 10,
+            "output_tokens": 2
+        })
+        .to_string(),
+        json!({
+            "ts_ms": 2_000,
+            "session": "s2",
+            "model": "m1",
+            "input_tokens": 10,
+            "output_tokens": 2,
+            "llm_calls": "two"
+        })
+        .to_string(),
+        json!({
+            "ts_ms": 3_000,
+            "session": "s3",
+            "model": "m1",
+            "input_tokens": 10,
+            "output_tokens": 2,
+            "llm_calls": Value::Null
+        })
+        .to_string(),
+        json!({
+            "ts_ms": 4_000,
+            "session": "s4",
+            "model": "m1",
+            "input_tokens": 10,
+            "output_tokens": 2,
+            "llm_calls": 3
+        })
+        .to_string(),
+    ];
+    fs::write(&path, lines.join("\n") + "\n").unwrap();
+
+    let records = stream_usage_file(&path, None).unwrap();
+    assert_eq!(records.len(), 3);
+    assert_eq!(records[0].session, "s1");
+    assert_eq!(records[0].llm_calls, None);
+    assert_eq!(records[1].session, "s3");
+    assert_eq!(records[1].llm_calls, None);
+    assert_eq!(records[2].session, "s4");
+    assert_eq!(records[2].llm_calls, Some(3));
+}
+
+#[test]
+fn runner_readers_report_llm_calls_when_turn_complete() {
+    let tmp = TestDir::new("usage-runner-llm-calls");
+    let cwd = "/home/user/repo";
+
+    // Devin: 2 agent steps with metrics after user step.
+    let devin_home = tmp.path().join("devin");
+    let devin_path = devin_home
+        .join(".local/share/devin/cli/transcripts")
+        .join("sess-devin.json");
+    fs::create_dir_all(devin_path.parent().unwrap()).unwrap();
+    fs::write(
+        &devin_path,
+        json!({
+            "steps": [
+                {"source": "user"},
+                {"source": "agent"},
+                {"source": "agent", "model_name": "m-d", "metrics": {"prompt_tokens": 50, "completion_tokens": 10, "cached_tokens": 5}},
+                {"source": "agent", "model_name": "m-d", "metrics": {"prompt_tokens": 30, "completion_tokens": 5}}
+            ]
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let devin = read_turn_usage("devin", &devin_home, cwd, "sess-devin", "fallback").unwrap();
+    assert_eq!(devin.llm_calls, Some(2));
+    assert_eq!(devin.input_tokens, 75);
+    assert_eq!(devin.output_tokens, 15);
+
+    // Command Code: 2 assistant usage lines after user prompt.
+    let cmd_home = tmp.path().join("cmd");
+    let cmd_path = cmd_home
+        .join(".commandcode/projects")
+        .join(crate::runners::cmd::slug(cwd))
+        .join("sess-cmd.jsonl");
+    fs::create_dir_all(cmd_path.parent().unwrap()).unwrap();
+    fs::write(
+        &cmd_path,
+        [
+            json!({"message": {"role": "user", "content": "go"}}).to_string(),
+            json!({"message": {"role": "assistant"}, "model": "m-c", "usage": {"inputTokens": 40, "outputTokens": 8, "cacheReadTokens": 10, "cacheWriteTokens": 0}}).to_string(),
+            json!({"message": {"role": "assistant"}, "model": "m-c", "usage": {"inputTokens": 20, "outputTokens": 4, "cacheReadTokens": 0, "cacheWriteTokens": 0}}).to_string(),
+        ]
+        .join("\n")
+            + "\n",
+    )
+    .unwrap();
+    let cmd = read_turn_usage("cmd", &cmd_home, cwd, "sess-cmd", "fallback").unwrap();
+    assert_eq!(cmd.llm_calls, Some(2));
+    assert_eq!(cmd.input_tokens, 50);
+    assert_eq!(cmd.output_tokens, 12);
+
+    // Claude: duplicate rows sharing message.id dedupe to 2 distinct LLM calls.
+    let claude_home = tmp.path().join("claude");
+    let claude_path = claude_home
+        .join(".claude/projects")
+        .join(cwd.replace(['/', '.'], "-"))
+        .join("sess-claude.jsonl");
+    fs::create_dir_all(claude_path.parent().unwrap()).unwrap();
+    fs::write(
+        &claude_path,
+        [
+            json!({"message": {"role": "user", "content": "go"}}).to_string(),
+            json!({"message": {"role": "assistant", "id": "msg-1", "model": "m-cl", "usage": {"input_tokens": 10, "output_tokens": 1, "cache_read_input_tokens": 0, "cache_creation_input_tokens": 0}}}).to_string(),
+            json!({"message": {"role": "assistant", "id": "msg-1", "model": "m-cl", "usage": {"input_tokens": 15, "output_tokens": 3, "cache_read_input_tokens": 2, "cache_creation_input_tokens": 0}}}).to_string(),
+            json!({"message": {"role": "assistant", "id": "msg-2", "model": "m-cl", "usage": {"input_tokens": 25, "output_tokens": 5, "cache_read_input_tokens": 1, "cache_creation_input_tokens": 0}}}).to_string(),
+        ]
+        .join("\n")
+            + "\n",
+    )
+    .unwrap();
+    let claude = read_turn_usage("claude", &claude_home, cwd, "sess-claude", "fallback").unwrap();
+    assert_eq!(claude.llm_calls, Some(2));
+    assert_eq!(claude.input_tokens, 40);
+    assert_eq!(claude.output_tokens, 8);
+
+    // Codex: 2 token_usage_record lines after task_started.
+    let codex_home = tmp.path().join("codex");
+    let codex_path = codex_home.join(".codex/sessions/2026/01/02/rollout-1.jsonl");
+    fs::create_dir_all(codex_path.parent().unwrap()).unwrap();
+    fs::write(
+        &codex_path,
+        [
+            json!({"type": "session_meta", "payload": {"id": "sess-codex"}}).to_string(),
+            json!({"type": "event_msg", "payload": {"type": "task_started"}}).to_string(),
+            json!({"type": "turn_context", "payload": {"model": "m-cx"}}).to_string(),
+            json!({"type": "token_usage_record", "payload": {"usage": {"input_tokens": 30, "output_tokens": 6, "cached_input_tokens": 5}}}).to_string(),
+            json!({"type": "token_usage_record", "payload": {"usage": {"input_tokens": 20, "output_tokens": 4, "cached_input_tokens": 0}}}).to_string(),
+        ]
+        .join("\n")
+            + "\n",
+    )
+    .unwrap();
+    let codex = read_turn_usage("codex", &codex_home, cwd, "sess-codex", "fallback").unwrap();
+    assert_eq!(codex.llm_calls, Some(2));
+    assert_eq!(codex.input_tokens, 45);
+    assert_eq!(codex.output_tokens, 10);
+
+    // Incomplete or zero-row turns must still return None.
+    fs::write(
+        &devin_path,
+        json!({"steps": [{"source": "user"}, {"source": "agent", "metrics": {"prompt_tokens": 10}}]}).to_string(),
+    )
+    .unwrap();
+    assert!(read_turn_usage("devin", &devin_home, cwd, "sess-devin", "fallback").is_none());
+    fs::write(
+        &devin_path,
+        json!({"steps": [{"source": "user"}]}).to_string(),
+    )
+    .unwrap();
+    assert!(read_turn_usage("devin", &devin_home, cwd, "sess-devin", "fallback").is_none());
 }

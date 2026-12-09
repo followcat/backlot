@@ -122,6 +122,7 @@ fn current_turn(planners: &[Value], boundary: u64) -> Option<TurnUsage> {
     }
     out.model = models.into_iter().next();
     out.cache_write_tokens = None;
+    out.llm_calls = Some(count as u64);
     out.turn_ts_ms = earliest;
     Some(out)
 }

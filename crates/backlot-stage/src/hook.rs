@@ -120,7 +120,7 @@ pub(crate) fn payload_cwd(payload: &serde_json::Value) -> Option<&str> {
 /// as `event`, `session_id`, agy's `invocation` number, the
 /// notification type and StopFailure's error type when present, and
 /// for a `PermissionRequest` the tool name plus a trimmed `tool_input`.
-fn line_for(payload: &serde_json::Value, ts_ms: u64, cap: usize) -> String {
+fn line_for(payload: &serde_json::Value, ts_ms: u64, cap: usize, is_status: bool) -> String {
     let mut obj = serde_json::Map::new();
     obj.insert("ts_ms".into(), ts_ms.into());
     let mut put = |key: &str, value: Option<&str>| {
@@ -146,6 +146,9 @@ fn line_for(payload: &serde_json::Value, ts_ms: u64, cap: usize) -> String {
     }
     if let Some(n) = payload.get("invocation").and_then(|v| v.as_u64()) {
         obj.insert("invocation".into(), n.into());
+    }
+    if is_status {
+        obj.insert("is_status".into(), true.into());
     }
     let mut s = serde_json::to_string(&serde_json::Value::Object(obj)).unwrap_or_default();
     s.push('\n');
@@ -223,6 +226,185 @@ fn agy_run_command_line(payload: &serde_json::Value) -> Option<&str> {
         .or_else(|| args.get("commandLine"))
         .or_else(|| args.get("command"))
         .and_then(|v| v.as_str())
+}
+
+fn split_shell_segments(cmd: &str) -> Vec<&str> {
+    let mut out = Vec::new();
+    let mut start = 0usize;
+    let (mut squote, mut dquote, mut escaped) = (false, false, false);
+    for (idx, ch) in cmd.char_indices() {
+        if escaped {
+            escaped = false;
+            continue;
+        }
+        if squote {
+            if ch == '\'' {
+                squote = false;
+            }
+            continue;
+        }
+        if dquote {
+            if ch == '\\' {
+                escaped = true;
+            } else if ch == '"' {
+                dquote = false;
+            }
+            continue;
+        }
+        match ch {
+            '\\' => escaped = true,
+            '\'' => squote = true,
+            '"' => dquote = true,
+            ';' | '|' | '&' | '\n' => {
+                out.push(&cmd[start..idx]);
+                start = idx + ch.len_utf8();
+            }
+            _ => {}
+        }
+    }
+    out.push(&cmd[start..]);
+    out
+}
+
+fn tokenize_segment(seg: &str) -> Vec<String> {
+    let mut tokens = Vec::new();
+    let mut cur = String::new();
+    let mut in_tok = false;
+    let (mut squote, mut dquote, mut escaped) = (false, false, false);
+    for ch in seg.chars() {
+        if escaped {
+            cur.push(ch);
+            in_tok = true;
+            escaped = false;
+            continue;
+        }
+        if squote {
+            if ch == '\'' {
+                squote = false;
+            } else {
+                cur.push(ch);
+            }
+            in_tok = true;
+            continue;
+        }
+        if dquote {
+            if ch == '\\' {
+                escaped = true;
+            } else if ch == '"' {
+                dquote = false;
+            } else {
+                cur.push(ch);
+            }
+            in_tok = true;
+            continue;
+        }
+        if ch.is_ascii_whitespace() {
+            if in_tok {
+                tokens.push(std::mem::take(&mut cur));
+                in_tok = false;
+            }
+        } else if ch == '\\' {
+            escaped = true;
+            in_tok = true;
+        } else if ch == '\'' {
+            squote = true;
+            in_tok = true;
+        } else if ch == '"' {
+            dquote = true;
+            in_tok = true;
+        } else {
+            cur.push(ch);
+            in_tok = true;
+        }
+    }
+    if in_tok {
+        tokens.push(cur);
+    }
+    tokens
+}
+
+fn is_env_assignment(tok: &str) -> bool {
+    let Some((key, _)) = tok.split_once('=') else {
+        return false;
+    };
+    let bytes = key.as_bytes();
+    !bytes.is_empty()
+        && !bytes[0].is_ascii_digit()
+        && bytes
+            .iter()
+            .all(|b| b.is_ascii_alphanumeric() || *b == b'_')
+}
+
+fn segment_invokes_backlot_status(seg: &str) -> bool {
+    let tokens = tokenize_segment(seg);
+    let mut i = 0;
+    while tokens.get(i).is_some_and(|t| is_env_assignment(t)) {
+        i += 1;
+    }
+    if tokens.get(i).map(String::as_str) == Some("env") {
+        i += 1;
+        while tokens.get(i).is_some_and(|t| is_env_assignment(t)) {
+            i += 1;
+        }
+    }
+    let Some(cmd_word) = tokens.get(i) else {
+        return false;
+    };
+    if cmd_word.rsplit('/').next() != Some("backlot") {
+        return false;
+    }
+    i += 1;
+    while let Some(tok) = tokens.get(i).map(String::as_str) {
+        if matches!(
+            tok,
+            "--all" | "--json" | "-h" | "--help" | "-V" | "--version"
+        ) {
+            i += 1;
+        } else if matches!(tok, "--studio" | "--state-dir" | "--dir") {
+            i += 2;
+        } else if ["--studio=", "--state-dir=", "--dir="]
+            .iter()
+            .any(|p| tok.starts_with(p))
+        {
+            i += 1;
+        } else {
+            break;
+        }
+    }
+    tokens.get(i).map(String::as_str) == Some("status")
+}
+
+/// Returns `true` when any command segment in `cmd` invokes `backlot ... status`.
+pub(crate) fn command_invokes_backlot_status(cmd: &str) -> bool {
+    split_shell_segments(cmd)
+        .into_iter()
+        .any(segment_invokes_backlot_status)
+}
+
+fn payload_invokes_backlot_status(
+    runner: Option<&str>,
+    raw: &serde_json::Value,
+    normalized: &serde_json::Value,
+) -> bool {
+    let cmd = match field(normalized, "hook_event_name") {
+        Some(ev @ ("PreToolUse" | "beforeShellExecution")) => {
+            if runner == Some("agy") {
+                agy_run_command_line(raw)
+            } else if ev == "beforeShellExecution" {
+                field(raw, "command").or_else(|| {
+                    raw.get("tool_input")
+                        .or_else(|| raw.get("toolInput"))
+                        .and_then(|i| field(i, "command"))
+                })
+            } else {
+                raw.get("tool_input")
+                    .or_else(|| raw.get("toolInput"))
+                    .and_then(|i| field(i, "command"))
+            }
+        }
+        _ => return false,
+    };
+    cmd.is_some_and(command_invokes_backlot_status)
 }
 
 fn agy_deny_json(reason: &str) -> String {
@@ -415,11 +597,11 @@ fn handle_cline_pre_tool(
     ExitCode::SUCCESS
 }
 
-fn line_with_cap(payload: &serde_json::Value, ts_ms: u64) -> String {
+fn line_with_cap(payload: &serde_json::Value, ts_ms: u64, is_status: bool) -> String {
     // The trimmed strings shrink until the line fits its cap.
     [STRING_CAP, 512, 64]
         .into_iter()
-        .map(|cap| line_for(payload, ts_ms, cap))
+        .map(|cap| line_for(payload, ts_ms, cap, is_status))
         .find(|line| line.len() <= LINE_CAP)
         .unwrap_or_else(|| "{\"ts_ms\":0}\n".into())
 }
@@ -554,7 +736,10 @@ fn run_io_inner(
         .map(|d| d.as_millis() as u64)
         .unwrap_or(0);
     let normalized = normalize_payload(runner, &payload);
-    let line = file.as_ref().map(|_| line_with_cap(&normalized, ts_ms));
+    let is_status = payload_invokes_backlot_status(runner, &payload, &normalized);
+    let line = file
+        .as_ref()
+        .map(|_| line_with_cap(&normalized, ts_ms, is_status));
     let capture = crate::design_capture::prepare_hook_capture(env, &normalized, ts_ms);
     let runner_name = runner.unwrap_or("claude");
     let allow = if in_role_env(env) {

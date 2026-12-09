@@ -10,6 +10,14 @@ v0.1.20), see [hc-tui's changelog](https://github.com/followcat/hc-tui/blob/main
 
 ## Unreleased
 
+### Added
+
+- `backlot metrics` explains where a studio's agent time goes. Each role wake is attributed to its reason (dispatch, review, rework, supervision verdict, permission prompt, guard trouble, nudge, design round, coalesced digest, role or user mail, role start), and accepted tasks get an economy table: wakes, LLM calls and tokens per stage. LLM calls are now recorded from the runners' turn transcripts, and a role's own `backlot status` calls are tagged in its hook log, so polling shows up in the counts.
+
+### Changed
+
+- A supervisor's audit of a rework delivery no longer lists the director's findings in its `Rework delta`, so the audit judges the delivery on its own instead of anchoring on the director's review.
+
 ## 0.6.48 — 2026-12-09
 
 ### Added
