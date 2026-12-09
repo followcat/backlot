@@ -99,6 +99,8 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy
+      - uses: actions/cache@v4
+        id: zig-cache
         with:
           path: ${{ runner.temp }}/hc-tui-zig-0.16.0
           key: zig-0.16.0-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/install-zig.sh') }}
@@ -131,6 +133,8 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy
+      - uses: actions/cache@v4
+        id: zig-cache
         with:
           path: ${{ runner.temp }}/hc-tui-zig-0.16.0
           key: zig-0.16.0-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/install-zig.sh') }}
