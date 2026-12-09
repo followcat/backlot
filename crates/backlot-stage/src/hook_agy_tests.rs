@@ -771,3 +771,175 @@ fn agy_signals_distinguish_continuation_and_post_invocation_via_invocation() {
         r#"{"ts_ms":2,"event":"Stop","invocation":0,"session_id":"s"}"#,
     ));
 }
+
+fn last_signal_json(sig: &std::path::Path) -> serde_json::Value {
+    let raw = std::fs::read_to_string(sig).unwrap();
+    let last = raw.lines().last().expect("at least one signal line");
+    serde_json::from_str(last).unwrap()
+}
+
+#[test]
+fn pre_tool_and_before_shell_tag_is_status_without_leaking_commands() {
+    let (s, env) = scratch();
+    let sig = s.files.join("signals.jsonl");
+    let sig_arg = sig.to_string_lossy().into_owned();
+
+    // 1. agy PreToolUse with run_command invoking backlot status (through env + path + flags).
+    let agy_args = vec![
+        "--runner".into(),
+        "agy".into(),
+        "--file".into(),
+        sig_arg.clone(),
+    ];
+    let out = run_agy(
+        &agy_args,
+        &env,
+        &s.files,
+        r#"{"conversationId":"c-stat","hookEventName":"PreToolUse","toolCall":{"name":"run_command","args":{"CommandLine":"SECRET=CANARY_VALUE_99 backlot --studio acme-shop status --json"}}}"#,
+    );
+    assert_eq!(out.trim(), r#"{"decision":"allow"}"#);
+    let line = last_signal_json(&sig);
+    assert_eq!(line["event"], "PreToolUse");
+    assert_eq!(line["is_status"], true);
+
+    let out = run_agy(
+        &agy_args,
+        &env,
+        &s.files,
+        r#"{"conversationId":"c-stat","hookEventName":"PreToolUse","toolCall":{"name":"run_command","args":{"CommandLine":"FOO=SECRET_TOKEN env BAR=secret2 /usr/local/bin/backlot --studio s1 --json status --all"}}}"#,
+    );
+    assert_eq!(out.trim(), r#"{"decision":"allow"}"#);
+    let line = last_signal_json(&sig);
+    assert_eq!(line["event"], "PreToolUse");
+    assert_eq!(line["is_status"], true);
+
+    // 2. agy PreToolUse with non-status subcommand omits is_status.
+    run_agy(
+        &agy_args,
+        &env,
+        &s.files,
+        r#"{"conversationId":"c-stat","hookEventName":"PreToolUse","toolCall":{"name":"run_command","args":{"CommandLine":"backlot deliver --check fmt=pass"}}}"#,
+    );
+    let line = last_signal_json(&sig);
+    assert_eq!(line["event"], "PreToolUse");
+    assert!(line.get("is_status").is_none(), "{line}");
+
+    // 3. Non-agy PreToolUse with tool_input.command running backlot status.
+    let claude_args = vec![
+        "--runner".into(),
+        "claude".into(),
+        "--file".into(),
+        sig_arg.clone(),
+    ];
+    run_agy(
+        &claude_args,
+        &env,
+        &s.files,
+        r#"{"session_id":"s-cl","hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"git status && backlot --studio=s2 status"}}"#,
+    );
+    let line = last_signal_json(&sig);
+    assert_eq!(line["event"], "PreToolUse");
+    assert_eq!(line["is_status"], true);
+
+    // 4. beforeShellExecution with top-level command.
+    let cursor_args = vec!["--file".into(), sig_arg.clone()];
+    run_agy(
+        &cursor_args,
+        &env,
+        &s.files,
+        r#"{"session_id":"s-bse","hook_event_name":"beforeShellExecution","command":"backlot status"}"#,
+    );
+    let line = last_signal_json(&sig);
+    assert_eq!(line["event"], "beforeShellExecution");
+    assert_eq!(line["is_status"], true);
+
+    // 5. Quoted command / echo "backlot status" and `--studio status` omit is_status.
+    run_agy(
+        &claude_args,
+        &env,
+        &s.files,
+        r#"{"session_id":"s-q","hook_event_name":"PreToolUse","tool_input":{"command":"echo \"backlot status\"; backlot --studio status deliver"}}"#,
+    );
+    let line = last_signal_json(&sig);
+    assert_eq!(line["event"], "PreToolUse");
+    assert!(line.get("is_status").is_none(), "{line}");
+
+    // 6. PermissionRequest and Stop/UserPromptSubmit omit is_status even with matching command text.
+    run_agy(
+        &claude_args,
+        &env,
+        &s.files,
+        r#"{"session_id":"s-pr","hook_event_name":"PermissionRequest","tool_name":"Bash","tool_input":{"command":"backlot status"}}"#,
+    );
+    let line = last_signal_json(&sig);
+    assert_eq!(line["event"], "PermissionRequest");
+    assert!(line.get("is_status").is_none(), "{line}");
+
+    run_agy(
+        &agy_args,
+        &env,
+        &s.files,
+        r#"{"conversationId":"c-stat","hookEventName":"PreInvocation","lastUserInput":"backlot status"}"#,
+    );
+    let line = last_signal_json(&sig);
+    assert_eq!(line["event"], "UserPromptSubmit");
+    assert!(line.get("is_status").is_none(), "{line}");
+
+    // Privacy: PreToolUse and beforeShellExecution lines must never leak raw commands or secrets.
+    let content = std::fs::read_to_string(&sig).unwrap();
+    for raw_line in content.lines() {
+        let v: serde_json::Value = serde_json::from_str(raw_line).unwrap();
+        if matches!(
+            v.get("event").and_then(|x| x.as_str()),
+            Some("PreToolUse" | "beforeShellExecution")
+        ) {
+            assert!(v.get("tool_input").is_none(), "{raw_line}");
+            assert!(v.get("toolCall").is_none(), "{raw_line}");
+            assert!(v.get("command").is_none(), "{raw_line}");
+        }
+    }
+    assert!(!content.contains("CANARY_VALUE_99"));
+    assert!(!content.contains("SECRET_TOKEN"));
+    assert!(!content.contains("secret2"));
+}
+
+#[test]
+fn command_invokes_backlot_status_covers_shell_syntax() {
+    use crate::hook::command_invokes_backlot_status;
+
+    assert!(command_invokes_backlot_status("backlot status"));
+    assert!(command_invokes_backlot_status(
+        "/usr/local/bin/backlot status"
+    ));
+    assert!(command_invokes_backlot_status(
+        "backlot --studio acme-shop status --json"
+    ));
+    assert!(command_invokes_backlot_status(
+        "SECRET=CANARY_VALUE_99 backlot status"
+    ));
+    assert!(command_invokes_backlot_status(
+        "/usr/bin/backlot --json status"
+    ));
+    assert!(command_invokes_backlot_status(
+        "A=1 env B='x y' backlot --studio s1 --state-dir=/tmp/st --dir . status"
+    ));
+    assert!(command_invokes_backlot_status(
+        "echo 'ok;backlot deliver'; backlot status"
+    ));
+    assert!(!command_invokes_backlot_status("echo backlot status"));
+    assert!(!command_invokes_backlot_status(r#"echo "backlot status""#));
+    assert!(!command_invokes_backlot_status(
+        r#"rg "backlot status" src/"#
+    ));
+    assert!(!command_invokes_backlot_status(
+        "git commit -m 'backlot status'"
+    ));
+    assert!(!command_invokes_backlot_status("backlot progress 'status'"));
+    assert!(!command_invokes_backlot_status("cargo test"));
+    assert!(!command_invokes_backlot_status(
+        r"echo backlot\; backlot status"
+    ));
+    assert!(!command_invokes_backlot_status("backlot --studio status"));
+    assert!(!command_invokes_backlot_status("1BAD=1 backlot status"));
+    assert!(!command_invokes_backlot_status("backlot deliver"));
+}
