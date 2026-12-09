@@ -578,8 +578,17 @@ fn check_timeout_s_and_verify_auto_allow_validate_diff_and_round_trip() {
             *check_timeout_s = Some(seconds);
         }
         assert_eq!(
-            validate(&StudioState::default(), &new_ev("user", bad_created)),
+            validate(
+                &StudioState::default(),
+                &new_ev("user", bad_created.clone())
+            ),
             Err(Refusal::CastBadCheckTimeout { seconds }),
+            "{seconds}"
+        );
+        // Existing studio returns StudioExists before validating check_timeout_s.
+        assert_eq!(
+            validate(&state, &new_ev("user", bad_created)),
+            Err(Refusal::StudioExists),
             "{seconds}"
         );
     }
@@ -629,4 +638,22 @@ fn check_timeout_s_and_verify_auto_allow_validate_diff_and_round_trip() {
     assert!(!cast_json.contains("verify_auto_allow"), "{cast_json}");
     let parsed_cast: CastSettings = serde_json::from_str(&cast_json).unwrap();
     assert_eq!(parsed_cast, base_cast);
+
+    let cast_kind = base_cast.event_kind(None);
+    let cast_kind_json = serde_json::to_string(&cast_kind).unwrap();
+    assert!(
+        !cast_kind_json.contains("check_timeout_s"),
+        "{cast_kind_json}"
+    );
+    assert!(
+        !cast_kind_json.contains("verify_auto_allow"),
+        "{cast_kind_json}"
+    );
+    let round_cast_kind: EventKind = serde_json::from_str(&cast_kind_json).unwrap();
+    assert_eq!(round_cast_kind, cast_kind);
+
+    let next_kind = next.event_kind(None);
+    let next_kind_json = serde_json::to_string(&next_kind).unwrap();
+    let round_next_kind: EventKind = serde_json::from_str(&next_kind_json).unwrap();
+    assert_eq!(round_next_kind, next_kind);
 }
