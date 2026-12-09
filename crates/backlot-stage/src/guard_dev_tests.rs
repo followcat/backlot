@@ -800,6 +800,10 @@ fn global_bare_before_init_hardening() {
 
     let ok_scratch = rscratch.join("bare-ok");
     fs::create_dir_all(&ok_scratch).unwrap();
+    let ok_scratch_sub = rscratch.join("bare-ok-sub");
+    fs::create_dir_all(&ok_scratch_sub).unwrap();
+    let empty_global = rscratch.join("precreated-global-bare.git");
+    fs::create_dir_all(&empty_global).unwrap();
 
     // Global `--bare` after `-C <bare_outside>` or `-C <bare_studio>` targets the bare scratch dir
     // and must be refused when its commondir resolves outside scratch or to studio_common.
@@ -823,6 +827,38 @@ fn global_bare_before_init_hardening() {
             "--bare -C ok_scratch init from bare_outside cwd",
             &bare_out_ctx,
             vec!["--bare", "-C", ok_scratch.to_str().unwrap(), "init"],
+        ),
+        (
+            "-C bare_outside --bare init sub",
+            &ctx,
+            vec![
+                "-C",
+                bare_outside.to_str().unwrap(),
+                "--bare",
+                "init",
+                "sub",
+            ],
+        ),
+        (
+            "--bare -C ok_scratch init sub from work_area cwd",
+            &ctx,
+            vec!["--bare", "-C", ok_scratch.to_str().unwrap(), "init", "sub"],
+        ),
+        (
+            "--bare init ok_scratch_sub from work_area cwd",
+            &ctx,
+            vec!["--bare", "init", ok_scratch_sub.to_str().unwrap()],
+        ),
+        (
+            "-C empty_global --bare init bare_outside",
+            &ctx,
+            vec![
+                "-C",
+                empty_global.to_str().unwrap(),
+                "--bare",
+                "init",
+                bare_outside.to_str().unwrap(),
+            ],
         ),
     ] {
         let a = argv(&args);
@@ -861,6 +897,22 @@ fn global_bare_before_init_hardening() {
             &bare_outside,
             r#"git --bare -C "$ROLE_SCRATCH_DIR/bare-ok" init"#,
         ),
+        (
+            &gs.work,
+            r#"git -C "$ROLE_SCRATCH_DIR/bare-outside" --bare init sub"#,
+        ),
+        (
+            &gs.work,
+            r#"git --bare -C "$ROLE_SCRATCH_DIR/bare-ok" init sub"#,
+        ),
+        (
+            &gs.work,
+            r#"git --bare init "$ROLE_SCRATCH_DIR/bare-ok-sub""#,
+        ),
+        (
+            &gs.work,
+            r#"git -C "$ROLE_SCRATCH_DIR/precreated-global-bare.git" --bare init "$ROLE_SCRATCH_DIR/bare-outside""#,
+        ),
     ] {
         let mut sctx = GitContext::bare(&policy, cwd, &env);
         sctx.role_dir = Some(&gs.role_dir);
@@ -874,8 +926,6 @@ fn global_bare_before_init_hardening() {
     }
 
     // Control: global `--bare` on an empty scratch dir initializes that dir bare and registers `(dir, dir)`.
-    let empty_global = rscratch.join("precreated-global-bare.git");
-    fs::create_dir_all(&empty_global).unwrap();
     let allow_args = argv(&["-C", empty_global.to_str().unwrap(), "--bare", "init"]);
     assert_eq!(classify_git(&allow_args, &ctx).0, GuardVerdict::Allow);
     let allow_parsed = crate::guard_git_parse::parse_git_invocation(&allow_args);
@@ -994,7 +1044,46 @@ fn init_override_mode_runs_git_probe() {
         ));
     });
 
-    // 5. Control: fresh remote scratch dir (`not a git repository: '<cand>'`) -> Allow.
+    // 5. Unrecognized non-zero remote exit/stderr -> MUST fail closed (refuse).
+    let remote_dubious = remote_ok.join(".git").to_string_lossy().into_owned();
+    for (label, code, stderr) in [
+        (
+            "code 128 dubious ownership",
+            128,
+            format!("fatal: detected dubious ownership in repository at '{remote_dubious}'\n"),
+        ),
+        (
+            "code 128 cannot change to /work",
+            128,
+            "fatal: cannot change to '/work': No such file or directory\n".to_string(),
+        ),
+        (
+            "code 127 git not found",
+            127,
+            "git: not found\n".to_string(),
+        ),
+    ] {
+        let runner_fail = std::sync::Arc::new(move |_args: &[&str], _cwd: &Path| {
+            Some((code, String::new(), stderr.clone()))
+        });
+        crate::guard_git_env::with_git_override(runner_fail, || {
+            let a = argv(&["-C", remote_ok.to_str().unwrap(), "init"]);
+            let (v, _, _) = classify_git(&a, &ctx);
+            assert!(
+                matches!(v, GuardVerdict::Refuse { .. }),
+                "override mode must fail closed on `{label}`: {v:?}"
+            );
+            let parsed = crate::guard_git_parse::parse_git_invocation(&a);
+            let git_eff = crate::guard_git_env::effective_cwd(&gs.work, &parsed.c_dirs);
+            assert_eq!(
+                crate::guard_git::pending_init_pair(&ctx, &parsed, &git_eff),
+                None,
+                "pending_init_pair must fail closed on `{label}`"
+            );
+        });
+    }
+
+    // 6. Control: fresh remote scratch dir (`not a git repository: '<cand>'`) -> Allow.
     let ok_dot = remote_ok.join(".git").to_string_lossy().into_owned();
     let ok_dot_c = ok_dot.clone();
     let work_path = gs.work.clone();

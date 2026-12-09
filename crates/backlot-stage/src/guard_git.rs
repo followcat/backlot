@@ -430,15 +430,15 @@ fn init_has_bare_flag(parsed: &GitParsed) -> bool {
 }
 
 fn init_default_git_dir(ctx: &GitContext<'_>, parsed: &GitParsed, eff_cwd: &Path) -> PathBuf {
+    if let Some(bare_dir) = global_bare_dir(ctx, parsed) {
+        return bare_dir;
+    }
     if let Some(dir) = init_target_dir(parsed, eff_cwd) {
         return if init_has_bare_flag(parsed) {
             normalize_resolve(eff_cwd, &dir)
         } else {
             normalize_resolve(eff_cwd, &dir.join(".git"))
         };
-    }
-    if let Some(bare_dir) = global_bare_dir(ctx, parsed) {
-        return bare_dir;
     }
     if init_has_bare_flag(parsed) {
         normalize_resolve(eff_cwd, eff_cwd)
@@ -565,23 +565,19 @@ fn inspect_init_candidate(
             let (gd, cd) = parse_rev_parse_pair(&out, probe_cwd)?;
             return Some(vec![cand.to_path_buf(), gd, cd]);
         }
-        if code < 0 {
+        if code != 128 {
             return None;
         }
-        let trimmed = err.trim();
-        if trimmed.contains("invalid gitfile") || trimmed.contains("bad config") {
+        let target = err
+            .trim()
+            .strip_prefix("fatal: not a git repository:")?
+            .trim()
+            .trim_matches('\'');
+        if target.is_empty() {
             return None;
         }
-        if let Some(rest) = trimmed.strip_prefix("fatal: not a git repository:") {
-            let target = rest.trim().trim_matches('\'');
-            if !target.is_empty() {
-                let np = normalize_resolve(probe_cwd, Path::new(target));
-                if np != cand {
-                    return Some(vec![cand.to_path_buf(), np]);
-                }
-            }
-        }
-        return Some(vec![cand.to_path_buf()]);
+        let np = normalize_resolve(probe_cwd, Path::new(target));
+        return (np == cand).then(|| vec![cand.to_path_buf()]);
     }
     let meta = match std::fs::symlink_metadata(cand) {
         Ok(m) => m,
@@ -648,6 +644,11 @@ fn resolve_init_throwaway(
     }
     if explicit_only.is_none() {
         push_unique(init_default_git_dir(ctx, parsed, eff_cwd));
+        if global_bare_dir(ctx, parsed).is_some()
+            && let Some(dir) = init_target_dir(parsed, eff_cwd)
+        {
+            push_unique(normalize_resolve(eff_cwd, &dir));
+        }
     }
 
     let probe_cwd = if crate::guard_git_env::has_git_override() {
