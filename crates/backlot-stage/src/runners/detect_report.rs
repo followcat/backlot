@@ -13,7 +13,7 @@ use std::time::Duration;
 use backlot_model::req_wire::RunnerCatalogEntry;
 
 use super::detect::{self, RUNNERS};
-use super::{agy, claude, cline, cmd, codex, cursor, devin, fake, omp, opencode, probe};
+use super::{agy, claude, cline, cmd, codex, cursor, devin, fake, omp, opencode, pi, probe};
 use crate::cli::{Env, Fail};
 
 /// Every runner's row: status, version, path, "needs PATH".
@@ -102,6 +102,7 @@ fn models(runner: &str) -> Vec<String> {
         "cmd" => cmd::MODELS,
         "cline" => cline::MODELS,
         "omp" => omp::MODELS,
+        "pi" => pi::MODELS,
         "agy" => agy::MODELS,
         "fake" => fake::MODELS,
         _ => &[],

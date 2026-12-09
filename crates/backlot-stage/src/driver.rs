@@ -31,7 +31,7 @@ use std::cell::{RefCell, RefMut};
 use std::collections::BTreeMap;
 use std::future::Future;
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -130,6 +130,34 @@ pub trait MachineDriver {
         Err(io::Error::new(
             io::ErrorKind::Unsupported,
             "link_file is not supported",
+        ))
+    }
+    /// The user's home directory on this machine (`$HOME`).
+    fn home_dir(&self) -> io::Result<PathBuf> {
+        Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "home_dir is not supported",
+        ))
+    }
+    /// Point `to` at `from` when `from` exists (returning `Ok(true)`),
+    /// creating missing parent directories for `to` and replacing any
+    /// previous entry at `to`. When `from` does not exist (including a
+    /// dangling symlink), remove any stale entry at `to` and return
+    /// `Ok(false)`. Other stat errors propagate cleanly.
+    fn link_file_if_exists(&self, from: &Path, to: &Path) -> io::Result<bool> {
+        let _ = (from, to);
+        Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "link_file_if_exists is not supported",
+        ))
+    }
+    /// Set POSIX permissions on an existing directory (`mode` is octal,
+    /// e.g. `0o700`).
+    fn set_dir_mode(&self, path: &Path, mode: u32) -> io::Result<()> {
+        let _ = (path, mode);
+        Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "set_dir_mode is not supported",
         ))
     }
     /// Whether this driver reaches another machine. A hub studio's driver
@@ -373,6 +401,39 @@ impl MachineDriver for HcRemoteDriver {
         self.exec_argv(&["test", "-e", &to.to_string_lossy()])
     }
 
+    fn home_dir(&self) -> io::Result<PathBuf> {
+        let stdout = self.exec_stdout(&["sh", "-c", r#"printf %s "$HOME""#])?;
+        let home = stdout.trim_end_matches(['\r', '\n']);
+        if home.is_empty() {
+            return Err(io::Error::new(
+                io::ErrorKind::NotFound,
+                "remote HOME is unset or empty",
+            ));
+        }
+        Ok(PathBuf::from(home))
+    }
+
+    fn link_file_if_exists(&self, from: &Path, to: &Path) -> io::Result<bool> {
+        let from_q = crate::runners::claude::sh_quote(&from.to_string_lossy());
+        let to_q = crate::runners::claude::sh_quote(&to.to_string_lossy());
+        let script = format!(
+            "if test -e {from_q}; then mkdir -p \"$(dirname {to_q})\" && ln -sfn {from_q} {to_q} && printf 1; else rm -f {to_q} && printf 0; fi"
+        );
+        let stdout = self.exec_stdout(&["sh", "-c", &script])?;
+        match stdout.trim() {
+            "1" => Ok(true),
+            "0" => Ok(false),
+            other => Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!("unexpected link_file_if_exists output on the machine: {other:?}"),
+            )),
+        }
+    }
+
+    fn set_dir_mode(&self, path: &Path, mode: u32) -> io::Result<()> {
+        self.exec_argv(&["chmod", &format!("{mode:o}"), &path.to_string_lossy()])
+    }
+
     fn read_file(&self, path: &Path) -> io::Result<String> {
         let params = hc_proto::file::FileReadParams {
             on: Some(self.machine.clone()),
@@ -394,10 +455,10 @@ impl MachineDriver for HcRemoteDriver {
 }
 
 impl HcRemoteDriver {
-    /// One `machine.exec{on}` of `argv`, its exit code checked — the
-    /// `mkdir`/`chmod` steps behind the file methods. A nonzero exit or a
-    /// timeout is an `io::Error`.
-    fn exec_argv(&self, argv: &[&str]) -> io::Result<()> {
+    /// One `machine.exec{on}` of `argv`, its exit code checked and UTF-8
+    /// stdout returned. Nonzero exit, timeout, truncation, or invalid
+    /// output is an `io::Error`.
+    fn exec_stdout(&self, argv: &[&str]) -> io::Result<String> {
         let params = hc_proto::exec::ExecParams {
             on: Some(self.machine.clone()),
             argv: argv.iter().map(|a| a.to_string()).collect(),
@@ -409,7 +470,20 @@ impl HcRemoteDriver {
                 "{} timed out on the machine",
                 argv[0]
             ))),
-            Ok(out) if out.code.unwrap_or(-1) == 0 => Ok(()),
+            Ok(out) if out.code.unwrap_or(-1) == 0 => {
+                if out.truncated {
+                    return Err(io::Error::other(format!(
+                        "{} stdout truncated on the machine",
+                        argv[0]
+                    )));
+                }
+                out.stdout_text().ok_or_else(|| {
+                    io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        format!("{} returned non-UTF-8 stdout on the machine", argv[0]),
+                    )
+                })
+            }
             Ok(out) => Err(io::Error::other(format!(
                 "{} failed on the machine: {}",
                 argv[0],
@@ -417,6 +491,11 @@ impl HcRemoteDriver {
             ))),
             Err(e) => Err(crate::remote_git::file_io(&e)),
         }
+    }
+
+    /// One `machine.exec{on}` of `argv`, discarding stdout.
+    fn exec_argv(&self, argv: &[&str]) -> io::Result<()> {
+        self.exec_stdout(argv).map(|_| ())
     }
 
     /// Probe the machine's shared `backlot` binary (`.../remote/bin/backlot`)
@@ -570,16 +649,7 @@ impl MachineDriver for LocalDriver {
 
     fn write_file_mode(&self, path: &Path, body: &[u8], mode: u32) -> io::Result<()> {
         std::fs::write(path, body)?;
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode))?;
-        }
-        #[cfg(not(unix))]
-        {
-            let _ = mode;
-        }
-        Ok(())
+        set_path_mode(path, mode)
     }
 
     fn write_executable(&self, path: &Path, body: &str) -> io::Result<()> {
@@ -600,22 +670,94 @@ impl MachineDriver for LocalDriver {
                 format!("{} does not exist", from.display()),
             ));
         }
-        #[cfg(unix)]
-        {
-            match std::fs::symlink_metadata(to) {
-                Ok(_) => std::fs::remove_file(to)?,
-                Err(e) if e.kind() == io::ErrorKind::NotFound => {}
-                Err(e) => return Err(e),
+        replace_with_symlink(from, to)
+    }
+
+    fn home_dir(&self) -> io::Result<PathBuf> {
+        home_from_env(std::env::var_os("HOME"))
+    }
+
+    fn link_file_if_exists(&self, from: &Path, to: &Path) -> io::Result<bool> {
+        match std::fs::metadata(from) {
+            Ok(_) => {}
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {
+                remove_link_target(to)?;
+                return Ok(false);
             }
-            std::os::unix::fs::symlink(from, to)
+            Err(e) => return Err(e),
         }
-        #[cfg(not(unix))]
-        {
-            std::fs::copy(from, to).map(|_| ())
+        if let Some(parent) = to.parent().filter(|p| !p.as_os_str().is_empty()) {
+            std::fs::create_dir_all(parent)?;
         }
+        replace_with_symlink(from, to)?;
+        Ok(true)
+    }
+
+    fn set_dir_mode(&self, path: &Path, mode: u32) -> io::Result<()> {
+        set_path_mode(path, mode)
     }
 
     fn read_file(&self, path: &Path) -> io::Result<String> {
         std::fs::read_to_string(path)
     }
 }
+
+#[allow(dead_code)] // used by LocalDriver::home_dir and its unit tests
+fn home_from_env(value: Option<std::ffi::OsString>) -> io::Result<PathBuf> {
+    match value {
+        Some(home) if !home.is_empty() => Ok(PathBuf::from(home)),
+        _ => Err(io::Error::new(
+            io::ErrorKind::NotFound,
+            "HOME is unset or empty",
+        )),
+    }
+}
+
+fn set_path_mode(path: &Path, mode: u32) -> io::Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode))?;
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (path, mode);
+    }
+    Ok(())
+}
+
+fn remove_link_target(to: &Path) -> io::Result<()> {
+    #[cfg(unix)]
+    {
+        match std::fs::symlink_metadata(to) {
+            Ok(_) => std::fs::remove_file(to)?,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+            Err(e) => return Err(e),
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        match std::fs::remove_file(to) {
+            Ok(()) => {}
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(())
+}
+
+fn replace_with_symlink(from: &Path, to: &Path) -> io::Result<()> {
+    #[cfg(unix)]
+    {
+        remove_link_target(to)?;
+        std::os::unix::fs::symlink(from, to)
+    }
+    #[cfg(not(unix))]
+    {
+        std::fs::copy(from, to).map(|_| ())
+    }
+}
+
+#[cfg(test)]
+#[path = "driver_tests.rs"]
+mod tests;

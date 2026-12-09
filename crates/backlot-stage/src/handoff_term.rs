@@ -299,6 +299,15 @@ fn screen_error_line(term: &LiveTerminal, screen: &str) -> Option<String> {
         .map(|l| l.chars().take(160).collect())
 }
 
+fn redirect_hook_signals(hook_content: &mut String, signals: &mut PathBuf, cand_sig: &Path) {
+    let old = signals.to_string_lossy().into_owned();
+    let new = cand_sig.to_string_lossy().into_owned();
+    let old_line = format!("signals={}\n", crate::runners::claude::sh_quote(&old));
+    let new_line = format!("signals={}\n", crate::runners::claude::sh_quote(&new));
+    *hook_content = hook_content.replace(&old_line, &new_line);
+    *signals = cand_sig.to_path_buf();
+}
+
 /// Redirect candidate hook/signals/cursor state away from live Hollywood (§2.3.2).
 pub(crate) fn apply_handoff_isolation(
     launch: &mut Launch,
@@ -343,10 +352,11 @@ pub(crate) fn apply_handoff_isolation(
             }
             Prep::Omp(_) => {}
             Prep::Cline(p) => {
-                let old = p.signals.to_string_lossy().into_owned();
-                let new = cand_sig.to_string_lossy().into_owned();
-                p.hook_content = p.hook_content.replace(&old, &new);
-                p.signals = cand_sig.clone();
+                redirect_hook_signals(&mut p.hook_content, &mut p.signals, &cand_sig);
+                sig_used = true;
+            }
+            Prep::Pi(p) => {
+                redirect_hook_signals(&mut p.hook_content, &mut p.signals, &cand_sig);
                 sig_used = true;
             }
             Prep::Cursor(p) => {

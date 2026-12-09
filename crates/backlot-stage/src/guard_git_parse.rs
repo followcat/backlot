@@ -250,3 +250,103 @@ pub(crate) fn rebuild_global_prefix(parsed: &GitParsed) -> Vec<String> {
     }
     out
 }
+
+/// Option-arity-aware read-only check for `git branch` arguments.
+pub(super) fn is_read_only_git_branch(args: &[String]) -> bool {
+    let mut has_list = false;
+    let mut has_show_current = false;
+    let mut pos = 0usize;
+    let mut after_dd = false;
+    let mut i = 0;
+    while i < args.len() {
+        let a = args[i].as_str();
+        if after_dd {
+            pos += 1;
+            i += 1;
+            continue;
+        }
+        if a == "--" {
+            after_dd = true;
+            i += 1;
+            continue;
+        }
+        if !a.starts_with('-') || a == "-" {
+            pos += 1;
+            i += 1;
+            continue;
+        }
+        if !a.starts_with("--") {
+            for c in a[1..].chars() {
+                if c == 'l' {
+                    has_list = true;
+                } else if !matches!(c, 'a' | 'r' | 'v' | 'i' | 'q') {
+                    return false;
+                }
+            }
+            i += 1;
+            continue;
+        }
+        let flag = a.split_once('=').map_or(a, |(k, _)| k);
+        if flag == "--list" {
+            has_list = true;
+            i += 1;
+            continue;
+        }
+        if flag == "--show-current" {
+            has_show_current = true;
+            i += 1;
+            continue;
+        }
+        if !a.contains('=') && matches!(flag, "--sort" | "--format" | "--points-at") {
+            let Some(next) = args.get(i + 1) else {
+                return false;
+            };
+            if next == "--" {
+                return false;
+            }
+            i += 2;
+            continue;
+        }
+        if !a.contains('=')
+            && matches!(
+                flag,
+                "--contains" | "--no-contains" | "--merged" | "--no-merged"
+            )
+        {
+            if let Some(next) = args.get(i + 1) {
+                if next.starts_with('-') {
+                    return false;
+                }
+                i += 2;
+                continue;
+            }
+            i += 1;
+            continue;
+        }
+        if !matches!(
+            flag,
+            "--all"
+                | "--remotes"
+                | "--verbose"
+                | "--ignore-case"
+                | "--no-abbrev"
+                | "--abbrev"
+                | "--column"
+                | "--no-column"
+                | "--color"
+                | "--no-color"
+                | "--quiet"
+                | "--sort"
+                | "--format"
+                | "--points-at"
+                | "--contains"
+                | "--no-contains"
+                | "--merged"
+                | "--no-merged"
+        ) {
+            return false;
+        }
+        i += 1;
+    }
+    (!has_show_current || (pos == 0 && !has_list)) && (has_list || pos == 0)
+}

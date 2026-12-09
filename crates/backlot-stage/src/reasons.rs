@@ -15,6 +15,8 @@ pub(crate) use crate::runners::cursor::XDG_CONFIG_HOME_SET;
 pub use crate::runners::cursor::{CURSOR_DIR_OPEN, CURSOR_PREP_FAILED};
 #[cfg(test)]
 pub use crate::runners::devin::DEVIN_PREP_FAILED;
+#[cfg(test)]
+pub use crate::runners::pi::PI_PREP_FAILED;
 /// The repo already tracks a runner's hook config file, so hooks were left off.
 pub const HOOKS_UNAVAILABLE: &str = "hooks unavailable";
 #[cfg(test)]
@@ -76,6 +78,7 @@ pub const ALL: &[&str] = &[
     CLINE_PREP_FAILED,
     AGY_PREP_FAILED,
     DEVIN_PREP_FAILED,
+    PI_PREP_FAILED,
     MODEL_NOT_SUPPORTED,
     EFFORT_NOT_SUPPORTED,
     OWED,

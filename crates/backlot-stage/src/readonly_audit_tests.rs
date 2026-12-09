@@ -30,10 +30,10 @@ fn runner_id(runner: &str, profile: &str) -> ActorIdentity {
     ActorIdentity {
         runner: runner.into(),
         runner_version: None,
-        model: if runner == "cline" {
-            "cline-pass/sonnet"
-        } else {
-            "m"
+        model: match runner {
+            "cline" => "cline-pass/sonnet",
+            "pi" => "opendesign/deepseek-v4.1-flash-eco",
+            _ => "m",
         }
         .into(),
         effort: (!matches!(runner, "cursor" | "cmd" | "opencode" | "devin")).then(|| "high".into()),

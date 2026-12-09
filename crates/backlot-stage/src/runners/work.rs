@@ -248,6 +248,35 @@ pub(crate) fn omp_working(screen: &str) -> bool {
         .any(|line| line.trim_start().starts_with("⎋ ") && line.trim().len() > "⎋ ".len())
 }
 
+/// pi 1.8.0's mid-turn loader row above the composer divider, measured
+/// live on 2026-12-08 (`── <braille U+2800..=U+28FF> Working ──...`).
+pub(crate) fn pi_working(screen: &str) -> bool {
+    screen.lines().any(pi_loader_line)
+}
+
+fn pi_loader_line(line: &str) -> bool {
+    let t = line.trim();
+    let after_left = t.trim_start_matches('─');
+    if after_left.len() == t.len() || !after_left.starts_with(' ') {
+        return false;
+    }
+    let mut chars = after_left.trim_start().chars();
+    let Some(spinner) = chars.next() else {
+        return false;
+    };
+    if !('\u{2800}'..='\u{28ff}').contains(&spinner) {
+        return false;
+    }
+    let Some(after_label) = chars.as_str().strip_prefix(" Working") else {
+        return false;
+    };
+    if !after_label.starts_with(' ') {
+        return false;
+    }
+    let right_rule = after_label.trim_start_matches(' ');
+    !right_rule.is_empty() && right_rule.chars().all(|c| c == '─')
+}
+
 /// The runner's screen reads as mid-turn.
 fn working(runner: &str, screen: &str) -> bool {
     match runner {
@@ -271,6 +300,9 @@ fn working(runner: &str, screen: &str) -> bool {
         // omp's status row: `⎋ Working…` while the model streams,
         // `⎋ Running <label>` during a tool (measured on 19.4.1).
         "omp" => omp_working(screen),
+        // pi 1.8.0's loader bar (`── ⠹ Working ──...`), measured live alongside
+        // native `PI_PROGRAM_STATUS=1`.
+        "pi" => pi_working(screen),
         "fake" => fake_state(screen) == Some(Work::Working),
         _ => false,
     }

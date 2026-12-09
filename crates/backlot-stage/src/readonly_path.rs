@@ -5,6 +5,7 @@ use std::path::{Component, Path, PathBuf};
 /// A glob whose expansion is larger than this is refused rather than
 /// making a pre-tool hook enumerate unbounded output.
 const GLOB_MATCH_CAP: usize = 2048;
+const MAX_SYMLINK_HOPS: usize = 40;
 
 fn expand_tilde(arg: &str, home: Option<&Path>) -> Result<PathBuf, &'static str> {
     if arg == "~" || arg.starts_with("~/") {
@@ -22,14 +23,18 @@ fn expand_tilde(arg: &str, home: Option<&Path>) -> Result<PathBuf, &'static str>
 }
 
 /// Resolve `path` component by component. Every existing prefix is
-/// canonicalized, so a symlink is compared by its target; a missing
-/// tail is compared against its deepest existing parent.
-pub(crate) fn resolve_path(path: &Path) -> PathBuf {
-    let mut cur = if path.is_absolute() {
-        PathBuf::from("/")
-    } else {
-        return path.to_path_buf();
-    };
+/// canonicalized, so a symlink is compared by its target; dangling
+/// symlinks follow their link target (bounded by [`MAX_SYMLINK_HOPS`]),
+/// and a missing tail is compared against its deepest existing parent.
+pub(crate) fn resolve_path(path: &Path) -> Result<PathBuf, &'static str> {
+    resolve_with_hops(path, 0)
+}
+
+fn resolve_with_hops(path: &Path, hops: usize) -> Result<PathBuf, &'static str> {
+    if !path.is_absolute() {
+        return Ok(path.to_path_buf());
+    }
+    let mut cur = PathBuf::from("/");
     let mut missing = false;
     for comp in path.components() {
         match comp {
@@ -37,32 +42,75 @@ pub(crate) fn resolve_path(path: &Path) -> PathBuf {
             Component::ParentDir => {
                 if missing {
                     cur.pop();
+                    if cur.symlink_metadata().is_ok() {
+                        cur = cur
+                            .canonicalize()
+                            .map_err(|_| "parent path cannot be canonicalized")?;
+                        missing = false;
+                    }
                 } else {
                     cur.push("..");
-                    if cur.exists() {
-                        cur = cur.canonicalize().unwrap_or_else(|_| cur.clone());
-                    } else {
-                        cur.pop();
-                        cur.pop();
-                        missing = true;
+                    match cur.canonicalize() {
+                        Ok(real) => cur = real,
+                        Err(_) if cur.symlink_metadata().is_ok() => {
+                            return Err("parent path cannot be canonicalized");
+                        }
+                        Err(_) => {
+                            cur.pop();
+                            cur.pop();
+                            missing = true;
+                        }
                     }
                 }
             }
             Component::Normal(part) => {
                 cur.push(part);
-                if !missing && cur.exists() {
-                    cur = cur.canonicalize().unwrap_or_else(|_| cur.clone());
-                } else {
-                    missing = true;
+                if !missing {
+                    match std::fs::symlink_metadata(&cur) {
+                        Ok(meta) if meta.file_type().is_symlink() => {
+                            if hops >= MAX_SYMLINK_HOPS {
+                                return Err("too many symlink hops");
+                            }
+                            let target =
+                                std::fs::read_link(&cur).map_err(|_| "symlink cannot be read")?;
+                            let joined = if target.is_absolute() {
+                                target
+                            } else {
+                                cur.parent().unwrap_or(Path::new("/")).join(target)
+                            };
+                            cur = resolve_with_hops(&joined, hops + 1)?;
+                            if std::fs::symlink_metadata(&cur).is_err() {
+                                missing = true;
+                            }
+                        }
+                        Ok(_) => {
+                            cur = cur
+                                .canonicalize()
+                                .map_err(|_| "path cannot be canonicalized")?;
+                        }
+                        Err(err)
+                            if matches!(
+                                err.kind(),
+                                std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+                            ) =>
+                        {
+                            missing = true;
+                        }
+                        Err(_) => return Err("path metadata cannot be checked"),
+                    }
                 }
             }
             Component::Prefix(_) => {}
         }
     }
-    cur
+    Ok(cur)
 }
 
-fn resolve_arg(arg: &str, cwd: &Path, home: Option<&Path>) -> Result<PathBuf, &'static str> {
+pub(crate) fn resolve_arg(
+    arg: &str,
+    cwd: &Path,
+    home: Option<&Path>,
+) -> Result<PathBuf, &'static str> {
     if arg.is_empty() || arg.contains('\0') {
         return Err("an empty or NUL path cannot be checked");
     }
@@ -75,10 +123,10 @@ fn resolve_arg(arg: &str, cwd: &Path, home: Option<&Path>) -> Result<PathBuf, &'
     if !joined.is_absolute() {
         return Err("a relative path cannot be checked");
     }
-    Ok(resolve_path(&joined))
+    resolve_path(&joined)
 }
 
-fn canonical_root(root: &Path) -> PathBuf {
+fn canonical_root(root: &Path) -> Result<PathBuf, &'static str> {
     let absolute = if root.is_absolute() {
         root.to_path_buf()
     } else {
@@ -91,7 +139,9 @@ fn canonical_root(root: &Path) -> PathBuf {
 
 fn inside_roots(path: &Path, roots: &[PathBuf]) -> bool {
     roots.iter().any(|root| {
-        let root = canonical_root(root);
+        let Ok(root) = canonical_root(root) else {
+            return false;
+        };
         path == root || path.starts_with(root)
     })
 }
@@ -107,15 +157,39 @@ fn check_resolved(resolved: &Path, roots: &[PathBuf]) -> Result<(), &'static str
     }
 }
 
-fn globbed(word: &str) -> bool {
+pub(crate) fn globbed(word: &str) -> bool {
     word.bytes().any(|b| matches!(b, b'*' | b'?' | b'['))
+}
+
+fn has_posix_bracket_class(pattern: &str) -> bool {
+    pattern.contains("[:") || pattern.contains("[.") || pattern.contains("[=")
+}
+
+fn has_unsafe_bracket_glob(arg: &str) -> bool {
+    arg.split('/').any(|comp| {
+        if !comp.contains('[') {
+            return false;
+        }
+        if comp.contains('\\') {
+            return true;
+        }
+        let open = comp.matches('[').count();
+        let close = comp.matches(']').count();
+        if open > 1 || close > 1 || open != close {
+            return true;
+        }
+        match (comp.find('['), comp.find(']')) {
+            (Some(o), Some(c)) => c <= o + 1,
+            _ => true,
+        }
+    })
 }
 
 /// Match one pathname component against a glob component. `*` and `?`
 /// keep shell meaning. A bracket expression is deliberately widened to
 /// any one character: that can check extra paths, never fewer, when the
 /// exact class grammar is not needed for a conservative permission proof.
-fn wildcard_match(pattern: &str, name: &str) -> bool {
+fn wildcard_match_mode(pattern: &str, name: &str, bracket_any: bool) -> bool {
     #[derive(Clone, Copy, PartialEq, Eq)]
     enum Token {
         Star,
@@ -129,10 +203,20 @@ fn wildcard_match(pattern: &str, name: &str) -> bool {
         match chars[i] {
             '*' => tokens.push(Token::Star),
             '?' => tokens.push(Token::Any),
-            '[' => {
+            '[' if bracket_any => {
                 let mut end = i + 1;
-                while end < chars.len() && chars[end] != ']' {
+                if matches!(chars.get(end), Some('!' | '^')) {
                     end += 1;
+                }
+                if chars.get(end) == Some(&']') {
+                    end += 1;
+                }
+                while end < chars.len() && chars[end] != ']' {
+                    if chars[end] == '\\' {
+                        end += 2.min(chars.len() - end);
+                    } else {
+                        end += 1;
+                    }
                 }
                 tokens.push(Token::Any);
                 if end < chars.len() {
@@ -167,6 +251,10 @@ fn wildcard_match(pattern: &str, name: &str) -> bool {
     p == tokens.len()
 }
 
+fn wildcard_match(pattern: &str, name: &str) -> bool {
+    wildcard_match_mode(pattern, name, true) || wildcard_match_mode(pattern, name, false)
+}
+
 /// Expand one glob component at a time. Shell globbing only reads
 /// directory names here; every resulting path is still canonicalized and
 /// root-checked by the caller. An unreadable existing directory is a
@@ -197,19 +285,35 @@ fn expand_glob(
                 }
                 let mut next = Vec::new();
                 for base in &bases {
+                    if base.symlink_metadata().is_ok() {
+                        check_resolved(&resolve_path(base)?, roots)?;
+                    }
                     if !base.exists() {
                         continue;
                     }
-                    check_resolved(&resolve_path(base), roots)?;
                     let entries =
                         std::fs::read_dir(base).map_err(|_| "a glob directory cannot be read")?;
                     for entry in entries {
                         let entry = entry.map_err(|_| "a glob directory entry cannot be read")?;
                         let name = entry.file_name();
-                        if wildcard_match(&pattern, &name.to_string_lossy()) {
+                        let name_str = name.to_string_lossy();
+                        if name_str.starts_with('.') && !pattern.starts_with('.') {
+                            continue;
+                        }
+                        if wildcard_match(&pattern, &name_str) {
                             next.push(base.join(&name));
                             if next.len() > GLOB_MATCH_CAP {
                                 return Err("a glob expands too broadly to check");
+                            }
+                        }
+                    }
+                    if pattern.starts_with('.') {
+                        for special in [".", ".."] {
+                            if wildcard_match(&pattern, special) {
+                                next.push(base.join(special));
+                                if next.len() > GLOB_MATCH_CAP {
+                                    return Err("a glob expands too broadly to check");
+                                }
                             }
                         }
                     }
@@ -229,7 +333,7 @@ pub(crate) fn check_cwd(cwd: &Path, roots: &[PathBuf]) -> Result<(), &'static st
     if !cwd.is_absolute() {
         return Err("the command cwd is not absolute");
     }
-    let resolved = resolve_path(cwd);
+    let resolved = resolve_path(cwd)?;
     if crate::permit_cmd::secret_path(&resolved) {
         return Err("the command cwd names a secret");
     }
@@ -255,15 +359,18 @@ pub(crate) fn check_path(
         return Err("brace expansion cannot be checked literally");
     }
     if globbed(arg) {
-        let matches = expand_glob(arg, cwd, roots, home)?;
-        if !matches.is_empty() {
-            for path in matches {
-                check_resolved(&resolve_path(&path), roots)?;
-            }
-            return Ok(());
+        if has_posix_bracket_class(arg) {
+            return Err("POSIX bracket class globs cannot be checked");
         }
-        // No match: the shell passes the pattern through literally, so
-        // the literal spelling is the path to check.
+        if has_unsafe_bracket_glob(arg) {
+            return Err("escaped or unbalanced bracket globs cannot be checked");
+        }
+        let matches = expand_glob(arg, cwd, roots, home)?;
+        for path in matches {
+            check_resolved(&resolve_path(&path)?, roots)?;
+        }
+        // Also check the literal spelling: a glob that matches benign files
+        // can coexist with a quoted literal symlink of the same pattern name.
     }
     let resolved = resolve_arg(arg, cwd, home)?;
     check_resolved(&resolved, roots)

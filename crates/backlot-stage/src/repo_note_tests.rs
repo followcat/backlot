@@ -572,7 +572,7 @@ fn repo_note_show_remove_user_only_and_injects_only_when_present_for_director_an
 
     // Every runner sees `<studio_dir>` directly; no runner plan contains `<state_dir>/repo-notes/`.
     let sdir_str = sdir.to_string_lossy().into_owned();
-    let stage_env = std::collections::BTreeMap::new();
+    let stage_env = std::collections::BTreeMap::from([("HOME".into(), "/home/user".into())]);
     let launch_ctx = crate::runners::LaunchCtx {
         terminal: "bl-acme-shop-director",
         cwd: &repo_str,
@@ -587,18 +587,18 @@ fn repo_note_show_remove_user_only_and_injects_only_when_present_for_director_an
         compact_tokens: None,
     };
     for runner in [
-        "claude", "cmd", "cursor", "cline", "devin", "agy", "codex", "opencode", "fake",
+        "claude", "cmd", "cursor", "cline", "pi", "devin", "agy", "codex", "opencode", "fake",
     ] {
-        let model = if runner == "cline" {
-            "cline-pass/m"
-        } else {
-            "m"
+        let model = match runner {
+            "cline" => "cline-pass/m",
+            "pi" => "opendesign/deepseek-v4.1-flash-eco",
+            _ => "m",
         };
         let id = ActorIdentity {
             runner: runner.into(),
             runner_version: None,
             model: model.into(),
-            effort: None,
+            effort: (runner == "pi").then(|| "high".into()),
             permission_profile: "standard".into(),
         };
         let launch = crate::runners::plan(&id, &launch_ctx).unwrap();

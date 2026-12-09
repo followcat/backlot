@@ -108,7 +108,7 @@ pub(crate) fn limited(
         }
         if status.state == "error" {
             let msg = status.msg.to_lowercase();
-            if limit_text(&msg) {
+            if error_msg_limited(&msg) {
                 let delta =
                     parse::parse_wait(&msg, now_ms).or_else(|| parse_screen_delta(screen, now_ms));
                 let escalates = long_limit(&msg) || long_limit(tail);
@@ -252,6 +252,30 @@ fn limit_text(screen: &str) -> bool {
     lower.lines().any(limit_line)
 }
 
+fn error_msg_limited(msg: &str) -> bool {
+    limit_text(msg) || has_http_429(msg)
+}
+
+/// Whether structured error text carries HTTP status `429` as a
+/// standalone token (never preceded by `[A-Za-z0-9.]` or followed by
+/// `[A-Za-z0-9]`).
+fn has_http_429(msg: &str) -> bool {
+    let bytes = msg.as_bytes();
+    let mut offset = 0;
+    while let Some(rel) = msg[offset..].find("429") {
+        let start = offset + rel;
+        let end = start + 3;
+        let prev_ok =
+            start == 0 || (!bytes[start - 1].is_ascii_alphanumeric() && bytes[start - 1] != b'.');
+        let next_ok = end == bytes.len() || !bytes[end].is_ascii_alphanumeric();
+        if prev_ok && next_ok {
+            return true;
+        }
+        offset = start + 1;
+    }
+    false
+}
+
 /// Unclamped parsed wait delta from the freshest limit line on `text`.
 fn parse_screen_delta(text: &str, now_ms: u64) -> Option<u64> {
     let lower = text.to_lowercase();
@@ -272,7 +296,7 @@ pub(crate) fn anchored_reset(term: &LiveTerminal, screen: &str, now_ms: u64) -> 
         && status.state == "error"
     {
         let msg = status.msg.to_lowercase();
-        if limit_text(&msg) {
+        if error_msg_limited(&msg) {
             return parse::has_anchored_reset(&msg, now_ms) || screen_anchored;
         }
         if limit_text(tail) {

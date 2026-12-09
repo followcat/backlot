@@ -122,9 +122,12 @@ fn claude_settings_deny_ask_user_question_and_no_runner_uses_plan_mode() {
     assert!(json["hooks"].is_object(), "{json}");
 
     // None of the adapters start a role in an interactive plan mode.
+    let mut all_env = env.clone();
+    all_env.insert("HOME".into(), "/home/user".into());
     for caps in backlot_model::caps::ALL {
         let model = match caps.name {
             "cline" => "cline-pass/sonnet",
+            "pi" => pi::MODELS[0],
             _ => "m",
         };
         let effort = match caps.effort {
@@ -138,7 +141,7 @@ fn claude_settings_deny_ask_user_question_and_no_runner_uses_plan_mode() {
             effort,
             permission_profile: "standard".into(),
         };
-        let launch = plan(&id, &ctx(&env, Some("hi"), None)).unwrap();
+        let launch = plan(&id, &ctx(&all_env, Some("hi"), None)).unwrap();
         assert!(
             !launch.argv.iter().any(|a| a == "plan"),
             "{} launches in plan mode: {:?}",
@@ -844,9 +847,13 @@ fn cmd_hollywood_add_dir_is_the_studios_dir() {
 fn an_unknown_profile_refuses_every_runner() {
     let env = BTreeMap::new();
     for runner in [
-        "claude", "codex", "devin", "opencode", "cursor", "cmd", "cline",
+        "claude", "codex", "devin", "opencode", "cursor", "cmd", "cline", "omp", "pi",
     ] {
-        let e = plan(&actor(runner, "nowhere"), &ctx(&env, None, None)).unwrap_err();
+        let mut id = actor(runner, "nowhere");
+        if runner == "pi" {
+            id.model = pi::MODELS[0].into();
+        }
+        let e = plan(&id, &ctx(&env, None, None)).unwrap_err();
         assert_eq!(e.reason, PROFILE_NOT_SUPPORTED, "{runner}");
         assert!(e.detail.contains("nowhere"), "{e:?}");
     }
@@ -855,7 +862,7 @@ fn an_unknown_profile_refuses_every_runner() {
 /// `session_in_argv` reads the chosen id back off a live terminal.
 #[test]
 fn session_ids_read_back_from_argv() {
-    let env = BTreeMap::new();
+    let env = BTreeMap::from([("HOME".into(), "/home/user".into())]);
     let l = plan(&actor("claude", "standard"), &ctx(&env, None, None)).unwrap();
     assert_eq!(session_in_argv("claude", &l.argv), l.session_id());
     // A resume id reads back too, through `-r`.
@@ -864,6 +871,14 @@ fn session_ids_read_back_from_argv() {
     assert_eq!(session_in_argv("claude", &l.argv).as_deref(), Some("old-1"));
     let l = plan(&actor("opencode", "standard"), &ctx(&env, None, None)).unwrap();
     assert_eq!(session_in_argv("opencode", &l.argv), l.session_id());
+    let pi_id = ActorIdentity {
+        model: pi::MODELS[0].into(),
+        ..actor("pi", "standard")
+    };
+    let l = plan(&pi_id, &ctx(&env, None, None)).unwrap();
+    assert_eq!(session_in_argv("pi", &l.argv), l.session_id());
+    let l = plan(&pi_id, &ctx(&env, None, Some("old-1"))).unwrap();
+    assert_eq!(session_in_argv("pi", &l.argv).as_deref(), Some("old-1"));
     // Runners that do not choose give nothing.
     assert_eq!(session_in_argv("codex", &["codex".into()]), None);
 }
@@ -1044,6 +1059,22 @@ fn hollywood_launch_pre_allows_read_commands_and_studios_reads() {
             );
         }
 
+        // pi: pi-hook.sh carries every overseer command.
+        let pi_id = ActorIdentity {
+            model: pi::MODELS[0].into(),
+            ..actor("pi", "standard")
+        };
+        let pi_launch = plan(&pi_id, &hctx).unwrap();
+        let Some(Prep::Pi(pi_prep)) = pi_launch.prep else {
+            panic!("pi prep");
+        };
+        for cmd in claude::hollywood_commands() {
+            assert!(
+                pi_prep.hook_content.contains(cmd),
+                "pi hook missing `{cmd}`"
+            );
+        }
+
         // devin: Exec(<cmd>) in permissions.allow + smart mode.
         let dv = plan(&actor("devin", "standard"), &hctx).unwrap();
         assert!(
@@ -1219,7 +1250,9 @@ fn compaction_thresholds_reach_codex_claude_and_ignore_unsupported() {
         Some("75")
     );
 
-    // Unsupported runners (`devin`, `opencode`, `cursor`, `cmd`, `cline`, `fake`) are no-ops.
+    // Unsupported runners (`devin`, `opencode`, `cursor`, `cmd`, `cline`, `omp`, `pi`, `fake`) are no-ops.
+    let mut non_compact_env = env.clone();
+    non_compact_env.insert("HOME".into(), "/home/user".into());
     for caps in backlot_model::caps::ALL
         .iter()
         .filter(|c| !c.supports_compaction())
@@ -1229,6 +1262,7 @@ fn compaction_thresholds_reach_codex_claude_and_ignore_unsupported() {
             runner_version: None,
             model: match caps.name {
                 "cline" => "cline-pass/m".into(),
+                "pi" => pi::MODELS[0].into(),
                 _ => "m".into(),
             },
             effort: match caps.effort {
@@ -1241,7 +1275,7 @@ fn compaction_thresholds_reach_codex_claude_and_ignore_unsupported() {
             &id,
             &LaunchCtx {
                 compact_tokens: Some(150_000),
-                ..role_ctx(&env, "actor-t1-c1", None, None, &[])
+                ..role_ctx(&non_compact_env, "actor-t1-c1", None, None, &[])
             },
         )
         .unwrap();

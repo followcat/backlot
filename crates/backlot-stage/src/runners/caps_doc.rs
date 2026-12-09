@@ -181,6 +181,10 @@ fn approval_note(runner: &str) -> &'static str {
             "No key is sent — the `--config` overlay auto-allows or denies bash before a prompt; \
              a `tools.approval` prompt does not appear in this table"
         }
+        "pi" => {
+            "No key is sent — `pi-guard.js` intercepts `tool_call` and `user_bash` before execution \
+             and delegates to `pi-hook.sh`, so no approval prompt appears in the terminal"
+        }
         _ => "—",
     }
 }

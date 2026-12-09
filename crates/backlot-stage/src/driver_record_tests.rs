@@ -189,5 +189,7 @@ fn live_terminal(name: &str, address: &str, dir: &Path) -> LiveTerminal {
 mod git_tests;
 #[path = "driver_record/recorder.rs"]
 mod recorder;
+#[path = "driver_record/recorder_tests.rs"]
+mod recorder_tests;
 #[path = "driver_record/terminal.rs"]
 mod terminal_tests;

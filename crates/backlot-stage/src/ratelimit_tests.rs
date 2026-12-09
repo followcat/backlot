@@ -398,3 +398,52 @@ fn five_hour_and_weekly_classify_window_and_format_day_beyond_24h() {
     assert_eq!(unknown.reset_at_ms, None);
     assert_eq!(unknown.retry_wait_ms, DEFAULT_WAIT_MS);
 }
+
+#[test]
+fn bounded_http_429_is_detected_only_on_error_status_msg() {
+    for msg in [
+        "HTTP 429",
+        "429",
+        "(429)",
+        "429:",
+        "status=429",
+        "id429; HTTP 429",
+    ] {
+        let hit = limited(&err(msg), "", Work::Waiting, NOON)
+            .unwrap_or_else(|| panic!("expected limit hit for error msg {msg:?}"));
+        assert_eq!(hit.retry_wait_ms, DEFAULT_WAIT_MS, "{msg:?}");
+        assert_eq!(hit.window, QuotaWindow::Unknown, "{msg:?}");
+    }
+
+    // Embedded digits / version strings in status.msg are ignored.
+    for non_limit in ["v0.429", "4290", "id429", "429ms"] {
+        assert_eq!(
+            limited(&err(non_limit), "", Work::Waiting, NOON),
+            None,
+            "unexpected limit hit for {non_limit:?}"
+        );
+    }
+
+    // Bare 429 on screen alone or on non-error status does not trigger a limit.
+    assert_eq!(
+        limited(&err("denied"), "HTTP 429", Work::Waiting, NOON),
+        None
+    );
+    assert_eq!(
+        limited(&reporting("waiting"), "HTTP 429", Work::Waiting, NOON),
+        None
+    );
+    assert_eq!(
+        limited(&LiveTerminal::default(), "429", Work::Waiting, NOON),
+        None
+    );
+    let working_429 = LiveTerminal {
+        status: Some(Status {
+            state: "working".into(),
+            msg: "HTTP 429".into(),
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    assert_eq!(limited(&working_429, "", Work::Working, NOON), None);
+}

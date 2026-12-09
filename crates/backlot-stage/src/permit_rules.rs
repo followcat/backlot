@@ -218,7 +218,12 @@ pub(crate) fn exec_action(prog: &str, args: &[String]) -> bool {
                 || a.starts_with("--exec=")
                 || a.starts_with("--exec-batch=")
         }),
-        "rg" => args.iter().any(|a| a == "--pre" || a.starts_with("--pre=")),
+        "rg" => args.iter().any(|a| {
+            a == "--pre"
+                || a.starts_with("--pre=")
+                || a == "--hostname-bin"
+                || a.starts_with("--hostname-bin=")
+        }),
         "sort" => args.iter().any(|a| {
             a == "--compress-program"
                 || a.starts_with("--compress-program=")

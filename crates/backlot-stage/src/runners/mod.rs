@@ -34,6 +34,10 @@ mod normalise_strip;
 mod normalise_strip_tests;
 pub mod omp;
 pub mod opencode;
+pub mod pi;
+mod pi_guard;
+mod pi_guard_filter;
+mod pi_hook;
 mod probe;
 pub(crate) mod prompt;
 pub(crate) mod resolve;
@@ -106,7 +110,7 @@ pub(crate) fn native_read_only() -> impl Iterator<Item = &'static str> {
 /// safe auto mode exists that keeps file writes inside the worktree
 /// (codex under `workspace-write`, opencode).
 pub(crate) const IDENTICAL_WORKTREE_RUNNERS: &[&str] =
-    &["devin", "agy", "cline", "omp", "codex", "opencode"];
+    &["devin", "agy", "cline", "omp", "pi", "codex", "opencode"];
 
 /// Worktree-scoped shell command stems pre-allowed in `"worktree"` for
 /// runners whose matcher splits compound commands per segment:
@@ -192,6 +196,8 @@ pub enum Prep {
     Cline(cline::ClinePrep),
     /// omp's per-role `--config` overlay and private session tree.
     Omp(omp::OmpPrep),
+    /// pi's per-role `pi-agent`, `pi-sessions`, `pi-hook.sh` and `pi-guard.js`.
+    Pi(pi::PiPrep),
     /// agy's workdir `.agy-settings.<role>.json` and `.agents/hooks.json`.
     Agy(agy::AgyPrep),
     /// devin's workdir `.devin/config.local.json`.
@@ -226,6 +232,7 @@ pub(crate) fn prepare_with(
         Prep::Cmd(p) => cmd::prepare_with(driver, p, backlot),
         Prep::Cline(p) => cline::prepare_with(driver, p).map(|_| None),
         Prep::Omp(p) => omp::prepare_with(driver, p).map(|_| None),
+        Prep::Pi(p) => pi::prepare_with(driver, p).map(|_| None),
         Prep::Agy(p) => agy::prepare_with(driver, p, backlot),
         Prep::Devin(p) => devin::prepare_with(driver, p, backlot),
     }
@@ -241,6 +248,7 @@ pub(crate) fn prep_signals_file(prep: &Prep) -> Option<&std::path::Path> {
         Prep::Cursor(p) => Some(&p.signals),
         Prep::Cline(_) => None,
         Prep::Omp(_) => None,
+        Prep::Pi(_) => None,
     }
 }
 
@@ -269,6 +277,7 @@ pub(crate) fn prep_failed_reason(prep: &Prep) -> &'static str {
         Prep::Cmd(_) => cmd::CMD_PREP_FAILED,
         Prep::Cline(_) => cline::CLINE_PREP_FAILED,
         Prep::Omp(_) => omp::OMP_PREP_FAILED,
+        Prep::Pi(_) => pi::PI_PREP_FAILED,
         Prep::Agy(_) => agy::AGY_PREP_FAILED,
         Prep::Devin(_) => devin::DEVIN_PREP_FAILED,
     }
@@ -540,7 +549,10 @@ pub fn apply_permits(
     if rules.is_empty() && edits.is_empty() && paths.is_empty() {
         return;
     }
-    let clean = |r: &str| !r.contains(['(', ')', ',', '*', '?', '[', ']', '{', '}', '\\']);
+    let clean = |r: &str| {
+        !r.contains(['(', ')', ',', '*', '?', '[', ']', '{', '}', '\\', '`', '$'])
+            && !r.chars().any(char::is_control)
+    };
     let native_shell = |r: &&str| clean(r) && !ledger_only_shell(r);
     match runner {
         "devin" => {
@@ -607,14 +619,25 @@ pub fn apply_permits(
                 value.push_str(&format!(",Edit({path})"));
             }
         }
-        "cline" => {
-            if let Some(Prep::Cline(prep)) = launch.prep.as_mut() {
+        "cline" | "pi" => {
+            let hook_content = match (runner, launch.prep.as_mut()) {
+                ("cline", Some(Prep::Cline(prep))) => Some(&mut prep.hook_content),
+                ("pi", Some(Prep::Pi(prep))) if !prep.readonly => Some(&mut prep.hook_content),
+                _ => None,
+            };
+            if let Some(hook_content) = hook_content {
+                let mut branch = String::from("\"$worktree\"/*");
                 for path in paths.iter().filter(|p| clean(p)) {
-                    let escaped = path.replace('"', "\\\"");
-                    prep.hook_content = prep.hook_content.replace(
-                        "\"$worktree\"/*)",
-                        &format!("\"$worktree\"/*|\"{escaped}\"|\"{escaped}\"/*)"),
-                    );
+                    let trimmed = path.trim_end_matches('/');
+                    if trimmed.is_empty() {
+                        continue;
+                    }
+                    let quoted = claude::sh_quote(trimmed);
+                    branch.push_str(&format!("|{quoted}|{quoted}/*"));
+                }
+                if branch != "\"$worktree\"/*" {
+                    branch.push(')');
+                    *hook_content = hook_content.replace("\"$worktree\"/*)", &branch);
                 }
             }
         }
@@ -634,6 +657,7 @@ pub fn plan(identity: &ActorIdentity, ctx: &LaunchCtx) -> Result<Launch, PlanErr
         "cmd" => cmd::plan(identity, ctx),
         "cline" => cline::plan(identity, ctx),
         "omp" => omp::plan(identity, ctx),
+        "pi" => pi::plan(identity, ctx),
         "agy" => agy::plan(identity, ctx),
         other => Err(PlanError::runner(other, ctx)),
     }
@@ -787,6 +811,20 @@ mod normalise_tests;
 mod omp_tests;
 #[cfg(test)]
 mod permit_apply_tests;
+#[cfg(test)]
+mod pi_guard_bash_hook_tests;
+#[cfg(test)]
+mod pi_guard_filter_tests;
+#[cfg(test)]
+mod pi_guard_loop_tests;
+#[cfg(test)]
+mod pi_guard_result_tests;
+#[cfg(test)]
+mod pi_guard_tests;
+#[cfg(test)]
+mod pi_prep_tests;
+#[cfg(test)]
+mod pi_tests;
 #[cfg(test)]
 mod readonly_tests;
 #[cfg(test)]

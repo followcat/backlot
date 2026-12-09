@@ -71,6 +71,10 @@ fn cmd_cursor_cline_codex_devin_normalise_animated_lines() {
         normalise_screen("devin", "Thinking · 2s (esc twice to interrupt)\n"),
         normalise_screen("devin", "Thinking · 58s (esc twice to interrupt)\n"),
     );
+    assert_eq!(
+        normalise_screen("pi", "── ⠹ Working ────────────────────────────\n"),
+        normalise_screen("pi", "── ⠼ Working ────────────────────────────\n"),
+    );
 }
 
 #[test]
