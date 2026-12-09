@@ -163,6 +163,84 @@ fn format_findings_with_evidence(findings: &[backlot_model::event::Finding]) -> 
         .join("\n")
 }
 
+/// Emit one strictly deduped `supervision-passed` notice to the
+/// task's reviewer when a `Passed` supervision step is still current.
+fn push_supervision_passed_notice(
+    state: &StudioState,
+    dir: &Path,
+    t: &Task,
+    seq: u64,
+    review_sent: &BTreeSet<(u64, &str)>,
+    out: &mut Vec<Notice>,
+) {
+    if review_sent.contains(&(seq, "supervision-passed")) {
+        return;
+    }
+    let superseded = t.deliveries.iter().any(|d| d.seq > seq)
+        || t.reviews.iter().any(|r| r.seq > seq)
+        || t.supervision_events.iter().any(|o| o.seq > seq)
+        || t.state_changes.iter().any(|ch| ch.seq > seq);
+    if superseded {
+        return;
+    }
+    let pass_record = state
+        .tasks
+        .values()
+        .filter(|at| at.audit_for.as_ref().is_some_and(|af| af.task == t.id) || at.id == t.id)
+        .flat_map(|at| at.audit_verdicts.iter().map(move |v| (at, v)))
+        .filter(|(_, v)| v.seq <= seq && v.verdict == AuditVerdict::Pass)
+        .max_by_key(|(_, v)| v.seq);
+    let latest_pass = t
+        .latest_supervision
+        .as_ref()
+        .filter(|o| o.verdict_seq == seq);
+    let delivery_n = latest_pass
+        .map(|o| o.delivery)
+        .or_else(|| {
+            t.reviews
+                .iter()
+                .filter(|r| r.seq < seq)
+                .max_by_key(|r| r.seq)
+                .map(|r| r.delivery)
+        })
+        .or_else(|| {
+            t.deliveries
+                .iter()
+                .filter(|d| d.seq < seq)
+                .max_by_key(|d| d.seq)
+                .map(|d| d.n)
+        })
+        .unwrap_or(1);
+    let audit_note = pass_record
+        .filter(|(at, _)| at.id != t.id)
+        .map(|(at, _)| at.id.as_str())
+        .or_else(|| latest_pass.map(|o| o.audit_task.as_str()))
+        .map(|id| format!(" by `{id}`"))
+        .unwrap_or_default();
+    let report_line = pass_record
+        .map(|(_, v)| v.report.as_str())
+        .or_else(|| latest_pass.map(|o| o.report.as_str()))
+        .filter(|r| !r.is_empty())
+        .map(|r| format!("\n\nAudit report: {}", dir.join(r).display()))
+        .unwrap_or_default();
+
+    out.push(Notice {
+        source_seq: seq,
+        to: reviewer_for(t),
+        label: "supervision-passed",
+        body: format!(
+            "# supervision passed: {} delivery {}\n\nTask `{}` ({}) passed supervision audit{} and is now `{}`.{report_line}\n\nIntegration (`merge`, `rebase`, `cherry-pick`) and dependent casts for `{}` are unblocked.\n",
+            t.id,
+            delivery_n,
+            t.id,
+            t.title,
+            audit_note,
+            backlot_model::hollywood::status_str(t.status),
+            t.id,
+        ),
+    });
+}
+
 /// How one `task.checked` reads in the delivery notice.
 fn outcome(r: &backlot_model::state::CheckedRecord) -> String {
     if r.passed() {
@@ -211,7 +289,12 @@ pub fn owed(state: &StudioState, dir: &Path) -> Vec<Notice> {
         .iter()
         .filter(|m| m.purpose.is_none())
         .filter_map(|m| m.source_seq.and_then(|seq| label(m).map(|l| (seq, l))))
-        .filter(|(_, l)| matches!(*l, "rework" | "at-cap" | "verdict" | "supervision"))
+        .filter(|(_, l)| {
+            matches!(
+                *l,
+                "rework" | "at-cap" | "verdict" | "supervision" | "supervision-passed"
+            )
+        })
         .collect();
     let horizon = crate::verdict_horizon::horizon(state, dir);
     let cap = state.rework_cap();
@@ -319,12 +402,24 @@ pub fn owed(state: &StudioState, dir: &Path) -> Vec<Notice> {
             } else {
                 d.commits.as_str()
             };
+            let delta = (d.n >= 2)
+                .then(|| crate::review_delta::format_rework_delta(state, dir, t, d.n, false))
+                .flatten();
+            let delta_section = delta
+                .as_ref()
+                .map(|r| format!("\n\n{}", r.markdown.trim_end()))
+                .unwrap_or_default();
+            let review_cue = if delta.as_ref().is_some_and(|r| r.director_already_accepted) {
+                "Verify the rework delta and open findings above against the task's acceptance list, then record a verdict with `backlot review`."
+            } else {
+                "Review it against the task's acceptance list and record a verdict with `backlot review`."
+            };
             out.push(Notice {
                 source_seq: d.seq,
                 to: reviewer_for(t),
                 label: "delivered",
                 body: format!(
-                    "# {} delivery {}\n\nTask `{}` was delivered by {} as delivery {}.\n\n- commits: `{}`\n- report: `{}`\n- dispatched under requirement v{}\n\nStage ran:\n{}\n\nThe actor reported: {}\n\nReview it against the task's acceptance list and record a verdict with `backlot review`.\n",
+                    "# {} delivery {}\n\nTask `{}` was delivered by {} as delivery {}.\n\n- commits: `{}`\n- report: `{}`\n- dispatched under requirement v{}\n\nStage ran:\n{}\n\nThe actor reported: {}{}\n\n{}\n",
                     t.id,
                     d.n,
                     t.id,
@@ -335,6 +430,8 @@ pub fn owed(state: &StudioState, dir: &Path) -> Vec<Notice> {
                     d.requirement_version,
                     stage_ran,
                     reported,
+                    delta_section,
+                    review_cue,
                 ),
             });
         }
@@ -416,6 +513,10 @@ pub fn owed(state: &StudioState, dir: &Path) -> Vec<Notice> {
             verdict_notice(&mut out);
         }
         for s in &t.supervision_events {
+            if s.step == SupervisionStep::Passed {
+                push_supervision_passed_notice(state, dir, t, s.seq, &review_sent, &mut out);
+                continue;
+            }
             if !matches!(
                 s.step,
                 SupervisionStep::ChangesRequested | SupervisionStep::DisputeUphold
