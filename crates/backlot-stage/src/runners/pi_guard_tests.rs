@@ -301,7 +301,10 @@ const blocked = [
 ];
 fs.writeFileSync(process.env.DRIVER_OUT, JSON.stringify({{ allowed, blocked }}));"#,
         link_wt.to_string_lossy(),
-        real_wt.to_string_lossy(),
+        // The real worktree as pi's cwd reports it (getcwd is canonical):
+        // under a symlinked TMPDIR (macOS /var, scripts/check-test-tmp.sh)
+        // `real_wt` itself is a third alias the guard rightly refuses.
+        fs::canonicalize(&real_wt).unwrap().to_string_lossy(),
         outside.join("secret.txt").to_string_lossy(),
     );
     let (_, res) = run_loaded_guard(&dir, &guard, &body, &[]);
