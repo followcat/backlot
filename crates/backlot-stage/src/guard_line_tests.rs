@@ -435,3 +435,91 @@ fn shell_nested_prescan_unsafe_tokens_cd_flags_and_multi_sep_git_dir() {
         );
     }
 }
+
+#[test]
+fn shell_append_assign_env_split_bare_cd_and_gitfile_init_refusals() {
+    let gs = crate::guard_git_tests::setup_git_studio(crate::cli_testkit::CAST_TOML);
+    let policy = crate::guard_git_tests::studio_policy(&gs.sdir);
+    let tmp = crate::test_support::TestDir::new("bl-rework-tmp");
+    let mut vars = gs.env.vars.clone();
+    vars.insert("TMPDIR".into(), tmp.path().to_string_lossy().into_owned());
+    let env = Env { vars };
+    let rscratch = gs.role_dir.join("scratch");
+    std::fs::create_dir_all(&rscratch).unwrap();
+
+    let outside = gs.scratch.files.join("line-outside-repo");
+    std::fs::create_dir_all(&outside).unwrap();
+    crate::cli_testkit::git(&outside, &["init", "-b", "main"]);
+    let gf_outside = rscratch.join("gf-outside");
+    std::fs::create_dir_all(&gf_outside).unwrap();
+    std::fs::write(
+        gf_outside.join(".git"),
+        format!("gitdir: {}\n", outside.join(".git").display()),
+    )
+    .unwrap();
+
+    let valid_real = rscratch.join("valid-real");
+    std::fs::create_dir_all(&valid_real).unwrap();
+    crate::cli_testkit::git(&valid_real, &["init", "-b", "main"]);
+    std::fs::write(
+        rscratch.join("valid.gf"),
+        format!("gitdir: {}\n", valid_real.join(".git").display()),
+    )
+    .unwrap();
+
+    let ctx = crate::guard_git::GitContext {
+        role_dir: Some(&gs.role_dir),
+        work_area: Some(&gs.work),
+        repo_root: Some(&gs.repo),
+        ..crate::guard_git::GitContext::bare(&policy, &gs.work, &env)
+    };
+
+    for allow in [
+        r#"FOO+=/tmp && git -C "$ROLE_SCRATCH_DIR/ok-after-other-append" init"#,
+        r#"env -C /tmp git -C "$ROLE_SCRATCH_DIR/ok-after-env-c" init"#,
+        r#"mkdir -p "$ROLE_SCRATCH_DIR/pre-bare.git" && git init --bare "$ROLE_SCRATCH_DIR/pre-bare.git""#,
+        r#"git -C "$ROLE_SCRATCH_DIR/does-not-exist" --git-dir="$ROLE_SCRATCH_DIR/valid.gf" status"#,
+    ] {
+        let m = crate::guard_shell::classify_command_line_with_ctx(allow, &ctx);
+        assert_eq!(
+            m.verdict,
+            GuardVerdict::Allow,
+            "must allow `{allow}`, got {m:?}"
+        );
+    }
+
+    for refuse in [
+        // Append assignments (`+=`) must disable variable expansion cleanly.
+        r#"ROLE_SCRATCH_DIR+=/../../etc && git -C "$ROLE_SCRATCH_DIR" init"#,
+        r#"ROLE_SCRATCH_DIR+=/../../etc; echo $(git -C "$ROLE_SCRATCH_DIR" status)"#,
+        r#"FOO=1 ROLE_SCRATCH_DIR+=/../../etc && git -C "$ROLE_SCRATCH_DIR" init"#,
+        r#"export ROLE_SCRATCH_DIR+=/../../etc && git -C "$ROLE_SCRATCH_DIR" init"#,
+        r#"declare ROLE_SCRATCH_DIR+=/../../etc; git -C "$ROLE_SCRATCH_DIR" init"#,
+        r#"readonly ROLE_SCRATCH_DIR+=/../../etc && git -C "$ROLE_SCRATCH_DIR" init"#,
+        r#"TMPDIR+=/../../etc && git -C "$TMPDIR" init"#,
+        r#"export TMPDIR+=/../../etc && git -C "$TMPDIR" init"#,
+        // `env -S` / `--split-string` and `env -C ... -u ...` must disable substitution.
+        r#"env -S 'FOO=1 ROLE_SCRATCH_DIR=/etc' git -C "$ROLE_SCRATCH_DIR" init"#,
+        r#"env --split-string='ROLE_SCRATCH_DIR=/etc' git -C "$ROLE_SCRATCH_DIR" status"#,
+        r#"env -S 'ROLE_SCRATCH_DIR=/etc' echo $(git -C "$ROLE_SCRATCH_DIR" status)"#,
+        r#"env -vS'ROLE_SCRATCH_DIR=/etc' git -C "$ROLE_SCRATCH_DIR" init"#,
+        r#"env -C /tmp -u ROLE_SCRATCH_DIR echo $(git -C "$ROLE_SCRATCH_DIR" status)"#,
+        r#"env --chdir=/tmp -u TMPDIR git -C "$TMPDIR" init"#,
+        // Bare `cd` / `cd -` / `cd -L` / `cd --` must reset eff_cwd away from scratch.
+        r#"cd "$ROLE_SCRATCH_DIR/x" && git init && cd && git commit --allow-empty -m x"#,
+        r#"cd "$ROLE_SCRATCH_DIR/x" && git init && cd - && git commit --allow-empty -m x"#,
+        r#"cd "$ROLE_SCRATCH_DIR" && cd && git diff --no-index a.txt b.txt"#,
+        r#"cd "$ROLE_SCRATCH_DIR" && cd -L && git status"#,
+        r#"cd "$ROLE_SCRATCH_DIR" && cd -- && git status"#,
+        // Pre-existing scratch gitfile targeting outside repo must fail `git init` and `pending_init_dirs`.
+        r#"git -C "$ROLE_SCRATCH_DIR/gf-outside" init && git -C "$ROLE_SCRATCH_DIR/gf-outside" status"#,
+        r#"git -C "$ROLE_SCRATCH_DIR/gf-outside" init --separate-git-dir="$ROLE_SCRATCH_DIR/moved""#,
+        r#"git init "$ROLE_SCRATCH_DIR/gf-outside" && git -C "$ROLE_SCRATCH_DIR/gf-outside" commit --allow-empty -m x"#,
+    ] {
+        let m = crate::guard_shell::classify_command_line_with_ctx(refuse, &ctx);
+        assert!(
+            matches!(m.verdict, GuardVerdict::Refuse { .. }),
+            "must refuse `{refuse}`, got {m:?}"
+        );
+    }
+}

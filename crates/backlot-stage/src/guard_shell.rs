@@ -205,7 +205,8 @@ pub(crate) fn unwrap_command(
                     if matches!(
                         f,
                         "-u" | "--unset" | "-C" | "--chdir" | "-S" | "--split-string" | "--argv0"
-                    ) {
+                    ) || env_short_option_trailing_arg_opt(f).is_some()
+                    {
                         i += 2;
                         continue;
                     }
@@ -332,18 +333,21 @@ fn disable_named_var(name: &str, state: &mut LineEvalState) {
     }
 }
 
-fn apply_segment_env_mutations(seg: &[String], state: &mut LineEvalState) {
-    let prog_idx = match unwrap_command(seg, false, true) {
-        Ok(Unwrapped::Program(idx)) => idx,
-        Ok(Unwrapped::NonExecuting) | Err(_) => {
-            update_line_state_prefix(seg, state);
-            return;
+fn apply_post_unwrap_env_mutations(seg: &[String], prog_idx: usize, state: &mut LineEvalState) {
+    let mut j = prog_idx;
+    while j < seg.len() {
+        if let Some(name) = env_assign_name(&seg[j], true) {
+            disable_named_var(name, state);
+            j += 1;
+            continue;
         }
+        break;
+    }
+    let Some(cmd) = seg.get(j) else {
+        return;
     };
-    update_line_state_prefix(&seg[..prog_idx], state);
-    let cmd = &seg[prog_idx];
     let base = cmd.rsplit('/').next().unwrap_or(cmd);
-    let rest = &seg[prog_idx + 1..];
+    let rest = &seg[j + 1..];
     match base {
         "export" | "declare" | "local" | "typeset" | "readonly" => {
             let mut after_dd = false;
@@ -355,7 +359,9 @@ fn apply_segment_env_mutations(seg: &[String], state: &mut LineEvalState) {
                 if !after_dd && tok.starts_with('-') {
                     continue;
                 }
-                let name = tok.split('=').next().unwrap_or("");
+                let name = tok.split_once('=').map_or(tok.as_str(), |(lhs, _)| {
+                    lhs.strip_suffix('+').unwrap_or(lhs)
+                });
                 disable_named_var(name, state);
             }
         }
@@ -374,6 +380,18 @@ fn apply_segment_env_mutations(seg: &[String], state: &mut LineEvalState) {
         }
         _ => {}
     }
+}
+
+fn apply_segment_env_mutations(seg: &[String], state: &mut LineEvalState) {
+    let prog_idx = match unwrap_command(seg, false, true) {
+        Ok(Unwrapped::Program(idx)) => idx,
+        Ok(Unwrapped::NonExecuting) | Err(_) => {
+            update_line_state_prefix(seg, state);
+            return;
+        }
+    };
+    update_line_state_prefix(&seg[..prog_idx], state);
+    apply_post_unwrap_env_mutations(seg, prog_idx, state);
 }
 
 fn cd_target(rest: &[String]) -> Option<&str> {
@@ -395,50 +413,122 @@ fn cd_target(rest: &[String]) -> Option<&str> {
     None
 }
 
+enum EnvArgNext {
+    None,
+    Skip,
+    Unset,
+}
+
+fn env_short_option_trailing_arg_opt(tok: &str) -> Option<char> {
+    if !tok.starts_with('-') || tok.starts_with("--") {
+        return None;
+    }
+    let mut chars = tok[1..].chars().peekable();
+    while let Some(c) = chars.next() {
+        if matches!(c, 'u' | 'C' | 'S') {
+            return chars.peek().is_none().then_some(c);
+        }
+    }
+    None
+}
+
+fn env_short_option_has_flag(tok: &str, flag: char) -> bool {
+    if !tok.starts_with('-') || tok.starts_with("--") {
+        return false;
+    }
+    for c in tok[1..].chars() {
+        if c == flag {
+            return true;
+        }
+        if matches!(c, 'u' | 'C' | 'S') {
+            // Remaining characters belong to this option's attached value.
+            return false;
+        }
+    }
+    false
+}
+
+fn attached_u_value(tok: &str) -> Option<&str> {
+    if !tok.starts_with('-') || tok.starts_with("--") {
+        return None;
+    }
+    let bytes = tok.as_bytes();
+    let mut i = 1;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'u' => return (i + 1 < bytes.len()).then(|| &tok[i + 1..]),
+            b'C' | b'S' => return None,
+            _ => i += 1,
+        }
+    }
+    None
+}
+
 fn update_line_state_prefix(prefix: &[String], state: &mut LineEvalState) {
     let mut in_env = false;
-    let mut unset_next = false;
+    let mut arg_next = EnvArgNext::None;
     for tok in prefix {
-        if unset_next {
-            disable_named_var(tok, state);
-            unset_next = false;
-            continue;
+        match arg_next {
+            EnvArgNext::Skip => {
+                arg_next = EnvArgNext::None;
+                continue;
+            }
+            EnvArgNext::Unset => {
+                disable_named_var(tok, state);
+                arg_next = EnvArgNext::None;
+                continue;
+            }
+            EnvArgNext::None => {}
         }
-        if is_env_assign(tok) {
-            disable_named_var(tok.split('=').next().unwrap_or(""), state);
+        if let Some(name) = env_assign_name(tok, true) {
+            disable_named_var(name, state);
             continue;
         }
         let base = tok.rsplit('/').next().unwrap_or(tok);
-        if base == "env" {
-            in_env = true;
+        if !in_env {
+            if base == "env" {
+                in_env = true;
+            }
             continue;
         }
-        if in_env {
-            if tok == "--ignore-environment"
-                || (tok.starts_with('-') && !tok.starts_with("--") && tok[1..].contains('i'))
-            {
-                state.allow_role_scratch = false;
-                state.allow_tmpdir = false;
-                continue;
+        if tok == "--" {
+            in_env = false;
+            continue;
+        }
+        if tok == "--ignore-environment" || env_short_option_has_flag(tok, 'i') {
+            state.allow_role_scratch = false;
+            state.allow_tmpdir = false;
+        }
+        if tok == "--split-string"
+            || tok.starts_with("--split-string=")
+            || env_short_option_has_flag(tok, 'S')
+        {
+            state.allow_role_scratch = false;
+            state.allow_tmpdir = false;
+            if tok == "--split-string" || env_short_option_trailing_arg_opt(tok) == Some('S') {
+                arg_next = EnvArgNext::Skip;
             }
-            if tok == "-u" || tok == "--unset" {
-                unset_next = true;
-                continue;
-            }
-            if let Some(v) = tok.strip_prefix("--unset=") {
-                disable_named_var(v, state);
-                continue;
-            }
-            if let Some(v) = tok.strip_prefix("-u")
-                && !tok.starts_with("--")
-                && !v.is_empty()
-            {
-                disable_named_var(v, state);
-                continue;
-            }
-            if !tok.starts_with('-') {
-                in_env = false;
-            }
+            continue;
+        }
+        if tok == "--unset" || env_short_option_trailing_arg_opt(tok) == Some('u') {
+            arg_next = EnvArgNext::Unset;
+            continue;
+        }
+        if let Some(v) = tok
+            .strip_prefix("--unset=")
+            .or_else(|| attached_u_value(tok))
+        {
+            disable_named_var(v, state);
+            continue;
+        }
+        if matches!(tok.as_str(), "--chdir" | "--argv0")
+            || env_short_option_trailing_arg_opt(tok) == Some('C')
+        {
+            arg_next = EnvArgNext::Skip;
+            continue;
+        }
+        if !tok.starts_with('-') {
+            in_env = false;
         }
     }
 }
@@ -685,23 +775,9 @@ fn eval_segment(
     };
     let base = cmd.rsplit('/').next().unwrap_or(cmd);
     let rest = &seg[i + 1..];
-    match base {
-        "export" | "declare" | "local" | "typeset" | "readonly" => {
-            for a in rest {
-                if !a.starts_with('-') {
-                    disable_named_var(a.split('=').next().unwrap_or(a), state);
-                }
-            }
-        }
-        "unset" => {
-            for a in rest {
-                if !a.starts_with('-') {
-                    disable_named_var(a, state);
-                }
-            }
-        }
-        "rm" | "mv" | "ln" => state.pending_init_dirs.clear(),
-        _ => {}
+    apply_post_unwrap_env_mutations(seg, i, state);
+    if matches!(base, "rm" | "mv" | "ln") {
+        state.pending_init_dirs.clear();
     }
     if base == "cd" {
         let target = cd_target(rest);
@@ -717,6 +793,9 @@ fn eval_segment(
                     eff_cwd.join(p)
                 };
             }
+        } else {
+            // Bare `cd` (or `cd -`, `cd -L`, etc.) moves to an unknown directory outside scratch.
+            *eff_cwd = PathBuf::from(crate::guard_git::UNEXPANDED_CD_CWD);
         }
         return GuardMatch {
             verdict: GuardVerdict::Allow,
@@ -796,16 +875,22 @@ fn eval_nested_shell(
     }
 }
 
-fn is_env_assign(tok: &str) -> bool {
-    let Some((name, _)) = tok.split_once('=') else {
-        return false;
+fn env_assign_name(tok: &str, allow_append: bool) -> Option<&str> {
+    let (lhs, _) = tok.split_once('=')?;
+    let name = if allow_append {
+        lhs.strip_suffix('+').unwrap_or(lhs)
+    } else {
+        lhs
     };
     let mut chars = name.chars();
-    let Some(first) = chars.next() else {
-        return false;
-    };
-    (first.is_ascii_alphabetic() || first == '_')
-        && chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
+    let first = chars.next()?;
+    ((first.is_ascii_alphabetic() || first == '_')
+        && chars.all(|c| c.is_ascii_alphanumeric() || c == '_'))
+    .then_some(name)
+}
+
+fn is_env_assign(tok: &str) -> bool {
+    env_assign_name(tok, false).is_some()
 }
 
 /// Programs whose inline code or stdin can reach the server's socket.
