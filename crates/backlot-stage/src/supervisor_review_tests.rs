@@ -1817,24 +1817,6 @@ run = "sleep 5"
             ),
         );
 
-        let mut remote_st = store::load_state(&sdir).unwrap();
-        remote_st.studio.as_mut().unwrap().machine = Some("host-a".into());
-        let pend_remote = remote_st.tasks["t1"]
-            .pending_supervision
-            .clone()
-            .expect("pending_supervision before pass");
-        let ev_remote = crate::review_delta::format_stage_evidence(
-            &sdir,
-            &remote_st,
-            &remote_st.tasks["t1"],
-            &pend_remote,
-        );
-        assert!(
-            !ev_remote.contains(&sdir.display().to_string()),
-            "remote studio check log must remain studio-relative:\n{ev_remote}"
-        );
-        assert!(ev_remote.contains(&format!("checks/{deliv_seq}-unit.log")));
-
         let changed = crate::supervisor_review::pass(&sdir, 40_000).unwrap();
         assert!(changed, "supervision audit should spawn");
         let st = store::load_state(&sdir).unwrap();
@@ -1854,14 +1836,9 @@ run = "sleep 5"
             "evidence must sit after acceptance and before builder claims:\n{audit_acc}"
         );
 
-        let unit_local_log = sdir
-            .join(format!("checks/{deliv_seq}-unit.log"))
-            .display()
-            .to_string();
         for needle in [
             "unit",
             "cargo test -p unit",
-            unit_local_log.as_str(),
             &format!("checks/{deliv_seq}-unit.log"),
             "lint",
             "cargo clippy",
@@ -2575,13 +2552,23 @@ run = "sleep 5"
         let wt_b = sdir.join("work/t1/repo-b");
         fs::create_dir_all(wt_b.parent().unwrap()).unwrap();
         git(
-            &repo_b,
-            &["worktree", "add", "-b", "work-b", wt_b.to_str().unwrap()],
+            &ws,
+            &["clone", repo_b.to_str().unwrap(), wt_b.to_str().unwrap()],
         );
         fs::write(wt_b.join("b_new.txt"), "new in d2\n").unwrap();
         git(&wt_b, &["add", "b_new.txt"]);
         git(&wt_b, &["commit", "-m", "b-d2"]);
         let b1 = git(&wt_b, &["rev-parse", "HEAD"]).trim().to_string();
+        assert_ne!(
+            crate::gitcmd::real_git_with_timeout(
+                &["cat-file", "-e", &format!("{b1}^{{commit}}")],
+                &repo_b.to_string_lossy(),
+                std::time::Duration::from_secs(5),
+            )
+            .code,
+            0,
+            "members[1] must lack b1 so repo_dir falls back to work/t1/repo-b"
+        );
 
         append_delivered(
             &sdir,

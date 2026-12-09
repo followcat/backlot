@@ -20,14 +20,13 @@ pub(crate) fn format_stage_evidence(
 ) -> String {
     let mut out = String::from("## Stage-verified evidence (factual)\n\n");
     let del = t.deliveries.iter().find(|d| d.n == p.delivery);
-    append_checks(&mut out, dir, s, t, p.delivery, del.map(|d| d.seq));
-    let commits = del.map_or("", |d| &d.commits);
-    append_diff_stat(&mut out, s, dir, &t.id, commits);
+    append_checks(&mut out, s, t, p.delivery, del.map(|d| d.seq));
+    append_diff_stat(&mut out, s, dir, &t.id, del.map_or("", |d| &d.commits));
     if !p.upstream_changes.is_empty() {
         out.push_str("\n### Recorded upstream changes\n");
         for ch in &p.upstream_changes {
-            let def = ch.defect.as_deref();
-            let tail = def.map_or(String::new(), |d| format!(" (defect {d})"));
+            let df = ch.defect.as_deref();
+            let tail = df.map_or(String::new(), |d| format!(" (defect {d})"));
             let _ = writeln!(out, "- {}: reason: {}{tail}", ch.summary, ch.reason);
         }
     }
@@ -60,39 +59,28 @@ pub(crate) fn format_rework_delta(
 }
 
 fn local_git(s: &StudioState) -> Option<&StudioConfig> {
-    s.studio
-        .as_ref()
-        .filter(|c| !c.no_git && c.machine.is_none())
+    let c = s.studio.as_ref()?;
+    (!c.no_git && c.machine.is_none()).then_some(c)
 }
 
-fn append_checks(o: &mut String, d: &Path, s: &StudioState, t: &Task, dn: u32, seq: Option<u64>) {
+fn append_checks(o: &mut String, s: &StudioState, t: &Task, dn: u32, seq: Option<u64>) {
     o.push_str("### Stage checks\n");
     let decl = s.studio.as_ref().map_or(&[][..], |c| c.checks.as_slice());
-    let loc = s.studio.as_ref().is_none_or(|c| c.machine.is_none());
     let chk: Vec<_> = t.checked_of(dn).collect();
     if chk.is_empty() {
-        let names: Vec<_> = decl.iter().map(|c| c.name.as_str()).collect();
-        if names.is_empty() {
-            o.push_str("- (no stage checks declared)\n");
-        } else {
-            let _ = writeln!(o, "- (none recorded; declared: {})", names.join(", "));
-        }
+        let ns: Vec<_> = decl.iter().map(|c| c.name.as_str()).collect();
+        let d = ns.join(", ");
+        let tail = (!d.is_empty()).then(|| format!("(none recorded; declared: {d})"));
+        let msg = tail.as_deref().unwrap_or("(no stage checks declared)");
+        let _ = writeln!(o, "- {msg}");
         return;
     }
     for r in &chk {
-        let cmd = decl
-            .iter()
-            .find(|c| c.name == r.name)
-            .map_or("(unknown)", |c| &c.run);
+        let found = decl.iter().find(|c| c.name == r.name);
+        let cmd = found.map_or("(unknown)", |c| &c.run);
         let dlog = seq.map_or_else(|| "-".into(), |q| log_rel(q, &r.name));
-        let mut rel = r.output.trim();
-        if rel.is_empty() {
-            rel = &dlog;
-        }
-        let mut log = rel.to_string();
-        if loc && rel != "-" {
-            log = d.join(rel).display().to_string();
-        }
+        let raw = r.output.trim();
+        let log = if raw.is_empty() { &dlog } else { raw };
         let st = match (r.passed(), r.timed_out, r.expect_failed.as_deref()) {
             (true, _, _) => "pass".into(),
             (_, true, _) => "timeout".into(),
@@ -120,25 +108,21 @@ fn append_diff_stat(o: &mut String, s: &StudioState, d: &Path, id: &str, c: &str
         o.push_str("- (no commit range recorded)\n");
         return;
     }
-    for (lbl, hint, raw) in specs {
-        let Some((base, tip)) = split_range(raw) else {
-            continue;
-        };
+    for Slice(lbl, hint, raw, base, tip) in specs {
         let hdr = lbl.map_or(String::new(), |l| format!("[{l}] "));
         let Some(repo) = repo_dir(d, hint, id, lbl, &[tip]) else {
             let _ = writeln!(o, "- {hdr}(commit objects unavailable locally)");
             continue;
         };
-        let stat = stat_text(&repo, base, tip);
-        let tr = stat.as_deref().map(str::trim);
-        if let Some(t) = tr.filter(|t| !t.is_empty()) {
-            if !hdr.is_empty() {
-                let _ = writeln!(o, "- {hdr}`{raw}`:");
+        match stat_text(&repo, base, tip).as_deref().map(str::trim) {
+            Some("") => drop(writeln!(o, "- {hdr}(empty diff)")),
+            None => drop(writeln!(o, "- {hdr}(git diff failed)")),
+            Some(t) => {
+                if !hdr.is_empty() {
+                    let _ = writeln!(o, "- {hdr}`{raw}`:");
+                }
+                push_capped(o, t, 60);
             }
-            push_capped(o, t, 60);
-        } else {
-            let why = tr.map_or("git diff failed", |_| "empty diff");
-            let _ = writeln!(o, "- {hdr}({why})");
         }
     }
 }
@@ -147,94 +131,74 @@ fn git_delta(o: &mut String, s: &StudioState, d: &Path, id: &str, p: [&DeliveryR
     let [prev, cur] = p;
     let hdr = format!("## Rework delta (d{} -> d{})", prev.n, cur.n);
     let Some(c) = local_git(s) else {
-        let _ = writeln!(o, "{hdr}\n");
-        o.push_str("- (git delta skipped: non-local or no-git studio)\n");
+        o.push_str(&hdr);
+        o.push_str("\n\n- (git delta skipped: non-local or no-git studio)\n");
         return;
     };
+    let cur_s = repo_slices(c, &cur.commits);
+    if cur_s.is_empty() {
+        let _ = writeln!(o, "{hdr}\n\n- (no comparable commit range)");
+        return;
+    }
     let prev_s = repo_slices(c, &prev.commits);
-    let mut any = false;
-    for (lbl, hint, craw) in repo_slices(c, &cur.commits) {
-        let Some((_, ctip)) = split_range(craw) else {
-            continue;
-        };
-        let praw = prev_s.iter().find(|x| x.0 == lbl).map_or("", |x| x.2);
-        let prev_r = split_range(praw);
-        if !any {
-            let mut sfx = String::new();
-            if lbl.is_none() {
-                sfx = match prev_r {
-                    Some((_, pt)) => format!(": {pt}..{ctip}"),
-                    None => format!(": {ctip}"),
-                };
-            }
-            let _ = writeln!(o, "{hdr}{sfx}\n");
-            any = true;
-        }
-        match (lbl, prev_r) {
-            (Some(l), Some((_, pt))) => drop(writeln!(o, "### {l}: `{pt}..{ctip}`\n")),
+    if cur_s[0].0.is_some() {
+        let _ = writeln!(o, "{hdr}\n");
+    }
+    for Slice(lbl, hint, craw, cb, ctip) in cur_s {
+        let ps = prev_s.iter().find(|x| x.0 == lbl);
+        match (lbl, ps) {
+            (None, Some(x)) => drop(writeln!(o, "{hdr}: {}..{ctip}\n", x.4)),
+            (None, None) => drop(writeln!(o, "{hdr}: {ctip}\n")),
+            (Some(l), Some(x)) => drop(writeln!(o, "### {l}: `{}..{ctip}`\n", x.4)),
             (Some(l), None) => drop(writeln!(o, "### {l} (new in d{}): `{craw}`\n", cur.n)),
-            _ => {}
         }
-        let shas: Vec<&str> = prev_r.into_iter().map(|(_, pt)| pt).chain([ctip]).collect();
+        let shas: Vec<&str> = ps.into_iter().map(|x| x.4).chain([ctip]).collect();
         let Some(repo) = repo_dir(d, hint, id, lbl, &shas) else {
             o.push_str("Commit objects unavailable locally; diff skipped.\n");
             continue;
         };
-        delta_member(o, &repo, prev.n, praw, craw);
-    }
-    if !any {
-        let _ = writeln!(o, "{hdr}\n\n- (no comparable commit range)");
-    }
-}
-
-fn delta_member(o: &mut String, repo: &Path, pn: u32, praw: &str, craw: &str) {
-    let Some((cb, ctip)) = split_range(craw) else {
-        return;
-    };
-    let Some((pb, ptip)) = split_range(praw) else {
-        if let Some(st) = stat_text(repo, cb, ctip).filter(|s| !s.trim().is_empty()) {
-            push_capped(o, &st, 60);
+        if let Some(Slice(_, _, praw, pb, ptip)) = ps.copied()
+            && git(&repo, &["merge-base", "--is-ancestor", ptip, ctip]).is_none()
+        {
+            let _ = write!(o, "History rewritten since d{}: ", prev.n);
+            o.push_str("full commit range review required.\n");
+            let (mut r1, mut r2) = (praw.to_string(), craw.to_string());
+            let miss = |x: Option<&str>| x.is_none_or(|r| !has_commit(&repo, r));
+            if miss(pb) || miss(cb) {
+                let mb = git(&repo, &["merge-base", ptip, ctip]).unwrap_or_default();
+                let m = mb.trim();
+                r1 = format!("{m}..{ptip}");
+                r2 = format!("{m}..{ctip}");
+            }
+            if !r1.starts_with("..")
+                && let Some(rd) = git(&repo, &["range-diff", "--no-color", &r1, &r2])
+                && !rd.trim().is_empty()
+            {
+                o.push_str("\n### Range diff\n");
+                push_capped(o, &rd, 120);
+            }
+            continue;
         }
-        write_files(o, &changed_files(repo, cb, ctip), 0);
-        return;
-    };
-    if git(repo, &["merge-base", "--is-ancestor", ptip, ctip]).is_some() {
-        match stat_text(repo, Some(ptip), ctip) {
-            Some(st) if !st.trim().is_empty() => push_capped(o, &st, 60),
-            Some(_) => o.push_str("- (no file changes since prior delivery)\n"),
-            None => {}
+        let b = ps.map_or(cb, |x| Some(x.4));
+        match stat_text(&repo, b, ctip).as_deref().map(str::trim) {
+            Some("") if ps.is_some() => o.push_str("- (no file changes since prior delivery)\n"),
+            Some(st) if !st.is_empty() => push_capped(o, st, 60),
+            _ => {}
         }
-        let ch = changed_files(repo, Some(ptip), ctip);
-        let mut scope = changed_files(repo, pb, ptip);
-        scope.extend(changed_files(repo, cb, ctip));
-        write_files(o, &ch, scope.difference(&ch).count());
-        return;
-    }
-    let _ = write!(o, "History rewritten since d{pn}: ");
-    o.push_str("full commit range review required.\n");
-    let (mut r1, mut r2) = (praw.trim().to_string(), craw.trim().to_string());
-    if pb.is_none_or(|p| !has_commit(repo, p)) || cb.is_none_or(|c| !has_commit(repo, c)) {
-        let mb = git(repo, &["merge-base", ptip, ctip]).unwrap_or_default();
-        let m = mb.trim();
-        (r1, r2) = (format!("{m}..{ptip}"), format!("{m}..{ctip}"));
-    }
-    if !r1.starts_with("..")
-        && let Some(rd) = git(repo, &["range-diff", "--no-color", &r1, &r2])
-        && !rd.trim().is_empty()
-    {
-        o.push_str("\n### Range diff\n");
-        push_capped(o, &rd, 120);
-    }
-}
-
-fn write_files(o: &mut String, ch: &BTreeSet<String>, unt: usize) {
-    let _ = write!(o, "Changed files ({}), ", ch.len());
-    let _ = writeln!(o, "untouched delivery files: {unt}\n");
-    for f in ch.iter().take(40) {
-        let _ = writeln!(o, "- `{f}`");
-    }
-    if ch.len() > 40 {
-        let _ = writeln!(o, "- ... (+{} more)", ch.len() - 40);
+        let ch = changed_files(&repo, b, ctip);
+        let unt = ps.map_or(0, |x| {
+            let mut sc = changed_files(&repo, x.3, x.4);
+            sc.extend(changed_files(&repo, cb, ctip));
+            sc.difference(&ch).count()
+        });
+        let _ = write!(o, "Changed files ({}), ", ch.len());
+        let _ = writeln!(o, "untouched delivery files: {unt}\n");
+        for f in ch.iter().take(40) {
+            let _ = writeln!(o, "- `{f}`");
+        }
+        if ch.len() > 40 {
+            let _ = writeln!(o, "- ... (+{} more)", ch.len() - 40);
+        }
     }
 }
 
@@ -246,97 +210,69 @@ fn stat_text(repo: &Path, base: Option<&str>, tip: &str) -> Option<String> {
 }
 
 fn changed_files(repo: &Path, base: Option<&str>, tip: &str) -> BTreeSet<String> {
+    let base_dt = "diff-tree --no-commit-id --name-only -r --root";
+    let mut dt: Vec<&str> = base_dt.split(' ').collect();
+    dt.push(tip);
     let out = match base.filter(|b| has_commit(repo, b)) {
         Some(b) => git(repo, &["diff", "--name-only", &format!("{b}..{tip}")]),
-        None => git(
-            repo,
-            &[
-                "diff-tree",
-                "--no-commit-id",
-                "--name-only",
-                "-r",
-                "--root",
-                tip,
-            ],
-        ),
+        None => git(repo, &dt),
     };
     let s = out.unwrap_or_default();
-    s.lines()
-        .filter(|l| !l.is_empty())
-        .map(str::to_owned)
-        .collect()
+    let ls = s.lines().filter(|l| !l.is_empty());
+    ls.map(str::to_owned).collect()
 }
 
-fn append_open_findings(out: &mut String, state: &StudioState, tgt: &Task, pn: u32) {
-    let _ = writeln!(out, "\n### Open findings from d{pn}");
-    let mut list: Vec<&Finding> = Vec::new();
-    for r in &tgt.reviews {
-        if r.delivery == pn && r.verdict == Verdict::ChangesRequested {
-            list.extend(&r.findings);
-        }
-    }
-    for at in state.tasks.values() {
-        if matches!(&at.audit_for, Some(a) if a.task == tgt.id && a.delivery == pn) {
-            for v in &at.audit_verdicts {
-                if v.verdict == AuditVerdict::ChangesRequested {
-                    list.extend(&v.findings);
-                }
-            }
-        }
-    }
-    if list.is_empty() {
-        out.push_str("- (none)\n");
-    }
-    for f in list {
+fn append_open_findings(o: &mut String, s: &StudioState, t: &Task, pn: u32) {
+    let _ = writeln!(o, "\n### Open findings from d{pn}");
+    let before = o.len();
+    let is_aud = |a: &&Task| matches!(&a.audit_for, Some(x) if x.task == t.id && x.delivery == pn);
+    let rv = t.reviews.iter();
+    let r_fs = rv.filter(|r| r.delivery == pn && r.verdict == Verdict::ChangesRequested);
+    let at = s.tasks.values().filter(is_aud);
+    let av = at.flat_map(|a| &a.audit_verdicts);
+    let a_req = av.filter(|v| v.verdict == AuditVerdict::ChangesRequested);
+    let r_i = r_fs.flat_map(|r| &r.findings);
+    let a_i = a_req.flat_map(|v| &v.findings);
+    for f in r_i.chain(a_i) {
         let ev = f.evidence.as_ref().map(|e| e.display_line());
         let sfx = ev.map_or(String::new(), |e| format!(" [evidence: {e}]"));
-        let _ = writeln!(out, "- [{:?}] {}: {}{sfx}", f.severity, f.id, f.summary);
+        let _ = writeln!(o, "- [{:?}] {}: {}{sfx}", f.severity, f.id, f.summary);
+    }
+    if o.len() == before {
+        o.push_str("- (none)\n");
     }
 }
 
-fn clean(s: &str) -> Option<&str> {
-    let t = s.trim();
-    (!t.is_empty() && !t.starts_with("(none")).then_some(t)
-}
+#[derive(Clone, Copy)]
+struct Slice<'a>(Option<&'a str>, &'a str, &'a str, Option<&'a str>, &'a str);
 
-fn repo_slices<'a>(s: &'a StudioConfig, c: &'a str) -> Vec<(Option<&'a str>, &'a str, &'a str)> {
-    let Some(t) = clean(c) else { return Vec::new() };
+fn repo_slices<'a>(s: &'a StudioConfig, c: &'a str) -> Vec<Slice<'a>> {
     if s.members.is_empty() {
-        return vec![(None, &s.repo, t)];
+        let t = c.trim();
+        return range(t).map_or_else(Vec::new, |(b, tip)| vec![Slice(None, &s.repo, t, b, tip)]);
     }
-    t.split(',')
-        .filter_map(|p| {
-            let (l, r) = p.split_once(':')?;
-            let os = OsStr::new(l.trim());
-            let m = s
-                .members
-                .iter()
-                .find(|m| Path::new(m).file_name() == Some(os))?;
-            Some((Some(l.trim()), m.as_str(), r.trim()))
-        })
-        .collect()
+    let one = |p: &'a str| {
+        let (l, r) = p.split_once(':')?;
+        let (l, raw) = (l.trim(), r.trim());
+        let (b, tip) = range(raw)?;
+        let f = |m: &&String| Path::new(m).file_name() == Some(OsStr::new(l));
+        let m = s.members.iter().find(f)?;
+        Some(Slice(Some(l), m, raw, b, tip))
+    };
+    c.split(',').filter_map(one).collect()
 }
 
-fn split_range(raw: &str) -> Option<(Option<&str>, &str)> {
-    let s = clean(raw)?;
-    let Some((a, b)) = s.rsplit_once("..") else {
-        return Some((None, s));
-    };
+fn range(raw: &str) -> Option<(Option<&str>, &str)> {
+    let s = Some(raw.trim()).filter(|t| !t.is_empty() && !t.starts_with("(none"))?;
+    let (a, b) = s.rsplit_once("..").unwrap_or(("", s));
     (!b.trim().is_empty()).then(|| ((!a.trim().is_empty()).then_some(a.trim()), b.trim()))
 }
 
 fn repo_dir(d: &Path, hint: &str, id: &str, lbl: Option<&str>, shas: &[&str]) -> Option<PathBuf> {
-    let wt = match lbl {
-        Some(l) => format!("work/{id}/{l}"),
-        None => format!("work/{id}"),
-    };
-    for p in [hint, &wt] {
-        let c = d.join(p);
-        if !p.is_empty() && c.is_dir() && shas.iter().all(|s| has_commit(&c, s)) {
-            return Some(c);
-        }
-    }
-    None
+    let wt = lbl.map_or_else(|| format!("work/{id}"), |l| format!("work/{id}/{l}"));
+    let ok = |c: &PathBuf| c.is_dir() && shas.iter().all(|s| has_commit(c, s));
+    let ds = [hint, &wt].into_iter().filter(|p| !p.is_empty());
+    ds.map(|p| d.join(p)).find(ok)
 }
 
 fn has_commit(repo: &Path, rev: &str) -> bool {
@@ -350,11 +286,10 @@ fn git(repo: &Path, argv: &[&str]) -> Option<String> {
 
 fn push_capped(out: &mut String, text: &str, max: usize) {
     out.push_str("```text\n");
-    let mut lines = text.lines();
-    for l in lines.by_ref().take(max) {
-        let _ = writeln!(out, "{l}");
-    }
-    let rem = lines.count();
+    let mut ls = text.lines();
+    let head = ls.by_ref().take(max);
+    head.for_each(|l| _ = writeln!(out, "{l}"));
+    let rem = ls.count();
     if rem > 0 {
         let _ = writeln!(out, "... (+{rem} more lines)");
     }
