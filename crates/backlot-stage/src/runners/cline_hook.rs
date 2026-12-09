@@ -57,11 +57,17 @@ pub fn script_readonly(spec: &Spec<'_>) -> String {
 }
 
 fn script_for(spec: &Spec<'_>, allow_editor: bool) -> String {
+    let wt = spec.worktree.trim_end_matches('/');
+    let worktree = if wt.is_empty() && !spec.worktree.is_empty() {
+        "/"
+    } else {
+        wt
+    };
     let allowed = spec.allowed.join("\n");
     let editor_tool = if allow_editor { "editor|" } else { "" };
     let editor_branch = if allow_editor { EDITOR_BRANCH } else { "" };
     SCRIPT
-        .replace("@@WORKTREE@@", &sh_quote(spec.worktree))
+        .replace("@@WORKTREE@@", &sh_quote(worktree))
         .replace("@@SIGNALS@@", &sh_quote(&spec.signals.to_string_lossy()))
         .replace("@@ALLOWED@@", &sh_quote(&allowed))
         .replace("@@ROLE@@", &sh_quote(spec.role))
@@ -81,9 +87,14 @@ const EDITOR_BRANCH: &str = r#"if [ "$name" = editor ]; then
         *..*) deny "$name" path "$path" ;;
         /*) case "$path" in "$worktree"/*) ;; *) deny "$name" path "$path" ;; esac ;;
     esac
-    case "$path" in
-        */.git|*/.git/*|*/.cline|*/.cline/*) deny "$name" path "$path" ;;
+    ep=$path
+    while [ "${ep#./}" != "$ep" ]; do
+        ep=${ep#./}
+    done
+    case "/$ep" in
+        */.git|*/.git/*|*/.cline|*/.cline/*|*/.pi|*/.pi/*|*/pi-agent|*/pi-agent/*|*/.omp|*/.omp/*|*/omp-agent|*/omp-agent/*|*/pi-guard.js|*/pi-hook.sh) deny "$name" path "$path" ;;
     esac
+    secret_path "$path" && deny "$name" path "$path"
     allow "$name" path "$path"
 fi
 
@@ -248,13 +259,19 @@ RULES
 # A path holding account material, a key, the stage's own files or a
 # process environment (a proxy URL can carry credentials).
 secret_path() {
-    case "$1" in
+    p=$1
+    while [ "${p#./}" != "$p" ]; do
+        p=${p#./}
+    done
+    case "/$p" in
         */.ssh|*/.ssh/*|*/.aws|*/.aws/*|*/.gnupg|*/.gnupg/*) return 0 ;;
         */.netrc|*/_netrc|*/.git-credentials|*/.npmrc|*/.pypirc) return 0 ;;
         */id_rsa*|*/id_ed25519*|*/id_ecdsa*|*/.credentials*|*/credentials*) return 0 ;;
         */.env|*/.env.*|*/.config/gh/*|*/.config/backlot/*) return 0 ;;
         */.cline|*/.cline/*|*/.git/config) return 0 ;;
-        */proc/*/environ|*/proc/self/environ) return 0 ;;
+        */.pi|*/.pi/*|*/pi-agent|*/pi-agent/*|*/pi-guard.js|*/pi-hook.sh) return 0 ;;
+        */.omp|*/.omp/*|*/omp-agent|*/omp-agent/*) return 0 ;;
+        */proc/*/environ|*/proc/self/environ|*/proc/thread-self/environ) return 0 ;;
         */.codex/auth.json|*/.claude/*) return 0 ;;
         */.config/cursor/*|*/.cursor/*|*/.config/devin/*|*/.commandcode/*) return 0 ;;
         */.config/secrets/*|*/.docker/config.json|*/.kube/config) return 0 ;;
@@ -274,8 +291,8 @@ secret_arg() {
         -*=*) secret_path "${1#*=}" && return 0 ;;
     esac
     case "${1##*/}" in
-        .env|.netrc|_netrc|.git-credentials|.npmrc|.pypirc) return 0 ;;
-        id_rsa|id_ed25519|id_ecdsa|.credentials.json) return 0 ;;
+        .env|.env.*|.netrc|_netrc|.git-credentials|.npmrc|.pypirc) return 0 ;;
+        id_rsa|id_ed25519|id_ecdsa|.credentials.json|pi-guard.js|pi-hook.sh) return 0 ;;
     esac
     return 1
 }
@@ -293,9 +310,9 @@ args_leak() {
 }
 
 # Hole 3: refuse BACKLOT_*, interpreter code that writes the queue or
-# reaches the core socket, detach tricks, env -i / --ignore-environment,
-# card apply|cancel, permit revoke, server control, studio member add
-# and unauthorised backlot approve.
+# reaches the core socket, detach tricks, env/printenv/environment-dump
+# builtins, card apply|cancel, permit revoke, server control, studio
+# member add and unauthorised backlot approve.
 hole3_blocked() {
     h3=$1
     case "$1" in
@@ -308,40 +325,75 @@ hole3_blocked() {
     set -- $words
     IFS=$old_ifs
     prog=
-    saw_env=0
-    expect_val=
+    saw_end_opts=0
+    prog_argc=0
+    has_non_opt=0
+    has_p=0
+    has_x=0
+    has_ev=0
+    compgen_act=0
     for w in "$@"; do
         case "$w" in
             --ignore-environment) return 0 ;;
         esac
-        if [ -n "$expect_val" ]; then
-            expect_val=
-            continue
-        fi
         if [ -z "$prog" ]; then
             case "$w" in
                 *=*) continue ;;
             esac
             base=${w##*/}
-            if [ "$base" = env ]; then
-                saw_env=1
-                continue
-            fi
-            if [ "$saw_env" = 1 ]; then
-                case "$w" in
-                    --unset=*) continue ;;
-                    -u|--unset|-C|-S) expect_val=1; continue ;;
-                    --*) ;;
-                    -*i*) return 0 ;;
-                esac
-                case "$w" in
-                    -*) continue ;;
-                esac
-            fi
-            saw_env=0
+            case "$base" in
+                env|printenv) return 0 ;;
+                builtin) continue ;;
+            esac
             prog=$base
+            continue
+        fi
+        prog_argc=$((prog_argc + 1))
+        if [ "$compgen_act" = 1 ]; then
+            compgen_act=0
+            case "$w" in
+                export|variable) has_ev=1 ;;
+            esac
+            continue
+        fi
+        if [ "$saw_end_opts" = 0 ]; then
+            case "$w" in
+                --) saw_end_opts=1; continue ;;
+                --*) has_non_opt=1 ;;
+                -*)
+                    case "$w" in *p*) has_p=1 ;; esac
+                    case "$w" in *x*) has_x=1 ;; esac
+                    case "$w" in *e*|*v*) has_ev=1 ;; esac
+                    if [ "$prog" = compgen ]; then
+                        case "$w" in
+                            -A) compgen_act=1 ;;
+                            -Aexport|-Avariable) has_ev=1 ;;
+                        esac
+                    fi
+                    ;;
+                *) has_non_opt=1 ;;
+            esac
+        else
+            has_non_opt=1
         fi
     done
+    case "$prog" in
+        export)
+            [ "$has_non_opt" = 0 ] && return 0
+            [ "$has_p" = 1 ] && return 0
+            ;;
+        declare|typeset)
+            [ "$has_non_opt" = 0 ] && return 0
+            [ "$has_p" = 1 ] && return 0
+            [ "$has_x" = 1 ] && return 0
+            ;;
+        set)
+            [ "$prog_argc" -eq 0 ] && return 0
+            ;;
+        compgen)
+            [ "$has_ev" = 1 ] && return 0
+            ;;
+    esac
     # Only interpreter code names the queue or the socket: `grep doc.set`
     # and `cargo test -p herdr-core` are ordinary studio work.
     case "$prog" in
@@ -387,7 +439,7 @@ hole3_blocked() {
             --as=*) saw_as=1 ;;
             --person) expect=person ;;
             --person=*) person=${w#*=} ;;
-            --studio|--task|--session|--remote|--decision|--reason) expect=val ;;
+            --studio|--task|--session|--remote|--server|--via|--decision|--reason) expect=val ;;
             -*) ;;
             *)
                 if [ -z "$sub1" ]; then

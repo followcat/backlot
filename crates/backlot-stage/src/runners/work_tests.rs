@@ -575,3 +575,48 @@ fn omp_working_and_blocked() {
     // The box without its picker is not the prompt.
     assert_eq!(work_state("omp", "╭─ Allow tool: bash ─╮\n"), Work::Waiting);
 }
+
+/// pi 1.8.0's loader row measured live: `── <braille> Working ──...` above
+/// the composer's horizontal rules, while completed tool output (`Took 0.0s`)
+/// and idle dividers stay `Waiting`.
+#[test]
+fn pi_working_marker_and_idle() {
+    let working_stream = concat!(
+        "── ⠹ Working ────────────────────────────────────────────────────────────────────────────────────────────\n",
+        "────────────────────────────────────────────────────────────────────────────────────────────────────────\n",
+        "> \n",
+        "────────────────────────────────────────────────────────────────────────────────────────────────────────\n",
+        "/tmp/scratch/repo (master)\n",
+    );
+    assert_eq!(work_state("pi", working_stream), Work::Working);
+    assert_eq!(
+        work_state("pi", "── ⠼ Working ────────────\n"),
+        Work::Working
+    );
+    assert_eq!(work_state("pi", "── ⠀ Working ─\n"), Work::Working);
+
+    let idle_after_tool = concat!(
+        "$ ls\n",
+        "README.md\n",
+        "config\n",
+        "Took 0.0s\n",
+        "\n",
+        "ACK COBALT-417\n",
+        "────────────────────────────────────────────────────────────────────────────────────────────────────────\n",
+        "> \n",
+        "────────────────────────────────────────────────────────────────────────────────────────────────────────\n",
+        "/tmp/scratch/repo (master)\n",
+        "↑1.7k ↓44 R1.4k CH89.2% $0.001 0.2%/1.1M (auto) deepseek-v4.1-flash-eco • thinking off\n",
+    );
+    assert_eq!(work_state("pi", idle_after_tool), Work::Waiting);
+    assert_eq!(work_state("pi", "  > \n"), Work::Waiting);
+    assert_eq!(
+        work_state("pi", "  ⠋ Working (esc to interrupt)…\n"),
+        Work::Waiting
+    );
+    assert_eq!(work_state("pi", "── Working ────\n"), Work::Waiting);
+    assert_eq!(
+        work_state("pi", "── ⠹ Working on next step ────\n"),
+        Work::Waiting
+    );
+}

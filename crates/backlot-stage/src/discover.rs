@@ -137,7 +137,7 @@ pub fn find_session(
 ) -> Option<String> {
     let (home, role_dir) = (look.home, look.role_dir);
     match runner {
-        "claude" | "opencode" => {
+        "claude" | "opencode" | "pi" => {
             runners::session_in_argv(runner, argv).filter(|id| !taken.contains(id))
         }
         "codex" => codex_session(home, cwd, started_ms, taken),

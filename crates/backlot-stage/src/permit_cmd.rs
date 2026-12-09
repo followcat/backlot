@@ -109,12 +109,46 @@ pub(crate) fn secret_path(path: &Path) -> bool {
         || lower.contains("/.gnupg/")
         || lower.ends_with("/.gnupg")
         || lower.contains("/.config/secrets/")
+        || lower.contains("/secrets/")
+        || lower.contains("/.aws/")
+        || lower.ends_with("/.aws")
         || lower.ends_with("/.docker/config.json")
         || lower.ends_with("/.kube/config")
+        || lower.ends_with("/.git/config")
+        || leaf == "pi-guard.js"
+        || leaf == "pi-hook.sh"
+        || lower.starts_with("/proc/") && leaf == "environ"
         || leaf == ".env"
         || leaf.starts_with(".env.")
         || leaf == "credentials"
+        || leaf.starts_with("credentials.")
+        || leaf.starts_with(".credentials")
         || leaf == "auth.json"
+        || leaf == ".netrc"
+        || leaf == "_netrc"
+        || leaf == ".git-credentials"
+        || leaf == ".npmrc"
+        || leaf == ".pypirc"
+        || leaf.starts_with("id_rsa")
+        || leaf.starts_with("id_ed25519")
+        || leaf.starts_with("id_ecdsa")
+        || leaf.starts_with("id_dsa")
+        || lower.contains("/.pi/")
+        || lower.ends_with("/.pi")
+        || lower.contains("/pi-agent/")
+        || lower.ends_with("/pi-agent")
+        || lower.contains("/.omp/")
+        || lower.ends_with("/.omp")
+        || lower.contains("/omp-agent/")
+        || lower.ends_with("/omp-agent")
+        || lower.contains("/.cline/")
+        || lower.ends_with("/.cline")
+        || lower.contains("/.codex/")
+        || lower.ends_with("/.codex")
+        || lower.contains("/.config/gh/")
+        || lower.ends_with("/.config/gh")
+        || lower.contains("/.config/backlot/")
+        || lower.ends_with("/.config/backlot")
         || lower.contains("/.claude/")
         || lower.ends_with("/.claude")
         || lower.contains("/.cursor/")

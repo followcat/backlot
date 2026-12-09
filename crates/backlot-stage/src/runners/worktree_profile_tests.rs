@@ -10,7 +10,7 @@ use backlot_model::event::{ActorIdentity, CheckDecl};
 
 use crate::runners::{
     IDENTICAL_WORKTREE_RUNNERS, LaunchCtx, Prep, agy, claude, cline, cmd, codex, cursor, devin,
-    native_read_only, opencode, plan,
+    native_read_only, opencode, pi, plan,
 };
 use crate::test_support::TestDir;
 
@@ -20,6 +20,7 @@ fn actor(runner: &str, profile: &str) -> ActorIdentity {
         runner_version: None,
         model: match runner {
             "cline" => "cline-pass/sonnet".into(),
+            "pi" => pi::MODELS[0].into(),
             _ => "m".into(),
         },
         effort: match runner {
@@ -626,7 +627,7 @@ fn identical_worktree_runners_produce_same_plan_for_standard_and_worktree() {
 
     assert_eq!(
         IDENTICAL_WORKTREE_RUNNERS,
-        ["devin", "agy", "cline", "omp", "codex", "opencode"]
+        ["devin", "agy", "cline", "omp", "pi", "codex", "opencode"]
     );
     for runner in IDENTICAL_WORKTREE_RUNNERS {
         let c = LaunchCtx {

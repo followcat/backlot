@@ -1,11 +1,16 @@
 //! Remembered grants land in each runner's measured native form.
 
 use std::collections::BTreeMap;
+use std::fs;
+use std::io::Write;
 use std::path::PathBuf;
+use std::process::{Command, Stdio};
 
 use backlot_model::event::{PermitKind, PermitRecord, PermitScope};
 
+use super::cline_hook::{Spec, script};
 use super::{Launch, Prep, Session, apply_permits};
+use crate::test_support::TestDir;
 
 fn permit(kind: PermitKind, rule: &str) -> PermitRecord {
     PermitRecord {
@@ -20,6 +25,21 @@ fn permit(kind: PermitKind, rule: &str) -> PermitRecord {
         seq: 2,
         ts_ms: 1,
     }
+}
+
+fn pi_launch(readonly: bool, signals: PathBuf, hook_content: String) -> Launch {
+    launch(Prep::Pi(super::pi::PiPrep {
+        readonly,
+        agent_dir: PathBuf::from("/tmp/pi-agent"),
+        sessions_dir: PathBuf::from("/tmp/pi-sessions"),
+        settings_content: "{}".into(),
+        signals,
+        hook: PathBuf::from("/tmp/pi-hook.sh"),
+        hook_content,
+        guard: PathBuf::from("/tmp/pi-guard.js"),
+        guard_content: String::new(),
+        shared_home: Some(PathBuf::from("/home/user")),
+    }))
 }
 
 fn launch(prep: Prep) -> Launch {
@@ -250,8 +270,147 @@ fn apply_permits_writes_native_path_forms() {
         panic!()
     };
     assert!(
-        p.hook_content.contains("\"/home/user/checkout\"/*"),
+        p.hook_content
+            .contains("'/home/user/checkout'|'/home/user/checkout'/*"),
         "{}",
         p.hook_content
     );
+
+    let hook_stub = "case \"$path\" in \"$worktree\"/*) ;; *) deny ;; esac".to_string();
+    let mut pi_wt = pi_launch(
+        false,
+        PathBuf::from("/tmp/signals.jsonl"),
+        hook_stub.clone(),
+    );
+    apply_permits(&mut pi_wt, "pi", &permits);
+    let Prep::Pi(p) = pi_wt.prep.unwrap() else {
+        panic!()
+    };
+    assert!(
+        p.hook_content
+            .contains("'/home/user/checkout'|'/home/user/checkout'/*"),
+        "{}",
+        p.hook_content
+    );
+
+    let mut pi_ro = pi_launch(true, PathBuf::from("/tmp/signals.jsonl"), hook_stub);
+    apply_permits(&mut pi_ro, "pi", &permits);
+    let Prep::Pi(p_ro) = pi_ro.prep.unwrap() else {
+        panic!()
+    };
+    assert!(
+        !p_ro.hook_content.contains("/home/user/checkout"),
+        "readonly pi hook must not be patched: {}",
+        p_ro.hook_content
+    );
+}
+
+#[test]
+fn apply_permits_rejects_injection_and_runs_in_sh() {
+    let bad_permits = vec![
+        permit(PermitKind::Shell, "git `id`"),
+        permit(PermitKind::Shell, "echo $HOME"),
+        permit(PermitKind::Shell, "ls\nid"),
+        permit(PermitKind::Path, "/tmp/`id`"),
+        permit(PermitKind::Path, "/tmp/$(id)"),
+        permit(PermitKind::Path, "/tmp/$HOME/x"),
+        permit(PermitKind::Path, "/home/user/a\nb"),
+        permit(PermitKind::Path, "/home/user/a\tb"),
+    ];
+    let mut claude = Launch {
+        argv: vec!["claude".into(), "--allowedTools".into(), "Bash(ls)".into()],
+        env: BTreeMap::new(),
+        session: Session::PostLaunch,
+        hooks: None,
+        prep: None,
+    };
+    apply_permits(&mut claude, "claude", &bad_permits);
+    assert_eq!(claude.argv[2], "Bash(ls)");
+
+    let dir = TestDir::new("bl-permit-sh");
+    let signals = dir.path().join("signals.jsonl");
+    let base_hook = script(&Spec {
+        worktree: "/home/user/acme-shop/work",
+        signals: &signals,
+        allowed: &[],
+        role: "actor-t1-c1",
+    });
+
+    let mut root_and_bad = bad_permits;
+    root_and_bad.extend([
+        permit(PermitKind::Path, "/"),
+        permit(PermitKind::Path, "///"),
+    ]);
+
+    let mut pi_bad = pi_launch(false, signals.clone(), base_hook.clone());
+    apply_permits(&mut pi_bad, "pi", &root_and_bad);
+    let Prep::Pi(p_bad) = pi_bad.prep.unwrap() else {
+        panic!()
+    };
+    assert_eq!(
+        p_bad.hook_content, base_hook,
+        "disallowed/root permits must not alter hook"
+    );
+
+    let mut mixed = root_and_bad;
+    mixed.extend([
+        permit(PermitKind::Path, "/home/user/checkout/"),
+        permit(PermitKind::Path, "/home/user/al'ice"),
+        permit(PermitKind::Path, "/home/user/bad\"quote"),
+    ]);
+    let mut pi_ok = pi_launch(false, signals, base_hook);
+    apply_permits(&mut pi_ok, "pi", &mixed);
+    let Prep::Pi(p_ok) = pi_ok.prep.unwrap() else {
+        panic!()
+    };
+    let hook_file = dir.path().join("pi-hook.sh");
+    fs::write(&hook_file, &p_ok.hook_content).unwrap();
+
+    let run_editor = |target: &str| -> bool {
+        let payload = serde_json::json!({
+            "tool_call": { "name": "editor", "input": { "path": target } }
+        })
+        .to_string();
+        let mut child = Command::new("sh")
+            .arg(&hook_file)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(payload.as_bytes())
+            .unwrap();
+        let out = child.wait_with_output().unwrap();
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        let v: serde_json::Value = serde_json::from_str(stdout.trim()).unwrap_or_else(|e| {
+            panic!(
+                "invalid hook json for {target:?} ({e}): {stdout:?} stderr={:?}",
+                String::from_utf8_lossy(&out.stderr)
+            )
+        });
+        v["cancel"].as_bool().expect("cancel bool")
+    };
+
+    for allow in [
+        "/home/user/checkout",
+        "/home/user/checkout/file.rs",
+        "/home/user/al'ice",
+        "/home/user/al'ice/note.txt",
+        "/home/user/bad\"quote/file.txt",
+    ] {
+        assert!(!run_editor(allow), "expected sh hook to allow {allow}");
+    }
+    for deny in [
+        "/home/user/checkout2/file.rs",
+        "/home/user/al'ice2/note.txt",
+        "/etc/passwd",
+        "/tmp/$(id)",
+        "/tmp/`id`",
+    ] {
+        assert!(run_editor(deny), "expected sh hook to deny {deny}");
+    }
 }

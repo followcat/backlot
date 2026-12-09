@@ -6,7 +6,32 @@ fn field<'a>(v: &'a serde_json::Value, key: &str) -> Option<&'a str> {
     v.get(key).and_then(|x| x.as_str())
 }
 
-fn shell_command(runner: &str, payload: &serde_json::Value) -> Option<String> {
+pub(crate) fn shell_command(runner: &str, payload: &serde_json::Value) -> Option<String> {
+    if runner == "pi" {
+        if let Some(tc) = payload.get("tool_call") {
+            if field(tc, "name") != Some("run_commands") {
+                return None;
+            }
+            let cmds = tc
+                .get("input")
+                .and_then(|i| i.get("commands"))
+                .and_then(|v| v.as_array())?;
+            if cmds.len() != 1 {
+                return None;
+            }
+            let cmd = cmds[0].as_str()?;
+            return (!cmd.is_empty()).then(|| cmd.to_string());
+        }
+        if field(payload, "hook_event_name") != Some("PreToolUse") {
+            return None;
+        }
+        return payload
+            .get("tool_input")
+            .or_else(|| payload.get("toolInput"))
+            .and_then(|input| field(input, "command"))
+            .filter(|s| !s.is_empty())
+            .map(str::to_string);
+    }
     if runner == "agy" {
         let tc = payload.get("toolCall")?;
         if field(tc, "name") != Some("run_command") {
@@ -44,6 +69,7 @@ fn shell_command(runner: &str, payload: &serde_json::Value) -> Option<String> {
 fn allow_json(runner: &str, reason: &str) -> Option<String> {
     let value = match runner {
         "agy" => serde_json::json!({"decision":"allow"}),
+        "pi" => serde_json::json!({"cancel":false}),
         "devin" => serde_json::json!({"decision":"approve","reason":reason}),
         "cursor" => {
             serde_json::json!({"permission":"allow","user_message":reason})
@@ -94,7 +120,14 @@ pub(crate) fn pinned_cargo_refusal(
     env: &crate::cli::Env,
 ) -> Option<&'static str> {
     let command = shell_command(runner, payload)?;
-    let cwd = PathBuf::from(crate::hook::payload_cwd(payload)?.trim());
+    let cwd_raw = crate::hook::payload_cwd(payload)?.trim();
+    if cwd_raw.is_empty() {
+        return None;
+    }
+    let cwd = PathBuf::from(cwd_raw);
+    if !cwd.is_absolute() {
+        return None;
+    }
     let info = crate::guard::load_studio_guard_info(env);
     if info.readonly
         || info.snapshot_error.is_some()
@@ -145,7 +178,14 @@ pub(crate) fn decision(
     ts_ms: u64,
 ) -> Option<(String, String)> {
     let command = shell_command(runner, payload)?;
-    let cwd = PathBuf::from(crate::hook::payload_cwd(payload)?.trim());
+    let cwd_raw = crate::hook::payload_cwd(payload)?.trim();
+    if cwd_raw.is_empty() {
+        return None;
+    }
+    let cwd = PathBuf::from(cwd_raw);
+    if !cwd.is_absolute() {
+        return None;
+    }
     let info = crate::guard::load_studio_guard_info(env);
     if info.snapshot_error.is_some() {
         return None;
@@ -165,7 +205,7 @@ pub(crate) fn decision(
     ) {
         return None;
     }
-    let home = env.get("HOME").map(PathBuf::from);
+    let home = env.get("HOME").filter(|h| !h.is_empty()).map(PathBuf::from);
     // The pinned cargo shape is not read-only (compilation writes the pinned
     // target cache), but it is a narrow studio-declared build invocation.
     // It is auto-allowed only in the role's own work area; wrappers, other
@@ -196,7 +236,13 @@ pub(crate) fn decision(
         ));
     }
     let repo = info.repo_root.unwrap_or_else(|| PathBuf::from(&studio_dir));
-    let roots = crate::readonly_cmd::roots(&studio_dir, &repo, &role_dir, &work_area);
+    let mut roots = crate::readonly_cmd::roots(&studio_dir, &repo, &role_dir, &work_area);
+    for r in &info.permit_roots {
+        let canon = crate::permit_cmd::deepest_canonical(r);
+        if canon.parent().is_some() && !roots.contains(&canon) {
+            roots.push(canon);
+        }
+    }
     crate::readonly_cmd::check_command(&command, &cwd, &roots, home.as_deref()).ok()?;
     Some((
         allow_json(runner, "provably read-only command")?,

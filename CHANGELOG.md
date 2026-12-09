@@ -10,11 +10,20 @@ v0.1.20), see [hc-tui's changelog](https://github.com/followcat/hc-tui/blob/main
 
 ## Unreleased
 
+### Added
+
+- A native `pi` runner (pi 1.8.0). Cast it like any other runner with a `<provider>/<id>` model, for example `opendesign/deepseek-v4.1-flash-eco`; the effort maps onto `--thinking` (`none` becomes `off`). Each role gets its own `pi-agent` and `pi-sessions` directories, with only `models.json` (and `auth.json` when it exists) linked in from `~/.pi/agent`, resumes by session id, and reports its status natively. A fail-closed guard extension refuses every tool call it cannot prove allowed: `bash` commands go through `backlot hook pi`, the same read-only classifier the other runners use, and interactive `!` shell commands are cancelled. HTTP 429 errors count as rate limits, and a tool that keeps failing on dropped arguments stops the turn instead of looping. See `docs/studio/runners.md`.
+
 ### Changed
 
 - Rework reviews are scoped to what changed. A director's `delivered` notice for delivery 2 or later now carries a `Rework delta` section: the commit range since the previous delivery, the files it touched, and the findings still open. When the director already accepted the previous delivery, the notice says so and asks only for those findings to be verified. A supervisor's audit brief gets the same delta plus a factual `Stage-verified evidence` section (stage check results with their logs, and the delivery's diff stat), and the audit prompt adds sampling rules so passing check suites are not re-run.
 - Directors are told not to poll `backlot status` after accepting a supervised delivery: the stage now sends a `supervision-passed` notice when the audit passes. Studios upgrading keep their old passes quiet; only passes recorded after the upgrade send the notice.
 - Actors keep rework history linear (new commits on top of the delivered ones, no amend or rebase), so the delta is exact.
+
+### Fixed
+
+- The shell guard shared by `cline` and `pi` refuses more secret reads: environment dumps (`env`, `printenv`, bare `export`, `declare`, `typeset` and `set`, `compgen -A export`), `/proc/*/environ` including `thread-self`, `.env.*` files, and the runners' own agent directories and guard files. `models.json` and `auth.json` are now treated as secrets only inside agent directories, so a project's own `config/models.json` stays readable and editable. Use `FOO=1 cmd` rather than `env FOO=1 cmd` in these roles.
+- The read-only command classifier closes several bypasses: attached short-option values on `tree`, `ps -e` with more than one output format (procps then falls back to BSD parsing, where `e` prints environments), obsolete `tail +N` forms, and multi-bracket or mixed globs. `tar`, `git`, `du`, `stat` and `jq` flags are checked more exactly.
 
 ## 0.6.47 — 2026-12-09
 
@@ -77,6 +86,20 @@ v0.1.20), see [hc-tui's changelog](https://github.com/followcat/hc-tui/blob/main
 
 ### Fixed
 
+- **Shared `cline_hook` hardening and agent-dir-only secret scope.** Normalised leading `./` path
+  prefixes, added protection for `.pi`, `pi-agent`, `pi-guard.js`, `pi-hook.sh`, `.omp`, `omp-agent`,
+  and `/proc/*/environ` (`self` and `thread-self`), blocked environment-dump forms (`env`, `printenv`,
+  `--ignore-environment`, bare `export`/`declare`/`typeset`/`set`, `compgen`), parsed `--server` and
+  `--via` value flags in `hole3_blocked`, scoped `models.json`/`models.yml`/`auth.json` hook secret
+  matching to agent directories so project `<worktree>/config/models.json` stays readable and editable,
+  rejected shell-meta control grants while `sh`-quoting direct `cline`/`pi` path permits, and
+  tightened handoff to rewrite strictly quoted `signals=` lines.
+- **Shared Rust read-only command classifier hardening.** Fixed `LongSpec` flag-kind definitions and
+  unified flag scanning, enforced `tar --occurrence`, `git` short-flag allowlists (`-l`) and `branch`
+  optional values, rejected `tree` attached short-option values (`NoAttachedValue`), narrowed `ps -e`
+  BSD-fallback and format-parsing rules, rejected obsolete `tail` `+`-prefixed tokens, handled `du -P`
+  and `stat --cached`, hardened `jq` checks, and added multi-bracket/mixed-glob rejection plus
+  literal symlink path verification.
 - **Parked studios stay in the Lot.** A parked studio whose tasks were all done has no live role, so the
   summary counted it finished and, once the document was over its size target, dropped it: parked studios
   vanished from the Lot and the Call Sheet. A parked studio now always reads live.

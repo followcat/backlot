@@ -10,7 +10,7 @@ use crate::design_doc::atomic_write;
 use crate::guard::studio_role_from_env;
 use crate::guard_git::GitContext;
 use crate::guard_git_env::check_git_config_env;
-use crate::guard_git_parse::{GitParsed, parse_git_invocation};
+use crate::guard_git_parse::{GitParsed, is_read_only_git_branch, parse_git_invocation};
 
 const SUPPRESSED_FILE: &str = "suppressed-probes";
 const SUPPRESSED_LOCK: &str = "suppressed-probes.lock";
@@ -123,50 +123,7 @@ pub(crate) fn is_read_only_git_cmd(parsed: &GitParsed) -> bool {
             | "check-ignore" | "count-objects" | "name-rev" | "cherry" | "range-diff" | "version"
             | "help",
         ) => true,
-        Some("branch") => {
-            let mutates = parsed.sub_args.iter().any(|a| {
-                matches!(
-                    a.as_str(),
-                    "-d" | "-D"
-                        | "-m"
-                        | "-M"
-                        | "-c"
-                        | "-C"
-                        | "-f"
-                        | "--delete"
-                        | "--move"
-                        | "--copy"
-                        | "--force"
-                        | "--set-upstream-to"
-                        | "--unset-upstream"
-                        | "--edit-description"
-                        | "--create-reflog"
-                        | "-t"
-                        | "--track"
-                ) || a.starts_with("--set-upstream-to=")
-            });
-            let reads = parsed.sub_args.is_empty()
-                || parsed.sub_args.iter().any(|a| {
-                    matches!(
-                        a.as_str(),
-                        "--list"
-                            | "--show-current"
-                            | "-l"
-                            | "-a"
-                            | "--all"
-                            | "-r"
-                            | "--remotes"
-                            | "-v"
-                            | "-vv"
-                            | "--verbose"
-                            | "--contains"
-                            | "--no-contains"
-                            | "--merged"
-                            | "--no-merged"
-                    )
-                });
-            !mutates && reads
-        }
+        Some("branch") => is_read_only_git_branch(&parsed.sub_args),
         Some("remote") => {
             let mut pos = parsed
                 .sub_args

@@ -631,3 +631,183 @@ fn cline_pre_tool_script_delegates_remote_transport_to_backlot() {
     let (cancel_after, _) = run_hook("ssh host-a uptime");
     assert!(!cancel_after);
 }
+
+#[test]
+fn relative_and_agent_dir_secrets_are_blocked() {
+    let dir = tmp("rel-secrets");
+    let read = |path: &str| {
+        serde_json::json!({"tool_call": {"name": "read_files", "input": {
+            "files": [{"path": path}]
+        }}})
+        .to_string()
+    };
+    let edit = |path: &str| {
+        serde_json::json!({"tool_call": {"name": "editor", "input": {
+            "path": path, "old_text": "a", "new_text": "b"
+        }}})
+        .to_string()
+    };
+    for bad in [
+        ".ssh/config",
+        "./.ssh/config",
+        ".env",
+        "./.env.local",
+        ".git/config",
+        "./.git/config",
+        ".pi/agent/auth.json",
+        "/home/alice/.pi/agent/models.json",
+        "roles/actor-t1-c1/pi-agent/models.json",
+        "/home/alice/.omp/agent/models.yml",
+        "omp-agent/models.json",
+        "pi-guard.js",
+        "pi-hook.sh",
+        "/proc/self/environ",
+        "proc/thread-self/environ",
+    ] {
+        assert!(run(&dir, &read(bad)).0, "read should deny {bad}");
+        assert!(run(&dir, &edit(bad)).0, "edit should deny {bad}");
+    }
+    assert!(
+        run(&dir, &edit(".git/HEAD")).0,
+        "edit should deny .git/HEAD"
+    );
+    // Worktree config/models.json is ordinary repo config, not an agent secret (Binding #38).
+    for good in [
+        "/home/user/acme-shop/work/config/models.json",
+        "config/models.json",
+    ] {
+        assert!(!run(&dir, &read(good)).0, "read should allow {good}");
+        assert!(!run(&dir, &edit(good)).0, "edit should allow {good}");
+    }
+    let rendered = script(&Spec {
+        worktree: WORKTREE,
+        signals: &dir.join("s.jsonl"),
+        allowed: &rules(),
+        role: "actor-t1-c1",
+    });
+    assert!(rendered.contains("\"$worktree\"/*)"));
+}
+
+#[test]
+fn env_dump_and_agent_secret_commands_are_blocked() {
+    let dir = tmp("env-dump");
+    for cmd in [
+        "env",
+        "env -0",
+        "/usr/bin/env git status",
+        "printenv",
+        "printenv PATH",
+        "export",
+        "export -p",
+        "declare",
+        "declare -g",
+        "declare -p",
+        "declare -x",
+        "typeset",
+        "typeset -g",
+        "typeset -p",
+        "typeset -x",
+        "set",
+        "compgen -e",
+        "compgen -v",
+        "compgen -A export",
+        "compgen -Aexport",
+        "compgen -Avariable",
+        "git status && env",
+        "git diff --no-index .env.local /dev/null",
+        "git add pi-guard.js",
+        "git add pi-hook.sh",
+        "git add roles/actor-t1-c1/pi-agent/auth.json",
+    ] {
+        assert!(run(&dir, &commands(&[cmd])).0, "should block: {cmd}");
+    }
+    let hole3_allowed = [
+        "env", "printenv", "export", "declare", "typeset", "set", "compgen",
+    ];
+    for cmd in [
+        "env",
+        "printenv",
+        "export",
+        "export -p",
+        "declare",
+        "declare -g",
+        "typeset -g",
+        "set",
+        "compgen -A export",
+        "compgen -Aexport",
+        "compgen -Avariable",
+    ] {
+        assert!(
+            run_with_allowed(&dir, &hole3_allowed, cmd),
+            "hole3 should block even when ruled in: {cmd}"
+        );
+    }
+    for ok in [
+        "declare -g x=1",
+        "declare -A map",
+        "export X=1",
+        "set -- a",
+        "compgen -A alias",
+    ] {
+        assert!(
+            !run_with_allowed(&dir, &hole3_allowed, ok),
+            "hole3 should allow: {ok}"
+        );
+    }
+    for ok in ["git status", "git diff config/models.json", "cargo test"] {
+        assert!(!run(&dir, &commands(&[ok])).0, "should allow: {ok}");
+    }
+}
+
+#[test]
+fn cline_hook_blocks_hole3_past_all_common_value_flags() {
+    let dir = tmp("hole3-common-flags");
+    for flag_val in [
+        "--studio acme-shop",
+        "--as user",
+        "--task t1",
+        "--session s1",
+        "--remote host-a",
+        "--server host-a",
+        "--via x",
+    ] {
+        for sub in [
+            "approve --person actor-t1-c1 --decision allow",
+            "card apply c1",
+            "perms revoke r1",
+            "server stop",
+        ] {
+            let cmd = format!("backlot {flag_val} {sub}");
+            let (cancel, msg, _) = run_as(&dir, "actor-t1-c1", &commands(&[&cmd]));
+            assert!(cancel, "actor-t1-c1 must cancel `{cmd}` (msg={msg})");
+        }
+    }
+    for inter_cmd in [
+        "backlot card --via x apply c1",
+        "backlot card --server host-a cancel c1",
+        "backlot perms --via x revoke r1",
+        "backlot server --server host-a stop",
+        "backlot --via x machine install",
+        "backlot --server host-a studio member add alice",
+    ] {
+        let (cancel, msg, _) = run_as(&dir, "actor-t1-c1", &commands(&[inter_cmd]));
+        assert!(cancel, "actor-t1-c1 must cancel `{inter_cmd}` (msg={msg})");
+    }
+    // Director still allowed past --server/--via unless overriding --as or self-approving.
+    for ok in [
+        "backlot --via x approve --person actor-t1-c1 --decision allow",
+        "backlot --server host-a approve --person actor-t1-c1 --decision allow",
+    ] {
+        let (cancel, msg, _) = run_as(&dir, "director", &commands(&[ok]));
+        assert!(!cancel, "director should allow `{ok}`: {msg}");
+    }
+    let (cancel, msg, _) = run_as(
+        &dir,
+        "director",
+        &commands(&["backlot --via x approve --as user --person actor-t1-c1 --decision allow"]),
+    );
+    assert!(
+        cancel,
+        "director must block --as override past --via: {msg}"
+    );
+}
