@@ -163,6 +163,38 @@ fn format_findings_with_evidence(findings: &[backlot_model::event::Finding]) -> 
         .join("\n")
 }
 
+const SUP_PASSED_HORIZON_FILE: &str = "supervision-passed-horizon";
+
+/// Upgrade boundary before which historic `SupervisionStep::Passed`
+/// events do not emit `supervision-passed` notices, mirroring
+/// `verdict_horizon::horizon`.
+fn supervision_passed_horizon(state: &StudioState, dir: &Path) -> u64 {
+    let path = dir.join(SUP_PASSED_HORIZON_FILE);
+    match std::fs::read_to_string(&path) {
+        Ok(text) => return text.trim().parse().unwrap_or(state.last_seq),
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => return state.last_seq,
+        _ => {}
+    }
+    if !dir.join("events.jsonl").is_file() {
+        return 0;
+    }
+    let has_passed = state.tasks.values().any(|t| {
+        t.supervision_events
+            .iter()
+            .any(|s| s.step == SupervisionStep::Passed)
+    });
+    let initial = if has_passed { state.last_seq } else { 0 };
+    let tmp = path.with_file_name(format!(
+        ".{SUP_PASSED_HORIZON_FILE}.tmp-{}",
+        std::process::id()
+    ));
+    if std::fs::write(&tmp, format!("{initial}\n")).is_ok() && std::fs::rename(&tmp, &path).is_err()
+    {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    initial
+}
+
 /// Emit one strictly deduped `supervision-passed` notice to the
 /// task's reviewer when a `Passed` supervision step is still current.
 fn push_supervision_passed_notice(
@@ -297,6 +329,7 @@ pub fn owed(state: &StudioState, dir: &Path) -> Vec<Notice> {
         })
         .collect();
     let horizon = crate::verdict_horizon::horizon(state, dir);
+    let sup_pass_horizon = supervision_passed_horizon(state, dir);
     let cap = state.rework_cap();
     let declared = state
         .studio
@@ -514,7 +547,9 @@ pub fn owed(state: &StudioState, dir: &Path) -> Vec<Notice> {
         }
         for s in &t.supervision_events {
             if s.step == SupervisionStep::Passed {
-                push_supervision_passed_notice(state, dir, t, s.seq, &review_sent, &mut out);
+                if s.seq > sup_pass_horizon {
+                    push_supervision_passed_notice(state, dir, t, s.seq, &review_sent, &mut out);
+                }
                 continue;
             }
             if !matches!(
