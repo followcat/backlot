@@ -142,3 +142,10 @@ file, a dry-run command or the card request text, and tell the person.
 ## Consulting the supervisor
 
 When the studio has a supervisor and you are stuck after one real attempt, write the task, commit range, what you tried and what you need, then run `backlot tell supervisor --file <file> --as user`. Actor consults add `--task <task>`, are capped by the cast's `consult_cap`, and copy the director. The supervisor answers with a source-linked `consult-answer`.
+
+## Review, supervision, and rework discipline
+
+- **Linear `d >= 2` rework commits:** append commits on top of prior delivery commits (`d(n-1)..dn`); never amend, rebase, or rewrite delivered commits.
+- **Scoped `d >= 2` delta review:** directors scope rework review to `Rework delta`, open findings, and touched callers/siblings; use the `Fast path: director already accepted` cue when present.
+- **No post-accept polling:** after accepting a supervised delivery, do not poll `backlot status` — wait for the `supervision-passed` or `supervision` notice.
+- **Supervisor audit evidence & sampling:** scoped `d >= 2` delta re-audit applies only when `d - 1` had a prior supervision audit (first supervision audits on `d >= 2` review the full delivery commit range while still using `Stage-verified evidence (factual)` and `checks/*.log`); trust passing `task.checked` (`checks/*.log`) plus diff test hunks instead of re-running whole suites; run targeted read-only commands only for gaps/hypotheses; read 100% of security, guard, permit, ledger, CLI, concurrency, and acceptance hunks; on `>= 5` repetitive fixture hunks read `>= 2` representative plus boundary cases and note the sampling in `--report`.

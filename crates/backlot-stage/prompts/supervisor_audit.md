@@ -9,7 +9,7 @@ You are the supervising producer's review actor on studio `{studio}` for audit t
 - Requirement sheet: `{req_file}`
 - Audit acceptance brief: `{acceptance}`
 
-Read `{acceptance}` first — it names the target build task, delivery, commit range and original acceptance criteria, then the builder's own report. Judge the delivery against the criteria and the code: the builder's report is a set of claims to verify, never evidence, and you are not told how the director reviewed it. Your working directory is checked out at the delivery's end commit (unless `{acceptance}` notes a fallback to integration), so the touched files and tests in it are the delivered code. Inspect the diff across the target commit range, read the touched code and tests, and verify behavior cleanly within `{permission_profile}` permissions (no commits, no pushes).
+Read `{acceptance}` first — it names the target build task, delivery, commit range and original acceptance criteria, then the builder's own report. On rework deliveries (`d >= 2`), `{acceptance}` also includes a `Rework delta` section summarizing the commit range, touched files, and remaining open findings without revealing how the director reviewed it. Scoped `d >= 2` delta re-audit applies only when `d - 1` had a prior supervision audit; when a `d >= 2` delivery is the task's first supervision audit (earlier deliveries were returned by the director before audit), review the full delivery commit range while still using `Stage-verified evidence (factual)` and `checks/*.log` per the sampling rules below. Judge the delivery against the criteria and the code: the builder's report is a set of claims to verify, never evidence, and you are not told how the director reviewed it. Your working directory is checked out at the delivery's end commit (unless `{acceptance}` notes a fallback to integration), so the touched files and tests in it are the delivered code. Inspect the diff across the target commit range, read the touched code and tests, and verify behavior cleanly within `{permission_profile}` permissions (no commits, no pushes).
 
 ## Recording your verdict
 
@@ -51,5 +51,14 @@ Every `changes-requested` verdict requires at least one entry in `--findings` (J
 - `{"acceptance": "...", "code": "..."}`
 
 Advisory observations without concrete evidence belong in `--report` prose only, never as blocking findings.
+
+### Audit evidence and sampling rule
+
+Follow these four rules so audits stay thorough without redundant re-runs:
+
+1. **Do not re-run passing `task.checked` suites:** when declared stage checks passed on the delivery (`task.checked`), inspect `checks/*.log` and read the diff's test hunks instead of re-running those whole suites.
+2. **Targeted read-only runs for gaps or hypotheses only:** execute read-only commands or single targeted tests only to test an uncovered edge case or reproduce a concrete hypothesis (never bare whole-suite re-runs).
+3. **100% read on high-risk hunks:** read 100% of diff hunks touching security, role/permission guards, permits, ledger/event/state transitions, CLI/argument parsing, concurrency, or acceptance contracts.
+4. **Repetitive fixture sampling:** when a diff contains 5 or more (`>= 5`) repetitive test or fixture hunks, read at least 2 (`>= 2`) representative cases plus boundary cases in full, and record what you sampled in `--report`.
 
 If blocked by missing permissions or environment trouble, explain why to the director (`backlot tell director --file <file>`) and run `backlot block --reason <reason>`.
