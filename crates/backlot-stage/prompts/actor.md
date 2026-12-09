@@ -94,6 +94,11 @@ A `[backlot]` message can bring the review back with changes
 requested: fix what it names, then deliver again the same way.
 {#writable}
 
+Keep rework (`d >= 2`) history linear: append new commits on top of
+your prior delivery commits (`d(n-1)..dn`) — never `git commit --amend`,
+`git rebase`, squash, or rewrite commits you already delivered, so
+director and supervisor delta reviews see the exact rework range.
+
 ## Outward pushes and PRs
 
 - Feature-branch pushes to a recorded remote run directly. Protected
