@@ -33,6 +33,13 @@ fn work_area(git: &mut GitRun<'_>, dir: &Path, task: &str) -> Result<PathBuf, Fa
     }
 }
 
+/// Whether `path` is inside a git work tree, asked through `git` so it
+/// answers for a machine path too.
+fn is_work_tree(git: &mut GitRun<'_>, path: &Path) -> bool {
+    let cwd = path.to_string_lossy().into_owned();
+    git(&["-C", &cwd, "rev-parse", "--is-inside-work-tree"], &cwd).code == 0
+}
+
 /// `rev-parse` one endpoint to a full commit sha inside `work`.
 fn rev_parse(git: &mut GitRun<'_>, cwd: &str, spec: &str) -> Result<String, Fail> {
     let out = git(
@@ -375,7 +382,10 @@ pub fn check_dependencies_with(
                 Some(m) => dir.join("work").join("integration").join(m),
                 None => dir.join("work").join("integration"),
             };
-            let area = if work.is_dir() {
+            let mut git = driver.git();
+            // Probed through `git`, not this filesystem: a machine
+            // studio's `work/integration` is a path on the machine.
+            let area = if is_work_tree(&mut **git, &work) {
                 work
             } else {
                 match member.as_deref() {
@@ -389,7 +399,6 @@ pub fn check_dependencies_with(
                 }
             };
             let cwd = area.to_string_lossy().into_owned();
-            let mut git = driver.git();
             let tip = git(
                 &[
                     "rev-parse",
