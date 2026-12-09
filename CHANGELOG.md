@@ -12,6 +12,7 @@ v0.1.20), see [hc-tui's changelog](https://github.com/followcat/hc-tui/blob/main
 
 ### Fixed
 
+- A role's own `backlot` commands now run the same program as its guard shims: every role gets a `<role>/bin/backlot` shim. On a machine studio this is the machine install's copy. Before, a role's `backlot tell`, `deliver` or `cast` ran whatever `backlot` came first on the machine's PATH, which `backlot machine install` never updates, so the roles could run a client many versions older than the hub.
 - The machine menu's install/upgrade never downgrades a machine any more. It installed the newest release the client knew when it started, so an older client could replace a newer `backlot` on the machine. The install's probe now reads the machine's current version, and an older target is refused with a notice.
 
 ## 0.6.46 — 2026-12-09
