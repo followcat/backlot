@@ -190,6 +190,7 @@ mod repo_note;
 mod repo_note_members;
 mod repos;
 mod restore;
+mod review_delta;
 mod role_client;
 mod role_consume;
 mod role_dispatch;
