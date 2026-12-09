@@ -338,11 +338,14 @@ pub(crate) fn pass_with_state(dir: &Path, state: &StudioState, _now_ms: u64) -> 
     // studio's whole pass — deliveries, scans, launches included — so
     // supervision waits for the signature instead: nothing is lost, the
     // spawn happens on the first pass after it.
-    let design_blocked = state
-        .studio
-        .as_ref()
-        .is_some_and(|s| s.design_gate == DesignGate::Required)
-        && state.design_phase() != DesignPhase::Signed;
+    // A halt refuses every `task.cast` (`require_not_halted`) the same way,
+    // so the audit waits for the halt to lift too.
+    let cast_blocked = state.halted.is_some()
+        || (state
+            .studio
+            .as_ref()
+            .is_some_and(|s| s.design_gate == DesignGate::Required)
+            && state.design_phase() != DesignPhase::Signed);
     let mut changed = false;
     for (target_id, pending) in pending_tasks {
         if !has_supervisor {
@@ -353,7 +356,7 @@ pub(crate) fn pass_with_state(dir: &Path, state: &StudioState, _now_ms: u64) -> 
         }
         match &pending.audit_task {
             None => {
-                if design_blocked {
+                if cast_blocked {
                     continue;
                 }
                 // Reload latest task count if earlier iterations created tasks.
@@ -372,7 +375,7 @@ pub(crate) fn pass_with_state(dir: &Path, state: &StudioState, _now_ms: u64) -> 
                         if skip_abandoned_audit(dir, &target_id, audit_id)? {
                             changed = true;
                         }
-                    } else if !design_blocked && handle_audit_failure(dir, &target_id, audit_id)? {
+                    } else if !cast_blocked && handle_audit_failure(dir, &target_id, audit_id)? {
                         changed = true;
                     }
                 }
