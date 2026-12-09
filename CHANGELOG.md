@@ -10,6 +10,8 @@ records backlot's own releases; for the hc-tui releases selectively merged in
 
 ## Unreleased
 
+## 0.6.49 — 2026-12-10
+
 ### Added
 
 - `backlot metrics` explains where a studio's agent time goes. Each role wake is attributed to its reason (dispatch, review, rework, supervision verdict, permission prompt, guard trouble, nudge, design round, coalesced digest, role or user mail, role start), and accepted tasks get an economy table: wakes, LLM calls and tokens per stage. LLM calls are now recorded from the runners' turn transcripts, and a role's own `backlot status` calls are tagged in its hook log, so polling shows up in the counts.
