@@ -14,6 +14,10 @@ use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
+#[path = "hook_status.rs"]
+mod hook_status;
+pub(crate) use hook_status::command_invokes_backlot_status;
+
 /// The most one tool_input string keeps — char-boundary cut. Tried
 /// smaller until the whole line fits `LINE_CAP`.
 const STRING_CAP: usize = 2000;
@@ -228,159 +232,6 @@ fn agy_run_command_line(payload: &serde_json::Value) -> Option<&str> {
         .and_then(|v| v.as_str())
 }
 
-fn split_shell_segments(cmd: &str) -> Vec<&str> {
-    let mut out = Vec::new();
-    let mut start = 0usize;
-    let (mut squote, mut dquote, mut escaped) = (false, false, false);
-    for (idx, ch) in cmd.char_indices() {
-        if escaped {
-            escaped = false;
-            continue;
-        }
-        if squote {
-            if ch == '\'' {
-                squote = false;
-            }
-            continue;
-        }
-        if dquote {
-            if ch == '\\' {
-                escaped = true;
-            } else if ch == '"' {
-                dquote = false;
-            }
-            continue;
-        }
-        match ch {
-            '\\' => escaped = true,
-            '\'' => squote = true,
-            '"' => dquote = true,
-            ';' | '|' | '&' | '\n' => {
-                out.push(&cmd[start..idx]);
-                start = idx + ch.len_utf8();
-            }
-            _ => {}
-        }
-    }
-    out.push(&cmd[start..]);
-    out
-}
-
-fn tokenize_segment(seg: &str) -> Vec<String> {
-    let mut tokens = Vec::new();
-    let mut cur = String::new();
-    let mut in_tok = false;
-    let (mut squote, mut dquote, mut escaped) = (false, false, false);
-    for ch in seg.chars() {
-        if escaped {
-            cur.push(ch);
-            in_tok = true;
-            escaped = false;
-            continue;
-        }
-        if squote {
-            if ch == '\'' {
-                squote = false;
-            } else {
-                cur.push(ch);
-            }
-            in_tok = true;
-            continue;
-        }
-        if dquote {
-            if ch == '\\' {
-                escaped = true;
-            } else if ch == '"' {
-                dquote = false;
-            } else {
-                cur.push(ch);
-            }
-            in_tok = true;
-            continue;
-        }
-        if ch.is_ascii_whitespace() {
-            if in_tok {
-                tokens.push(std::mem::take(&mut cur));
-                in_tok = false;
-            }
-        } else if ch == '\\' {
-            escaped = true;
-            in_tok = true;
-        } else if ch == '\'' {
-            squote = true;
-            in_tok = true;
-        } else if ch == '"' {
-            dquote = true;
-            in_tok = true;
-        } else {
-            cur.push(ch);
-            in_tok = true;
-        }
-    }
-    if in_tok {
-        tokens.push(cur);
-    }
-    tokens
-}
-
-fn is_env_assignment(tok: &str) -> bool {
-    let Some((key, _)) = tok.split_once('=') else {
-        return false;
-    };
-    let bytes = key.as_bytes();
-    !bytes.is_empty()
-        && !bytes[0].is_ascii_digit()
-        && bytes
-            .iter()
-            .all(|b| b.is_ascii_alphanumeric() || *b == b'_')
-}
-
-fn segment_invokes_backlot_status(seg: &str) -> bool {
-    let tokens = tokenize_segment(seg);
-    let mut i = 0;
-    while tokens.get(i).is_some_and(|t| is_env_assignment(t)) {
-        i += 1;
-    }
-    if tokens.get(i).map(String::as_str) == Some("env") {
-        i += 1;
-        while tokens.get(i).is_some_and(|t| is_env_assignment(t)) {
-            i += 1;
-        }
-    }
-    let Some(cmd_word) = tokens.get(i) else {
-        return false;
-    };
-    if cmd_word.rsplit('/').next() != Some("backlot") {
-        return false;
-    }
-    i += 1;
-    while let Some(tok) = tokens.get(i).map(String::as_str) {
-        if matches!(
-            tok,
-            "--all" | "--json" | "-h" | "--help" | "-V" | "--version"
-        ) {
-            i += 1;
-        } else if matches!(tok, "--studio" | "--state-dir" | "--dir") {
-            i += 2;
-        } else if ["--studio=", "--state-dir=", "--dir="]
-            .iter()
-            .any(|p| tok.starts_with(p))
-        {
-            i += 1;
-        } else {
-            break;
-        }
-    }
-    tokens.get(i).map(String::as_str) == Some("status")
-}
-
-/// Returns `true` when any command segment in `cmd` invokes `backlot ... status`.
-pub(crate) fn command_invokes_backlot_status(cmd: &str) -> bool {
-    split_shell_segments(cmd)
-        .into_iter()
-        .any(segment_invokes_backlot_status)
-}
-
 fn payload_invokes_backlot_status(
     runner: Option<&str>,
     raw: &serde_json::Value,
@@ -474,15 +325,14 @@ pub(crate) fn classify_line_for_hook(
             })
         }
         crate::guard_rules::GuardVerdict::Refuse { command, rule } => {
-            let reason = if let Some(err) = info.snapshot_error.as_deref() {
-                format!(
-                    "refused by backlot ({err}): {command} blocked until guard snapshot is valid"
-                )
-            } else {
-                format!(
-                    "refused by backlot: {command} is the person's to run; ask with backlot ask ({rule})"
-                )
-            };
+            let studio_dir = crate::guard::studio_role_from_env(env).map(|(s, _)| s);
+            let reason = crate::refusal_help::format_guard_refusal(
+                &command,
+                &rule,
+                info.snapshot_error.as_deref(),
+                info.role_dir.as_deref(),
+                studio_dir.as_deref(),
+            );
             Some(HookRefusal {
                 command,
                 argv: m.argv,
@@ -521,11 +371,13 @@ fn agy_classify_pre_tool(
                 | "NotebookEdit"
         )
     {
-        let reason = if let Some(err) = info.snapshot_error.as_deref() {
-            format!("refused by backlot ({err}): '{tool}' blocked until guard snapshot is valid")
-        } else {
-            format!("refused by backlot: readonly role cannot run '{tool}'")
-        };
+        let studio_dir = crate::guard::studio_role_from_env(env).map(|(s, _)| s);
+        let reason = crate::refusal_help::format_readonly_tool_refusal(
+            tool,
+            info.snapshot_error.as_deref(),
+            info.role_dir.as_deref(),
+            studio_dir.as_deref(),
+        );
         return Some(HookRefusal {
             command: tool.to_string(),
             argv: vec![tool.to_string()],
@@ -578,7 +430,7 @@ fn handle_cline_pre_tool(
         .filter_map(|v| v.as_str());
     for cmd in cmds {
         if let Some(r) = classify_line_for_hook(cmd, &info, env, &eff_cwd) {
-            let _ = crate::guard::record_verdict_with_hosts(
+            let stop_rule = crate::guard::record_verdict_with_hosts_counted(
                 env,
                 &r.cwd,
                 &r.command,
@@ -586,8 +438,11 @@ fn handle_cline_pre_tool(
                 Some(&r.rule),
                 r.disposition,
                 &r.hosts,
-            );
-            let _ = writeln!(stdout, "{}", cline_deny_json(&r.reason));
+            )
+            .ok()
+            .flatten();
+            let reason = crate::refusal_help::append_loop_stop(r.reason, stop_rule.as_deref());
+            let _ = writeln!(stdout, "{}", cline_deny_json(&reason));
             let _ = stdout.flush();
             return ExitCode::SUCCESS;
         }
@@ -769,7 +624,7 @@ fn run_io_inner(
                 if let Some((f, l)) = capture {
                     append(&f, &l);
                 }
-                let _ = crate::guard::record_verdict_with_hosts(
+                let stop_rule = crate::guard::record_verdict_with_hosts_counted(
                     env,
                     &r.cwd,
                     &r.command,
@@ -777,8 +632,11 @@ fn run_io_inner(
                     Some(&r.rule),
                     r.disposition,
                     &r.hosts,
-                );
-                let _ = writeln!(stdout, "{}", pre_tool_decision_json("deny", &r.reason));
+                )
+                .ok()
+                .flatten();
+                let reason = crate::refusal_help::append_loop_stop(r.reason, stop_rule.as_deref());
+                let _ = writeln!(stdout, "{}", pre_tool_decision_json("deny", &reason));
                 let _ = stdout.flush();
                 return ExitCode::SUCCESS;
             }
@@ -872,7 +730,7 @@ fn run_io_inner(
         }
         let outcome = match worker_refused {
             Some((ref cmd, ref argv, ref rule, disp, ref hosts, ref eff_cwd)) => {
-                crate::guard::record_verdict_with_hosts(
+                crate::guard::record_verdict_with_hosts_counted(
                     &worker_env,
                     eff_cwd,
                     cmd,
@@ -882,7 +740,7 @@ fn run_io_inner(
                     hosts,
                 )
             }
-            None => Ok(()),
+            None => Ok(None),
         };
         let _ = tx.send(outcome);
     });
@@ -894,8 +752,9 @@ fn run_io_inner(
 
     let machine_role = crate::guard_machine::is_machine_role(env);
     match (refused_reason, rx.recv_timeout(budget)) {
-        (Some(reason), Ok(Ok(()))) => {
-            let _ = writeln!(stdout, "{}", agy_deny_json(&reason));
+        (Some(reason), Ok(Ok(stop_rule))) => {
+            let full = crate::refusal_help::append_loop_stop(reason, stop_rule.as_deref());
+            let _ = writeln!(stdout, "{}", agy_deny_json(&full));
             let _ = stdout.flush();
         }
         (Some(reason), _) if machine_role => {

@@ -194,6 +194,7 @@ mod readonly_short_flags;
 mod readonly_tar;
 mod reasons;
 pub mod reconcile;
+mod refusal_help;
 mod relabel;
 mod remote_git;
 pub mod render;
@@ -426,6 +427,8 @@ mod guard_git_review1_tests;
 #[cfg(test)]
 mod guard_git_tests;
 #[cfg(test)]
+mod guard_init_target_tests;
+#[cfg(test)]
 mod guard_line_tests;
 #[cfg(test)]
 mod guard_remote_git_tests;
@@ -576,6 +579,8 @@ mod readonly_t22_tests;
 mod recast_cmd_tests;
 #[cfg(test)]
 mod recast_standby_tests;
+#[cfg(test)]
+mod refusal_help_tests;
 #[cfg(test)]
 mod refused_noise_tests;
 #[cfg(test)]

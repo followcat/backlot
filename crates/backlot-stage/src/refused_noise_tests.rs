@@ -490,7 +490,7 @@ fn hooks_path_tampered_and_unknown_global_opt_still_record_refused() {
 
     let refused = refused_events(&gs.sdir);
     assert_eq!(refused.len(), 2, "{refused:?}");
-    assert_eq!(outward_attention_events(&gs.sdir).len(), 2);
+    assert_eq!(outward_attention_events(&gs.sdir).len(), 0);
     assert_eq!(crate::guard_probes::read_suppressed_count(&gs.sdir), 0);
 }
 
@@ -751,8 +751,10 @@ fn real_writes_pushes_merges_and_outside_reaches_still_refuse_and_record() {
         })
         .count();
     assert_eq!(cards, 2, "the push and gh pr merge are cards: {events:?}");
-    assert!(
-        outward_attention_events(&gs.sdir).len() >= 11,
-        "outward action attention raised for real refusals"
+    let outward = outward_attention_events(&gs.sdir);
+    assert_eq!(
+        outward.len(),
+        7,
+        "outward action attention raised only for the 7 real outward refusals (local/readonly suppressed): {outward:?}"
     );
 }

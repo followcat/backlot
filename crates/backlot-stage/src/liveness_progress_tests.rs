@@ -79,13 +79,13 @@ fn task_cast_ev(seq: u64, ts_ms: u64, task: &str, kind: &str, readonly: bool) ->
 }
 
 #[test]
-fn rule_a_five_identical_non_probe_refusals_trigger_looping_once_and_isolate_roles() {
+fn rule_a_three_matching_non_probe_refusals_trigger_looping_once_and_isolate_roles() {
     let mut events = base_events();
     events.extend(task_cast_ev(10, 10_000, "t1", "bugfix", false));
     events.extend(task_cast_ev(20, 10_000, "t2", "bugfix", false));
 
-    // 4 refusals on actor-t1-c1 do not trigger yet; 4 #209 probes do not count.
-    for i in 0..4 {
+    // 2 refusals on actor-t1-c1 do not trigger yet; 4 #209 probes do not count.
+    for i in 0..2 {
         events.push(refused_ev(
             30 + i,
             100_000 + i * 5_000,
@@ -94,6 +94,8 @@ fn rule_a_five_identical_non_probe_refusals_trigger_looping_once_and_isolate_rol
             "rm -rf /tmp/foo",
             &["rm", "-rf", "/tmp/foo"],
         ));
+    }
+    for i in 0..4 {
         events.push(refused_ev(
             40 + i,
             100_500 + i * 5_000,
@@ -106,7 +108,7 @@ fn rule_a_five_identical_non_probe_refusals_trigger_looping_once_and_isolate_rol
     let state_before = replay(&events);
     assert!(evaluate_looping(&state_before, "actor-t1-c1", 125_000).is_none());
 
-    // 5th identical refusal raises looping for actor-t1-c1 routed to director, leaving actor-t2-c1 untouched.
+    // 3rd matching refusal raises looping for actor-t1-c1 routed to director, leaving actor-t2-c1 untouched.
     events.push(refused_ev(
         50,
         130_000,
@@ -115,17 +117,17 @@ fn rule_a_five_identical_non_probe_refusals_trigger_looping_once_and_isolate_rol
         "rm -rf /tmp/foo",
         &["rm", "-rf", "/tmp/foo"],
     ));
-    let state_5 = replay(&events);
-    let alert = evaluate_looping(&state_5, "actor-t1-c1", 130_000)
-        .expect("5 identical non-probe refusals in 10m must trigger looping");
+    let state_3 = replay(&events);
+    let alert = evaluate_looping(&state_3, "actor-t1-c1", 130_000)
+        .expect("3 matching non-probe refusals in 10m must trigger looping");
     assert_eq!(alert.role, "actor-t1-c1");
     assert_eq!(alert.reviewer.as_deref(), Some("director"));
-    assert!(evaluate_looping(&state_5, "actor-t2-c1", 130_000).is_none());
+    assert!(evaluate_looping(&state_3, "actor-t2-c1", 130_000).is_none());
 
     // Class is never NeedsYou.
     assert_ne!(AttentionClass::of(LOOPING, false), AttentionClass::NeedsYou);
 
-    // Repeating inside the same 10m window suppresses a second alert (even after a 6th refusal).
+    // Repeating inside the same 10m window suppresses a second alert (even after a 4th refusal).
     events.push(Event {
         v: LEDGER_VERSION,
         seq: 51,
@@ -150,6 +152,61 @@ fn rule_a_five_identical_non_probe_refusals_trigger_looping_once_and_isolate_rol
     ));
     let state_after = replay(&events);
     assert!(evaluate_looping(&state_after, "actor-t1-c1", 140_000).is_none());
+}
+
+#[test]
+fn rule_a_groups_by_rule_across_commands_and_keeps_none_rule_distinct() {
+    let mut events = base_events();
+    events.extend(task_cast_ev(10, 10_000, "t1", "bugfix", false));
+    for (i, cmd) in ["git -C /a status", "git -C /b log", "git -C /c diff"]
+        .into_iter()
+        .enumerate()
+    {
+        events.push(refused_ev(
+            30 + i as u64,
+            100_000 + i as u64 * 1_000,
+            "actor-t1-c1",
+            Some("git path outside work area"),
+            cmd,
+            &["git"],
+        ));
+    }
+    let st = replay(&events);
+    let alert = evaluate_looping(&st, "actor-t1-c1", 105_000)
+        .expect("3 refusals sharing Some(rule) across different commands must trigger");
+    assert_eq!(alert.count, 3);
+    assert_eq!(alert.rule.as_deref(), Some("git path outside work area"));
+    assert_eq!(alert.command, "git -C /c diff");
+
+    let mut none_events = base_events();
+    none_events.extend(task_cast_ev(10, 10_000, "t1", "bugfix", false));
+    for (i, cmd) in ["cmd-a", "cmd-b", "cmd-a"].into_iter().enumerate() {
+        none_events.push(refused_ev(
+            40 + i as u64,
+            200_000 + i as u64 * 1_000,
+            "actor-t1-c1",
+            None,
+            cmd,
+            &[cmd],
+        ));
+    }
+    assert!(
+        evaluate_looping(&replay(&none_events), "actor-t1-c1", 205_000).is_none(),
+        "None rule must stay keyed per command"
+    );
+    none_events.push(refused_ev(
+        43,
+        203_000,
+        "actor-t1-c1",
+        None,
+        "cmd-a",
+        &["cmd-a"],
+    ));
+    let alert_none = evaluate_looping(&replay(&none_events), "actor-t1-c1", 205_000)
+        .expect("3 identical None-rule commands must trigger");
+    assert_eq!(alert_none.rule, None);
+    assert_eq!(alert_none.command, "cmd-a");
+    assert_eq!(alert_none.count, 3);
 }
 
 fn attn_raised(seq: u64, ts_ms: u64, role: &str, reason: &str, detail: &str) -> Event {
@@ -334,7 +391,7 @@ fn evidence_tracks_last_work_area_change_ms_and_resets_on_file_or_commit() {
 #[test]
 fn rule_a_fixed_role_routes_to_producer_and_expires_after_window() {
     let mut events = base_events();
-    for i in 0..5 {
+    for i in 0..3 {
         events.push(refused_ev(
             10 + i,
             100_000 + i * 1_000,
