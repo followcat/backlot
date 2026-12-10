@@ -129,7 +129,7 @@ fn exec_and_write_capable_flags_refuse() {
         "git -c x=y status",
         "tree -o out .",
         "uniq f.txt out",
-        "sed -n 1p f.txt",
+        "sed -n '1e id' f.txt",
         "rg -eneedle f.txt",
         "tar -tfarchive.tar",
         "tar tf archive.tar --index-file out",
@@ -797,4 +797,124 @@ fn verify_allow_rejects_readonly_mutators_online_escapes_shell_and_containment()
             .is_none(),
         "machine role must reject verify_allow"
     );
+}
+
+#[test]
+fn sed_numeric_print_slices_only() {
+    let fx = fixture();
+    let outside = fx._dir.join("outside.txt");
+    fs::write(&outside, "secret\n").unwrap();
+    fs::write(fx.cwd.join(".env"), "K=V\n").unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&outside, fx.cwd.join("link.txt")).unwrap();
+
+    ok(&fx, "sed -n '1,20p' f.txt");
+    ok(&fx, "sed -n '42p' f.txt");
+    ok(&fx, "sed -n '1,5p;10p;20,30p' f.txt");
+    ok(&fx, "sed --quiet '1,10p' -- f.txt");
+    ok(&fx, "cat f.txt | sed -n '1,5p'");
+
+    for bad in [
+        "sed '1,20p' f.txt",
+        "sed -n",
+        "sed -n '' f.txt",
+        "sed -n '0p' f.txt",
+        "sed -n '0,5p' f.txt",
+        "sed -n '10,$p' f.txt",
+        "sed -n '1e id' f.txt",
+        "sed -n '1,5p;1e id' f.txt",
+        "sed -n '1w out.txt' f.txt",
+        "sed -n '1r /etc/passwd' f.txt",
+        "sed -n 's/a/b/p' f.txt",
+        "sed -n '/foo/p' f.txt",
+        "sed -n '1,5p' -i f.txt",
+        "sed -n '1,5p' -e '1e id' f.txt",
+        "sed -i 's/x/y/' f.txt",
+        "sed -n -e '1,5p' f.txt",
+        "sed -n '1,5p' .env",
+        "sed -n '1,5p' ../../../outside.txt",
+        "sed -n '1,5p' link.txt",
+        &format!("sed -n '1,5p' {}", outside.display()),
+    ] {
+        no(&fx, bad);
+    }
+}
+
+#[test]
+fn git_cat_file_strict_readonly_modes() {
+    let fx = fixture();
+    let outside = fx._dir.join("outside.txt");
+    fs::write(&outside, "secret\n").unwrap();
+
+    ok(&fx, "git cat-file -t HEAD");
+    ok(&fx, "git cat-file -s HEAD");
+    ok(&fx, "git cat-file -e abcdef12");
+    ok(&fx, "git cat-file -p HEAD:f.txt");
+
+    for bad in [
+        "git cat-file",
+        "git cat-file -p",
+        "git cat-file -tp HEAD",
+        "git cat-file -t -p HEAD",
+        "git cat-file blob HEAD",
+        "git cat-file -p HEAD extra",
+        "git cat-file -p -- HEAD",
+        "git cat-file --batch",
+        "git cat-file --batch-check",
+        "git cat-file --batch-command",
+        "git cat-file --textconv HEAD:f.txt",
+        "git cat-file --filters HEAD:f.txt",
+        "git cat-file -p HEAD:.env",
+        "git cat-file -p :0:.env",
+        "git cat-file -p ../../../outside.txt",
+        &format!("git cat-file -p {}", outside.display()),
+    ] {
+        no(&fx, bad);
+    }
+}
+
+#[test]
+fn cd_chained_strictly_with_and_inside_roots() {
+    let fx = fixture();
+    let sub = fx.cwd.join("sub");
+    let deep = sub.join("deep");
+    let outside = fx._dir.join("outside");
+    fs::create_dir_all(&deep).unwrap();
+    fs::create_dir_all(&outside).unwrap();
+    fs::write(sub.join("s.txt"), "ok\n").unwrap();
+    fs::write(deep.join("d.txt"), "ok\n").unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&outside, fx.cwd.join("esc")).unwrap();
+
+    ok(&fx, &format!("cd {} && ls", fx.cwd.display()));
+    ok(&fx, "cd sub && cat s.txt");
+    ok(&fx, "cd sub && cd deep && cat d.txt | head -n 1");
+    ok(&fx, "cd sub/deep && cat ../s.txt");
+
+    // Note: construct a fixture with root=work only so `..` from cwd escapes roots.
+    let tight = vec![fx.cwd.clone()];
+    assert!(check_command("cd sub && cat ../f.txt", &fx.cwd, &tight, Some(&fx.home)).is_ok());
+    for bad in [
+        "cd sub",
+        "cd && ls",
+        "cd - && ls",
+        "cd sub extra && ls",
+        "cd 's*' && ls",
+        "cd sub; cat ../f.txt",
+        "cd sub || cat ../outside",
+        "cd sub && ls || cat ../outside",
+        "cd sub && ls; cat ../outside",
+        "cd sub | cat ../f.txt",
+        "(cd sub && ls)",
+        "cd (sub) && ls",
+        "cd .. && ls",
+        "cd esc && ls",
+        "cd sub && cat ../../outside",
+        &format!("cd {} && ls", outside.display()),
+    ] {
+        assert!(
+            check_command(bad, &fx.cwd, &tight, Some(&fx.home)).is_err(),
+            "must reject: {bad}"
+        );
+    }
 }

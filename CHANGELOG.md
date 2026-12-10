@@ -10,6 +10,18 @@ records backlot's own releases; for the hc-tui releases selectively merged in
 
 ## Unreleased
 
+### Added
+
+- Extend the read-only shell classifier (`readonly_args.rs`, `readonly_git.rs`, `readonly_cmd.rs`) to auto-allow strictly numeric `sed -n` line/range print slices (rejecting `-i`/`-e`/`$`, execution/write commands, and trailing flags unless after `--`), single-flag `git cat-file -t|-s|-e|-p <object>` lookups, and ungrouped `cd <dir> && <readonly>` chains targeting directories inside the role's allowed roots (with only `&&` or `|` separators following `cd`).
+
+### Changed
+
+- Remind actors in `prompts/actor.md` to pass `offset`/`limit` to their built-in file-reading tool instead of shelling out to `sed`.
+
+### Fixed
+
+- Exclude fileless prompt-linked advice asks (`prompt.is_some()`) from `studio_exchange` so answered permission-prompt advice rows no longer appear as stub `director → user ?` lines in the dock timeline (live advice remains attached inline to the role's open prompt).
+
 ## 0.6.51 — 2026-12-10
 
 ### Added

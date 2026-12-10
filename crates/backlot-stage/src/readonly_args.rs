@@ -207,6 +207,53 @@ fn check_ps(
     check_obvious(args, cwd, roots, home)
 }
 
+fn is_pos_line_number(s: &str) -> bool {
+    !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()) && s.bytes().any(|b| b != b'0')
+}
+
+/// Strictly allow `sed -n` scripts composed only of `;`-separated positive
+/// numeric line or range print clauses (e.g. `1,20p` or `10p;20,30p`).
+fn is_numeric_sed_print_script(script: &str) -> bool {
+    !script.is_empty()
+        && script.split(';').all(|clause| {
+            let Some(addr) = clause.strip_suffix('p') else {
+                return false;
+            };
+            match addr.split_once(',') {
+                Some((start, end)) => is_pos_line_number(start) && is_pos_line_number(end),
+                None => is_pos_line_number(addr),
+            }
+        })
+}
+
+fn check_sed(
+    args: &[String],
+    cwd: &Path,
+    roots: &[PathBuf],
+    home: Option<&Path>,
+) -> Result<(), &'static str> {
+    let [mode, script, rest @ ..] = args else {
+        return Err("sed is read-only only as `sed -n <numeric-print-script> [files...]`");
+    };
+    if !matches!(mode.as_str(), "-n" | "--quiet" | "--silent") {
+        return Err("sed requires -n/--quiet/--silent to be read-only");
+    }
+    if !is_numeric_sed_print_script(script) {
+        return Err("sed script must contain only numeric line-range print clauses");
+    }
+    let (files, allow_dash) = match rest.first().map(String::as_str) {
+        Some("--") => (&rest[1..], true),
+        _ => (rest, false),
+    };
+    for file in files {
+        if !allow_dash && file.starts_with('-') {
+            return Err("extra sed option is not read-only");
+        }
+        check_path(file, cwd, roots, home)?;
+    }
+    Ok(())
+}
+
 pub(crate) fn check_program(
     words: &[String],
     cwd: &Path,
@@ -222,6 +269,7 @@ pub(crate) fn check_program(
         "ls" | "cat"
             | "head"
             | "tail"
+            | "sed"
             | "wc"
             | "rg"
             | "grep"
@@ -258,6 +306,7 @@ pub(crate) fn check_program(
     match prog {
         "find" => return crate::readonly_fileargs::check_find(args, cwd, roots, home),
         "git" => return crate::readonly_git::check_git(args, cwd, roots, home),
+        "sed" => return check_sed(args, cwd, roots, home),
         "which" | "echo" | "printf" | "nproc" | "free" | "tr" => {
             return check_obvious(args, cwd, roots, home);
         }
