@@ -177,6 +177,7 @@ async fn setup_ask(runner: &str) -> (TestDir, Stage, Arc<Mutex<FakeCore>>, LiveT
             task_budget_s: None,
             check_timeout_s: None,
             verify_auto_allow: false,
+            readonly_roots: Vec::new(),
             limits: BTreeMap::new(),
             max_actors: backlot_model::event::default_max_actors(),
             push: Default::default(),

@@ -34,8 +34,22 @@ const MUTATING_PROGS: &[&str] = &[
     "tee", "touch", "mkdir", "unzip", "zip", "patch",
 ];
 const READ_PROGS: &[&str] = &[
-    "ls", "find", "fd", "tree", "cat", "head", "tail", "less", "more", "rg", "grep", "stat", "du",
+    "ls",
+    "find",
+    "fd",
+    "tree",
+    "cat",
+    "head",
+    "tail",
+    "less",
+    "more",
+    "rg",
+    "grep",
+    "stat",
+    "du",
     "file",
+    "wc",
+    "sha256sum",
 ];
 const ENV_SNIPPET_MARKERS: &[&str] = &[
     "os.environ",
@@ -648,45 +662,67 @@ fn check_explicit_read_paths(args: &[String], cwd: &Path, ctx: &AllowCtx<'_>) ->
 }
 
 fn check_sed_inplace(args: &[String], cwd: &Path, ctx: &AllowCtx<'_>) -> bool {
-    let inplace = args.iter().take_while(|a| a.as_str() != "--").any(|a| {
-        a == "--in-place"
-            || a.starts_with("--in-place=")
-            || (!a.starts_with("--") && a.starts_with('-') && a[1..].contains('i'))
-    });
-    if !inplace {
-        return true;
-    }
+    let mut inplace = false;
     let mut has_script_flag = false;
-    let mut skip_next = false;
+    let mut skip_flag: Option<&str> = None;
     let mut after_dd = false;
     let mut positionals: Vec<&str> = Vec::new();
+    let mut script_files: Vec<&str> = Vec::new();
     for a in args {
         let s = a.as_str();
-        if skip_next {
-            skip_next = false;
+        if let Some(flag) = skip_flag.take() {
+            if matches!(flag, "-f" | "--file") {
+                script_files.push(s);
+            }
             continue;
         }
         if !after_dd && s == "--" {
             after_dd = true;
             continue;
         }
-        if !after_dd && s.starts_with('-') {
-            if matches!(s, "-e" | "--expression" | "-f" | "--file") {
+        if !after_dd && s.starts_with('-') && s != "-" {
+            if s == "--in-place" || s.starts_with("--in-place=") {
+                inplace = true;
+            } else if matches!(s, "-e" | "--expression" | "-f" | "--file") {
                 has_script_flag = true;
-                skip_next = true;
-            } else if s.starts_with("--expression=") || s.starts_with("--file=") {
+                skip_flag = Some(s);
+            } else if let Some(path) = s.strip_prefix("--file=") {
                 has_script_flag = true;
+                script_files.push(path);
+            } else if s.starts_with("--expression=") {
+                has_script_flag = true;
+            } else if let Some(rest) = s.strip_prefix("-f") {
+                has_script_flag = true;
+                script_files.push(rest);
+            } else if s.starts_with("-e") {
+                has_script_flag = true;
+            } else if !s.starts_with("--") && s[1..].contains('i') {
+                inplace = true;
             }
             continue;
         }
         positionals.push(s);
     }
+    if skip_flag.is_some() {
+        return false;
+    }
+    if !script_files
+        .iter()
+        .all(|p| inside_roots(p, cwd, &ctx.read_roots, ctx))
+    {
+        return false;
+    }
     let files = positionals
         .get(usize::from(!has_script_flag)..)
         .unwrap_or_default();
+    let target_roots = if inplace {
+        &ctx.write_roots
+    } else {
+        &ctx.read_roots
+    };
     files
         .iter()
-        .all(|p| inside_roots(p, cwd, &ctx.write_roots, ctx))
+        .all(|p| *p == "-" || inside_roots(p, cwd, target_roots, ctx))
 }
 
 fn check_segment(

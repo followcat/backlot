@@ -284,6 +284,7 @@ fn studio_created_kind(
             .unwrap_or_else(backlot_model::design::DesignGate::default_for_new_studio),
         check_timeout_s: cast.check_timeout_s,
         verify_auto_allow: cast.verify_auto_allow,
+        readonly_roots: cast.readonly_roots.clone(),
         // Hollywood's cards create hub studios; a machine placement is
         // the person's own `studio new --machine` (B4).
         machine: None,

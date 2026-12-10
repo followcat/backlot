@@ -439,6 +439,7 @@ fn audit_start_prompt_clean_context_and_role_instructions() {
             task_budget_s: None,
             check_timeout_s: None,
             verify_auto_allow: false,
+            readonly_roots: Vec::new(),
             limits: BTreeMap::new(),
             max_actors: 4,
             push: Default::default(),

@@ -33,6 +33,7 @@ pub(crate) struct GitContext<'a> {
     pub audit_tasks: Option<&'a std::collections::BTreeSet<String>>,
     pub pending_supervision_tasks: Option<&'a std::collections::BTreeSet<String>>,
     pub permit_roots: &'a [PathBuf],
+    pub readonly_roots: &'a [PathBuf],
     pub snapshot_error: Option<&'a str>,
     pub remote_role_key: Option<&'a str>,
     pub remote_hosts: std::collections::BTreeSet<String>,
@@ -54,6 +55,7 @@ impl<'a> GitContext<'a> {
             audit_tasks: None,
             pending_supervision_tasks: None,
             permit_roots: &[],
+            readonly_roots: &[],
             snapshot_error: None,
             remote_role_key: None,
             remote_hosts: std::collections::BTreeSet::new(),
@@ -80,6 +82,7 @@ impl<'a> GitContext<'a> {
             audit_tasks: Some(&info.audit_tasks),
             pending_supervision_tasks: Some(&info.pending_supervision_tasks),
             permit_roots: &info.permit_roots,
+            readonly_roots: &info.readonly_roots,
             snapshot_error: info.snapshot_error.as_deref(),
             remote_role_key: info.remote_role_key.as_deref(),
             remote_hosts: info.remote_hosts.clone(),
@@ -500,7 +503,17 @@ fn is_studio_common(ctx: &GitContext<'_>, common: &Path) -> bool {
     studio_common.into_iter().flatten().any(|dir| dir == common)
 }
 
+fn in_readonly_roots(ctx: &GitContext<'_>, path: &Path) -> bool {
+    ctx.readonly_roots.iter().any(|r| {
+        let nr = normalize_resolve(ctx.cwd, r);
+        path_inside(path, std::slice::from_ref(&nr))
+    })
+}
+
 fn throwaway_pair_root(ctx: &GitContext<'_>, neff: &Path, common: &Path) -> Option<PathBuf> {
+    if in_readonly_roots(ctx, neff) || in_readonly_roots(ctx, common) {
+        return None;
+    }
     if let Some(scratch) = role_scratch_root(ctx) {
         let sref = std::slice::from_ref(&scratch);
         if path_inside(neff, sref) || path_inside(common, sref) {

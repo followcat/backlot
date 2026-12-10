@@ -276,6 +276,7 @@ fn auto_answer_coverage_accepts_readonly_and_refuses_secret() {
         task_budget_s: None,
         check_timeout_s: None,
         verify_auto_allow: false,
+        readonly_roots: Vec::new(),
         limits: Default::default(),
         max_actors: backlot_model::event::default_max_actors(),
         push: Default::default(),
@@ -989,6 +990,271 @@ fn verify_allow_uv_directory_and_readonly_tail_pipes() {
         assert!(
             !crate::readonly_hook::verify_allow::is_allowed(bad, &fx.cwd, &fx.cwd, false),
             "expected verify reject: {bad}"
+        );
+    }
+}
+
+#[test]
+fn machine_guard_snapshot_supports_verify_auto_allow_and_readonly_roots() {
+    use backlot_model::event::{ActorIdentity, RoleConfigs, StudioMode};
+    use backlot_model::guard_snapshot::GuardSnapshot;
+    use backlot_model::state::{RoleState, StudioConfig, StudioState};
+
+    let tmp = TestDir::new("bl-ro-machine");
+    let home = tmp.join("home");
+    let mbase = home.join(".local/state/backlot/remote/acme");
+    let work = mbase.join("work/t1");
+    let rdir = mbase.join("roles/actor-t1-c1");
+    let ext_ro = tmp.join("ext-ro");
+    let other_dir = tmp.join("other-dir");
+    for d in [&mbase, &work, &rdir, &ext_ro, &other_dir] {
+        fs::create_dir_all(d).unwrap();
+    }
+    fs::write(work.join("f.txt"), "x\n").unwrap();
+    fs::write(ext_ro.join("data.txt"), "needle\n").unwrap();
+    fs::write(other_dir.join("secret.txt"), "secret\n").unwrap();
+    crate::cli_testkit::git(&ext_ro, &["init", "-b", "main"]);
+    crate::cli_testkit::git(&ext_ro, &["config", "user.email", "t@example.test"]);
+    crate::cli_testkit::git(&ext_ro, &["config", "user.name", "t"]);
+    crate::cli_testkit::git(&ext_ro, &["add", "data.txt"]);
+    crate::cli_testkit::git(&ext_ro, &["commit", "-m", "init"]);
+
+    let actor = || ActorIdentity {
+        runner: "pi".into(),
+        runner_version: None,
+        model: "m".into(),
+        effort: Some("max".into()),
+        permission_profile: "standard".into(),
+    };
+    let make_snap = |verify_auto_allow: bool| {
+        let mut st = StudioState {
+            studio: Some(StudioConfig {
+                title: "acme".into(),
+                repo: tmp.join("studio-repo").to_string_lossy().into_owned(),
+                members: Vec::new(),
+                no_git: false,
+                mode: StudioMode::Standard,
+                roles: RoleConfigs {
+                    producer: actor(),
+                    director: actor(),
+                    writer: actor(),
+                    supervisor: None,
+                },
+                candidates: Vec::new(),
+                rework_cap: 2,
+                stall_limit_s: 600,
+                nudge_after_s: 180,
+                escalate_after_s: 600,
+                check_env: Vec::new(),
+                checks: Vec::new(),
+                task_budget_s: None,
+                check_timeout_s: None,
+                verify_auto_allow,
+                readonly_roots: vec![ext_ro.to_string_lossy().into_owned()],
+                limits: Default::default(),
+                max_actors: 4,
+                push: Default::default(),
+                design_gate: backlot_model::event::DesignGate::Off,
+                machine: Some("remote-a".into()),
+                worker_dir: Some(mbase.to_string_lossy().into_owned()),
+                compaction: Default::default(),
+                park_after_s: backlot_model::park::default_park_after_s(),
+            }),
+            roles: [(
+                "actor-t1-c1".into(),
+                RoleState {
+                    live: true,
+                    actor: Some(actor()),
+                    ..Default::default()
+                },
+            )]
+            .into_iter()
+            .collect(),
+            ..Default::default()
+        };
+        let mut snap = GuardSnapshot::from_state("acme", &st).unwrap();
+        snap.seq = 1;
+        st.roles.clear();
+        snap.declared_checks = vec!["cargo check".into()];
+        snap
+    };
+
+    let snap_path = mbase.join("guard.json");
+    fs::write(&snap_path, serde_json::to_vec(&make_snap(true)).unwrap()).unwrap();
+
+    let mut env = crate::cli::Env::default();
+    env.vars.insert(
+        "PATH".into(),
+        std::env::var("PATH").unwrap_or_else(|_| "/usr/bin:/bin".into()),
+    );
+    env.vars
+        .insert("HOME".into(), home.to_string_lossy().into_owned());
+    env.vars.insert(
+        "BACKLOT_MACHINE_BASE".into(),
+        mbase.to_string_lossy().into_owned(),
+    );
+    env.vars.insert(
+        "BACKLOT_ROLE_DIR".into(),
+        rdir.to_string_lossy().into_owned(),
+    );
+    env.vars.insert("BACKLOT_ROLE".into(), "actor-t1-c1".into());
+    env.vars.insert("BACKLOT_STUDIO".into(), "acme".into());
+    env.vars.insert("BACKLOT_ROLE_TOKEN".into(), "tok".into());
+    env.vars.insert(
+        "BACKLOT_GUARD_SNAPSHOT".into(),
+        snap_path.to_string_lossy().into_owned(),
+    );
+
+    // verify_auto_allow = true works for machine roles too (both claude & pi).
+    assert!(
+        crate::readonly_hook::decision("claude", &claude_payload(&work, "pytest"), &env, 1)
+            .is_some()
+    );
+    let (_, pi_sig) =
+        crate::readonly_hook::decision("pi", &pi_payload(&work, "pytest"), &env, 1).unwrap();
+    assert!(pi_sig.contains("opt-in verify command"), "{pi_sig}");
+
+    // readonly_roots allows provably read-only inspection outside work_area.
+    for cmd in [
+        format!("ls {}", ext_ro.display()),
+        format!("cat {}/data.txt", ext_ro.display()),
+        format!("wc -l {}/data.txt", ext_ro.display()),
+        format!("sha256sum {}/data.txt", ext_ro.display()),
+    ] {
+        let (_, sig) = crate::readonly_hook::decision("pi", &pi_payload(&work, &cmd), &env, 1)
+            .unwrap_or_else(|| panic!("expected readonly allow for `{cmd}`"));
+        assert!(sig.contains("provably read-only command"), "{sig}");
+    }
+    assert!(
+        crate::readonly_hook::decision(
+            "pi",
+            &pi_payload(&work, &format!("cat {}/secret.txt", other_dir.display())),
+            &env,
+            1
+        )
+        .is_none()
+    );
+
+    // git guard: readonly_roots allows read-only git in ext_ro, refuses mutating git add.
+    let ext_ro_s = ext_ro.to_string_lossy().into_owned();
+    let (st_code, st_msg) = crate::guard::run_in_with_stdin(
+        &[
+            "git".into(),
+            "--".into(),
+            "-C".into(),
+            ext_ro_s.clone(),
+            "status".into(),
+        ],
+        &env,
+        &work,
+        false,
+        "",
+    );
+    assert_eq!(st_code, std::process::ExitCode::SUCCESS, "{st_msg:?}");
+    let (add_code, _) = crate::guard::run_in_with_stdin(
+        &[
+            "git".into(),
+            "--".into(),
+            "-C".into(),
+            ext_ro_s,
+            "add".into(),
+            ".".into(),
+        ],
+        &env,
+        &work,
+        false,
+        "",
+    );
+    assert_eq!(add_code, std::process::ExitCode::from(126));
+
+    // verify_auto_allow = false & corrupt guard.json fail closed.
+    fs::write(&snap_path, serde_json::to_vec(&make_snap(false)).unwrap()).unwrap();
+    assert!(crate::readonly_hook::decision("pi", &pi_payload(&work, "pytest"), &env, 1).is_none());
+    fs::write(&snap_path, "{broken").unwrap();
+    assert!(crate::readonly_hook::decision("pi", &pi_payload(&work, "pytest"), &env, 1).is_none());
+}
+
+#[test]
+fn sanitize_and_validate_readonly_roots_rejects_unsafe_paths() {
+    let tmp = TestDir::new("bl-ro-sanitize");
+    let home = tmp.join("home");
+    let state_dir = home.join(".local/state/backlot");
+    let sdir = state_dir.join("studios/acme");
+    let valid_ext = home.join("Projects/ext-repo");
+    let valid_file = home.join("Projects/file.txt");
+    let ssh_dir = home.join(".ssh");
+    let env_dir = tmp.join("project/.env");
+    let sym_home = tmp.join("sym-home");
+    for d in [&state_dir, &sdir, &valid_ext, &ssh_dir, &env_dir] {
+        fs::create_dir_all(d).unwrap();
+    }
+    fs::write(&valid_file, "x\n").unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&home, &sym_home).unwrap();
+
+    let mut env = crate::cli::Env::default();
+    env.vars.insert(
+        "PATH".into(),
+        std::env::var("PATH").unwrap_or_else(|_| "/usr/bin:/bin".into()),
+    );
+    env.vars
+        .insert("HOME".into(), home.to_string_lossy().into_owned());
+    env.vars.insert(
+        "BACKLOT_STATE_DIR".into(),
+        state_dir.to_string_lossy().into_owned(),
+    );
+
+    let sanitized = crate::guard::sanitize_readonly_roots(
+        &[
+            "/".into(),
+            "/tmp".into(),
+            "/etc".into(),
+            home.to_string_lossy().into_owned(),
+            sym_home.to_string_lossy().into_owned(),
+            tmp.to_string_lossy().into_owned(),
+            state_dir.to_string_lossy().into_owned(),
+            sdir.to_string_lossy().into_owned(),
+            ssh_dir.to_string_lossy().into_owned(),
+            env_dir.to_string_lossy().into_owned(),
+            home.join("Projects/nonexistent")
+                .to_string_lossy()
+                .into_owned(),
+            valid_file.to_string_lossy().into_owned(),
+            valid_ext.to_string_lossy().into_owned(),
+            format!("{}/", valid_ext.display()),
+        ],
+        Some(&sdir),
+        &env,
+    );
+    assert_eq!(sanitized, vec![fs::canonicalize(&valid_ext).unwrap()]);
+
+    // Cast-time validation accepts non-existent remote path while rejecting unsafe ones.
+    let future_remote = home.join("Projects/future-remote-repo");
+    assert!(
+        crate::guard::validate_cast_readonly_roots(
+            &[future_remote.to_string_lossy().into_owned()],
+            Some(&state_dir),
+            &env,
+        )
+        .is_ok()
+    );
+    for bad in [
+        "/".to_string(),
+        "/etc".to_string(),
+        "relative/path".to_string(),
+        home.to_string_lossy().into_owned(),
+        state_dir.to_string_lossy().into_owned(),
+        ssh_dir.to_string_lossy().into_owned(),
+        home.join("Projects/my/.env").to_string_lossy().into_owned(),
+    ] {
+        assert!(
+            crate::guard::validate_cast_readonly_roots(
+                std::slice::from_ref(&bad),
+                Some(&state_dir),
+                &env
+            )
+            .is_err(),
+            "must reject {bad}"
         );
     }
 }

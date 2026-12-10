@@ -747,9 +747,20 @@ fn pi_three_verdicts_and_shell_permit_on_machine_without_hub_ledger() {
             &mach_work_t1,
             &bash_payload(&mach_work_t1, "touch x.txt"),
         ),
+        "allow",
+        false,
+        "machine worktree allow",
+    );
+    assert_verdict(
+        &invoke_pi(
+            &["pi"],
+            &env,
+            &mach_work_t1,
+            &bash_payload(&mach_work_t1, "touch /outside-machine-escape/x.txt"),
+        ),
         "ask",
         true,
-        "machine ask",
+        "machine outside ask",
     );
     for ok_cmd in ["sh -c 'pytest -q'", "pytest -q", "git status && pytest -q"] {
         let out = invoke_pi(
@@ -838,4 +849,159 @@ fn pi_three_verdicts_and_shell_permit_on_machine_without_hub_ledger() {
         true,
         "machine corrupt guard.json",
     );
+}
+
+#[test]
+fn machine_actor_allows_worktree_writes_and_readonly_roots_while_keeping_ext_ro_immutable() {
+    use backlot_model::event::{ActorIdentity, RoleConfigs, StudioMode};
+    use backlot_model::guard_snapshot::GuardSnapshot;
+    use backlot_model::state::StudioConfig;
+
+    let tmp = TestDir::new("bl-pi-mach-ro");
+    let mbase = tmp.join("remote/acme");
+    let work = mbase.join("work/t1");
+    let role_dir = mbase.join("roles/actor-t1-c1");
+    let role_scratch = role_dir.join("scratch/sub");
+    let ext_ro = tmp.join("ext-ro");
+    let other_dir = tmp.join("other-dir");
+    let home = tmp.join("home");
+    let ssh_dir = home.join(".ssh");
+    let symlink_to_ssh = tmp.join("link-ssh");
+    for d in [
+        &mbase,
+        &work,
+        &role_scratch,
+        &ext_ro,
+        &other_dir,
+        &home,
+        &ssh_dir,
+    ] {
+        fs::create_dir_all(d).unwrap();
+    }
+    fs::write(work.join("main.py"), "print('ok')\n").unwrap();
+    fs::write(ext_ro.join("baseline.py"), "needle = 1\n").unwrap();
+    fs::write(other_dir.join("secret.py"), "needle = 2\n").unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&ssh_dir, &symlink_to_ssh).unwrap();
+
+    let actor = |profile: &str| ActorIdentity {
+        runner: "pi".into(),
+        runner_version: None,
+        model: "m".into(),
+        effort: Some("max".into()),
+        permission_profile: profile.into(),
+    };
+    let mut snap = GuardSnapshot::from_state(
+        "acme",
+        &backlot_model::state::StudioState {
+            studio: Some(StudioConfig {
+                title: "acme".into(),
+                repo: ext_ro.to_string_lossy().into_owned(),
+                members: Vec::new(),
+                no_git: false,
+                mode: StudioMode::Standard,
+                roles: RoleConfigs {
+                    producer: actor("standard"),
+                    director: actor("standard"),
+                    writer: actor("readonly"),
+                    supervisor: None,
+                },
+                candidates: Vec::new(),
+                rework_cap: 2,
+                stall_limit_s: 600,
+                nudge_after_s: 180,
+                escalate_after_s: 600,
+                check_env: Vec::new(),
+                checks: Vec::new(),
+                task_budget_s: None,
+                check_timeout_s: None,
+                verify_auto_allow: true,
+                readonly_roots: vec![
+                    ext_ro.to_string_lossy().into_owned(),
+                    symlink_to_ssh.to_string_lossy().into_owned(),
+                ],
+                limits: Default::default(),
+                max_actors: backlot_model::event::default_max_actors(),
+                push: Default::default(),
+                design_gate: backlot_model::event::DesignGate::Off,
+                machine: Some("remote-a".into()),
+                worker_dir: Some(mbase.to_string_lossy().into_owned()),
+                compaction: Default::default(),
+                park_after_s: backlot_model::park::default_park_after_s(),
+            }),
+            roles: [(
+                "actor-t1-c1".into(),
+                backlot_model::state::RoleState {
+                    live: true,
+                    actor: Some(actor("standard")),
+                    ..Default::default()
+                },
+            )]
+            .into_iter()
+            .collect(),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    snap.seq = 1;
+    snap.declared_checks = vec!["cargo check".into()];
+    fs::write(mbase.join("guard.json"), serde_json::to_vec(&snap).unwrap()).unwrap();
+
+    let mut env = Env::default();
+    env.vars
+        .insert("HOME".into(), home.to_string_lossy().into_owned());
+    env.vars.insert(
+        "BACKLOT_MACHINE_BASE".into(),
+        mbase.to_string_lossy().into_owned(),
+    );
+    env.vars.insert(
+        "BACKLOT_ROLE_DIR".into(),
+        role_dir.to_string_lossy().into_owned(),
+    );
+    env.vars.insert("BACKLOT_ROLE".into(), "actor-t1-c1".into());
+    env.vars.insert("BACKLOT_STUDIO".into(), "acme".into());
+    env.vars
+        .insert("BACKLOT_ROLE_TOKEN".into(), "tok-test".into());
+    env.vars.insert(
+        "BACKLOT_GUARD_SNAPSHOT".into(),
+        mbase.join("guard.json").to_string_lossy().into_owned(),
+    );
+
+    let ext_s = ext_ro.to_string_lossy().into_owned();
+    let other_s = other_dir.to_string_lossy().into_owned();
+    let scratch_s = role_scratch.to_string_lossy().into_owned();
+    for allow_cmd in [
+        "touch created_in_worktree.txt".to_string(),
+        format!("mkdir -p {scratch_s}/nested"),
+        format!("ls -la {ext_s}"),
+        format!("wc -l {ext_s}/baseline.py"),
+        format!("sha256sum {ext_s}/baseline.py"),
+        format!("sed -n '/needle/p' {ext_s}/baseline.py"),
+        format!("grep needle {ext_s}/baseline.py"),
+        format!("rg needle {ext_s}/baseline.py"),
+        format!("cp -p {ext_s}/baseline.py {scratch_s}/copy.py"),
+        "pytest -q".to_string(),
+    ] {
+        let out = invoke_pi(&["pi"], &env, &work, &bash_payload(&work, &allow_cmd));
+        assert_eq!(
+            out["cancel"], false,
+            "expected allow for `{allow_cmd}`: {out}"
+        );
+    }
+
+    for blocked_cmd in [
+        format!("touch {ext_s}/evil.txt"),
+        format!("mkdir -p {ext_s}/evil-dir"),
+        format!("echo bad > {ext_s}/baseline.py"),
+        format!("sed -i 's/needle/bad/' {ext_s}/baseline.py"),
+        format!("rm {ext_s}/baseline.py"),
+        format!("sed -n '/needle/p' {other_s}/secret.py"),
+        format!("ls {}", symlink_to_ssh.display()),
+    ] {
+        let out = invoke_pi(&["pi"], &env, &work, &bash_payload(&work, &blocked_cmd));
+        assert_eq!(
+            out["cancel"], true,
+            "expected blocked/ask for `{blocked_cmd}`: {out}"
+        );
+    }
 }

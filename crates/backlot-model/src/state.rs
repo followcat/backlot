@@ -74,6 +74,9 @@ pub struct StudioConfig {
     /// Optional opt-in for verification hooks to auto-allow safe commands.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub verify_auto_allow: bool,
+    /// Optional external directories declared as read-only reference roots.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub readonly_roots: Vec<String>,
     /// The machine the studio's roles run on (B4). `None` — the default
     /// and every ledger written before B4 — is the hub. A named machine
     /// launches its role terminals there and addresses them

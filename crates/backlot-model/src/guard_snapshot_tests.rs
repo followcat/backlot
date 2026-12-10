@@ -53,6 +53,7 @@ fn seed_state() -> StudioState {
         task_budget_s: None,
         check_timeout_s: None,
         verify_auto_allow: false,
+        readonly_roots: Vec::new(),
         limits: BTreeMap::new(),
         compaction: BTreeMap::new(),
         park_after_s: crate::park::default_park_after_s(),
@@ -242,7 +243,29 @@ fn snapshot_schema_1_backward_compat_without_new_fields() {
     assert!(snap.shell_permits.is_empty());
     assert!(snap.role_runners.is_empty());
     assert!(snap.declared_checks.is_empty());
+    assert!(!snap.verify_auto_allow);
+    assert!(snap.readonly_roots.is_empty());
     assert!(snap.shell_permits_for("director").is_empty());
+
+    let mut bad_snap = snap.clone();
+    bad_snap.readonly_roots = vec!["relative/path".into()];
+    assert!(bad_snap.validate(Some("acme")).is_err());
+
+    let mut state = seed_state();
+    if let Some(cfg) = state.studio.as_mut() {
+        cfg.verify_auto_allow = true;
+        cfg.readonly_roots = vec!["/data/ref-a".into()];
+    }
+    let with_ro = GuardSnapshot::from_state("acme", &state).unwrap();
+    with_ro.validate(Some("acme")).unwrap();
+    assert!(with_ro.verify_auto_allow);
+    assert_eq!(with_ro.readonly_roots, vec!["/data/ref-a"]);
+    let mut changed = with_ro.clone();
+    changed.readonly_roots.push("/data/ref-b".into());
+    assert!(!with_ro.inputs_eq(&changed));
+    changed.readonly_roots.pop();
+    changed.verify_auto_allow = false;
+    assert!(!with_ro.inputs_eq(&changed));
 }
 
 #[test]

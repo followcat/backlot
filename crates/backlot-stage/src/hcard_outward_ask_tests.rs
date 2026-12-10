@@ -189,6 +189,8 @@ fn sample_info(role: &str, role_verified: bool, checks: Vec<&str>) -> StudioGuar
         audit_tasks: BTreeSet::new(),
         pending_supervision_tasks: BTreeSet::new(),
         permit_roots: Vec::new(),
+        readonly_roots: Vec::new(),
+        verify_auto_allow: false,
         snapshot_error: None,
         remote_role_key: None,
         remote_hosts: BTreeSet::new(),

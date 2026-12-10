@@ -260,6 +260,11 @@ pub enum Refusal {
     CastBadCheckTimeout {
         seconds: u64,
     },
+    /// A `readonly_roots` entry is syntactically invalid, unsafe, or duplicated.
+    CastBadReadonlyRoot {
+        path: String,
+        reason: String,
+    },
     /// `studio.parked` while the studio is already parked.
     AlreadyParked,
     /// `studio.unparked` or `studio unpark` with no parked mark to clear.
@@ -625,6 +630,9 @@ impl fmt::Display for Refusal {
                 crate::cast::MIN_CHECK_TIMEOUT_S,
                 crate::cast::MAX_CHECK_TIMEOUT_S,
             ),
+            Refusal::CastBadReadonlyRoot { path, reason } => {
+                write!(f, "readonly_roots entry '{path}' {reason}")
+            }
             Refusal::AlreadyParked => write!(f, "the studio is already parked"),
             Refusal::NotParked => write!(f, "the studio is not parked"),
             Refusal::ParkBlocked(why) => write!(f, "cannot park while {why}"),

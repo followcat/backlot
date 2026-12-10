@@ -410,6 +410,11 @@ fn fields(old: &CastSettings, new: &CastSettings) -> Vec<ValueRow> {
         new.verify_auto_allow.to_string(),
     );
     row(
+        "readonly_roots",
+        list(&old.readonly_roots),
+        list(&new.readonly_roots),
+    );
+    row(
         "max_actors",
         old.max_actors.to_string(),
         new.max_actors.to_string(),

@@ -99,6 +99,7 @@ pub(crate) fn seed_full_world(base: &Path, env: &Env) -> (u64, u64, u64, u64) {
                     task_budget_s: None,
                     check_timeout_s: None,
                     verify_auto_allow: false,
+                    readonly_roots: Vec::new(),
                     limits: BTreeMap::new(),
                     max_actors: backlot_model::event::default_max_actors(),
                     push: Default::default(),
