@@ -10,6 +10,8 @@ records backlot's own releases; for the hc-tui releases selectively merged in
 
 ## Unreleased
 
+## 0.6.53 — 2026-12-10
+
 ### Added
 
 - Auto-allow verified, writable, non-machine hub `pi` task actor shell commands in `hook_pi` (`hook_pi_allow.rs`) once all existing fail-closed hard-deny guards pass, while continuing to prompt (`ask`) for network utilities (`curl`, `wget`, `nc`, `ssh`, etc.), environment dumps/probes (`env`, `printenv`, BSD `ps` env flags, inline interpreter `os.environ`/`process.env`/`/proc/` access, including behind `uv run`), shell/interpreter targets outside allowed roots, and mutations, write redirections, or explicit directory reads escaping the role's worktree and scratch/tmp roots. Readonly, audit, fixed, hollywood, and `--machine` roles keep their prior policy.
