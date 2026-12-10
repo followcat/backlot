@@ -930,9 +930,10 @@ fn global_bare_before_init_hardening() {
     assert_eq!(classify_git(&allow_args, &ctx).0, GuardVerdict::Allow);
     let allow_parsed = crate::guard_git_parse::parse_git_invocation(&allow_args);
     let allow_eff = crate::guard_git_env::effective_cwd(&gs.work, &allow_parsed.c_dirs);
+    let empty_global_norm = crate::guard_git_env::normalize_resolve(&gs.work, &empty_global);
     assert_eq!(
         crate::guard_git::pending_init_pair(&ctx, &allow_parsed, &allow_eff),
-        Some((empty_global.clone(), empty_global.clone()))
+        Some((empty_global_norm.clone(), empty_global_norm))
     );
     let m_ok = crate::guard_shell::classify_command_line_with_ctx(
         r#"mkdir -p "$ROLE_SCRATCH_DIR/gb-ok" && git -C "$ROLE_SCRATCH_DIR/gb-ok" --bare init && git -C "$ROLE_SCRATCH_DIR/gb-ok" status"#,
@@ -1104,9 +1105,10 @@ fn init_override_mode_runs_git_probe() {
         assert_eq!(classify_git(&a, &ctx).0, GuardVerdict::Allow);
         let parsed = crate::guard_git_parse::parse_git_invocation(&a);
         let git_eff = crate::guard_git_env::effective_cwd(&gs.work, &parsed.c_dirs);
+        let remote_ok_norm = crate::guard_git_env::normalize_resolve(&gs.work, &remote_ok);
         assert_eq!(
             crate::guard_git::pending_init_pair(&ctx, &parsed, &git_eff),
-            Some((remote_ok.clone(), remote_ok.join(".git")))
+            Some((remote_ok_norm.clone(), remote_ok_norm.join(".git")))
         );
         let m = crate::guard_shell::classify_command_line_with_ctx(
             r#"mkdir -p "$ROLE_SCRATCH_DIR/remote-ok" && cd "$ROLE_SCRATCH_DIR/remote-ok" && git init"#,
