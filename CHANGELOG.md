@@ -10,6 +10,8 @@ records backlot's own releases; for the hc-tui releases selectively merged in
 
 ## Unreleased
 
+## 0.6.54 — 2026-12-10
+
 ### Changed
 
 - **Official `hc` 0.1.23 and private scratch state** (from `hc-tui` #122, taken parts): the official test-core pin moves to 0.1.23 (`d2148434`), spawned cores no longer inherit `OSC7577_TOKEN`, and Unix scratch state directories are created at mode `0700`, with an offline `hc-vt` reconnect-notice overwrite regression test. `README.md`, `.github/pages/index.html`, and the fork `0.1.21-followcat.1` reference stay backlot's own.
