@@ -572,6 +572,8 @@ mod prompt_ask_cmd_tests;
 #[cfg(test)]
 mod prompt_fixtures;
 #[cfg(test)]
+mod prompts_delta_tests;
+#[cfg(test)]
 mod prompts_tests;
 #[cfg(test)]
 mod prune_cli_tests;
