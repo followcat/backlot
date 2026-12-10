@@ -329,3 +329,487 @@ fn role_and_standalone_fail_closed_on_snapshot_error_bad_payload_and_worktree_bo
         );
     }
 }
+
+fn setup_v2_hub(checks: &[(&str, &str)]) -> (crate::cli_testkit::Scratch, Env, PathBuf, PathBuf) {
+    use backlot_model::event::{ActorIdentity, CheckDecl};
+    use backlot_model::testkit::{ev, studio_kind, task_created};
+
+    let (s, mut env) = scratch();
+    let sdir = studio_dir(&s.dir, "acme-shop");
+    let repo = sdir.join("repo");
+    let work_t1 = sdir.join("work/t1");
+    let work_t2 = sdir.join("work/t2");
+    let work_t3 = sdir.join("work/t3");
+    let work_int = sdir.join("work/integration");
+    for d in [&sdir, &repo, &work_t1, &work_t2, &work_t3, &work_int] {
+        fs::create_dir_all(d).unwrap();
+    }
+    fs::create_dir_all(work_t1.join("config")).unwrap();
+    fs::write(work_t1.join("config/models.json"), "{}\n").unwrap();
+    fs::write(work_t1.join(".env"), "SECRET=1\n").unwrap();
+    let home = s.files.join("decoy-home");
+    fs::create_dir_all(&home).unwrap();
+    env.vars.insert("BACKLOT_STUDIO".into(), "acme-shop".into());
+    env.vars.insert("BACKLOT_ROLE".into(), "actor-t1-c1".into());
+    env.vars
+        .insert("HOME".into(), home.to_string_lossy().into_owned());
+
+    let mut created = studio_kind();
+    if let EventKind::StudioCreated {
+        repo: r, checks: c, ..
+    } = &mut created
+    {
+        *r = repo.to_string_lossy().into_owned();
+        *c = checks
+            .iter()
+            .map(|(n, cmd)| CheckDecl::new(*n, *cmd, 600))
+            .collect();
+    }
+    let actor = |profile: &str| ActorIdentity {
+        runner: "pi".into(),
+        runner_version: None,
+        model: "m".into(),
+        effort: Some("high".into()),
+        permission_profile: profile.into(),
+    };
+    let events = [
+        created,
+        task_created("t1", "feature", 1),
+        EventKind::TaskCast {
+            task: "t1".into(),
+            candidate: "actor-a".into(),
+            actor: actor("worktree"),
+            reason: "work".into(),
+            tier_override: false,
+            priority: None,
+        },
+        EventKind::RoleStarted {
+            role: "actor-t1-c1".into(),
+            terminal: Some("t1-p1".into()),
+            actor: None,
+            session_id: None,
+            reason: None,
+            prompt_hash: None,
+        },
+        task_created("t2", "audit", 1),
+        EventKind::TaskCast {
+            task: "t2".into(),
+            candidate: "actor-b".into(),
+            actor: actor("worktree"),
+            reason: "audit".into(),
+            tier_override: false,
+            priority: None,
+        },
+        task_created("t3", "feature", 1),
+        EventKind::TaskCast {
+            task: "t3".into(),
+            candidate: "actor-b".into(),
+            actor: actor("readonly"),
+            reason: "ro".into(),
+            tier_override: false,
+            priority: None,
+        },
+    ];
+    let lines: Vec<String> = events
+        .into_iter()
+        .enumerate()
+        .map(|(i, k)| {
+            let who = if matches!(k, EventKind::RoleStarted { .. }) {
+                "stage"
+            } else {
+                "director"
+            };
+            serde_json::to_string(&ev((i + 1) as u64, who, k)).unwrap()
+        })
+        .collect();
+    fs::write(sdir.join("events.jsonl"), lines.join("\n") + "\n").unwrap();
+    (s, env, sdir, work_t1)
+}
+
+fn assert_verdict(out: &Value, decision: &str, cancel: bool, ctx: &str) {
+    assert_eq!(out["decision"], decision, "{ctx}: {out}");
+    assert_eq!(out["cancel"], cancel, "{ctx}: {out}");
+    match decision {
+        "ask" => assert!(
+            out["reason"].as_str().is_some_and(|r| !r.is_empty()),
+            "{ctx}: {out}"
+        ),
+        "deny" => assert!(
+            out["errorMessage"].as_str().is_some_and(|m| !m.is_empty()),
+            "{ctx}: {out}"
+        ),
+        _ => {}
+    }
+}
+
+#[test]
+fn pi_three_verdicts_checks_permits_and_role_gates_on_hub() {
+    let checks = [("pytest", "sh -c 'pytest -q'"), ("poison", "sh -c 'env'")];
+    let (s, env, sdir, work) = setup_v2_hub(&checks);
+    let sig = sdir.join("roles/actor-t1-c1/pi-signals.jsonl");
+    let sig_s = sig.to_string_lossy().into_owned();
+    let outside = s.files.join("outside");
+    fs::create_dir_all(&outside).unwrap();
+
+    // 1. Read-only -> allow, mutating clean -> ask, hard deny -> deny.
+    let ro = invoke_pi(
+        &["pi"],
+        &env,
+        &work,
+        &bash_payload(&work, "cat config/models.json"),
+    );
+    assert_verdict(&ro, "allow", false, "readonly cat");
+
+    let ask = invoke_pi(&["pi"], &env, &work, &bash_payload(&work, "touch new.txt"));
+    assert_verdict(&ask, "ask", true, "editable ask");
+
+    for bad in [
+        "cat .env",
+        "env > /tmp/leak.txt",
+        &format!("echo x > {}/events.jsonl", sdir.display()),
+        "sh -c 'env'",
+        "echo 'unterminated",
+        "   ",
+    ] {
+        let out = invoke_pi(&["pi"], &env, &work, &bash_payload(&work, bad));
+        assert_verdict(&out, "deny", true, bad);
+    }
+
+    // 2. Exact `[[checks]]` allow + PermitAutoAllow; extra args/chains stay ask.
+    for ok_check in ["sh -c 'pytest -q'", "  sh -c 'pytest -q'  "] {
+        let out = invoke_pi(
+            &["pi", "--file", &sig_s],
+            &env,
+            &work,
+            &bash_payload(&work, ok_check),
+        );
+        assert_verdict(&out, "allow", false, ok_check);
+    }
+    assert!(
+        fs::read_to_string(&sig)
+            .unwrap()
+            .contains("PermitAutoAllow")
+    );
+
+    for non_exact in ["sh -c 'pytest -q' extra", "sh -c 'pytest -q' && touch evil"] {
+        let out = invoke_pi(&["pi"], &env, &work, &bash_payload(&work, non_exact));
+        assert_verdict(&out, "ask", true, non_exact);
+    }
+
+    // 3. Remembered PermitKind::Shell pre-allow + PermitAutoAllow + EventKind::PermitUsed.
+    assert_verdict(
+        &invoke_pi(&["pi"], &env, &work, &bash_payload(&work, "pytest -q")),
+        "ask",
+        true,
+        "before shell permit",
+    );
+    crate::store::append(&sdir, |_, _| {
+        Ok::<_, std::convert::Infallible>(crate::store::Pending {
+            event: NewEvent::new(
+                EventBy::role("user"),
+                EventKind::PermitGranted {
+                    id: "p-sh-1".into(),
+                    scope: PermitScope::Role,
+                    role: Some("actor-a".into()),
+                    permit_kind: PermitKind::Shell,
+                    rule: "pytest -q".into(),
+                    outward: false,
+                    from: 1,
+                    runner: "pi".into(),
+                },
+            ),
+            files: Vec::new(),
+        })
+    })
+    .unwrap();
+    for ok_perm in ["pytest -q", "git status && pytest -q"] {
+        let _ = fs::remove_file(&sig);
+        let out = invoke_pi(
+            &["pi", "--file", &sig_s],
+            &env,
+            &work,
+            &bash_payload(&work, ok_perm),
+        );
+        assert_verdict(&out, "allow", false, ok_perm);
+        assert!(
+            fs::read_to_string(&sig)
+                .unwrap()
+                .contains("PermitAutoAllow")
+        );
+    }
+    let (events, _) = load_events(&sdir).unwrap();
+    let used_count = events
+        .iter()
+        .filter(|e| matches!(&e.kind, EventKind::PermitUsed { grants, role } if grants == &vec!["p-sh-1".to_string()] && role == "actor-t1-c1"))
+        .count();
+    assert_eq!(used_count, 2, "expected 2 PermitUsed events");
+    assert_verdict(
+        &invoke_pi(
+            &["pi"],
+            &env,
+            &work,
+            &bash_payload(&work, "pytest -q && touch new.txt"),
+        ),
+        "ask",
+        true,
+        "partially uncovered compound",
+    );
+    assert_verdict(
+        &invoke_pi(
+            &["pi"],
+            &env,
+            &work,
+            &bash_payload(&work, "pytest -q && cat .env"),
+        ),
+        "deny",
+        true,
+        "hard deny inside compound",
+    );
+
+    // 4. Role gates: --readonly, readonly profile, audit task, hollywood, broken state, standalone.
+    for cmd in ["touch new.txt", "sh -c 'pytest -q'", "pytest -q"] {
+        let ro_flag = invoke_pi(
+            &["pi", "--readonly"],
+            &env,
+            &work,
+            &bash_payload(&work, cmd),
+        );
+        assert_verdict(&ro_flag, "deny", true, &format!("--readonly: {cmd}"));
+    }
+    for (role, area, cmd) in [
+        ("actor-t2-c1", sdir.join("work/t2"), "touch new.txt"),
+        ("actor-t2-c1", sdir.join("work/t2"), "sh -c 'pytest -q'"),
+        ("actor-t3-c1", sdir.join("work/t3"), "touch new.txt"),
+        ("actor-t3-c1", sdir.join("work/t3"), "sh -c 'pytest -q'"),
+        ("hollywood", work.clone(), "touch new.txt"),
+        ("actor-t9-c1", work.clone(), "touch new.txt"),
+    ] {
+        let mut r_env = Env {
+            vars: env.vars.clone(),
+        };
+        r_env.vars.insert("BACKLOT_ROLE".into(), role.into());
+        assert_verdict(
+            &invoke_pi(&["pi"], &r_env, &area, &bash_payload(&area, cmd)),
+            "deny",
+            true,
+            &format!("{role}: {cmd}"),
+        );
+    }
+    let mut bad_studio = Env {
+        vars: env.vars.clone(),
+    };
+    bad_studio
+        .vars
+        .insert("BACKLOT_STUDIO".into(), "missing-studio".into());
+    assert_verdict(
+        &invoke_pi(
+            &["pi"],
+            &bad_studio,
+            &work,
+            &bash_payload(&work, "touch new.txt"),
+        ),
+        "deny",
+        true,
+        "unreadable studio state",
+    );
+    let mut no_sdir = Env {
+        vars: env.vars.clone(),
+    };
+    no_sdir.vars.remove("BACKLOT_STATE_DIR");
+    let wt_s = work.to_string_lossy().into_owned();
+    assert_verdict(
+        &invoke_pi(
+            &["pi", "--worktree", &wt_s],
+            &no_sdir,
+            &work,
+            &bash_payload(&work, "cat config/models.json"),
+        ),
+        "deny",
+        true,
+        "incomplete role env",
+    );
+    let mut std_env = Env::default();
+    std_env.vars.insert("HOME".into(), env.vars["HOME"].clone());
+    assert_verdict(
+        &invoke_pi(
+            &["pi", "--worktree", &wt_s],
+            &std_env,
+            &work,
+            &bash_payload(&work, "touch new.txt"),
+        ),
+        "deny",
+        true,
+        "standalone never asks",
+    );
+    assert_verdict(
+        &invoke_pi(
+            &["pi", "--worktree", &wt_s],
+            &std_env,
+            &work,
+            &bash_payload(&work, "cat config/models.json"),
+        ),
+        "allow",
+        false,
+        "standalone allows read-only",
+    );
+}
+
+#[test]
+fn pi_three_verdicts_and_shell_permit_on_machine_without_hub_ledger() {
+    use backlot_model::guard_snapshot::GuardSnapshot;
+
+    let checks = [("pytest", "sh -c 'pytest -q'"), ("poison", "sh -c 'env'")];
+    let (s, _env, sdir, _work) = setup_v2_hub(&checks);
+    crate::store::append(&sdir, |_, _| {
+        Ok::<_, std::convert::Infallible>(crate::store::Pending {
+            event: NewEvent::new(
+                EventBy::role("user"),
+                EventKind::PermitGranted {
+                    id: "p-mach-1".into(),
+                    scope: PermitScope::Role,
+                    role: Some("actor-a".into()),
+                    permit_kind: PermitKind::Shell,
+                    rule: "pytest -q".into(),
+                    outward: false,
+                    from: 1,
+                    runner: "pi".into(),
+                },
+            ),
+            files: Vec::new(),
+        })
+    })
+    .unwrap();
+    let state = crate::store::load_state(&sdir).unwrap();
+    let snap = GuardSnapshot::from_state("acme-shop", &state).unwrap();
+
+    let mach_base = s.files.join("mach-base");
+    let mach_work_t1 = mach_base.join("work/t1");
+    let mach_work_t2 = mach_base.join("work/t2");
+    let mach_role = mach_base.join("roles/actor-t1-c1");
+    let mach_role_t2 = mach_base.join("roles/actor-t2-c1");
+    for d in [&mach_work_t1, &mach_work_t2, &mach_role, &mach_role_t2] {
+        fs::create_dir_all(d).unwrap();
+    }
+    let mut mach_snap = snap;
+    mach_snap.worker_dir = Some(mach_base.to_string_lossy().into_owned());
+    mach_snap.repo_root = Some(mach_base.join("repo").to_string_lossy().into_owned());
+    fs::write(
+        mach_base.join("guard.json"),
+        serde_json::to_string(&mach_snap).unwrap(),
+    )
+    .unwrap();
+
+    let mut env = Env::default();
+    env.vars.insert("BACKLOT_STUDIO".into(), "acme-shop".into());
+    env.vars.insert("BACKLOT_ROLE".into(), "actor-t1-c1".into());
+    env.vars.insert("BACKLOT_ROLE_TOKEN".into(), "tok".into());
+    env.vars.insert(
+        "BACKLOT_MACHINE_BASE".into(),
+        mach_base.to_string_lossy().into_owned(),
+    );
+    env.vars.insert(
+        "HOME".into(),
+        s.files.join("decoy-home").to_string_lossy().into_owned(),
+    );
+    let sig = mach_role.join("pi-signals.jsonl");
+    let sig_s = sig.to_string_lossy().into_owned();
+
+    assert_verdict(
+        &invoke_pi(
+            &["pi"],
+            &env,
+            &mach_work_t1,
+            &bash_payload(&mach_work_t1, "touch x.txt"),
+        ),
+        "ask",
+        true,
+        "machine ask",
+    );
+    for ok_cmd in ["sh -c 'pytest -q'", "pytest -q", "git status && pytest -q"] {
+        let out = invoke_pi(
+            &["pi", "--file", &sig_s],
+            &env,
+            &mach_work_t1,
+            &bash_payload(&mach_work_t1, ok_cmd),
+        );
+        assert_verdict(&out, "allow", false, ok_cmd);
+    }
+    assert!(
+        fs::read_to_string(&sig)
+            .unwrap()
+            .contains("PermitAutoAllow")
+    );
+    assert!(!mach_base.join("events.jsonl").exists());
+
+    assert_verdict(
+        &invoke_pi(
+            &["pi", "--readonly"],
+            &env,
+            &mach_work_t1,
+            &bash_payload(&mach_work_t1, "touch x.txt"),
+        ),
+        "deny",
+        true,
+        "machine --readonly",
+    );
+    assert_verdict(
+        &invoke_pi(
+            &["pi"],
+            &env,
+            &mach_work_t1,
+            &bash_payload(&mach_work_t1, "sh -c 'env'"),
+        ),
+        "deny",
+        true,
+        "machine poison",
+    );
+
+    let mut audit_env = Env {
+        vars: env.vars.clone(),
+    };
+    audit_env
+        .vars
+        .insert("BACKLOT_ROLE".into(), "actor-t2-c1".into());
+    assert_verdict(
+        &invoke_pi(
+            &["pi"],
+            &audit_env,
+            &mach_work_t2,
+            &bash_payload(&mach_work_t2, "touch x.txt"),
+        ),
+        "deny",
+        true,
+        "machine audit",
+    );
+
+    let mut unverified = Env {
+        vars: env.vars.clone(),
+    };
+    unverified
+        .vars
+        .insert("BACKLOT_ROLE".into(), "actor-t99-c1".into());
+    assert_verdict(
+        &invoke_pi(
+            &["pi"],
+            &unverified,
+            &mach_work_t1,
+            &bash_payload(&mach_work_t1, "touch x.txt"),
+        ),
+        "deny",
+        true,
+        "machine unverified",
+    );
+
+    fs::write(mach_base.join("guard.json"), "{corrupt").unwrap();
+    assert_verdict(
+        &invoke_pi(
+            &["pi"],
+            &env,
+            &mach_work_t1,
+            &bash_payload(&mach_work_t1, "ls"),
+        ),
+        "deny",
+        true,
+        "machine corrupt guard.json",
+    );
+}

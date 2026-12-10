@@ -783,3 +783,229 @@ fn gh_pr_merge_is_sent_to_the_person_as_a_card() {
         }
     );
 }
+
+#[test]
+fn load_studio_guard_info_tracks_permits_checks_runner_and_fails_closed() {
+    use backlot_model::event::{ActorIdentity, PermitKind, PermitScope};
+
+    let (scratch, mut base_env) = scratch();
+    let repo = scratch.dir.join("repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    git(&repo, &["init", "-b", "main"]);
+    std::fs::write(repo.join("f"), "base\n").unwrap();
+    git(&repo, &["add", "."]);
+    git(&repo, &["commit", "-m", "base"]);
+    let cast_body = format!(
+        "design_gate = \"off\"\n{CAST_TOML}\n[[checks]]\nname = \"unit\"\nrun = \"cargo test --lib\"\ntimeout_s = 60\n"
+    );
+    let cast = fixture(&scratch, "cast.toml", &cast_body);
+    ok(
+        &base_env,
+        &format!(
+            "studio new --title Shop --repo {} --cast {cast}",
+            repo.display()
+        ),
+    );
+    let sdir = store::studio_dir(&scratch.dir, "acme-shop");
+    let pi_actor = ActorIdentity {
+        runner: "runner-a".into(),
+        runner_version: None,
+        model: "model-a".into(),
+        effort: Some("high".into()),
+        permission_profile: "worktree".into(),
+    };
+    let audit_actor = ActorIdentity {
+        runner: "runner-b".into(),
+        runner_version: None,
+        model: "model-b".into(),
+        effort: Some("low".into()),
+        permission_profile: "readonly".into(),
+    };
+    for (by, kind) in [
+        (
+            "producer",
+            EventKind::ReqVersion {
+                version: 1,
+                file: "req/v1.md".into(),
+                summary: "first".into(),
+            },
+        ),
+        (
+            "director",
+            backlot_model::testkit::task_created("t1", "feature", 1),
+        ),
+        (
+            "director",
+            EventKind::TaskCast {
+                task: "t1".into(),
+                candidate: "actor-a".into(),
+                actor: pi_actor,
+                reason: "code".into(),
+                tier_override: false,
+                priority: None,
+            },
+        ),
+        (
+            "director",
+            backlot_model::testkit::task_created("t2", "audit", 1),
+        ),
+        (
+            "director",
+            EventKind::TaskCast {
+                task: "t2".into(),
+                candidate: "actor-b".into(),
+                actor: audit_actor,
+                reason: "audit".into(),
+                tier_override: false,
+                priority: None,
+            },
+        ),
+        (
+            "user",
+            EventKind::PermitGranted {
+                id: "p-actor".into(),
+                scope: PermitScope::Role,
+                role: Some("actor-a".into()),
+                permit_kind: PermitKind::Shell,
+                rule: "pytest -q".into(),
+                outward: false,
+                from: 1,
+                runner: "pi".into(),
+            },
+        ),
+        (
+            "user",
+            EventKind::PermitGranted {
+                id: "p-other".into(),
+                scope: PermitScope::Role,
+                role: Some("actor-b".into()),
+                permit_kind: PermitKind::Shell,
+                rule: "npm test".into(),
+                outward: false,
+                from: 1,
+                runner: "claude".into(),
+            },
+        ),
+        (
+            "user",
+            EventKind::PermitGranted {
+                id: "p-remote".into(),
+                scope: PermitScope::Role,
+                role: Some("actor-a".into()),
+                permit_kind: PermitKind::Remote,
+                rule: "example.test".into(),
+                outward: true,
+                from: 1,
+                runner: "pi".into(),
+            },
+        ),
+    ] {
+        store::append(&sdir, |_, _| {
+            Ok::<_, std::convert::Infallible>(store::Pending {
+                event: backlot_model::NewEvent::new(backlot_model::EventBy::role(by), kind),
+                files: Vec::new(),
+            })
+        })
+        .unwrap();
+    }
+
+    base_env
+        .vars
+        .insert("BACKLOT_ROLE".into(), "actor-t1-c1".into());
+    let actor_info = crate::guard::load_studio_guard_info(&base_env);
+    assert!(actor_info.role_verified);
+    assert_eq!(actor_info.role.as_deref(), Some("actor-t1-c1"));
+    assert_eq!(actor_info.runner.as_deref(), Some("runner-a"));
+    assert!(!actor_info.is_audit);
+    assert_eq!(actor_info.declared_checks, vec!["cargo test --lib"]);
+    let permit_ids: Vec<&str> = actor_info
+        .shell_permits
+        .iter()
+        .map(|p| p.id.as_str())
+        .collect();
+    assert_eq!(permit_ids, vec!["p-actor"]);
+
+    base_env
+        .vars
+        .insert("BACKLOT_ROLE".into(), "actor-t2-c1".into());
+    let audit_info = crate::guard::load_studio_guard_info(&base_env);
+    assert!(audit_info.role_verified);
+    assert!(audit_info.is_audit);
+    assert_eq!(audit_info.runner.as_deref(), Some("runner-b"));
+
+    base_env
+        .vars
+        .insert("BACKLOT_ROLE".into(), "director".into());
+    let dir_info = crate::guard::load_studio_guard_info(&base_env);
+    assert!(dir_info.role_verified);
+    assert!(!dir_info.is_audit);
+    assert_eq!(dir_info.runner.as_deref(), Some("runner-d"));
+
+    store::append(&sdir, |_, _| {
+        Ok::<_, std::convert::Infallible>(store::Pending {
+            event: backlot_model::NewEvent::new(
+                backlot_model::EventBy::role("stage"),
+                EventKind::RoleStarted {
+                    role: "hollywood".into(),
+                    terminal: None,
+                    actor: Some(ActorIdentity {
+                        runner: "runner-h".into(),
+                        runner_version: None,
+                        model: "model-h".into(),
+                        effort: None,
+                        permission_profile: "readonly".into(),
+                    }),
+                    session_id: None,
+                    reason: None,
+                    prompt_hash: None,
+                },
+            ),
+            files: Vec::new(),
+        })
+    })
+    .unwrap();
+
+    for denied_role in ["hollywood", "actor-t99-c1"] {
+        base_env
+            .vars
+            .insert("BACKLOT_ROLE".into(), denied_role.into());
+        let bad = crate::guard::load_studio_guard_info(&base_env);
+        assert!(!bad.role_verified, "role {denied_role} must fail closed");
+        assert!(bad.runner.is_none());
+        assert!(bad.shell_permits.is_empty());
+        assert!(!bad.readonly);
+    }
+
+    let hw_dir = sdir.join("roles/hollywood");
+    crate::guard::prepare_role(&hw_dir, "/usr/bin").unwrap();
+    let mut hw_path_env = Env {
+        vars: base_env.vars.clone(),
+    };
+    hw_path_env.vars.remove("BACKLOT_ROLE");
+    hw_path_env.vars.insert(
+        "PATH".into(),
+        format!("{}:/usr/bin:/bin", hw_dir.join("bin").display()),
+    );
+    let hw_info = crate::guard::load_studio_guard_info(&hw_path_env);
+    assert!(!hw_info.role_verified);
+    assert!(hw_info.runner.is_none());
+    assert!(hw_info.role.is_none());
+    assert!(hw_info.shell_permits.is_empty());
+    assert!(hw_info.readonly);
+
+    base_env
+        .vars
+        .insert("BACKLOT_ROLE".into(), "director".into());
+    let orig_ledger = fs::read_to_string(sdir.join("events.jsonl")).unwrap();
+    fs::write(sdir.join("events.jsonl"), "{broken\n").unwrap();
+    let corrupt = crate::guard::load_studio_guard_info(&base_env);
+    assert!(!corrupt.role_verified);
+    assert!(corrupt.runner.is_none());
+    assert!(corrupt.shell_permits.is_empty());
+
+    fs::write(sdir.join("events.jsonl"), "").unwrap();
+    let no_studio = crate::guard::load_studio_guard_info(&base_env);
+    assert!(!no_studio.role_verified);
+    assert!(no_studio.runner.is_none());
+    let _ = fs::write(sdir.join("events.jsonl"), orig_ledger);
+}

@@ -182,8 +182,8 @@ fn approval_note(runner: &str) -> &'static str {
              a `tools.approval` prompt does not appear in this table"
         }
         "pi" => {
-            "No key is sent — `pi-guard.js` intercepts `tool_call` and `user_bash` before execution \
-             and delegates to `pi-hook.sh`, so no approval prompt appears in the terminal"
+            "`pi-guard.js` opens a `ctx.ui.confirm` selector (`backlot permission:`): `enter` \
+             confirms `→ Yes`; `esc` cancels"
         }
         _ => "—",
     }

@@ -550,12 +550,12 @@ pub static PI: RunnerCaps = RunnerCaps {
     discovery: Discovery::Argv,
     folder_trust: FolderTrust::NotApplicable,
     prompt_detection: PromptDetection {
-        block: false,
+        block: true,
         hook: false,
         structured: true,
     },
-    approval_allow: None,
-    approval_deny: None,
+    approval_allow: Some("enter"),
+    approval_deny: Some("esc"),
     status_source: StatusSource::Native,
     // Measured live on pi 1.8.0: OSC 7501 `activity.revision` bumps on state
     // transitions (`idle`/`working`/`done`) and stays frozen throughout `working`.

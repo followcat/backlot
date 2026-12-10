@@ -4,6 +4,7 @@
 mod reader;
 mod tree;
 
+pub use reader::is_opaque_id;
 pub use reader::read;
 pub use tree::Tree;
 

@@ -400,6 +400,14 @@ pub(super) fn map(
                 as_role,
             })
         }
+        Cmd::AskAcknowledge { role, target } => {
+            let (role, target) = (role.clone(), *target);
+            with_studio(common, env, move |studio| ReqAction::AskAcknowledge {
+                studio,
+                role,
+                target,
+            })
+        }
         Cmd::StudioCast(CastCmd::Show { json }) => {
             let json = *json;
             with_studio(common, env, move |studio| ReqAction::StudioCastShow {

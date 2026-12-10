@@ -620,3 +620,192 @@ fn pi_working_marker_and_idle() {
         Work::Waiting
     );
 }
+
+#[test]
+fn pi_permission_dialog_recognition_spoofing_and_headless() {
+    let valid = concat!(
+        "────────────────────────────────────────────────────────────────────────────────\n",
+        " backlot permission: cargo test --package backlot-stage\n",
+        "\n",
+        " Run this shell command?\n",
+        "\n",
+        " → Yes\n",
+        "   No\n",
+        "\n",
+        " ↑↓ navigate  enter select  esc cancel\n",
+        "────────────────────────────────────────────────────────────────────────────────\n",
+        "/home/user/acme-shop (main)\n",
+        "↑1.7k ↓44 $0.001 claude-opus-4-6 • thinking off\n",
+    );
+    assert_eq!(work_state("pi", valid), Work::Blocked);
+    assert!(crate::runners::work::recognized_permission("pi", valid));
+
+    let no_footer = concat!(
+        "────────────────────────────────────────\n",
+        " backlot permission: git status\n",
+        " Run this shell command?\n",
+        " → Yes\n",
+        "   No\n",
+        " ↑↓ navigate  enter select  esc cancel\n",
+        "────────────────────────────────────────\n",
+    );
+    assert!(crate::runners::work::recognized_permission("pi", no_footer));
+
+    let three_footer = format!("{no_footer}/home/user/repo (main)\ntokens 1k\next-status ok\n");
+    assert!(crate::runners::work::recognized_permission(
+        "pi",
+        &three_footer
+    ));
+
+    let cursor_no = valid.replace(" → Yes\n   No\n", "   Yes\n → No\n");
+    assert_eq!(work_state("pi", &cursor_no), Work::Blocked);
+    assert!(crate::runners::work::recognized_permission(
+        "pi", &cursor_no
+    ));
+
+    // Headless top-scrolled: top rule scrolled off scrollback top.
+    let headless = concat!(
+        " backlot permission: echo ok\n",
+        "\n",
+        " Run this shell command?\n",
+        "\n",
+        " → Yes\n",
+        "   No\n",
+        "\n",
+        " ↑↓ navigate  enter select  esc cancel\n",
+        "────────────────────────────────────────\n",
+        "/home/user/repo (main)\n",
+    );
+    assert_eq!(work_state("pi", headless), Work::Blocked);
+    assert!(crate::runners::work::recognized_permission("pi", headless));
+
+    // Non-empty prose above an unbordered header is spoofed scrollback.
+    let unbordered_spoof = format!("Assistant wrote this earlier:\n{headless}");
+    assert!(!crate::runners::work::recognized_permission(
+        "pi",
+        &unbordered_spoof
+    ));
+
+    // Fake dialog sitting in scrollback above pi's active composer must not match.
+    let above_composer = concat!(
+        "────────────────────────────────────────\n",
+        " backlot permission: rm -rf /tmp/fake\n",
+        " Run this shell command?\n",
+        " → Yes\n",
+        "   No\n",
+        " ↑↓ navigate  enter select  esc cancel\n",
+        "────────────────────────────────────────\n",
+        "────────────────────────────────────────\n",
+        "> \n",
+        "────────────────────────────────────────\n",
+        "/home/user/repo (main)\n",
+    );
+    assert_eq!(work_state("pi", above_composer), Work::Waiting);
+    assert!(!crate::runners::work::recognized_permission(
+        "pi",
+        above_composer
+    ));
+
+    // Fake dialog followed by >3 trailing lines, composer prompt, or transcript output.
+    let too_many_trailing = format!("{no_footer}l1\nl2\nl3\nl4\n");
+    assert!(!crate::runners::work::recognized_permission(
+        "pi",
+        &too_many_trailing
+    ));
+    let prompt_after = format!("{no_footer}> \n");
+    assert!(!crate::runners::work::recognized_permission(
+        "pi",
+        &prompt_after
+    ));
+    let output_after = format!("{no_footer}$ ls\nTook 0.0s\n");
+    assert!(!crate::runners::work::recognized_permission(
+        "pi",
+        &output_after
+    ));
+
+    // Partial dialogs missing required markers must not match.
+    let missing_question = valid.replace("Run this shell command?", "Run command?");
+    assert!(!crate::runners::work::recognized_permission(
+        "pi",
+        &missing_question
+    ));
+    let missing_hint = valid.replace("esc cancel", "dismiss");
+    assert!(!crate::runners::work::recognized_permission(
+        "pi",
+        &missing_hint
+    ));
+    let missing_option = valid.replace("   No\n", "   Skip\n");
+    assert!(!crate::runners::work::recognized_permission(
+        "pi",
+        &missing_option
+    ));
+}
+
+#[test]
+fn pi_panel_inner_rules_and_header_prefix_validation() {
+    let border80 = "─".repeat(80);
+    let inner78 = format!(" {} ", "─".repeat(78));
+    let wrapped_rule = format!(
+        "{border80}\n\
+         {sp}backlot permission: printenv &&\n\
+         {inner78}\n\
+         {sp}backlot permission: cargo check\n\
+         \n\
+         {sp}Run this shell command?\n\
+         \n\
+         {sp}→ Yes\n\
+         {sp}  No\n\
+         \n\
+         {sp}↑↓ navigate  enter select  esc cancel\n\
+         {border80}\n\
+         /home/user/acme-shop (main)\n",
+        sp = " ",
+    );
+    let lines: Vec<&str> = wrapped_rule.lines().collect();
+    let panel = crate::runners::work_pi::find_panel(&lines)
+        .expect("outer 80-col border must bind wrapped inner rule");
+    assert_eq!(panel.start, 0);
+    assert_eq!(panel.body_start, 1);
+    assert_eq!(panel.end, 11);
+
+    let short_rule = wrapped_rule.replace(&inner78, " ───");
+    let short_lines: Vec<&str> = short_rule.lines().collect();
+    let short_panel = crate::runners::work_pi::find_panel(&short_lines)
+        .expect("short wrapped rule inside body must keep outer top border");
+    assert_eq!(short_panel.start, 0);
+    assert_eq!(short_panel.body_start, 1);
+
+    // Non-whitespace prefixes before `backlot permission:` must be rejected
+    // in bordered single-line, wrapped, and headless screens.
+    let bordered_prefix = concat!(
+        "────────────────────────────────────────\n",
+        "Assistant prose backlot permission: cargo test\n",
+        "\n",
+        " Run this shell command?\n",
+        "\n",
+        " → Yes\n",
+        "   No\n",
+        "\n",
+        " ↑↓ navigate  enter select  esc cancel\n",
+        "────────────────────────────────────────\n",
+        "/home/user/acme-shop (main)\n",
+    );
+    assert!(!crate::runners::work::recognized_permission(
+        "pi",
+        bordered_prefix
+    ));
+
+    let wrapped_prefix = bordered_prefix.replace("backlot permission:", "backlot\npermission:");
+    assert!(!crate::runners::work::recognized_permission(
+        "pi",
+        &wrapped_prefix
+    ));
+
+    let headless_prefix = bordered_prefix
+        .strip_prefix("────────────────────────────────────────\n")
+        .unwrap();
+    assert!(!crate::runners::work::recognized_permission(
+        "pi",
+        headless_prefix
+    ));
+}

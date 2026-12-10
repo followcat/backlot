@@ -61,8 +61,31 @@ fn region(lines: &[&str], phrase: &str) -> Option<String> {
 /// removed); for every other runner its question line — `Do you want
 /// to …`, `Would you like to …`, `Approve tool call …` — unwrapped
 /// the same way. `None` when the screen names neither.
+fn pi_detail(lines: &[&str]) -> Option<String> {
+    let panel = super::work_pi::find_panel(lines)?;
+    let body = lines[panel.body_start..panel.yes_line].join(" ");
+    let flat = joined(&body);
+    let (before, after) = flat.split_once("backlot permission:")?;
+    if !before.trim().is_empty() {
+        return None;
+    }
+    let (cmd, trailing) = after.rsplit_once("Run this shell command?")?;
+    if !trailing.trim().is_empty() {
+        return None;
+    }
+    let mut cmd = cmd.trim().to_string();
+    while cmd.contains("⏎ ⏎") {
+        cmd = cmd.replace("⏎ ⏎", "⏎  ⏎");
+    }
+    let cmd = cmd.replace(" ⏎ ", "\n");
+    (!cmd.is_empty()).then_some(cmd)
+}
+
 pub(crate) fn prompt_detail(runner: &str, screen: &str) -> Option<String> {
     let lines: Vec<&str> = screen.lines().collect();
+    if runner == "pi" {
+        return pi_detail(&lines);
+    }
     if runner == "cmd" {
         for phrase in [
             "needs to execute",

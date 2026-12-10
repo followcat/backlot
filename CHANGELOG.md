@@ -6,9 +6,33 @@ All notable changes to backlot are documented here. The format follows
 
 backlot is a fork of [hc-tui](https://github.com/followcat/hc-tui). This file
 records backlot's own releases; for the hc-tui releases selectively merged in
-(up to v0.1.29), see [hc-tui's changelog](https://github.com/followcat/hc-tui/blob/main/CHANGELOG.md).
+(up to v0.1.31), see [hc-tui's changelog](https://github.com/followcat/hc-tui/blob/main/CHANGELOG.md).
 
 ## Unreleased
+
+## 0.6.51 — 2026-12-10
+
+### Added
+
+- Support quoted filter/subset arguments in `backlot check-run`, alongside cast-level `check_timeout_s` and opt-in (default-off) `verify_auto_allow` worktree hook auto-approval (`verify_allow.rs`, fail-closed on corrupt ledgers and rejected for machine roles).
+- Provision per-role scratch directory (`ROLE_SCRATCH_DIR`), `pending_init_dirs` containment for `git init`, additional read-only git guard probes, and actionable refusal guidance (`refusal_help.rs`) with a turn flood cap and N=3 loop breaker.
+- Extract hook status tokenization into `hook_status.rs` and update role prompts (`actor.md`, `director.md`, `supervisor_audit.md`, `writer.md`) and `SKILL.md` for `check-run` subsets, `ROLE_SCRATCH_DIR`, and refusal-loop rules.
+
+## 0.6.50 — 2026-12-10
+
+### Added
+
+- Interactive shell permission approval for `pi` (`@earendil-works/pi-coding-agent` `1.9.0`): `backlot hook pi` emits 3-verdict decisions (`allow`, `ask`, `deny`), pre-allowing provably read-only commands, remote-only commands, exact single-line `[[checks]]`, and remembered `PermitKind::Shell` grants while hard-denying sensitive targets (`env`, secret paths), and `pi-guard.js` opens `ctx.ui.confirm` on `ask` (failing closed headless and declining single calls with `Command denied by permission prompt` while keeping the `pi` session `live`).
+- Border-bounded `pi` permission panel detection (`work_pi::find_panel`) and OSC 7501 `blocked`/`permission` gating (`permission_pi::episode_ready`): maps `enter` / `esc`, accepts `pi 1.9.0`'s `escape/ctrl+c cancel` footer hint, re-validates cursor selection (`→ Yes` vs `No`) before confirming, and limits screen-only fallback to when OSC 7501 status is `None` or `blocked`/`permission`.
+
+### Changed
+
+- `backlot ask --run` refusal guidance now inspects `caps::can_answer()` rather than hardcoding non-answerable runner names.
+
+### Fixed
+
+- `backlot ask acknowledged` (the Hollywood `x` mark-read action) now maps onto `plugin.backlot.req` in server mode instead of failing with `not available through the server yet`.
+- A remote machine's workspace tagged only with an opaque 32-hex `herdr.space` id (from `hc-tui` #116) now displays its terminal's folder name in the sidebar instead of the raw id, and is not marked as user-renamed.
 
 ## 0.6.49 — 2026-12-10
 

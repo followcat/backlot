@@ -28,6 +28,7 @@ pub(crate) fn in_episode(
     request: Option<&Signal>,
 ) -> bool {
     if combined_work != Work::Blocked
+        || status.is_some_and(|s| s.state == "blocked" && s.kind.as_deref() == Some("permission"))
         || crate::ratelimit::weekly_choice_dialog(screen)
         || work::agy_signing_in(screen)
         || dialog::has_non_empty_draft(screen)
