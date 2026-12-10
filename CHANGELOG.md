@@ -10,6 +10,8 @@ records backlot's own releases; for the hc-tui releases selectively merged in
 
 ## Unreleased
 
+## 0.6.55 — 2026-12-10
+
 ### Added
 
 - Coalesce queued stage deliveries to `Waiting` roles across an 8-second window (`deliver.rs`, `daemon.rs`, clearing stale deadlines on machine-down and inactive-ledger paths and guarding auto-park while coalescing is pending) and wrap wakes with immutable incremental studio-delta digests (`wake_digest.rs`, `messages/wake-<seq>.md`, `messages/digest-<top>.md`).
