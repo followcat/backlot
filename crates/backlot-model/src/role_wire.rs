@@ -508,7 +508,7 @@ pub enum RoleAction {
         reason: String,
     },
     /// `review --task <t> --delivery <n> --verdict <v> --conclusion <c>
-    /// [--findings <json>] [--upstream-changes <json>]`.
+    /// [--findings <json>] [--upstream-changes <json>] [--follow-ups <json>]`.
     Review {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         task: Option<String>,
@@ -519,6 +519,9 @@ pub enum RoleAction {
         findings: Option<RoleBody>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         upstream_changes: Option<RoleBody>,
+        /// Low-severity polish recorded beside an accepted verdict.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        follow_ups: Option<RoleBody>,
     },
     /// `finding --task <t> --delivery <n> --findings <json>`.
     Finding {
@@ -527,7 +530,8 @@ pub enum RoleAction {
         delivery: u32,
         findings: RoleBody,
     },
-    /// `verdict [--task <t>] --verdict pass|changes-requested --report <f|-> [--findings <json>]`.
+    /// `verdict [--task <t>] --verdict pass|changes-requested --report <f|-> [--findings <json>]
+    /// [--follow-ups <json>]`.
     Verdict {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         task: Option<String>,
@@ -535,6 +539,9 @@ pub enum RoleAction {
         report: RoleBody,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         findings: Option<RoleBody>,
+        /// Low-severity polish recorded beside a passing verdict.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        follow_ups: Option<RoleBody>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         usage: Option<Usage>,
     },
@@ -799,6 +806,45 @@ mod tests {
     }
 
     #[test]
+    fn review_and_verdict_carry_optional_follow_ups() {
+        let follow_ups = body("[{\"id\":\"fu-a\"}]");
+        for action in [
+            RoleAction::Review {
+                task: Some("t1".into()),
+                delivery: 1,
+                verdict: Verdict::Accepted,
+                conclusion: "good".into(),
+                findings: None,
+                upstream_changes: None,
+                follow_ups: Some(follow_ups.clone()),
+            },
+            RoleAction::Verdict {
+                task: Some("t2".into()),
+                verdict: crate::supervise::AuditVerdict::Pass,
+                report: body("report"),
+                findings: None,
+                follow_ups: Some(follow_ups.clone()),
+                usage: None,
+            },
+        ] {
+            let mut value = serde_json::to_value(&action).unwrap();
+            assert_eq!(
+                serde_json::from_value::<RoleAction>(value.clone()).unwrap(),
+                action
+            );
+            value.as_object_mut().unwrap().remove("follow_ups");
+            let legacy = serde_json::from_value::<RoleAction>(value).unwrap();
+            let carried = match &legacy {
+                RoleAction::Review { follow_ups, .. } | RoleAction::Verdict { follow_ups, .. } => {
+                    follow_ups.clone()
+                }
+                other => panic!("{other:?}"),
+            };
+            assert!(carried.is_none(), "omitted follow-ups must default to None");
+        }
+    }
+
+    #[test]
     fn the_slice_5b_actions_round_trip_through_the_envelope() {
         let mut files = BTreeMap::new();
         files.insert("questions".to_string(), body("[]"));
@@ -922,6 +968,7 @@ mod tests {
                 verdict: crate::supervise::AuditVerdict::ChangesRequested,
                 report: RoleBody::unnamed("verdict body"),
                 findings: Some(body("findings.json")),
+                follow_ups: None,
                 usage: None,
             },
             RoleAction::Dispute {
