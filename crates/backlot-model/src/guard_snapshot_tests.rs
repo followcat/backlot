@@ -1,7 +1,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::event::{ActorIdentity, Candidate, DesignGate, EventKind, RoleConfigs, StudioMode};
-use crate::guard_snapshot::{GUARD_SNAPSHOT_SCHEMA, GuardSnapshot};
+use crate::event::{
+    ActorIdentity, Candidate, CheckDecl, DesignGate, EventKind, RoleConfigs, StudioMode,
+};
+use crate::guard_snapshot::{GUARD_SNAPSHOT_SCHEMA, GuardShellPermit, GuardSnapshot};
 use crate::permit::{PermitKind, PermitScope};
 use crate::push_policy::PushPolicy;
 use crate::testkit::{ev, task_created};
@@ -228,4 +230,156 @@ fn snapshot_inputs_eq_ignores_seq_and_detects_policy_or_permit_or_role_changes()
     assert_eq!(snap4.remote_role_key("actor-t99-c1"), None);
     assert!(snap4.remote_hosts_for("actor-a").contains("host-a"));
     assert!(snap4.remote_hosts_for("director").is_empty());
+}
+
+#[test]
+fn snapshot_schema_1_backward_compat_without_new_fields() {
+    let legacy = r#"{"schema":1,"seq":3,"studio":"acme"}"#;
+    let snap: GuardSnapshot = serde_json::from_str(legacy).unwrap();
+    snap.validate(Some("acme")).unwrap();
+    assert!(snap.shell_permits.is_empty());
+    assert!(snap.role_runners.is_empty());
+    assert!(snap.declared_checks.is_empty());
+    assert!(snap.shell_permits_for("director").is_empty());
+}
+
+#[test]
+fn snapshot_tracks_shell_permits_role_runners_and_declared_checks() {
+    let mut state = seed_state();
+    // Grant a studio-scoped shell permit, a candidate-scoped permit, and a director permit.
+    for (seq, id, scope, role, rule) in [
+        (8, "s1", PermitScope::Studio, None, "pytest"),
+        (9, "s2", PermitScope::Role, Some("actor-a"), "cargo test"),
+        (10, "s3", PermitScope::Role, Some("director"), "git merge"),
+    ] {
+        apply(
+            &mut state,
+            &ev(
+                seq,
+                "user",
+                EventKind::PermitGranted {
+                    id: id.into(),
+                    scope,
+                    role: role.map(String::from),
+                    permit_kind: PermitKind::Shell,
+                    rule: rule.into(),
+                    outward: false,
+                    from: seq - 1,
+                    runner: "pi".into(),
+                },
+            ),
+        );
+    }
+    apply(
+        &mut state,
+        &ev(
+            11,
+            "stage",
+            EventKind::RoleStarted {
+                role: "hollywood".into(),
+                terminal: None,
+                actor: Some(actor("readonly")),
+                session_id: None,
+                reason: None,
+                prompt_hash: None,
+            },
+        ),
+    );
+    let snap = GuardSnapshot::from_state("acme", &state).unwrap();
+    snap.validate(Some("acme")).unwrap();
+    for role in ["producer", "director", "writer", "actor-t1-c1"] {
+        assert_eq!(
+            snap.role_runners.get(role).map(String::as_str),
+            Some("fake")
+        );
+    }
+    assert!(!snap.role_runners.contains_key("hollywood"));
+    assert!(snap.is_readonly("hollywood"));
+
+    let actor_rules: Vec<String> = snap
+        .shell_permits_for("actor-t1-c1")
+        .into_iter()
+        .map(|p| {
+            assert_eq!(p.kind, PermitKind::Shell);
+            p.rule
+        })
+        .collect();
+    assert_eq!(actor_rules, vec!["pytest", "cargo test"]);
+    let dir_rules: Vec<String> = snap
+        .shell_permits_for("director")
+        .into_iter()
+        .map(|p| p.rule)
+        .collect();
+    assert_eq!(dir_rules, vec!["pytest", "git merge"]);
+    assert!(snap.shell_permits_for("").is_empty());
+
+    // Add single-line, multiline, CR-containing, and blank declared checks via a fresh studio event.
+    let mut with_checks = snap.clone();
+    with_checks.declared_checks.push("pytest -q".into());
+    assert!(!snap.inputs_eq(&with_checks));
+
+    if let Some(cfg) = state.studio.as_mut() {
+        cfg.checks = vec![
+            CheckDecl::new("unit", "  sh -c 'pytest -q'  ", 30),
+            CheckDecl::new("multi", "echo one\necho two", 30),
+            CheckDecl::new("cr", "echo one\recho two", 30),
+            CheckDecl::new("blank", "   ", 30),
+        ];
+    }
+    let checked = GuardSnapshot::from_state("acme", &state).unwrap();
+    assert_eq!(checked.declared_checks, vec!["sh -c 'pytest -q'"]);
+    assert!(!snap.inputs_eq(&checked));
+
+    // Revoking a shell permit flips inputs_eq.
+    apply(
+        &mut state,
+        &ev(
+            12,
+            "user",
+            EventKind::PermitRevoked {
+                id: "s2".into(),
+                reason: "done".into(),
+            },
+        ),
+    );
+    let after_revoke = GuardSnapshot::from_state("acme", &state).unwrap();
+    assert!(!checked.inputs_eq(&after_revoke));
+    assert_eq!(
+        after_revoke
+            .shell_permits_for("actor-t1-c1")
+            .into_iter()
+            .map(|p| p.rule)
+            .collect::<Vec<_>>(),
+        vec!["pytest"]
+    );
+}
+
+#[test]
+fn snapshot_validate_rejects_invalid_shell_permits() {
+    let state = seed_state();
+    let base = GuardSnapshot::from_state("acme", &state).unwrap();
+    let permit = |id: &str, scope, role: Option<&str>, rule: &str| GuardShellPermit {
+        id: id.into(),
+        scope,
+        role: role.map(String::from),
+        rule: rule.into(),
+        outward: false,
+    };
+
+    for bad in [
+        permit(" ", PermitScope::Studio, None, "pytest"),
+        permit("s1", PermitScope::Studio, None, ""),
+        permit("s1", PermitScope::Role, None, "pytest"),
+        permit("s1", PermitScope::Role, Some("  "), "pytest"),
+    ] {
+        let mut s = base.clone();
+        s.shell_permits.push(bad.clone());
+        assert!(s.validate(Some("acme")).is_err(), "must reject {bad:?}");
+    }
+
+    let mut studio_ok = base;
+    studio_ok
+        .shell_permits
+        .push(permit("s1", PermitScope::Studio, None, "pytest"));
+    studio_ok.validate(Some("acme")).unwrap();
 }

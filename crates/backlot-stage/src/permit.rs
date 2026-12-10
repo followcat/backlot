@@ -72,6 +72,16 @@ pub fn approval_keys(runner: &str, decision: ApprovalDecision) -> Option<&'stati
 /// carries a running timer.
 pub fn prompt_block(runner: &str, screen: &str) -> Option<String> {
     let lines: Vec<&str> = screen.lines().collect();
+    if runner == "pi" {
+        let panel = crate::runners::work_pi::find_panel(&lines)?;
+        return Some(
+            lines[panel.start..=panel.end]
+                .join("\n")
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" "),
+        );
+    }
     let start = match runner {
         // From the last full-width `─` rule above `Do you want to
         // proceed?` to the end: the tool header, the description,

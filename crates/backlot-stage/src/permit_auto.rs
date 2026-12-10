@@ -3,7 +3,7 @@
 
 use backlot_model::event::{ApprovalDecision, PermitKind};
 use backlot_model::permit::{grants_for, role_key};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use backlot_model::state::StudioState;
 
@@ -116,6 +116,216 @@ pub(crate) fn covering_shell_grants_in(
         }
     }
     Some(used)
+}
+
+#[cfg_attr(not(test), allow(dead_code))]
+fn shell_quote_token(tok: &str) -> String {
+    if !tok.is_empty()
+        && tok.chars().all(|c| {
+            c.is_ascii_alphanumeric()
+                || matches!(c, '_' | '-' | '.' | '/' | ':' | '=' | '+' | '@' | ',' | '%')
+        })
+    {
+        return tok.to_string();
+    }
+    format!("'{}'", tok.replace('\'', "'\\''"))
+}
+
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) fn join_segment_shell(segment: &[String]) -> String {
+    segment
+        .iter()
+        .map(|tok| shell_quote_token(tok))
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+#[cfg_attr(not(test), allow(dead_code))]
+struct PinnedRoleCtx<'a> {
+    role: &'a str,
+    readonly: bool,
+    is_audit: bool,
+    work_area: Option<&'a Path>,
+    check_decls: &'a [backlot_model::event::CheckDecl],
+    cwd: &'a Path,
+    home: Option<&'a Path>,
+}
+
+#[cfg_attr(not(test), allow(dead_code))]
+fn segment_pinned_cargo_allows(
+    seg_line: &str,
+    ctx: &PinnedRoleCtx<'_>,
+    env: &crate::cli::Env,
+) -> bool {
+    if ctx.readonly
+        || ctx.is_audit
+        || !crate::permit::is_actor(ctx.role)
+        || ctx.check_decls.is_empty()
+    {
+        return false;
+    }
+    let Some(area) = ctx.work_area else {
+        return false;
+    };
+    if !crate::runners::cargo_pins::inside_work_area(ctx.cwd, area) {
+        return false;
+    }
+    let Some(home_str) = ctx.home.and_then(Path::to_str) else {
+        return false;
+    };
+    crate::runners::cargo_pins::is_pinned_command(seg_line, ctx.check_decls, home_str)
+        || crate::runners::cargo_pins::is_plain_pinned_command(
+            seg_line,
+            ctx.check_decls,
+            home_str,
+            env.get("RUSTUP_TOOLCHAIN"),
+            env.get("CARGO_TARGET_DIR"),
+            env.get("PATH"),
+        )
+}
+
+#[cfg_attr(not(test), allow(dead_code))]
+fn is_small_fd_prefix(p: &str) -> bool {
+    matches!(p, "" | "0" | "1" | "2")
+}
+
+#[cfg_attr(not(test), allow(dead_code))]
+fn strip_compound_benign_redirs(segment: &[String]) -> Option<Vec<String>> {
+    let mut cmd = Vec::with_capacity(segment.len());
+    let mut i = 0usize;
+    while i < segment.len() {
+        let w = segment[i].as_str();
+        if !w.contains('<') && !w.contains('>') {
+            cmd.push(segment[i].clone());
+            i += 1;
+            continue;
+        }
+        let digits = w.len() - w.trim_start_matches(|c: char| c.is_ascii_digit()).len();
+        let (fd, op) = (&w[..digits], &w[digits..]);
+        if !is_small_fd_prefix(fd) || op.is_empty() {
+            return None;
+        }
+        if let Some(target) = op.strip_prefix(">&").or_else(|| op.strip_prefix("<&")) {
+            if matches!(target, "-" | "0" | "1" | "2") {
+                i += 1;
+                continue;
+            }
+            return None;
+        }
+        if matches!(op, ">" | ">>" | "<") {
+            if segment.get(i + 1).map(String::as_str) == Some("/dev/null") {
+                i += 2;
+                continue;
+            }
+            return None;
+        }
+        if matches!(op, ">/dev/null" | ">>/dev/null" | "</dev/null") {
+            i += 1;
+            continue;
+        }
+        return None;
+    }
+    Some(cmd)
+}
+
+#[cfg_attr(not(test), allow(dead_code))]
+fn segment_changes_cwd(cmd: &[String]) -> bool {
+    let mut i = 0usize;
+    while i < cmd.len() {
+        let rest = &cmd[i..];
+        match crate::guard_shell::unwrap_command(rest, true, true) {
+            Ok(crate::guard_shell::Unwrapped::Program(n)) => {
+                if rest[..n].iter().any(|t| {
+                    matches!(t.as_str(), "-C" | "--chdir")
+                        || t.starts_with("--chdir=")
+                        || (t.starts_with("-C") && t.len() > 2)
+                }) {
+                    return true;
+                }
+                i += n;
+            }
+            Ok(crate::guard_shell::Unwrapped::NonExecuting) => return false,
+            Err(_) => return true,
+        }
+        let Some(tok) = cmd.get(i) else {
+            return false;
+        };
+        let base = tok.rsplit('/').next().unwrap_or(tok);
+        if base == "builtin" {
+            i += 1;
+            if cmd.get(i).map(String::as_str) == Some("--") {
+                i += 1;
+            }
+            continue;
+        }
+        return matches!(base, "cd" | "pushd" | "popd");
+    }
+    false
+}
+
+/// Shell coverage for compound commands (`&&`, `;`, pipelines) across explicit
+/// read-only roots, studio-pinned cargo, and active shell grants. Callers must
+/// run `classify_line_for_hook` with `GitContext` first. Returns `Some(ids)`
+/// only when every segment passes and at least one grant ID is consumed.
+#[cfg_attr(not(test), allow(dead_code))]
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn covering_compound_shell_grants_in(
+    grants: &[&backlot_model::event::PermitRecord],
+    command: &str,
+    role: &str,
+    readonly: bool,
+    is_audit: bool,
+    work_area: Option<&Path>,
+    declared_checks: &[String],
+    policy: &backlot_model::push_policy::PushPolicy,
+    cwd: &Path,
+    roots: &[PathBuf],
+    home: Option<&Path>,
+    env: &crate::cli::Env,
+) -> Option<Vec<String>> {
+    let parsed = crate::guard_shell_lex::split_shell_segments_checked(command).ok()?;
+    if parsed.backgrounded
+        || !parsed.nested.is_empty()
+        || !parsed.heredocs.is_empty()
+        || parsed.segments.is_empty()
+    {
+        return None;
+    }
+    let cwd_in_roots = crate::readonly_path::check_cwd(cwd, roots).is_ok();
+    let check_decls: Vec<backlot_model::event::CheckDecl> = declared_checks
+        .iter()
+        .map(|run| backlot_model::event::CheckDecl::new("", run, 0))
+        .collect();
+    let pinned_ctx = PinnedRoleCtx {
+        role,
+        readonly,
+        is_audit,
+        work_area,
+        check_decls: &check_decls,
+        cwd,
+        home,
+    };
+    let mut used = Vec::new();
+    for segment in &parsed.segments {
+        let stripped = strip_compound_benign_redirs(segment)?;
+        if segment_changes_cwd(&stripped) {
+            return None;
+        }
+        if cwd_in_roots && crate::readonly_cmd::check_segment(segment, cwd, roots, home).is_ok() {
+            continue;
+        }
+        let seg_line = join_segment_shell(segment);
+        if segment_pinned_cargo_allows(&seg_line, &pinned_ctx, env) {
+            continue;
+        }
+        let seg_ids = covering_shell_grants_in(grants, &seg_line, policy, cwd, env)?;
+        for id in seg_ids {
+            if !used.iter().any(|existing| existing == &id) {
+                used.push(id);
+            }
+        }
+    }
+    (!used.is_empty()).then_some(used)
 }
 
 /// The active grant ids covering every segment of `command`, or `None`

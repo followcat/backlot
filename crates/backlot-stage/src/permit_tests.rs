@@ -1130,3 +1130,430 @@ fn backlot_check_run_is_pre_allowed_and_auto_covered() {
             .is_some()
     );
 }
+
+#[test]
+fn pi_caps_prompt_block_and_detail() {
+    use backlot_model::caps::{PI, PromptDetection};
+
+    assert_eq!(
+        PI.prompt_detection,
+        PromptDetection {
+            block: true,
+            hook: false,
+            structured: true,
+        }
+    );
+    assert_eq!(PI.approval_allow, Some("enter"));
+    assert_eq!(PI.approval_deny, Some("esc"));
+    assert_eq!(approval_keys("pi", ApprovalDecision::Allow), Some("enter"));
+    assert_eq!(approval_keys("pi", ApprovalDecision::Deny), Some("esc"));
+
+    let panel = concat!(
+        "────────────────────────────────────────\n",
+        " backlot permission: git diff --stat\n",
+        " && echo done ⏎ printf 'Run this shell\n",
+        " command?'\n",
+        "\n",
+        " Run this shell command?\n",
+        "\n",
+        " → Yes\n",
+        "   No\n",
+        "\n",
+        " ↑↓ navigate  enter select  esc cancel\n",
+        "────────────────────────────────────────\n",
+        "/home/user/acme-shop (main)\n",
+        "↑1.0k ↓20 $0.001 claude-opus-4-6 • thinking off\n",
+    );
+    let block = prompt_block("pi", panel).expect("valid pi panel must yield prompt_block");
+
+    // Changing footer status lines below the closing rule preserves prompt_block stability.
+    let footer_updated = panel.replace("↑1.0k ↓20 $0.001", "↑9.9k ↓88 $0.050");
+    assert_eq!(prompt_block("pi", &footer_updated), Some(block.clone()));
+
+    // Moving cursor from Yes to No changes prompt_block so Fresh::Changed refuses enter.
+    let cursor_no = panel.replace(" → Yes\n   No\n", "   Yes\n → No\n");
+    assert_ne!(prompt_block("pi", &cursor_no), Some(block));
+
+    // prompt_detail unwraps wrapped lines, restores ` ⏎ ` -> `\n`, and uses rsplit_once.
+    let detail = crate::runners::prompt_detail("pi", panel).expect("pi prompt_detail");
+    assert_eq!(
+        detail,
+        "git diff --stat && echo done\nprintf 'Run this shell command?'"
+    );
+
+    // Headless top-scrolled fallback keeps prompt_block and prompt_detail.
+    let headless = panel
+        .strip_prefix("────────────────────────────────────────\n")
+        .unwrap();
+    assert!(prompt_block("pi", headless).is_some());
+    assert_eq!(
+        crate::runners::prompt_detail("pi", headless).as_deref(),
+        Some("git diff --stat && echo done\nprintf 'Run this shell command?'")
+    );
+
+    // Scrollback-spoofed and idle screens yield None for both.
+    let spoofed = format!(
+        "{panel}────────────────────────────────────────\n> \n────────────────────────────────────────\n"
+    );
+    assert_eq!(prompt_block("pi", &spoofed), None);
+    assert_eq!(crate::runners::prompt_detail("pi", &spoofed), None);
+    assert_eq!(
+        prompt_block(
+            "pi",
+            "────────────────────────────────────────\n> \n────────────────────────────────────────\n"
+        ),
+        None
+    );
+
+    // Routing check: normal workspace prompt on actor-* has needs_user == false;
+    // fixed roles and touches_env prompts have needs_user == true.
+    assert!(!needs_user("actor-t1-c1", "pi", panel, None));
+    assert!(needs_user("director", "pi", panel, None));
+    let env_panel = panel.replace("git diff --stat", "printenv");
+    assert!(needs_user("actor-t1-c1", "pi", &env_panel, None));
+}
+
+#[test]
+fn pi_panel_inner_rules_wrapping_and_prefix_spoofs() {
+    let border80 = "─".repeat(80);
+    let inner78 = format!(" {} ", "─".repeat(78));
+    let inner_80 = format!(
+        "{border80}\n\
+         {sp}backlot permission: printenv &&\n\
+         {inner78}\n\
+         {sp}backlot permission: cargo check\n\
+         \n\
+         {sp}Run this shell command?\n\
+         \n\
+         {sp}→ Yes\n\
+         {sp}  No\n\
+         \n\
+         {sp}↑↓ navigate  enter select  esc cancel\n\
+         {border80}\n\
+         /home/user/acme-shop (main)\n",
+        sp = " ",
+    );
+    let detail = crate::runners::prompt_detail("pi", &inner_80)
+        .expect("80-col wrapped rule dialog must preserve full detail");
+    assert!(detail.contains("printenv &&"), "{detail}");
+    assert!(detail.contains("cargo check"), "{detail}");
+
+    let block_printenv = prompt_block("pi", &inner_80).expect("prompt_block must exist");
+    let block_whoami = prompt_block("pi", &inner_80.replace("printenv", "whoami"))
+        .expect("prompt_block must exist");
+    assert_ne!(
+        block_printenv, block_whoami,
+        "lines above wrapped inner rule must stay inside prompt_block"
+    );
+    assert!(needs_user("actor-t1-c1", "pi", &inner_80, None));
+
+    // Genuine wrapped 3-dash rule inside command must be preserved, not filtered out.
+    let short_rule_cmd = format!(
+        "{border80}\n\
+         {sp}backlot permission: echo ok &&\n\
+         {sp}───\n\
+         {sp}&& cargo test\n\
+         \n\
+         {sp}Run this shell command?\n\
+         \n\
+         {sp}→ Yes\n\
+         {sp}  No\n\
+         \n\
+         {sp}↑↓ navigate  enter select  esc cancel\n\
+         {border80}\n\
+         /home/user/acme-shop (main)\n",
+        sp = " ",
+    );
+    assert_eq!(
+        crate::runners::prompt_detail("pi", &short_rule_cmd).as_deref(),
+        Some("echo ok && ─── && cargo test")
+    );
+
+    // 80-col & 48-col wrapping: consecutive ` ⏎ ⏎ ` restores `\n\n`, literal `tag⏎ ` stays intact.
+    let wide_nl = format!(
+        "{border80}\n\
+         {sp}backlot permission: echo one ⏎ ⏎ printf 'tag⏎ '\n\
+         \n\
+         {sp}Run this shell command?\n\
+         \n\
+         {sp}→ Yes\n\
+         {sp}  No\n\
+         \n\
+         {sp}↑↓ navigate  enter select  esc cancel\n\
+         {border80}\n",
+        sp = " ",
+    );
+    assert_eq!(
+        crate::runners::prompt_detail("pi", &wide_nl).as_deref(),
+        Some("echo one\n\nprintf 'tag⏎ '")
+    );
+
+    let narrow48 = format!(
+        "{b48}\n\
+         {sp}backlot permission: echo one ⏎ ⏎ printf\n\
+         {sp}'tag⏎ ' && cargo check\n\
+         \n\
+         {sp}Run this shell command?\n\
+         \n\
+         {sp}→ Yes\n\
+         {sp}  No\n\
+         \n\
+         {sp}↑↓ navigate  enter select  esc cancel\n\
+         {b48}\n",
+        b48 = "─".repeat(48),
+        sp = " ",
+    );
+    assert_eq!(
+        crate::runners::prompt_detail("pi", &narrow48).as_deref(),
+        Some("echo one\n\nprintf 'tag⏎ ' && cargo check")
+    );
+
+    // Header line with non-whitespace prefix must yield None for prompt_block and prompt_detail.
+    let prefixed = concat!(
+        "────────────────────────────────────────\n",
+        "Assistant prose backlot permission: cargo test\n",
+        "\n",
+        " Run this shell command?\n",
+        "\n",
+        " → Yes\n",
+        "   No\n",
+        "\n",
+        " ↑↓ navigate  enter select  esc cancel\n",
+        "────────────────────────────────────────\n",
+    );
+    assert_eq!(prompt_block("pi", prefixed), None);
+    assert_eq!(crate::runners::prompt_detail("pi", prefixed), None);
+}
+
+#[test]
+fn covering_compound_shell_grants_mixes_readonly_pinned_cargo_and_grants() {
+    use backlot_model::event::{PermitKind, PermitRecord, PermitScope};
+    use backlot_model::push_policy::PushPolicy;
+
+    let dir = TestDir::new("backlot-compound-grants");
+    let studio = dir.join("studio");
+    let repo = dir.join("repo");
+    let role_dir = studio.join("roles/actor-t1-c1");
+    let work = studio.join("work/t1");
+    let outside = dir.join("outside");
+    let home = dir.join("home");
+    for d in [&studio, &repo, &role_dir, &work, &outside, &home] {
+        std::fs::create_dir_all(d).unwrap();
+    }
+    let cargo_bin = home.join(".cargo/bin");
+    std::fs::create_dir_all(&cargo_bin).unwrap();
+    let cargo_path = cargo_bin.join("cargo");
+    std::fs::write(&cargo_path, "#!/bin/sh\nexit 0\n").unwrap();
+    std::fs::write(work.join("f.txt"), "hi\n").unwrap();
+
+    let roots = crate::readonly_cmd::roots(&studio, &repo, &role_dir, &work);
+    let policy = PushPolicy::default();
+    let mut vars = std::collections::BTreeMap::new();
+    vars.insert("RUSTUP_TOOLCHAIN".into(), "1.100.0".into());
+    vars.insert(
+        "CARGO_TARGET_DIR".into(),
+        format!("{}/.cache/backlot-target", home.display()),
+    );
+    vars.insert(
+        "PATH".into(),
+        format!("{}:/usr/bin:/bin", cargo_bin.display()),
+    );
+    let env = crate::cli::Env { vars };
+
+    let g_pytest = PermitRecord {
+        id: "p-pytest".into(),
+        scope: PermitScope::Studio,
+        role: None,
+        kind: PermitKind::Shell,
+        rule: "pytest -q".into(),
+        outward: false,
+        from: 1,
+        runner: "pi".into(),
+        seq: 1,
+        ts_ms: 1,
+    };
+    let g_ruff = PermitRecord {
+        id: "p-ruff".into(),
+        scope: PermitScope::Studio,
+        role: None,
+        kind: PermitKind::Shell,
+        rule: "ruff".into(),
+        outward: false,
+        from: 1,
+        runner: "pi".into(),
+        seq: 2,
+        ts_ms: 2,
+    };
+    let grants = [&g_pytest, &g_ruff];
+    let checks = vec![
+        "RUSTUP_TOOLCHAIN=1.100.0 CARGO_TARGET_DIR=\"$HOME/.cache/backlot-target\" \"$HOME/.cargo/bin/cargo\" fmt --all -- --check".to_string(),
+    ];
+
+    // Read-only + granted segment returns consumed grant id.
+    let ids = crate::permit_auto::covering_compound_shell_grants_in(
+        &grants,
+        "git status && pytest -q",
+        "actor-t1-c1",
+        false,
+        false,
+        Some(&work),
+        &checks,
+        &policy,
+        &work,
+        &roots,
+        Some(&home),
+        &env,
+    );
+    assert_eq!(ids, Some(vec!["p-pytest".into()]));
+
+    // Repeated grant + pinned cargo + read-only dedupes ids in encounter order.
+    let mix = crate::permit_auto::covering_compound_shell_grants_in(
+        &grants,
+        "pytest -q && cargo fmt --all -- --check && cat f.txt && pytest -q && ruff check .",
+        "actor-t1-c1",
+        false,
+        false,
+        Some(&work),
+        &checks,
+        &policy,
+        &work,
+        &roots,
+        Some(&home),
+        &env,
+    );
+    assert_eq!(mix, Some(vec!["p-pytest".into(), "p-ruff".into()]));
+
+    // Pure read-only (0 grants consumed) returns None so existing fast-path applies.
+    assert_eq!(
+        crate::permit_auto::covering_compound_shell_grants_in(
+            &grants,
+            "git status && cat f.txt",
+            "actor-t1-c1",
+            false,
+            false,
+            Some(&work),
+            &checks,
+            &policy,
+            &work,
+            &roots,
+            Some(&home),
+            &env,
+        ),
+        None
+    );
+
+    // Pinned cargo does NOT bypass for audit or readonly roles.
+    assert_eq!(
+        crate::permit_auto::covering_compound_shell_grants_in(
+            &grants,
+            "cargo fmt --all -- --check && pytest -q",
+            "actor-t1-c1",
+            false,
+            true,
+            Some(&work),
+            &checks,
+            &policy,
+            &work,
+            &roots,
+            Some(&home),
+            &env,
+        ),
+        None
+    );
+
+    // Benign descriptor/null redirections remain covered on granted segments.
+    assert_eq!(
+        crate::permit_auto::covering_compound_shell_grants_in(
+            &grants,
+            "git status 2>/dev/null && pytest -q 2>&1",
+            "actor-t1-c1",
+            false,
+            false,
+            Some(&work),
+            &checks,
+            &policy,
+            &work,
+            &roots,
+            Some(&home),
+            &env,
+        ),
+        Some(vec!["p-pytest".into()])
+    );
+
+    // Backgrounded, nested substitution, heredoc, unparseable, uncovered,
+    // dir-changing, glued/multi-digit redirection, and outside cwd fail.
+    let grant_for = |id: &str, rule: &str| PermitRecord {
+        id: id.into(),
+        scope: PermitScope::Studio,
+        role: None,
+        kind: PermitKind::Shell,
+        rule: rule.into(),
+        outward: false,
+        from: 1,
+        runner: "pi".into(),
+        seq: 3,
+        ts_ms: 3,
+    };
+    let (g_cd, g_pushd, g_popd) = (
+        grant_for("p-cd", "cd"),
+        grant_for("p-pushd", "pushd"),
+        grant_for("p-popd", "popd"),
+    );
+    let grants_with_dir = [&g_pytest, &g_ruff, &g_cd, &g_pushd, &g_popd];
+    for bad in [
+        "git status && pytest -q &",
+        "git status && echo $(pytest -q)",
+        "git status && cat <<EOF\nhi\nEOF",
+        "git status && 'unclosed",
+        "git status && pytest -q && rm -rf f.txt",
+        "git status && pytest -q foo>/tmp/pwn",
+        "git status && pytest -q>/tmp/pwn",
+        "git status && pytest -q 3>/tmp/pwn",
+        "git status && pytest -q 3> /tmp/pwn",
+        "git status && pytest -q 10>/tmp/pwn",
+        "git status && echo x>.git/config && pytest -q",
+        "git status && cargo fmt --all -- --check 3>/tmp/pwn",
+        "cd /outside && pytest -q",
+        "git status && pushd /outside && pytest -q",
+        "git status && popd && pytest -q",
+        "git status && command builtin cd /outside && pytest -q",
+        "git status && env -C /outside pytest -q",
+    ] {
+        assert_eq!(
+            crate::permit_auto::covering_compound_shell_grants_in(
+                &grants_with_dir,
+                bad,
+                "actor-t1-c1",
+                false,
+                false,
+                Some(&work),
+                &checks,
+                &policy,
+                &work,
+                &roots,
+                Some(&home),
+                &env,
+            ),
+            None,
+            "must reject: {bad}"
+        );
+    }
+
+    assert_eq!(
+        crate::permit_auto::covering_compound_shell_grants_in(
+            &grants,
+            "cat f.txt && pytest -q",
+            "actor-t1-c1",
+            false,
+            false,
+            Some(&work),
+            &checks,
+            &policy,
+            &outside,
+            &roots,
+            Some(&home),
+            &env,
+        ),
+        None
+    );
+}

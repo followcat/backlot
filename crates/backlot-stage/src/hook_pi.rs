@@ -6,14 +6,13 @@ use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use backlot_model::event::PushPolicy;
+use backlot_model::event::{EventKind, PermitRecord, PushPolicy};
 
 use crate::hook::{
-    STDIN_CAP, append, classify_line_for_hook, cline_deny_json, file_arg, in_role_env, payload_cwd,
-    worktree_arg,
+    STDIN_CAP, append, classify_line_for_hook, file_arg, in_role_env, payload_cwd, worktree_arg,
 };
 
-const PI_ALLOW_JSON: &str = r#"{"cancel":false}"#;
+const PI_ALLOW_JSON: &str = r#"{"decision":"allow","cancel":false}"#;
 
 fn write_json(stdout: &mut impl Write, line: &str) -> ExitCode {
     let _ = writeln!(stdout, "{line}");
@@ -22,7 +21,23 @@ fn write_json(stdout: &mut impl Write, line: &str) -> ExitCode {
 }
 
 fn deny(stdout: &mut impl Write, reason: &str) -> ExitCode {
-    write_json(stdout, &cline_deny_json(reason))
+    let json = serde_json::json!({
+        "decision": "deny",
+        "cancel": true,
+        "errorMessage": reason,
+    })
+    .to_string();
+    write_json(stdout, &json)
+}
+
+fn ask(stdout: &mut impl Write, reason: &str) -> ExitCode {
+    let json = serde_json::json!({
+        "decision": "ask",
+        "cancel": true,
+        "reason": reason,
+    })
+    .to_string();
+    write_json(stdout, &json)
 }
 
 fn now_ms() -> u64 {
@@ -30,6 +45,127 @@ fn now_ms() -> u64 {
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_millis() as u64)
         .unwrap_or(0)
+}
+
+fn has_readonly_flag(args: &[String]) -> bool {
+    let mut skip_next = false;
+    for arg in args {
+        if skip_next {
+            skip_next = false;
+            continue;
+        }
+        if matches!(arg.as_str(), "--runner" | "--file" | "--worktree") {
+            skip_next = true;
+            continue;
+        }
+        if arg == "--readonly" {
+            return true;
+        }
+    }
+    false
+}
+
+fn allow_with_log(
+    args: &[String],
+    cmd: &str,
+    eff_cwd: &Path,
+    ts_ms: u64,
+    stdout: &mut impl Write,
+) -> ExitCode {
+    if let Some(file) = file_arg(args) {
+        let auto_line = crate::readonly_hook::auto_line(cmd, eff_cwd, "pi", ts_ms);
+        append(&file, &auto_line);
+    }
+    write_json(stdout, PI_ALLOW_JSON)
+}
+
+fn role_state_dir(env: &crate::cli::Env, info: &crate::guard::StudioGuardInfo) -> Option<PathBuf> {
+    if crate::guard_machine::is_machine_role(env) {
+        return crate::guard_machine::machine_base_from_env(env, info.role_dir.as_deref());
+    }
+    if let Some((sdir, _)) = crate::guard::studio_role_from_env(env) {
+        return Some(sdir);
+    }
+    env.get("BACKLOT_STATE_DIR")
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| {
+            info.role_dir
+                .as_deref()
+                .and_then(|rd| rd.parent()?.parent())
+                .map(Path::to_path_buf)
+        })
+}
+
+fn role_roots(
+    eff_cwd: &Path,
+    info: &crate::guard::StudioGuardInfo,
+    role_str: &str,
+    state_dir: Option<&Path>,
+) -> Vec<PathBuf> {
+    let work = info.work_area.as_deref().unwrap_or(eff_cwd);
+    let repo = info.repo_root.as_deref().unwrap_or(work);
+    let sdir = state_dir.unwrap_or(work);
+    let fallback = sdir.join("roles").join(role_str);
+    let rdir = info.role_dir.as_deref().unwrap_or(&fallback);
+    let mut roots = crate::readonly_cmd::roots(sdir, repo, rdir, work);
+    for r in &info.permit_roots {
+        let canon = crate::permit_cmd::deepest_canonical(r);
+        if canon.parent().is_some() && !roots.contains(&canon) {
+            roots.push(canon);
+        }
+    }
+    roots
+}
+
+#[allow(clippy::too_many_arguments)]
+fn try_shell_permit_allow(
+    cmd: &str,
+    eff_cwd: &Path,
+    args: &[String],
+    info: &crate::guard::StudioGuardInfo,
+    role_verified: bool,
+    role_str: &str,
+    effective_ro: bool,
+    state_dir: Option<&Path>,
+    env: &crate::cli::Env,
+    ts_ms: u64,
+    stdout: &mut impl Write,
+) -> Option<ExitCode> {
+    if !role_verified || effective_ro || info.is_audit || info.shell_permits.is_empty() {
+        return None;
+    }
+    let grants: Vec<&PermitRecord> = info.shell_permits.iter().collect();
+    let roots = role_roots(eff_cwd, info, role_str, state_dir);
+    let home = env.get("HOME").filter(|h| !h.is_empty()).map(Path::new);
+    let used_grants = crate::permit_auto::covering_compound_shell_grants_in(
+        &grants,
+        cmd,
+        role_str,
+        effective_ro,
+        info.is_audit,
+        info.work_area.as_deref(),
+        &info.declared_checks,
+        &info.policy,
+        eff_cwd,
+        &roots,
+        home,
+        env,
+    )?;
+    if !crate::guard_machine::is_machine_role(env)
+        && let Some((sdir, role_key)) = crate::guard::studio_role_from_env(env)
+        && sdir.join("events.jsonl").is_file()
+    {
+        let _ = crate::act::record(
+            &sdir,
+            EventKind::PermitUsed {
+                grants: used_grants,
+                role: role_key,
+            },
+        );
+    }
+    Some(allow_with_log(args, cmd, eff_cwd, ts_ms, stdout))
 }
 
 fn handle_role_mode(
@@ -41,6 +177,12 @@ fn handle_role_mode(
     stdout: &mut impl Write,
 ) -> ExitCode {
     let info = crate::guard::load_studio_guard_info(env);
+    if let Some(err) = info.snapshot_error.as_deref() {
+        return deny(
+            stdout,
+            &format!("refused by backlot ({err}): blocked until guard snapshot is valid"),
+        );
+    }
     if let Some(r) = classify_line_for_hook(cmd, &info, env, eff_cwd) {
         let _ = crate::guard::record_verdict_with_hosts(
             env,
@@ -53,28 +195,87 @@ fn handle_role_mode(
         );
         return deny(stdout, &r.reason);
     }
-    if let Some(err) = info.snapshot_error.as_deref() {
+    if let Err(err) = crate::guard_shell_lex::split_shell_segments_checked(cmd) {
         return deny(
             stdout,
-            &format!("refused by backlot ({err}): blocked until guard snapshot is valid"),
+            &format!("refused by backlot: shell command rejected ({err})"),
         );
     }
     if let Some(reason) = crate::readonly_hook::pinned_cargo_refusal("pi", payload, env) {
         return deny(stdout, reason);
     }
-    if crate::guard_shell::line_is_remote_only(cmd) {
-        return write_json(stdout, PI_ALLOW_JSON);
+    let role_str = info
+        .role
+        .as_deref()
+        .or_else(|| {
+            env.get("BACKLOT_ROLE")
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+        })
+        .unwrap_or("");
+    let state_dir = role_state_dir(env, &info);
+    if let Err(reason) = crate::hook_pi_deny::check_hard_deny(
+        cmd,
+        role_str,
+        info.work_area.as_deref(),
+        state_dir.as_deref(),
+    ) {
+        return deny(stdout, reason);
     }
     let ts_ms = now_ms();
-    if let Some((json, auto_line)) = crate::readonly_hook::decision("pi", payload, env, ts_ms) {
+    if crate::guard_shell::line_is_remote_only(cmd) {
+        return allow_with_log(args, cmd, eff_cwd, ts_ms, stdout);
+    }
+    if let Some((_json, auto_line)) = crate::readonly_hook::decision("pi", payload, env, ts_ms) {
         if let Some(file) = file_arg(args) {
             append(&file, &auto_line);
         }
-        return write_json(stdout, &json);
+        return write_json(stdout, PI_ALLOW_JSON);
     }
-    deny(
+    let effective_ro = has_readonly_flag(args) || info.readonly;
+    let role_verified = info.role_verified && info.runner.is_some();
+    if role_verified
+        && crate::hook_pi_deny::declared_check_allows(
+            cmd,
+            &info.declared_checks,
+            role_str,
+            effective_ro,
+            info.is_audit,
+        )
+    {
+        return allow_with_log(args, cmd, eff_cwd, ts_ms, stdout);
+    }
+    if let Some(code) = try_shell_permit_allow(
+        cmd,
+        eff_cwd,
+        args,
+        &info,
+        role_verified,
+        role_str,
+        effective_ro,
+        state_dir.as_deref(),
+        env,
+        ts_ms,
         stdout,
-        "refused by backlot: command is not proven read-only inside allowed roots",
+    ) {
+        return code;
+    }
+    if effective_ro
+        || !role_verified
+        || info.is_audit
+        || role_str == backlot_model::hollywood::HOLLYWOOD
+    {
+        return deny(
+            stdout,
+            "refused by backlot: command is not proven read-only inside allowed roots",
+        );
+    }
+    ask(
+        stdout,
+        &format!(
+            "Command requires interactive permission prompt: {}",
+            backlot_model::redact::redact_command(cmd)
+        ),
     )
 }
 
@@ -115,15 +316,11 @@ fn handle_standalone_mode(
     {
         return deny(stdout, &format!("refused by backlot: {reason}"));
     }
-    if let Some(file) = file_arg(args) {
-        let auto_line = crate::readonly_hook::auto_line(cmd, eff_cwd, "pi", now_ms());
-        append(&file, &auto_line);
-    }
-    write_json(stdout, PI_ALLOW_JSON)
+    allow_with_log(args, cmd, eff_cwd, now_ms(), stdout)
 }
 
 /// Handle `backlot hook pi` / `backlot hook --runner pi`. Always fails closed
-/// with valid Cline/pi JSON (`{"cancel":true,"errorMessage":...}`).
+/// with valid 3-verdict pi JSON (`allow` / `ask` with `cancel:true` / `deny`).
 pub(crate) fn handle_pi_pre_tool(
     args: &[String],
     env: &crate::cli::Env,
@@ -137,7 +334,9 @@ pub(crate) fn handle_pi_pre_tool(
     let Ok(payload) = serde_json::from_slice::<serde_json::Value>(&buf) else {
         return deny(stdout, "invalid pi hook JSON payload");
     };
-    let Some(cmd) = crate::readonly_hook::shell_command("pi", &payload) else {
+    let Some(cmd) =
+        crate::readonly_hook::shell_command("pi", &payload).filter(|s| !s.trim().is_empty())
+    else {
         return deny(
             stdout,
             "pi hook expected a single non-empty run_commands entry",
@@ -156,15 +355,21 @@ pub(crate) fn handle_pi_pre_tool(
     if !eff_cwd.is_absolute() {
         return deny(stdout, "pi hook payload cwd must be absolute");
     }
-    if env.get("BACKLOT_ROLE") == Some("hollywood") {
+    let role_env = env.get("BACKLOT_ROLE").map(str::trim).unwrap_or("");
+    if role_env == backlot_model::hollywood::HOLLYWOOD {
         return deny(
             stdout,
             "hollywood role only permits declared setup commands",
         );
     }
     if in_role_env(env) {
-        handle_role_mode(&cmd, &eff_cwd, args, &payload, env, stdout)
-    } else {
-        handle_standalone_mode(&cmd, &eff_cwd, args, env, stdout)
+        return handle_role_mode(&cmd, &eff_cwd, args, &payload, env, stdout);
     }
+    if !role_env.is_empty() {
+        return deny(
+            stdout,
+            "refused by backlot: incomplete role environment for BACKLOT_ROLE",
+        );
+    }
+    handle_standalone_mode(&cmd, &eff_cwd, args, env, stdout)
 }

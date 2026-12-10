@@ -842,3 +842,337 @@ async fn a_machine_actor_delivers_through_the_role_wire_without_stalling() {
         "the work-area probe ran on the machine"
     );
 }
+
+fn setup_ask_run_machine_snap(
+    root: &Path,
+    runner: &str,
+    profile: &str,
+    task: (&str, &str),
+    checks: Vec<backlot_model::event::CheckDecl>,
+    permits: Vec<(&str, backlot_model::event::PermitKind, &str)>,
+    keep_runner: bool,
+) -> (PathBuf, Env) {
+    let (task, task_kind) = task;
+    let mbase = root.join(format!("m-{runner}-{profile}-{task}-{keep_runner}"));
+    let repo = mbase.join("repo");
+    let work = mbase.join("work").join(task);
+    let role = format!("actor-{task}-c1");
+    let role_dir = mbase.join("roles").join(&role);
+    for d in [&repo, &work, &role_dir] {
+        std::fs::create_dir_all(d).unwrap();
+    }
+    let mut created = backlot_model::testkit::studio_on_machine("host-b");
+    if let EventKind::StudioCreated {
+        repo: r, checks: c, ..
+    } = &mut created
+    {
+        *r = repo.to_string_lossy().into_owned();
+        *c = checks;
+    }
+    let mut state = backlot_model::state::StudioState::default();
+    let mut seq = 0u64;
+    for kind in [
+        created,
+        EventKind::StudioWorker {
+            path: mbase.to_string_lossy().into_owned(),
+        },
+        backlot_model::testkit::task_created(task, task_kind, 1),
+        EventKind::TaskCast {
+            task: task.into(),
+            candidate: "actor-a".into(),
+            actor: backlot_model::event::ActorIdentity {
+                runner: runner.into(),
+                runner_version: None,
+                model: "m".into(),
+                effort: Some("high".into()),
+                permission_profile: profile.into(),
+            },
+            reason: "test".into(),
+            tier_override: false,
+            priority: None,
+        },
+    ] {
+        seq += 1;
+        backlot_model::state::apply(
+            &mut state,
+            &backlot_model::testkit::ev(seq, "director", kind),
+        );
+    }
+    for (id, pk, rule) in permits {
+        seq += 1;
+        backlot_model::state::apply(
+            &mut state,
+            &backlot_model::testkit::ev(
+                seq,
+                "user",
+                EventKind::PermitGranted {
+                    id: id.into(),
+                    scope: backlot_model::event::PermitScope::Role,
+                    role: Some("actor-a".into()),
+                    permit_kind: pk,
+                    rule: rule.into(),
+                    outward: false,
+                    from: 1,
+                    runner: "test".into(),
+                },
+            ),
+        );
+    }
+    let mut snap = GuardSnapshot::from_state("acme", &state).unwrap();
+    if !keep_runner {
+        snap.role_runners.clear();
+    }
+    std::fs::write(mbase.join("guard.json"), serde_json::to_vec(&snap).unwrap()).unwrap();
+    let menv = Env {
+        vars: BTreeMap::from([
+            (
+                "BACKLOT_ROLE_TOKEN".into(),
+                "bltok_test_machine_123456".into(),
+            ),
+            (
+                "BACKLOT_MACHINE_BASE".into(),
+                mbase.to_string_lossy().into_owned(),
+            ),
+            ("BACKLOT_STUDIO".into(), "acme".into()),
+            ("BACKLOT_ROLE".into(), role),
+            ("BACKLOT_TASK".into(), task.into()),
+        ]),
+    };
+    (work, menv)
+}
+
+#[test]
+fn machine_ask_run_diagnoses_runner_capability_and_permits() {
+    let root = tmp("machine-ask-diag");
+    let checks = vec![
+        backlot_model::event::CheckDecl::new("py", "sh -c 'pytest -q'", 600),
+        backlot_model::event::CheckDecl::new("locked", "cargo test --locked", 600),
+    ];
+
+    for (runner, want) in [
+        ("pi", "backlot approve"),
+        ("claude", "backlot approve"),
+        ("agy", "terminal"),
+        ("opencode", "terminal"),
+        ("cline", "backlot check-run"),
+        ("omp", "backlot check-run"),
+    ] {
+        let (work, menv) = setup_ask_run_machine_snap(
+            &root,
+            runner,
+            "standard",
+            ("t1", "feature"),
+            checks.clone(),
+            vec![("g1", backlot_model::event::PermitKind::Shell, "npm test")],
+            true,
+        );
+        let unruled = crate::hcard_outward::validate_ask_run_machine(
+            &menv,
+            Some(&work),
+            &["pytest".into(), "-q".into()],
+        )
+        .unwrap_err()
+        .message()
+        .to_string();
+        assert!(
+            unruled.contains(want) && !unruled.contains("already allowed"),
+            "{runner}: {unruled}"
+        );
+
+        let quoted_check = crate::hcard_outward::validate_ask_run_machine(
+            &menv,
+            Some(&work),
+            &["sh".into(), "-c".into(), "pytest -q".into()],
+        )
+        .unwrap_err()
+        .message()
+        .to_string();
+        assert_eq!(
+            quoted_check.contains("already allowed without a card"),
+            matches!(runner, "pi" | "claude"),
+            "{runner} quoted check: {quoted_check}"
+        );
+        if matches!(runner, "pi" | "claude") {
+            let extra = crate::hcard_outward::validate_ask_run_machine(
+                &menv,
+                Some(&work),
+                &["sh".into(), "-c".into(), "pytest -q".into(), "extra".into()],
+            )
+            .unwrap_err()
+            .message()
+            .to_string();
+            assert!(
+                extra.contains("backlot approve") && !extra.contains("already allowed"),
+                "{runner} extra: {extra}"
+            );
+        }
+
+        let shell_permit = crate::hcard_outward::validate_ask_run_machine(
+            &menv,
+            Some(&work),
+            &["npm".into(), "test".into()],
+        )
+        .unwrap_err()
+        .message()
+        .to_string();
+        assert_eq!(
+            shell_permit.contains("already allowed without a card"),
+            matches!(runner, "pi" | "claude"),
+            "{runner} shell permit: {shell_permit}"
+        );
+    }
+
+    let pinned_check = vec![backlot_model::event::CheckDecl::new(
+        "pinned",
+        "RUSTUP_TOOLCHAIN=1.100.0 CARGO_TARGET_DIR=\"$HOME/.cache/backlot-target\" \"$HOME/.cargo/bin/cargo\" test --locked",
+        600,
+    )];
+    let (work, menv) = setup_ask_run_machine_snap(
+        &root,
+        "claude",
+        "standard",
+        ("t1", "feature"),
+        pinned_check,
+        Vec::new(),
+        true,
+    );
+    for cmd in [
+        vec!["cargo".into(), "test".into(), "-p".into(), "other".into()],
+        vec![
+            "cargo".into(),
+            "test".into(),
+            "--manifest-path".into(),
+            "../other/Cargo.toml".into(),
+        ],
+        vec![
+            "python3".into(),
+            "tools/with space.py".into(),
+            "a && git push origin HEAD:main".into(),
+        ],
+    ] {
+        let msg = crate::hcard_outward::validate_ask_run_machine(&menv, Some(&work), &cmd)
+            .unwrap_err()
+            .message()
+            .to_string();
+        assert!(
+            msg.contains("backlot approve")
+                && !msg.contains("cannot run via a card")
+                && !msg.contains("already allowed"),
+            "{cmd:?}: {msg}"
+        );
+    }
+}
+
+#[test]
+fn machine_ask_run_enforces_readonly_audit_hard_deny_and_legacy_snapshot() {
+    let root = tmp("machine-ask-ro");
+    for (profile, task, kind) in [("readonly", "t1", "feature"), ("standard", "t2", "audit")] {
+        let (work, menv) = setup_ask_run_machine_snap(
+            &root,
+            "pi",
+            profile,
+            (task, kind),
+            Vec::new(),
+            vec![("g1", backlot_model::event::PermitKind::Shell, "touch *")],
+            true,
+        );
+        let denied = crate::hcard_outward::validate_ask_run_machine(
+            &menv,
+            Some(&work),
+            &["touch".into(), "x.tmp".into()],
+        )
+        .unwrap_err()
+        .message()
+        .to_string();
+        assert!(
+            !denied.contains("already allowed"),
+            "{profile}/{kind}: {denied}"
+        );
+        assert!(
+            denied.contains("read-only") || denied.contains("audit"),
+            "{profile}/{kind}: {denied}"
+        );
+        let ro_ls =
+            crate::hcard_outward::validate_ask_run_machine(&menv, Some(&work), &["ls".into()])
+                .unwrap_err()
+                .message()
+                .to_string();
+        assert!(ro_ls.contains("already allowed without a card"), "{ro_ls}");
+    }
+
+    let (work, menv) = setup_ask_run_machine_snap(
+        &root,
+        "pi",
+        "standard",
+        ("t1", "feature"),
+        Vec::new(),
+        Vec::new(),
+        true,
+    );
+    for cmd in [
+        vec!["env".into()],
+        vec!["cat".into(), ".env".into()],
+        vec!["sh".into(), "-c".into(), "git status && cat .env".into()],
+    ] {
+        let err = crate::hcard_outward::validate_ask_run_machine(&menv, Some(&work), &cmd)
+            .unwrap_err()
+            .message()
+            .to_string();
+        assert!(
+            err.contains("refused by backlot")
+                && err.contains("cannot run via a card")
+                && !err.contains("already allowed"),
+            "{cmd:?}: {err}"
+        );
+    }
+
+    let (unver_work, mut unver_env) = setup_ask_run_machine_snap(
+        &root,
+        "claude",
+        "standard",
+        ("t1", "feature"),
+        vec![backlot_model::event::CheckDecl::new(
+            "locked",
+            "cargo test --locked",
+            600,
+        )],
+        vec![("g1", backlot_model::event::PermitKind::Shell, "pytest -q")],
+        true,
+    );
+    unver_env.vars.insert(
+        "BACKLOT_ROLE".into(),
+        backlot_model::hollywood::HOLLYWOOD.into(),
+    );
+    let unver_info = crate::guard::load_studio_guard_info(&unver_env);
+    assert!(!unver_info.role_verified);
+    assert!(unver_info.runner.is_none());
+    assert!(!unver_info.declared_checks.is_empty());
+    let unver_msg = crate::hcard_outward::validate_ask_run_machine(
+        &unver_env,
+        Some(&unver_work),
+        &["cargo".into(), "test".into(), "--locked".into()],
+    )
+    .unwrap_err()
+    .message()
+    .to_string();
+    assert_eq!(unver_msg, "outward cwd must stay inside the role work area");
+
+    let (legacy_work, legacy_menv) = setup_ask_run_machine_snap(
+        &root,
+        "pi",
+        "standard",
+        ("t1", "feature"),
+        Vec::new(),
+        Vec::new(),
+        false,
+    );
+    let legacy = crate::hcard_outward::validate_ask_run_machine(
+        &legacy_menv,
+        Some(&legacy_work),
+        &["pytest".into(), "-q".into()],
+    )
+    .unwrap_err()
+    .message()
+    .to_string();
+    assert_eq!(legacy, "'pytest -q' is already allowed without a card");
+}

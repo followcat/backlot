@@ -206,6 +206,7 @@ pub(crate) fn recognized_permission(runner: &str, screen: &str) -> bool {
         // policy `prompt`, a restricted folder or a safety override,
         // and the stage never answers it.
         "omp" => omp_approval(screen),
+        "pi" => super::work_pi::pi_permission_dialog(screen),
         _ => false,
     }
 }

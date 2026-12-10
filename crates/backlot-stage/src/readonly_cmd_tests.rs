@@ -333,3 +333,53 @@ fn auto_answer_coverage_accepts_readonly_and_refuses_secret() {
         &env,
     ));
 }
+
+#[test]
+fn check_segment_evaluates_single_argv_segments() {
+    let fx = fixture();
+    assert!(
+        crate::readonly_cmd::check_segment(
+            &["git".into(), "status".into()],
+            &fx.cwd,
+            &fx.roots,
+            Some(&fx.home),
+        )
+        .is_ok()
+    );
+    assert!(
+        crate::readonly_cmd::check_segment(
+            &["cat".into(), "f.txt".into()],
+            &fx.cwd,
+            &fx.roots,
+            Some(&fx.home),
+        )
+        .is_ok()
+    );
+    assert!(
+        crate::readonly_cmd::check_segment(
+            &["cat".into(), "/etc/passwd".into()],
+            &fx.cwd,
+            &fx.roots,
+            Some(&fx.home),
+        )
+        .is_err()
+    );
+    assert!(
+        crate::readonly_cmd::check_segment(
+            &["rm".into(), "-rf".into(), "f.txt".into()],
+            &fx.cwd,
+            &fx.roots,
+            Some(&fx.home),
+        )
+        .is_err()
+    );
+    assert!(
+        crate::readonly_cmd::check_segment(
+            &["pytest".into(), "-q".into()],
+            &fx.cwd,
+            &fx.roots,
+            Some(&fx.home),
+        )
+        .is_err()
+    );
+}

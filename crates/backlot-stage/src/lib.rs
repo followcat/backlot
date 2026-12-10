@@ -103,6 +103,17 @@ mod hnotice;
 mod hnotice_stale;
 pub mod hook;
 mod hook_pi;
+// Wave 1 helpers read by unit tests now and wired into hooks in Wave 2.
+#[cfg_attr(not(test), allow(dead_code))]
+mod hook_pi_deny;
+#[cfg_attr(not(test), allow(dead_code))]
+mod hook_pi_deny_cmds;
+#[cfg_attr(not(test), allow(dead_code))]
+mod hook_pi_deny_heredocs;
+#[cfg_attr(not(test), allow(dead_code))]
+mod hook_pi_deny_paths;
+#[cfg_attr(not(test), allow(dead_code))]
+mod hook_pi_deny_redirs;
 mod house_rule;
 mod hrender;
 mod hrender_accounts;
@@ -469,6 +480,12 @@ mod hnotice_tests;
 mod hook_agy_tests;
 #[cfg(test)]
 mod hook_cargo_tests;
+#[cfg(test)]
+mod hook_pi_deny_rework_tests;
+#[cfg(test)]
+mod hook_pi_deny_t39_tests;
+#[cfg(test)]
+mod hook_pi_deny_tests;
 #[cfg(test)]
 mod hook_pi_tests;
 #[cfg(test)]

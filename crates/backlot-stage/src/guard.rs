@@ -108,6 +108,48 @@ pub(crate) struct StudioGuardInfo {
     pub remote_role_key: Option<String>,
     pub remote_hosts: std::collections::BTreeSet<String>,
     pub remote_declined: std::collections::BTreeSet<String>,
+    // Populated in Wave 1 and consumed by Wave 2 hook enforcement.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub shell_permits: Vec<backlot_model::permit::PermitRecord>,
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub declared_checks: Vec<String>,
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub runner: Option<String>,
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub role: Option<String>,
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub is_audit: bool,
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub role_verified: bool,
+}
+
+fn empty_guard_info(
+    role_dir: Option<PathBuf>,
+    work_area: Option<PathBuf>,
+    studio: Option<String>,
+) -> StudioGuardInfo {
+    StudioGuardInfo {
+        policy: PushPolicy::default(),
+        role_dir,
+        work_area,
+        repo_root: None,
+        members: Vec::new(),
+        readonly: false,
+        studio,
+        audit_tasks: std::collections::BTreeSet::new(),
+        pending_supervision_tasks: std::collections::BTreeSet::new(),
+        permit_roots: Vec::new(),
+        snapshot_error: None,
+        remote_role_key: None,
+        remote_hosts: std::collections::BTreeSet::new(),
+        remote_declined: std::collections::BTreeSet::new(),
+        shell_permits: Vec::new(),
+        declared_checks: Vec::new(),
+        runner: None,
+        role: None,
+        is_audit: false,
+        role_verified: false,
+    }
 }
 
 /// Load studio `PushPolicy` and role work area from the ledger, or (for a
@@ -119,85 +161,60 @@ pub(crate) fn load_studio_guard_info(env: &Env) -> StudioGuardInfo {
         return crate::guard_machine::load_machine_guard_info(env, role_dir);
     }
     let Some((sdir, role)) = studio_role_from_env(env) else {
-        return StudioGuardInfo {
-            policy: PushPolicy::default(),
-            role_dir,
-            work_area: None,
-            repo_root: None,
-            members: Vec::new(),
-            readonly: false,
-            studio: None,
-            audit_tasks: std::collections::BTreeSet::new(),
-            pending_supervision_tasks: std::collections::BTreeSet::new(),
-            permit_roots: Vec::new(),
-            snapshot_error: None,
-            remote_role_key: None,
-            remote_hosts: std::collections::BTreeSet::new(),
-            remote_declined: std::collections::BTreeSet::new(),
-        };
+        return empty_guard_info(role_dir, None, None);
     };
     let studio = sdir
         .file_name()
         .and_then(|n| n.to_str())
         .map(str::to_string);
     let Ok(state) = store::load_state(&sdir) else {
-        return StudioGuardInfo {
-            policy: PushPolicy::default(),
-            role_dir,
-            work_area: fast_work_area(&sdir, &role),
-            repo_root: None,
-            members: Vec::new(),
-            readonly: false,
-            studio,
-            audit_tasks: std::collections::BTreeSet::new(),
-            pending_supervision_tasks: std::collections::BTreeSet::new(),
-            permit_roots: Vec::new(),
-            snapshot_error: None,
-            remote_role_key: None,
-            remote_hosts: std::collections::BTreeSet::new(),
-            remote_declined: std::collections::BTreeSet::new(),
-        };
+        return empty_guard_info(role_dir, fast_work_area(&sdir, &role), studio);
     };
     let Some(cfg) = state.studio.as_ref() else {
-        return StudioGuardInfo {
-            policy: PushPolicy::default(),
-            role_dir,
-            work_area: fast_work_area(&sdir, &role),
-            repo_root: None,
-            members: Vec::new(),
-            readonly: false,
-            studio,
-            audit_tasks: std::collections::BTreeSet::new(),
-            pending_supervision_tasks: std::collections::BTreeSet::new(),
-            permit_roots: Vec::new(),
-            snapshot_error: None,
-            remote_role_key: None,
-            remote_hosts: std::collections::BTreeSet::new(),
-            remote_declined: std::collections::BTreeSet::new(),
-        };
+        return empty_guard_info(role_dir, fast_work_area(&sdir, &role), studio);
     };
     let work_area = crate::workareas::role_dir(&sdir, &cfg.repo, &role, cfg.no_git);
-    let readonly = state
-        .role_actor(&role)
+    let raw_actor = state.role_actor(&role);
+    let readonly = raw_actor
+        .as_ref()
         .is_some_and(|a| a.permission_profile == "readonly");
-    let audit_tasks = state
+    let actor = (role != backlot_model::hollywood::HOLLYWOOD)
+        .then_some(raw_actor)
+        .flatten();
+    let role_verified = actor.is_some();
+    let runner = actor.as_ref().map(|a| a.runner.clone());
+    let audit_tasks: std::collections::BTreeSet<String> = state
         .tasks
         .values()
         .filter(|t| t.is_readonly_or_audit())
         .map(|t| t.id.clone())
         .collect();
+    let is_audit = role_verified
+        && backlot_model::state::actor_task(&role).is_some_and(|t| audit_tasks.contains(t));
     let pending_supervision_tasks = state
         .tasks
         .values()
         .filter(|t| t.status == backlot_model::TaskStatus::PendingSupervision)
         .map(|t| t.id.clone())
         .collect();
+    let declared_checks =
+        backlot_model::guard_snapshot::GuardSnapshot::declared_checks_from(&cfg.checks);
     let key = backlot_model::permit::role_key(&state, &role);
-    let permit_roots = backlot_model::permit::grants_for(&state, &key)
-        .into_iter()
+    let grants = backlot_model::permit::grants_for(&state, &key);
+    let permit_roots = grants
+        .iter()
         .filter(|p| p.kind == backlot_model::event::PermitKind::Path)
         .map(|p| PathBuf::from(&p.rule))
         .collect();
+    let shell_permits = if role_verified {
+        grants
+            .into_iter()
+            .filter(|p| p.kind == backlot_model::event::PermitKind::Shell)
+            .cloned()
+            .collect()
+    } else {
+        Vec::new()
+    };
     let remote_role_key = backlot_model::permit::resolve_role_key(&state, &role);
     let remote_hosts = remote_role_key
         .as_deref()
@@ -232,6 +249,12 @@ pub(crate) fn load_studio_guard_info(env: &Env) -> StudioGuardInfo {
         remote_role_key,
         remote_hosts,
         remote_declined,
+        shell_permits,
+        declared_checks,
+        runner,
+        role: role_verified.then_some(role),
+        is_audit,
+        role_verified,
     }
 }
 

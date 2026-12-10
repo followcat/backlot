@@ -69,10 +69,14 @@ pub(crate) fn outward_work_roots(
     }
 }
 
+#[path = "hcard_outward_ask.rs"]
+mod ask;
+
 fn validate_ask_run_with_ctx(
     argv: &[String],
     request_cwd: PathBuf,
     ctx: &GitContext<'_>,
+    caller: &ask::AskCallerCtx,
 ) -> Result<(String, PathBuf), Fail> {
     if argv.is_empty() {
         return Err(Fail::usage("missing command after --run"));
@@ -100,10 +104,7 @@ fn validate_ask_run_with_ctx(
         GuardVerdict::RemoteCard { command, .. } => Err(Fail::refused(format!(
             "refused by backlot: {command} uses a remote connection card (use backlot ask --remote instead)"
         ))),
-        GuardVerdict::Allow => Err(Fail::refused(format!(
-            "'{}' is already allowed without a card",
-            backlot_model::redact::redact_command(&argv.join(" "))
-        ))),
+        GuardVerdict::Allow => Err(ask::diagnose_allow(argv, &request_cwd, ctx, caller)),
         GuardVerdict::Refuse { command, rule } => Err(Fail::refused(format!(
             "refused by backlot: {command} cannot run via a card ({rule})"
         ))),
@@ -131,14 +132,41 @@ pub(crate) fn validate_ask_run(
     let base_cwd = role_cwd(&cur, &work_area);
     let eff_cwd = resolve_request_cwd(cwd, &base_cwd, &work_area, true).map_err(Fail::refused)?;
     let role_dir = crate::guard::role_dir_from_env(env);
+    let key = backlot_model::permit::role_key(state, &caller.role);
+    let permit_roots: Vec<PathBuf> = backlot_model::permit::grants_for(state, &key)
+        .into_iter()
+        .filter(|p| p.kind == backlot_model::event::PermitKind::Path)
+        .map(|p| normalize_resolve(&eff_cwd, Path::new(&p.rule)))
+        .collect();
+    let readonly = state
+        .role_actor(&caller.role)
+        .is_some_and(|a| a.permission_profile == "readonly");
+    let audit_tasks: std::collections::BTreeSet<String> = state
+        .tasks
+        .iter()
+        .filter(|(_, t)| t.is_readonly_or_audit())
+        .map(|(id, _)| id.clone())
+        .collect();
     let ctx = GitContext {
         role_dir: role_dir.as_deref(),
         work_area: Some(&work_area),
         repo_root: Some(Path::new(&cfg.repo)),
         members: &cfg.members,
+        readonly,
+        studio: Some(cfg.title.as_str()),
+        audit_tasks: Some(&audit_tasks),
+        permit_roots: &permit_roots,
         ..GitContext::bare(&cfg.push, &eff_cwd, env)
     };
-    validate_ask_run_with_ctx(argv, eff_cwd.clone(), &ctx)
+    let ask_ctx = ask::hub_caller_ctx(
+        sdir,
+        state,
+        &caller.role,
+        caller.task.as_deref(),
+        role_dir.as_deref(),
+        false,
+    );
+    validate_ask_run_with_ctx(argv, eff_cwd.clone(), &ctx, &ask_ctx)
 }
 
 /// Validate `ask --run` on a machine role using `load_studio_guard_info(env)`
@@ -165,7 +193,8 @@ pub(crate) fn validate_ask_run_machine(
     let base_cwd = role_cwd(&cur, &work_area);
     let eff_cwd = resolve_request_cwd(cwd, &base_cwd, &work_area, true).map_err(Fail::refused)?;
     let ctx = GitContext::from_info(&info, &info.policy, &eff_cwd, env);
-    validate_ask_run_with_ctx(argv, eff_cwd.clone(), &ctx)
+    let ask_ctx = ask::machine_caller_ctx(&info, env);
+    validate_ask_run_with_ctx(argv, eff_cwd.clone(), &ctx, &ask_ctx)
 }
 
 /// Re-validate a machine role's `RoleAction::AskRun` on the hub against the
@@ -216,7 +245,15 @@ pub(crate) fn validate_ask_run_hub_machine(
         permit_roots: &permit_roots,
         ..GitContext::bare(&cfg.push, &eff_cwd, env)
     };
-    validate_ask_run_with_ctx(argv, eff_cwd.clone(), &ctx)
+    let ask_ctx = ask::hub_caller_ctx(
+        sdir,
+        state,
+        role,
+        backlot_model::state::actor_task(role),
+        None,
+        true,
+    );
+    validate_ask_run_with_ctx(argv, eff_cwd.clone(), &ctx, &ask_ctx)
 }
 
 impl Stage {
@@ -607,3 +644,7 @@ pub(crate) fn append_outward_preview(out: &mut String, action: &CardAction, base
         }
     }
 }
+
+#[cfg(test)]
+#[path = "hcard_outward_tests.rs"]
+mod tests;
