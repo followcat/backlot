@@ -1,6 +1,7 @@
 //! S7-4b prompt/skill assertions: compact `status`, file-backed
-//! `check-run`, the delivery report template, and no unshipped Slice 5
-//! `--follow-ups` text. Command parsing itself stays in `prompts_tests`.
+//! `check-run`, the delivery report template, and the shipped Slice 5
+//! `--follow-ups` text documented by S7-5b. Command parsing itself stays in
+//! `prompts_tests`.
 
 use crate::prompts::template;
 use crate::reconcile::RoleKind as Kind;
@@ -25,11 +26,6 @@ fn prompts_and_skill_teach_the_compact_outputs() {
             "{:?} prompt omits --full",
             kind
         );
-        assert!(
-            !text.contains("--follow-ups"),
-            "{:?} prompt mentions an unshipped flag",
-            kind
-        );
     }
     let skill = crate::skill::SKILL;
     assert!(
@@ -39,10 +35,6 @@ fn prompts_and_skill_teach_the_compact_outputs() {
     assert!(
         skill.contains("backlot status --full"),
         "skill omits --full"
-    );
-    assert!(
-        !skill.contains("--follow-ups"),
-        "skill mentions an unshipped flag"
     );
 }
 

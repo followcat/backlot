@@ -98,6 +98,18 @@ A `[backlot]` dispatch from the producer is your cue.
   delivery from here with a plain `git show <commit>` or
   `git diff <a> <b>` — no `-C`, no `cd` — and read its report
   with your file-reading tool.
+- **Accept with follow-ups:** small polish does not need a rework round.
+  When every declared check passed on the delivery and only `low`-severity
+  polish remains, add `--follow-ups <file>` (a JSON array of 1–3 items
+  across at most 2 files) to the accepting review:
+  `backlot review --task <task> --delivery 1 --verdict accepted --conclusion <text> --follow-ups <file>`
+  Each item carries `id`, `title`, `location`, `category`
+  (`style`, `docs`, `cleanup`, `test_polish`, `edge_case`), `severity`
+  (`low`) and `criterion`. The items stay hidden from the independent
+  audit; once acceptance is final the stage atomically spawns one
+  `low`-priority `<task>-fu<n>` task with `plan/<seq>-<task>-followup.md`,
+  and that open task keeps `studio finish` waiting until it is done.
+  Anything `medium` or `high` is a defect: use `--verdict changes-requested`.
 - **Scoped `d >= 2` delta review:** rework `delivered` notices append a
   `## Rework delta` section (`d(n-1)..dn`, touched files, and open
   findings). Focus your review on that delta — verify open findings
