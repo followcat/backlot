@@ -10,6 +10,8 @@ records backlot's own releases; for the hc-tui releases selectively merged in
 
 ## Unreleased
 
+## 0.6.51 — 2026-12-10
+
 ### Added
 
 - Support quoted filter/subset arguments in `backlot check-run`, alongside cast-level `check_timeout_s` and opt-in (default-off) `verify_auto_allow` worktree hook auto-approval (`verify_allow.rs`, fail-closed on corrupt ledgers and rejected for machine roles).
