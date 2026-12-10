@@ -268,6 +268,7 @@ pub(super) fn git_short_kind(sub: &str, c: char) -> Option<GitShortKind> {
             _ => None,
         },
         "describe" => (c == 'h').then_some(GitShortKind::Boolean),
+        "cat-file" => matches!(c, 't' | 's' | 'e' | 'p').then_some(GitShortKind::Boolean),
         "rev-parse" => matches!(c, 'q' | 'h').then_some(GitShortKind::Boolean),
         "blame" => match c {
             'b' | 'f' | 'n' | 'p' | 'c' | 't' | 'l' | 's' | 'e' | 'w' | 'h' => {

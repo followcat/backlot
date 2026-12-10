@@ -187,6 +187,7 @@ pub(super) fn check_git(
             | "ls-files"
             | "blame"
             | "describe"
+            | "cat-file"
     ) {
         return Err("not a read-only git subcommand");
     }
@@ -195,6 +196,8 @@ pub(super) fn check_git(
     let mut branch_has_show_current = false;
     let mut branch_other_flags = false;
     let mut branch_positionals = 0usize;
+    let mut cat_file_flags = 0usize;
+    let mut cat_file_positionals = 0usize;
     let mut no_index = false;
     let mut after_dashdash = false;
     let mut j = 0;
@@ -284,11 +287,17 @@ pub(super) fn check_git(
                 j += 1;
                 continue;
             }
+            if sub == "cat-file" {
+                cat_file_flags += a[1..].chars().count();
+            }
             j += check_git_short(sub, rest, j, &effective_cwd, roots, home)?;
             continue;
         }
         if sub == "branch" {
             branch_positionals += 1;
+        }
+        if sub == "cat-file" {
+            cat_file_positionals += 1;
         }
         let rooted = Path::new("/").join(a.trim_start_matches('/'));
         let exists_as_path = effective_cwd.join(a).symlink_metadata().is_ok();
@@ -318,6 +327,9 @@ pub(super) fn check_git(
         if !(branch_has_list || show_current_only) {
             return Err("git branch is read-only only with --list or --show-current");
         }
+    }
+    if sub == "cat-file" && (after_dashdash || cat_file_flags != 1 || cat_file_positionals != 1) {
+        return Err("git cat-file is read-only only with one of -t/-s/-e/-p and one object");
     }
     Ok(())
 }
