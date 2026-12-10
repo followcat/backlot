@@ -909,6 +909,46 @@ pub(crate) fn exec_event(
             let lines: Vec<String> = events.iter().map(render::confirm).collect();
             Some(lines.join("\n"))
         }
+        Cmd::Review {
+            delivery,
+            verdict,
+            conclusion,
+            findings,
+            upstream_changes,
+            follow_ups,
+        } => {
+            let events = commands::append_review(
+                &dir,
+                &caller,
+                delivery,
+                verdict,
+                conclusion,
+                findings.as_deref(),
+                upstream_changes.as_deref(),
+                follow_ups.as_deref(),
+            )?;
+            let lines: Vec<String> = events.iter().map(render::confirm).collect();
+            Some(lines.join("\n"))
+        }
+        Cmd::Verdict {
+            verdict,
+            report,
+            findings,
+            follow_ups,
+            usage,
+        } => {
+            let events = commands::append_verdict(
+                &dir,
+                &caller,
+                verdict,
+                &report,
+                findings.as_deref(),
+                follow_ups.as_deref(),
+                usage,
+            )?;
+            let lines: Vec<String> = events.iter().map(render::confirm).collect();
+            Some(lines.join("\n"))
+        }
         other => {
             let is_finish = matches!(other, Cmd::StudioFinish { .. });
             let (built, mut guard) = match other {

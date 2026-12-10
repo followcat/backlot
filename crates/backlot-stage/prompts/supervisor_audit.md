@@ -10,7 +10,7 @@ You are the supervising producer's review actor on studio `{studio}` for audit t
 - Requirement sheet: `{req_file}`
 - Audit acceptance brief: `{acceptance}`
 
-Read `{acceptance}` first — it names the target build task, delivery, commit range and original acceptance criteria, then the builder's own report. On rework deliveries (`d >= 2`), `{acceptance}` also includes a `Rework delta` section summarizing the commit range, touched files, and remaining open findings without revealing how the director reviewed it. Scoped `d >= 2` delta re-audit applies only when `d - 1` had a prior supervision audit; when a `d >= 2` delivery is the task's first supervision audit (earlier deliveries were returned by the director before audit), review the full delivery commit range while still using `Stage-verified evidence (factual)` and `checks/*.log` per the sampling rules below. Judge the delivery against the criteria and the code: the builder's report is a set of claims to verify, never evidence, and you are not told how the director reviewed it. Your working directory is checked out at the delivery's end commit (unless `{acceptance}` notes a fallback to integration), so the touched files and tests in it are the delivered code. Inspect the diff across the target commit range, read the touched code and tests, and verify behavior cleanly within `{permission_profile}` permissions (no commits, no pushes).
+Read `{acceptance}` first — it names the target build task, delivery, commit range and original acceptance criteria, then the builder's own report. On rework deliveries (`d >= 2`), `{acceptance}` also includes a `Rework delta` section summarizing the commit range, touched files, and remaining open findings without revealing how the director reviewed it. Scoped `d >= 2` delta re-audit applies only when `d - 1` had a prior supervision audit; when a `d >= 2` delivery is the task's first supervision audit (earlier deliveries were returned by the director before audit), review the full delivery commit range while still using `Stage-verified evidence (factual)` and `checks/*.log` per the sampling rules below. Judge the delivery against the criteria and the code: the builder's report is a set of claims to verify, never evidence, and you are not told how the director reviewed it. The director's own follow-ups (if any) are intentionally hidden from this brief so the audit stays independent — never inspect or reconstruct them; only polish your own audit finds counts. Your working directory is checked out at the delivery's end commit (unless `{acceptance}` notes a fallback to integration), so the touched files and tests in it are the delivered code. Inspect the diff across the target commit range, read the touched code and tests, and verify behavior cleanly within `{permission_profile}` permissions (no commits, no pushes).
 
 ## Recording your verdict
 
@@ -22,6 +22,13 @@ End this audit ONLY with `backlot verdict` (never `backlot deliver`):
   Summary of verified behavior and checks.
   EOF
   ```
+  When the audit itself leaves only strictly `low`-severity polish (all
+  declared checks passed on the delivery, 1–3 known-category items across
+  at most 2 files), record it beside the pass instead of a rework round:
+  `backlot verdict --verdict pass --report <file> --follow-ups <file>`
+  (a JSON array with `id`, `title`, `location`, `category`, `severity`
+  `low`, `criterion`). The stage merges it with any director items and
+  spawns one `low`-priority follow-up task on final acceptance.
 - When blocking defects remain, name a findings file, or put one ` ```findings-json ` block in a stdin report (a stdin report carries at most one; `--findings` together with a block is refused, and a block in a file-backed `--report` is ordinary text):
   ````sh
   backlot verdict --verdict changes-requested --report - <<'EOF'

@@ -155,6 +155,7 @@ pub async fn execute_action(
             conclusion,
             findings,
             upstream_changes,
+            follow_ups,
         } => {
             caller.task = request_task(role, task, env);
             let mut keeps = Vec::new();
@@ -174,19 +175,26 @@ pub async fn execute_action(
                 }
                 None => None,
             };
-            run_build(
-                stage,
-                env,
+            let follow_ups = match follow_ups {
+                Some(f) => {
+                    let (k, p) = staged("follow-ups", &f)?;
+                    keeps.push(k);
+                    Some(p)
+                }
+                None => None,
+            };
+            let events = commands::append_review(
                 dir,
-                caller,
-                Cmd::Review {
-                    delivery,
-                    verdict,
-                    conclusion,
-                    findings,
-                    upstream_changes,
-                },
-            )
+                &caller,
+                delivery,
+                verdict,
+                conclusion,
+                findings.as_deref(),
+                upstream_changes.as_deref(),
+                follow_ups.as_deref(),
+            )?;
+            let lines: Vec<String> = events.iter().map(crate::render::confirm).collect();
+            Ok(lines.join("\n"))
         }
         RoleAction::Finding {
             task,
@@ -211,10 +219,13 @@ pub async fn execute_action(
             verdict,
             report,
             findings,
+            follow_ups,
             usage,
         } => {
             caller.task = request_task(role, task, env);
+            let mut keeps = Vec::new();
             let (_keep_report, report_path) = staged("report", &report)?;
+            keeps.push(_keep_report);
             let (_keep_findings, findings_path) = match &findings {
                 Some(f) => {
                     let (k, p) = staged("findings", f)?;
@@ -222,18 +233,30 @@ pub async fn execute_action(
                 }
                 None => (None, None),
             };
-            run_build(
-                stage,
-                env,
+            if let Some(k) = _keep_findings {
+                keeps.push(k);
+            }
+            let (_keep_follow_ups, follow_ups_path) = match &follow_ups {
+                Some(f) => {
+                    let (k, p) = staged("follow-ups", f)?;
+                    (Some(k), Some(p))
+                }
+                None => (None, None),
+            };
+            if let Some(k) = _keep_follow_ups {
+                keeps.push(k);
+            }
+            let events = commands::append_verdict(
                 dir,
-                caller,
-                Cmd::Verdict {
-                    verdict,
-                    report: report_path,
-                    findings: findings_path,
-                    usage,
-                },
-            )
+                &caller,
+                verdict,
+                &report_path,
+                findings_path.as_deref(),
+                follow_ups_path.as_deref(),
+                usage,
+            )?;
+            let lines: Vec<String> = events.iter().map(crate::render::confirm).collect();
+            Ok(lines.join("\n"))
         }
         RoleAction::Dispute { task, reason } => {
             caller.task = request_task(role, task, env);

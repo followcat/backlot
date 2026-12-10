@@ -31,12 +31,12 @@ pub(crate) const U_APPROVE: &str =
     "usage: backlot approve --person <role key> --decision allow|deny [--scope once|role|studio]";
 pub(crate) const U_ATTENTION: &str = "usage: backlot attention clear <seq>";
 pub(crate) const U_DELIVER: &str = "usage: backlot deliver [--commits A..B] --report <f|-> [--check name=pass|fail...]\n       [--tokens-in <n>] [--tokens-out <n>] [--cache-read-tokens <n>] [--cost-usd <d>]";
-pub(crate) const U_VERDICT: &str = "usage: backlot verdict [--task <id>] --verdict pass|changes-requested --report <f|-> [--findings <file.json>]\n       [--tokens-in <n>] [--tokens-out <n>] [--cache-read-tokens <n>] [--cost-usd <d>]";
+pub(crate) const U_VERDICT: &str = "usage: backlot verdict [--task <id>] --verdict pass|changes-requested --report <f|-> [--findings <file.json>] [--follow-ups <file.json>]\n       [--tokens-in <n>] [--tokens-out <n>] [--cache-read-tokens <n>] [--cost-usd <d>]";
 pub(crate) const U_DISPUTE: &str = "usage: backlot dispute --task <id> --reason <r>";
 pub(crate) const U_BLOCK: &str = "usage: backlot block --reason <r>";
 pub(crate) const U_REVIEW: &str = "usage: backlot review --task <id> --delivery <n> --verdict \
 accepted|partially-accepted|changes-requested|blocked --conclusion <text> \
-[--findings <f.json>] [--upstream-changes <f.json>]";
+[--findings <f.json>] [--upstream-changes <f.json>] [--follow-ups <f.json>]";
 pub(crate) const U_FINDING: &str =
     "usage: backlot finding --task <id> --delivery <n> --findings <file.json>";
 pub(crate) const U_CORRECT: &str =
