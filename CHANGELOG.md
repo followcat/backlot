@@ -10,6 +10,8 @@ records backlot's own releases; for the hc-tui releases selectively merged in
 
 ## Unreleased
 
+## 0.6.57 — 2026-12-10
+
 ### Added
 
 - Add studio-level strictly read-only external directory roots (`readonly_roots` in `cast.toml`, `StudioCreated`/`StudioCast`, `StudioConfig`, and `GuardSnapshot`) checked at cast time against filesystem root, `$HOME` ancestors, state directories, and secret paths, sanitized at runtime, and wired solely into read-only hook/git allowances without granting any write permission.
