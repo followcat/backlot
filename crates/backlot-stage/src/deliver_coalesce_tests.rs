@@ -745,10 +745,16 @@ async fn the_quiet_loop_wakes_at_the_coalesce_deadline() {
         slow_step_threshold: Duration::from_secs(30),
     };
     let deadline = crate::live::now_ms() + 200;
-    stage
-        .coalesce_deadlines
-        .borrow_mut()
-        .insert(("acme-shop".into(), "writer".into()), deadline);
+    // The tick's bulk prune keeps a vanished studio from holding a deadline,
+    // so this seeds the one key the prune always preserves (Hollywood's own):
+    // the loop below must still sleep to it rather than to its 5 s tick.
+    stage.coalesce_deadlines.borrow_mut().insert(
+        (
+            backlot_model::hollywood::HOLLYWOOD.to_string(),
+            "producer".into(),
+        ),
+        deadline,
+    );
 
     let steps: Arc<Mutex<Vec<Instant>>> = Arc::new(Mutex::new(Vec::new()));
     let steps_cb = Arc::clone(&steps);
@@ -824,5 +830,29 @@ async fn eviction_and_skipped_passes_drop_coalesce_deadlines() {
     assert!(
         stage.next_coalesce_wait(now).is_none(),
         "a broken skip drops its deadlines"
+    );
+}
+
+/// A studio that vanishes from disk is dropped by the tick's bulk prune;
+/// its held deadline must go with it, or the expiry tick spins forever.
+#[tokio::test]
+async fn a_vanished_studio_loses_its_deadline_in_the_bulk_prune() {
+    let dir = tmp("prune");
+    let (mut stage, _sends) = stage_and_sends().await;
+    stage.base = dir.path().to_path_buf();
+    stage.state_dir = dir.path().to_string_lossy().into_owned();
+    let now = crate::live::now_ms();
+    stage
+        .coalesce_deadlines
+        .borrow_mut()
+        .insert(("acme-shop".to_string(), "writer".to_string()), now + 1_000);
+    // No studio directory exists, so `present` is empty and the prune runs.
+    stage
+        .tick_at(&crate::daemon::Inventory::default(), now)
+        .await
+        .unwrap();
+    assert!(
+        stage.next_coalesce_wait(now).is_none(),
+        "a vanished studio drops its deadlines"
     );
 }

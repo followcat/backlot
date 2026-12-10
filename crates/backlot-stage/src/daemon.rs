@@ -572,6 +572,11 @@ impl Stage {
         self.design_watch.borrow_mut().retain(|s, _| keep(s));
         self.design_tainted.borrow_mut().retain(|s, _| keep(s));
         self.suppressed_logged.borrow_mut().retain(|s, _| keep(s));
+        // A vanished studio must not leave a held wake deadline behind
+        // (S7-4a): its expiry would spin the daemon on a zero-length tick.
+        self.coalesce_deadlines
+            .borrow_mut()
+            .retain(|(s, _), _| keep(s));
         let mut outward = self.outward_running.borrow_mut();
         for entry in outward.values_mut() {
             if !present.contains(&entry.studio) {
