@@ -3,7 +3,7 @@
 use std::path::{Path, PathBuf};
 
 #[path = "verify_allow.rs"]
-mod verify_allow;
+pub(crate) mod verify_allow;
 
 fn field<'a>(v: &'a serde_json::Value, key: &str) -> Option<&'a str> {
     v.get(key).and_then(|x| x.as_str())

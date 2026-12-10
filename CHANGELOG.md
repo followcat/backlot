@@ -10,6 +10,21 @@ records backlot's own releases; for the hc-tui releases selectively merged in
 
 ## Unreleased
 
+### Added
+
+- Auto-allow verified, writable, non-machine hub `pi` task actor shell commands in `hook_pi` (`hook_pi_allow.rs`) once all existing fail-closed hard-deny guards pass, while continuing to prompt (`ask`) for network utilities (`curl`, `wget`, `nc`, `ssh`, etc.), environment dumps/probes (`env`, `printenv`, BSD `ps` env flags, inline interpreter `os.environ`/`process.env`/`/proc/` access, including behind `uv run`), shell/interpreter targets outside allowed roots, and mutations, write redirections, or explicit directory reads escaping the role's worktree and scratch/tmp roots. Readonly, audit, fixed, hollywood, and `--machine` roles keep their prior policy.
+- Extend the read-only shell classifier to permit `pwd` (`-L`/`-P`), read-only `date` formatting, `python`/`python3` `-V`/`--version`, `sh`/`bash -n <file>` syntax checks inside allowed roots, `git merge-base`, and `git rev-list`, and allow `uv run --no-sync`/`--offline` with in-worktree `--directory` plus trailing read-only filter pipes (`2>&1 | grep|rg|head|tail|wc|sort|uniq|cut|tr`) under `verify_auto_allow`.
+
+### Changed
+
+- Set `TMPDIR` to `<role_dir>/tmp` (created mode `0700`) for launched `pi` roles so truncated bash logs land inside the role's read-only root.
+- Omit `recent_progress` for non-parked `closed` roles in the published summary document (`summary_build.rs`), sharply reducing serialized document size on long-running studios while keeping `progress` intact and preserving trails on live and parked seats.
+
+### Fixed
+
+- Restrict the `readonly_cmd` environment-assignment check to the command word so arguments containing `=` (such as `rg -l "key=val" file`) stay auto-allowed.
+- Key `panel_summaries_shared()` strictly on `backlot` summary document identity/version and machine-name order instead of the full `view_inputs` hash, switch hot TUI navigation, Lot panel, Cast, and view-sync callers off deep-cloning `panel_summaries()`, reuse loaded summaries in `show_studio_rest_with()` without redundant `sync_lot()` passes, and exclude `parked` studios/roles from `studio_still_seating()` so stepping past parked studios stays fast and stops latching `ns_pending_focus`.
+
 ## 0.6.52 — 2026-12-10
 
 ### Added

@@ -918,3 +918,77 @@ fn cd_chained_strictly_with_and_inside_roots() {
         );
     }
 }
+
+#[test]
+fn readonly_mid_arg_equals_and_basic_utilities() {
+    let fx = fixture();
+    let tight = vec![fx.cwd.clone()];
+    for ok in [
+        r#"rg -l "search_scope=user" f.txt"#,
+        "pwd",
+        "pwd -P",
+        "date",
+        "date -u +%Y-%m-%d",
+        "date --iso-8601=seconds",
+        "python3 --version",
+        "python -V",
+        "sh -n f.txt",
+        "bash -n -- f.txt",
+        "git merge-base --is-ancestor HEAD~1 HEAD",
+        "git rev-list --count HEAD",
+    ] {
+        assert!(
+            check_command(ok, &fx.cwd, &tight, Some(&fx.home)).is_ok(),
+            "expected ok: {ok}"
+        );
+    }
+    for bad in [
+        "FOO=1 rg -l bar f.txt",
+        "pwd /etc",
+        "date -s 2026-01-01",
+        "date --set=now",
+        "date -f /etc/passwd",
+        "python3 -c 'print(1)'",
+        "python3 f.txt",
+        "sh -c 'ls'",
+        "bash -n /etc/profile",
+        "sh -n -e f.txt",
+        "git merge-base --output=/tmp/x HEAD HEAD",
+    ] {
+        assert!(
+            check_command(bad, &fx.cwd, &tight, Some(&fx.home)).is_err(),
+            "expected err: {bad}"
+        );
+    }
+}
+
+#[test]
+fn verify_allow_uv_directory_and_readonly_tail_pipes() {
+    let fx = fixture();
+    std::fs::create_dir_all(fx.cwd.join("sub")).unwrap();
+    for ok in [
+        "uv run --no-sync --directory sub pytest -q",
+        "uv run --no-sync --directory=sub ruff check .",
+        "cargo check -p backlot-stage --all-targets 2>&1 | grep -E \"^error\" | head -40",
+        "pytest -q 2>&1 | tail -20",
+    ] {
+        assert!(
+            crate::readonly_hook::verify_allow::is_allowed(ok, &fx.cwd, &fx.cwd, false),
+            "expected verify allow: {ok}"
+        );
+    }
+    for bad in [
+        "uv run --no-sync --directory ../outside pytest -q",
+        "uv run --directory sub pytest -q",
+        "pytest -q | cat",
+        "pytest -q > out.log",
+        "pytest -q || head -5",
+        "pytest -q 2>&1 | tee out.log",
+        "pytest -q 2>&1 | uniq a b",
+    ] {
+        assert!(
+            !crate::readonly_hook::verify_allow::is_allowed(bad, &fx.cwd, &fx.cwd, false),
+            "expected verify reject: {bad}"
+        );
+    }
+}

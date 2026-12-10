@@ -563,20 +563,26 @@ pub(crate) fn role_summary(
         kind: p.kind,
         ts_ms: p.ts_ms,
     });
-    let recent_progress = state
-        .progress_recent
-        .get(role)
-        .map(|trail| {
-            trail
-                .iter()
-                .map(|p| RoleProgress {
-                    text: cap_progress(&p.text),
-                    kind: p.kind,
-                    ts_ms: p.ts_ms,
-                })
-                .collect()
-        })
-        .unwrap_or_default();
+    let is_closed = lifecycle == RoleLifecycle::Closed
+        && r.close_reason.as_deref() != Some(crate::park::PARKED);
+    let recent_progress = if is_closed {
+        Vec::new()
+    } else {
+        state
+            .progress_recent
+            .get(role)
+            .map(|trail| {
+                trail
+                    .iter()
+                    .map(|p| RoleProgress {
+                        text: cap_progress(&p.text),
+                        kind: p.kind,
+                        ts_ms: p.ts_ms,
+                    })
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
     // Like `work`: a live read only, dropped for a lost or closed role.
     let failed = (lifecycle == RoleLifecycle::Live)
         .then(|| failed.get(&(studio.to_string(), role.to_string())))

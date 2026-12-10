@@ -188,6 +188,8 @@ pub(super) fn check_git(
             | "blame"
             | "describe"
             | "cat-file"
+            | "merge-base"
+            | "rev-list"
     ) {
         return Err("not a read-only git subcommand");
     }

@@ -248,6 +248,14 @@ pub(super) fn allowed_git_long(sub: &str, flag: &str) -> bool {
                 | "--dirty"
                 | "--broken"
         ),
+        "merge-base" => matches!(
+            flag,
+            "--is-ancestor" | "--fork-point" | "--octopus" | "--independent"
+        ),
+        "rev-list" => matches!(
+            flag,
+            "--count" | "--left-only" | "--right-only" | "--cherry" | "--cherry-mark"
+        ),
         _ => false,
     }
 }
@@ -268,6 +276,12 @@ pub(super) fn git_short_kind(sub: &str, c: char) -> Option<GitShortKind> {
             _ => None,
         },
         "describe" => (c == 'h').then_some(GitShortKind::Boolean),
+        "merge-base" => matches!(c, 'a' | 'h').then_some(GitShortKind::Boolean),
+        "rev-list" => match c {
+            'n' => Some(GitShortKind::TakesValue),
+            'q' | 'h' => Some(GitShortKind::Boolean),
+            _ => None,
+        },
         "cat-file" => matches!(c, 't' | 's' | 'e' | 'p').then_some(GitShortKind::Boolean),
         "rev-parse" => matches!(c, 'q' | 'h').then_some(GitShortKind::Boolean),
         "blame" => match c {

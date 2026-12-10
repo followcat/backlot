@@ -36,7 +36,11 @@ impl App {
 
     /// Show `key` at rest. A newly selected studio replaces any older
     /// rest view but keeps the same hidden terminal attach.
-    pub(crate) fn show_studio_rest(&mut self, key: &StudioKey) {
+    pub(crate) fn show_studio_rest_with(
+        &mut self,
+        key: &StudioKey,
+        machines: &[crate::panel::data::MachineSummary],
+    ) {
         let covered = self
             .studio_rest
             .as_ref()
@@ -56,8 +60,7 @@ impl App {
         self.studio.set_studio_focus(key.clone());
         // Rest changes what the bare studio header must name even when
         // the hidden terminal attach does not move, so rebuild the latch.
-        let machines = self.panel_summaries();
-        self.sync_lot(&machines);
+        self.sync_lot(machines);
         self.sched.mark_dirty(std::time::Instant::now());
     }
 
@@ -91,7 +94,7 @@ impl App {
         let Some(rest) = self.studio_rest_active().cloned() else {
             return;
         };
-        let machines = self.panel_summaries();
+        let machines = self.panel_summaries_shared();
         let Some(studio) = crate::panel::data::studio(&machines, &rest.key) else {
             return;
         };
@@ -138,7 +141,7 @@ impl App {
         {
             return;
         }
-        let machines = self.panel_summaries();
+        let machines = self.panel_summaries_shared();
         let Some(studio) = crate::panel::data::studio(&machines, key) else {
             return;
         };

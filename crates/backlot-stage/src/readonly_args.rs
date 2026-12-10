@@ -254,6 +254,69 @@ fn check_sed(
     Ok(())
 }
 
+fn check_pwd(args: &[String]) -> Result<(), &'static str> {
+    if args.iter().all(|a| matches!(a.as_str(), "-L" | "-P")) {
+        Ok(())
+    } else {
+        Err("pwd flag or operand is not read-only")
+    }
+}
+
+fn check_date(args: &[String]) -> Result<(), &'static str> {
+    let mut saw_fmt = false;
+    for a in args {
+        let s = a.as_str();
+        if matches!(
+            s,
+            "-u" | "--utc"
+                | "--universal"
+                | "-R"
+                | "--rfc-email"
+                | "--rfc-2822"
+                | "-I"
+                | "--iso-8601"
+        ) {
+            continue;
+        }
+        if let Some(val) = s
+            .strip_prefix("--iso-8601=")
+            .or_else(|| s.strip_prefix("-I"))
+            && !val.is_empty()
+            && val.bytes().all(|b| b.is_ascii_alphabetic() || b == b'-')
+        {
+            continue;
+        }
+        if s.starts_with('+') && !saw_fmt {
+            saw_fmt = true;
+            continue;
+        }
+        return Err("date flag or operand is not read-only");
+    }
+    Ok(())
+}
+
+fn check_python_version(args: &[String]) -> Result<(), &'static str> {
+    if matches!(args, [flag] if matches!(flag.as_str(), "-V" | "--version")) {
+        Ok(())
+    } else {
+        Err("only python -V/--version is read-only")
+    }
+}
+
+fn check_shell_syntax_check(
+    args: &[String],
+    cwd: &Path,
+    roots: &[PathBuf],
+    home: Option<&Path>,
+) -> Result<(), &'static str> {
+    let file = match args {
+        [flag, path] if flag == "-n" && !path.starts_with('-') => path.as_str(),
+        [flag, sep, path] if flag == "-n" && sep == "--" => path.as_str(),
+        _ => return Err("only sh/bash -n <file> is read-only"),
+    };
+    check_path(file, cwd, roots, home)
+}
+
 pub(crate) fn check_program(
     words: &[String],
     cwd: &Path,
@@ -293,6 +356,12 @@ pub(crate) fn check_program(
             | "printf"
             | "nproc"
             | "free"
+            | "pwd"
+            | "date"
+            | "python"
+            | "python3"
+            | "sh"
+            | "bash"
             | "ps"
             | "tar"
             | "git"
@@ -307,6 +376,10 @@ pub(crate) fn check_program(
         "find" => return crate::readonly_fileargs::check_find(args, cwd, roots, home),
         "git" => return crate::readonly_git::check_git(args, cwd, roots, home),
         "sed" => return check_sed(args, cwd, roots, home),
+        "pwd" => return check_pwd(args),
+        "date" => return check_date(args),
+        "python" | "python3" => return check_python_version(args),
+        "sh" | "bash" => return check_shell_syntax_check(args, cwd, roots, home),
         "which" | "echo" | "printf" | "nproc" | "free" | "tr" => {
             return check_obvious(args, cwd, roots, home);
         }
