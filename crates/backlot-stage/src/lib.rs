@@ -289,6 +289,7 @@ mod verdict_findings;
 mod verdict_horizon;
 mod verdict_notice;
 pub mod version;
+mod wake_digest;
 mod watch;
 mod watchdog;
 mod wizard;
@@ -357,6 +358,8 @@ mod daemon_tests;
 mod decide_tests;
 #[cfg(test)]
 mod delete_tests;
+#[cfg(test)]
+mod deliver_coalesce_tests;
 #[cfg(test)]
 mod deliver_refuse_tests;
 #[cfg(test)]
@@ -749,6 +752,8 @@ mod usage_stage_tests;
 mod usage_tests;
 #[cfg(test)]
 mod verdict_notice_tests;
+#[cfg(test)]
+mod wake_digest_tests;
 #[cfg(test)]
 mod watch_tests;
 #[cfg(test)]

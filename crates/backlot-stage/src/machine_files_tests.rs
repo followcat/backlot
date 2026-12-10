@@ -975,7 +975,9 @@ async fn delivering_to_a_machine_role_mirrors_first_and_names_the_mirror() {
         },
     );
     let live = vec![live_terminal("bl-acme-director", "host-b/t5", &dir)];
-    let now_ms = state.roles["director"].since_ms + crate::deliver::MIN_UP_MS + 1;
+    let queue_ts = state.messages.iter().map(|m| m.ts_ms).min().unwrap_or(0);
+    let now_ms = (state.roles["director"].since_ms + crate::deliver::MIN_UP_MS + 1)
+        .max(queue_ts + crate::deliver::STAGE_COALESCE_MS);
     stage
         .deliver("acme", &dir, &state, &live, now_ms)
         .await
@@ -990,10 +992,26 @@ async fn delivering_to_a_machine_role_mirrors_first_and_names_the_mirror() {
     let mirror = "/home/user/.local/state/backlot/remote/acme/studio/messages/9-note.md";
     let sends = core.calls_to("terminal.send");
     assert_eq!(sends.len(), 1, "one send went out");
+    let seq = state.messages.iter().map(|m| m.seq).max().unwrap();
+    let wake = format!("/home/user/.local/state/backlot/remote/acme/studio/messages/wake-{seq}.md");
     let text = sends[0].params["text"].as_str().unwrap_or_default();
     assert!(
-        text.contains(mirror),
-        "the line names the mirror path: {text}"
+        text.contains(&wake),
+        "the line names the mirror's wake wrapper: {text}"
+    );
+    let wrapper = core
+        .writes()
+        .into_iter()
+        .find(|w| w.path == wake)
+        .unwrap_or_else(|| panic!("the wake wrapper was mirrored: {:?}", core.writes()));
+    let body = String::from_utf8_lossy(&wrapper.body).into_owned();
+    assert!(
+        body.contains(mirror),
+        "the wrapper names the mirror path: {body}"
+    );
+    assert!(
+        !body.contains(&dir.join("messages/9-note.md").display().to_string()),
+        "the wrapper never names the hub path: {body}"
     );
     assert!(
         !text.contains(&dir.join("messages").display().to_string()),
@@ -1032,7 +1050,9 @@ async fn delivering_to_a_hub_role_names_the_hub_path() {
         },
     );
     let live = vec![live_terminal("bl-acme-director", "t5", &dir)];
-    let now_ms = state.roles["director"].since_ms + crate::deliver::MIN_UP_MS + 1;
+    let queue_ts = state.messages.iter().map(|m| m.ts_ms).min().unwrap_or(0);
+    let now_ms = (state.roles["director"].since_ms + crate::deliver::MIN_UP_MS + 1)
+        .max(queue_ts + crate::deliver::STAGE_COALESCE_MS);
     stage
         .deliver("acme", &dir, &state, &live, now_ms)
         .await
@@ -1045,10 +1065,17 @@ async fn delivering_to_a_hub_role_names_the_hub_path() {
     }
     let sends = core.calls_to("terminal.send");
     assert_eq!(sends.len(), 1);
+    let seq = state.messages.iter().map(|m| m.seq).max().unwrap();
+    let wake = dir.join(format!("messages/wake-{seq}.md"));
     let text = sends[0].params["text"].as_str().unwrap_or_default();
     assert!(
-        text.contains(&dir.join("messages/9-note.md").to_string_lossy().to_string()),
-        "a hub role's line names the hub path: {text}"
+        text.contains(&wake.to_string_lossy().to_string()),
+        "a hub role's line names the hub wake wrapper: {text}"
+    );
+    let body = std::fs::read_to_string(&wake).unwrap();
+    assert!(
+        body.contains(&dir.join("messages/9-note.md").display().to_string()),
+        "the wrapper names the hub note: {body}"
     );
     assert!(
         core.writes().is_empty(),

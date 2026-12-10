@@ -358,3 +358,115 @@ async fn park_after_zero_never_appends() {
     );
     assert!(!missing.join("events.jsonl").exists());
 }
+
+/// S7-4a: a held wake batch and mail a live role still owns keep the
+/// automatic park off — the studio must never park mid-window and strand
+/// the notice. A `repo_note` is bridged rather than delivered, so it does
+/// not hold the park.
+#[tokio::test]
+async fn pending_wake_batches_and_live_mail_hold_the_automatic_park() {
+    let stage = new_stage().await;
+    quiet_stage(&stage);
+    let state = quiet_state();
+
+    stage
+        .coalesce_deadlines
+        .borrow_mut()
+        .insert((STUDIO.into(), "producer".into()), NOW + 8_000);
+    assert_blocked(&stage, &state, "coalesced wake");
+    stage.coalesce_deadlines.borrow_mut().clear();
+    assert_eq!(blockers(&stage, &state, NOW), Vec::<String>::new());
+
+    let message = apply_one(
+        &state,
+        7,
+        "user",
+        EventKind::MessageQueued {
+            to: "producer".into(),
+            file: Some("messages/7-note.md".into()),
+            purpose: None,
+            source_seq: None,
+            about: None,
+            for_role: None,
+            prompt: None,
+        },
+    );
+    assert_blocked(&stage, &message, "undelivered mail");
+
+    let report = {
+        let mut out = state.clone();
+        apply(
+            &mut out,
+            &ev(
+                8,
+                "director",
+                EventKind::ReportSent {
+                    to: "producer".into(),
+                    node: "review".into(),
+                    file: "reports/8-review.md".into(),
+                },
+            ),
+        );
+        out
+    };
+    assert_blocked(&stage, &report, "undelivered mail");
+
+    let repo_note = apply_one(
+        &state,
+        9,
+        "user",
+        EventKind::MessageQueued {
+            to: "producer".into(),
+            file: Some("messages/9-repo-note.md".into()),
+            purpose: Some("repo_note".into()),
+            source_seq: None,
+            about: None,
+            for_role: None,
+            prompt: None,
+        },
+    );
+    let got = blockers(&stage, &repo_note, NOW);
+    assert!(
+        !got.iter().any(|b| b.contains("undelivered mail")),
+        "a repo note is bridged, never delivered: {got:?}"
+    );
+
+    // Mail for a role the ledger does not hold live is the stale sweep's
+    // business, not the park's.
+    let closed = {
+        let mut out = state.clone();
+        apply(
+            &mut out,
+            &ev(
+                10,
+                "stage",
+                EventKind::RoleClosed {
+                    role: "producer".into(),
+                    reason: Some("no longer desired".into()),
+                },
+            ),
+        );
+        apply(
+            &mut out,
+            &ev(
+                11,
+                "user",
+                EventKind::MessageQueued {
+                    to: "producer".into(),
+                    file: Some("messages/11-note.md".into()),
+                    purpose: None,
+                    source_seq: None,
+                    about: None,
+                    for_role: None,
+                    prompt: None,
+                },
+            ),
+        );
+        out
+    };
+    let got = blockers(&stage, &closed, NOW);
+    assert!(
+        !got.iter().any(|b| b.contains("undelivered mail")),
+        "{got:?}"
+    );
+}
