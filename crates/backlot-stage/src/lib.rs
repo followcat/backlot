@@ -22,6 +22,7 @@ mod ask_answer;
 pub(crate) mod catalog_doc;
 mod check_cmd;
 mod check_env;
+mod check_output;
 mod check_subset;
 mod checkrun;
 mod checks;
@@ -209,6 +210,7 @@ mod refusal_help;
 mod relabel;
 mod remote_git;
 pub mod render;
+mod render_compact;
 mod repo_note;
 mod repo_note_members;
 mod repos;
@@ -328,6 +330,8 @@ mod check_cmd_env_tests;
 mod check_cmd_tests;
 #[cfg(test)]
 mod check_env_tests;
+#[cfg(test)]
+mod check_output_tests;
 #[cfg(test)]
 mod checkrun_tests;
 #[cfg(test)]
@@ -603,6 +607,8 @@ mod recast_standby_tests;
 mod refusal_help_tests;
 #[cfg(test)]
 mod refused_noise_tests;
+#[cfg(test)]
+mod render_compact_tests;
 #[cfg(test)]
 mod render_tests;
 #[cfg(test)]

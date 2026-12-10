@@ -434,3 +434,71 @@ fn parked_status_line_and_role_rows() {
     );
     assert!(out.contains("parked since 6s (by user)"), "{out}");
 }
+
+/// S7-4b: the compact view keeps the active shape under one KiB and
+/// still names held/failed work, terminal counts and the design gate.
+#[test]
+fn compact_status_stays_small_and_names_failed_roles_and_terminal_counts() {
+    use backlot_model::summary::Work;
+
+    let mut kind = studio_kind();
+    if let EventKind::StudioCreated { design_gate, .. } = &mut kind {
+        *design_gate = backlot_model::event::DesignGate::Required;
+    }
+    let mut events = vec![
+        ev(1, "user", kind),
+        ev(
+            2,
+            "producer",
+            EventKind::ReqVersion {
+                version: 1,
+                file: "req/v1.md".into(),
+                summary: "first cut".into(),
+            },
+        ),
+        ev(3, "director", task_created("t1", "feature", 1)),
+        started(4, "producer"),
+        started(5, "actor-t1-c1"),
+    ];
+    for (i, id) in ["t2", "t3"].into_iter().enumerate() {
+        let s = 6 + (i as u64) * 4;
+        events.push(ev(s, "director", task_created(id, "feature", 1)));
+        events.push(ev(s + 1, "director", cast(id, "actor-a", "a")));
+        events.push(ev(
+            s + 2,
+            &format!("actor-{id}-c1"),
+            delivered(id, 1, "a", 1),
+        ));
+        events.push(ev(
+            s + 3,
+            "director",
+            reviewed(id, 1, Verdict::Accepted, vec![]),
+        ));
+    }
+    let failed = BTreeMap::from([("actor-t1-c1".to_string(), "screen died".to_string())]);
+    let mut live = crate::live::LiveView {
+        running: true,
+        ..Default::default()
+    };
+    live.work
+        .insert(("acme-shop".into(), "producer".into()), Work::Working);
+    let out = crate::render_compact::status_compact(
+        "acme-shop",
+        &replay(&events),
+        &failed,
+        10_000,
+        &live,
+    );
+    assert!(out.len() < 1_024, "compact status: {}\n{out}", out.len());
+    assert!(out.contains("design idle"), "{out}");
+    assert!(
+        out.contains("tasks (done): 2 accepted, 0 abandoned (--full to list)"),
+        "{out}"
+    );
+    assert!(
+        out.contains("last turn failed: screen died"),
+        "failed role missing: {out}"
+    );
+    assert!(out.contains("t1"), "active task missing: {out}");
+    assert!(!out.contains("repo "), "history leaked: {out}");
+}

@@ -210,8 +210,8 @@ fn studio_new_machine_records_the_machine() {
         Some("host-b"),
         "the reduced config carries the machine"
     );
-    // `status` shows it.
-    let status = ok(&env, "status");
+    // `status --full` shows it.
+    let status = ok(&env, "status --full");
     assert!(
         status.contains("machine host-b"),
         "status shows it: {status}"
