@@ -249,3 +249,183 @@ fn removing_supervisor_closes_an_owed_consult_with_a_stage_answer() {
     assert!(close.file.as_deref().unwrap().contains("consult-closed"));
     assert!(backlot_model::wanted::owed_consults(&state).is_empty());
 }
+
+use crate::follow_up_spawn_tests::{H, append, item, low};
+use backlot_model::event::{EventKind, Priority};
+use backlot_model::state::TaskStatus;
+
+#[test]
+fn follow_up_pass_merges_director_and_audit_items_and_deduplicates() {
+    let h = H::new(true);
+    let director = h.file(
+        "d.json",
+        &[
+            low("fu-a", "Polish A", "crates/a.rs:10:2"),
+            low("fu-b", "Polish B", "crates/b.rs"),
+        ],
+    );
+    h.review_with("good", Some(&director));
+    h.pass();
+    let audit = h.file(
+        "a.json",
+        &[
+            item("fu-a2", " polish a ", "crates/a.rs:11", "docs", "low"),
+            item("fu-c", "Polish C", "crates/c.rs", "cleanup", "low"),
+        ],
+    );
+    let before = h.len();
+    h.verdict(Some(&audit));
+    let after = h.tail(before);
+    assert!(
+        matches!(&after[0].kind, EventKind::SupervisionVerdict { follow_ups, .. } if follow_ups.len() == 2)
+    );
+    assert!(matches!(&after[1].kind, EventKind::TaskCreated { task, .. } if task == "t1-fu1"));
+    assert!(matches!(
+        &after[2].kind,
+        EventKind::TaskPriority {
+            priority: Priority::Low,
+            ..
+        }
+    ));
+    assert_eq!(h.state().tasks["t1"].status, TaskStatus::Accepted);
+    let body = h.plan().unwrap();
+    for want in ["Polish A", "Polish B", "Polish C"] {
+        assert!(body.contains(want), "{body}");
+    }
+    assert!(
+        !body.contains("fu-a2"),
+        "the audit duplicate must not spawn: {body}"
+    );
+}
+
+#[test]
+fn follow_up_pass_spawns_director_items_when_the_auditor_omits_its_own() {
+    let h = H::new(true);
+    let director = h.file("d.json", &[low("fu-d", "Director polish", "crates/a.rs")]);
+    h.review_with("good", Some(&director));
+    h.pass();
+    h.verdict(None);
+    let st = h.state();
+    assert_eq!(st.tasks["t1-fu1"].follow_up_for.as_deref(), Some("t1"));
+    assert!(h.plan().unwrap().contains("Director polish"));
+}
+
+#[test]
+fn follow_up_pass_spawns_audit_items_when_the_director_records_none() {
+    let h = H::new(true);
+    h.review_with("good", None);
+    h.pass();
+    let audit = h.file("a.json", &[low("fu-x", "Audit polish", "crates/x.rs")]);
+    h.verdict(Some(&audit));
+    let st = h.state();
+    assert_eq!(st.tasks["t1-fu1"].follow_up_for.as_deref(), Some("t1"));
+    assert!(h.plan().unwrap().contains("Audit polish"));
+}
+
+#[test]
+fn follow_up_pass_merges_an_independent_union_beyond_three_items_and_two_files() {
+    let h = H::new(true);
+    let director = h.file(
+        "d.json",
+        &[
+            low("fu-1", "One", "crates/one.rs"),
+            item("fu-2", "Two", "crates/one.rs", "cleanup", "low"),
+            item("fu-3", "Three", "crates/two.rs", "style", "low"),
+        ],
+    );
+    h.review_with("good", Some(&director));
+    h.pass();
+    let audit = h.file(
+        "a.json",
+        &[
+            low("fu-4", "Four", "crates/three.rs"),
+            item("fu-5", "Five", "crates/three.rs", "cleanup", "low"),
+            item("fu-6", "Six", "crates/four.rs", "edge_case", "low"),
+        ],
+    );
+    h.verdict(Some(&audit));
+    assert_eq!(h.state().tasks["t1-fu1"].status, TaskStatus::Created);
+    let body = h.plan().unwrap();
+    for want in ["One", "Two", "Three", "Four", "Five", "Six"] {
+        assert!(body.contains(want), "{body}");
+    }
+}
+
+#[test]
+fn follow_up_skipped_supervision_spawns_the_directors_items() {
+    let h = H::new(true);
+    let director = h.file("d.json", &[low("fu-d", "Director polish", "crates/a.rs")]);
+    h.review_with("good", Some(&director));
+    h.pass();
+    append(
+        &h.dir,
+        "stage",
+        EventKind::TaskState {
+            task: "t2".into(),
+            state: backlot_model::event::TaskStateChange::Abandoned,
+            reason: "audit ended without verdict".into(),
+        },
+    );
+    let before = h.len();
+    assert!(crate::supervisor_review::pass(&h.dir, 20_000).unwrap());
+    let after = h.tail(before);
+    let created = after
+        .iter()
+        .position(|e| matches!(&e.kind, EventKind::TaskCreated { task, .. } if task == "t1-fu1"));
+    let skipped = after
+        .iter()
+        .position(|e| matches!(&e.kind, EventKind::SupervisionSkipped { .. }));
+    assert!(
+        skipped.is_some() && created == skipped.map(|s| s + 1),
+        "{after:#?}"
+    );
+    assert_eq!(h.state().tasks["t1"].status, TaskStatus::Accepted);
+    assert!(h.plan().unwrap().contains("Director polish"));
+}
+
+#[test]
+fn follow_up_director_items_uses_only_the_matching_review_seq() {
+    use backlot_model::event::Verdict;
+    use backlot_model::follow_up::FollowUpSpec;
+    use backlot_model::state::replay;
+    use backlot_model::testkit::{cast, delivered, ev};
+
+    let spec = |id: &str| {
+        serde_json::from_value::<FollowUpSpec>(low(id, "polish", "crates/a.rs")).unwrap()
+    };
+    let a = spec("fu-a");
+    let b = spec("fu-b");
+    let reviewed = |delivery: u32, follow_ups: Vec<FollowUpSpec>| EventKind::TaskReviewed {
+        task: "t1".into(),
+        delivery,
+        reviewer: "director".into(),
+        verdict: Verdict::Accepted,
+        conclusion: "ok".into(),
+        findings: Vec::new(),
+        upstream_changes: Vec::new(),
+        follow_ups,
+        supervised: false,
+    };
+    let mut events = backlot_model::testkit::base_events();
+    events.push(ev(4, "director", cast("t1", "actor-a", "a")));
+    events.push(ev(5, "actor-t1-c1", delivered("t1", 1, "a", 1)));
+    events.push(ev(6, "director", reviewed(1, vec![a.clone()])));
+    events.push(ev(7, "actor-t1-c1", delivered("t1", 2, "a", 1)));
+    events.push(ev(8, "director", reviewed(2, vec![b.clone()])));
+    let state = replay(&events);
+    let t1 = &state.tasks["t1"];
+    assert_eq!(
+        crate::follow_up_spawn::director_items(t1, 8),
+        &[b][..],
+        "the current review's items only"
+    );
+    assert_eq!(
+        crate::follow_up_spawn::director_items(t1, 6),
+        &[a][..],
+        "an earlier review's items stay reachable by its own seq"
+    );
+    assert!(
+        crate::follow_up_spawn::director_items(t1, 7).is_empty(),
+        "no review at that seq means no items"
+    );
+}

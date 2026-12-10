@@ -232,6 +232,7 @@ pub enum Cmd {
         verdict: backlot_model::supervise::AuditVerdict,
         report: PathBuf,
         findings: Option<PathBuf>,
+        follow_ups: Option<PathBuf>,
         usage: Option<backlot_model::event::Usage>,
     },
     Dispute {
@@ -401,6 +402,7 @@ pub enum Cmd {
         conclusion: String,
         findings: Option<PathBuf>,
         upstream_changes: Option<PathBuf>,
+        follow_ups: Option<PathBuf>,
     },
     Finding {
         delivery: u32,

@@ -111,7 +111,8 @@ fn push_skip_events(
 /// from the studio cast while an accept was waiting on an audit.
 pub(super) fn skip_removed_supervisor(dir: &Path, target_id: &str) -> Result<bool, Fail> {
     let target_owned = target_id.to_string();
-    let events = store::append_many(dir, |live, _| {
+    let mut keep = None;
+    let events = store::append_many(dir, |live, first_seq| {
         if live
             .studio
             .as_ref()
@@ -152,6 +153,7 @@ pub(super) fn skip_removed_supervisor(dir: &Path, target_id: &str) -> Result<boo
         }
         let bt_id = bt.id.clone();
         let delivery = pending.delivery;
+        let review_seq = pending.review_seq;
         push_skip_events(
             &mut out,
             &bt_id,
@@ -162,6 +164,9 @@ pub(super) fn skip_removed_supervisor(dir: &Path, target_id: &str) -> Result<boo
             ),
             "supervisor removed from studio cast".into(),
         );
+        let items = crate::follow_up_spawn::director_items(bt, review_seq);
+        let create_seq = first_seq + out.len() as u64;
+        crate::follow_up_spawn::spawn(&mut keep, &mut out, live, bt, items, create_seq)?;
         Ok(out)
     })
     .map_err(Fail::from)?;
@@ -178,7 +183,8 @@ pub(super) fn skip_abandoned_audit(
 ) -> Result<bool, Fail> {
     let target_owned = target_id.to_string();
     let audit_owned = audit_id.to_string();
-    let events = store::append_many(dir, |live, _| {
+    let mut keep = None;
+    let events = store::append_many(dir, |live, first_seq| {
         let Some(bt) = live.tasks.get(&target_owned) else {
             return Ok(Vec::new());
         };
@@ -207,6 +213,7 @@ pub(super) fn skip_abandoned_audit(
         let mut out = Vec::new();
         let bt_id = bt.id.clone();
         let delivery = pending.delivery;
+        let review_seq = pending.review_seq;
         push_skip_events(
             &mut out,
             &bt_id,
@@ -217,6 +224,9 @@ pub(super) fn skip_abandoned_audit(
             ),
             reason_text,
         );
+        let items = crate::follow_up_spawn::director_items(bt, review_seq);
+        let create_seq = first_seq + out.len() as u64;
+        crate::follow_up_spawn::spawn(&mut keep, &mut out, live, bt, items, create_seq)?;
         Ok(out)
     })
     .map_err(Fail::from)?;
@@ -233,7 +243,8 @@ pub(super) fn handle_audit_failure(
 ) -> Result<bool, Fail> {
     let target_owned = target_id.to_string();
     let audit_owned = audit_id.to_string();
-    let events = store::append_many(dir, |live, _| {
+    let mut keep = None;
+    let events = store::append_many(dir, |live, first_seq| {
         let Some(sup) = live.studio.as_ref().and_then(|s| s.roles.supervisor.as_ref()) else {
             return Ok(Vec::new());
         };
@@ -337,6 +348,7 @@ pub(super) fn handle_audit_failure(
             });
             let bt_id = bt.id.clone();
             let delivery = pending.delivery;
+            let review_seq = pending.review_seq;
             push_skip_events(
                 &mut out,
                 &bt_id,
@@ -347,6 +359,9 @@ pub(super) fn handle_audit_failure(
                 ),
                 format!("supervision audit failed twice: {reason_text}"),
             );
+            let items = crate::follow_up_spawn::director_items(bt, review_seq);
+            let create_seq = first_seq + out.len() as u64;
+            crate::follow_up_spawn::spawn(&mut keep, &mut out, live, bt, items, create_seq)?;
         }
         Ok(out)
     })
