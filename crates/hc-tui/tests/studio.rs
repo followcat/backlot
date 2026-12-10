@@ -151,8 +151,12 @@ fn scripted_studio_loop() {
 
     let status = ok(&s, &["status"]);
     assert!(status.contains("acme-shop"), "{status}");
-    assert!(status.contains("t1"), "{status}");
-    assert!(status.contains("accepted"), "{status}");
+    assert!(status.contains("1 accepted"), "{status}");
+
+    let status_full = ok(&s, &["status", "--full"]);
+    assert!(status_full.contains("acme-shop"), "{status_full}");
+    assert!(status_full.contains("t1"), "{status_full}");
+    assert!(status_full.contains("accepted"), "{status_full}");
 
     let status_json = ok(&s, &["status", "--json"]);
     let v: serde_json::Value = serde_json::from_str(&status_json).unwrap();

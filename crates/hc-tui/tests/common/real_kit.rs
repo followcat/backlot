@@ -572,14 +572,48 @@ pub fn inbox_name(studio: &str, role: &str) -> String {
     format!("fake-inbox-{studio}-{role}")
 }
 
+/// Match `needle` directly against raw fake-runner inbox text or inside
+/// any `messages/wake-<seq>.md` / `messages/digest-<top>.md` wrapper file
+/// it points to. Legacy archived stage-notice needles (`-<label>.md`)
+/// also match the inlined section heading `## <label> (seq `.
+fn inbox_matches(text: &str, needle: &str) -> bool {
+    if text.contains(needle) {
+        return true;
+    }
+    let heading = needle
+        .strip_prefix('-')
+        .and_then(|s| s.strip_suffix(".md"))
+        .map(|label| format!("## {label} (seq "));
+    for line in text.lines() {
+        let Some(after) = line.split(": read ").nth(1) else {
+            continue;
+        };
+        let Some(end) = after.rfind(".md") else {
+            continue;
+        };
+        let path = &after[..end + 3];
+        if !(path.contains("/messages/wake-") || path.contains("/messages/digest-")) {
+            continue;
+        }
+        let Ok(body) = fs::read_to_string(path) else {
+            continue;
+        };
+        if body.contains(needle) || heading.as_deref().is_some_and(|h| body.contains(h)) {
+            return true;
+        }
+    }
+    false
+}
+
 /// Wait until `needle` shows in the state-dir file `name` — the fake
-/// runner's inbox for a role.
+/// runner's inbox for a role (following `wake-` / `digest-` wrappers
+/// while returning the raw inbox text).
 pub fn wait_inbox(state: &Path, name: &str, needle: &str) -> String {
     let file = state.join(name);
     let deadline = Instant::now() + DEADLINE;
     loop {
         let text = fs::read_to_string(&file).unwrap_or_default();
-        if text.contains(needle) {
+        if inbox_matches(&text, needle) {
             return text;
         }
         assert!(
