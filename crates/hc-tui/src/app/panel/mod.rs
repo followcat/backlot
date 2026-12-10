@@ -50,9 +50,11 @@ impl App {
     }
 
     /// Every machine's `backlot` summary for this view — this core's
-    /// first, then each added machine's, in `machine.list` order.
-    pub(crate) fn panel_summaries(&self) -> Vec<MachineSummary> {
-        (*self.panel_summaries_shared()).clone()
+    /// first, then each added machine's, in `machine.list` order,
+    /// backed by the shared cache so callers never deep-clone the full
+    /// summary tree.
+    pub(crate) fn panel_summaries(&self) -> Arc<Vec<MachineSummary>> {
+        self.panel_summaries_shared()
     }
 
     /// Shared parsed summaries for hot paths. Deserializing every

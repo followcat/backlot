@@ -943,3 +943,143 @@ fn command_invokes_backlot_status_covers_shell_syntax() {
     assert!(!command_invokes_backlot_status("1BAD=1 backlot status"));
     assert!(!command_invokes_backlot_status("backlot deliver"));
 }
+
+#[test]
+fn agy_pre_tool_uses_payload_cwd_agents_fallback_and_refuses_missing_card_cwd() {
+    let (s, mut env) = scratch();
+    let ws = s.files.join("acme-shop");
+    let repo = ws.join("repo");
+    let agents = ws.join(".agents");
+    std::fs::create_dir_all(&repo).unwrap();
+    std::fs::create_dir_all(&agents).unwrap();
+    std::fs::write(agents.join("hooks.json"), "{}").unwrap();
+    let ws_plain = ws.join("sub");
+    let agents_plain = ws_plain.join(".agents");
+    std::fs::create_dir_all(ws_plain.join("repo")).unwrap();
+    std::fs::create_dir_all(&agents_plain).unwrap();
+
+    let cast = fixture(&s, "cast.toml", CAST_TOML);
+    ok(
+        &env,
+        &format!(
+            "studio new --title Shop --repo {} --no-git --cast {cast}",
+            ws.display()
+        ),
+    );
+    env.vars.insert("BACKLOT_STUDIO".into(), "acme-shop".into());
+    env.vars.insert("BACKLOT_ROLE".into(), "producer".into());
+    let args = vec![
+        "--runner".into(),
+        "agy".into(),
+        "--file".into(),
+        s.files.join("signals.jsonl").to_string_lossy().into_owned(),
+    ];
+
+    let check_last_refusal = || -> (String, RefusalDisposition) {
+        let (events, _) = load_events(&studio_dir(&s.dir, "acme-shop")).unwrap();
+        events
+            .into_iter()
+            .rev()
+            .find_map(|e| match e.kind {
+                EventKind::RoleRefused {
+                    cwd, disposition, ..
+                } => Some((cwd, disposition)),
+                _ => None,
+            })
+            .expect("expected RoleRefused event")
+    };
+
+    // 1. Subprocess cwd is `<ws>/.agents`, payload `cwd` is `<ws>`.
+    let p1 = serde_json::json!({
+        "conversationId": "c-cwd",
+        "hookEventName": "PreToolUse",
+        "cwd": ws,
+        "toolCall": {"name": "run_command", "args": {"CommandLine": "git -C repo push origin HEAD:refs/heads/feat-1"}}
+    })
+    .to_string();
+    let out1: serde_json::Value =
+        serde_json::from_str(run_agy(&args, &env, &agents, &p1).trim()).unwrap();
+    assert!(
+        out1["reason"]
+            .as_str()
+            .unwrap()
+            .contains("sent to the person as a card"),
+        "{out1}"
+    );
+    assert_eq!(
+        check_last_refusal(),
+        (
+            repo.to_string_lossy().into_owned(),
+            RefusalDisposition::Card
+        )
+    );
+
+    // 2. Per-command relative `toolCall.args.Cwd` overrides enclosing workspace `cwd`.
+    let p2 = serde_json::json!({
+        "conversationId": "c-cwd",
+        "hookEventName": "PreToolUse",
+        "cwd": ws,
+        "toolCall": {"name": "run_command", "args": {"CommandLine": "git push origin HEAD:refs/heads/feat-2", "Cwd": "repo"}}
+    })
+    .to_string();
+    let out2: serde_json::Value =
+        serde_json::from_str(run_agy(&args, &env, &agents, &p2).trim()).unwrap();
+    assert!(
+        out2["reason"]
+            .as_str()
+            .unwrap()
+            .contains("sent to the person as a card"),
+        "{out2}"
+    );
+    assert_eq!(
+        check_last_refusal(),
+        (
+            repo.to_string_lossy().into_owned(),
+            RefusalDisposition::Card
+        )
+    );
+
+    // 3. Payload omits `cwd`, subprocess cwd is `<ws>/.agents` containing `hooks.json`.
+    let p3 = serde_json::json!({
+        "conversationId": "c-cwd",
+        "hookEventName": "PreToolUse",
+        "toolCall": {"name": "run_command", "args": {"CommandLine": "git -C repo push origin HEAD:refs/heads/feat-3"}}
+    })
+    .to_string();
+    let out3: serde_json::Value =
+        serde_json::from_str(run_agy(&args, &env, &agents, &p3).trim()).unwrap();
+    assert!(
+        out3["reason"]
+            .as_str()
+            .unwrap()
+            .contains("sent to the person as a card"),
+        "{out3}"
+    );
+    assert_eq!(
+        check_last_refusal(),
+        (
+            repo.to_string_lossy().into_owned(),
+            RefusalDisposition::Card
+        )
+    );
+
+    // 4. Without `hooks.json`, `.agents` is not stripped, and a missing target dir refuses without promising a card.
+    let out4: serde_json::Value =
+        serde_json::from_str(run_agy(&args, &env, &agents_plain, &p3).trim()).unwrap();
+    let reason4 = out4["reason"].as_str().unwrap();
+    assert!(
+        reason4.contains("does not exist, so no outward card was queued"),
+        "{reason4}"
+    );
+    assert!(
+        !reason4.contains("sent to the person as a card"),
+        "{reason4}"
+    );
+    assert_eq!(
+        check_last_refusal(),
+        (
+            agents_plain.join("repo").to_string_lossy().into_owned(),
+            RefusalDisposition::Refused
+        )
+    );
+}
