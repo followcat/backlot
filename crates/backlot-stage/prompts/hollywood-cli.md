@@ -4,7 +4,7 @@ Generated from the CLI's own usage strings. Use it; run `backlot --help`
 only for a command it does not list. Read-only anywhere: `backlot help`,
 `backlot <command> --help`.
 
-- `backlot status [--studio <name>] [--all] [--json [--full]]`
+- `backlot status [--studio <name>] [--all] [--json] [--full]`
   flags: --studio --all --json --full
 
 - `backlot records [--studio <name>] [--all] [--kind <task_kind>] [--json]`
