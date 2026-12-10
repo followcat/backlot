@@ -224,6 +224,10 @@ async fn the_idle_producer_is_nudged_once() {
     assert!(body.contains("dispatch"), "{body}");
     assert!(body.contains("backlot dispatch"), "{body}");
     assert!(body.contains("backlot tell"), "{body}");
+    assert!(
+        body.contains(crate::wake_digest::HEADER_PREFIX),
+        "the queued nudge file carries the delta: {body}"
+    );
 
     // The queued nudge keeps it off the idle list — and the dedup
     // says never again — so a later pass adds nothing.
@@ -826,6 +830,10 @@ fn a_progress_only_reply_earns_the_second_nudge_and_no_delay() {
     assert!(body.contains("Keep working"), "{body}");
     assert!(body.contains("backlot progress"), "{body}");
     assert!(body.contains("backlot tell director --file"), "{body}");
+    assert!(
+        body.contains(crate::wake_digest::HEADER_PREFIX),
+        "the nudge carries the studio delta: {body}"
+    );
 
     // The nudge is delivered, then the actor answers with one progress
     // line and sits idle again from 8 000.
@@ -876,6 +884,10 @@ fn a_progress_only_reply_earns_the_second_nudge_and_no_delay() {
     let body = nudge::nudge_body_second(&state, step);
     assert!(body.contains("do not end the turn"), "{body}");
     assert!(!body.contains("<role>"), "names who to tell: {body}");
+    assert!(
+        body.contains(crate::wake_digest::HEADER_PREFIX),
+        "the second nudge carries the studio delta: {body}"
+    );
 
     // Deliver the second nudge. Never a third: the idle stretch is
     // long past, and nothing but progress landed.

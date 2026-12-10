@@ -12,7 +12,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use backlot_model::state::{RoleLastEvent, StudioState};
 use backlot_model::summary::{self, Summary, Work};
@@ -217,6 +217,9 @@ pub(crate) struct Stage {
     /// `(studio, role)` → the one in-flight `terminal.send`, spawned
     /// off the loop and collected on a later tick.
     pub(crate) sending: std::cell::RefCell<BTreeMap<(String, String), deliver::InFlight>>,
+    /// `(studio, role)` → when a held wake batch may go out; the daemon's
+    /// expiry tick sleeps to the shortest one (S7-4a).
+    pub(crate) coalesce_deadlines: std::cell::RefCell<BTreeMap<(String, String), u64>>,
     /// `(studio, role)` → when the current blocked episode started;
     /// the D9 attention dedups per episode, not per sample.
     pub(crate) blocked_since: std::cell::RefCell<BTreeMap<(String, String), u64>>,
@@ -1554,6 +1557,27 @@ impl Stage {
     }
 }
 
+impl Stage {
+    /// The shortest wait until a held wake batch is due, `None` when no
+    /// deadline is recorded. A deadline already reached asks for an
+    /// immediate tick.
+    pub(crate) fn next_coalesce_wait(&self, now_ms: u64) -> Option<Duration> {
+        self.coalesce_deadlines
+            .borrow()
+            .values()
+            .map(|deadline| Duration::from_millis(deadline.saturating_sub(now_ms)))
+            .min()
+    }
+
+    /// The daemon's own tick clamped to the next coalesce deadline (S7-4a):
+    /// a quiet studio wakes at the deadline even when `tick` is longer, and
+    /// an expired deadline asks for a zero-length sleep.
+    pub(crate) fn tick_wait(&self, tick: Duration, now_ms: u64) -> Duration {
+        self.next_coalesce_wait(now_ms)
+            .map_or(tick, |wait| tick.min(wait))
+    }
+}
+
 #[cfg(test)]
 impl Stage {
     /// A stage for unit tests: the given client, every track empty.
@@ -1589,6 +1613,7 @@ impl Stage {
             screens: std::cell::RefCell::new(BTreeMap::new()),
             sent_ms: std::cell::RefCell::new(BTreeMap::new()),
             sending: std::cell::RefCell::new(BTreeMap::new()),
+            coalesce_deadlines: std::cell::RefCell::new(BTreeMap::new()),
             blocked_since: std::cell::RefCell::new(BTreeMap::new()),
             unblocked_since: std::cell::RefCell::new(BTreeMap::new()),
             q_blocked_since: std::cell::RefCell::new(BTreeMap::new()),
@@ -1759,6 +1784,7 @@ async fn run_impl(
         screens: std::cell::RefCell::new(BTreeMap::new()),
         sent_ms: std::cell::RefCell::new(BTreeMap::new()),
         sending: std::cell::RefCell::new(BTreeMap::new()),
+        coalesce_deadlines: std::cell::RefCell::new(BTreeMap::new()),
         blocked_since: std::cell::RefCell::new(BTreeMap::new()),
         unblocked_since: std::cell::RefCell::new(BTreeMap::new()),
         q_blocked_since: std::cell::RefCell::new(BTreeMap::new()),
@@ -1998,12 +2024,15 @@ where
         if step_elapsed > timing.slow_step_threshold {
             crate::stagelog::stage_log!("slow step: {:.1}s", step_elapsed.as_secs_f64());
         }
+        // A held wake batch is due before the next tick: sleep only until
+        // the shortest deadline so a quiet studio still flushes on time.
+        let tick_wait = stage.tick_wait(timing.tick, crate::live::now_ms());
         let wait = tokio::select! {
             biased;
             _ = crate::shutdown_signal::wait_shutdown(shutdown.as_mut()) => None,
             ev = sub.events_rx.recv(), if !unsupported => Some(WaitOutcome::Event(ev)),
-            _ = tokio::time::sleep(timing.tick), if polling_only => Some(WaitOutcome::WakeOrTick),
-            _ = tokio::time::timeout(timing.tick, sub.wake.wait()), if !polling_only => Some(WaitOutcome::WakeOrTick),
+            _ = tokio::time::sleep(tick_wait), if polling_only => Some(WaitOutcome::WakeOrTick),
+            _ = tokio::time::timeout(tick_wait, sub.wake.wait()), if !polling_only => Some(WaitOutcome::WakeOrTick),
         };
         let Some(wait) = wait else {
             crate::lease_doc::expire_on_shutdown(

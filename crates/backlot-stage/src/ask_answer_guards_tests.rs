@@ -309,23 +309,41 @@ async fn stage_terminal_sends_after_ask_prevent_clearing() {
         &dir,
         &store::load_state(&dir).unwrap(),
         std::slice::from_ref(&tm),
-        t0 + 6_000,
+        t0 + crate::deliver::STAGE_COALESCE_MS,
     )
     .await
     .unwrap();
-    tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    // The send is off-loop; wait for the fake core to record it.
+    for _ in 0..200 {
+        if !fake.lock().unwrap().sends.is_empty() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    }
     st.deliver(
         "acme-shop",
         &dir,
         &store::load_state(&dir).unwrap(),
         std::slice::from_ref(&tm),
-        t0 + 6_100,
+        t0 + crate::deliver::STAGE_COALESCE_MS + 100,
     )
     .await
     .unwrap();
     assert!(!fake.lock().unwrap().sends.is_empty());
-    emit_signal(&dir, t0 + 6_200, "UserPromptSubmit", "s-prod");
-    sample(&st, &dir, &tm, "claude", t0 + 6_300).await;
+    emit_signal(
+        &dir,
+        t0 + crate::deliver::STAGE_COALESCE_MS + 200,
+        "UserPromptSubmit",
+        "s-prod",
+    );
+    sample(
+        &st,
+        &dir,
+        &tm,
+        "claude",
+        t0 + crate::deliver::STAGE_COALESCE_MS + 300,
+    )
+    .await;
     assert_still_asking(&dir);
 
     // 2. Permission prompt answer (`sent enter`).

@@ -93,6 +93,19 @@ pub(crate) fn automatic_blockers(
     {
         out.push("an outward request is executing".into());
     }
+    // S7-4a: never park while a wake batch is inside its coalesce window,
+    // nor while a live role still owns mail the stage has not sent.
+    if stage
+        .coalesce_deadlines
+        .borrow()
+        .keys()
+        .any(|(s, _)| s == studio)
+    {
+        out.push("a coalesced wake is waiting".into());
+    }
+    if live_role_mail_pending(state) {
+        out.push("a live role has undelivered mail".into());
+    }
     for role in backlot_model::roles::FIXED_ROLES {
         let Some(r) = state.roles.get(*role) else {
             continue;
@@ -118,6 +131,26 @@ pub(crate) fn automatic_blockers(
         }
     }
     out
+}
+
+/// Whether a live role still has mail the stage has not sent: an
+/// undelivered message (a `repo_note` is bridged, never delivered, and
+/// `to: user` belongs to the person) or an undelivered report. Parking
+/// must never strand one of them.
+fn live_role_mail_pending(state: &StudioState) -> bool {
+    state.roles.iter().any(|(role, r)| {
+        r.live
+            && (state.messages.iter().any(|m| {
+                m.to == *role
+                    && m.to != "user"
+                    && !m.delivered
+                    && !m.dropped
+                    && m.purpose.as_deref() != Some("repo_note")
+            }) || state
+                .reports
+                .iter()
+                .any(|rep| rep.to == *role && rep.to != "user" && !rep.delivered))
+    })
 }
 
 fn append(dir: &Path, kind: EventKind) -> Result<bool, Fail> {

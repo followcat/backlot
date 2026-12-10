@@ -30,6 +30,15 @@ impl OutItem {
         }
     }
 
+    /// When the item was queued (`message.queued`'s time) — the wake
+    /// coalesce window's clock.
+    pub fn ts_ms(&self) -> u64 {
+        match self {
+            OutItem::Message(m) => m.ts_ms,
+            OutItem::Report(r) => r.ts_ms,
+        }
+    }
+
     /// The heading word — the notice's label for a stage-written
     /// file, the message's own purpose, `tell` for a person's file,
     /// `report` for a report.
