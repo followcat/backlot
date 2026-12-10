@@ -2363,6 +2363,7 @@ run = "sleep 5"
                     "warning output",
                 )],
                 upstream_changes: vec![],
+                follow_ups: vec![],
                 supervised: false,
                 seq: 999,
                 ts_ms: 99_999,

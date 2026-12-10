@@ -223,6 +223,7 @@ fn review(role: &str, verdict: Verdict, conclusion: &str) -> NewEvent {
             conclusion: conclusion.into(),
             findings: vec![],
             upstream_changes: vec![],
+            follow_ups: vec![],
             supervised: false,
         },
     )
@@ -425,6 +426,7 @@ fn a_correct_to_accept_is_gated_the_same() {
                 conclusion: "unit failed; accepted anyway".into(),
                 findings: vec![],
                 upstream_changes: vec![],
+                follow_ups: vec![],
                 supervised: false,
             },
         ),

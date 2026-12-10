@@ -471,6 +471,7 @@ async fn outage_skips_stall_nudge_and_owed_and_floors_clocks_on_reconnect() {
             requirement_version: 1,
             acceptance: "tasks/t1.md".into(),
             dependencies: Vec::new(),
+            follow_up_for: None,
         },
         t0 - 1_000,
     );

@@ -119,6 +119,7 @@ pub(super) fn rev(
         conclusion: conclusion.into(),
         findings: vec![],
         upstream_changes: vec![],
+        follow_ups: vec![],
         supervised: false,
     };
     evt(seq, ts, "director", kind)
@@ -162,6 +163,7 @@ fn setup_two_studios(scratch: &Scratch, now: u64) {
                 requirement_version: 1,
                 acceptance: "tasks/t1/acceptance.md".into(),
                 dependencies: vec![],
+                follow_up_for: None,
             },
         ),
         evt(
@@ -288,6 +290,7 @@ fn setup_two_studios(scratch: &Scratch, now: u64) {
                 requirement_version: 1,
                 acceptance: "tasks/b1/missing.md".into(),
                 dependencies: vec![],
+                follow_up_for: None,
             },
         ),
         evt(

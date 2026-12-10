@@ -80,6 +80,7 @@ fn state_with_task() -> StudioState {
             actor_started_ms: None,
             supervised: false,
             audit_for: None,
+            follow_up_for: None,
             pending_supervision: None,
             latest_supervision: None,
             supervision_events: Vec::new(),

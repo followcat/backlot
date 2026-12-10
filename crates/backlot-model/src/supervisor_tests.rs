@@ -439,6 +439,7 @@ fn supervised_accept_audit_verdict_and_dispute_lifecycle() {
             requirement_version: 1,
             acceptance: "plan/6-t2-acceptance.md".into(),
             dependencies: Vec::new(),
+            follow_up_for: None,
         },
     ));
     evs.push(tk::ev(
@@ -499,6 +500,7 @@ fn supervised_accept_audit_verdict_and_dispute_lifecycle() {
                 cause: Cause::DeliveryDefect,
                 evidence: None,
             }],
+            follow_ups: Vec::new(),
             usage: None,
         },
     );
@@ -519,6 +521,7 @@ fn supervised_accept_audit_verdict_and_dispute_lifecycle() {
                 output: "1 failed".into(),
             }),
         }],
+        follow_ups: Vec::new(),
         usage: None,
     };
     assert!(
@@ -648,6 +651,7 @@ fn dispute_card_validation_and_staleness_rules() {
                 requirement_version: 1,
                 acceptance: "plan/6-t2-acceptance.md".into(),
                 dependencies: Vec::new(),
+                follow_up_for: None,
             },
         ),
         tk::ev(
@@ -674,6 +678,7 @@ fn dispute_card_validation_and_staleness_rules() {
                     cause: Cause::DeliveryDefect,
                     evidence: Some(Evidence::Text("reproduced locally".into())),
                 }],
+                follow_ups: Vec::new(),
                 usage: None,
             },
         ),
@@ -785,6 +790,7 @@ fn at_cap_partially_accepted_override_does_not_retrigger_supervision() {
                 requirement_version: 1,
                 acceptance: "plan/6-t2-acceptance.md".into(),
                 dependencies: Vec::new(),
+                follow_up_for: None,
             },
         ),
         tk::ev(
@@ -811,6 +817,7 @@ fn at_cap_partially_accepted_override_does_not_retrigger_supervision() {
                     cause: Cause::DeliveryDefect,
                     evidence: Some(Evidence::Text("cargo test failed".into())),
                 }],
+                follow_ups: Vec::new(),
                 usage: None,
             },
         ),
@@ -825,6 +832,7 @@ fn at_cap_partially_accepted_override_does_not_retrigger_supervision() {
                 conclusion: "accept at cap".into(),
                 findings: Vec::new(),
                 upstream_changes: Vec::new(),
+                follow_ups: Vec::new(),
                 supervised: false,
             },
         ),
@@ -1120,6 +1128,7 @@ fn validate_refuses_mismatched_task_reviewed_supervised_flag() {
             conclusion: "skip sup".into(),
             findings: Vec::new(),
             upstream_changes: Vec::new(),
+            follow_ups: Vec::new(),
             supervised: false,
         },
     );
@@ -1138,6 +1147,7 @@ fn validate_refuses_mismatched_task_reviewed_supervised_flag() {
             conclusion: "supervised ok".into(),
             findings: Vec::new(),
             upstream_changes: Vec::new(),
+            follow_ups: Vec::new(),
             supervised: true,
         },
     );
@@ -1154,6 +1164,7 @@ fn validate_refuses_mismatched_task_reviewed_supervised_flag() {
             conclusion: "fix".into(),
             findings: Vec::new(),
             upstream_changes: Vec::new(),
+            follow_ups: Vec::new(),
             supervised: true,
         },
     );
@@ -1195,6 +1206,7 @@ fn validate_refuses_mismatched_task_reviewed_supervised_flag() {
             conclusion: "invent sup".into(),
             findings: Vec::new(),
             upstream_changes: Vec::new(),
+            follow_ups: Vec::new(),
             supervised: true,
         },
     );

@@ -65,6 +65,7 @@ fn digest_studio_events() -> Vec<Event> {
                 requirement_version: 1,
                 acceptance: "tasks/t1/acceptance.md".into(),
                 dependencies: vec![],
+                follow_up_for: None,
             },
         ),
         evt(
@@ -78,6 +79,7 @@ fn digest_studio_events() -> Vec<Event> {
                 requirement_version: 1,
                 acceptance: "tasks/t2/acceptance.md".into(),
                 dependencies: vec![],
+                follow_up_for: None,
             },
         ),
         evt(
@@ -122,6 +124,7 @@ fn digest_studio_events() -> Vec<Event> {
                 conclusion: "accepted cleanly".into(),
                 findings: vec![],
                 upstream_changes: vec![],
+                follow_ups: vec![],
                 supervised: false,
             },
         ),
@@ -270,6 +273,7 @@ fn studio_without_checks_reports_checks_none_cleanly() {
                 requirement_version: 1,
                 acceptance: "tasks/t1/acceptance.md".into(),
                 dependencies: vec![],
+                follow_up_for: None,
             },
         ),
     ];

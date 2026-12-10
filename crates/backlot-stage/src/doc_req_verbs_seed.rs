@@ -255,6 +255,7 @@ pub(crate) fn seed_full_world(base: &Path, env: &Env) -> (u64, u64, u64, u64) {
                     requirement_version: 1,
                     acceptance: "plan/t1.md".into(),
                     dependencies: Vec::new(),
+                    follow_up_for: None,
                 },
             ),
             files: vec![store::PendingFile {

@@ -28,6 +28,7 @@ fn verdict(verdict: AuditVerdict) -> EventKind {
         verdict,
         report: "audit report".into(),
         findings: Vec::new(),
+        follow_ups: Vec::new(),
         usage: None,
     }
 }

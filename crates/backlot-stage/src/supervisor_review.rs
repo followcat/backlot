@@ -272,6 +272,7 @@ fn start_audit(
                         requirement_version: bt.requirement_version,
                         acceptance: dest,
                         dependencies: Vec::new(),
+                        follow_up_for: None,
                     },
                 ),
                 files: vec![pf],

@@ -137,6 +137,7 @@ fn t_aud(seq: u64, ts: u64, t: &str) -> Event {
             requirement_version: 1,
             acceptance: "p.md".into(),
             dependencies: vec![],
+            follow_up_for: None,
         },
     )
 }
@@ -163,6 +164,7 @@ fn sv(seq: u64, ts: u64, t: &str) -> Event {
             verdict: AuditVerdict::Pass,
             report: "r.md".into(),
             findings: vec![],
+            follow_ups: Vec::new(),
             usage: None,
         },
     )
