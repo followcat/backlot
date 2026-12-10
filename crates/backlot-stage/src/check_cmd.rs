@@ -1,19 +1,27 @@
-//! `backlot check-run [<name>]`: run the studio's declared `[[checks]]` in the
-//! caller's current work area (`work/<task>` for actors, `work/integration`
-//! for the director) using the stage's check runner (`checkrun` / `checks`),
-//! write full logs under `roles/<role>/check-runs/<unix-ms>-<name>.log`,
-//! rotate to keep the 20 newest logs, print a <= 6 KB report per check, and
-//! record nothing in `events.jsonl`.
+//! `backlot check-run [<name>] [--verbose]`: run the studio's declared
+//! `[[checks]]` in the caller's current work area (`work/<task>` for actors,
+//! `work/integration` for the director) using the stage's check runner
+//! (`checkrun` / `checks`), write full logs under
+//! `roles/<role>/check-runs/<unix-ms>-<name>.log` (or
+//! `checks/manual-<unix-ms>-<name>.log` outside a role), rotate to keep the
+//! 20 newest logs, print one compact line on `PASS` (a `<= 25`-line excerpt
+//! on `FAIL`) or the detailed report with `--verbose`, and record nothing in
+//! `events.jsonl`.
 
+use std::fmt::Write as _;
 use std::fs;
-use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::path::Path;
+use std::time::{Duration, Instant};
 
 use backlot_model::event::CheckDecl;
 use backlot_model::state::StudioState;
 
 use crate::args::Common;
 use crate::check_env::env_for_check_run;
+use crate::check_output::{
+    KEEP_LOGS, format_compact, format_duration, next_log_path, resolve_log_target, rotate_logs,
+    truncate_front,
+};
 use crate::checkrun::{self, BoundedOut};
 use crate::checks;
 use crate::cli::{Caller, Env, Fail};
@@ -21,7 +29,6 @@ use crate::cli::{Caller, Env, Fail};
 const MAX_REPORT_BYTES: usize = 6 * 1024;
 const MAX_FAILURE_LINES: usize = 40;
 const MAX_TAIL_LINES: usize = 60;
-const KEEP_LOGS: usize = 20;
 const FAILURE_MARKERS: &[&str] = &["FAILED", "error", "panicked", "Error:", "✗", "failures:"];
 
 /// Run all declared `[[checks]]` (or one named check) in the caller's work area.
@@ -31,6 +38,7 @@ pub(crate) fn run(
     base: &Path,
     name: Option<&str>,
     subset: &[String],
+    verbose: bool,
 ) -> Result<String, Fail> {
     if name.is_none() && !subset.is_empty() {
         return Err(Fail::refused("subset arguments require a check name"));
@@ -102,7 +110,7 @@ pub(crate) fn run(
     }
 
     let check_env = env_for_check_run(&env.vars, &studio.check_env);
-    let log_dir = dir.join("roles").join(&role).join("check-runs");
+    let (log_dir, prefix) = resolve_log_target(&dir, Some(&role));
     fs::create_dir_all(&log_dir)
         .map_err(|e| Fail::refused(format!("create check-runs dir: {e}")))?;
 
@@ -154,24 +162,37 @@ pub(crate) fn run(
         if !passed {
             any_failed = true;
         }
-        let log_path = next_log_path(&log_dir, &check.name)?;
+        let log_path = next_log_path(&log_dir, prefix, &check.name)?;
         fs::write(&log_path, &raw_output)
             .map_err(|e| Fail::refused(format!("write check log {}: {e}", log_path.display())))?;
-        rotate_logs(&log_dir, KEEP_LOGS)?;
+        rotate_logs(&log_dir, prefix, KEEP_LOGS)?;
 
-        blocks.push(format_check_report(
-            &check.name,
-            &status_label,
-            elapsed,
-            &work_area,
-            &log_path,
-            passed,
-            expect_failed.as_deref(),
-            &raw_output,
-        ));
+        blocks.push(if verbose {
+            format_verbose(
+                &check.name,
+                &status_label,
+                elapsed,
+                &work_area,
+                &log_path,
+                passed,
+                expect_failed.as_deref(),
+                &raw_output,
+            )
+        } else {
+            format_compact(
+                &check.name,
+                &status_label,
+                elapsed,
+                &log_path,
+                passed,
+                expect_failed.as_deref(),
+                &raw_output,
+            )
+        });
     }
 
-    let rendered = blocks.join("\n\n").trim_end_matches('\n').to_string();
+    let separator = if verbose { "\n\n" } else { "\n" };
+    let rendered = blocks.join(separator).trim_end_matches('\n').to_string();
     if any_failed {
         Err(Fail::refused(rendered))
     } else {
@@ -200,51 +221,11 @@ fn resolve_work_role(caller: &Caller, state: &StudioState) -> Result<String, Fai
         })
 }
 
-fn next_log_path(log_dir: &Path, check_name: &str) -> Result<PathBuf, Fail> {
-    let mut ts_ms = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| d.as_millis() as u64);
-    for _ in 0..10_000 {
-        let candidate = log_dir.join(format!("{ts_ms}-{check_name}.log"));
-        if !candidate.exists() {
-            return Ok(candidate);
-        }
-        ts_ms = ts_ms.saturating_add(1);
-    }
-    Err(Fail::refused(format!(
-        "could not allocate unique log path in {}",
-        log_dir.display()
-    )))
-}
-
-fn rotate_logs(log_dir: &Path, keep: usize) -> Result<(), Fail> {
-    let entries =
-        fs::read_dir(log_dir).map_err(|e| Fail::refused(format!("read check-runs dir: {e}")))?;
-    let mut logs: Vec<(u64, String, PathBuf)> = Vec::new();
-    for entry in entries {
-        let entry = entry.map_err(|e| Fail::refused(format!("read check-runs entry: {e}")))?;
-        let path = entry.path();
-        let name = entry.file_name().to_string_lossy().into_owned();
-        if !name.ends_with(".log") || !path.is_file() {
-            continue;
-        }
-        let ts = name
-            .split('-')
-            .next()
-            .and_then(|p| p.parse::<u64>().ok())
-            .unwrap_or(0);
-        logs.push((ts, name, path));
-    }
-    logs.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| b.1.cmp(&a.1)));
-    for (_, _, old) in logs.into_iter().skip(keep) {
-        fs::remove_file(&old)
-            .map_err(|e| Fail::refused(format!("remove old check log {}: {e}", old.display())))?;
-    }
-    Ok(())
-}
-
+/// `--verbose`: the detailed report this command always printed —
+/// header with the work area, up to 60 tail lines and 40 marker lines,
+/// capped at 6 KiB with the log path kept on the last line.
 #[allow(clippy::too_many_arguments)]
-fn format_check_report(
+fn format_verbose(
     name: &str,
     status: &str,
     elapsed: Duration,
@@ -263,59 +244,37 @@ fn format_check_report(
         .map(|reason| format!("expect: {reason}\n"))
         .unwrap_or_default();
     let footer = format!("log: {}", log_path.display());
-
     let text = String::from_utf8_lossy(raw_output);
     let lines: Vec<&str> = text.lines().collect();
-
-    let summary_section = if !passed {
+    let mut summary = String::new();
+    if !passed {
         let matched: Vec<&str> = lines
             .iter()
             .copied()
             .filter(|line| FAILURE_MARKERS.iter().any(|m| line.contains(m)))
             .take(MAX_FAILURE_LINES)
             .collect();
-        if matched.is_empty() {
-            String::new()
-        } else {
-            format!(
+        if !matched.is_empty() {
+            let _ = write!(
+                summary,
                 "failure summary ({} matching lines):\n{}\n",
                 matched.len(),
                 matched.join("\n")
-            )
+            );
         }
-    } else {
-        String::new()
-    };
-
-    let tail_start = lines.len().saturating_sub(MAX_TAIL_LINES);
-    let tail_slice = &lines[tail_start..];
-    let tail_section = if tail_slice.is_empty() {
+    }
+    let tail = &lines[lines.len().saturating_sub(MAX_TAIL_LINES)..];
+    let tail = if tail.is_empty() {
         "(no output)\n".to_string()
     } else {
-        format!(
-            "last {} lines:\n{}\n",
-            tail_slice.len(),
-            tail_slice.join("\n")
-        )
+        format!("last {} lines:\n{}\n", tail.len(), tail.join("\n"))
     };
-
-    let fixed_len = head.len() + expect_line.len() + footer.len();
-    if fixed_len >= MAX_REPORT_BYTES {
-        let combined = format!("{head}{expect_line}{footer}");
-        return truncate_front(&combined, MAX_REPORT_BYTES);
+    let fixed = head.len() + expect_line.len() + footer.len();
+    if fixed >= MAX_REPORT_BYTES {
+        return truncate_front(&format!("{head}{expect_line}{footer}"), MAX_REPORT_BYTES);
     }
-
-    let budget = MAX_REPORT_BYTES - fixed_len;
-    let body = fit_body(&summary_section, &tail_section, budget);
-    let mut out = String::with_capacity(head.len() + expect_line.len() + body.len() + footer.len());
-    out.push_str(&head);
-    out.push_str(&expect_line);
-    out.push_str(&body);
-    out.push_str(&footer);
-    if out.len() > MAX_REPORT_BYTES {
-        out = truncate_front(&out, MAX_REPORT_BYTES);
-    }
-    out
+    let body = fit_body(&summary, &tail, MAX_REPORT_BYTES - fixed);
+    format!("{head}{expect_line}{body}{footer}")
 }
 
 fn fit_body(summary: &str, tail: &str, budget: usize) -> String {
@@ -325,71 +284,30 @@ fn fit_body(summary: &str, tail: &str, budget: usize) -> String {
     if summary.is_empty() {
         return fit_tail(tail, budget);
     }
-    let summary_cap = (budget / 2).min(summary.len());
-    let fitted_summary = fit_prefix(summary, summary_cap);
-    let tail_cap = budget.saturating_sub(fitted_summary.len());
-    let fitted_tail = fit_tail(tail, tail_cap);
-    format!("{fitted_summary}{fitted_tail}")
-}
-
-fn fit_prefix(s: &str, cap: usize) -> String {
-    if s.len() <= cap {
-        return s.to_string();
-    }
-    let marker = "[summary truncated]\n";
-    if cap <= marker.len() {
-        return truncate_front(s, cap);
-    }
-    let take = cap - marker.len();
-    let prefix = truncate_front(s, take);
-    let cut = prefix.rfind('\n').map(|i| &prefix[..=i]).unwrap_or(&prefix);
-    if cut.is_empty() {
-        format!("{prefix}\n{marker}").chars().take(cap).collect()
-    } else {
-        format!("{cut}{marker}")
-    }
+    let half = budget / 2;
+    let kept_summary = truncate_front(summary, half);
+    let kept_tail = fit_tail(tail, budget - kept_summary.len());
+    format!("{kept_summary}{kept_tail}")
 }
 
 fn fit_tail(s: &str, cap: usize) -> String {
+    let marker = "...[tail truncated]\n";
     if s.len() <= cap {
         return s.to_string();
     }
-    let marker = "...[tail truncated]\n";
     if cap <= marker.len() {
         return truncate_back(s, cap);
     }
-    let keep = cap - marker.len();
-    let suffix = truncate_back(s, keep);
-    format!("{marker}{suffix}")
+    format!("{marker}{}", truncate_back(s, cap - marker.len()))
 }
 
-fn truncate_front(s: &str, max_bytes: usize) -> String {
-    if s.len() <= max_bytes {
+fn truncate_back(s: &str, max: usize) -> String {
+    if s.len() <= max {
         return s.to_string();
     }
-    let mut end = max_bytes;
-    while end > 0 && !s.is_char_boundary(end) {
-        end -= 1;
-    }
-    s[..end].to_string()
-}
-
-fn truncate_back(s: &str, max_bytes: usize) -> String {
-    if s.len() <= max_bytes {
-        return s.to_string();
-    }
-    let mut start = s.len() - max_bytes;
+    let mut start = s.len() - max;
     while start < s.len() && !s.is_char_boundary(start) {
         start += 1;
     }
     s[start..].to_string()
-}
-
-fn format_duration(d: Duration) -> String {
-    let ms = d.as_millis();
-    if ms < 1_000 {
-        format!("{ms}ms")
-    } else {
-        format!("{:.2}s", d.as_secs_f64())
-    }
 }

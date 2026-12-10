@@ -66,7 +66,7 @@ pub(crate) fn audit_actor(state: &StudioState, cast: &ActorIdentity) -> ActorIde
     actor
 }
 
-fn format_audit_acceptance(
+pub(crate) fn format_audit_acceptance(
     dir: &Path,
     state: &StudioState,
     target: &Task,
@@ -159,9 +159,8 @@ fn format_audit_acceptance(
             out.push_str(&format!("\nReport file: `{report_rel}`\n"));
         }
         if !rep_body.trim().is_empty() {
-            out.push('\n');
-            out.push_str(rep_body.trim_end());
-            out.push('\n');
+            let body = crate::check_output::truncate_report_body(&rep_body, report_rel);
+            out.push_str(&format!("\n{body}\n"));
         }
     }
     out.push_str(

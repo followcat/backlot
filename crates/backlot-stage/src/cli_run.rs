@@ -394,8 +394,13 @@ pub(crate) fn run_stdin_with_host_ancestry(
     if let Some(out) = crate::hwood_read::read(&common, &cmd, env, &base) {
         return out;
     }
-    if let Cmd::CheckRun { name, subset } = cmd {
-        return crate::check_cmd::run(&common, env, &base, name.as_deref(), &subset);
+    if let Cmd::CheckRun {
+        name,
+        subset,
+        verbose,
+    } = cmd
+    {
+        return crate::check_cmd::run(&common, env, &base, name.as_deref(), &subset, verbose);
     }
     exec_event(common, cmd, env, &base)
 }

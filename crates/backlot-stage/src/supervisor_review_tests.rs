@@ -2720,3 +2720,67 @@ run = "sleep 5"
         assert!(!ev.contains("commit objects unavailable locally"), "{ev}");
     }
 }
+
+/// S7-4b: the audit brief inlines only the first 20 report lines plus a
+/// pointer, never the director's conclusion or the full narrative.
+#[test]
+fn audit_brief_caps_the_builder_report_and_keeps_director_prose_out() {
+    use backlot_model::event::Verdict;
+    use backlot_model::state::{PendingSupervision, replay};
+    use backlot_model::testkit::{cast, delivered, ev, reviewed, studio_kind, task_created};
+
+    let dir = crate::test_support::TestDir::new("backlot-audit-cap");
+    fs::create_dir_all(dir.join("plan")).unwrap();
+    fs::create_dir_all(dir.join("reports")).unwrap();
+    fs::write(dir.join("plan/acceptance.md"), "# acceptance\n").unwrap();
+    let body: String = (1..=30).map(|i| format!("report line {i}\n")).collect();
+    assert!(body.len() < 1_500, "fixture hits the line cap");
+    fs::write(dir.join("reports/t1-d1.md"), &body).unwrap();
+    let events = vec![
+        ev(1, "user", studio_kind()),
+        ev(
+            2,
+            "producer",
+            EventKind::ReqVersion {
+                version: 1,
+                file: "req/v1.md".into(),
+                summary: "first cut".into(),
+            },
+        ),
+        ev(3, "director", task_created("t1", "feature", 1)),
+        ev(4, "director", cast("t1", "actor-a", "a")),
+        ev(5, "actor-t1-c1", delivered("t1", 1, "a", 1)),
+        ev(6, "director", reviewed("t1", 1, Verdict::Accepted, vec![])),
+    ];
+    let state = replay(&events);
+    let target = &state.tasks["t1"];
+    let pending = PendingSupervision {
+        delivery: 1,
+        delivery_seq: 5,
+        review_seq: 6,
+        verdict: Verdict::Accepted,
+        conclusion: "the director trusts this".into(),
+        upstream_changes: Vec::new(),
+        audit_task: None,
+        audit_failures: 0,
+    };
+    let brief = crate::supervisor_review::format_audit_acceptance(
+        dir.path(),
+        &state,
+        target,
+        &pending,
+        "t2",
+    );
+    assert!(
+        brief.contains("... [truncated; full report: reports/t1-d1.md]"),
+        "{brief}"
+    );
+    assert!(brief.contains("report line 1\n"), "{brief}");
+    assert!(brief.contains("report line 20\n"), "{brief}");
+    assert!(!brief.contains("report line 21\n"), "{brief}");
+    assert!(!brief.contains("report line 30"), "{brief}");
+    assert!(
+        !brief.contains("the director trusts this"),
+        "director conclusion leaked: {brief}"
+    );
+}

@@ -153,7 +153,7 @@ fn parse_u32(raw: &str, flag: &str) -> Result<u32, Fail> {
         .map_err(|_| usage(format!("bad {flag} '{raw}'"), U_STUDIO_CHECK))
 }
 
-/// Parse `backlot check-run [<name> [-- <subset_args>...]]`.
+/// Parse `backlot check-run [<name>] [--verbose] [-- <subset_args>...]]`.
 /// Refuses bare `-- <cmd>` (arbitrary commands are never allowed).
 pub(crate) fn check_run(
     common: &mut Common,
@@ -161,6 +161,7 @@ pub(crate) fn check_run(
 ) -> Result<(Common, crate::args::Cmd), Fail> {
     let mut name: Option<String> = None;
     let mut subset: Vec<String> = Vec::new();
+    let mut verbose = false;
     while let Some(arg) = it.next() {
         if arg == "-h" || arg == "--help" {
             return Ok((std::mem::take(common), crate::args::Cmd::Help(U_CHECK_RUN)));
@@ -186,6 +187,10 @@ pub(crate) fn check_run(
             }
             break;
         }
+        if arg == "--verbose" {
+            verbose = true;
+            continue;
+        }
         if arg.starts_with('-') {
             return Err(usage(format!("unexpected flag '{arg}'"), U_CHECK_RUN));
         }
@@ -199,6 +204,10 @@ pub(crate) fn check_run(
     }
     Ok((
         std::mem::take(common),
-        crate::args::Cmd::CheckRun { name, subset },
+        crate::args::Cmd::CheckRun {
+            name,
+            subset,
+            verbose,
+        },
     ))
 }

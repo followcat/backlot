@@ -193,7 +193,7 @@ fn status_all_renders_accounts_block_json_fallback_and_hides_secrets() {
 
     // Single-studio `backlot status` also falls back cleanly and shows cross-studio badge & footer.
     let lenv = hwood_env(&env);
-    let single = ok(&lenv, "status --studio acme-web");
+    let single = ok(&lenv, "status --studio acme-web --full");
     assert!(single.contains("[claude:env-token]"), "{single}");
     assert!(single.contains("accounts:"), "{single}");
     assert!(single.contains("elsewhere (hollywood)"), "{single}");

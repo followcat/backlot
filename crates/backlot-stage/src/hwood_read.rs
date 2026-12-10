@@ -112,7 +112,7 @@ fn status_state(name: &str, mut state: StudioState, live: &crate::live::LiveView
     state
 }
 
-/// `status [--studio <name>] [--json [--full]]` for one studio.
+/// `status [--studio <name>] [--json] [--full]` for one studio.
 fn status(common: &Common, env: &Env, base: &Path, json: bool, full: bool) -> Result<String, Fail> {
     let name = crate::cli::studio_name(common, env)?;
     let resolved = crate::cli::resolve_base(env, common, base, &name)?;
@@ -152,8 +152,16 @@ fn status(common: &Common, env: &Env, base: &Path, json: bool, full: bool) -> Re
         let payload = status_state(&name, state, &live);
         let value = crate::status_json::slim(&payload, full);
         serde_json::to_string_pretty(&value).map_err(|e| Fail::refused(e.to_string()))?
-    } else {
+    } else if full {
         render::status(
+            &name,
+            &state,
+            &crate::signals::failed_roles(&dir, &state),
+            now_ms,
+            &live,
+        )
+    } else {
+        render::status_compact(
             &name,
             &state,
             &crate::signals::failed_roles(&dir, &state),
@@ -591,13 +599,23 @@ pub fn status_all(env: &Env, base: &Path, json: bool, full: bool) -> Result<Stri
         render_live.accounts = accounts.clone();
         let mut blocks = Vec::new();
         for (name, dir, state) in &loaded {
-            blocks.push(render::status(
-                name,
-                state,
-                &crate::signals::failed_roles(dir, state),
-                now_ms,
-                &render_live,
-            ));
+            blocks.push(if full {
+                render::status(
+                    name,
+                    state,
+                    &crate::signals::failed_roles(dir, state),
+                    now_ms,
+                    &render_live,
+                )
+            } else {
+                render::status_compact(
+                    name,
+                    state,
+                    &crate::signals::failed_roles(dir, state),
+                    now_ms,
+                    &render_live,
+                )
+            });
         }
         blocks.push(hrender::hollywood_block(
             &hstate,

@@ -10,7 +10,7 @@ use std::path::Path;
 use backlot_model::EventKind;
 use backlot_model::testkit as tk;
 
-use crate::cli_testkit::{ok, scratch, usage};
+use crate::cli_testkit::{ok, scratch};
 use crate::store::studio_dir;
 
 /// A neutral studio with `tasks` tasks, each with a delivery, an
@@ -461,12 +461,15 @@ fn settled_review_findings_are_counted_not_repeated() {
     assert_eq!(state.tasks.len(), 2);
 }
 
-/// `--full` needs `--json`: the flag shapes the JSON only.
+/// `--full` without `--json` prints the historical human view (S7-4b).
 #[test]
-fn full_without_json_is_a_usage_error() {
+fn full_without_json_prints_the_historical_view() {
     let (scratch, env) = scratch();
     boundary_studio(&scratch, 1, 0);
-    assert!(usage(&env, "status --full").contains("--full needs --json"));
+    let out = ok(&env, "status --full");
+    assert!(out.contains("repo "), "{out}");
+    assert!(out.contains("rework cap"), "{out}");
+    assert!(out.contains("t0"), "{out}");
 }
 
 /// The guide prints a bounded outline for a large topic by default and
