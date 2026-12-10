@@ -10,6 +10,8 @@ records backlot's own releases; for the hc-tui releases selectively merged in
 
 ## Unreleased
 
+## 0.6.52 — 2026-12-10
+
 ### Added
 
 - Extend the read-only shell classifier (`readonly_args.rs`, `readonly_git.rs`, `readonly_cmd.rs`) to auto-allow strictly numeric `sed -n` line/range print slices (rejecting `-i`/`-e`/`$`, execution/write commands, and trailing flags unless after `--`), single-flag `git cat-file -t|-s|-e|-p <object>` lookups, and ungrouped `cd <dir> && <readonly>` chains targeting directories inside the role's allowed roots (with only `&&` or `|` separators following `cd`).
