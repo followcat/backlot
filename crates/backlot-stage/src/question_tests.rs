@@ -128,3 +128,46 @@ fn weekly_limit_paid_choice_dialog_is_not_a_question() {
     let screen = include_str!("../tests/fixtures/claude/weekly-limit.txt");
     assert!(!in_episode("claude", Work::Blocked, None, screen, None));
 }
+
+#[test]
+fn pi_permission_status_and_dialog_stay_out_of_question_episode() {
+    let panel = concat!(
+        "────────────────────────────────────────\n",
+        " backlot permission: git status\n",
+        " Run this shell command?\n",
+        " → Yes\n",
+        "   No\n",
+        " ↑↓ navigate  enter select  esc cancel\n",
+        "────────────────────────────────────────\n",
+    );
+    assert!(!in_episode("pi", Work::Blocked, None, panel, None));
+
+    let perm_status = hc_proto::terminal::Status {
+        state: "blocked".into(),
+        msg: "permission".into(),
+        kind: Some("permission".into()),
+        ..Default::default()
+    };
+    let generic_picker = "Choose an option:\n  → 1. First\n    2. Second\n";
+    assert!(!in_episode(
+        "pi",
+        Work::Blocked,
+        Some(&perm_status),
+        generic_picker,
+        None,
+    ));
+
+    let question_status = hc_proto::terminal::Status {
+        state: "blocked".into(),
+        msg: "question".into(),
+        kind: Some("question".into()),
+        ..Default::default()
+    };
+    assert!(in_episode(
+        "pi",
+        Work::Blocked,
+        Some(&question_status),
+        generic_picker,
+        None,
+    ));
+}

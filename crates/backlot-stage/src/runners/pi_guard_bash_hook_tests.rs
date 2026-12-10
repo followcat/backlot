@@ -326,11 +326,294 @@ fn t18_pi_hook_allow_commands_drops_quotes_and_newlines() {
     let checks = vec![
         CheckDecl::new("fmt", "cargo fmt --check", 600),
         CheckDecl::new("quoted", "echo 'hi'", 600),
+        CheckDecl::new("dquoted", "pytest -k \"smoke\"", 600),
         CheckDecl::new("multiline", "cargo test\nrm -rf /", 600),
         CheckDecl::new("blank", "   ", 600),
     ];
     let allowed = super::pi_hook::allow_commands_for("actor-t1-c1", &checks, false);
     assert!(allowed.iter().any(|c| c == "cargo fmt --check"));
-    assert!(!allowed.iter().any(|c| c.contains('\'') || c.contains('\n')));
+    assert!(
+        !allowed
+            .iter()
+            .any(|c| c.contains('\'') || c.contains('"') || c.contains('\n') || c.contains('\r'))
+    );
     assert!(!allowed.iter().any(|c| c.trim().is_empty()));
+}
+
+fn write_pi_files_with_profile(
+    dir: &Path,
+    wt: &Path,
+    profile: &str,
+) -> (PathBuf, PathBuf, PathBuf) {
+    let home = dir.join("home");
+    let studio = dir.join("studio");
+    fs::create_dir_all(&home).unwrap();
+    fs::create_dir_all(&studio).unwrap();
+    let wt_s = wt.to_string_lossy().into_owned();
+    let studio_s = studio.to_string_lossy().into_owned();
+    let env = BTreeMap::from([("HOME".into(), home.to_string_lossy().into_owned())]);
+    let actor = ActorIdentity {
+        runner: "pi".into(),
+        runner_version: None,
+        model: MODELS[0].into(),
+        effort: Some("high".into()),
+        permission_profile: profile.into(),
+    };
+    let ctx = LaunchCtx {
+        terminal: "bl-s-t1",
+        cwd: &wt_s,
+        prompt: None,
+        resume: None,
+        studio_dir: &studio_s,
+        stage_env: &env,
+        role: "actor-t1-c1",
+        checks: &[],
+        answer_trust: true,
+        machine: false,
+        compact_tokens: None,
+    };
+    let Some(Prep::Pi(prep)) = plan(&actor, &ctx).unwrap().prep else {
+        panic!("expected pi prep");
+    };
+    fs::create_dir_all(prep.hook.parent().unwrap()).unwrap();
+    fs::write(&prep.hook, &prep.hook_content).unwrap();
+    fs::set_permissions(&prep.hook, fs::Permissions::from_mode(0o700)).unwrap();
+    fs::write(&prep.guard, &prep.guard_content).unwrap();
+    fs::write(&prep.signals, "").unwrap();
+    (prep.hook, prep.guard, prep.signals)
+}
+
+#[test]
+fn pi_hook_forwards_ask_with_quotes_allows_clean_quoted_check_blocks_hole3_and_passes_readonly() {
+    let dir = TestDir::new("bl-pi-hook-v2");
+    let wt = dir.join("work");
+    fs::create_dir_all(&wt).unwrap();
+    let (hook, guard, signals) = write_pi_files(&dir, &wt);
+    let no_bl = minimal_bin_without_backlot(&dir);
+
+    // 1. Clean quoted command & redirected non-hole3 check reach `backlot hook pi`;
+    // `env > out.txt` in `*@@REFUSE@@*` is blocked locally by `hole3_blocked` without spawning.
+    let invoked = dir.join("invoked");
+    let bin_allow = write_backlot_stub(
+        &dir,
+        "stub-allow",
+        &format!(
+            "printf '%s\\n' \"$*\" >> {inv:?}\nprintf '{{\"decision\":\"allow\",\"cancel\":false}}\\n'",
+            inv = invoked.to_string_lossy()
+        ),
+    );
+    let p_allow = format!("{}:{}", bin_allow.display(), no_bl.display());
+
+    let r_env_redir = call_bash(&guard, &dir, &wt, "env > out.txt", &p_allow);
+    assert_eq!(
+        r_env_redir["block"], true,
+        "hole3 redirect must block locally"
+    );
+    assert!(!invoked.exists(), "env > out.txt must not spawn backlot");
+
+    for clean in ["sh -c 'pytest -q'", "sh -c 'pytest -q' > /dev/null"] {
+        let _ = fs::remove_file(&invoked);
+        let r = call_bash(&guard, &dir, &wt, clean, &p_allow);
+        assert!(r.is_null(), "expected allow for `{clean}`: {r}");
+        assert!(invoked.exists(), "`{clean}` must delegate to backlot");
+    }
+
+    // 2. `ask` JSON with escaped quotes passes straight through `pi-hook.sh` + logs `ask`.
+    let bin_ask = write_backlot_stub(
+        &dir,
+        "stub-ask",
+        "printf '{\"decision\":\"ask\",\"cancel\":true,\"reason\":\"need \\\"quoted\\\" ok?\"}\\n'",
+    );
+    let p_ask = format!("{}:{}", bin_ask.display(), no_bl.display());
+    let hook_out = std::process::Command::new("/bin/sh")
+        .arg(&hook)
+        .env("PATH", &p_ask)
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .and_then(|mut c| {
+            use std::io::Write;
+            c.stdin
+                .take()
+                .unwrap()
+                .write_all(
+                    serde_json::json!({
+                        "cwd": wt,
+                        "tool_call": { "name": "run_commands", "input": { "commands": ["touch x.txt"] } },
+                    })
+                    .to_string()
+                    .as_bytes(),
+                )
+                .unwrap();
+            c.wait_with_output()
+        })
+        .unwrap();
+    assert!(hook_out.status.success());
+    let parsed: serde_json::Value = serde_json::from_slice(&hook_out.stdout).unwrap();
+    assert_eq!(parsed["decision"], "ask");
+    assert_eq!(parsed["cancel"], true);
+    assert_eq!(parsed["reason"], "need \"quoted\" ok?");
+    assert!(
+        fs::read_to_string(&signals)
+            .unwrap()
+            .contains("\"decision\":\"ask\"")
+    );
+
+    // 3. No UI in `pi-guard.js` fails closed synchronously on `ask`.
+    let no_ui = call_bash(&guard, &dir, &wt, "touch x.txt", &p_ask);
+    assert_eq!(no_ui["block"], true, "no-UI ask must block: {no_ui}");
+    assert_eq!(
+        no_ui["reason"],
+        "backlot: bash command requires interactive permission prompt (no UI available)"
+    );
+
+    // 4. `script_readonly` passes `--readonly` and fails closed on bogus `ask` (`cancel:false`) / multiline.
+    let ro_dir = TestDir::new("bl-pi-hook-ro");
+    let ro_wt = ro_dir.join("work");
+    fs::create_dir_all(&ro_wt).unwrap();
+    let (_ro_hook, ro_guard, _) = write_pi_files_with_profile(&ro_dir, &ro_wt, "readonly");
+    let cap_ro = ro_dir.join("cap-ro.txt");
+    let bin_ro = write_backlot_stub(
+        &ro_dir,
+        "stub-ro",
+        &format!(
+            "printf '%s\\n' \"$*\" > {cap:?}\nprintf '{{\"decision\":\"ask\",\"cancel\":false,\"reason\":\"bogus\"}}\\n'",
+            cap = cap_ro.to_string_lossy()
+        ),
+    );
+    let p_ro = format!("{}:{}", bin_ro.display(), no_bl.display());
+    let res_ro = call_bash(&ro_guard, &ro_dir, &ro_wt, "touch x.txt", &p_ro);
+    assert_eq!(
+        res_ro["block"], true,
+        "bogus ask cancel:false must deny: {res_ro}"
+    );
+    let logged = fs::read_to_string(&cap_ro).unwrap();
+    assert!(
+        logged.contains("--readonly"),
+        "readonly hook must pass --readonly: {logged}"
+    );
+}
+
+#[test]
+fn pi_guard_confirm_dialog_handles_allow_deny_abort_errors_formatting_and_turns() {
+    let dir = TestDir::new("bl-pi-guard-confirm");
+    let wt = dir.join("work");
+    fs::create_dir_all(&wt).unwrap();
+    let (_hook, guard, _signals) = write_pi_files(&dir, &wt);
+    let no_bl = minimal_bin_without_backlot(&dir);
+    let mode_file = dir.join("verdict.json");
+    let bin = write_backlot_stub(
+        &dir,
+        "stub-mode",
+        &format!("cat {mode:?}", mode = mode_file.to_string_lossy()),
+    );
+    let p_env = format!("{}:{}", bin.display(), no_bl.display());
+
+    fs::write(
+        &mode_file,
+        "{\"decision\":\"ask\",\"cancel\":true,\"reason\":\"need prompt\"}\n",
+    )
+    .unwrap();
+    let ask_driver = format!(
+        r#"
+async function main() {{
+  const calls = [];
+  const cwd = {cwd:?};
+  const cmd = "  pytest -q\r\necho\tdone  ";
+
+  // 1. Sync no-UI fallback returns plain object (not Promise).
+  const noUiRes = h.tool_call({{ toolName: "bash", input: {{ command: cmd }} }}, {{ cwd, hasUI: false }});
+  const noUiSync = !(noUiRes instanceof Promise);
+
+  // 2. Confirm resolves true, strips CR/LF->⏎/tab->space, passes no 3rd arg when signal unset.
+  const okCtx = {{
+    cwd,
+    hasUI: true,
+    ui: {{
+      confirm: (...args) => {{
+        calls.push({{ argc: args.length, title: args[0], message: args[1], opts: args[2] }});
+        return Promise.resolve(true);
+      }},
+    }},
+  }};
+  const okPromise = h.tool_call({{ toolName: "bash", input: {{ command: cmd }} }}, okCtx);
+  const okIsPromise = okPromise instanceof Promise;
+  const okRes = await okPromise;
+
+  // 3. Signal forwarded without timeout; AbortError rejection fails closed cleanly.
+  const ac = new AbortController();
+  const abortCtx = {{
+    cwd,
+    hasUI: true,
+    signal: ac.signal,
+    ui: {{
+      confirm: (...args) => {{
+        calls.push({{ argc: args.length, hasSignal: args[2] && args[2].signal === ac.signal, hasTimeout: Boolean(args[2] && "timeout" in args[2]) }});
+        return new Promise((_, reject) => {{
+          ac.signal.addEventListener("abort", () => reject(new Error("aborted")));
+        }});
+      }},
+    }},
+  }};
+  const abortPromise = h.tool_call({{ toolName: "bash", input: {{ command: "touch a" }} }}, abortCtx);
+  ac.abort();
+  const abortRes = await abortPromise;
+
+  // 4. False / non-boolean / sync throw all resolve to blocked deny without tripping turn.
+  const denyRes = await h.tool_call(
+    {{ toolName: "bash", input: {{ command: "touch b" }} }},
+    {{ cwd, hasUI: true, ui: {{ confirm: async () => false }} }}
+  );
+  const badBoolRes = await h.tool_call(
+    {{ toolName: "bash", input: {{ command: "touch c" }} }},
+    {{ cwd, hasUI: true, ui: {{ confirm: async () => "yes" }} }}
+  );
+  const throwRes = h.tool_call(
+    {{ toolName: "bash", input: {{ command: "touch d" }} }},
+    {{ cwd, hasUI: true, ui: {{ confirm: () => {{ throw new Error("boom"); }} }} }}
+  );
+
+  // 5. Subsequent calls after denial keep working synchronously; user_bash stays blocked.
+  fs.writeFileSync({mode:?}, JSON.stringify({{ decision: "allow", cancel: false }}) + "\n");
+  const followUp = h.tool_call({{ toolName: "bash", input: {{ command: "custom-check a" }} }}, okCtx);
+  const followUpSync = !(followUp instanceof Promise);
+  const userBash = h.user_bash ? h.user_bash({{ command: "ls" }}, okCtx) : null;
+
+  fs.writeFileSync(
+    process.env.DRIVER_OUT,
+    JSON.stringify({{ noUiRes, noUiSync, okIsPromise, okRes, abortRes, denyRes, badBoolRes, throwRes, followUp, followUpSync, userBash, calls }})
+  );
+}}
+main();
+"#,
+        cwd = wt.to_string_lossy(),
+        mode = mode_file.to_string_lossy(),
+    );
+    let (_st, out) = run_loaded_guard(&dir, &guard, &ask_driver, &[("PATH", &p_env)]);
+    assert_eq!(out["noUiSync"], true, "{out}");
+    assert_eq!(out["noUiRes"]["block"], true, "{out}");
+    assert_eq!(out["okIsPromise"], true, "{out}");
+    assert!(out["okRes"].is_null(), "{out}");
+    assert_eq!(out["calls"][0]["argc"], 2, "{out}");
+    assert_eq!(
+        out["calls"][0]["title"], "backlot permission: pytest -q ⏎ echo done",
+        "{out}"
+    );
+    assert_eq!(
+        out["calls"][0]["message"], "Run this shell command?",
+        "{out}"
+    );
+    assert_eq!(out["calls"][1]["argc"], 3, "{out}");
+    assert_eq!(out["calls"][1]["hasSignal"], true, "{out}");
+    assert_eq!(out["calls"][1]["hasTimeout"], false, "{out}");
+    for k in ["abortRes", "denyRes", "badBoolRes", "throwRes"] {
+        assert_eq!(out[k]["block"], true, "{k}: {out}");
+        assert_eq!(
+            out[k]["reason"], "Command denied by permission prompt",
+            "{k}: {out}"
+        );
+    }
+    assert_eq!(out["followUpSync"], true, "{out}");
+    assert!(out["followUp"].is_null(), "{out}");
+    assert_eq!(out["userBash"]["result"]["cancelled"], true, "{out}");
 }

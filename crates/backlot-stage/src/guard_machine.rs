@@ -172,6 +172,12 @@ fn fail_closed(
         remote_role_key: None,
         remote_hosts: std::collections::BTreeSet::new(),
         remote_declined: std::collections::BTreeSet::new(),
+        shell_permits: Vec::new(),
+        declared_checks: Vec::new(),
+        runner: None,
+        role: None,
+        is_audit: false,
+        role_verified: false,
     }
 }
 
@@ -259,7 +265,16 @@ pub(crate) fn load_machine_guard_info(env: &Env, role_dir: Option<PathBuf>) -> S
         .then(|| snap.work_area_for(role))
         .flatten()
         .map(PathBuf::from);
+    let role_verified = work_area.is_some()
+        && role_dir.is_some()
+        && !role.is_empty()
+        && role != backlot_model::hollywood::HOLLYWOOD;
+    let runner = role_verified
+        .then(|| snap.role_runners.get(role).cloned())
+        .flatten();
     let readonly = !role.is_empty() && snap.is_readonly(role);
+    let is_audit = role_verified
+        && backlot_model::state::actor_task(role).is_some_and(|t| snap.audit_tasks.contains(t));
     let permit_roots = if role.is_empty() {
         Vec::new()
     } else {
@@ -267,6 +282,11 @@ pub(crate) fn load_machine_guard_info(env: &Env, role_dir: Option<PathBuf>) -> S
             .into_iter()
             .map(PathBuf::from)
             .collect()
+    };
+    let shell_permits = if role_verified {
+        snap.shell_permits_for(role)
+    } else {
+        Vec::new()
     };
     let remote_role_key = role_name.as_deref().and_then(|r| snap.remote_role_key(r));
     let remote_hosts = remote_role_key
@@ -290,6 +310,12 @@ pub(crate) fn load_machine_guard_info(env: &Env, role_dir: Option<PathBuf>) -> S
         remote_role_key,
         remote_hosts,
         remote_declined: std::collections::BTreeSet::new(),
+        shell_permits,
+        declared_checks: snap.declared_checks,
+        runner,
+        role: role_verified.then(|| role.to_string()),
+        is_audit,
+        role_verified,
     }
 }
 

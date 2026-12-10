@@ -37,12 +37,13 @@ pub mod opencode;
 pub mod pi;
 mod pi_guard;
 mod pi_guard_filter;
-mod pi_hook;
+pub(crate) mod pi_hook;
 mod probe;
 pub(crate) mod prompt;
 pub(crate) mod resolve;
 pub(crate) mod splice;
 pub(crate) mod work;
+pub(crate) mod work_pi;
 
 pub(crate) use normalise::normalise_screen;
 pub(crate) use probe::{executable, find_on_path};

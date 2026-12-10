@@ -25,8 +25,16 @@ fn prompt_screen(runner: &str) -> Option<&'static str> {
         "fake" => "fake-work: blocked",
         // omp maps no prompt block: no approval key is ever sent.
         "omp" => return None,
-        // pi enforces tool_call and user_bash in pi-guard.js; no prompt block appears.
-        "pi" => return None,
+        "pi" => {
+            return Some(concat!(
+                "────────────────────────────────────────\n",
+                " backlot permission: git status\n\n",
+                " Run this shell command?\n\n",
+                " → Yes\n   No\n\n",
+                " ↑↓ navigate  enter select  esc cancel\n",
+                "────────────────────────────────────────\n",
+            ));
+        }
         "agy" => {
             "Command\n────\nRequesting permission for:\n  ls\nRun this command?\n> 1. Yes, run command\n  ↑/↓ Navigate"
         }

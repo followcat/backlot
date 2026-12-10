@@ -10,6 +10,15 @@ records backlot's own releases; for the hc-tui releases selectively merged in
 
 ## Unreleased
 
+### Added
+
+- Interactive shell permission approval for `pi` (`@earendil-works/pi-coding-agent` `1.9.0`): `backlot hook pi` emits 3-verdict decisions (`allow`, `ask`, `deny`), pre-allowing provably read-only commands, remote-only commands, exact single-line `[[checks]]`, and remembered `PermitKind::Shell` grants while hard-denying sensitive targets (`env`, secret paths), and `pi-guard.js` opens `ctx.ui.confirm` on `ask` (failing closed headless and declining single calls with `Command denied by permission prompt` while keeping the `pi` session `live`).
+- Border-bounded `pi` permission panel detection (`work_pi::find_panel`) and OSC 7501 `blocked`/`permission` gating (`permission_pi::episode_ready`): maps `enter` / `esc`, accepts `pi 1.9.0`'s `escape/ctrl+c cancel` footer hint, re-validates cursor selection (`→ Yes` vs `No`) before confirming, and limits screen-only fallback to when OSC 7501 status is `None` or `blocked`/`permission`.
+
+### Changed
+
+- `backlot ask --run` refusal guidance now inspects `caps::can_answer()` rather than hardcoding non-answerable runner names.
+
 ### Fixed
 - `backlot ask acknowledged` (the Hollywood `x` mark-read action) now maps onto `plugin.backlot.req` in server mode instead of failing with `not available through the server yet`.
 - A remote machine's workspace tagged only with an opaque 32-hex `herdr.space` id (from `hc-tui` #116) now displays its terminal's folder name in the sidebar instead of the raw id, and is not marked as user-renamed.

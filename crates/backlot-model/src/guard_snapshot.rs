@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
-use crate::permit::{PermitKind, PermitScope};
+use crate::permit::{PermitKind, PermitRecord, PermitScope};
 use crate::push_policy::PushPolicy;
 use crate::state::{StudioState, TaskStatus, actor_task};
 
@@ -28,6 +28,36 @@ pub struct GuardPathPermit {
 pub struct GuardRemotePermit {
     pub role: String,
     pub host: String,
+}
+
+/// One active `PermitKind::Shell` entry included in [`GuardSnapshot`].
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct GuardShellPermit {
+    pub id: String,
+    pub scope: PermitScope,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub role: Option<String>,
+    pub rule: String,
+    #[serde(default, skip_serializing_if = "crate::event::is_false")]
+    pub outward: bool,
+}
+
+impl GuardShellPermit {
+    /// Materialize this snapshot entry as a [`PermitRecord`] for guard evaluation.
+    pub fn to_permit_record(&self) -> PermitRecord {
+        PermitRecord {
+            id: self.id.clone(),
+            scope: self.scope,
+            role: self.role.clone(),
+            kind: PermitKind::Shell,
+            rule: self.rule.clone(),
+            outward: self.outward,
+            from: 0,
+            runner: String::new(),
+            seq: 0,
+            ts_ms: 0,
+        }
+    }
 }
 
 /// Minimal policy snapshot a machine guard needs to build `StudioGuardInfo`.
@@ -64,9 +94,31 @@ pub struct GuardSnapshot {
     /// Active `PermitKind::Remote` grants.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub remote_permits: Vec<GuardRemotePermit>,
+    /// Active `PermitKind::Shell` grants.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub shell_permits: Vec<GuardShellPermit>,
+    /// Effective runner name keyed by resolved role (`producer`, `director`,
+    /// `writer`, `supervisor`, or cast `actor-<task>-c<n>`).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub role_runners: BTreeMap<String, String>,
+    /// Single-line non-empty trimmed `run` commands from `cfg.checks`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub declared_checks: Vec<String>,
 }
 
 impl GuardSnapshot {
+    /// Extract trimmed, non-empty single-line `run` commands from declared checks.
+    pub fn declared_checks_from(checks: &[crate::event::CheckDecl]) -> Vec<String> {
+        checks
+            .iter()
+            .filter(|c| !c.run.contains(['\n', '\r']))
+            .filter_map(|c| {
+                let trimmed = c.run.trim();
+                (!trimmed.is_empty()).then(|| trimmed.to_string())
+            })
+            .collect()
+    }
+
     /// Build a snapshot from a studio's reduced hub state.
     ///
     /// Returns `None` if `state.studio` is not present yet.
@@ -100,67 +152,77 @@ impl GuardSnapshot {
             candidate_roles.insert(recast.role.clone());
         }
 
-        let readonly_roles = candidate_roles
-            .into_iter()
-            .filter(|role| {
-                state
-                    .role_actor(role)
-                    .is_some_and(|a| a.permission_profile == "readonly")
-            })
-            .collect();
+        let mut readonly_roles = BTreeSet::new();
+        let mut role_runners = BTreeMap::new();
+        for role in &candidate_roles {
+            if let Some(a) = state.role_actor(role) {
+                if a.permission_profile == "readonly" {
+                    readonly_roles.insert(role.clone());
+                }
+                if role != crate::hollywood::HOLLYWOOD && !a.runner.trim().is_empty() {
+                    role_runners.insert(role.clone(), a.runner);
+                }
+            }
+        }
 
-        let audit_tasks = state
-            .tasks
-            .iter()
-            .filter(|(_, t)| t.is_readonly_or_audit())
-            .map(|(id, _)| id.clone())
-            .collect();
+        let declared_checks = Self::declared_checks_from(&cfg.checks);
 
-        let pending_supervision_tasks = state
-            .tasks
-            .iter()
-            .filter(|(_, t)| t.status == TaskStatus::PendingSupervision)
-            .map(|(id, _)| id.clone())
-            .collect();
+        let (mut audit_tasks, mut pending_supervision_tasks, mut task_candidates) =
+            (BTreeSet::new(), BTreeSet::new(), BTreeMap::new());
+        for (id, t) in &state.tasks {
+            if t.is_readonly_or_audit() {
+                audit_tasks.insert(id.clone());
+            }
+            if t.status == TaskStatus::PendingSupervision {
+                pending_supervision_tasks.insert(id.clone());
+            }
+            if let Some(c) = t.cast.as_ref().filter(|c| !c.candidate.is_empty()) {
+                task_candidates.insert(id.clone(), c.candidate.clone());
+            }
+        }
 
-        let task_candidates = state
-            .tasks
-            .iter()
-            .filter_map(|(id, t)| {
-                t.cast
-                    .as_ref()
-                    .filter(|c| !c.candidate.is_empty())
-                    .map(|c| (id.clone(), c.candidate.clone()))
-            })
-            .collect();
-
-        let path_permits = state
-            .permits
-            .values()
-            .filter(|p| p.kind == PermitKind::Path)
-            .map(|p| GuardPathPermit {
-                scope: p.scope,
-                role: p.role.clone(),
-                path: p.rule.clone(),
-            })
-            .collect();
-
-        let mut remote_permits: Vec<GuardRemotePermit> = state
-            .permits
-            .values()
-            .filter(|p| p.kind == PermitKind::Remote && p.scope == PermitScope::Role)
-            .filter_map(|p| {
-                p.role
-                    .as_ref()
-                    .filter(|r| !r.is_empty() && !p.rule.is_empty())
-                    .map(|role| GuardRemotePermit {
-                        role: role.clone(),
-                        host: p.rule.clone(),
-                    })
-            })
-            .collect();
+        let (mut path_permits, mut remote_permits, mut shell_permits) =
+            (Vec::new(), Vec::new(), Vec::new());
+        for p in state.permits.values() {
+            match p.kind {
+                PermitKind::Path => path_permits.push(GuardPathPermit {
+                    scope: p.scope,
+                    role: p.role.clone(),
+                    path: p.rule.clone(),
+                }),
+                PermitKind::Remote if p.scope == PermitScope::Role => {
+                    if let Some(role) = p
+                        .role
+                        .as_ref()
+                        .filter(|r| !r.is_empty() && !p.rule.is_empty())
+                    {
+                        remote_permits.push(GuardRemotePermit {
+                            role: role.clone(),
+                            host: p.rule.clone(),
+                        });
+                    }
+                }
+                PermitKind::Shell
+                    if !p.id.trim().is_empty()
+                        && !p.rule.trim().is_empty()
+                        && (p.scope == PermitScope::Studio
+                            || p.role.as_deref().is_some_and(|r| !r.trim().is_empty())) =>
+                {
+                    shell_permits.push(GuardShellPermit {
+                        id: p.id.clone(),
+                        scope: p.scope,
+                        role: p.role.clone(),
+                        rule: p.rule.clone(),
+                        outward: p.outward,
+                    });
+                }
+                _ => {}
+            }
+        }
         remote_permits.sort();
         remote_permits.dedup();
+        shell_permits.sort();
+        shell_permits.dedup();
 
         Some(Self {
             schema: GUARD_SNAPSHOT_SCHEMA,
@@ -177,6 +239,9 @@ impl GuardSnapshot {
             task_candidates,
             path_permits,
             remote_permits,
+            shell_permits,
+            role_runners,
+            declared_checks,
         })
     }
 
@@ -195,6 +260,9 @@ impl GuardSnapshot {
             && self.task_candidates == other.task_candidates
             && self.path_permits == other.path_permits
             && self.remote_permits == other.remote_permits
+            && self.shell_permits == other.shell_permits
+            && self.role_runners == other.role_runners
+            && self.declared_checks == other.declared_checks
     }
 
     /// Validate schema, studio identity and ledger `seq`.
@@ -226,6 +294,14 @@ impl GuardSnapshot {
         {
             return Err("guard snapshot has invalid remote permit entry".into());
         }
+        if self.shell_permits.iter().any(|p| {
+            p.id.trim().is_empty()
+                || p.rule.trim().is_empty()
+                || (p.scope == PermitScope::Role
+                    && p.role.as_deref().is_none_or(|r| r.trim().is_empty()))
+        }) {
+            return Err("guard snapshot has invalid shell permit entry".into());
+        }
         Ok(())
     }
 
@@ -254,20 +330,40 @@ impl GuardSnapshot {
         self.repo_root.clone()
     }
 
-    /// Resolve granted path roots reaching `role` (via candidate key or role name).
-    pub fn permit_roots_for(&self, role: &str) -> Vec<String> {
-        let key = if let Some(task) = actor_task(role) {
+    fn role_key_for<'a>(&'a self, role: &'a str) -> &'a str {
+        if let Some(task) = actor_task(role) {
             self.task_candidates
                 .get(task)
                 .map(String::as_str)
                 .unwrap_or(role)
         } else {
             role
-        };
+        }
+    }
+
+    /// Resolve granted path roots reaching `role` (via candidate key or role name).
+    pub fn permit_roots_for(&self, role: &str) -> Vec<String> {
+        let key = self.role_key_for(role);
         self.path_permits
             .iter()
             .filter(|p| p.scope == PermitScope::Studio || p.role.as_deref() == Some(key))
             .map(|p| p.path.clone())
+            .collect()
+    }
+
+    /// Resolve granted shell permits reaching `role` (via candidate key, fixed role, or studio scope).
+    pub fn shell_permits_for(&self, role: &str) -> Vec<PermitRecord> {
+        if role.trim().is_empty() {
+            return Vec::new();
+        }
+        let key = self.role_key_for(role);
+        self.shell_permits
+            .iter()
+            .filter(|p| {
+                p.scope == PermitScope::Studio
+                    || (p.scope == PermitScope::Role && p.role.as_deref() == Some(key))
+            })
+            .map(GuardShellPermit::to_permit_record)
             .collect()
     }
 

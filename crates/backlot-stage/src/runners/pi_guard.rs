@@ -6,6 +6,9 @@
 
 use std::path::Path;
 
+#[path = "pi_guard_prompt.rs"]
+mod prompt;
+
 /// Render the fail-closed ESM `pi-guard.js` extension bound to `hook_path`
 /// and `worktree`.
 pub(crate) fn guard_script(hook_path: &Path, worktree: &Path) -> String {
@@ -15,6 +18,7 @@ pub(crate) fn guard_script(hook_path: &Path, worktree: &Path) -> String {
         serde_json::to_string(&worktree.to_string_lossy().as_ref()).expect("worktree path json");
     let body = TEMPLATE
         .replace("@@FILTER_HELPERS@@", super::pi_guard_filter::FILTER_HELPERS)
+        .replace("@@PROMPT_HELPERS@@", prompt::PROMPT_HELPERS)
         .replace("@@TOOL_RESULT@@", super::pi_guard_filter::TOOL_RESULT_HOOK);
     format!(
         "import fs from \"node:fs\";\n\
@@ -94,26 +98,52 @@ function runHook(payload) {
     maxBuffer: 1024 * 1024,
   });
   if (res.error || res.signal || res.status !== 0 || typeof res.stdout !== "string") {
-    return { allow: false, reason: BLOCK_FALLBACK };
+    return { allow: false, verdict: "deny", reason: BLOCK_FALLBACK };
   }
   let verdict;
   try {
     verdict = JSON.parse(res.stdout.trim());
   } catch {
-    return { allow: false, reason: BLOCK_FALLBACK };
+    return { allow: false, verdict: "deny", reason: BLOCK_FALLBACK };
   }
-  if (!verdict || typeof verdict.cancel !== "boolean") {
-    return { allow: false, reason: BLOCK_FALLBACK };
+  if (
+    !verdict ||
+    typeof verdict !== "object" ||
+    Array.isArray(verdict) ||
+    typeof verdict.cancel !== "boolean"
+  ) {
+    return { allow: false, verdict: "deny", reason: BLOCK_FALLBACK };
   }
-  if (verdict.cancel) {
+  const decision = verdict.decision;
+  if (
+    decision !== undefined &&
+    decision !== "allow" &&
+    decision !== "ask" &&
+    decision !== "deny"
+  ) {
+    return { allow: false, verdict: "deny", reason: BLOCK_FALLBACK };
+  }
+  if (decision === "ask") {
+    if (verdict.cancel !== true) {
+      return { allow: false, verdict: "deny", reason: BLOCK_FALLBACK };
+    }
+    const msg =
+      typeof verdict.reason === "string" && verdict.reason.length > 0
+        ? verdict.reason
+        : BLOCK_FALLBACK;
+    return { allow: false, verdict: "ask", reason: msg };
+  }
+  if (verdict.cancel || decision === "deny") {
     const msg =
       typeof verdict.errorMessage === "string" && verdict.errorMessage.length > 0
         ? verdict.errorMessage
         : BLOCK_FALLBACK;
-    return { allow: false, reason: msg };
+    return { allow: false, verdict: "deny", reason: msg };
   }
-  return { allow: true };
+  return { allow: true, verdict: "allow" };
 }
+
+@@PROMPT_HELPERS@@
 
 function deny(reason) {
   return { block: true, reason: reason || BLOCK_FALLBACK };
@@ -265,21 +295,8 @@ export default function (pi) {
       const input = event.input;
       const cwd = ctx && typeof ctx.cwd === "string" && ctx.cwd.length > 0 ? ctx.cwd : WORKTREE_PATH;
       switch (event.toolName) {
-        case "bash": {
-          if (
-            typeof input.command !== "string" ||
-            input.command.length === 0 ||
-            input.command.includes("\0") ||
-            !path.isAbsolute(cwd)
-          ) {
-            return deny();
-          }
-          const res = runHook({
-            cwd,
-            tool_call: { name: "run_commands", input: { commands: [input.command] } },
-          });
-          return res.allow ? undefined : deny(res.reason);
-        }
+        case "bash":
+          return handleBashToolCall(input, cwd, ctx);
         case "read": {
           const c = resolveCandidates(input.path, cwd);
           if (!c) return deny();

@@ -4,19 +4,17 @@
 //! only while the prompt the decision was made on is still the one
 //! on show.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use backlot_model::event::{EventKind, PERMISSION_PROMPT};
 use backlot_model::summary::Work;
 use hc_proto::client::CallError;
 
-use crate::act::record;
-use crate::cli::Fail;
-use crate::daemon::Stage;
-use crate::permit;
-use crate::runners;
 use crate::sample::{Raise, Watched};
-use crate::signals;
+use crate::{act::record, cli::Fail, daemon::Stage, permit, runners, signals};
+
+#[path = "permission_pi.rs"]
+mod pi;
 
 impl Stage {
     /// The D9 pass on one fresh sample: a `blocked` screen held for
@@ -55,7 +53,8 @@ impl Stage {
         // Folder trust and non-permission question dialogs have their
         // own passes, so neither starts a `permission prompt` episode.
         let ep = permit::in_episode(work, text)
-            && !crate::question::in_episode(w.runner, work, w.term.status.as_ref(), text, request);
+            && !crate::question::in_episode(w.runner, work, w.term.status.as_ref(), text, request)
+            && pi::episode_ready(w.runner, w.term.status.as_ref(), text);
         let (since, due) =
             permit::episode_due(ep, self.blocked_since.borrow().get(&pair).copied(), now_ms);
         match since {
@@ -66,12 +65,8 @@ impl Stage {
                     && !permit::episode_raised(state, role, since)
                     && !crate::act::attention_open(state, role, PERMISSION_PROMPT)
                 {
-                    let signal_cwd = request
-                        .and_then(|s| s.cwd.as_deref())
-                        .map(std::path::PathBuf::from);
-                    let target = request
-                        .and_then(|s| s.tool_input.as_ref())
-                        .and_then(crate::permit_cmd::target_from_tool_input);
+                    let signal_cwd = request.and_then(|s| s.cwd.as_deref()).map(PathBuf::from);
+                    let target = pi::auto_target(w.runner, w.term.status.as_ref(), text, request);
                     let auto = target.and_then(|target| {
                         let env = crate::cli::Env {
                             vars: self.env_vars.clone(),

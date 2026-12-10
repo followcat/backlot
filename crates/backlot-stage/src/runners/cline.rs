@@ -224,7 +224,7 @@ pub fn allow_commands(role: &str, checks: &[CheckDecl]) -> Vec<String> {
     allow_commands_for(role, checks, false)
 }
 
-pub(super) fn allow_commands_for(role: &str, checks: &[CheckDecl], readonly: bool) -> Vec<String> {
+pub(crate) fn allow_commands_for(role: &str, checks: &[CheckDecl], readonly: bool) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     let add = |out: &mut Vec<String>, c: &str| {
         if !c.is_empty() && !c.contains(['\'', '\n']) {

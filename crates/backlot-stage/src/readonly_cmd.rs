@@ -93,6 +93,18 @@ fn shell_words(words: &[String]) -> Result<Vec<String>, &'static str> {
     Ok(out)
 }
 
+/// Check one already-split shell segment (raw segment tokens before
+/// redirection stripping) against the read-only program allowlist.
+pub(crate) fn check_segment(
+    segment: &[String],
+    cwd: &Path,
+    roots: &[PathBuf],
+    home: Option<&Path>,
+) -> Result<(), &'static str> {
+    let words = shell_words(segment)?;
+    crate::readonly_args::check_program(&words, cwd, roots, home)
+}
+
 /// Check the complete command line. `cwd` is the role's effective work
 /// directory; `roots` are the role worktree, studio repository, studio
 /// directory and role temporary directory.
@@ -117,8 +129,7 @@ pub(crate) fn check_command(
         return Err("an empty command is not read-only");
     }
     for segment in &parsed.segments {
-        let words = shell_words(segment)?;
-        crate::readonly_args::check_program(&words, cwd, roots, home)?;
+        check_segment(segment, cwd, roots, home)?;
     }
     Ok(())
 }

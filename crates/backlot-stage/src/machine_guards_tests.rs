@@ -982,3 +982,181 @@ fn a_planted_ledger_never_turns_a_machine_role_into_a_hub_role() {
         );
     }
 }
+
+#[tokio::test]
+async fn machine_guard_info_and_shell_permit_snapshot_sync_work_and_fail_closed() {
+    let root = tmp("mach-info-shell");
+    let sdir = studio_dir(&root, "acme");
+    let (mbase, _work, _outside, bare, mut env) = setup_local_machine_fs(&root);
+    seed_machine(&sdir, &bare.to_string_lossy(), &mbase.to_string_lossy());
+    for (by, kind) in [
+        (
+            "director",
+            backlot_model::testkit::task_created("t2", "audit", 1),
+        ),
+        (
+            "director",
+            EventKind::TaskCast {
+                task: "t2".into(),
+                candidate: "actor-a".into(),
+                actor: actor("readonly"),
+                reason: "audit".into(),
+                tier_override: false,
+                priority: None,
+            },
+        ),
+        (
+            "user",
+            EventKind::PermitGranted {
+                id: "p-shell-a".into(),
+                scope: PermitScope::Role,
+                role: Some("actor-a".into()),
+                permit_kind: PermitKind::Shell,
+                rule: "pytest -q".into(),
+                outward: false,
+                from: 1,
+                runner: "pi".into(),
+            },
+        ),
+        (
+            "user",
+            EventKind::PermitGranted {
+                id: "p-shell-other".into(),
+                scope: PermitScope::Role,
+                role: Some("writer".into()),
+                permit_kind: PermitKind::Shell,
+                rule: "npm test".into(),
+                outward: false,
+                from: 1,
+                runner: "claude".into(),
+            },
+        ),
+    ] {
+        append(&sdir, |_, _| {
+            Ok::<_, std::convert::Infallible>(Pending {
+                event: NewEvent::new(EventBy::role(by), kind),
+                files: Vec::new(),
+            })
+        })
+        .unwrap();
+    }
+
+    let core = FakeHcCore::spawn(root.join("hc.sock"), "core-a");
+    let base_s = mbase.to_string_lossy().into_owned();
+    script_repo_area(&core, &base_s);
+    let stage = stage_on(&core, &root).await;
+    stage.sync_guard_snapshot("acme", &sdir, false).await;
+    let first_writes = core.writes_ending("/guard.json");
+    assert_eq!(first_writes.len(), 1);
+    let first_snap: GuardSnapshot = serde_json::from_slice(&first_writes[0].body).unwrap();
+    assert_eq!(
+        first_snap
+            .role_runners
+            .get("actor-t1-c1")
+            .map(String::as_str),
+        Some("fake")
+    );
+
+    // PermitGranted / PermitRevoked on Shell invalidates inputs_eq and triggers sync.
+    append(&sdir, |_, _| {
+        Ok::<_, std::convert::Infallible>(Pending {
+            event: NewEvent::new(
+                EventBy::role("user"),
+                EventKind::PermitGranted {
+                    id: "p-shell-global".into(),
+                    scope: PermitScope::Studio,
+                    role: None,
+                    permit_kind: PermitKind::Shell,
+                    rule: "ruff check .".into(),
+                    outward: false,
+                    from: 1,
+                    runner: "pi".into(),
+                },
+            ),
+            files: Vec::new(),
+        })
+    })
+    .unwrap();
+    stage.sync_guard_snapshot("acme", &sdir, false).await;
+    assert_eq!(core.writes_ending("/guard.json").len(), 2);
+
+    append(&sdir, |_, _| {
+        Ok::<_, std::convert::Infallible>(Pending {
+            event: NewEvent::new(
+                EventBy::role("user"),
+                EventKind::PermitRevoked {
+                    id: "p-shell-global".into(),
+                    reason: "done".into(),
+                },
+            ),
+            files: Vec::new(),
+        })
+    })
+    .unwrap();
+    stage.sync_guard_snapshot("acme", &sdir, false).await;
+    let third_writes = core.writes_ending("/guard.json");
+    assert_eq!(third_writes.len(), 3);
+
+    let mut snap: GuardSnapshot = serde_json::from_slice(&third_writes[2].body).unwrap();
+    snap.declared_checks = vec!["cargo test --lib".into()];
+    std::fs::write(mbase.join("guard.json"), serde_json::to_vec(&snap).unwrap()).unwrap();
+
+    env.vars.insert(
+        "BACKLOT_ROLE_DIR".into(),
+        mbase
+            .join("roles/actor-t1-c1")
+            .to_string_lossy()
+            .into_owned(),
+    );
+    let info = crate::guard::load_studio_guard_info(&env);
+    assert!(info.role_verified);
+    assert_eq!(info.role.as_deref(), Some("actor-t1-c1"));
+    assert_eq!(info.runner.as_deref(), Some("fake"));
+    assert!(!info.is_audit);
+    assert_eq!(info.declared_checks, vec!["cargo test --lib"]);
+    let ids: Vec<&str> = info.shell_permits.iter().map(|p| p.id.as_str()).collect();
+    assert_eq!(ids, vec!["p-shell-a"]);
+
+    let mut audit_env = Env {
+        vars: env.vars.clone(),
+    };
+    audit_env
+        .vars
+        .insert("BACKLOT_ROLE".into(), "actor-t2-c1".into());
+    audit_env.vars.insert(
+        "BACKLOT_ROLE_DIR".into(),
+        mbase
+            .join("roles/actor-t2-c1")
+            .to_string_lossy()
+            .into_owned(),
+    );
+    assert!(crate::guard::load_studio_guard_info(&audit_env).is_audit);
+
+    // Fail-closed: hollywood, missing role_dir, invalid snapshot.
+    let mut hw_env = Env {
+        vars: env.vars.clone(),
+    };
+    hw_env
+        .vars
+        .insert("BACKLOT_ROLE".into(), "hollywood".into());
+    assert!(!crate::guard::load_studio_guard_info(&hw_env).role_verified);
+
+    let mut no_rdir = Env {
+        vars: env.vars.clone(),
+    };
+    no_rdir.vars.remove("BACKLOT_ROLE_DIR");
+    no_rdir.vars.remove("BACKLOT_MACHINE_BASE");
+    no_rdir.vars.insert("PATH".into(), "/usr/bin:/bin".into());
+    no_rdir.vars.insert(
+        "BACKLOT_GUARD_SNAPSHOT".into(),
+        mbase.join("guard.json").to_string_lossy().into_owned(),
+    );
+    std::fs::remove_dir_all(mbase.join("roles/actor-t1-c1")).unwrap();
+    assert!(!crate::guard::load_studio_guard_info(&no_rdir).role_verified);
+
+    std::fs::write(mbase.join("guard.json"), "{broken").unwrap();
+    let bad = crate::guard::load_studio_guard_info(&env);
+    assert!(!bad.role_verified);
+    assert!(bad.shell_permits.is_empty());
+    assert!(bad.runner.is_none());
+}
