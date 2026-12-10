@@ -6,9 +6,20 @@ All notable changes to backlot are documented here. The format follows
 
 backlot is a fork of [hc-tui](https://github.com/followcat/hc-tui). This file
 records backlot's own releases; for the hc-tui releases selectively merged in
-(up to v0.1.31), see [hc-tui's changelog](https://github.com/followcat/hc-tui/blob/main/CHANGELOG.md).
+(up to v0.1.32), see [hc-tui's changelog](https://github.com/followcat/hc-tui/blob/main/CHANGELOG.md).
 
 ## Unreleased
+
+### Changed
+
+- **Official `hc` 0.1.23 and private scratch state** (from `hc-tui` #122, taken parts): the official test-core pin moves to 0.1.23 (`d2148434`), spawned cores no longer inherit `OSC7577_TOKEN`, and Unix scratch state directories are created at mode `0700`, with an offline `hc-vt` reconnect-notice overwrite regression test. `README.md`, `.github/pages/index.html`, and the fork `0.1.21-followcat.1` reference stay backlot's own.
+
+### Fixed
+
+- **Incremental terminal status timestamps** (from `hc-tui` #121): incremental status events now apply `status_ms` — an explicit `null` clears it, while an omitted key from an older core keeps the prior timestamp.
+- **Unchanged automatic workspace rename** (from `hc-tui` #123): confirming the workspace rename dialog without changing an automatic label no longer marks the workspace as user-renamed.
+- **Opaque workspace labels** (from `hc-tui` #124): opaque generated space ids no longer become display labels or promotion seeds; a truly folderless unadopted space keeps its raw fallback, explicit custom labels stay untouched, and a root-folder terminal shows `/`.
+- **Machine list after connect** (from `hc-tui` #125): a successful `machine.connect` on the viewed core refreshes the machine list immediately instead of waiting for the next heartbeat, without re-fetching watched documents.
 
 ## 0.6.50 — 2026-12-10
 
