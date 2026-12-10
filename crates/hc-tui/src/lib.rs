@@ -80,3 +80,6 @@ mod studio_cmds;
 mod studio_dialog;
 mod studio_index;
 mod studio_menu;
+
+#[cfg(test)]
+mod project_opaque_space_tests;
