@@ -6,9 +6,12 @@ All notable changes to backlot are documented here. The format follows
 
 backlot is a fork of [hc-tui](https://github.com/followcat/hc-tui). This file
 records backlot's own releases; for the hc-tui releases selectively merged in
-(up to v0.1.29), see [hc-tui's changelog](https://github.com/followcat/hc-tui/blob/main/CHANGELOG.md).
+(up to v0.1.31), see [hc-tui's changelog](https://github.com/followcat/hc-tui/blob/main/CHANGELOG.md).
 
 ## Unreleased
+
+### Fixed
+- A remote machine's workspace tagged only with an opaque 32-hex `herdr.space` id (from `hc-tui` #116) now displays its terminal's folder name in the sidebar instead of the raw id, and is not marked as user-renamed.
 
 ## 0.6.49 — 2026-12-10
 
