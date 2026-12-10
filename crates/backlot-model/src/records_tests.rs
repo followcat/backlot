@@ -102,6 +102,7 @@ fn s1_log() -> Vec<Event> {
                 evidence: None,
             }],
             upstream_changes: Vec::new(),
+            follow_ups: Vec::new(),
             supervised: false,
         },
     );
@@ -317,6 +318,7 @@ fn upstream_changes_and_takeovers_are_counted() {
                     defect: Some("D0".into()),
                 },
             ],
+            follow_ups: vec![],
             supervised: false,
         },
     );

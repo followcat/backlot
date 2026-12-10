@@ -72,6 +72,7 @@ fn ledger() -> Vec<backlot_model::Event> {
                 requirement_version: 1,
                 acceptance: "tasks/t1/acceptance.md".into(),
                 dependencies: vec![],
+                follow_up_for: None,
             },
         ),
         evt(
@@ -119,6 +120,7 @@ fn ledger() -> Vec<backlot_model::Event> {
                 conclusion: "ok".into(),
                 findings: vec![],
                 upstream_changes: vec![],
+                follow_ups: vec![],
                 supervised: false,
             },
         ),

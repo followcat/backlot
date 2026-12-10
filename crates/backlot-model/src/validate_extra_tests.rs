@@ -389,6 +389,7 @@ fn unknown_cause_is_refused_on_write_but_replays() {
                 output: "1 failed".into(),
             }),
         }],
+        follow_ups: Vec::new(),
         usage: None,
     };
     assert_eq!(

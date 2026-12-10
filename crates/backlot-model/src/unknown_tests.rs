@@ -153,3 +153,126 @@ fn studio_halted_and_resumed_replay_and_unknown_compat() {
     let compat_state = replay(&events);
     assert!(compat_state.unknown_kinds.contains("studio.future_stop"));
 }
+
+#[test]
+fn follow_up_fields_are_additive_and_omitted_when_empty() {
+    let review_line = r#"{"v":1,"seq":4,"ts_ms":4000,"by":{"role":"director"},"kind":"task.reviewed","task":"t1","delivery":1,"reviewer":"director","verdict":"accepted","conclusion":"ok"}"#;
+    let review: Event = serde_json::from_str(review_line).expect("legacy review line");
+    let EventKind::TaskReviewed { follow_ups, .. } = &review.kind else {
+        panic!("expected task.reviewed")
+    };
+    assert!(follow_ups.is_empty());
+    let wire = serde_json::to_string(&review).unwrap();
+    assert!(!wire.contains("follow_ups"), "{wire}");
+
+    let created_line = r#"{"v":1,"seq":5,"ts_ms":5000,"by":{"role":"director"},"kind":"task.created","task":"t9","title":"polish","task_kind":"docs","requirement_version":1,"acceptance":"plan/9.md"}"#;
+    let created: Event = serde_json::from_str(created_line).expect("legacy task.created line");
+    let EventKind::TaskCreated { follow_up_for, .. } = &created.kind else {
+        panic!("expected task.created")
+    };
+    assert!(follow_up_for.is_none());
+    assert!(
+        !serde_json::to_string(&created)
+            .unwrap()
+            .contains("follow_up_for")
+    );
+}
+
+#[test]
+fn unknown_follow_up_category_replays_on_review_and_audit_records() {
+    let mut events = base_events();
+    let review_line = r#"{"v":1,"seq":4,"ts_ms":4000,"by":{"role":"director"},"kind":"task.reviewed","task":"t1","delivery":1,"reviewer":"director","verdict":"accepted","conclusion":"ok","follow_ups":[{"id":"F1","title":"polish the renderer","location":"src/a.rs:10","category":"future_cat","severity":"low","criterion":"same output, less code"}]}"#;
+    let review: Event = serde_json::from_str(review_line).expect("review with future category");
+    let EventKind::TaskReviewed { follow_ups, .. } = &review.kind else {
+        panic!("expected task.reviewed")
+    };
+    assert_eq!(follow_ups[0].category, crate::FollowUpCategory::Unknown);
+    events.push(review);
+    let state = replay(&events);
+    let recorded = &state.tasks["t1"].reviews[0].follow_ups[0];
+    assert_eq!(recorded.id, "F1");
+    assert_eq!(recorded.category, crate::FollowUpCategory::Unknown);
+
+    let mut supervised = vec![
+        ev(1, "user", {
+            let mut kind = studio_kind();
+            if let EventKind::StudioCreated { roles, .. } = &mut kind {
+                roles.supervisor = Some(crate::event::SupervisorConfig {
+                    actor: actor("sup"),
+                    consult_cap: 2,
+                    review: crate::event::ReviewMode::All,
+                });
+            }
+            kind
+        }),
+        ev(
+            2,
+            "producer",
+            EventKind::ReqVersion {
+                version: 1,
+                file: "req/v1.md".into(),
+                summary: "first".into(),
+            },
+        ),
+        ev(3, "director", task_created("t1", "feature", 1)),
+        ev(4, "director", cast("t1", "actor-a", "a")),
+        ev(5, "actor-t1-c1", delivered("t1", 1, "a", 1)),
+        ev(
+            6,
+            "director",
+            reviewed_supervised("t1", 1, crate::event::Verdict::Accepted, Vec::new()),
+        ),
+        ev(
+            7,
+            "stage",
+            EventKind::TaskCreated {
+                task: "t2".into(),
+                title: "Supervise t1 delivery 1".into(),
+                task_kind: "audit".into(),
+                requirement_version: 1,
+                acceptance: "plan/7-t2-acceptance.md".into(),
+                dependencies: Vec::new(),
+                follow_up_for: None,
+            },
+        ),
+    ];
+    let mut sup = actor("sup");
+    sup.permission_profile = "readonly".into();
+    supervised.push(ev(
+        8,
+        "stage",
+        EventKind::TaskCast {
+            task: "t2".into(),
+            candidate: "supervisor".into(),
+            actor: sup,
+            reason: "supervise t1".into(),
+            tier_override: false,
+            priority: None,
+        },
+    ));
+    supervised.push(ev(
+        9,
+        "stage",
+        EventKind::SupervisionStarted {
+            task: "t1".into(),
+            delivery: 1,
+            audit_task: "t2".into(),
+            review_seq: 6,
+        },
+    ));
+    let verdict_line = r#"{"v":1,"seq":10,"ts_ms":10000,"by":{"role":"actor-t2-c1"},"kind":"supervision.verdict","task":"t2","verdict":"pass","report":"reports/t2-verdict.md","follow_ups":[{"id":"A1","title":"sort imports","location":"src/b.rs:5","category":"cleanup","severity":"low","criterion":"no reordering churn"}]}"#;
+    let verdict: Event = serde_json::from_str(verdict_line).expect("verdict with follow-ups");
+    supervised.push(verdict);
+    let state = replay(&supervised);
+    let recorded = &state.tasks["t2"].audit_verdicts[0].follow_ups[0];
+    assert_eq!(recorded.id, "A1");
+    assert_eq!(state.tasks["t1"].status, crate::state::TaskStatus::Accepted);
+
+    let mut events = base_events();
+    let created_line = r#"{"v":1,"seq":4,"ts_ms":4000,"by":{"role":"producer"},"kind":"task.created","task":"t1-fu1","title":"follow up","task_kind":"feature","requirement_version":1,"acceptance":"plan/4-t1-fu1.md","follow_up_for":"t1"}"#;
+    let created: Event =
+        serde_json::from_str(created_line).expect("task.created with follow_up_for");
+    events.push(created);
+    let state = replay(&events);
+    assert_eq!(state.tasks["t1-fu1"].follow_up_for.as_deref(), Some("t1"));
+}

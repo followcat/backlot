@@ -517,6 +517,7 @@ pub fn apply(state: &mut StudioState, event: &Event) {
             requirement_version,
             acceptance,
             dependencies,
+            follow_up_for,
         } => {
             state.tasks.insert(
                 task.clone(),
@@ -548,6 +549,7 @@ pub fn apply(state: &mut StudioState, event: &Event) {
                     actor_started_ms: None,
                     supervised: false,
                     audit_for: None,
+                    follow_up_for: follow_up_for.clone(),
                     pending_supervision: None,
                     latest_supervision: None,
                     supervision_events: Vec::new(),
@@ -678,6 +680,7 @@ pub fn apply(state: &mut StudioState, event: &Event) {
             conclusion,
             findings,
             upstream_changes,
+            follow_ups,
             supervised,
         } => {
             let supervised = *supervised;
@@ -695,6 +698,7 @@ pub fn apply(state: &mut StudioState, event: &Event) {
                     conclusion: conclusion.clone(),
                     findings: findings.clone(),
                     upstream_changes: upstream_changes.clone(),
+                    follow_ups: follow_ups.clone(),
                     supervised,
                     seq,
                     ts_ms: ts,
@@ -1170,6 +1174,7 @@ pub fn apply(state: &mut StudioState, event: &Event) {
             verdict,
             report,
             findings,
+            follow_ups,
             usage,
         } => {
             if let Some(u) = usage {
@@ -1180,6 +1185,7 @@ pub fn apply(state: &mut StudioState, event: &Event) {
                     verdict: *verdict,
                     report: report.clone(),
                     findings: findings.clone(),
+                    follow_ups: follow_ups.clone(),
                     usage: usage.clone(),
                     seq,
                     ts_ms: ts,

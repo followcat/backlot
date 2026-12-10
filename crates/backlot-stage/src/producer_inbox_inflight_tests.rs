@@ -122,6 +122,7 @@ fn supervision_changes_requested_is_immediate_and_stales_after_rework() {
             verdict: AuditVerdict::ChangesRequested,
             report: "reports/audit.md".into(),
             findings: vec![],
+            follow_ups: vec![],
             usage: None,
             seq: 7,
             ts_ms: 0,

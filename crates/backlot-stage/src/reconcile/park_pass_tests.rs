@@ -108,6 +108,7 @@ async fn pass_appends_one_unpark_when_new_work_arrives() {
             requirement_version: 1,
             acceptance: "plan/acceptance.md".into(),
             dependencies: Vec::new(),
+            follow_up_for: None,
         },
         303_000,
     );

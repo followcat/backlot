@@ -1129,6 +1129,7 @@ pub fn validate(state: &StudioState, new: &NewEvent) -> Result<(), Refusal> {
             conclusion,
             findings,
             upstream_changes,
+            follow_ups,
             supervised,
             ..
         } => {
@@ -1173,6 +1174,15 @@ pub fn validate(state: &StudioState, new: &NewEvent) -> Result<(), Refusal> {
                 return Err(Refusal::SupervisionRefused(format!(
                     "task '{task}' review must record supervised={expected}, got {supervised}"
                 )));
+            }
+            if !follow_ups.is_empty() {
+                if *verdict != Verdict::Accepted {
+                    return Err(Refusal::InvalidFollowUps(format!(
+                        "follow-ups are only valid on an accepted verdict; record {:?} findings with --verdict changes-requested instead",
+                        verdict
+                    )));
+                }
+                crate::follow_up::validate(studio, t, *delivery, follow_ups)?;
             }
             Ok(())
         }
@@ -1405,16 +1415,17 @@ pub fn validate(state: &StudioState, new: &NewEvent) -> Result<(), Refusal> {
             verdict,
             report,
             findings,
+            follow_ups,
             ..
         } => {
             check_causes(findings)?;
-            require_studio(state)?;
+            let studio = require_studio(state)?;
             let at = require_task(state, task)?;
-            if at.audit_for.is_none() {
+            let Some(target) = at.audit_for.as_ref() else {
                 return Err(Refusal::SupervisionRefused(format!(
                     "task '{task}' is not a supervision audit"
                 )));
-            }
+            };
             if at.status != TaskStatus::Running {
                 return Err(Refusal::NotRunning {
                     task: task.clone(),
@@ -1430,6 +1441,15 @@ pub fn validate(state: &StudioState, new: &NewEvent) -> Result<(), Refusal> {
                 && !findings.iter().any(|f| f.has_valid_evidence())
             {
                 return Err(Refusal::AuditVerdictNeedsEvidence { task: task.clone() });
+            }
+            if !follow_ups.is_empty() {
+                if *verdict != crate::event::AuditVerdict::Pass {
+                    return Err(Refusal::InvalidFollowUps(format!(
+                        "follow-ups are only valid on a passing (pass) audit verdict; got {verdict}"
+                    )));
+                }
+                let bt = require_task(state, &target.task)?;
+                crate::follow_up::validate(studio, bt, target.delivery, follow_ups)?;
             }
             Ok(())
         }
