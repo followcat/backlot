@@ -583,7 +583,8 @@ impl Stage {
 
     /// Evict a single studio key across all in-memory caches (used when a
     /// studio disappears mid-tick).
-    fn evict_studio(&mut self, name: &str) {
+    pub(crate) fn evict_studio(&mut self, name: &str) {
+        self.clear_coalesce_deadlines(name);
         self.cached.remove(name);
         self.seen.remove(name);
         self.broken.remove(name);
@@ -927,6 +928,9 @@ impl Stage {
         self.observe_inventory(live, now_ms);
         for name in self.cached.keys().cloned().collect::<Vec<_>>() {
             if self.broken.contains_key(&name) {
+                // A skipped studio leaves no pass to release its held wake
+                // batches — drop them here or the expiry tick spins at zero.
+                self.clear_coalesce_deadlines(&name);
                 continue;
             }
             match self
@@ -935,6 +939,7 @@ impl Stage {
             {
                 Err(e @ Fail::Core(_)) => return Err(e),
                 Err(e) => {
+                    self.clear_coalesce_deadlines(&name);
                     if !store::studio_dir(&self.base, &name)
                         .join("events.jsonl")
                         .is_file()
@@ -945,8 +950,14 @@ impl Stage {
                         self.log_once(&name, e.message());
                     }
                 }
-                Ok(()) => {
+                Ok(completed) => {
                     self.failed.remove(&name);
+                    // A pass that never reached `deliver` cannot release
+                    // last tick's deadlines; the next tick re-records any
+                    // that still stand.
+                    if !completed {
+                        self.clear_coalesce_deadlines(&name);
+                    }
                 }
             }
         }
@@ -961,7 +972,8 @@ impl Stage {
     }
 
     /// One studio's reconcile → act → watch → deliver for a tick, so
-    /// any failure inside it is one studio's, never the stage's.
+    /// any failure inside it is one studio's, never the stage's. `true`
+    /// means `deliver` ran and owns its own coalesce deadlines (S7-4a).
     pub(crate) async fn studio_pass(
         &self,
         name: &str,
@@ -969,17 +981,17 @@ impl Stage {
         real_slot_free: &mut bool,
         blocked: &BTreeSet<(String, String)>,
         now_ms: u64,
-    ) -> Result<(), Fail> {
+    ) -> Result<bool, Fail> {
         let dir = store::studio_dir(&self.base, name);
         let live_ledger = || dir.join("events.jsonl").is_file();
         if !live_ledger() {
-            return Ok(());
+            return Ok(false);
         }
         self.flush_suppressed_probes(name, &dir);
         self.observe_inventory(live, now_ms);
         let state = &self.cached[name];
         if !state.unknown_kinds.is_empty() {
-            return Ok(());
+            return Ok(false);
         }
         let machine = state
             .studio
@@ -997,7 +1009,7 @@ impl Stage {
             self.collect_finished_deliveries(name, &dir, state, now_ms)
                 .await?;
             self.sync_line_down_attention(&dir, state, machine.as_deref(), now_ms)?;
-            return Ok(());
+            return Ok(false);
         }
         if let Some(m) = machine.as_deref()
             && self.needs_reconnect_handshake(Some(m))
@@ -1007,7 +1019,7 @@ impl Stage {
                 .await?
             {
                 self.sync_line_down_attention(&dir, state, Some(m), now_ms)?;
-                return Ok(());
+                return Ok(false);
             }
             self.clear_reconnect_handshake(m);
         }
@@ -1038,7 +1050,7 @@ impl Stage {
                 continue;
             }
             if !live_ledger() {
-                return Ok(());
+                return Ok(false);
             }
             self.act_at(name, &dir, state, &action, real_slot_free, blocked, now_ms)
                 .await?;
@@ -1052,14 +1064,14 @@ impl Stage {
             }
             if self.is_machine_down(machine.as_deref()) {
                 self.sync_line_down_attention(&dir, state, machine.as_deref(), now_ms)?;
-                return Ok(());
+                return Ok(false);
             }
         }
         if machine.is_some() {
             self.sync_guard_snapshot_at(name, &dir, false, now_ms).await;
             if self.is_machine_down(machine.as_deref()) {
                 self.sync_line_down_attention(&dir, state, machine.as_deref(), now_ms)?;
-                return Ok(());
+                return Ok(false);
             }
             let mut docs = crate::role_docs::RoleDocs::load(&dir);
             if !docs.is_empty() {
@@ -1077,44 +1089,44 @@ impl Stage {
             }
             if self.is_machine_down(machine.as_deref()) {
                 self.sync_line_down_attention(&dir, state, machine.as_deref(), now_ms)?;
-                return Ok(());
+                return Ok(false);
             }
         }
         for action in reconcile::finish_sweep(name, state, &live.terms, &live.finished) {
             if !live_ledger() {
-                return Ok(());
+                return Ok(false);
             }
             self.act_at(name, &dir, state, &action, real_slot_free, blocked, now_ms)
                 .await?;
             if self.is_machine_down(machine.as_deref()) {
                 self.sync_line_down_attention(&dir, state, machine.as_deref(), now_ms)?;
-                return Ok(());
+                return Ok(false);
             }
         }
         if !live_ledger() {
-            return Ok(());
+            return Ok(false);
         }
         self.relabel(name, state, &live.terms).await?;
         if !live_ledger() {
-            return Ok(());
+            return Ok(false);
         }
         self.watch(name, &dir, state, &live.terms, now_ms).await?;
         if self.is_machine_down(machine.as_deref()) {
             self.sync_line_down_attention(&dir, state, machine.as_deref(), now_ms)?;
-            return Ok(());
+            return Ok(false);
         }
         if !live_ledger() {
-            return Ok(());
+            return Ok(false);
         }
         self.deliver(name, &dir, state, &live.terms, now_ms).await?;
         if self.is_machine_down(machine.as_deref()) {
             self.sync_line_down_attention(&dir, state, machine.as_deref(), now_ms)?;
-            return Ok(());
+            return Ok(true);
         }
         if !live_ledger() {
-            return Ok(());
+            return Ok(true);
         }
-        self.check(name, &dir, state, now_ms)
+        self.check(name, &dir, state, now_ms).map(|()| true)
     }
 
     /// The U2 relabel: a live role terminal still carrying the old
@@ -1567,6 +1579,17 @@ impl Stage {
             .values()
             .map(|deadline| Duration::from_millis(deadline.saturating_sub(now_ms)))
             .min()
+    }
+
+    /// Drop every held wake deadline for one studio (S7-4a). An evicted,
+    /// broken or skipped studio must not leave the daemon sleeping on a
+    /// zero-length tick — but it is cleared only once the pass that owns
+    /// the deadlines is over, never at its entry, because the parking
+    /// predicate reads them before the delivery pass runs.
+    pub(crate) fn clear_coalesce_deadlines(&self, studio: &str) {
+        self.coalesce_deadlines
+            .borrow_mut()
+            .retain(|(s, _), _| s != studio);
     }
 
     /// The daemon's own tick clamped to the next coalesce deadline (S7-4a):

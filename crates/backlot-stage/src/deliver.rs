@@ -933,7 +933,7 @@ impl Stage {
                 }
                 let body = crate::wake_digest::attach_to(
                     state,
-                    dir,
+                    Some(dir),
                     &out.role,
                     digest::body_named(&out.items, dir, &name_dir),
                 );
@@ -967,6 +967,10 @@ impl Stage {
                 .map_err(|e| Fail::refused(format!("mirror task: {e}")))?;
                 if unavail.load(std::sync::atomic::Ordering::Relaxed) {
                     self.mark_machine_down(machine.as_deref(), now_ms);
+                    // Deadlines recorded earlier in this scan belong to a
+                    // batch that cannot go out now; the next tick re-records
+                    // them once the bridge answers again.
+                    self.clear_coalesce_deadlines(studio);
                     break;
                 }
             }

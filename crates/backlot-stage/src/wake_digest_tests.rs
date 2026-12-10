@@ -1,8 +1,6 @@
 //! The `## Studio delta (since #<prev_seq>)` footer: which seq counts as
 //! the role's last wake, what the block says, and the hard 15-line cap.
 
-use std::path::Path;
-
 use backlot_model::event::{EventKind, Verdict};
 use backlot_model::state::{StudioState, apply, replay};
 use backlot_model::testkit::{self, ev};
@@ -92,11 +90,7 @@ fn busy_state() -> StudioState {
 #[test]
 fn a_delta_orients_a_waking_role() {
     let state = busy_state();
-    let text = wake_digest::render(
-        &state,
-        Path::new("/nonexistent/backlot-wake-digest"),
-        "director",
-    );
+    let text = wake_digest::render(&state, None, "director");
     assert!(text.starts_with(HEADER_PREFIX), "{text}");
     assert!(text.contains("state: req v1"), "{text}");
     assert!(text.contains("design off"), "{text}");
@@ -165,27 +159,26 @@ fn prev_seq_comes_from_the_ledger_or_the_reduced_state() {
     });
     let state = store::load_state(&dir).unwrap();
     assert_eq!(
-        wake_digest::prev_seq(&state, &dir, "director"),
+        wake_digest::prev_seq(&state, Some(&dir), "director"),
         4,
         "its own last wake"
     );
     assert_eq!(
-        wake_digest::prev_seq(&state, &dir, "producer"),
+        wake_digest::prev_seq(&state, Some(&dir), "producer"),
         6,
         "the producer's own"
     );
 
     // A role that never woke reads 0 from a ledger that never names it.
-    assert_eq!(wake_digest::prev_seq(&state, &dir, "writer"), 0);
+    assert_eq!(wake_digest::prev_seq(&state, Some(&dir), "writer"), 0);
 
-    // No ledger on disk: the reduced state's own touch marks answer.
+    // No studio dir to read: the reduced state's own touch marks answer.
     let mut synthetic = state.clone();
     synthetic.role_stage_touch_seq.insert("director".into(), 41);
     synthetic.roles.get_mut("director").unwrap().session_seq = 7;
-    let missing = Path::new("/nonexistent/backlot-wake-digest/studio");
-    assert_eq!(wake_digest::prev_seq(&synthetic, missing, "director"), 41);
+    assert_eq!(wake_digest::prev_seq(&synthetic, None, "director"), 41);
     synthetic.role_stage_touch_seq.clear();
-    assert_eq!(wake_digest::prev_seq(&synthetic, missing, "director"), 7);
+    assert_eq!(wake_digest::prev_seq(&synthetic, None, "director"), 7);
 }
 
 /// However long the studio's history, the block never grows past
@@ -240,11 +233,7 @@ fn a_long_history_still_fits_fifteen_lines() {
             ),
         );
     }
-    let text = wake_digest::render(
-        &state,
-        Path::new("/nonexistent/backlot-wake-digest"),
-        "director",
-    );
+    let text = wake_digest::render(&state, None, "director");
     assert!(
         text.lines().count() <= MAX_LINES,
         "{} lines: {text}",
@@ -270,13 +259,12 @@ fn a_long_history_still_fits_fifteen_lines() {
 #[test]
 fn a_body_is_given_the_footer_at_most_once() {
     let state = busy_state();
-    let dir = Path::new("/nonexistent/backlot-wake-digest");
     let with = format!("# owed\n\n{HEADER_PREFIX}7)\nstate: old\n");
     assert_eq!(
-        wake_digest::attach_to(&state, dir, "director", with.clone()),
+        wake_digest::attach_to(&state, None, "director", with.clone()),
         with
     );
-    let got = wake_digest::attach_to(&state, dir, "director", "# owed\n\nbody\n".into());
+    let got = wake_digest::attach_to(&state, None, "director", "# owed\n\nbody\n".into());
     assert!(got.starts_with("# owed\n\nbody\n\n"), "{got}");
     assert!(got.contains(HEADER_PREFIX), "{got}");
 }

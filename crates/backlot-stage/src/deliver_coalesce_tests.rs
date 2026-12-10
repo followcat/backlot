@@ -198,7 +198,14 @@ fn studio(dir: &Path) {
     .unwrap();
 }
 
-fn queue(dir: &Path, to: &str, file: Option<&str>, purpose: Option<&str>, ts: u64) {
+fn queue(
+    dir: &Path,
+    to: &str,
+    file: Option<&str>,
+    purpose: Option<&str>,
+    ts: u64,
+    source_seq: Option<u64>,
+) {
     store::append_at(dir, Some(ts), move |_, _, _| {
         Ok::<_, std::convert::Infallible>(Pending {
             event: NewEvent::new(
@@ -207,7 +214,7 @@ fn queue(dir: &Path, to: &str, file: Option<&str>, purpose: Option<&str>, ts: u6
                     to: to.into(),
                     file: file.map(str::to_string),
                     purpose: purpose.map(str::to_string),
-                    source_seq: None,
+                    source_seq,
                     about: None,
                     for_role: None,
                     prompt: None,
@@ -333,17 +340,36 @@ async fn settle_sends(sends: &Arc<Mutex<Vec<String>>>) {
     }
 }
 
-/// Two stage notices inside the window are held together and flush once,
-/// at the oldest item's deadline, into a single digest that carries the
-/// studio delta; the archived notice files are never rewritten.
+/// Two archived notices inside the window are held together and flush
+/// once, at the oldest item's deadline, into a single digest that carries
+/// the studio delta; the source files keep their exact bytes.
 #[tokio::test]
 async fn two_notices_flush_once_at_the_oldest_deadline() {
     let dir = tmp("digest");
     let started_ms = crate::live::now_ms();
     studio(&dir);
     started(&dir, "writer", started_ms);
-    queue(&dir, "writer", None, None, started_ms);
-    queue(&dir, "writer", None, None, started_ms + 1);
+    std::fs::create_dir_all(dir.join("messages")).unwrap();
+    std::fs::write(dir.join("messages/3-first.md"), "first notice body\n").unwrap();
+    std::fs::write(dir.join("messages/4-second.md"), "second notice body\n").unwrap();
+    queue(
+        &dir,
+        "writer",
+        Some("messages/3-first.md"),
+        None,
+        started_ms,
+        None,
+    );
+    queue(
+        &dir,
+        "writer",
+        Some("messages/4-second.md"),
+        None,
+        started_ms + 1,
+        None,
+    );
+    let first_before = std::fs::read(dir.join("messages/3-first.md")).unwrap();
+    let second_before = std::fs::read(dir.join("messages/4-second.md")).unwrap();
     let state = store::load_state(&dir).unwrap();
     let oldest = state.messages.iter().map(|m| m.ts_ms).min().unwrap();
     let (stage, sends) = stage_and_sends().await;
@@ -383,6 +409,20 @@ async fn two_notices_flush_once_at_the_oldest_deadline() {
     let body = std::fs::read_to_string(dir.join(format!("messages/digest-{top}.md"))).unwrap();
     assert!(body.contains(HEADER_PREFIX), "{body}");
     assert!(
+        body.contains("messages/3-first.md") && body.contains("messages/4-second.md"),
+        "the digest names both archived notices: {body}"
+    );
+    assert_eq!(
+        first_before,
+        std::fs::read(dir.join("messages/3-first.md")).unwrap(),
+        "the first archived notice is byte-identical"
+    );
+    assert_eq!(
+        second_before,
+        std::fs::read(dir.join("messages/4-second.md")).unwrap(),
+        "the second archived notice is byte-identical"
+    );
+    assert!(
         stage.coalesce_deadlines.borrow().is_empty(),
         "the deadline is released once the batch goes"
     );
@@ -399,7 +439,14 @@ async fn a_single_notice_wakes_through_an_immutable_wrapper() {
     started(&dir, "writer", started_ms);
     std::fs::create_dir_all(dir.join("messages")).unwrap();
     std::fs::write(dir.join("messages/3-note.md"), "note body\n").unwrap();
-    queue(&dir, "writer", Some("messages/3-note.md"), None, started_ms);
+    queue(
+        &dir,
+        "writer",
+        Some("messages/3-note.md"),
+        None,
+        started_ms,
+        None,
+    );
     let state = store::load_state(&dir).unwrap();
     let seq = state.messages[0].seq;
     let oldest = state.messages[0].ts_ms;
@@ -440,6 +487,7 @@ async fn a_single_notice_wakes_through_an_immutable_wrapper() {
         Some("messages/4-prompt.md"),
         Some("prompt"),
         started_ms,
+        None,
     );
     let state = store::load_state(&dir).unwrap();
     let seq = state.messages[0].seq;
@@ -507,6 +555,25 @@ async fn a_nudge_wakes_with_exactly_one_delta_footer() {
     studio(&dir);
     started(&dir, "writer", started_ms);
     std::fs::create_dir_all(dir.join("messages")).unwrap();
+    // The writer owes the plan step, so a production-shaped nudge keyed on
+    // its seq is neither wanted-out nor dropped at send time.
+    queue(&dir, "writer", None, Some("plan"), started_ms, None);
+    let plan_seq = store::load_state(&dir)
+        .unwrap()
+        .messages
+        .last()
+        .unwrap()
+        .seq;
+    store::append(&dir, move |_, _| {
+        Ok::<_, std::convert::Infallible>(Pending {
+            event: NewEvent::new(
+                EventBy::role("stage"),
+                EventKind::MessageDelivered { target: plan_seq },
+            ),
+            files: Vec::new(),
+        })
+    })
+    .unwrap();
     let body = format!("# owed\n\nDo the thing.\n\n{HEADER_PREFIX}0)\nstate: req v1\n");
     std::fs::write(dir.join("messages/3-nudge.md"), &body).unwrap();
     queue(
@@ -515,10 +582,18 @@ async fn a_nudge_wakes_with_exactly_one_delta_footer() {
         Some("messages/3-nudge.md"),
         Some("nudge"),
         started_ms,
+        // A production nudge carries the owed step's seq; without one the
+        // digest would only point at the file and never inline its footer.
+        Some(plan_seq),
     );
     let state = store::load_state(&dir).unwrap();
-    let seq = state.messages[0].seq;
-    let oldest = state.messages[0].ts_ms;
+    let seq = state
+        .messages
+        .iter()
+        .find(|m| m.purpose.as_deref() == Some("nudge"))
+        .unwrap()
+        .seq;
+    let oldest = state.messages.iter().find(|m| m.seq == seq).unwrap().ts_ms;
     let before = std::fs::read(dir.join("messages/3-nudge.md")).unwrap();
     let (stage, sends) = stage_and_sends().await;
     waiting(&stage, "writer", oldest);
@@ -530,6 +605,14 @@ async fn a_nudge_wakes_with_exactly_one_delta_footer() {
         .unwrap();
     settle_sends(&sends).await;
     let wrapper = std::fs::read_to_string(dir.join(format!("messages/wake-{seq}.md"))).unwrap();
+    assert!(
+        wrapper.contains("Do the thing."),
+        "the nudge body was inlined: {wrapper}"
+    );
+    assert!(
+        wrapper.contains("#0)"),
+        "the inlined footer is the nudge's own: {wrapper}"
+    );
     assert_eq!(
         wrapper.matches(HEADER_PREFIX).count(),
         1,
@@ -690,5 +773,56 @@ async fn the_quiet_loop_wakes_at_the_coalesce_deadline() {
     assert!(
         gap < Duration::from_secs(2),
         "the second step waits for the deadline, not the tick: {gap:?}"
+    );
+}
+
+/// A studio evicted or skipped mid-tick must not leave a zero-length
+/// deadline behind, or the daemon spins on `next_coalesce_wait` (S7-4a).
+#[tokio::test]
+async fn eviction_and_skipped_passes_drop_coalesce_deadlines() {
+    let dir = tmp("stale");
+    let (mut stage, _sends) = stage_and_sends().await;
+    stage.base = dir.path().to_path_buf();
+    stage.state_dir = dir.path().to_string_lossy().into_owned();
+    let key = ("acme-shop".to_string(), "writer".to_string());
+    let now = crate::live::now_ms();
+
+    stage
+        .coalesce_deadlines
+        .borrow_mut()
+        .insert(key.clone(), now + 1_000);
+    stage.evict_studio("acme-shop");
+    assert!(
+        stage.next_coalesce_wait(now).is_none(),
+        "an evicted studio drops its deadlines"
+    );
+
+    // A studio that loaded once and then broke is skipped on the next
+    // tick; that skip releases the deadline too.
+    let sdir = store::studio_dir(dir.path(), "acme-shop");
+    std::fs::create_dir_all(&sdir).unwrap();
+    store::append(&sdir, |_, _| {
+        Ok::<_, std::convert::Infallible>(Pending {
+            event: NewEvent::new(EventBy::role("user"), backlot_model::testkit::studio_kind()),
+            files: Vec::new(),
+        })
+    })
+    .unwrap();
+    stage
+        .tick_at(&crate::daemon::Inventory::default(), now)
+        .await
+        .unwrap();
+    stage
+        .coalesce_deadlines
+        .borrow_mut()
+        .insert(key, now + 1_000);
+    std::fs::write(sdir.join("events.jsonl"), "{ broken\n").unwrap();
+    stage
+        .tick_at(&crate::daemon::Inventory::default(), now)
+        .await
+        .unwrap();
+    assert!(
+        stage.next_coalesce_wait(now).is_none(),
+        "a broken skip drops its deadlines"
     );
 }

@@ -6,6 +6,7 @@
 //! every archived `messages/<seq>-*.md` and `reports/<seq>-*.md` file stays
 //! byte-immutable after `message.queued`/`report.sent`.
 
+use std::collections::BTreeSet;
 use std::fmt::Write as _;
 use std::path::Path;
 
@@ -20,9 +21,10 @@ pub(crate) const MAX_LINES: usize = 15;
 
 /// The highest seq at or before `state.last_seq` that woke `role`: a
 /// delivered message/report addressed to it, or its own start/resume.
-/// Falls back to the reduced state when there is no readable ledger.
-pub(crate) fn prev_seq(state: &StudioState, dir: &Path, role: &str) -> u64 {
-    if let Some(seq) = ledger_prev_seq(state, dir, role) {
+/// Falls back to the reduced state when there is no studio dir to read the
+/// ledger from (`None`) or it names nothing.
+pub(crate) fn prev_seq(state: &StudioState, dir: Option<&Path>, role: &str) -> u64 {
+    if let Some(seq) = dir.and_then(|dir| ledger_prev_seq(state, dir, role)) {
         return seq;
     }
     state
@@ -34,25 +36,24 @@ pub(crate) fn prev_seq(state: &StudioState, dir: &Path, role: &str) -> u64 {
 }
 
 /// The ledger's answer for [`prev_seq`], `None` when it names nothing or
-/// cannot be read (synthetic states in unit tests).
+/// cannot be read (synthetic states in unit tests). The wake targets are
+/// collected once so the scan stays linear in the number of events.
 fn ledger_prev_seq(state: &StudioState, dir: &Path, role: &str) -> Option<u64> {
     let (events, _) = crate::store::load_events(dir).ok()?;
+    let targets: BTreeSet<u64> = state
+        .messages
+        .iter()
+        .filter(|m| m.to == role)
+        .map(|m| m.seq)
+        .chain(state.reports.iter().filter(|r| r.to == role).map(|r| r.seq))
+        .collect();
     let mut best: Option<u64> = None;
     for ev in events {
         if ev.seq > state.last_seq {
             break;
         }
         let hit = match &ev.kind {
-            EventKind::MessageDelivered { target } => {
-                state
-                    .messages
-                    .iter()
-                    .any(|m| m.seq == *target && m.to == role)
-                    || state
-                        .reports
-                        .iter()
-                        .any(|r| r.seq == *target && r.to == role)
-            }
+            EventKind::MessageDelivered { target } => targets.contains(target),
             EventKind::RoleStarted { role: r, .. } | EventKind::RoleResumed { role: r, .. } => {
                 r == role
             }
@@ -67,7 +68,7 @@ fn ledger_prev_seq(state: &StudioState, dir: &Path, role: &str) -> Option<u64> {
 
 /// The rendered block for `role`, swapping nothing in the body it is
 /// appended to.
-pub(crate) fn render(state: &StudioState, dir: &Path, role: &str) -> String {
+pub(crate) fn render(state: &StudioState, dir: Option<&Path>, role: &str) -> String {
     let prev = prev_seq(state, dir, role);
     let mut head = vec![format!("{HEADER_PREFIX}{prev})"), summary(state)];
     let mut detail = detail_lines(state, role, prev);
@@ -89,7 +90,12 @@ pub(crate) fn render(state: &StudioState, dir: &Path, role: &str) -> String {
 
 /// Append the block to a pre-send body unless it already carries one —
 /// a nudge file written with its own footer is never given a second.
-pub(crate) fn attach_to(state: &StudioState, dir: &Path, role: &str, body: String) -> String {
+pub(crate) fn attach_to(
+    state: &StudioState,
+    dir: Option<&Path>,
+    role: &str,
+    body: String,
+) -> String {
     if body.contains(HEADER_PREFIX) {
         return body;
     }
