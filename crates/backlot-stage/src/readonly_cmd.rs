@@ -87,7 +87,7 @@ fn shell_words(words: &[String]) -> Result<Vec<String>, &'static str> {
     if out.is_empty() {
         return Err("an empty shell segment is not a command");
     }
-    if out.iter().any(|w| crate::permit_rules::assignment(w)) {
+    if crate::permit_rules::assignment(&out[0]) {
         return Err("environment assignments are not read-only commands");
     }
     Ok(out)

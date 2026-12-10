@@ -60,7 +60,7 @@ impl App {
     /// realistic studio scene; the published view fingerprint already
     /// changes exactly when any of those documents is republished.
     pub(crate) fn panel_summaries_shared(&self) -> Arc<Vec<MachineSummary>> {
-        let key = super::composition_inputs::view_inputs(self);
+        let key = super::composition_inputs::summary_doc_inputs(self);
         if let Some((cached_key, summaries)) = self.panel_summaries_cache.borrow().as_ref()
             && *cached_key == key
         {

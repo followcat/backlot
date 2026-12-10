@@ -22,7 +22,7 @@ impl App {
         // the parity harness measures that client.
         let was = self.studio.active;
         self.studio.active = !self.plain;
-        let machines = self.panel_summaries();
+        let machines = self.panel_summaries_shared();
         let shell_key = self
             .focused
             .as_deref()
@@ -184,7 +184,7 @@ impl App {
             crate::chrome::snapshot::ClientEndpointId::Local => None,
             crate::chrome::snapshot::ClientEndpointId::Remote(m) => Some(m.as_str()),
         };
-        let machines = self.panel_summaries();
+        let machines = self.panel_summaries_shared();
         crate::panel::data::studios(&machines)
             .into_iter()
             .find(|s| s.machine == machine && s.studio.id == ws.label)
@@ -206,7 +206,7 @@ impl App {
     /// order — `alt+up/down` between the current studio's live
     /// people in cast order — all wrapping.
     pub(crate) fn studio_nav(&mut self, nav: StudioNav) {
-        let machines = self.panel_summaries();
+        let machines = self.panel_summaries_shared();
         let studios = crate::panel::data::studios(&machines);
         if studios.is_empty() {
             return;
@@ -288,8 +288,10 @@ impl App {
                     self.panel.selected_row = None;
                 }
                 self.panel_reveal_studio(&next);
-                self.sync_lot(&machines);
                 self.ns_pending_focus = None;
+                if crate::panel::data::studio(&machines, &next).is_none() {
+                    self.sync_lot(&machines);
+                }
                 self.land_studio_member(&next);
                 if dock_owns {
                     if in_studio_lot {
@@ -370,7 +372,7 @@ impl App {
     /// follow): one whose stage can still seat a member queues the
     /// landing (`ns_pending_focus`), a settled one gets the notice.
     pub(crate) fn focus_studio(&mut self, key: &StudioKey) {
-        let machines = self.panel_summaries();
+        let machines = self.panel_summaries_shared();
         let Some(studio) = crate::panel::data::studio(&machines, key) else {
             return;
         };
@@ -382,7 +384,7 @@ impl App {
             Some(terminal) => self.focus_pane(terminal),
             None => {
                 let seating = self.studio_still_seating(key, studio.studio);
-                self.show_studio_rest(key);
+                self.show_studio_rest_with(key, &machines);
                 self.wake_rest_producer(key);
                 self.ns_pending_focus = (seating
                     || self.studio_rest_active().is_some_and(|rest| rest.wake_sent))
@@ -442,7 +444,7 @@ impl App {
     /// deliberate studio switch. A committed switch may wake a parked
     /// producer; passing through with Alt+PgUp/PgDn only shows the card.
     pub(crate) fn land_studio_member_mode(&mut self, key: &StudioKey, committed: bool) {
-        let machines = self.panel_summaries();
+        let machines = self.panel_summaries_shared();
         let Some(studio) = crate::panel::data::studio(&machines, key) else {
             return;
         };
@@ -450,7 +452,7 @@ impl App {
             Some(terminal) => self.focus_pane(terminal),
             None => {
                 let seating = self.studio_still_seating(key, studio.studio);
-                self.show_studio_rest(key);
+                self.show_studio_rest_with(key, &machines);
                 if committed {
                     self.wake_rest_producer(key);
                 }
@@ -501,10 +503,11 @@ impl App {
         studio: &backlot_model::summary::StudioSummary,
     ) -> bool {
         studio.state != "finished"
+            && studio.parked.is_none()
             && studio
                 .roles
                 .iter()
-                .any(|role| !matches!(role.state.as_str(), "closed" | "standby"))
+                .any(|role| !matches!(role.state.as_str(), "closed" | "standby" | "parked"))
             && self.machine_reachable(key.machine.as_deref())
             && self.machine_stage_running(key.machine.as_deref())
     }
