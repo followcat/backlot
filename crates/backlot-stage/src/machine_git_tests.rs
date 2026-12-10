@@ -884,6 +884,7 @@ async fn machine_audit_task_branches_at_delivery_end_and_falls_back_on_missing_s
                     conclusion: "ok".into(),
                     findings: Vec::new(),
                     upstream_changes: Vec::new(),
+                    follow_ups: Vec::new(),
                     supervised: true,
                 },
             ),
@@ -896,6 +897,7 @@ async fn machine_audit_task_branches_at_delivery_end_and_falls_back_on_missing_s
                     requirement_version: 1,
                     acceptance: "plan/t2-acc.md".into(),
                     dependencies: Vec::new(),
+                    follow_up_for: None,
                 },
             ),
             (
@@ -1110,6 +1112,7 @@ async fn machine_audit_task_branches_at_delivery_end_and_falls_back_on_missing_s
                     conclusion: "ok".into(),
                     findings: Vec::new(),
                     upstream_changes: Vec::new(),
+                    follow_ups: Vec::new(),
                     supervised: true,
                 },
             ),
@@ -1122,6 +1125,7 @@ async fn machine_audit_task_branches_at_delivery_end_and_falls_back_on_missing_s
                     requirement_version: 1,
                     acceptance: "plan/t2-acc.md".into(),
                     dependencies: Vec::new(),
+                    follow_up_for: None,
                 },
             ),
             (

@@ -44,6 +44,7 @@ fn task_ev(seq: u64, ts_ms: u64, id: &str, title: &str) -> Event {
         requirement_version: 1,
         acceptance: format!("tasks/{id}/acceptance.md"),
         dependencies: vec![],
+        follow_up_for: None,
     };
     evt(seq, ts_ms, "director", kind)
 }
@@ -83,6 +84,7 @@ fn rev_ev(seq: u64, ts_ms: u64, id: &str, n: u32, verdict: Verdict, note: &str) 
         conclusion: note.into(),
         findings: vec![],
         upstream_changes: vec![],
+        follow_ups: vec![],
         supervised: false,
     };
     evt(seq, ts_ms, "director", kind)

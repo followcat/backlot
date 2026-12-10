@@ -270,6 +270,8 @@ pub enum Refusal {
     BadProgress(String),
     /// An invalid `outward.requested` or `outward.completed` payload.
     InvalidOutward(String),
+    /// A follow-up payload that failed one of the four write-time gates.
+    InvalidFollowUps(String),
     /// A design event targeted a non-current requirement version.
     DesignWrongVersion {
         current: u32,
@@ -628,6 +630,7 @@ impl fmt::Display for Refusal {
             Refusal::ParkBlocked(why) => write!(f, "cannot park while {why}"),
             Refusal::BadProgress(msg)
             | Refusal::InvalidOutward(msg)
+            | Refusal::InvalidFollowUps(msg)
             | Refusal::InvalidDesign(msg)
             | Refusal::InvalidDecision(msg)
             | Refusal::InvalidPermit(msg)

@@ -5,6 +5,8 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
+use crate::follow_up::FollowUpSpec;
+
 pub use crate::design::{DesignGate, DesignQuestion, DesignSlot, EntrySource, SignMode};
 pub use crate::permit::{PermitKind, PermitRecord, PermitScope};
 pub use crate::progress::{
@@ -842,6 +844,9 @@ pub enum EventKind {
         acceptance: String,
         #[serde(default)]
         dependencies: Vec<String>,
+        /// The task this follow-up was carved out of (`-fu<n>` tasks).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        follow_up_for: Option<String>,
     },
     /// Set or correct a task's difficulty tier before its first cast.
     /// The tier is absent when no such event has landed; this event
@@ -896,6 +901,9 @@ pub enum EventKind {
         findings: Vec<Finding>,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         upstream_changes: Vec<UpstreamChange>,
+        /// Low-severity polish accepted alongside `Verdict::Accepted`.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        follow_ups: Vec<FollowUpSpec>,
         #[serde(default, skip_serializing_if = "is_false")]
         supervised: bool,
     },
@@ -1241,6 +1249,9 @@ pub enum EventKind {
         report: String,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         findings: Vec<Finding>,
+        /// Low-severity polish the auditor accepted alongside `Pass`.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        follow_ups: Vec<FollowUpSpec>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         usage: Option<Usage>,
     },

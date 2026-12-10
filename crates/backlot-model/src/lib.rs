@@ -30,6 +30,7 @@ pub mod design_steps;
 mod design_validate;
 pub mod event;
 mod event_unknown;
+pub mod follow_up;
 pub mod guard_snapshot;
 pub mod hollywood;
 mod hollywood_snapshot;
@@ -73,6 +74,7 @@ pub mod validate;
 pub mod wanted;
 
 pub use event::{ActorIdentity, Event, EventBy, EventKind, NewEvent, Usage, UsageTotals};
+pub use follow_up::{FollowUpCategory, FollowUpSpec};
 pub use records::{ActorRecord, StudioLog, records};
 pub use state::{StudioState, TaskStatus, apply, replay};
 pub use validate::{Refusal, validate};
@@ -117,6 +119,12 @@ mod design_validate_tests;
 mod digest_tests;
 #[cfg(test)]
 mod expect_checks_tests;
+#[cfg(test)]
+mod follow_up_gate_tests;
+#[cfg(test)]
+mod follow_up_testkit;
+#[cfg(test)]
+mod follow_up_tests;
 #[cfg(test)]
 mod guard_snapshot_tests;
 #[cfg(test)]

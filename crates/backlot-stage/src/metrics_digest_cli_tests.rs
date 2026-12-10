@@ -36,6 +36,7 @@ fn digest_handles_cjk_acceptance_titles_and_formats_reset_human_readable() {
                 requirement_version: 1,
                 acceptance: "tasks/t1/acceptance.md".into(),
                 dependencies: vec![],
+                follow_up_for: None,
             },
         ),
         evt(
@@ -118,6 +119,7 @@ fn digest_caps_long_cjk_review_note_to_120_cols_and_keeps_full_json() {
                 requirement_version: 1,
                 acceptance: "tasks/t1/acceptance.md".into(),
                 dependencies: vec![],
+                follow_up_for: None,
             },
         ),
         deliv(3, recent + 2_000, "t1", 1, "abc123..def456"),
@@ -140,6 +142,7 @@ fn digest_caps_long_cjk_review_note_to_120_cols_and_keeps_full_json() {
                 requirement_version: 1,
                 acceptance: "tasks/t2/acceptance.md".into(),
                 dependencies: vec![],
+                follow_up_for: None,
             },
         ),
         evt(

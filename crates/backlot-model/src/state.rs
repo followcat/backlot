@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::correct::SeqTarget;
 use crate::event::*;
+use crate::follow_up::FollowUpSpec;
 
 pub use crate::reduce::{apply, replay};
 pub use crate::task_reduce::reduce_task;
@@ -223,6 +224,9 @@ pub struct ReviewRecord {
     #[serde(default)]
     pub findings: Vec<Finding>,
     pub upstream_changes: Vec<UpstreamChange>,
+    /// Low-severity polish accepted with this review.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub follow_ups: Vec<FollowUpSpec>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub supervised: bool,
     pub seq: u64,
@@ -295,6 +299,9 @@ pub struct AuditReportRecord {
     pub report: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub findings: Vec<Finding>,
+    /// Low-severity polish accepted with this audit verdict.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub follow_ups: Vec<FollowUpSpec>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub usage: Option<Usage>,
     pub seq: u64,
@@ -394,6 +401,9 @@ pub struct Task {
     /// When this task is an automated supervision audit, points at `(task, delivery, review_seq)`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub audit_for: Option<AuditTarget>,
+    /// The accepted task this follow-up was carved out of (`-fu<n>`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub follow_up_for: Option<String>,
     /// Active pending supervision episode while waiting on audit or dispute.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pending_supervision: Option<PendingSupervision>,

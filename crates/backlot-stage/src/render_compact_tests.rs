@@ -56,6 +56,7 @@ fn accepted(dir: &Path, id: &str, n: u32) {
             requirement_version: 1,
             acceptance: "plan/acceptance.md".into(),
             dependencies: Vec::new(),
+            follow_up_for: None,
         },
     );
     append(
@@ -95,6 +96,7 @@ fn accepted(dir: &Path, id: &str, n: u32) {
             conclusion: "accepted".into(),
             findings: Vec::new(),
             upstream_changes: Vec::new(),
+            follow_ups: Vec::new(),
             supervised: false,
         },
     );
@@ -111,6 +113,7 @@ fn terminal(dir: &Path, id: &str, state: TaskStateChange) {
             requirement_version: 1,
             acceptance: "plan/acceptance.md".into(),
             dependencies: Vec::new(),
+            follow_up_for: None,
         },
     );
     append(
@@ -172,6 +175,7 @@ fn heavy_studio() -> (Scratch, Env, PathBuf) {
             requirement_version: 1,
             acceptance: "plan/acceptance.md".into(),
             dependencies: Vec::new(),
+            follow_up_for: None,
         },
     );
     append(
@@ -196,6 +200,7 @@ fn heavy_studio() -> (Scratch, Env, PathBuf) {
             requirement_version: 1,
             acceptance: "plan/acceptance.md".into(),
             dependencies: Vec::new(),
+            follow_up_for: None,
         },
     );
     append(

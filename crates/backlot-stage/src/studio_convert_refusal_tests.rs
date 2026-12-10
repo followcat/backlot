@@ -167,6 +167,7 @@ fn convert_refusals_write_nothing() {
             requirement_version: 1,
             acceptance: "plan/a.md".into(),
             dependencies: Vec::new(),
+            follow_up_for: None,
         },
     );
     assert_refused_no_write(
