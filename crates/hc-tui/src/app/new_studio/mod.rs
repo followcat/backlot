@@ -354,9 +354,9 @@ impl App {
         let machine = d.machine_name();
         let studios: Vec<String> = self
             .panel_summaries()
-            .into_iter()
+            .iter()
             .filter(|m| m.machine == machine)
-            .flat_map(|m| m.summary.studios.into_iter().map(|s| s.id))
+            .flat_map(|m| m.summary.studios.iter().map(|s| s.id.clone()))
             .collect();
         if let Some(d) = &mut self.new_studio {
             d.studios = studios;
@@ -889,7 +889,7 @@ impl App {
         let Some(key) = self.ns_pending_focus.clone() else {
             return;
         };
-        let machines = self.panel_summaries();
+        let machines = self.panel_summaries_shared();
         let Some(studio) = crate::panel::data::studio(&machines, &key) else {
             return;
         };

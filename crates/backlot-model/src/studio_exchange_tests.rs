@@ -976,3 +976,33 @@ fn an_older_summary_without_body_deserializes() {
         "an absent body stays absent: {wire}"
     );
 }
+
+#[test]
+fn studio_exchange_excludes_prompt_linked_advice_asks() {
+    let mut state = base_state();
+    state.messages.push(msg(
+        10,
+        "director",
+        "user",
+        Some("messages/10-real-ask.md"),
+        Some("ask"),
+        None,
+    ));
+    let mut advice = msg(11, "director", "user", None, Some("ask"), None);
+    advice.prompt = Some(crate::event::PromptAdvice {
+        role: "actor-t1-c1".into(),
+        attention: 9,
+        advise: crate::event::ApprovalDecision::Allow,
+        why: "Read-only command".into(),
+    });
+    state.messages.push(advice);
+
+    let files = studio_exchange_files(&state);
+    assert_eq!(files, vec![(10, "messages/10-real-ask.md".into())]);
+    let snippets: BTreeMap<u64, String> = [(10, "Approve plan?".into())].into();
+    let ex = studio_exchange(&state, &snippets);
+    assert_eq!(ex.len(), 1);
+    assert_eq!(ex[0].seq, 10);
+    assert!(ex[0].ask);
+    assert_eq!(ex[0].text, "Approve plan?");
+}

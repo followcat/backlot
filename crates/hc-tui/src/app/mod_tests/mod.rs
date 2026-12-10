@@ -115,6 +115,7 @@ mod view_sync;
 mod w1_left_side;
 mod w1b_left_keys;
 mod waiting;
+mod workspace_rename_dialog;
 
 use super::*;
 use ratatui::backend::TestBackend;

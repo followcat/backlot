@@ -95,18 +95,15 @@ fn tool_input(payload: &serde_json::Value, cap: usize) -> Option<serde_json::Val
     (!out.is_empty()).then(|| out.into())
 }
 
-/// The shell cwd a runner hook payload carries, across the payload
-/// spellings backlot's runners use. `None` means the command's real
-/// directory cannot be proven.
-pub(crate) fn payload_cwd(payload: &serde_json::Value) -> Option<&str> {
-    field(payload, "cwd")
-        .or_else(|| field(payload, "workingDirectory"))
-        .or_else(|| field(payload, "workdir"))
-        .or_else(|| {
-            payload
-                .get("tool_input")
-                .or_else(|| payload.get("toolInput"))
-                .and_then(|input| field(input, "cwd"))
+fn tool_payload_cwd(payload: &serde_json::Value) -> Option<&str> {
+    payload
+        .get("tool_input")
+        .or_else(|| payload.get("toolInput"))
+        .and_then(|input| {
+            field(input, "cwd")
+                .or_else(|| field(input, "Cwd"))
+                .or_else(|| field(input, "workingDirectory"))
+                .or_else(|| field(input, "WorkingDirectory"))
         })
         .or_else(|| {
             payload
@@ -116,8 +113,49 @@ pub(crate) fn payload_cwd(payload: &serde_json::Value) -> Option<&str> {
                     field(args, "Cwd")
                         .or_else(|| field(args, "cwd"))
                         .or_else(|| field(args, "WorkingDirectory"))
+                        .or_else(|| field(args, "workingDirectory"))
                 })
         })
+}
+
+fn session_payload_cwd(payload: &serde_json::Value) -> Option<&str> {
+    field(payload, "cwd")
+        .or_else(|| field(payload, "workingDirectory"))
+        .or_else(|| field(payload, "workdir"))
+}
+
+/// The shell cwd a runner hook payload carries, across the payload
+/// spellings backlot's runners use. Tool-call-scoped fields take
+/// precedence over the enclosing workspace cwd. `None` means the
+/// command's real directory cannot be proven.
+pub(crate) fn payload_cwd(payload: &serde_json::Value) -> Option<&str> {
+    tool_payload_cwd(payload).or_else(|| session_payload_cwd(payload))
+}
+
+/// Runners that launch project hooks from `<workspace>/.agents/hooks.json`
+/// can invoke the hook subprocess with `cwd == <workspace>/.agents`. When
+/// the payload carries no working directory, step back to `<workspace>` so
+/// relative paths (such as `git -C <repo>`) resolve against the work area.
+fn normalize_hook_fallback_cwd(fallback: &Path) -> PathBuf {
+    if fallback.file_name().is_some_and(|n| n == ".agents")
+        && fallback.join("hooks.json").is_file()
+        && let Some(parent) = fallback.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        return parent.to_path_buf();
+    }
+    fallback.to_path_buf()
+}
+
+fn effective_hook_cwd(payload: &serde_json::Value, fallback: &Path) -> PathBuf {
+    match (tool_payload_cwd(payload), session_payload_cwd(payload)) {
+        (Some(tool), Some(session)) if Path::new(tool).is_relative() => {
+            Path::new(session).join(tool)
+        }
+        (Some(tool), _) => PathBuf::from(tool),
+        (None, Some(session)) => PathBuf::from(session),
+        (None, None) => normalize_hook_fallback_cwd(fallback),
+    }
 }
 
 /// One signal line for the payload: `ts_ms`, the `hook_event_name`
@@ -297,17 +335,34 @@ pub(crate) fn classify_line_for_hook(
     let m = crate::guard_shell::classify_command_line_with_ctx(line, &ctx);
     match m.verdict {
         crate::guard_rules::GuardVerdict::Allow => None,
-        crate::guard_rules::GuardVerdict::Card { command, rule } => Some(HookRefusal {
-            command,
-            argv: m.argv,
-            rule: rule.clone(),
-            disposition: backlot_model::event::RefusalDisposition::Card,
-            hosts: Vec::new(),
-            cwd: m.cwd,
-            reason: format!(
-                "refused by backlot ({rule}): sent to the person as a card; wait for the result"
-            ),
-        }),
+        crate::guard_rules::GuardVerdict::Card { command, rule } => {
+            if !m.cwd.is_dir() {
+                let reason = format!(
+                    "refused by backlot ({rule}): working directory '{}' does not exist, so no outward card was queued; re-run with an existing repository path",
+                    m.cwd.display()
+                );
+                return Some(HookRefusal {
+                    command,
+                    argv: m.argv,
+                    rule,
+                    disposition: backlot_model::event::RefusalDisposition::Refused,
+                    hosts: Vec::new(),
+                    cwd: m.cwd,
+                    reason,
+                });
+            }
+            Some(HookRefusal {
+                command,
+                argv: m.argv,
+                rule: rule.clone(),
+                disposition: backlot_model::event::RefusalDisposition::Card,
+                hosts: Vec::new(),
+                cwd: m.cwd,
+                reason: format!(
+                    "refused by backlot ({rule}): sent to the person as a card; wait for the result"
+                ),
+            })
+        }
         crate::guard_rules::GuardVerdict::RemoteCard { hosts, command } => {
             let reason = crate::guard_remote::remote_refusal_message(
                 info.remote_role_key.as_deref(),
@@ -351,6 +406,7 @@ fn agy_classify_pre_tool(
     env: &crate::cli::Env,
     cwd: &Path,
 ) -> Option<HookRefusal> {
+    let eff_cwd = effective_hook_cwd(payload, cwd);
     let info = crate::guard::load_studio_guard_info(env);
     if (info.readonly || info.snapshot_error.is_some())
         && let Some(tool) = payload
@@ -384,12 +440,12 @@ fn agy_classify_pre_tool(
             rule: "readonly file write".into(),
             disposition: backlot_model::event::RefusalDisposition::Refused,
             hosts: Vec::new(),
-            cwd: cwd.to_path_buf(),
+            cwd: eff_cwd,
             reason,
         });
     }
     let line = agy_run_command_line(payload)?;
-    classify_line_for_hook(line, &info, env, cwd)
+    classify_line_for_hook(line, &info, env, &eff_cwd)
 }
 
 pub(crate) fn cline_deny_json(reason: &str) -> String {
@@ -417,9 +473,7 @@ fn handle_cline_pre_tool(
         let _ = stdout.flush();
         return ExitCode::SUCCESS;
     }
-    let eff_cwd = payload_cwd(payload)
-        .map(PathBuf::from)
-        .unwrap_or_else(|| cwd.to_path_buf());
+    let eff_cwd = effective_hook_cwd(payload, cwd);
     let info = crate::guard::load_studio_guard_info(env);
     let cmds = tc
         .get("input")
@@ -613,9 +667,7 @@ fn run_io_inner(
                 .and_then(|i| i.get("command"))
                 .and_then(|v| v.as_str())
         {
-            let eff_cwd = payload_cwd(&payload)
-                .map(PathBuf::from)
-                .unwrap_or_else(|| cwd.to_path_buf());
+            let eff_cwd = effective_hook_cwd(&payload, cwd);
             let info = crate::guard::load_studio_guard_info(env);
             if let Some(r) = classify_line_for_hook(cmd_line, &info, env, &eff_cwd) {
                 if let (Some(f), Some(l)) = (file, line) {

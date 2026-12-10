@@ -6,9 +6,66 @@ All notable changes to backlot are documented here. The format follows
 
 backlot is a fork of [hc-tui](https://github.com/followcat/hc-tui). This file
 records backlot's own releases; for the hc-tui releases selectively merged in
-(up to v0.1.31), see [hc-tui's changelog](https://github.com/followcat/hc-tui/blob/main/CHANGELOG.md).
+(up to v0.1.32), see [hc-tui's changelog](https://github.com/followcat/hc-tui/blob/main/CHANGELOG.md).
 
 ## Unreleased
+
+## 0.6.55 — 2026-12-10
+
+### Added
+
+- Coalesce queued stage deliveries to `Waiting` roles across an 8-second window (`deliver.rs`, `daemon.rs`, clearing stale deadlines on machine-down and inactive-ledger paths and guarding auto-park while coalescing is pending) and wrap wakes with immutable incremental studio-delta digests (`wake_digest.rs`, `messages/wake-<seq>.md`, `messages/digest-<top>.md`).
+- Add compact output rendering for `backlot check-run` (`check_output.rs`) and default-compact `backlot status` with `--full` expansion (`render_compact.rs`), plus a 25-line cap guidance for audit verdict reports (`supervisor_review.rs`).
+
+### Changed
+
+- Tighten role prompt templates (`actor.md`, `director.md`, `producer.md`, `writer.md`, `supervisor.md`, `hollywood-cli.md`) and `SKILL.md` for incremental wake digests, compact `check-run`/`status --full` usage, and concise audit reports.
+
+## 0.6.54 — 2026-12-10
+
+### Changed
+
+- **Official `hc` 0.1.23 and private scratch state** (from `hc-tui` #122, taken parts): the official test-core pin moves to 0.1.23 (`d2148434`), spawned cores no longer inherit `OSC7577_TOKEN`, and Unix scratch state directories are created at mode `0700`, with an offline `hc-vt` reconnect-notice overwrite regression test. `README.md`, `.github/pages/index.html`, and the fork `0.1.21-followcat.1` reference stay backlot's own.
+
+### Fixed
+
+- **Incremental terminal status timestamps** (from `hc-tui` #121): incremental status events now apply `status_ms` — an explicit `null` clears it, while an omitted key from an older core keeps the prior timestamp.
+- **Unchanged automatic workspace rename** (from `hc-tui` #123): confirming the workspace rename dialog without changing an automatic label no longer marks the workspace as user-renamed.
+- **Opaque workspace labels** (from `hc-tui` #124): opaque generated space ids no longer become display labels or promotion seeds; a truly folderless unadopted space keeps its raw fallback, explicit custom labels stay untouched, and a root-folder terminal shows `/`.
+- **Machine list after connect** (from `hc-tui` #125): a successful `machine.connect` on the viewed core refreshes the machine list immediately instead of waiting for the next heartbeat, without re-fetching watched documents.
+- Route `agy` `PreToolUse` classification (`hook.rs`) through `effective_hook_cwd` (matching `cline`, `cmd`, and `claude`), give tool-call-scoped `cwd` fields precedence over the enclosing workspace `cwd` (joining relative tool paths onto the session `cwd`), normalize a missing-payload fallback `.agents/` directory containing `hooks.json` to its parent workspace, and refuse outward `Card` verdicts whose target working directory does not exist instead of claiming a card was queued; also clarify `backlot ask --run` refusals (`hcard_outward_ask.rs`) when backlot's `git`/`gh` guard policy already permits the writable command without a card.
+- Return the cached `Arc<Vec<MachineSummary>>` directly from `App::panel_summaries()` (and clone only the matched studio in `sheet_summary()`), eliminating the remaining per-frame deep clone inside `update_hint()` (`draw_overlays.rs`) and across all other TUI callers.
+
+## 0.6.53 — 2026-12-10
+
+### Added
+
+- Auto-allow verified, writable, non-machine hub `pi` task actor shell commands in `hook_pi` (`hook_pi_allow.rs`) once all existing fail-closed hard-deny guards pass, while continuing to prompt (`ask`) for network utilities (`curl`, `wget`, `nc`, `ssh`, etc.), environment dumps/probes (`env`, `printenv`, BSD `ps` env flags, inline interpreter `os.environ`/`process.env`/`/proc/` access, including behind `uv run`), shell/interpreter targets outside allowed roots, and mutations, write redirections, or explicit directory reads escaping the role's worktree and scratch/tmp roots. Readonly, audit, fixed, hollywood, and `--machine` roles keep their prior policy.
+- Extend the read-only shell classifier to permit `pwd` (`-L`/`-P`), read-only `date` formatting, `python`/`python3` `-V`/`--version`, `sh`/`bash -n <file>` syntax checks inside allowed roots, `git merge-base`, and `git rev-list`, and allow `uv run --no-sync`/`--offline` with in-worktree `--directory` plus trailing read-only filter pipes (`2>&1 | grep|rg|head|tail|wc|sort|uniq|cut|tr`) under `verify_auto_allow`.
+
+### Changed
+
+- Set `TMPDIR` to `<role_dir>/tmp` (created mode `0700`) for launched `pi` roles so truncated bash logs land inside the role's read-only root.
+- Omit `recent_progress` for non-parked `closed` roles in the published summary document (`summary_build.rs`), sharply reducing serialized document size on long-running studios while keeping `progress` intact and preserving trails on live and parked seats.
+
+### Fixed
+
+- Restrict the `readonly_cmd` environment-assignment check to the command word so arguments containing `=` (such as `rg -l "key=val" file`) stay auto-allowed.
+- Key `panel_summaries_shared()` strictly on `backlot` summary document identity/version and machine-name order instead of the full `view_inputs` hash, switch hot TUI navigation, Lot panel, Cast, and view-sync callers off deep-cloning `panel_summaries()`, reuse loaded summaries in `show_studio_rest_with()` without redundant `sync_lot()` passes, and exclude `parked` studios/roles from `studio_still_seating()` so stepping past parked studios stays fast and stops latching `ns_pending_focus`.
+
+## 0.6.52 — 2026-12-10
+
+### Added
+
+- Extend the read-only shell classifier (`readonly_args.rs`, `readonly_git.rs`, `readonly_cmd.rs`) to auto-allow strictly numeric `sed -n` line/range print slices (rejecting `-i`/`-e`/`$`, execution/write commands, and trailing flags unless after `--`), single-flag `git cat-file -t|-s|-e|-p <object>` lookups, and ungrouped `cd <dir> && <readonly>` chains targeting directories inside the role's allowed roots (with only `&&` or `|` separators following `cd`).
+
+### Changed
+
+- Remind actors in `prompts/actor.md` to pass `offset`/`limit` to their built-in file-reading tool instead of shelling out to `sed`.
+
+### Fixed
+
+- Exclude fileless prompt-linked advice asks (`prompt.is_some()`) from `studio_exchange` so answered permission-prompt advice rows no longer appear as stub `director → user ?` lines in the dock timeline (live advice remains attached inline to the role's open prompt).
 
 ## 0.6.51 — 2026-12-10
 

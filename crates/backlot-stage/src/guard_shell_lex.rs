@@ -15,8 +15,19 @@ struct PendingHeredoc {
     strip_tabs: bool,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum SegSep {
+    And,
+    Pipe,
+    Other,
+}
+
 pub(crate) struct ParsedLine {
     pub segments: Vec<Vec<String>>,
+    /// Separator directly joining `segments[i]` to `segments[i + 1]`.
+    pub seps: Vec<SegSep>,
+    /// True if any unquoted `(` or `)` grouping token appeared.
+    pub has_group: bool,
     /// A single `&` separator appeared — shell backgrounding.
     pub backgrounded: bool,
     pub pipe_ids: Vec<usize>,
@@ -26,6 +37,9 @@ pub(crate) struct ParsedLine {
 
 pub(crate) fn split_shell_segments_checked(line: &str) -> Result<ParsedLine, &'static str> {
     let mut segs = Vec::new();
+    let mut seps = Vec::new();
+    let mut pending_sep: Option<SegSep> = None;
+    let mut has_group = false;
     let mut pipe_ids = Vec::new();
     let mut nested = Vec::new();
     let mut backgrounded = false;
@@ -47,13 +61,25 @@ pub(crate) fn split_shell_segments_checked(line: &str) -> Result<ParsedLine, &'s
         }
     };
     let flush_seg = |segs: &mut Vec<Vec<String>>,
+                     seps: &mut Vec<SegSep>,
+                     pending_sep: &mut Option<SegSep>,
                      pipe_ids: &mut Vec<usize>,
                      seg: &mut Vec<String>,
                      pid: usize| {
         if !seg.is_empty() {
+            if !segs.is_empty() {
+                seps.push(pending_sep.unwrap_or(SegSep::Other));
+            }
+            *pending_sep = None;
             segs.push(std::mem::take(seg));
             pipe_ids.push(pid);
         }
+    };
+    let note_sep = |pending_sep: &mut Option<SegSep>, sep: SegSep| {
+        *pending_sep = Some(match *pending_sep {
+            None => sep,
+            Some(_) => SegSep::Other,
+        });
     };
 
     while let Some(c) = chars.next() {
@@ -146,7 +172,15 @@ pub(crate) fn split_shell_segments_checked(line: &str) -> Result<ParsedLine, &'s
             '\\' => escape = true,
             '\n' => {
                 flush_word(&mut seg, &mut word, &mut has_word);
-                flush_seg(&mut segs, &mut pipe_ids, &mut seg, pipe_id);
+                flush_seg(
+                    &mut segs,
+                    &mut seps,
+                    &mut pending_sep,
+                    &mut pipe_ids,
+                    &mut seg,
+                    pipe_id,
+                );
+                note_sep(&mut pending_sep, SegSep::Other);
                 pipe_id += 1;
                 if !pending_heredocs.is_empty() {
                     consume_heredocs(
@@ -159,12 +193,29 @@ pub(crate) fn split_shell_segments_checked(line: &str) -> Result<ParsedLine, &'s
             }
             ';' => {
                 flush_word(&mut seg, &mut word, &mut has_word);
-                flush_seg(&mut segs, &mut pipe_ids, &mut seg, pipe_id);
+                flush_seg(
+                    &mut segs,
+                    &mut seps,
+                    &mut pending_sep,
+                    &mut pipe_ids,
+                    &mut seg,
+                    pipe_id,
+                );
+                note_sep(&mut pending_sep, SegSep::Other);
                 pipe_id += 1;
             }
             '(' | ')' => {
+                has_group = true;
                 flush_word(&mut seg, &mut word, &mut has_word);
-                flush_seg(&mut segs, &mut pipe_ids, &mut seg, pipe_id);
+                flush_seg(
+                    &mut segs,
+                    &mut seps,
+                    &mut pending_sep,
+                    &mut pipe_ids,
+                    &mut seg,
+                    pipe_id,
+                );
+                note_sep(&mut pending_sep, SegSep::Other);
             }
             '&' if word.ends_with('>') || word.ends_with('<') => {
                 word.push(c);
@@ -177,8 +228,21 @@ pub(crate) fn split_shell_segments_checked(line: &str) -> Result<ParsedLine, &'s
                 } else if c == '&' {
                     backgrounded = true;
                 }
+                let sep = match (c, doubled) {
+                    ('&', true) => SegSep::And,
+                    ('|', false) => SegSep::Pipe,
+                    _ => SegSep::Other,
+                };
                 flush_word(&mut seg, &mut word, &mut has_word);
-                flush_seg(&mut segs, &mut pipe_ids, &mut seg, pipe_id);
+                flush_seg(
+                    &mut segs,
+                    &mut seps,
+                    &mut pending_sep,
+                    &mut pipe_ids,
+                    &mut seg,
+                    pipe_id,
+                );
+                note_sep(&mut pending_sep, sep);
                 if c == '&' || doubled {
                     pipe_id += 1;
                 }
@@ -196,9 +260,18 @@ pub(crate) fn split_shell_segments_checked(line: &str) -> Result<ParsedLine, &'s
         return Err("unparseable shell syntax");
     }
     flush_word(&mut seg, &mut word, &mut has_word);
-    flush_seg(&mut segs, &mut pipe_ids, &mut seg, pipe_id);
+    flush_seg(
+        &mut segs,
+        &mut seps,
+        &mut pending_sep,
+        &mut pipe_ids,
+        &mut seg,
+        pipe_id,
+    );
     Ok(ParsedLine {
         segments: segs,
+        seps,
+        has_group,
         backgrounded,
         pipe_ids,
         nested,

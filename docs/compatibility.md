@@ -10,9 +10,9 @@ A version suffix is never a capability check: `hello.result.features` and field 
 
 ## Versions
 
-- **Built and tested against:** official `hc` 0.1.22 plus `hc ls --table` (`7cb4de47164f1d65db84dfab294166994f143a15`), the pin
+- **Built and tested against:** official `hc` 0.1.23 (`d21484342a1431b018f41e753b328ad049983649`), the pin
   in [integration](integration.md), and the fork `0.1.21-followcat.1`.
-- hc-tui base: v0.1.31 (`6a872c4595e2a992dcb27c548b94bc7e6ca066f1`). backlot selectively merges each hc-tui release following [docs/hc-tui-sync.md](hc-tui-sync.md); run
+- hc-tui base: v0.1.32 (`f288e7663f5a2c3ab250bda20c2213278b6d27ff`). backlot selectively merges each hc-tui release following [docs/hc-tui-sync.md](hc-tui-sync.md); run
   [`tools/hc-tui-behind.sh`](../tools/hc-tui-behind.sh) to see how many hc-tui commits and releases backlot is behind.
 - **Older official cores:** supported. Anything from 0.1.18 on works; a member or method a core does not know is
   simply absent and its feature stays off. Two examples: `events.subscribe`'s `docs` (0.1.21) is ignored by older

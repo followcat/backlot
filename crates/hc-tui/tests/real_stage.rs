@@ -187,9 +187,9 @@ async fn real_stage_loop() {
                 .is_some_and(|r| r.contains("trust") || r.contains("folder"))),
         "the trust answer raised an attention: {log:?}"
     );
-    // `backlot status` shows it where the roles live, outside the
+    // `backlot status --full` shows it where the roles live, outside the
     // attention list.
-    let out = bl(&scratch, &state, "status");
+    let out = bl(&scratch, &state, "status --full");
     assert!(out.contains("trust answered by stage"), "{out}");
     assert!(out.contains("producer at "), "{out}");
     if let Some(section) = out.split("  attention:").nth(1) {
@@ -551,12 +551,12 @@ async fn real_stage_closed_loop() {
         &state,
         &format!("dispatch --file {} --as producer", note.display()),
     );
-    let inbox = wait_inbox(
+    wait_inbox(
         &state,
         "fake-inbox-director",
         "[backlot] producer → director: read ",
     );
-    assert!(inbox.contains("-note.md"), "{inbox}");
+    wait_inbox(&state, "fake-inbox-director", "-note.md");
     wait_absent(&client, "bl-acme-shop-writer").await;
 
     // A task and a cast: the actor lands in its own worktree on its
@@ -1878,8 +1878,8 @@ async fn real_stage_check_fails() {
     for want in ["Stage ran:", "units: fail", "actor reported: units=pass"] {
         assert!(notice.contains(want), "notice misses {want}: {notice}");
     }
-    // `status` marks the stage's fail on the task line.
-    let status = bl(&scratch, &state, "status");
+    // `status --full` marks the stage's fail on the task line.
+    let status = bl(&scratch, &state, "status --full");
     assert!(status.contains("units:fail"), "{status}");
 
     drop(client);

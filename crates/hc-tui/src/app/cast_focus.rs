@@ -41,7 +41,7 @@ impl App {
 
     /// Resolved studio shown by Cast (`studio.current` or sole live studio).
     pub(crate) fn cast_studio_key(&self) -> Option<StudioKey> {
-        let machines = self.panel_summaries();
+        let machines = self.panel_summaries_shared();
         let studios = crate::panel::data::studios(&machines);
         if let Some(cur) = &self.studio.current
             && studios.iter().any(|s| &s.key() == cur)
@@ -58,7 +58,7 @@ impl App {
     /// Selectable targets in the Cast sidebar matching draw order.
     pub(crate) fn cast_targets(&self) -> Vec<CastTarget> {
         let mut out = Vec::new();
-        let machines = self.panel_summaries();
+        let machines = self.panel_summaries_shared();
         if let Some(key) = self.cast_studio_key()
             && let Some(studio_ref) = crate::panel::data::studio(&machines, &key)
         {
@@ -129,7 +129,7 @@ impl App {
             return None;
         }
         if let Some(focused) = self.focused.as_deref() {
-            let machines = self.panel_summaries();
+            let machines = self.panel_summaries_shared();
             if let Some(key) = self.cast_studio_key()
                 && let Some(st) = crate::panel::data::studio(&machines, &key)
                 && let Some(role) = st
@@ -258,7 +258,7 @@ impl App {
         let Some(CastTarget::Role { studio, role }) = self.cast_focus.as_ref() else {
             return Vec::new();
         };
-        let machines = self.panel_summaries();
+        let machines = self.panel_summaries_shared();
         let Some(r) = crate::panel::data::studio(&machines, studio)
             .and_then(|s| s.studio.roles.iter().find(|r| r.role == *role))
         else {
@@ -307,7 +307,7 @@ impl App {
             RowChipKind::Open => self.cast_activate(),
             RowChipKind::Switch => {
                 if let Some(CastTarget::Role { studio, role }) = self.cast_focus.clone() {
-                    let machines = self.panel_summaries();
+                    let machines = self.panel_summaries_shared();
                     if let Some(st) = crate::panel::data::studio(&machines, &studio)
                         && let Some(r) = st.studio.roles.iter().find(|r| r.role == role)
                     {
@@ -351,7 +351,7 @@ impl App {
         };
         match cur {
             CastTarget::Role { studio, role } => {
-                let machines = self.panel_summaries();
+                let machines = self.panel_summaries_shared();
                 let found = crate::panel::data::studio(&machines, &studio)
                     .and_then(|s| s.studio.roles.iter().find(|r| r.role == role).cloned());
                 let Some(r) = found else {
@@ -398,7 +398,7 @@ impl App {
                 (body.x + 2, body.y + 1)
             }
         };
-        let machines = self.panel_summaries();
+        let machines = self.panel_summaries_shared();
         match self.cast_focus.clone() {
             Some(CastTarget::Role { studio, role }) => {
                 if let Some(st) = crate::panel::data::studio(&machines, &studio)
@@ -438,7 +438,7 @@ impl App {
         let Some(CastTarget::Role { studio, role }) = self.cast_focus.clone() else {
             return;
         };
-        let machines = self.panel_summaries();
+        let machines = self.panel_summaries_shared();
         let Some(r) = crate::panel::data::studio(&machines, &studio)
             .and_then(|s| s.studio.roles.iter().find(|r| r.role == role).cloned())
         else {
@@ -462,7 +462,7 @@ impl App {
         let Some(CastTarget::Role { studio, role }) = self.cast_focus.clone() else {
             return;
         };
-        let machines = self.panel_summaries();
+        let machines = self.panel_summaries_shared();
         let Some(r) = crate::panel::data::studio(&machines, &studio)
             .and_then(|s| s.studio.roles.iter().find(|r| r.role == role))
             .cloned()
@@ -498,7 +498,7 @@ impl App {
                 self.run_action(crate::studio_cmds::ask_acknowledge(&studio, &role, target));
             }
             None => {
-                let machines = self.panel_summaries();
+                let machines = self.panel_summaries_shared();
                 if crate::panel::data::studio(&machines, &studio)
                     .and_then(|s| s.studio.roles.iter().find(|r| r.role == role))
                     .is_some_and(|r| r.asks.is_some())

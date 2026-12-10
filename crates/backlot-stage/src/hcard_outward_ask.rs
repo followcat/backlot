@@ -183,9 +183,15 @@ pub(crate) fn diagnose_allow(
              permission prompt for 'backlot approve'"
         ),
     };
+    let is_git_or_gh = matches!(argv.first().map(String::as_str), Some("git" | "gh"));
+    let detail = if is_git_or_gh && !(caller.readonly || caller.is_audit) {
+        "backlot's git/gh guard policy permits it without a card — invoke it directly \
+         from an existing absolute repository path"
+    } else {
+        "backlot ask --run is for outward git/gh actions"
+    };
     Fail::refused(format!(
-        "refused by backlot: '{redacted}' does not use an outward card \
-         (backlot ask --run is for outward git/gh actions); {tip}"
+        "refused by backlot: '{redacted}' does not use an outward card ({detail}); {tip}"
     ))
 }
 

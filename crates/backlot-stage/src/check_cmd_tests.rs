@@ -172,7 +172,8 @@ timeout_s = 30
     )
     .unwrap();
     assert!(unit_log.contains("running-after-lint"), "{unit_log}");
-    let work_text = work.to_string_lossy().into_owned();
+    let work_canon = fs::canonicalize(&work).unwrap_or_else(|_| work.clone());
+    let work_text = work_canon.to_string_lossy().into_owned();
     let lint_log = fs::read_to_string(
         logs.iter()
             .find(|p| p.to_string_lossy().ends_with("-lint.log"))
@@ -473,8 +474,9 @@ fn director_runs_in_integration_work_area_and_check_env_strips_secrets() {
     let logs = check_logs(&scratch, "director");
     assert_eq!(logs.len(), 1);
     let raw = fs::read_to_string(&logs[0]).unwrap();
+    let integration_canon = fs::canonicalize(&integration).unwrap_or_else(|_| integration.clone());
     assert!(
-        raw.contains(&integration.to_string_lossy().into_owned()),
+        raw.contains(&integration_canon.to_string_lossy().into_owned()),
         "director must run inside work/integration: {raw}"
     );
     assert!(raw.contains("pub=visible"), "check_env missing: {raw}");
@@ -944,8 +946,9 @@ timeout_s = 30
         "the one line names the saved log: {out}"
     );
     let raw = fs::read_to_string(&logs[0]).unwrap();
+    let work_canon = fs::canonicalize(&work).unwrap_or_else(|_| work.clone());
     assert!(
-        raw.contains(&work.to_string_lossy().into_owned()),
+        raw.contains(&work_canon.to_string_lossy().into_owned()),
         "the raw log keeps the work area: {raw}"
     );
     assert!(raw.contains("second-body-line"), "{raw}");

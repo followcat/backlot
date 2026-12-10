@@ -50,9 +50,11 @@ impl App {
     }
 
     /// Every machine's `backlot` summary for this view — this core's
-    /// first, then each added machine's, in `machine.list` order.
-    pub(crate) fn panel_summaries(&self) -> Vec<MachineSummary> {
-        (*self.panel_summaries_shared()).clone()
+    /// first, then each added machine's, in `machine.list` order,
+    /// backed by the shared cache so callers never deep-clone the full
+    /// summary tree.
+    pub(crate) fn panel_summaries(&self) -> Arc<Vec<MachineSummary>> {
+        self.panel_summaries_shared()
     }
 
     /// Shared parsed summaries for hot paths. Deserializing every
@@ -60,7 +62,7 @@ impl App {
     /// realistic studio scene; the published view fingerprint already
     /// changes exactly when any of those documents is republished.
     pub(crate) fn panel_summaries_shared(&self) -> Arc<Vec<MachineSummary>> {
-        let key = super::composition_inputs::view_inputs(self);
+        let key = super::composition_inputs::summary_doc_inputs(self);
         if let Some((cached_key, summaries)) = self.panel_summaries_cache.borrow().as_ref()
             && *cached_key == key
         {

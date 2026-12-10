@@ -91,12 +91,14 @@ impl RawTurn<'_> {
 
 /// Whether a studio `message.queued` belongs on the user-facing dock
 /// timeline: excludes dropped notices, stage-relayed notices
-/// (`source_seq.is_some()`), and workflow envelopes (`purpose.is_some()`).
+/// (`source_seq.is_some()`), workflow envelopes (`purpose.is_some()`), and
+/// fileless prompt-linked advice (rendered inline on the role's live prompt).
 fn is_user_facing_message(m: &Message) -> bool {
     if m.from == "hollywood" && m.purpose.as_deref() == Some("coach") {
         return true;
     }
     m.source_seq.is_none()
+        && m.prompt.is_none()
         && (m.purpose.is_none() || matches!(m.purpose.as_deref(), Some("ask") | Some("decision")))
         && (m.from == "user" || m.to == "user" || m.from == "hollywood")
 }

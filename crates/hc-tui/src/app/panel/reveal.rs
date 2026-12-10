@@ -69,7 +69,7 @@ impl App {
     /// Keep `panel.selected_row` and `panel.scroll` aligned with the
     /// current `panel.selected` after a studio fold/unfold or toggle.
     pub(crate) fn panel_reveal_selected(&mut self) {
-        let machines = self.panel_summaries();
+        let machines = self.panel_summaries_shared();
         let rows = self.panel_rows_at(&machines, self.panel_hits.body.height);
         let targets: Vec<Target> = rows.iter().map(|r| r.target()).collect();
         let Some(target) = self.panel.selected.as_ref() else {
@@ -93,7 +93,7 @@ impl App {
         if !self.panel.open() {
             return;
         }
-        let machines = self.panel_summaries();
+        let machines = self.panel_summaries_shared();
         let rows = self.panel_rows_at(&machines, self.panel_hits.body.height);
         let Some(top) = rows.iter().position(|r| {
             matches!(
@@ -122,7 +122,7 @@ impl App {
     /// Fold or unfold one studio block by hand — manual overrides win;
     /// this writes the opposite override and keeps the row visible.
     pub(super) fn panel_block_toggle(&mut self, studio: StudioKey) {
-        let machines = self.panel_summaries();
+        let machines = self.panel_summaries_shared();
         let rows = self.panel_rows_at(&machines, self.panel_hits.body.height);
         let open = rows
             .iter()

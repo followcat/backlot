@@ -25,6 +25,30 @@ fn hash_editor(state: &mut impl Hasher, editor: &crate::chrome::text_editor::Tex
     hash_debug(state, editor);
 }
 
+/// Narrow fingerprint covering only inputs read by `panel::data::summaries`:
+/// each `backlot` summary document's `Arc` pointer/version/status and the
+/// ordered machine names. Keeps unrelated terminal activity ticks (`view.version`
+/// and `activity_receipts`) from discarding the parsed summary `Arc`.
+pub(super) fn summary_doc_inputs(app: &App) -> u64 {
+    let mut h = hasher();
+    app.view.generation.hash(&mut h);
+    for machine in app.view.machines.iter().flatten() {
+        machine.name.hash(&mut h);
+    }
+    0u8.hash(&mut h);
+    for (key, document) in app.view.documents.iter() {
+        if key.name != crate::panel::data::DOCUMENT {
+            continue;
+        }
+        key.machine.hash(&mut h);
+        (Arc::as_ptr(document) as usize).hash(&mut h);
+        document.version.hash(&mut h);
+        document.fetching.hash(&mut h);
+        document.error.hash(&mut h);
+    }
+    finish(h)
+}
+
 /// The published watcher state both chrome renderers read. Document
 /// values are immutable behind `Arc`; pointer identity plus the core's
 /// document version identifies them without serializing large summaries

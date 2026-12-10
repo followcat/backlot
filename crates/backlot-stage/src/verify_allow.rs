@@ -27,7 +27,7 @@ const FORBIDDEN_FLAGS: &[&str] = &[
     "--custom-typeshed-dir", "--python-executable", "--setup-file", "--eval", "-modfile", "-overlay",
 ];
 
-pub(super) fn is_allowed(command: &str, cwd: &Path, work_area: &Path, ro: bool) -> bool {
+pub(crate) fn is_allowed(command: &str, cwd: &Path, work_area: &Path, ro: bool) -> bool {
     let (Ok(c), Ok(w)) = (std::fs::canonicalize(cwd), std::fs::canonicalize(work_area)) else {
         return false;
     };
@@ -37,11 +37,42 @@ pub(super) fn is_allowed(command: &str, cwd: &Path, work_area: &Path, ro: bool) 
     let Ok(p) = crate::guard_shell_lex::split_shell_segments_checked(command) else {
         return false;
     };
-    let [argv] = p.segments.as_slice() else {
+    if p.backgrounded
+        || !p.nested.is_empty()
+        || !p.heredocs.is_empty()
+        || p.segments.is_empty()
+        || p.has_group
+        || !p
+            .seps
+            .iter()
+            .all(|s| *s == crate::guard_shell_lex::SegSep::Pipe)
+    {
         return false;
-    };
-    if p.backgrounded || !p.nested.is_empty() || !p.heredocs.is_empty() || argv.is_empty() {
+    }
+    let first = &p.segments[0];
+    let mut argv_owned: Vec<String> = Vec::with_capacity(first.len());
+    for (idx, tok) in first.iter().enumerate() {
+        if tok == "2>&1" && idx + 1 == first.len() && idx > 0 {
+            continue;
+        }
+        argv_owned.push(tok.clone());
+    }
+    let argv = argv_owned.as_slice();
+    if argv.is_empty() {
         return false;
+    }
+    for pipe_seg in &p.segments[1..] {
+        let Some(filter) = pipe_seg.first().map(String::as_str) else {
+            return false;
+        };
+        if !matches!(
+            filter,
+            "grep" | "rg" | "head" | "tail" | "wc" | "sort" | "uniq" | "cut" | "tr"
+        ) || crate::readonly_cmd::check_segment(pipe_seg, &c, std::slice::from_ref(&w), None)
+            .is_err()
+        {
+            return false;
+        }
     }
     if argv.iter().any(|t| {
         t.chars()
@@ -68,8 +99,13 @@ pub(super) fn is_allowed(command: &str, cwd: &Path, work_area: &Path, ro: bool) 
 }
 
 fn bad_shell(cmd: &str) -> bool {
-    let (mut sq, mut dq, mut esc) = (false, false, false);
-    for ch in cmd.chars() {
+    let bytes = cmd.as_bytes();
+    let (mut sq, mut dq, mut esc, mut i) = (false, false, false, 0usize);
+    while i < bytes.len() {
+        let Some(ch) = cmd[i..].chars().next() else {
+            break;
+        };
+        let step = ch.len_utf8();
         if matches!(ch, '\n' | '\r' | '\0') || (ch.is_control() && ch != '\t') {
             return true;
         }
@@ -82,11 +118,21 @@ fn bad_shell(cmd: &str) -> bool {
                 return true;
             }
             (esc, dq) = (ch == '\\', ch != '"');
-        } else if ";&|()<>$`{}".contains(ch) {
+        } else if ch == '2'
+            && cmd[i..].starts_with("2>&1")
+            && (i == 0 || bytes[i - 1].is_ascii_whitespace())
+            && bytes
+                .get(i + 4)
+                .is_none_or(|b| b.is_ascii_whitespace() || *b == b'|')
+        {
+            i += 4;
+            continue;
+        } else if (ch == '|' && bytes.get(i + 1) == Some(&b'|')) || ";&()<>$`{}".contains(ch) {
             return true;
         } else {
             (esc, sq, dq) = (ch == '\\', ch == '\'', ch == '"');
         }
+        i += step;
     }
     false
 }
@@ -122,7 +168,22 @@ fn split_tool(tokens: &[String]) -> Option<(Tool, &[String])> {
 
 fn check_uv(rest: &[String], ctx: Ctx<'_>) -> bool {
     let (mut i, mut offline) = (0, false);
-    let ok_val = |v: &str| v != "--" && !v.starts_with('-') && valid_path(v, false, ctx);
+    let mut sub_cwd = ctx.0.to_path_buf();
+    let ok_val = |v: &str, c: Ctx<'_>| v != "--" && !v.starts_with('-') && valid_path(v, false, c);
+    let set_dir = |v: &str, cur: &mut std::path::PathBuf| -> bool {
+        let c = Ctx(cur, ctx.1, ctx.2);
+        if v == "--" || v.starts_with('-') || !valid_path(v, true, c) {
+            return false;
+        }
+        let Ok(resolved) = crate::readonly_path::resolve_path(&cur.join(v)) else {
+            return false;
+        };
+        if !resolved.starts_with(ctx.1) {
+            return false;
+        }
+        *cur = resolved;
+        true
+    };
     while let Some(arg) = rest.get(i).map(String::as_str) {
         if arg == "--" || !arg.starts_with('-') {
             i += usize::from(arg == "--");
@@ -134,21 +195,35 @@ fn check_uv(rest: &[String], ctx: Ctx<'_>) -> bool {
                 i += 1;
             }
             "--frozen" | "--locked" | "-q" | "--quiet" | "--no-dev" | "--all-extras" => i += 1,
-            "--extra" | "--group" if rest.get(i + 1).is_some_and(|v| ok_val(v)) => i += 2,
+            "--directory" if rest.get(i + 1).is_some_and(|v| set_dir(v, &mut sub_cwd)) => i += 2,
             _ if arg
-                .split_once('=')
-                .is_some_and(|(k, v)| matches!(k, "--extra" | "--group") && ok_val(v)) =>
+                .strip_prefix("--directory=")
+                .is_some_and(|v| set_dir(v, &mut sub_cwd)) =>
             {
-                i += 1
+                i += 1;
+            }
+            "--extra" | "--group"
+                if rest
+                    .get(i + 1)
+                    .is_some_and(|v| ok_val(v, Ctx(&sub_cwd, ctx.1, ctx.2))) =>
+            {
+                i += 2;
+            }
+            _ if arg.split_once('=').is_some_and(|(k, v)| {
+                matches!(k, "--extra" | "--group") && ok_val(v, Ctx(&sub_cwd, ctx.1, ctx.2))
+            }) =>
+            {
+                i += 1;
             }
             _ => return false,
         }
     }
+    let eff_ctx = Ctx(&sub_cwd, ctx.1, ctx.2);
     offline
         && rest
             .get(i)
             .is_some_and(|h| matches!(h.as_str(), "pytest" | "ruff" | "mypy"))
-        && split_tool(&rest[i..]).is_some_and(|(t, a)| check_args(t, a, ctx))
+        && split_tool(&rest[i..]).is_some_and(|(t, a)| check_args(t, a, eff_ctx))
 }
 
 fn check_args(tool: Tool, args: &[String], ctx: Ctx<'_>) -> bool {

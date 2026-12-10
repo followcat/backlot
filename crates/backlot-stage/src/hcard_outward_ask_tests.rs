@@ -384,4 +384,22 @@ fn readonly_and_audit_roles_skip_declared_checks_and_shell_grants() {
         assert!(!pre("pwd", &work, &ctx, &caller, "codex", false));
         assert!(!pre(compound, &work, &ctx, &caller, "claude", false));
     }
+
+    // Writable non-readonly git/gh push permitted by guard policy points callers
+    // straight at running it directly instead of claiming outward cards never apply.
+    let mut agy_writer = machine_caller_ctx(&sample_info("producer", true, vec![]), &env);
+    agy_writer.runner = Some("agy".into());
+    let git_msg = diag(&["git", "commit", "-m", "ok"], &work, &ctx, &agy_writer);
+    assert!(
+        git_msg.contains("does not use an outward card"),
+        "{git_msg}"
+    );
+    assert!(
+        git_msg.contains("guard policy permits it without a card"),
+        "{git_msg}"
+    );
+    assert!(
+        git_msg.contains("existing absolute repository path"),
+        "{git_msg}"
+    );
 }

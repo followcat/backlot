@@ -451,7 +451,8 @@ fn pi_three_verdicts_checks_permits_and_role_gates_on_hub() {
     let outside = s.files.join("outside");
     fs::create_dir_all(&outside).unwrap();
 
-    // 1. Read-only -> allow, mutating clean -> ask, hard deny -> deny.
+    // 1. Read-only -> allow, in-worktree clean actor command -> allow,
+    //    outside-worktree / network / env-probe -> ask, hard deny -> deny.
     let ro = invoke_pi(
         &["pi"],
         &env,
@@ -460,11 +461,24 @@ fn pi_three_verdicts_checks_permits_and_role_gates_on_hub() {
     );
     assert_verdict(&ro, "allow", false, "readonly cat");
 
-    let ask = invoke_pi(&["pi"], &env, &work, &bash_payload(&work, "touch new.txt"));
-    assert_verdict(&ask, "ask", true, "editable ask");
+    let in_wt = invoke_pi(&["pi"], &env, &work, &bash_payload(&work, "touch new.txt"));
+    assert_verdict(&in_wt, "allow", false, "in-worktree actor auto-allow");
+
+    let out_touch = format!("touch {}/new.txt", outside.display());
+    for prompt_cmd in [
+        out_touch.as_str(),
+        "curl https://example.com",
+        "ls /tmp",
+        "uv run python -c \"import os; print(sorted(os.environ))\"",
+        "ps eww",
+    ] {
+        let ask = invoke_pi(&["pi"], &env, &work, &bash_payload(&work, prompt_cmd));
+        assert_verdict(&ask, "ask", true, prompt_cmd);
+    }
 
     for bad in [
         "cat .env",
+        "printenv",
         "env > /tmp/leak.txt",
         &format!("echo x > {}/events.jsonl", sdir.display()),
         "sh -c 'env'",
@@ -491,17 +505,26 @@ fn pi_three_verdicts_checks_permits_and_role_gates_on_hub() {
             .contains("PermitAutoAllow")
     );
 
-    for non_exact in ["sh -c 'pytest -q' extra", "sh -c 'pytest -q' && touch evil"] {
+    let non_exact_outside = format!("sh -c 'pytest -q' && touch {}/evil", outside.display());
+    for non_exact in [
+        non_exact_outside.as_str(),
+        "sh -c 'pytest -q' && curl https://example.com",
+    ] {
         let out = invoke_pi(&["pi"], &env, &work, &bash_payload(&work, non_exact));
         assert_verdict(&out, "ask", true, non_exact);
     }
 
-    // 3. Remembered PermitKind::Shell pre-allow + PermitAutoAllow + EventKind::PermitUsed.
+    // 3. Remembered PermitKind::Shell pre-allow still matches first + logs EventKind::PermitUsed.
     assert_verdict(
-        &invoke_pi(&["pi"], &env, &work, &bash_payload(&work, "pytest -q")),
+        &invoke_pi(
+            &["pi"],
+            &env,
+            &work,
+            &bash_payload(&work, &format!("pytest -q > {}/out.log", outside.display())),
+        ),
         "ask",
         true,
-        "before shell permit",
+        "outside redirect asks before permit",
     );
     crate::store::append(&sdir, |_, _| {
         Ok::<_, std::convert::Infallible>(crate::store::Pending {
@@ -548,11 +571,14 @@ fn pi_three_verdicts_checks_permits_and_role_gates_on_hub() {
             &["pi"],
             &env,
             &work,
-            &bash_payload(&work, "pytest -q && touch new.txt"),
+            &bash_payload(
+                &work,
+                &format!("pytest -q && touch {}/new.txt", outside.display()),
+            ),
         ),
         "ask",
         true,
-        "partially uncovered compound",
+        "partially uncovered compound escaping worktree",
     );
     assert_verdict(
         &invoke_pi(

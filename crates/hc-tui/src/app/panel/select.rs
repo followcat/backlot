@@ -11,7 +11,7 @@ impl App {
     /// needs the drawn body's height; pre-first-draw it is zero, and
     /// `rows` reads that as "no constraint" so every block opens.
     pub(crate) fn panel_targets(&self) -> Vec<Target> {
-        let machines = self.panel_summaries();
+        let machines = self.panel_summaries_shared();
         panel::rows_with_width(
             &machines,
             |m| self.machine_stage_running(m),
@@ -163,7 +163,7 @@ impl App {
         ) {
             self.panel.lot_studios_browse = true;
         }
-        let machines = self.panel_summaries();
+        let machines = self.panel_summaries_shared();
         let body_h = self.panel_hits.body.height;
         let mut rows = self.panel_rows_at(&machines, body_h);
         if rows.len() <= 1 {

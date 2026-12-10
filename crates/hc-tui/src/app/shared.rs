@@ -66,6 +66,11 @@ impl App {
             }
             Some(Ok(Outcome::Put { terminal, path })) => self.on_image_put(&terminal, &path),
             Some(Ok(Outcome::Done)) => {}
+            Some(Ok(Outcome::MachineConnected { core }))
+                if self.view.core.as_ref().is_some_and(|c| c.id == core) =>
+            {
+                self.watcher.refresh_machines();
+            }
             Some(Ok(Outcome::Written(written)))
                 if self
                     .view
@@ -225,3 +230,7 @@ impl App {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "machine_connect_refresh_tests.rs"]
+mod machine_connect_refresh_tests;
