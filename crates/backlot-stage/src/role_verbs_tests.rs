@@ -408,6 +408,47 @@ fn parity(role: &str, argv: &[&str]) {
     }
 }
 
+#[test]
+fn role_map_forwards_review_follow_ups_as_a_named_body() {
+    let root = tmp("follow-ups-wire");
+    let body = input(&root, "follow-ups.json", "[{\"id\":\"fu-a\"}]");
+    let argv = [
+        "review",
+        "--task",
+        "t1",
+        "--delivery",
+        "1",
+        "--verdict",
+        "accepted",
+        "--conclusion",
+        "good",
+        "--follow-ups",
+        body.as_str(),
+    ]
+    .map(String::from);
+    let (_, cmd) = crate::args::parse(&argv).unwrap();
+    let action = crate::role_map::to_action(&cmd, Some("t1".into())).unwrap();
+    let value = serde_json::to_value(&action).unwrap();
+    match serde_json::from_value::<RoleAction>(value.clone()).unwrap() {
+        RoleAction::Review { follow_ups, .. } => {
+            let carried = follow_ups.expect("the follow-ups body rides the wire");
+            assert_eq!(carried.text(), std::fs::read_to_string(&body).unwrap());
+            assert!(carried.name().is_some());
+        }
+        other => panic!("{other:?}"),
+    }
+    let mut without = value;
+    without.as_object_mut().unwrap().remove("follow_ups");
+    let parsed: RoleAction = serde_json::from_value(without).unwrap();
+    assert!(matches!(
+        parsed,
+        RoleAction::Review {
+            follow_ups: None,
+            ..
+        }
+    ));
+}
+
 /// A file on the "machine" both sides read: the local CLI and `to_action`
 /// take the same absolute path.
 fn input(root: &Path, name: &str, body: &str) -> String {

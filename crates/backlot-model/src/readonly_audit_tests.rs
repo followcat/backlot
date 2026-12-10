@@ -189,6 +189,7 @@ fn validate_refuses_integrating_audit_task() {
         requirement_version: 1,
         acceptance: "plan/t_next.md".into(),
         dependencies: vec!["t_audit".into()],
+        follow_up_for: None,
     };
     assert!(
         validate(&state, &new_ev("director", child)).is_err(),
@@ -208,6 +209,7 @@ fn validate_refuses_integrating_audit_task() {
             reason: "fix".into(),
             defect: None,
         }],
+        follow_ups: Vec::new(),
         supervised: false,
     };
     assert!(
@@ -224,6 +226,7 @@ fn validate_refuses_integrating_audit_task() {
         conclusion: "clean audit".into(),
         findings: Vec::new(),
         upstream_changes: Vec::new(),
+        follow_ups: Vec::new(),
         supervised: false,
     };
     assert_eq!(validate(&state, &new_ev("director", accept)), Ok(()));

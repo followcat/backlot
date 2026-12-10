@@ -118,6 +118,7 @@ pub fn task_created(id: &str, kind: &str, req: u32) -> EventKind {
         requirement_version: req,
         acceptance: "plan/acceptance.md".into(),
         dependencies: Vec::new(),
+        follow_up_for: None,
     }
 }
 
@@ -161,6 +162,7 @@ pub fn reviewed(task: &str, n: u32, verdict: Verdict, findings: Vec<Finding>) ->
         conclusion: format!("conclusion on {task} d{n}"),
         findings,
         upstream_changes: Vec::new(),
+        follow_ups: Vec::new(),
         supervised: false,
     }
 }
@@ -179,6 +181,7 @@ pub fn reviewed_supervised(
         conclusion: format!("conclusion on {task} d{n}"),
         findings,
         upstream_changes: Vec::new(),
+        follow_ups: Vec::new(),
         supervised: true,
     }
 }

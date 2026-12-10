@@ -261,6 +261,7 @@ fn running_task(dir: &Path) {
             requirement_version: 1,
             acceptance: "plan/a.md".into(),
             dependencies: Vec::new(),
+            follow_up_for: None,
         },
         EventKind::TaskCast {
             task: "t1".into(),

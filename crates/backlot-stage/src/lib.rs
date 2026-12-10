@@ -60,6 +60,7 @@ mod draft;
 mod driver;
 mod exchange_read;
 mod exec_bridge;
+mod follow_up_spawn;
 mod gitcmd;
 mod guard;
 mod guard_git;
@@ -436,6 +437,8 @@ mod field_notes_1203_tests;
 mod finish_guard_tests;
 #[cfg(test)]
 mod finish_sweep_tests;
+#[cfg(test)]
+mod follow_up_spawn_tests;
 #[cfg(test)]
 mod gitcmd_tests;
 #[cfg(test)]

@@ -149,6 +149,7 @@ fn finished_accepted_and_failed() {
         conclusion: "done".into(),
         findings: Vec::new(),
         upstream_changes: Vec::new(),
+        follow_ups: Vec::new(),
         supervised: false,
         seq: 12,
         ts_ms: 0,

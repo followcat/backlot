@@ -7,6 +7,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use backlot_model::event::{default_rework_cap, *};
+use backlot_model::follow_up::FollowUpSpec;
 use backlot_model::state::StudioState;
 use serde::Deserialize;
 
@@ -849,6 +850,7 @@ pub(crate) fn append_task_new(
                 requirement_version: state.requirement_version,
                 acceptance: pf.dest.clone(),
                 dependencies: depends_on,
+                follow_up_for: None,
             },
             by.clone(),
             vec![pf],
@@ -859,6 +861,189 @@ pub(crate) fn append_task_new(
                 by,
                 Vec::new(),
             ));
+        }
+        Ok(out)
+    })
+    .map_err(Fail::from)
+}
+
+/// Read `--follow-ups`: a non-empty JSON array of `FollowUpSpec`s. An explicit
+/// `[]` is a usage error, never an empty payload.
+fn read_follow_ups(path: &Path, flag: &str) -> Result<Vec<FollowUpSpec>, Fail> {
+    let items: Vec<FollowUpSpec> = read_json(path, flag)?;
+    if items.is_empty() {
+        return Err(Fail::usage(format!(
+            "{flag}: array is empty; provide 1 to 3 low-severity items or omit {flag}"
+        )));
+    }
+    Ok(items)
+}
+
+/// Append `task.reviewed` and, on an unsupervised final accept with recorded
+/// follow-ups, the atomic `-fu<n>` spawn — one batch for local CLI and machine
+/// role execution.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn append_review(
+    dir: &Path,
+    caller: &Caller,
+    delivery: u32,
+    verdict: Verdict,
+    conclusion: String,
+    findings: Option<&Path>,
+    upstream_changes: Option<&Path>,
+    follow_ups: Option<&Path>,
+) -> Result<Vec<backlot_model::event::Event>, Fail> {
+    let findings_data: Vec<Finding> = match findings {
+        Some(f) => read_findings(f, "--findings")?,
+        None => Vec::new(),
+    };
+    let upstream_data: Vec<UpstreamChange> = match upstream_changes {
+        Some(f) => read_json(f, "--upstream-changes")?,
+        None => Vec::new(),
+    };
+    let follow_ups_data = match follow_ups {
+        Some(f) => read_follow_ups(f, "--follow-ups")?,
+        None => Vec::new(),
+    };
+    let task = caller.task.clone().unwrap_or_default();
+    let reviewer = caller.role.clone();
+    let by = caller.by();
+    let findings = findings.map(Path::to_path_buf);
+    let upstream_changes = upstream_changes.map(Path::to_path_buf);
+    let follow_ups = follow_ups.map(Path::to_path_buf);
+    let mut keep = None;
+    store::append_many(dir, |state, seq| {
+        let mut files = Vec::new();
+        if let Some(f) = &findings {
+            files.push(copy_to("reports", seq, f, Some("findings")));
+        }
+        if let Some(f) = &upstream_changes {
+            files.push(copy_to("reports", seq, f, Some("upstream")));
+        }
+        if let Some(f) = &follow_ups {
+            files.push(copy_to("reports", seq, f, Some("follow-ups")));
+        }
+        let supervised =
+            backlot_model::supervise::review_should_supervise(state, &task, delivery, verdict);
+        let mut out = vec![pending(
+            EventKind::TaskReviewed {
+                task: task.clone(),
+                delivery,
+                reviewer: reviewer.clone(),
+                verdict,
+                conclusion: conclusion.clone(),
+                findings: findings_data.clone(),
+                upstream_changes: upstream_data.clone(),
+                follow_ups: follow_ups_data.clone(),
+                supervised,
+            },
+            by.clone(),
+            files,
+        )];
+        if verdict == Verdict::Accepted
+            && !supervised
+            && !follow_ups_data.is_empty()
+            && let Some(bt) = state.tasks.get(&task)
+        {
+            let create_seq = seq + out.len() as u64;
+            crate::follow_up_spawn::spawn(
+                &mut keep,
+                &mut out,
+                state,
+                bt,
+                &follow_ups_data,
+                create_seq,
+            )?;
+        }
+        Ok(out)
+    })
+    .map_err(Fail::from)
+}
+
+/// Append `supervision.verdict` and, on a passing audit whose build task still
+/// awaits exactly this review, the merged director + audit `-fu<n>` spawn.
+pub(crate) fn append_verdict(
+    dir: &Path,
+    caller: &Caller,
+    verdict: backlot_model::supervise::AuditVerdict,
+    report: &Path,
+    findings: Option<&Path>,
+    follow_ups: Option<&Path>,
+    usage: Option<backlot_model::event::Usage>,
+) -> Result<Vec<backlot_model::event::Event>, Fail> {
+    must_exist(report, "--report")?;
+    let findings_data: Vec<Finding> = match findings {
+        Some(f) => read_findings(f, "--findings")?,
+        None => Vec::new(),
+    };
+    let follow_ups_data = match follow_ups {
+        Some(f) => read_follow_ups(f, "--follow-ups")?,
+        None => Vec::new(),
+    };
+    let task = caller.task.clone().unwrap_or_default();
+    let by = caller.by();
+    let report = report.to_path_buf();
+    let findings = findings.map(Path::to_path_buf);
+    let follow_ups = follow_ups.map(Path::to_path_buf);
+    let mut keep = None;
+    store::append_many(dir, |state, seq| {
+        let t = state
+            .tasks
+            .get(&task)
+            .ok_or_else(|| Fail::refused(format!("no task '{task}'")))?;
+        if t.audit_for.is_none() {
+            return Err(Fail::refused(format!(
+                "task '{task}' is not a supervision audit task"
+            )));
+        }
+        let mut files = vec![copy_to(
+            "reports",
+            seq,
+            &report,
+            Some(&format!("{task}-verdict")),
+        )];
+        if let Some(f) = &findings {
+            files.push(copy_to(
+                "reports",
+                seq,
+                f,
+                Some(&format!("{task}-verdict-findings")),
+            ));
+        }
+        if let Some(f) = &follow_ups {
+            files.push(copy_to(
+                "reports",
+                seq,
+                f,
+                Some(&format!("{task}-verdict-follow-ups")),
+            ));
+        }
+        let mut out = vec![pending(
+            EventKind::SupervisionVerdict {
+                task: task.clone(),
+                verdict,
+                report: files[0].dest.clone(),
+                findings: findings_data.clone(),
+                follow_ups: follow_ups_data.clone(),
+                usage,
+            },
+            by.clone(),
+            files,
+        )];
+        if verdict == backlot_model::supervise::AuditVerdict::Pass
+            && let Some(target) = t.audit_for.as_ref()
+            && let Some(bt) = state.tasks.get(&target.task)
+            && bt
+                .pending_supervision
+                .as_ref()
+                .is_some_and(|p| p.review_seq == target.review_seq)
+        {
+            let items = crate::follow_up_spawn::merge(
+                crate::follow_up_spawn::director_items(bt, target.review_seq),
+                &follow_ups_data,
+            );
+            let create_seq = seq + out.len() as u64;
+            crate::follow_up_spawn::spawn(&mut keep, &mut out, state, bt, &items, create_seq)?;
         }
         Ok(out)
     })
@@ -1114,6 +1299,7 @@ pub fn build(caller: &Caller, cmd: Cmd, env: &Env, base: &Path) -> Result<Pendin
                         requirement_version: state.requirement_version,
                         acceptance: pf.dest.clone(),
                         dependencies: depends_on,
+                        follow_up_for: None,
                     },
                     by,
                     vec![pf],
@@ -1487,49 +1673,9 @@ pub fn build(caller: &Caller, cmd: Cmd, env: &Env, base: &Path) -> Result<Pendin
                 ))
             }))
         }
-        Cmd::Review {
-            delivery,
-            verdict,
-            conclusion,
-            findings,
-            upstream_changes,
-        } => {
-            let findings_data: Vec<Finding> = match &findings {
-                Some(f) => read_findings(f, "--findings")?,
-                None => Vec::new(),
-            };
-            let upstream_data: Vec<UpstreamChange> = match &upstream_changes {
-                Some(f) => read_json(f, "--upstream-changes")?,
-                None => Vec::new(),
-            };
-            let task = caller.task.clone().unwrap_or_default();
-            let reviewer = caller.role.clone();
-            Ok(Box::new(move |state, seq| {
-                let mut files = Vec::new();
-                if let Some(f) = findings {
-                    files.push(copy_to("reports", seq, &f, Some("findings")));
-                }
-                if let Some(f) = upstream_changes {
-                    files.push(copy_to("reports", seq, &f, Some("upstream")));
-                }
-                let supervised =
-                    backlot_model::supervise::review_should_supervise(state, &task, delivery, verdict);
-                Ok(pending(
-                    EventKind::TaskReviewed {
-                        task,
-                        delivery,
-                        reviewer,
-                        verdict,
-                        conclusion,
-                        findings: findings_data,
-                        upstream_changes: upstream_data,
-                        supervised,
-                    },
-                    by,
-                    files,
-                ))
-            }))
-        }
+        Cmd::Review { .. } | Cmd::Verdict { .. } => Err(Fail::refused(
+            "review and verdict append through commands::append_review and commands::append_verdict",
+        )),
         Cmd::Finding { delivery, findings } => {
             let findings_data: Vec<Finding> = read_findings(&findings, "--findings")?;
             let task = caller.task.clone().unwrap_or_default();
@@ -1543,55 +1689,6 @@ pub fn build(caller: &Caller, cmd: Cmd, env: &Env, base: &Path) -> Result<Pendin
                     },
                     by,
                     vec![pf],
-                ))
-            }))
-        }
-        Cmd::Verdict {
-            verdict,
-            report,
-            findings,
-            usage,
-        } => {
-            must_exist(&report, "--report")?;
-            let findings_data: Vec<Finding> = match &findings {
-                Some(f) => read_findings(f, "--findings")?,
-                None => Vec::new(),
-            };
-            let task = caller.task.clone().unwrap_or_default();
-            Ok(Box::new(move |state, seq| {
-                let t = state
-                    .tasks
-                    .get(&task)
-                    .ok_or_else(|| Fail::refused(format!("no task '{task}'")))?;
-                if t.audit_for.is_none() {
-                    return Err(Fail::refused(format!(
-                        "task '{task}' is not a supervision audit task"
-                    )));
-                }
-                let mut files = vec![copy_to(
-                    "reports",
-                    seq,
-                    &report,
-                    Some(&format!("{task}-verdict")),
-                )];
-                if let Some(f) = findings {
-                    files.push(copy_to(
-                        "reports",
-                        seq,
-                        &f,
-                        Some(&format!("{task}-verdict-findings")),
-                    ));
-                }
-                Ok(pending(
-                    EventKind::SupervisionVerdict {
-                        task,
-                        verdict,
-                        report: files[0].dest.clone(),
-                        findings: findings_data,
-                        usage,
-                    },
-                    by,
-                    files,
                 ))
             }))
         }

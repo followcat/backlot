@@ -155,6 +155,7 @@ fn setup_studio(dir: &std::path::Path, limit_s: u32) {
             acceptance: "plan/a.md".into(),
             requirement_version: 1,
             dependencies: Vec::new(),
+            follow_up_for: None,
         },
         EventKind::TaskCast {
             task: "t1".into(),
@@ -847,6 +848,7 @@ async fn long_job_candidate_stalls_at_10x_stall_limit_while_default_stalls_at_1x
             acceptance: "plan/a.md".into(),
             requirement_version: 1,
             dependencies: Vec::new(),
+            follow_up_for: None,
         },
         EventKind::TaskCast {
             task: "t1".into(),
@@ -871,6 +873,7 @@ async fn long_job_candidate_stalls_at_10x_stall_limit_while_default_stalls_at_1x
             acceptance: "plan/b.md".into(),
             requirement_version: 1,
             dependencies: Vec::new(),
+            follow_up_for: None,
         },
         EventKind::TaskCast {
             task: "t2".into(),

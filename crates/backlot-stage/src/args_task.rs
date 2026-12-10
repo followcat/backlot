@@ -661,6 +661,7 @@ pub(crate) fn review(common: &mut Common, it: &mut It) -> Result<(Common, Cmd), 
     let mut conclusion = None;
     let mut findings = None;
     let mut upstream = None;
+    let mut follow_ups = None;
     while let Some(arg) = it.next() {
         if arg == "-h" || arg == "--help" {
             return Ok((std::mem::take(common), Cmd::Help(U_REVIEW)));
@@ -711,6 +712,10 @@ pub(crate) fn review(common: &mut Common, it: &mut It) -> Result<(Common, Cmd), 
             _ if eq(&arg, "--upstream-changes").is_some() => {
                 upstream = eq(&arg, "--upstream-changes").map(PathBuf::from)
             }
+            "--follow-ups" => follow_ups = Some(PathBuf::from(it.value("--follow-ups", U_REVIEW)?)),
+            _ if eq(&arg, "--follow-ups").is_some() => {
+                follow_ups = eq(&arg, "--follow-ups").map(PathBuf::from)
+            }
             _ => return Err(usage(format!("unexpected argument '{arg}'"), U_REVIEW)),
         }
     }
@@ -722,6 +727,7 @@ pub(crate) fn review(common: &mut Common, it: &mut It) -> Result<(Common, Cmd), 
             conclusion: conclusion.ok_or_else(|| usage("missing --conclusion", U_REVIEW))?,
             findings,
             upstream_changes: upstream,
+            follow_ups,
         },
     ))
 }
@@ -998,11 +1004,12 @@ pub(crate) fn permit_revoke(common: &mut Common, it: &mut It) -> Result<(Common,
     ))
 }
 
-/// `verdict [--task <id>] --verdict pass|changes-requested --report <f|-> [--findings <file.json>]`.
+/// `verdict [--task <id>] --verdict pass|changes-requested --report <f|-> [--findings <file.json>] [--follow-ups <file.json>]`.
 pub(crate) fn verdict(common: &mut Common, it: &mut It) -> Result<(Common, Cmd), Fail> {
     let mut verdict = None;
     let mut report = None;
     let mut findings = None;
+    let mut follow_ups = None;
     let mut use_report = backlot_model::event::Usage::default();
     while let Some(arg) = it.next() {
         if arg == "-h" || arg == "--help" {
@@ -1032,6 +1039,12 @@ pub(crate) fn verdict(common: &mut Common, it: &mut It) -> Result<(Common, Cmd),
             _ if eq(&arg, "--findings").is_some() => {
                 findings = eq(&arg, "--findings").map(PathBuf::from)
             }
+            "--follow-ups" => {
+                follow_ups = Some(PathBuf::from(it.value("--follow-ups", U_VERDICT)?))
+            }
+            _ if eq(&arg, "--follow-ups").is_some() => {
+                follow_ups = eq(&arg, "--follow-ups").map(PathBuf::from)
+            }
             _ if usage_flag(it, &arg, "--tokens-in", &mut use_report.input_tokens)? => {}
             _ if usage_flag(it, &arg, "--tokens-out", &mut use_report.output_tokens)? => {}
             _ if usage_flag(
@@ -1050,6 +1063,7 @@ pub(crate) fn verdict(common: &mut Common, it: &mut It) -> Result<(Common, Cmd),
             verdict: verdict.ok_or_else(|| usage("missing --verdict", U_VERDICT))?,
             report: report.ok_or_else(|| usage("missing --report", U_VERDICT))?,
             findings,
+            follow_ups,
             usage: (!use_report.is_empty()).then_some(use_report),
         },
     ))

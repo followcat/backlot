@@ -80,6 +80,7 @@ fn state_with_task() -> StudioState {
             actor_started_ms: None,
             supervised: false,
             audit_for: None,
+            follow_up_for: None,
             pending_supervision: None,
             latest_supervision: None,
             supervision_events: Vec::new(),
@@ -1796,7 +1797,7 @@ fn design_gate_off_omits_design_section_byte_identically() {
         (
             RoleKind::Director,
             "director",
-            13157usize,
+            14021usize,
             "`--false-positive` if the alarm was false).\n",
         ),
     ] {
@@ -2559,12 +2560,11 @@ fn s7_1b_prompts_and_skill_encode_a_and_b_rules_without_unshipped_flags() {
         ("actor.md", actor),
         ("SKILL.md", skill),
     ] {
-        for forbidden in ["--follow-ups", "check-run --"] {
-            assert!(
-                !doc.contains(forbidden),
-                "{name} contains unshipped CLI flag `{forbidden}`"
-            );
-        }
+        let forbidden = "check-run --";
+        assert!(
+            !doc.contains(forbidden),
+            "{name} contains unshipped CLI flag `{forbidden}`"
+        );
     }
 }
 
@@ -2591,8 +2591,36 @@ fn s7_3c_prompts_and_skill_encode_e_and_f_rules() {
         ] {
             assert!(doc.contains(want), "{name} misses `{want}`");
         }
-        for forbidden in ["BACKLOT_SCRATCH_DIR", "--follow-ups", "check-run --"] {
+        for forbidden in ["BACKLOT_SCRATCH_DIR", "check-run --"] {
             assert!(!doc.contains(forbidden), "{name} contains `{forbidden}`");
         }
+    }
+}
+
+/// S7-5b Direction C: the director and the auditor both learn
+/// `--follow-ups`, while the audit brief keeps director items hidden.
+#[test]
+fn s7_5b_prompts_and_skill_document_accept_with_follow_ups() {
+    let audit = include_str!("../prompts/supervisor_audit.md");
+    let director = template(RoleKind::Director);
+    let skill = include_str!("../../../skills/backlot/SKILL.md");
+    for (name, doc) in [
+        ("supervisor_audit.md", audit),
+        ("director.md", director),
+        ("SKILL.md", skill),
+    ] {
+        assert!(
+            doc.contains("--follow-ups <file>"),
+            "{name} misses the flag"
+        );
+    }
+    for want in ["hidden from this brief", "never inspect or reconstruct"] {
+        assert!(audit.contains(want), "supervisor_audit.md misses {want}");
+    }
+    for want in ["medium` or `high`", "`<task>-fu<n>`", "studio finish"] {
+        assert!(director.contains(want), "director.md misses {want}");
+    }
+    for want in ["Accept with follow-ups", "final acceptance"] {
+        assert!(skill.contains(want), "SKILL.md misses {want}");
     }
 }

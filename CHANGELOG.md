@@ -10,6 +10,14 @@ records backlot's own releases; for the hc-tui releases selectively merged in
 
 ## Unreleased
 
+### Added
+
+- Support optional `--follow-ups` specs on accepted reviews and passing supervision verdicts (`follow_up.rs`, `role_wire.rs`, `follow_up_spawn.rs`): additive ledger fields (`LEDGER_VERSION = 1`) with reader-first `Unknown` tolerance, four write-time validation gates (declared checks, low severity only, known category, and bounded unique item/file metadata), anti-anchoring hiding of director follow-up items from audit briefs, and atomic low-priority `<task>-fu<n>` task spawning via `store::append_many` on final accept (unsupervised, passing supervised, or skipped supervision).
+
+### Changed
+
+- Update `director.md`, `supervisor_audit.md`, and `skills/backlot/SKILL.md` to document `--follow-ups` acceptance rules, hidden director items, and spawned low-priority follow-up tasks.
+
 ## 0.6.55 — 2026-12-10
 
 ### Added

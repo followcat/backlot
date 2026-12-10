@@ -46,6 +46,7 @@ fn task(id: &str) -> EventKind {
         requirement_version: 1,
         acceptance: format!("tasks/{id}/acceptance.md"),
         dependencies: vec![],
+        follow_up_for: None,
     }
 }
 
@@ -82,6 +83,7 @@ fn reviewed(id: &str, n: u32, verdict: Verdict) -> EventKind {
         conclusion: format!("{id} d{n}"),
         findings: vec![],
         upstream_changes: vec![],
+        follow_ups: vec![],
         supervised: false,
     }
 }

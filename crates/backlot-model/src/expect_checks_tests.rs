@@ -132,6 +132,7 @@ fn expect_failed_keeps_exit_code_zero_and_refuses_accepted_review() {
             conclusion: "clean".into(),
             findings: Vec::new(),
             upstream_changes: Vec::new(),
+            follow_ups: Vec::new(),
             supervised: false,
         },
     );

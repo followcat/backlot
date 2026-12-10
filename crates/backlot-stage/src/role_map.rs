@@ -234,6 +234,7 @@ pub fn to_action(cmd: &Cmd, task: Option<String>) -> Result<RoleAction, Fail> {
             conclusion,
             findings,
             upstream_changes,
+            follow_ups,
         } => RoleAction::Review {
             task,
             delivery: *delivery,
@@ -247,6 +248,10 @@ pub fn to_action(cmd: &Cmd, task: Option<String>) -> Result<RoleAction, Fail> {
                 Some(f) => Some(read_named(f, "--upstream-changes")?),
                 None => None,
             },
+            follow_ups: match follow_ups {
+                Some(f) => Some(read_named(f, "--follow-ups")?),
+                None => None,
+            },
         },
         Cmd::Finding { delivery, findings } => RoleAction::Finding {
             task,
@@ -257,6 +262,7 @@ pub fn to_action(cmd: &Cmd, task: Option<String>) -> Result<RoleAction, Fail> {
             verdict,
             report,
             findings,
+            follow_ups,
             usage,
         } => RoleAction::Verdict {
             task,
@@ -264,6 +270,10 @@ pub fn to_action(cmd: &Cmd, task: Option<String>) -> Result<RoleAction, Fail> {
             report: read_named(report, "--report")?,
             findings: match findings {
                 Some(f) => Some(read_named(f, "--findings")?),
+                None => None,
+            },
+            follow_ups: match follow_ups {
+                Some(f) => Some(read_named(f, "--follow-ups")?),
                 None => None,
             },
             usage: usage.clone(),

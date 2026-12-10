@@ -195,6 +195,7 @@ fn setup_studio(dir: &Path, producer_runner: &str, actor_runner: &str) {
             requirement_version: 1,
             acceptance: "plan/a.md".into(),
             dependencies: Vec::new(),
+            follow_up_for: None,
         },
     );
     append(

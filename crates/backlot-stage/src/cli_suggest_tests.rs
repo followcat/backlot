@@ -119,6 +119,7 @@ fn seed_tasks(scratch: &Scratch, kind: &str, n: usize, start: usize) {
                 requirement_version: 1,
                 acceptance: "plan/acceptance.md".into(),
                 dependencies: Vec::new(),
+                follow_up_for: None,
             },
             EventKind::TaskCast {
                 task: t.clone(),
@@ -146,6 +147,7 @@ fn seed_tasks(scratch: &Scratch, kind: &str, n: usize, start: usize) {
                 conclusion: "ok".into(),
                 findings: Vec::new(),
                 upstream_changes: Vec::new(),
+                follow_ups: Vec::new(),
                 supervised: false,
             },
         ] {
@@ -280,6 +282,7 @@ fn cast_suggest_matches_across_runner_versions() {
             requirement_version: 1,
             acceptance: "a.md".into(),
             dependencies: Vec::new(),
+            follow_up_for: None,
         },
         EventKind::TaskCast {
             task: "t1".into(),
@@ -307,6 +310,7 @@ fn cast_suggest_matches_across_runner_versions() {
             conclusion: "ok".into(),
             findings: Vec::new(),
             upstream_changes: Vec::new(),
+            follow_ups: Vec::new(),
             supervised: false,
         },
     ] {
