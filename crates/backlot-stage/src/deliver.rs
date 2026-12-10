@@ -639,6 +639,7 @@ impl Stage {
             .await?;
         let machine_name = state.studio.as_ref().and_then(|s| s.machine.as_deref());
         if self.is_machine_down(machine_name) {
+            self.clear_coalesce_deadlines(studio);
             return Ok(());
         }
         // An actor's prompt waiting on a director who cannot answer is
@@ -688,6 +689,7 @@ impl Stage {
                 )
                 .await?
             else {
+                self.clear_coalesce_deadlines(studio);
                 return Ok(());
             };
             c.body = body;
@@ -741,6 +743,7 @@ impl Stage {
                 )
                 .await?
             else {
+                self.clear_coalesce_deadlines(studio);
                 return Ok(());
             };
             let dest = format!("messages/{}-{}.md", n.source_seq, n.label);

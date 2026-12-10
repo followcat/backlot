@@ -268,3 +268,186 @@ fn a_body_is_given_the_footer_at_most_once() {
     assert!(got.starts_with("# owed\n\nbody\n\n"), "{got}");
     assert!(got.contains(HEADER_PREFIX), "{got}");
 }
+
+fn supervised_studio_event() -> backlot_model::EventKind {
+    let mut kind = backlot_model::testkit::studio_kind();
+    if let backlot_model::event::EventKind::StudioCreated { roles, .. } = &mut kind {
+        roles.supervisor = Some(backlot_model::event::SupervisorConfig {
+            actor: backlot_model::testkit::actor("sup"),
+            consult_cap: 2,
+            review: Default::default(),
+        });
+    }
+    kind
+}
+
+fn replay_seq(events: Vec<backlot_model::Event>) -> StudioState {
+    let mut state = StudioState::default();
+    for event in events {
+        backlot_model::state::apply(&mut state, &event);
+    }
+    state
+}
+
+#[test]
+fn changed_since_includes_task_with_new_cast_only() {
+    use backlot_model::testkit::{cast, ev, task_created};
+
+    let mut state = replay_seq(vec![
+        ev(1, "producer", supervised_studio_event()),
+        ev(2, "director", task_created("t1", "feature", 1)),
+        ev(3, "director", cast("t1", "actor-a", "fit")),
+    ]);
+    state.role_stage_touch_seq.insert("director".into(), 2);
+    let t1 = state.tasks.get("t1").unwrap();
+    assert!(t1.created_seq <= 2 && t1.closed_seq.is_none());
+    assert!(
+        t1.deliveries.is_empty()
+            && t1.reviews.is_empty()
+            && t1.checked.is_empty()
+            && t1.state_changes.is_empty()
+    );
+    assert!(t1.casts.iter().any(|c| c.seq > 2));
+
+    let digest = wake_digest::render(&state, None, "director");
+    assert!(digest.contains("task t1"), "{digest}");
+}
+
+#[test]
+fn changed_since_includes_task_with_new_supervision_event_only() {
+    use backlot_model::event::{EventKind, Verdict};
+    use backlot_model::supervise::AuditVerdict;
+    use backlot_model::testkit::{cast, delivered, ev, task_created};
+
+    let mut state = replay_seq(vec![
+        ev(1, "producer", supervised_studio_event()),
+        ev(2, "director", task_created("t1", "feature", 1)),
+        ev(3, "director", cast("t1", "actor-a", "fit")),
+        ev(4, "actor-t1-c1", delivered("t1", 1, "done", 1)),
+        ev(
+            5,
+            "director",
+            EventKind::TaskReviewed {
+                task: "t1".into(),
+                delivery: 1,
+                reviewer: "director".into(),
+                verdict: Verdict::Accepted,
+                conclusion: "ok".into(),
+                findings: Vec::new(),
+                upstream_changes: Vec::new(),
+                supervised: true,
+            },
+        ),
+        ev(6, "director", task_created("t2", "audit", 1)),
+        ev(7, "director", cast("t2", "actor-a", "audit")),
+        ev(
+            8,
+            "stage",
+            EventKind::SupervisionStarted {
+                task: "t1".into(),
+                delivery: 1,
+                review_seq: 5,
+                audit_task: "t2".into(),
+            },
+        ),
+        ev(
+            9,
+            "actor-t2-c1",
+            EventKind::SupervisionVerdict {
+                task: "t2".into(),
+                verdict: AuditVerdict::ChangesRequested,
+                report: "fix issue".into(),
+                findings: Vec::new(),
+                usage: None,
+            },
+        ),
+    ]);
+    state.role_stage_touch_seq.insert("director".into(), 8);
+    let t1 = state.tasks.get("t1").unwrap();
+    assert!(t1.created_seq <= 8 && t1.closed_seq.is_none());
+    assert!(t1.deliveries.iter().all(|d| d.seq <= 8));
+    assert!(t1.reviews.iter().all(|r| r.seq <= 8));
+    assert!(t1.checked.is_empty() && t1.state_changes.is_empty());
+    assert!(t1.casts.iter().all(|c| c.seq <= 8));
+    assert!(t1.supervision_events.iter().any(|s| s.seq > 8));
+
+    let digest = wake_digest::render(&state, None, "director");
+    assert!(digest.contains("task t1"), "{digest}");
+}
+
+#[test]
+fn changed_since_includes_task_with_new_audit_verdict_only() {
+    use backlot_model::event::{EventKind, Verdict};
+    use backlot_model::supervise::AuditVerdict;
+    use backlot_model::testkit::{cast, delivered, ev, task_created};
+
+    let mut state = replay_seq(vec![
+        ev(1, "producer", supervised_studio_event()),
+        ev(2, "director", task_created("t1", "feature", 1)),
+        ev(3, "director", cast("t1", "actor-a", "fit")),
+        ev(4, "actor-t1-c1", delivered("t1", 1, "done", 1)),
+        ev(
+            5,
+            "director",
+            EventKind::TaskReviewed {
+                task: "t1".into(),
+                delivery: 1,
+                reviewer: "director".into(),
+                verdict: Verdict::Accepted,
+                conclusion: "ok".into(),
+                findings: Vec::new(),
+                upstream_changes: Vec::new(),
+                supervised: true,
+            },
+        ),
+        ev(6, "director", task_created("t2", "audit", 1)),
+        ev(7, "director", cast("t2", "actor-a", "audit")),
+        ev(
+            8,
+            "stage",
+            EventKind::SupervisionStarted {
+                task: "t1".into(),
+                delivery: 1,
+                review_seq: 5,
+                audit_task: "t2".into(),
+            },
+        ),
+        ev(
+            9,
+            "actor-t2-c1",
+            EventKind::SupervisionVerdict {
+                task: "t2".into(),
+                verdict: AuditVerdict::ChangesRequested,
+                report: "fix issue".into(),
+                findings: Vec::new(),
+                usage: None,
+            },
+        ),
+        ev(
+            10,
+            "actor-t2-c1",
+            EventKind::SupervisionVerdict {
+                task: "t2".into(),
+                verdict: AuditVerdict::Pass,
+                report: "clean".into(),
+                findings: Vec::new(),
+                usage: None,
+            },
+        ),
+    ]);
+    state.role_stage_touch_seq.insert("director".into(), 9);
+    let t2 = state.tasks.get("t2").unwrap();
+    assert!(t2.created_seq <= 9 && t2.closed_seq == Some(9));
+    assert!(
+        t2.deliveries.is_empty()
+            && t2.reviews.is_empty()
+            && t2.checked.is_empty()
+            && t2.state_changes.is_empty()
+            && t2.supervision_events.is_empty()
+    );
+    assert!(t2.casts.iter().all(|c| c.seq <= 9));
+    assert!(t2.audit_verdicts.iter().any(|v| v.seq > 9));
+
+    let digest = wake_digest::render(&state, None, "director");
+    assert!(digest.contains("task t2"), "{digest}");
+}

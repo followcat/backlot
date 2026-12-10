@@ -856,3 +856,435 @@ async fn a_vanished_studio_loses_its_deadline_in_the_bulk_prune() {
         "a vanished studio drops its deadlines"
     );
 }
+
+fn seed_machine_studio(
+    dir: &Path,
+    machine: &str,
+    worker: &str,
+    supervisor: bool,
+) -> backlot_model::event::Candidate {
+    use backlot_model::event::{EventBy, EventKind, NewEvent, SupervisorConfig};
+    use backlot_model::testkit::{actor, studio_on_machine};
+
+    std::fs::create_dir_all(dir).unwrap();
+    let mut created = studio_on_machine(machine);
+    if supervisor && let EventKind::StudioCreated { roles, .. } = &mut created {
+        roles.supervisor = Some(SupervisorConfig {
+            actor: actor("sup"),
+            consult_cap: 2,
+            review: Default::default(),
+        });
+    }
+    let cand = match &created {
+        EventKind::StudioCreated { candidates, .. } => candidates[0].clone(),
+        _ => unreachable!(),
+    };
+    store::append(dir, |_, _| {
+        Ok::<_, std::convert::Infallible>(Pending {
+            event: NewEvent::new(EventBy::role("producer"), created),
+            files: Vec::new(),
+        })
+    })
+    .unwrap();
+    store::append(dir, |_, _| {
+        Ok::<_, std::convert::Infallible>(Pending {
+            event: NewEvent::new(
+                EventBy::role("stage"),
+                EventKind::StudioWorker {
+                    path: worker.into(),
+                },
+            ),
+            files: Vec::new(),
+        })
+    })
+    .unwrap();
+    store::append(dir, |_, _| {
+        Ok::<_, std::convert::Infallible>(Pending {
+            event: NewEvent::new(
+                EventBy::role("producer"),
+                EventKind::ReqVersion {
+                    version: 1,
+                    file: "req/v1.md".into(),
+                    summary: "v1".into(),
+                },
+            ),
+            files: Vec::new(),
+        })
+    })
+    .unwrap();
+    cand
+}
+
+fn append_cast(dir: &Path, task: &str, cand: &backlot_model::event::Candidate, ts_ms: u64) {
+    use backlot_model::event::{ActorIdentity, EventBy, EventKind, NewEvent};
+
+    store::append_at(dir, Some(ts_ms), |_, _, _| {
+        Ok::<_, std::convert::Infallible>(Pending {
+            event: NewEvent::new(
+                EventBy::role("director"),
+                EventKind::TaskCast {
+                    task: task.into(),
+                    candidate: cand.name.clone(),
+                    actor: ActorIdentity {
+                        runner: cand.runner.clone(),
+                        runner_version: cand.runner_version.clone(),
+                        model: cand.model.clone(),
+                        effort: cand.effort.clone(),
+                        permission_profile: cand.permission_profile.clone(),
+                    },
+                    reason: "fit".into(),
+                    tier_override: false,
+                    priority: None,
+                },
+            ),
+            files: Vec::new(),
+        })
+    })
+    .unwrap();
+}
+
+fn append_role_started_at(dir: &Path, role: &str, term: &str, ts_ms: u64) {
+    use backlot_model::event::{EventBy, EventKind, NewEvent};
+    use backlot_model::testkit::actor;
+
+    store::append_at(dir, Some(ts_ms), |_, _, _| {
+        Ok::<_, std::convert::Infallible>(Pending {
+            event: NewEvent::new(
+                EventBy::role("stage"),
+                EventKind::RoleStarted {
+                    role: role.into(),
+                    terminal: Some(term.into()),
+                    actor: Some(actor(role)),
+                    session_id: Some(format!("ses-{role}")),
+                    reason: None,
+                    prompt_hash: None,
+                },
+            ),
+            files: Vec::new(),
+        })
+    })
+    .unwrap();
+}
+
+fn append_attention_file(dir: &Path, role: &str, reason: &str, ts_ms: u64) -> u64 {
+    use backlot_model::event::{EventBy, EventKind, NewEvent};
+
+    let seq = store::append_at(dir, Some(ts_ms), |_, _, _| {
+        Ok::<_, std::convert::Infallible>(Pending {
+            event: NewEvent::new(
+                EventBy::role("stage"),
+                EventKind::AttentionRaised {
+                    role: role.into(),
+                    reason: reason.into(),
+                    detail: "test detail".into(),
+                    needs_user: false,
+                    account: None,
+                    reset_at_ms: None,
+                },
+            ),
+            files: Vec::new(),
+        })
+    })
+    .unwrap()
+    .seq;
+    std::fs::create_dir_all(dir.join("attention")).unwrap();
+    std::fs::write(dir.join(format!("attention/{seq}.txt")), "screen\n").unwrap();
+    seq
+}
+
+fn machine_inventory(studio_name: &str, machine: &str, roles: &[&str]) -> crate::daemon::Inventory {
+    let mut inv = crate::daemon::Inventory::default();
+    inv.machines.push(hc_proto::machine::MachineView {
+        name: machine.into(),
+        target: machine.into(),
+        id: format!("id-{machine}"),
+        host: machine.into(),
+        hostname: None,
+        version: "0.0".into(),
+        state: "connected".into(),
+        session: None,
+        since_ms: None,
+        temporary: false,
+        via: false,
+        why: None,
+    });
+    for role in roles {
+        let term = crate::reconcile::terminal_name(studio_name, role).unwrap();
+        let mut labels = std::collections::BTreeMap::new();
+        labels.insert("backlot.studio".into(), studio_name.into());
+        labels.insert("backlot.role".into(), (*role).into());
+        inv.terms.push(crate::reconcile::LiveTerminal {
+            name: term.clone(),
+            address: term,
+            created_ms: 1,
+            argv: vec!["fake".into()],
+            cwd: "/home/user/worker/acme-shop".into(),
+            labels,
+            status: Some(hc_proto::terminal::Status {
+                state: "idle".into(),
+                msg: "waiting".into(),
+                ..Default::default()
+            }),
+            waiting_for_person: false,
+            activity_revision: None,
+            pid: None,
+        });
+    }
+    inv
+}
+
+fn ok_exec_bridge() -> crate::remote_git::ExecBridge {
+    std::sync::Arc::new(|_| {
+        Ok(hc_proto::exec::ExecResult {
+            stdout: String::new(),
+            stderr: String::new(),
+            code: Some(0),
+            signal: None,
+            timed_out: false,
+            truncated: false,
+            ms: 1,
+        })
+    })
+}
+
+fn unavailable_files_bridge() -> crate::remote_git::FileBridge {
+    std::sync::Arc::new(|_| {
+        Err(crate::remote_git::ExecError::Unavailable(
+            "host-b line down".into(),
+        ))
+    })
+}
+
+#[tokio::test]
+async fn early_machine_down_before_mirror_clears_coalesce_deadlines() {
+    let dir = tmp("down-entry");
+    let started_ms = crate::live::now_ms();
+    seed_machine_studio(&dir, "host-b", "/home/user/worker/acme-shop", false);
+    started(&dir, "writer", started_ms);
+    let state = store::load_state(&dir).unwrap();
+    let (stage, _sends) = stage_and_sends().await;
+    let now = started_ms + 1_000;
+    stage
+        .coalesce_deadlines
+        .borrow_mut()
+        .insert(("acme-shop".into(), "writer".into()), now + 5_000);
+    stage.mark_machine_down(Some("host-b"), now);
+
+    stage
+        .deliver("acme-shop", &dir, &state, &live_writer(), now)
+        .await
+        .unwrap();
+    assert!(
+        stage.next_coalesce_wait(now).is_none(),
+        "machine-down early return at deliver entry must clear coalesce deadlines"
+    );
+}
+
+#[tokio::test]
+async fn machine_down_mirroring_trouble_clears_coalesce_deadlines() {
+    let dir = tmp("down-trouble");
+    let started_ms = crate::live::now_ms();
+    seed_machine_studio(&dir, "host-b", "/home/user/worker/studio", true);
+    started(&dir, "director", started_ms);
+    started(&dir, "writer", started_ms);
+    append_attention_file(&dir, "director", backlot_model::event::STALLED, started_ms);
+    let state = store::load_state(&dir).unwrap();
+    let (mut stage, _sends) = stage_and_sends().await;
+    stage.exec_bridge = ok_exec_bridge();
+    stage.files_bridge = unavailable_files_bridge();
+    let now = started_ms + 1_000;
+    stage
+        .coalesce_deadlines
+        .borrow_mut()
+        .insert(("acme-shop".into(), "writer".into()), now + 5_000);
+
+    stage
+        .deliver("acme-shop", &dir, &state, &live_writer(), now)
+        .await
+        .unwrap();
+    assert!(stage.is_machine_down(Some("host-b")));
+    assert!(
+        stage.next_coalesce_wait(now).is_none(),
+        "machine-down during trouble body mirror must clear coalesce deadlines"
+    );
+}
+
+#[tokio::test]
+async fn machine_down_mirroring_notice_clears_coalesce_deadlines() {
+    let dir = tmp("down-notice");
+    let started_ms = crate::live::now_ms();
+    let cand = seed_machine_studio(&dir, "host-b", "/home/user/worker/studio", false);
+    started(&dir, "director", started_ms);
+    started(&dir, "writer", started_ms);
+    {
+        use backlot_model::event::{EventBy, NewEvent};
+        use backlot_model::testkit::task_created;
+        store::append_at(&dir, Some(started_ms), |_, _, _| {
+            Ok::<_, std::convert::Infallible>(Pending {
+                event: NewEvent::new(EventBy::role("director"), task_created("t1", "feature", 1)),
+                files: Vec::new(),
+            })
+        })
+        .unwrap();
+        append_cast(&dir, "t1", &cand, started_ms);
+    }
+    started(&dir, "actor-t1-c1", started_ms);
+    append_attention_file(
+        &dir,
+        "actor-t1-c1",
+        backlot_model::event::PERMISSION_PROMPT,
+        started_ms,
+    );
+    let state = store::load_state(&dir).unwrap();
+    let (mut stage, _sends) = stage_and_sends().await;
+    stage.exec_bridge = ok_exec_bridge();
+    stage.files_bridge = unavailable_files_bridge();
+    let now = started_ms + 1_000;
+    stage
+        .coalesce_deadlines
+        .borrow_mut()
+        .insert(("acme-shop".into(), "writer".into()), now + 5_000);
+
+    stage
+        .deliver("acme-shop", &dir, &state, &live_writer(), now)
+        .await
+        .unwrap();
+    assert!(stage.is_machine_down(Some("host-b")));
+    assert!(
+        stage.next_coalesce_wait(now).is_none(),
+        "machine-down during notice body mirror must clear coalesce deadlines"
+    );
+}
+
+#[tokio::test]
+async fn tick_clears_coalesce_deadline_when_deliver_marks_machine_down() {
+    use backlot_model::event::{EventBy, NewEvent};
+    use backlot_model::testkit::task_created;
+
+    let root = tmp("tick-down");
+    let (mut stage, _sends) = stage_and_sends().await;
+    stage.base = root.to_path_buf();
+    stage.state_dir = root.to_string_lossy().into_owned();
+    stage.exec_bridge = ok_exec_bridge();
+    stage.files_bridge = unavailable_files_bridge();
+    let dir = store::studio_dir(&stage.base, "acme-shop");
+    let now = crate::live::now_ms();
+    let cand = seed_machine_studio(&dir, "host-b", "/home/user/worker/studio", false);
+    for role in ["producer", "director"] {
+        let term = crate::reconcile::terminal_name("acme-shop", role).unwrap();
+        append_role_started_at(&dir, role, &term, now);
+    }
+    store::append_at(&dir, Some(now), |_, _, _| {
+        Ok::<_, std::convert::Infallible>(Pending {
+            event: NewEvent::new(EventBy::role("director"), task_created("t1", "feature", 1)),
+            files: Vec::new(),
+        })
+    })
+    .unwrap();
+    append_cast(&dir, "t1", &cand, now);
+    let actor_term = crate::reconcile::terminal_name("acme-shop", "actor-t1-c1").unwrap();
+    append_role_started_at(&dir, "actor-t1-c1", &actor_term, now);
+    append_attention_file(
+        &dir,
+        "actor-t1-c1",
+        backlot_model::event::PERMISSION_PROMPT,
+        now,
+    );
+    let inv = machine_inventory(
+        "acme-shop",
+        "host-b",
+        &["producer", "director", "actor-t1-c1"],
+    );
+    for r in ["producer", "director", "actor-t1-c1"] {
+        stage
+            .work_looked
+            .borrow_mut()
+            .insert(("acme-shop".into(), r.into()), now);
+    }
+    stage
+        .coalesce_deadlines
+        .borrow_mut()
+        .insert(("acme-shop".into(), "director".into()), now + 5_000);
+
+    stage.tick_at(&inv, now).await.unwrap();
+    assert!(stage.is_machine_down(Some("host-b")));
+    assert!(
+        stage.next_coalesce_wait(now).is_none(),
+        "tick_at must drop deadlines when deliver observes machine down"
+    );
+}
+
+#[tokio::test]
+async fn tick_clears_coalesce_deadline_when_ledger_disappears_during_deliver() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    let root = tmp("tick-vanished");
+    let (mut stage, _sends) = stage_and_sends().await;
+    stage.base = root.to_path_buf();
+    stage.state_dir = root.to_string_lossy().into_owned();
+    stage.exec_bridge = ok_exec_bridge();
+    let dir = store::studio_dir(&stage.base, "acme-shop");
+    let now = crate::live::now_ms();
+    seed_machine_studio(&dir, "host-b", "/home/user/worker/studio", false);
+    for role in ["producer", "director", "writer"] {
+        let term = crate::reconcile::terminal_name("acme-shop", role).unwrap();
+        append_role_started_at(&dir, role, &term, now - 20_000);
+    }
+    std::fs::create_dir_all(dir.join("messages")).unwrap();
+    std::fs::write(dir.join("messages/10-prod.md"), "recent producer note\n").unwrap();
+    std::fs::write(dir.join("messages/11-work.md"), "expired writer note\n").unwrap();
+    queue(
+        &dir,
+        "producer",
+        Some("messages/10-prod.md"),
+        None,
+        now - 1_000,
+        None,
+    );
+    queue(
+        &dir,
+        "writer",
+        Some("messages/11-work.md"),
+        None,
+        now - 10_000,
+        None,
+    );
+    waiting(&stage, "producer", now - 1_000);
+    waiting(&stage, "writer", now - 10_000);
+    for r in ["producer", "director", "writer"] {
+        stage
+            .work_looked
+            .borrow_mut()
+            .insert(("acme-shop".into(), r.into()), now);
+    }
+    let ledger = dir.join("events.jsonl");
+    let removed = std::sync::Arc::new(AtomicBool::new(false));
+    let removed_hook = removed.clone();
+    stage.files_bridge = std::sync::Arc::new(move |req| match req {
+        crate::remote_git::FileRequest::Write(p) => {
+            let _ = std::fs::remove_file(&ledger);
+            removed_hook.store(true, Ordering::SeqCst);
+            Ok(crate::remote_git::FileAnswer::Write(
+                hc_proto::file::FileResult {
+                    path: p.path,
+                    bytes: 1,
+                },
+            ))
+        }
+        crate::remote_git::FileRequest::Read(_) => Err(crate::remote_git::ExecError::Shape(
+            "unexpected read".into(),
+        )),
+    });
+    let inv = machine_inventory("acme-shop", "host-b", &["producer", "director", "writer"]);
+
+    stage.tick_at(&inv, now).await.unwrap();
+    assert!(
+        removed.load(Ordering::SeqCst),
+        "deliver mirror must remove events.jsonl mid-pass"
+    );
+    assert!(!stage.is_machine_down(Some("host-b")));
+    assert!(
+        stage.next_coalesce_wait(now).is_none(),
+        "tick_at must drop deadlines when events.jsonl disappears during deliver"
+    );
+}

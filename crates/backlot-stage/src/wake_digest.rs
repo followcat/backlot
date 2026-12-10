@@ -181,8 +181,11 @@ fn next_line(state: &StudioState, role: &str) -> String {
 fn changed_since(t: &Task, prev: u64) -> bool {
     t.created_seq > prev
         || t.closed_seq.is_some_and(|s| s > prev)
+        || t.casts.iter().any(|c| c.seq > prev)
         || t.deliveries.iter().any(|d| d.seq > prev)
         || t.reviews.iter().any(|r| r.seq > prev)
+        || t.supervision_events.iter().any(|s| s.seq > prev)
+        || t.audit_verdicts.iter().any(|a| a.seq > prev)
         || t.checked.iter().any(|c| c.seq > prev)
         || t.state_changes.iter().any(|c| c.seq > prev)
 }

@@ -1126,10 +1126,10 @@ impl Stage {
         self.deliver(name, &dir, state, &live.terms, now_ms).await?;
         if self.is_machine_down(machine.as_deref()) {
             self.sync_line_down_attention(&dir, state, machine.as_deref(), now_ms)?;
-            return Ok(true);
+            return Ok(false);
         }
         if !live_ledger() {
-            return Ok(true);
+            return Ok(false);
         }
         self.check(name, &dir, state, now_ms).map(|()| true)
     }
