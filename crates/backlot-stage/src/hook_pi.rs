@@ -12,6 +12,9 @@ use crate::hook::{
     STDIN_CAP, append, classify_line_for_hook, file_arg, in_role_env, payload_cwd, worktree_arg,
 };
 
+#[path = "hook_pi_allow.rs"]
+mod allow;
+
 const PI_ALLOW_JSON: &str = r#"{"decision":"allow","cancel":false}"#;
 
 fn write_json(stdout: &mut impl Write, line: &str) -> ExitCode {
@@ -184,7 +187,7 @@ fn handle_role_mode(
         );
     }
     if let Some(r) = classify_line_for_hook(cmd, &info, env, eff_cwd) {
-        let _ = crate::guard::record_verdict_with_hosts(
+        let stop_rule = crate::guard::record_verdict_with_hosts_counted(
             env,
             &r.cwd,
             &r.command,
@@ -192,8 +195,11 @@ fn handle_role_mode(
             Some(&r.rule),
             r.disposition,
             &r.hosts,
-        );
-        return deny(stdout, &r.reason);
+        )
+        .ok()
+        .flatten();
+        let reason = crate::refusal_help::append_loop_stop(r.reason, stop_rule.as_deref());
+        return deny(stdout, &reason);
     }
     if let Err(err) = crate::guard_shell_lex::split_shell_segments_checked(cmd) {
         return deny(
@@ -269,6 +275,18 @@ fn handle_role_mode(
             stdout,
             "refused by backlot: command is not proven read-only inside allowed roots",
         );
+    }
+    if !crate::guard_machine::is_machine_role(env)
+        && crate::permit::is_actor(role_str)
+        && let Some(work_area) = info.work_area.as_deref()
+    {
+        let roots = role_roots(eff_cwd, &info, role_str, state_dir.as_deref());
+        let fallback_role_dir = state_dir.as_deref().map(|s| s.join("roles").join(role_str));
+        let rdir = info.role_dir.as_deref().or(fallback_role_dir.as_deref());
+        let home = env.get("HOME").filter(|h| !h.is_empty()).map(Path::new);
+        if allow::should_auto_allow_actor_cmd(cmd, eff_cwd, work_area, rdir, &roots, home) {
+            return allow_with_log(args, cmd, eff_cwd, ts_ms, stdout);
+        }
     }
     ask(
         stdout,

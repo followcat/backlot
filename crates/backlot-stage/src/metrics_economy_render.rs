@@ -128,7 +128,7 @@ fn push_wakes_section(out: &mut String, wakes: Option<&StudioWakesMetrics>) {
         push_line(
             out,
             &format!(
-                "note: {} usage record(s) not attributed to a wake",
+                "note: {} signal/usage record(s) not attributed to a wake",
                 w.unattributed_records
             ),
         );

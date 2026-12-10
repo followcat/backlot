@@ -129,7 +129,7 @@ fn exec_and_write_capable_flags_refuse() {
         "git -c x=y status",
         "tree -o out .",
         "uniq f.txt out",
-        "sed -n 1p f.txt",
+        "sed -n '1e id' f.txt",
         "rg -eneedle f.txt",
         "tar -tfarchive.tar",
         "tar tf archive.tar --index-file out",
@@ -274,6 +274,8 @@ fn auto_answer_coverage_accepts_readonly_and_refuses_secret() {
         check_env: Vec::new(),
         checks: Vec::new(),
         task_budget_s: None,
+        check_timeout_s: None,
+        verify_auto_allow: false,
         limits: Default::default(),
         max_actors: backlot_model::event::default_max_actors(),
         push: Default::default(),
@@ -382,4 +384,611 @@ fn check_segment_evaluates_single_argv_segments() {
         )
         .is_err()
     );
+}
+
+fn claude_payload(cwd: &std::path::Path, cmd: &str) -> serde_json::Value {
+    serde_json::json!({
+        "hook_event_name": "PreToolUse",
+        "cwd": cwd.to_string_lossy(),
+        "tool_input": { "command": cmd },
+    })
+}
+
+fn pi_payload(cwd: &std::path::Path, cmd: &str) -> serde_json::Value {
+    serde_json::json!({
+        "cwd": cwd.to_string_lossy(),
+        "tool_call": {
+            "name": "run_commands",
+            "input": { "commands": [cmd] }
+        },
+    })
+}
+
+fn setup_verify_studio(
+    verify_auto_allow: Option<bool>,
+    readonly: bool,
+) -> (
+    crate::cli_testkit::Scratch,
+    crate::cli::Env,
+    PathBuf,
+    PathBuf,
+) {
+    let (s, mut env) = crate::cli_testkit::scratch();
+    let home = s.dir.join("home");
+    fs::create_dir_all(&home).unwrap();
+    env.vars
+        .insert("HOME".into(), home.to_string_lossy().into_owned());
+    let cast_str = match verify_auto_allow {
+        None => crate::cli_testkit::CAST_TOML.to_string(),
+        Some(flag) => format!(
+            "verify_auto_allow = {flag}\n{}",
+            crate::cli_testkit::CAST_TOML
+        ),
+    };
+    let cast = crate::cli_testkit::fixture(&s, "cast-verify.toml", &cast_str);
+    crate::cli_testkit::ok(
+        &env,
+        &format!("studio new --title Shop --repo /home/user/acme-shop --cast {cast}"),
+    );
+    let sdir = crate::store::studio_dir(&s.dir, "acme-shop");
+    let work = sdir.join("work/t1");
+    fs::create_dir_all(work.join("tests")).unwrap();
+    fs::create_dir_all(work.join("pkg")).unwrap();
+    fs::create_dir_all(work.join("src")).unwrap();
+    fs::write(work.join("tests/test_a.py"), "def test_ok(): pass\n").unwrap();
+    fs::write(work.join("tsconfig.json"), "{}\n").unwrap();
+    env.vars.insert("BACKLOT_ROLE".into(), "actor-t1-c1".into());
+    if readonly {
+        let st = crate::store::load_state(&sdir).unwrap();
+        let mut actor = st.studio.unwrap().roles.writer;
+        actor.permission_profile = "readonly".into();
+        crate::store::append(&sdir, |_, _| {
+            Ok::<_, std::convert::Infallible>(crate::store::Pending {
+                event: backlot_model::NewEvent::new(
+                    backlot_model::EventBy::role("stage"),
+                    backlot_model::EventKind::RoleStarted {
+                        role: "actor-t1-c1".into(),
+                        terminal: Some("bl-acme-shop-t1".into()),
+                        actor: Some(actor),
+                        session_id: Some("s1".into()),
+                        reason: None,
+                        prompt_hash: None,
+                    },
+                ),
+                files: Vec::new(),
+            })
+        })
+        .unwrap();
+    }
+    (s, env, sdir, work)
+}
+
+#[test]
+fn verify_allow_is_off_by_default_and_fail_closed_on_ledger_errors() {
+    for setting in [None, Some(false)] {
+        let (_s, env, _sdir, work) = setup_verify_studio(setting, false);
+        // Baseline provably read-only commands still auto-allow.
+        let (_, ro_sig) =
+            crate::readonly_hook::decision("claude", &claude_payload(&work, "ls"), &env, 1)
+                .expect("ls must stay allowed");
+        assert!(ro_sig.contains("provably read-only command"), "{ro_sig}");
+
+        for cmd in ["pytest", "ruff check", "mypy", "go test ./..."] {
+            assert!(
+                crate::readonly_hook::decision("claude", &claude_payload(&work, cmd), &env, 1)
+                    .is_none(),
+                "{setting:?}: claude `{cmd}` must stay None when verify_auto_allow is off"
+            );
+            assert!(
+                crate::readonly_hook::decision("pi", &pi_payload(&work, cmd), &env, 1).is_none(),
+                "{setting:?}: pi `{cmd}` must stay None when verify_auto_allow is off"
+            );
+        }
+    }
+
+    // Corrupt ledger fails closed even when cast had verify_auto_allow = true.
+    {
+        let (_s, env, sdir, work) = setup_verify_studio(Some(true), false);
+        fs::write(sdir.join("events.jsonl"), "{corrupt json\n").unwrap();
+        assert!(
+            crate::readonly_hook::decision("claude", &claude_payload(&work, "pytest"), &env, 1)
+                .is_none()
+        );
+        assert!(
+            crate::readonly_hook::decision("pi", &pi_payload(&work, "pytest"), &env, 1).is_none()
+        );
+    }
+
+    // Empty/missing studio state fails closed (state.studio == None).
+    {
+        let (_s, env, sdir, work) = setup_verify_studio(Some(true), false);
+        fs::write(sdir.join("events.jsonl"), "").unwrap();
+        assert!(
+            crate::readonly_hook::decision("claude", &claude_payload(&work, "pytest"), &env, 1)
+                .is_none()
+        );
+    }
+}
+
+#[test]
+fn verify_allow_positive_worktree_shapes_across_ecosystems_and_pi() {
+    let (_s, env, _sdir, work) = setup_verify_studio(Some(true), false);
+    for cmd in [
+        "pytest",
+        "pytest tests/test_a.py::test_ok",
+        "pytest -k 'a and (b or c)'",
+        "python -m pytest",
+        "python3 -m pytest -q",
+        "uv run --offline pytest",
+        "uv run --no-sync ruff check",
+        "uv run --offline --frozen --extra dev ruff check -- .",
+        "uv run --offline --group lint mypy",
+        "uv run --offline -- ruff format --check",
+        "ruff check",
+        "ruff format --check",
+        "mypy",
+        "python -m mypy src",
+        "python3 -m mypy",
+        "pyright",
+        "pyright -p tsconfig.json",
+        "cargo test -p backlot-stage",
+        "cargo clippy --all-targets -- -D warnings",
+        "cargo check",
+        "cargo fmt --check",
+        "tsc --noEmit",
+        "tsc --noEmit -p tsconfig.json",
+        "npx --no vitest run",
+        "npx --no -- tsc --noEmit",
+        "npx --no eslint .",
+        "eslint .",
+        "vitest run",
+        "go test ./...",
+        "go test -count=1 -cover -run 'TestA|TestB' ./pkg/...",
+        "go test -parallel=4 ./...",
+        "go test -p 4 ./...",
+        "go vet ./...",
+    ] {
+        let (json, sig) =
+            crate::readonly_hook::decision("claude", &claude_payload(&work, cmd), &env, 1)
+                .unwrap_or_else(|| panic!("expected claude allow for `{cmd}`"));
+        assert!(json.contains("permissionDecision"), "{cmd}: {json}");
+        assert!(json.contains("opt-in verify command"), "{cmd}: {json}");
+        assert!(sig.contains("PermitAutoAllow"), "{cmd}: {sig}");
+        assert!(sig.contains("opt-in verify command"), "{cmd}: {sig}");
+
+        let (pi_json, pi_sig) =
+            crate::readonly_hook::decision("pi", &pi_payload(&work, cmd), &env, 1)
+                .unwrap_or_else(|| panic!("expected pi allow for `{cmd}`"));
+        assert_eq!(pi_json, "{\"cancel\":false}", "{cmd}: {pi_json}");
+        assert!(pi_sig.contains("opt-in verify command"), "{cmd}: {pi_sig}");
+    }
+
+    // Readonly profile allows explicitly read-only verify forms, while preserving ls.
+    let (_s_ro, env_ro, _sdir_ro, work_ro) = setup_verify_studio(Some(true), true);
+    for cmd in [
+        "ruff check",
+        "ruff format --check",
+        "uv run --offline ruff format --check",
+        "cargo fmt --check",
+        "cargo fmt --all -- --check",
+        "cargo test -p backlot-stage",
+        "eslint .",
+    ] {
+        let (json, _) =
+            crate::readonly_hook::decision("claude", &claude_payload(&work_ro, cmd), &env_ro, 1)
+                .unwrap_or_else(|| panic!("expected readonly allow for `{cmd}`"));
+        assert!(json.contains("opt-in verify command"), "{cmd}: {json}");
+    }
+    let (_, ro_sig) =
+        crate::readonly_hook::decision("claude", &claude_payload(&work_ro, "ls"), &env_ro, 1)
+            .expect("ls allowed on readonly");
+    assert!(ro_sig.contains("provably read-only command"), "{ro_sig}");
+}
+
+#[test]
+fn verify_allow_rejects_readonly_mutators_online_escapes_shell_and_containment() {
+    // 1. Readonly mutators must return None.
+    let (_s_ro, env_ro, _sdir_ro, work_ro) = setup_verify_studio(Some(true), true);
+    for cmd in [
+        "ruff format",
+        "ruff format src -- --check",
+        "uv run --offline ruff format",
+        "uv run --offline ruff format src -- --check",
+        "ruff check --fix",
+        "ruff check --fix-only",
+        "ruff check --unsafe-fixes",
+        "ruff check --add-noqa",
+        "ruff check --fix=true",
+        "uv run --offline ruff check --fix",
+        "cargo fmt",
+        "cargo fmt -- -- --check",
+        "cargo clippy --fix",
+        "cargo clippy --fix-allow-dirty",
+        "eslint --fix",
+        "eslint --fix-dry-run",
+        "eslint --fix-type layout",
+        "eslint --fix=true",
+    ] {
+        assert!(
+            crate::readonly_hook::decision("claude", &claude_payload(&work_ro, cmd), &env_ro, 1)
+                .is_none(),
+            "readonly role must reject `{cmd}`"
+        );
+    }
+
+    // 2. Opt-in standard worktree role rejections.
+    let (s, mut env, sdir, work) = setup_verify_studio(Some(true), false);
+    let outside = s.dir.join("outside");
+    fs::create_dir_all(&outside).unwrap();
+    fs::write(outside.join("test_a.py"), "def test_x(): pass\n").unwrap();
+    fs::write(outside.join("tsconfig.json"), "{}\n").unwrap();
+    std::os::unix::fs::symlink(&outside, work.join("escape_link")).unwrap();
+    std::os::unix::fs::symlink(outside.join("test_a.py"), work.join("escape_file.py")).unwrap();
+    std::os::unix::fs::symlink(
+        outside.join("tsconfig.json"),
+        work.join("escape_tsconfig.json"),
+    )
+    .unwrap();
+    std::os::unix::fs::symlink(&outside, work.join("-escape_link")).unwrap();
+    std::os::unix::fs::symlink(&outside, work.join("escape_eq=1")).unwrap();
+
+    for cmd in [
+        // Online / wrong / bare tools
+        "uv run pytest",
+        "uv run pytest --offline",
+        "uv run --offline --with evil pytest",
+        "uv run --from evil pytest",
+        "uv run --offline bash -c pytest",
+        "uv run --offline python -m pytest",
+        "uv run --offline pyright",
+        "uv run --offline ruff",
+        "uv run --offline --extra",
+        "uv run --offline --extra -q pytest",
+        "npx vitest run",
+        "npx vitest run --no",
+        "npx -y --no vitest run",
+        "npx --yes --no vitest run",
+        "npx --no ruff check",
+        "npx --no vitest",
+        "npx --no tsc",
+        "python foo.py",
+        "python3 -c 'print(1)'",
+        "python -O -m pytest",
+        "node -e '1'",
+        "tsc",
+        "tsc --noEmit -b",
+        "tsc --build",
+        "vitest",
+        "ruff",
+        "go run .",
+        "cargo build",
+        // Escape flags
+        "pytest -c /tmp/x",
+        "pytest -c/etc/pytest.ini",
+        "pytest -o cache_dir=/tmp",
+        "pytest -ox=1",
+        "pytest -e",
+        "pytest -Z",
+        "pytest --confcutdir=/tmp",
+        "pytest --override-ini=foo=bar",
+        "pytest --config=/tmp/x",
+        "ruff check --config /tmp/x",
+        "mypy --config-file /tmp/x",
+        "ruff check --pyproject=/tmp/p.toml",
+        "eslint --plugin evil",
+        "eslint --plugin=evil",
+        "eslint --rulesdir /tmp",
+        "eslint --resolve-plugins-relative-to /tmp",
+        "cargo test --manifest-path=/tmp/Cargo.toml",
+        "cargo test --target-dir /tmp",
+        "pytest --rootdir=/tmp",
+        "tsc --noEmit --outDir /tmp",
+        "tsc --noEmit --outFile=/tmp/a.js",
+        "tsc --noEmit --tsBuildInfoFile=/tmp/b",
+        "pyright --python-executable=/usr/bin/python3",
+        "mypy --custom-typeshed-dir=/tmp",
+        "go test -exec id ./...",
+        "go test -exec=id ./...",
+        "go test -toolexec=id ./...",
+        "go test -o /tmp/t.bin ./...",
+        "go test -o/tmp/t.bin ./...",
+        "pytest --exec",
+        "pytest --exec=id",
+        "go test --overlay overlay.json ./...",
+        "go test --modfile alt.mod ./...",
+        "go test --c ./...",
+        "go test --o out.bin ./...",
+        "go vet --o=out.bin ./...",
+        "go test --e=1 ./...",
+        "go test --Z=1 ./...",
+        "tsc --noEmit false",
+        "tsc --noEmit FALSE",
+        "tsc --noEmit --noEmit false",
+        "tsc --noEmit --noEmit=false",
+        "npx --no tsc --noEmit false",
+        "pytest -p /tmp/evil",
+        "pytest -p",
+        "pytest -p --",
+        "tsc --noEmit -p ../outside",
+        "tsc --noEmit -p escape_tsconfig.json",
+        "tsc --noEmit --project=escape_tsconfig.json",
+        "tsc --noEmit --project",
+        "pyright -p escape_tsconfig.json",
+        "pyright -p../outside",
+        "pytest -p escape_link/plugin",
+        // Shell chaining / substitutions / wrappers / paths
+        "pytest && id",
+        "pytest; id",
+        "pytest;",
+        "pytest | cat",
+        "(pytest)",
+        "pytest > out",
+        "pytest < in",
+        "pytest $(id)",
+        "pytest `id`",
+        "pytest $HOME",
+        "pytest &",
+        "pytest {../outside,a}",
+        "pytest\nid",
+        "pytest\rid",
+        "FOO=1 pytest",
+        "sh -c pytest",
+        "env pytest",
+        "./pytest",
+        "/usr/bin/pytest",
+        // Containment escapes
+        "pytest ../outside",
+        "pytest ~/secret",
+        "pytest ~/secret::test_a",
+        "pytest escape_link/test_a.py",
+        "pytest escape_file.py::test_ok",
+        "go test ../outside/...",
+        "go test /...",
+        "go test ..",
+        "pytest --flag=../outside",
+        "pytest --flag=~/secret",
+        "pytest --/outside",
+        "pytest -C/outside",
+        "pytest -f../outside",
+        "pytest -I~/secret",
+        "pytest -rf/outside",
+        "pytest -escape_link",
+        "pytest -fescape_link=1",
+        "pytest -escape_link=1",
+        "pytest -fescape_eq=1",
+        "pytest --flag=-c",
+        "pytest --flag=escape_link/test_a.py",
+        "pytest --flag=k=../outside",
+        "pytest --flag=k=/etc/passwd",
+        "pytest --flag=k=~/secret",
+        "pytest --flag=k=escape_link/test_a.py",
+        "go test -ldflags=all=-extld=/tmp/evil ./...",
+        "tsc --noEmit -I~/secret",
+    ] {
+        assert!(
+            crate::readonly_hook::decision("claude", &claude_payload(&work, cmd), &env, 1)
+                .is_none(),
+            "must reject `{cmd}`"
+        );
+    }
+
+    // Outside cwd / missing cwd / relative cwd / symlinked cwd outside work_area.
+    for bad_cwd in [
+        outside.clone(),
+        work.join("does_not_exist"),
+        PathBuf::from("relative/path"),
+        work.join("escape_link"),
+    ] {
+        assert!(
+            crate::readonly_hook::decision("claude", &claude_payload(&bad_cwd, "pytest"), &env, 1)
+                .is_none(),
+            "bad cwd `{}` must be rejected",
+            bad_cwd.display()
+        );
+    }
+
+    // Machine role must stay blocked.
+    env.vars.insert(
+        "BACKLOT_MACHINE_BASE".into(),
+        sdir.to_string_lossy().into_owned(),
+    );
+    assert!(
+        crate::readonly_hook::decision("claude", &claude_payload(&work, "pytest"), &env, 1)
+            .is_none(),
+        "machine role must reject verify_allow"
+    );
+}
+
+#[test]
+fn sed_numeric_print_slices_only() {
+    let fx = fixture();
+    let outside = fx._dir.join("outside.txt");
+    fs::write(&outside, "secret\n").unwrap();
+    fs::write(fx.cwd.join(".env"), "K=V\n").unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&outside, fx.cwd.join("link.txt")).unwrap();
+
+    ok(&fx, "sed -n '1,20p' f.txt");
+    ok(&fx, "sed -n '42p' f.txt");
+    ok(&fx, "sed -n '1,5p;10p;20,30p' f.txt");
+    ok(&fx, "sed --quiet '1,10p' -- f.txt");
+    ok(&fx, "cat f.txt | sed -n '1,5p'");
+
+    for bad in [
+        "sed '1,20p' f.txt",
+        "sed -n",
+        "sed -n '' f.txt",
+        "sed -n '0p' f.txt",
+        "sed -n '0,5p' f.txt",
+        "sed -n '10,$p' f.txt",
+        "sed -n '1e id' f.txt",
+        "sed -n '1,5p;1e id' f.txt",
+        "sed -n '1w out.txt' f.txt",
+        "sed -n '1r /etc/passwd' f.txt",
+        "sed -n 's/a/b/p' f.txt",
+        "sed -n '/foo/p' f.txt",
+        "sed -n '1,5p' -i f.txt",
+        "sed -n '1,5p' -e '1e id' f.txt",
+        "sed -i 's/x/y/' f.txt",
+        "sed -n -e '1,5p' f.txt",
+        "sed -n '1,5p' .env",
+        "sed -n '1,5p' ../../../outside.txt",
+        "sed -n '1,5p' link.txt",
+        &format!("sed -n '1,5p' {}", outside.display()),
+    ] {
+        no(&fx, bad);
+    }
+}
+
+#[test]
+fn git_cat_file_strict_readonly_modes() {
+    let fx = fixture();
+    let outside = fx._dir.join("outside.txt");
+    fs::write(&outside, "secret\n").unwrap();
+
+    ok(&fx, "git cat-file -t HEAD");
+    ok(&fx, "git cat-file -s HEAD");
+    ok(&fx, "git cat-file -e abcdef12");
+    ok(&fx, "git cat-file -p HEAD:f.txt");
+
+    for bad in [
+        "git cat-file",
+        "git cat-file -p",
+        "git cat-file -tp HEAD",
+        "git cat-file -t -p HEAD",
+        "git cat-file blob HEAD",
+        "git cat-file -p HEAD extra",
+        "git cat-file -p -- HEAD",
+        "git cat-file --batch",
+        "git cat-file --batch-check",
+        "git cat-file --batch-command",
+        "git cat-file --textconv HEAD:f.txt",
+        "git cat-file --filters HEAD:f.txt",
+        "git cat-file -p HEAD:.env",
+        "git cat-file -p :0:.env",
+        "git cat-file -p ../../../outside.txt",
+        &format!("git cat-file -p {}", outside.display()),
+    ] {
+        no(&fx, bad);
+    }
+}
+
+#[test]
+fn cd_chained_strictly_with_and_inside_roots() {
+    let fx = fixture();
+    let sub = fx.cwd.join("sub");
+    let deep = sub.join("deep");
+    let outside = fx._dir.join("outside");
+    fs::create_dir_all(&deep).unwrap();
+    fs::create_dir_all(&outside).unwrap();
+    fs::write(sub.join("s.txt"), "ok\n").unwrap();
+    fs::write(deep.join("d.txt"), "ok\n").unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&outside, fx.cwd.join("esc")).unwrap();
+
+    ok(&fx, &format!("cd {} && ls", fx.cwd.display()));
+    ok(&fx, "cd sub && cat s.txt");
+    ok(&fx, "cd sub && cd deep && cat d.txt | head -n 1");
+    ok(&fx, "cd sub/deep && cat ../s.txt");
+
+    // Note: construct a fixture with root=work only so `..` from cwd escapes roots.
+    let tight = vec![fx.cwd.clone()];
+    assert!(check_command("cd sub && cat ../f.txt", &fx.cwd, &tight, Some(&fx.home)).is_ok());
+    for bad in [
+        "cd sub",
+        "cd && ls",
+        "cd - && ls",
+        "cd sub extra && ls",
+        "cd 's*' && ls",
+        "cd sub; cat ../f.txt",
+        "cd sub || cat ../outside",
+        "cd sub && ls || cat ../outside",
+        "cd sub && ls; cat ../outside",
+        "cd sub | cat ../f.txt",
+        "(cd sub && ls)",
+        "cd (sub) && ls",
+        "cd .. && ls",
+        "cd esc && ls",
+        "cd sub && cat ../../outside",
+        &format!("cd {} && ls", outside.display()),
+    ] {
+        assert!(
+            check_command(bad, &fx.cwd, &tight, Some(&fx.home)).is_err(),
+            "must reject: {bad}"
+        );
+    }
+}
+
+#[test]
+fn readonly_mid_arg_equals_and_basic_utilities() {
+    let fx = fixture();
+    let tight = vec![fx.cwd.clone()];
+    for ok in [
+        r#"rg -l "search_scope=user" f.txt"#,
+        "pwd",
+        "pwd -P",
+        "date",
+        "date -u +%Y-%m-%d",
+        "date --iso-8601=seconds",
+        "python3 --version",
+        "python -V",
+        "sh -n f.txt",
+        "bash -n -- f.txt",
+        "git merge-base --is-ancestor HEAD~1 HEAD",
+        "git rev-list --count HEAD",
+    ] {
+        assert!(
+            check_command(ok, &fx.cwd, &tight, Some(&fx.home)).is_ok(),
+            "expected ok: {ok}"
+        );
+    }
+    for bad in [
+        "FOO=1 rg -l bar f.txt",
+        "pwd /etc",
+        "date -s 2026-01-01",
+        "date --set=now",
+        "date -f /etc/passwd",
+        "python3 -c 'print(1)'",
+        "python3 f.txt",
+        "sh -c 'ls'",
+        "bash -n /etc/profile",
+        "sh -n -e f.txt",
+        "git merge-base --output=/tmp/x HEAD HEAD",
+    ] {
+        assert!(
+            check_command(bad, &fx.cwd, &tight, Some(&fx.home)).is_err(),
+            "expected err: {bad}"
+        );
+    }
+}
+
+#[test]
+fn verify_allow_uv_directory_and_readonly_tail_pipes() {
+    let fx = fixture();
+    std::fs::create_dir_all(fx.cwd.join("sub")).unwrap();
+    for ok in [
+        "uv run --no-sync --directory sub pytest -q",
+        "uv run --no-sync --directory=sub ruff check .",
+        "cargo check -p backlot-stage --all-targets 2>&1 | grep -E \"^error\" | head -40",
+        "pytest -q 2>&1 | tail -20",
+    ] {
+        assert!(
+            crate::readonly_hook::verify_allow::is_allowed(ok, &fx.cwd, &fx.cwd, false),
+            "expected verify allow: {ok}"
+        );
+    }
+    for bad in [
+        "uv run --no-sync --directory ../outside pytest -q",
+        "uv run --directory sub pytest -q",
+        "pytest -q | cat",
+        "pytest -q > out.log",
+        "pytest -q || head -5",
+        "pytest -q 2>&1 | tee out.log",
+        "pytest -q 2>&1 | uniq a b",
+    ] {
+        assert!(
+            !crate::readonly_hook::verify_allow::is_allowed(bad, &fx.cwd, &fx.cwd, false),
+            "expected verify reject: {bad}"
+        );
+    }
 }

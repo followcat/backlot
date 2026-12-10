@@ -4,7 +4,7 @@
 
 use std::path::{Path, PathBuf};
 
-use crate::guard_shell_lex::split_shell_segments_checked;
+use crate::guard_shell_lex::{SegSep, split_shell_segments_checked};
 
 fn redirection(word: &str) -> Option<Result<usize, &'static str>> {
     let digits = word.len() - word.trim_start_matches(|c: char| c.is_ascii_digit()).len();
@@ -87,7 +87,7 @@ fn shell_words(words: &[String]) -> Result<Vec<String>, &'static str> {
     if out.is_empty() {
         return Err("an empty shell segment is not a command");
     }
-    if out.iter().any(|w| crate::permit_rules::assignment(w)) {
+    if crate::permit_rules::assignment(&out[0]) {
         return Err("environment assignments are not read-only commands");
     }
     Ok(out)
@@ -103,6 +103,34 @@ pub(crate) fn check_segment(
 ) -> Result<(), &'static str> {
     let words = shell_words(segment)?;
     crate::readonly_args::check_program(&words, cwd, roots, home)
+}
+
+fn resolve_cd_target(
+    words: &[String],
+    cwd: &Path,
+    roots: &[PathBuf],
+    home: Option<&Path>,
+) -> Result<PathBuf, &'static str> {
+    if words.len() != 2 {
+        return Err("cd requires a single directory path to stay read-only");
+    }
+    let target = words[1].as_str();
+    if target.starts_with('-') || crate::readonly_path::globbed(target) {
+        return Err("cd option or glob is not read-only-checkable");
+    }
+    let anchored = target == "."
+        || target == ".."
+        || target == "~"
+        || target.starts_with(['/', '~'])
+        || target.starts_with("./")
+        || target.starts_with("../");
+    if !anchored && std::env::var_os("CDPATH").is_some_and(|v| !v.is_empty()) {
+        return Err("unanchored cd cannot be checked while CDPATH is set");
+    }
+    crate::readonly_path::check_path(target, cwd, roots, home)?;
+    let next = crate::readonly_path::resolve_arg(target, cwd, home)?;
+    crate::readonly_path::check_cwd(&next, roots)?;
+    Ok(next)
 }
 
 /// Check the complete command line. `cwd` is the role's effective work
@@ -128,8 +156,26 @@ pub(crate) fn check_command(
     if parsed.segments.is_empty() {
         return Err("an empty command is not read-only");
     }
-    for segment in &parsed.segments {
-        check_segment(segment, cwd, roots, home)?;
+    let mut effective_cwd = cwd.to_path_buf();
+    for (idx, segment) in parsed.segments.iter().enumerate() {
+        let words = shell_words(segment)?;
+        if words[0] == "cd" {
+            // Restrict `cd` to ungrouped `&&`-chained prefixes (with only `&&`
+            // or tighter-binding `|` afterwards) so a failed `cd` can never
+            // execute a later relative-path segment against an outer directory.
+            if parsed.has_group
+                || parsed.seps.get(idx) != Some(&SegSep::And)
+                || !parsed.seps[..idx].iter().all(|s| *s == SegSep::And)
+                || !parsed.seps[idx + 1..]
+                    .iter()
+                    .all(|s| matches!(s, SegSep::And | SegSep::Pipe))
+            {
+                return Err("cd is read-only only when chained strictly with &&");
+            }
+            effective_cwd = resolve_cd_target(&words, &effective_cwd, roots, home)?;
+            continue;
+        }
+        crate::readonly_args::check_program(&words, &effective_cwd, roots, home)?;
     }
     Ok(())
 }

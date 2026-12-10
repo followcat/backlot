@@ -166,6 +166,17 @@ pub fn prepare_with(driver: &dyn MachineDriver, prep: &PiPrep) -> Result<(), Str
     driver
         .set_dir_mode(&prep.sessions_dir, 0o700)
         .map_err(io("pi-sessions mode"))?;
+    if let Some(role_dir) = prep
+        .agent_dir
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+    {
+        let tmp_dir = role_dir.join("tmp");
+        driver.create_dir_all(&tmp_dir).map_err(io("pi tmp"))?;
+        driver
+            .set_dir_mode(&tmp_dir, 0o700)
+            .map_err(io("pi tmp mode"))?;
+    }
 
     driver
         .link_file(&shared_models, &prep.agent_dir.join("models.json"))
@@ -279,6 +290,10 @@ pub fn plan(identity: &ActorIdentity, ctx: &LaunchCtx) -> Result<Launch, PlanErr
     let mut env = BTreeMap::new();
     env.insert("PI_PROGRAM_STATUS".into(), "1".into());
     env.insert("PI_SKIP_VERSION_CHECK".into(), "1".into());
+    env.insert(
+        "TMPDIR".into(),
+        role_dir.join("tmp").to_string_lossy().into_owned(),
+    );
 
     Ok(Launch {
         argv,

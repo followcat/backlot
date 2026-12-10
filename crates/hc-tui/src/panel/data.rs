@@ -8,7 +8,7 @@ use hc_proto::watch::{DocKey, View};
 use crate::studio::StudioKey;
 
 /// The document name every machine's stage publishes.
-const DOCUMENT: &str = "backlot";
+pub(crate) const DOCUMENT: &str = "backlot";
 
 /// This core's `backlot` key — the opening decision reads only it.
 pub(crate) fn key() -> DocKey {

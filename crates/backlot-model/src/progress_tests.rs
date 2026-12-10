@@ -775,3 +775,75 @@ fn job_progress_counts_for_last_act_by_role_while_bare_does_not() {
         "job: progress counts for activity while later bare progress stays ignored"
     );
 }
+
+#[test]
+fn summary_omits_recent_progress_for_closed_roles_only() {
+    let mut events = base_events();
+    events.extend([
+        ev(
+            4,
+            "producer",
+            EventKind::RoleProgress {
+                role: "producer".into(),
+                task: None,
+                text: "parked note".into(),
+                progress_kind: ProgressKind::Finding,
+            },
+        ),
+        ev(5, "director", cast("t1", "actor-a", "a")),
+        ev(6, "stage", role_started("actor-t1-c1")),
+        ev(
+            7,
+            "actor-t1-c1",
+            EventKind::RoleProgress {
+                role: "actor-t1-c1".into(),
+                task: Some("t1".into()),
+                text: "finished step".into(),
+                progress_kind: ProgressKind::Finding,
+            },
+        ),
+        ev(
+            8,
+            "stage",
+            EventKind::RoleClosed {
+                role: "actor-t1-c1".into(),
+                reason: Some("done".into()),
+            },
+        ),
+        ev(
+            9,
+            "stage",
+            EventKind::RoleClosed {
+                role: "producer".into(),
+                reason: Some(crate::park::PARKED.into()),
+            },
+        ),
+    ]);
+    let state = replay(&events);
+    let doc = summary(
+        &[("acme-shop".into(), state)],
+        &BTreeMap::new(),
+        &BTreeMap::new(),
+        &BTreeMap::new(),
+        &BTreeMap::new(),
+        10_000,
+    );
+    let actor = doc.studios[0]
+        .roles
+        .iter()
+        .find(|r| r.role == "actor-t1-c1")
+        .unwrap();
+    assert_eq!(actor.state, "closed");
+    assert!(actor.recent_progress.is_empty());
+    assert_eq!(
+        actor.progress.as_ref().map(|p| p.text.as_str()),
+        Some("finished step")
+    );
+    let producer = doc.studios[0]
+        .roles
+        .iter()
+        .find(|r| r.role == "producer")
+        .unwrap();
+    assert_eq!(producer.state, "parked");
+    assert_eq!(producer.recent_progress.len(), 1);
+}

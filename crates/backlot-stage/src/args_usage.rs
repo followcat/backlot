@@ -63,4 +63,4 @@ pub(crate) const U_DESIGN: &str = "usage: backlot design open [--req <v>] [--sug
 pub const U_PERMIT: &str = "usage: backlot permit grant --person <role> --path <abs-path> --reason <r> | backlot permit list [--role <role>] [--json] | backlot permit log --role <role> [--json] | backlot permit revoke --id <id>";
 
 /// `check-run` — run declared `[[checks]]` in the caller's work area.
-pub(crate) const U_CHECK_RUN: &str = "usage: backlot check-run [<name>]\n\nRun the studio's declared [[checks]] (all in declared order, or one named check)\nin your current work area. Prints a short summary (at most 6 KB per check) and\nsaves each raw log. Records nothing in events.jsonl. Arbitrary commands (-- <cmd>)\nare not supported.";
+pub(crate) const U_CHECK_RUN: &str = "usage: backlot check-run [<name> [-- <subset_args>...]]\n\nRun the studio's declared [[checks]] (all in declared order, or one named check\noptionally narrowed with POSIX-quoted subset arguments after `--`) in your current\nwork area. Prints a short summary (at most 6 KB per check) and saves each raw log.\nRecords nothing in events.jsonl. Arbitrary commands without a check name (-- <cmd>)\nare not supported.";

@@ -14,6 +14,7 @@ use crate::guard_git_parse::{GitParsed, is_read_only_git_branch, parse_git_invoc
 
 const SUPPRESSED_FILE: &str = "suppressed-probes";
 const SUPPRESSED_LOCK: &str = "suppressed-probes.lock";
+pub(crate) const REFUSAL_TURN_FLOOD_CAP: usize = 10;
 
 fn has_git_env_path(env: &Env) -> bool {
     ["GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR"]
@@ -124,6 +125,9 @@ pub(crate) fn is_read_only_git_cmd(parsed: &GitParsed) -> bool {
             | "help",
         ) => true,
         Some("branch") => is_read_only_git_branch(&parsed.sub_args),
+        Some("symbolic-ref") => {
+            crate::guard_git_parse::is_read_only_git_symbolic_ref(&parsed.sub_args)
+        }
         Some("remote") => {
             let mut pos = parsed
                 .sub_args
@@ -212,6 +216,7 @@ pub(crate) fn is_suppressed_probe_refusal(env: &Env, argv: &[String], rule: Opti
     }
     let parsed = parse_git_invocation(&argv[1..]);
     if parsed.subcmd.as_deref() == Some("push")
+        || crate::guard_git_parse::is_diff_no_index(&parsed)
         || !parsed
             .subcmd
             .as_deref()
@@ -273,32 +278,91 @@ pub(crate) fn should_disable_optional_locks(
     }
 }
 
-/// Atomically increment the studio's suppressed probe refusal counter.
-pub(crate) fn record_suppressed_probe(sdir: &Path) -> Result<u64, String> {
+fn with_lock<T>(
+    sdir: &Path,
+    lock_name: &str,
+    label: &str,
+    f: impl FnOnce() -> Result<T, String>,
+) -> Result<T, String> {
     let _ = fs::create_dir_all(sdir);
     let lock_f = OpenOptions::new()
         .create(true)
         .truncate(false)
         .read(true)
         .write(true)
-        .open(sdir.join(SUPPRESSED_LOCK))
-        .map_err(|e| format!("suppressed-probes lock: {e}"))?;
+        .open(sdir.join(lock_name))
+        .map_err(|e| format!("{label} lock: {e}"))?;
     #[cfg(unix)]
-    {
-        let rc = unsafe { libc::flock(lock_f.as_raw_fd(), libc::LOCK_EX) };
-        if rc != 0 {
-            return Err(format!("suppressed-probes flock failed ({rc})"));
-        }
+    if unsafe { libc::flock(lock_f.as_raw_fd(), libc::LOCK_EX) } != 0 {
+        return Err(format!("{label} flock failed"));
     }
-    let next = read_suppressed_count(sdir).saturating_add(1);
-    atomic_write(&sdir.join(SUPPRESSED_FILE), format!("{next}\n").as_bytes())
-        .map_err(|e| format!("suppressed-probes write: {e}"))?;
+    let out = f();
     #[cfg(unix)]
     unsafe {
         libc::flock(lock_f.as_raw_fd(), libc::LOCK_UN);
     }
     drop(lock_f);
-    Ok(next)
+    out
+}
+
+/// Atomically increment the studio's suppressed probe refusal counter.
+pub(crate) fn record_suppressed_probe(sdir: &Path) -> Result<u64, String> {
+    with_lock(sdir, SUPPRESSED_LOCK, "suppressed-probes", || {
+        let next = read_suppressed_count(sdir).saturating_add(1);
+        atomic_write(&sdir.join(SUPPRESSED_FILE), format!("{next}\n").as_bytes())
+            .map_err(|e| format!("suppressed-probes write: {e}"))?;
+        Ok(next)
+    })
+}
+
+#[derive(Default, serde::Serialize, serde::Deserialize)]
+struct TurnRefusals {
+    turn_seq: u64,
+    counts: std::collections::BTreeMap<String, usize>,
+}
+
+/// Record one non-probe `Refused` hit in the role's current turn, resetting
+/// counts on `turn_seq` change, and return the new hit count.
+pub(crate) fn record_turn_refusal(
+    sdir: &Path,
+    role: &str,
+    turn_seq: u64,
+    rule: Option<&str>,
+    command: &str,
+) -> Result<usize, String> {
+    let stem: String = role
+        .bytes()
+        .map(|b| {
+            if b.is_ascii_alphanumeric() || b == b'-' || b == b'_' {
+                (b as char).to_string()
+            } else {
+                format!("_{b:02x}")
+            }
+        })
+        .collect();
+    let data_path = sdir.join(format!("refusal-turn-{stem}.json"));
+    let lock_name = format!("refusal-turn-{stem}.lock");
+    let key = rule.map_or_else(|| format!("c:{command}"), |r| format!("r:{r}"));
+    with_lock(sdir, &lock_name, "refusal-turn", || {
+        let mut data: TurnRefusals = fs::read_to_string(&data_path)
+            .ok()
+            .and_then(|s| serde_json::from_str(&s).ok())
+            .unwrap_or_default();
+        if data.turn_seq != turn_seq {
+            data.turn_seq = turn_seq;
+            data.counts.clear();
+        }
+        let next = data
+            .counts
+            .get(&key)
+            .copied()
+            .unwrap_or(0)
+            .saturating_add(1);
+        data.counts.insert(key, next);
+        let bytes = serde_json::to_vec(&data).map_err(|e| format!("refusal-turn encode: {e}"))?;
+        atomic_write(&data_path, &bytes).map_err(|e| format!("refusal-turn write: {e}"))?;
+        Ok(next)
+    })
 }
 
 /// Read the studio's current suppressed probe refusal total (`0` if absent).

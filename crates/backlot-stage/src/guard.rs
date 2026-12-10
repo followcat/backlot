@@ -6,7 +6,7 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 
-use backlot_model::event::{EventKind, OUTWARD_ACTION, PushPolicy, RefusalDisposition};
+use backlot_model::event::{EventKind, LOOPING, OUTWARD_ACTION, PushPolicy, RefusalDisposition};
 use backlot_model::{EventBy, NewEvent};
 
 use crate::cli::{Env, check_studio_name};
@@ -263,8 +263,10 @@ enum Skip {
     Duplicate,
 }
 
-/// Append `role.refused` and (for `Refused` only, once per open episode) raise an
-/// informational `outward action` attention (`needs_user: false`) in `sdir`.
+/// Append `role.refused`, enforce the 10/turn refusal flood cap, raise
+/// a deduplicated `looping` attention on the N=3 matching refusal (returning
+/// `Some(rule)` for the `STOP:` trailer), and record `outward action` for
+/// true outward refusals.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn record_verdict_to_dir(
     sdir: &Path,
@@ -279,10 +281,57 @@ pub(crate) fn record_verdict_to_dir(
     disposition: RefusalDisposition,
     hosts: &[String],
 ) -> Result<(), String> {
+    record_verdict_to_dir_counted(
+        sdir,
+        role_s,
+        task,
+        session,
+        via,
+        cwd,
+        command,
+        argv,
+        rule,
+        disposition,
+        hosts,
+    )
+    .map(|_| ())
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn record_verdict_to_dir_counted(
+    sdir: &Path,
+    role_s: String,
+    task: Option<String>,
+    session: Option<String>,
+    via: Option<String>,
+    cwd: &Path,
+    command: &str,
+    argv: &[String],
+    rule: Option<&str>,
+    disposition: RefusalDisposition,
+    hosts: &[String],
+) -> Result<Option<String>, String> {
     if !sdir.join("events.jsonl").is_file() {
-        return Ok(());
+        return Ok(None);
     }
     let cmd_s = cap_command(command);
+    let mut stop_rule = None;
+    let mut stop_turn_seq = 0;
+    let mut stop_count = 0;
+    if disposition == RefusalDisposition::Refused {
+        let turn_seq = crate::refusal_help::role_turn_seq(sdir, &role_s);
+        let count =
+            crate::guard_probes::record_turn_refusal(sdir, &role_s, turn_seq, rule, &cmd_s)?;
+        if count >= crate::liveness_progress::LOOPING_THRESHOLD {
+            stop_rule = rule.map(String::from);
+            stop_turn_seq = turn_seq;
+            stop_count = count;
+        }
+        if count > crate::guard_probes::REFUSAL_TURN_FLOOD_CAP {
+            return Ok(stop_rule);
+        }
+    }
+
     let redacted_argv = backlot_model::redact::redact_argv(argv);
     let cwd_s = cwd.to_string_lossy().into_owned();
 
@@ -310,7 +359,63 @@ pub(crate) fn record_verdict_to_dir(
     .map_err(|e| format!("role.refused: {e:?}"))?;
 
     if disposition == RefusalDisposition::Card {
-        return Ok(());
+        return Ok(None);
+    }
+
+    if let Some(ref loop_rule) = stop_rule {
+        let loop_role = role_s.clone();
+        let loop_rule_s = loop_rule.clone();
+        let loop_cmd = cmd_s.clone();
+        let res = store::append(sdir, move |state, _| {
+            if state
+                .open_attention()
+                .any(|a| a.role == loop_role && a.reason == LOOPING)
+                || state.attention.iter().any(|a| {
+                    a.seq >= stop_turn_seq
+                        && a.role == loop_role
+                        && a.reason == LOOPING
+                        && crate::liveness_progress::looping_detail_matches_rule(
+                            &a.detail,
+                            &loop_rule_s,
+                        )
+                })
+            {
+                return Err(Skip::Duplicate);
+            }
+            let now = store::now_ms().max(state.role_refusals.last().map_or(0, |r| r.ts_ms));
+            let alert =
+                crate::liveness_progress::evaluate_looping_floored(state, &loop_role, now, 0)
+                    .filter(|a| a.rule.as_deref() == Some(loop_rule_s.as_str()))
+                    .unwrap_or_else(|| crate::liveness_progress::LoopingAlert {
+                        role: loop_role.clone(),
+                        rule: Some(loop_rule_s.clone()),
+                        command: loop_cmd.clone(),
+                        count: stop_count,
+                        reviewer: crate::liveness_progress::reviewer_for_role(state, &loop_role),
+                    });
+            Ok(Pending {
+                event: NewEvent::new(
+                    EventBy::role("stage"),
+                    EventKind::AttentionRaised {
+                        role: loop_role,
+                        reason: LOOPING.into(),
+                        detail: crate::liveness_progress::looping_detail(&alert),
+                        needs_user: false,
+                        account: None,
+                        reset_at_ms: None,
+                    },
+                ),
+                files: Vec::new(),
+            })
+        });
+        match res {
+            Ok(_) | Err(StoreError::Build(Skip::Duplicate)) => {}
+            Err(e) => return Err(format!("attention.raised: {e:?}")),
+        }
+    }
+
+    if crate::refusal_help::is_local_containment_or_readonly_rule(rule) {
+        return Ok(stop_rule);
     }
 
     let detail = cmd_s;
@@ -337,7 +442,7 @@ pub(crate) fn record_verdict_to_dir(
         })
     });
     match res {
-        Ok(_) | Err(StoreError::Build(Skip::Duplicate)) => Ok(()),
+        Ok(_) | Err(StoreError::Build(Skip::Duplicate)) => Ok(stop_rule),
         Err(e) => Err(format!("attention.raised: {e:?}")),
     }
 }
@@ -357,6 +462,17 @@ pub(crate) fn record_verdict(
     record_verdict_with_hosts(env, cwd, command, argv, rule, disposition, &[])
 }
 
+pub(crate) fn record_verdict_counted(
+    env: &Env,
+    cwd: &Path,
+    command: &str,
+    argv: &[String],
+    rule: Option<&str>,
+    disposition: RefusalDisposition,
+) -> Result<Option<String>, String> {
+    record_verdict_with_hosts_counted(env, cwd, command, argv, rule, disposition, &[])
+}
+
 pub(crate) fn record_verdict_with_hosts(
     env: &Env,
     cwd: &Path,
@@ -366,6 +482,18 @@ pub(crate) fn record_verdict_with_hosts(
     disposition: RefusalDisposition,
     hosts: &[String],
 ) -> Result<(), String> {
+    record_verdict_with_hosts_counted(env, cwd, command, argv, rule, disposition, hosts).map(|_| ())
+}
+
+pub(crate) fn record_verdict_with_hosts_counted(
+    env: &Env,
+    cwd: &Path,
+    command: &str,
+    argv: &[String],
+    rule: Option<&str>,
+    disposition: RefusalDisposition,
+    hosts: &[String],
+) -> Result<Option<String>, String> {
     if crate::guard_machine::is_machine_role(env) {
         return crate::guard_machine::record_verdict_machine_with_hosts(
             env,
@@ -375,23 +503,24 @@ pub(crate) fn record_verdict_with_hosts(
             rule,
             disposition,
             hosts,
-        );
+        )
+        .map(|()| None);
     }
     let Some((sdir, role_s)) = studio_role_from_env(env) else {
-        return Ok(());
+        return Ok(None);
     };
     if !sdir.join("events.jsonl").is_file() {
-        return Ok(());
+        return Ok(None);
     }
     if disposition == RefusalDisposition::Refused
         && crate::guard_probes::is_suppressed_probe_refusal(env, argv, rule)
     {
-        return crate::guard_probes::record_suppressed_probe(&sdir).map(|_| ());
+        return crate::guard_probes::record_suppressed_probe(&sdir).map(|_| None);
     }
 
     let task = env.get("BACKLOT_TASK").map(String::from);
     let session = env.get("HC_TERMINAL_ID").map(String::from);
-    record_verdict_to_dir(
+    record_verdict_to_dir_counted(
         &sdir,
         role_s,
         task,
@@ -496,23 +625,25 @@ pub(crate) fn run_in_with_stdin(
                 return (ExitCode::from(126), Some(msg));
             }
             GuardVerdict::Refuse { command, rule } => {
-                let _ = record_verdict(
+                let stop_rule = record_verdict_counted(
                     env,
                     &m.cwd,
                     &command,
                     &m.argv,
                     Some(&rule),
                     RefusalDisposition::Refused,
+                )
+                .ok()
+                .flatten();
+                let studio_dir = studio_role_from_env(env).map(|(s, _)| s);
+                let base = crate::refusal_help::format_guard_refusal(
+                    &command,
+                    &rule,
+                    info.snapshot_error.as_deref(),
+                    role_dir.as_deref(),
+                    studio_dir.as_deref(),
                 );
-                let msg = if let Some(err) = info.snapshot_error.as_deref() {
-                    format!(
-                        "refused by backlot ({err}): {command} blocked until guard snapshot is valid"
-                    )
-                } else {
-                    format!(
-                        "refused by backlot: {command} is the person's to run; ask with backlot ask ({rule})"
-                    )
-                };
+                let msg = crate::refusal_help::append_loop_stop(base, stop_rule.as_deref());
                 return (ExitCode::from(126), Some(msg));
             }
         }

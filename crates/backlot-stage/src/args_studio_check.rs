@@ -153,12 +153,14 @@ fn parse_u32(raw: &str, flag: &str) -> Result<u32, Fail> {
         .map_err(|_| usage(format!("bad {flag} '{raw}'"), U_STUDIO_CHECK))
 }
 
-/// Parse `backlot check-run [<name>]`. Refuses `-- <cmd>` (arbitrary commands are never allowed).
+/// Parse `backlot check-run [<name> [-- <subset_args>...]]`.
+/// Refuses bare `-- <cmd>` (arbitrary commands are never allowed).
 pub(crate) fn check_run(
     common: &mut Common,
     it: &mut It,
 ) -> Result<(Common, crate::args::Cmd), Fail> {
     let mut name: Option<String> = None;
+    let mut subset: Vec<String> = Vec::new();
     while let Some(arg) = it.next() {
         if arg == "-h" || arg == "--help" {
             return Ok((std::mem::take(common), crate::args::Cmd::Help(U_CHECK_RUN)));
@@ -167,10 +169,22 @@ pub(crate) fn check_run(
             continue;
         }
         if arg == "--" {
-            return Err(usage(
-                "arbitrary commands (-- <cmd>) are not allowed; only declared [[checks]] can run",
-                U_CHECK_RUN,
-            ));
+            if name.is_none() {
+                return Err(usage(
+                    "arbitrary commands (-- <cmd>) are not allowed; only declared [[checks]] can run",
+                    U_CHECK_RUN,
+                ));
+            }
+            while let Some(rest) = it.next() {
+                subset.push(rest);
+            }
+            if subset.is_empty() {
+                return Err(usage(
+                    "subset arguments after `--` must not be empty",
+                    U_CHECK_RUN,
+                ));
+            }
+            break;
         }
         if arg.starts_with('-') {
             return Err(usage(format!("unexpected flag '{arg}'"), U_CHECK_RUN));
@@ -183,5 +197,8 @@ pub(crate) fn check_run(
         }
         name = Some(arg);
     }
-    Ok((std::mem::take(common), crate::args::Cmd::CheckRun { name }))
+    Ok((
+        std::mem::take(common),
+        crate::args::Cmd::CheckRun { name, subset },
+    ))
 }

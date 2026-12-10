@@ -23,7 +23,7 @@ impl App {
     }
 
     pub(crate) fn default_studios_target(&self) -> Option<Target> {
-        let machines = self.panel_summaries();
+        let machines = self.panel_summaries_shared();
         let studios = crate::panel::data::studios(&machines);
         let urgent = studios
             .iter()
@@ -54,7 +54,7 @@ impl App {
         // renders `key` unfolded when we inspect its rows.
         self.panel.selected = Some(Target::Studio(key.clone()));
 
-        let machines = self.panel_summaries();
+        let machines = self.panel_summaries_shared();
         let rows = self.panel_rows_at(&machines, self.panel_body_height());
         let targets: Vec<Target> = rows.iter().map(|r| r.target()).collect();
 

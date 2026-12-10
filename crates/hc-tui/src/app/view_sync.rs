@@ -237,7 +237,7 @@ impl App {
         if self.plain || self.mode == Mode::Copy {
             return;
         }
-        let summaries = self.panel_summaries();
+        let summaries = self.panel_summaries_shared();
         let closed = &self.project_cache.own_document(&self.view).closed;
         let focused = self.focused.as_deref();
         let Some(next) = self.studio.retarget_resumed(&summaries, focused, |addr| {
