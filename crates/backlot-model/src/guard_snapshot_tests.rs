@@ -51,6 +51,8 @@ fn seed_state() -> StudioState {
         check_env: Vec::new(),
         checks: Vec::new(),
         task_budget_s: None,
+        check_timeout_s: None,
+        verify_auto_allow: false,
         limits: BTreeMap::new(),
         compaction: BTreeMap::new(),
         park_after_s: crate::park::default_park_after_s(),

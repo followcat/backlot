@@ -256,6 +256,10 @@ pub enum Refusal {
     CastBadParkAfter {
         seconds: u32,
     },
+    /// `check_timeout_s` is outside the supported `1..=3600` range.
+    CastBadCheckTimeout {
+        seconds: u64,
+    },
     /// `studio.parked` while the studio is already parked.
     AlreadyParked,
     /// `studio.unparked` or `studio unpark` with no parked mark to clear.
@@ -612,6 +616,12 @@ impl fmt::Display for Refusal {
                 "idle.park_after_s must be 0 or between {} and {} (got {seconds})",
                 crate::park::MIN_PARK_AFTER_S,
                 crate::park::MAX_PARK_AFTER_S,
+            ),
+            Refusal::CastBadCheckTimeout { seconds } => write!(
+                f,
+                "check_timeout_s must be between {} and {} (got {seconds})",
+                crate::cast::MIN_CHECK_TIMEOUT_S,
+                crate::cast::MAX_CHECK_TIMEOUT_S,
             ),
             Refusal::AlreadyParked => write!(f, "the studio is already parked"),
             Refusal::NotParked => write!(f, "the studio is not parked"),

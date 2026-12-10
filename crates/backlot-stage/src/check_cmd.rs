@@ -30,7 +30,11 @@ pub(crate) fn run(
     env: &Env,
     base: &Path,
     name: Option<&str>,
+    subset: &[String],
 ) -> Result<String, Fail> {
+    if name.is_none() && !subset.is_empty() {
+        return Err(Fail::refused("subset arguments require a check name"));
+    }
     let caller = crate::cli::caller(common, env, false)?;
     let resolved = crate::cli::resolve_base(env, common, base, &caller.studio)?;
     let dir = crate::store::studio_dir(&resolved, &caller.studio);
@@ -89,6 +93,14 @@ pub(crate) fn run(
         }
     };
 
+    let mut cmds = Vec::with_capacity(selected.len());
+    for check in &selected {
+        cmds.push(match subset {
+            [] => check.run.clone(),
+            _ => crate::check_subset::build_command(&check.run, subset, &work_area)?,
+        });
+    }
+
     let check_env = env_for_check_run(&env.vars, &studio.check_env);
     let log_dir = dir.join("roles").join(&role).join("check-runs");
     fs::create_dir_all(&log_dir)
@@ -96,22 +108,17 @@ pub(crate) fn run(
 
     let mut any_failed = false;
     let mut blocks = Vec::with_capacity(selected.len());
-    for check in selected {
+    for (check, cmd_line) in selected.iter().zip(&cmds) {
         let started = Instant::now();
         let outcome = checkrun::run_shell_bounded(
-            &check.run,
+            cmd_line,
             &work_area,
             &check_env,
             Duration::from_secs(check.timeout_s),
         );
         let elapsed = started.elapsed();
 
-        let (passed, status_label, expect_failed, raw_output): (
-            bool,
-            String,
-            Option<String>,
-            Vec<u8>,
-        ) = match outcome {
+        let (passed, status_label, expect_failed, raw_output) = match outcome {
             Ok(BoundedOut {
                 exit_code,
                 timed_out,
