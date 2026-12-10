@@ -422,7 +422,7 @@ fn pi_hook_forwards_ask_with_quotes_allows_clean_quoted_check_blocks_hole3_and_p
     let bin_ask = write_backlot_stub(
         &dir,
         "stub-ask",
-        "printf '{\"decision\":\"ask\",\"cancel\":true,\"reason\":\"need \\\"quoted\\\" ok?\"}\\n'",
+        "printf '%s\\n' '{\"decision\":\"ask\",\"cancel\":true,\"reason\":\"need \\\"quoted\\\" ok?\"}'",
     );
     let p_ask = format!("{}:{}", bin_ask.display(), no_bl.display());
     let hook_out = std::process::Command::new("/bin/sh")
