@@ -80,6 +80,9 @@ pub struct CastSettings {
     /// Optional opt-in for verification hooks to auto-allow safe commands.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub verify_auto_allow: bool,
+    /// Optional external directories declared as read-only reference roots.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub readonly_roots: Vec<String>,
 }
 
 /// Minimum allowed value for `check_timeout_s` (1 second).
@@ -92,6 +95,158 @@ pub const DEFAULT_CHECK_TIMEOUT_S: u64 = 600;
 /// Check that an optional `check_timeout_s` value is unset or within `1..=3600`.
 pub fn validate_check_timeout_s(value: Option<u64>) -> bool {
     value.is_none_or(|v| (MIN_CHECK_TIMEOUT_S..=MAX_CHECK_TIMEOUT_S).contains(&v))
+}
+
+fn bad_readonly_root(path: &str, reason: impl Into<String>) -> Refusal {
+    Refusal::CastBadReadonlyRoot {
+        path: path.to_string(),
+        reason: reason.into(),
+    }
+}
+
+fn has_secret_segment(norm_lower: &str) -> bool {
+    let segs: Vec<&str> = norm_lower.split('/').filter(|s| !s.is_empty()).collect();
+    if segs.iter().any(|s| {
+        matches!(
+            *s,
+            ".ssh"
+                | ".gnupg"
+                | ".aws"
+                | ".kube"
+                | ".pi"
+                | "pi-agent"
+                | ".omp"
+                | "omp-agent"
+                | ".cline"
+                | ".codex"
+                | ".claude"
+                | ".cursor"
+                | ".commandcode"
+                | ".gemini"
+                | ".git"
+                | "secrets"
+        )
+    }) {
+        return true;
+    }
+    if segs.windows(2).any(|w| {
+        w[0] == ".config"
+            && matches!(
+                w[1],
+                "secrets" | "gh" | "backlot" | "cursor" | "antigravity" | "devin" | "gcloud"
+            )
+    }) {
+        return true;
+    }
+    if segs
+        .windows(3)
+        .any(|w| w[0] == ".local" && w[1] == "share" && w[2] == "devin")
+    {
+        return true;
+    }
+    if segs.len() >= 2 && segs[0] == "proc" && segs.last() == Some(&"environ") {
+        return true;
+    }
+    let Some(leaf) = segs.last().copied() else {
+        return false;
+    };
+    matches!(
+        leaf,
+        ".env"
+            | "credentials"
+            | "auth.json"
+            | ".netrc"
+            | "_netrc"
+            | ".git-credentials"
+            | ".npmrc"
+            | ".pypirc"
+            | "pi-guard.js"
+            | "pi-hook.sh"
+            | ".pgpass"
+            | ".zshrc"
+            | ".bashrc"
+            | ".profile"
+            | ".zshenv"
+            | ".bash_profile"
+    ) || leaf.starts_with(".env.")
+        || leaf.starts_with("credentials.")
+        || leaf.starts_with(".credentials")
+        || leaf.starts_with("id_rsa")
+        || leaf.starts_with("id_ed25519")
+        || leaf.starts_with("id_ecdsa")
+        || leaf.starts_with("id_dsa")
+        || leaf.ends_with(".pem")
+        || leaf.ends_with(".key")
+}
+
+/// Validate and normalize one `readonly_roots` entry purely structurally.
+pub fn validate_readonly_root(raw: &str) -> Result<String, Refusal> {
+    if raw.is_empty() || raw.trim() != raw {
+        return Err(bad_readonly_root(
+            raw,
+            "must not be empty or have leading/trailing whitespace",
+        ));
+    }
+    if raw
+        .chars()
+        .any(|c| c.is_control() || matches!(c, '\\' | '*' | '?' | '[' | ']' | '$' | '`' | '~'))
+    {
+        return Err(bad_readonly_root(
+            raw,
+            "contains forbidden characters or shell metacharacters",
+        ));
+    }
+    if !raw.starts_with('/') {
+        return Err(bad_readonly_root(raw, "must be an absolute path"));
+    }
+    let parts: Vec<&str> = raw.split('/').filter(|s| !s.is_empty()).collect();
+    if parts.is_empty() || parts.iter().any(|s| *s == "." || *s == "..") {
+        return Err(bad_readonly_root(
+            raw,
+            "must be a clean directory path without `.`, `..`, or `/`",
+        ));
+    }
+    let norm = format!("/{}", parts.join("/"));
+    let lower = norm.to_ascii_lowercase();
+    if matches!(
+        norm.as_str(),
+        "/home" | "/Users" | "/tmp" | "/var" | "/var/tmp"
+    ) || matches!(
+        lower.as_str(),
+        "/etc" | "/proc" | "/sys" | "/dev" | "/root" | "/run" | "/var/run"
+    ) || [
+        "/etc/",
+        "/proc/",
+        "/sys/",
+        "/dev/",
+        "/root/",
+        "/run/",
+        "/var/run/",
+    ]
+    .iter()
+    .any(|p| lower.starts_with(p))
+    {
+        return Err(bad_readonly_root(
+            raw,
+            "cannot name `/` or a broad/system directory",
+        ));
+    }
+    if has_secret_segment(&lower) {
+        return Err(bad_readonly_root(raw, "cannot name a secret or tool path"));
+    }
+    Ok(norm)
+}
+
+/// Validate every declared `readonly_roots` entry and reject duplicates.
+pub fn validate_readonly_roots(roots: &[String]) -> Result<(), Refusal> {
+    let mut seen = std::collections::BTreeSet::new();
+    for raw in roots {
+        let norm = validate_readonly_root(raw)?;
+        if !seen.insert(norm) {
+            return Err(bad_readonly_root(raw, "is declared twice"));
+        }
+    }
+    Ok(())
 }
 
 impl CastSettings {
@@ -129,6 +284,7 @@ impl CastSettings {
             design_gate: cfg.design_gate,
             check_timeout_s: cfg.check_timeout_s,
             verify_auto_allow: cfg.verify_auto_allow,
+            readonly_roots: cfg.readonly_roots.clone(),
         })
     }
 
@@ -172,6 +328,7 @@ impl CastSettings {
             && self.design_gate == other.design_gate
             && self.check_timeout_s == other.check_timeout_s
             && self.verify_auto_allow == other.verify_auto_allow
+            && self.readonly_roots == other.readonly_roots
     }
 
     /// The `studio.cast` event that records these settings, with the
@@ -195,6 +352,7 @@ impl CastSettings {
             design_gate: self.design_gate,
             check_timeout_s: self.check_timeout_s,
             verify_auto_allow: self.verify_auto_allow,
+            readonly_roots: self.readonly_roots.clone(),
             card,
         }
     }
@@ -263,6 +421,7 @@ pub fn check_runnable(state: &StudioState, new: &CastSettings) -> Result<(), Ref
             seconds: new.check_timeout_s.unwrap_or(0),
         });
     }
+    validate_readonly_roots(&new.readonly_roots)?;
     // A studio with no actor slot can never cast: the cap is a real
     // number like every other cast value.
     if new.max_actors < 1 {

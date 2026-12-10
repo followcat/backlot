@@ -10,6 +10,15 @@ records backlot's own releases; for the hc-tui releases selectively merged in
 
 ## Unreleased
 
+### Added
+
+- Add studio-level strictly read-only external directory roots (`readonly_roots` in `cast.toml`, `StudioCreated`/`StudioCast`, `StudioConfig`, and `GuardSnapshot`) checked at cast time against filesystem root, `$HOME` ancestors, state directories, and secret paths, sanitized at runtime, and wired solely into read-only hook/git allowances without granting any write permission.
+
+### Fixed
+
+- Enable `hook_pi_allow` worktree/scratch auto-allows and `verify_auto_allow` (`GuardSnapshot.verify_auto_allow`) for `--machine` roles instead of gating them out by `is_machine_role`.
+- Enforce `ctx.read_roots` on non-in-place `sed` file/script operands (`check_sed_inplace`), add `wc` and `sha256sum` to `READ_PROGS`, and exclude `readonly_roots` from `guard_git::throwaway_pair_root` so directories under `/tmp` stay non-writable to mutating git commands.
+
 ## 0.6.56 — 2026-12-11
 
 ### Added

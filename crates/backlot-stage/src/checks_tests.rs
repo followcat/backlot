@@ -889,6 +889,62 @@ fn check_timeout_s_and_verify_auto_allow_cli_round_trip() {
 }
 
 #[test]
+fn readonly_roots_cli_round_trip_and_validation() {
+    let (sc, mut env) = scratch();
+    let home = sc.dir.join("home");
+    std::fs::create_dir_all(&home).unwrap();
+    env.vars
+        .insert("HOME".into(), home.to_string_lossy().into_owned());
+
+    let ext_a = home.join("Projects/repo-a");
+    let ext_b = home.join("Projects/repo-b");
+    let toml_in = cast_with_checks(
+        &format!(
+            "readonly_roots = [\"{}/\", \"{}\"]",
+            ext_a.display(),
+            ext_b.display()
+        ),
+        "",
+    );
+    let events = new_studio(&env, &sc, &toml_in).expect("studio new");
+    let [only] = events.as_slice() else {
+        panic!("expected one event");
+    };
+    assert!(matches!(
+        &only.kind,
+        EventKind::StudioCreated { readonly_roots, .. }
+            if readonly_roots == &vec![
+                ext_a.to_string_lossy().into_owned(),
+                ext_b.to_string_lossy().into_owned(),
+            ]
+    ));
+
+    let shown = ok(&env, "studio cast show");
+    assert!(shown.contains("readonly_roots = ["), "{shown}");
+    assert!(
+        shown.contains(&ext_a.to_string_lossy().into_owned()),
+        "{shown}"
+    );
+    let printed = fixture(&sc, "printed-ro.toml", &shown);
+    let reparsed = crate::commands::read_cast(std::path::Path::new(&printed)).unwrap();
+    assert_eq!(
+        reparsed.readonly_roots,
+        vec![
+            ext_a.to_string_lossy().into_owned(),
+            ext_b.to_string_lossy().into_owned(),
+        ]
+    );
+
+    let (bad_s, bad_env) = scratch();
+    for bad in ["\"relative/path\"", "\"/\"", "\"/etc\"", "\"/tmp/a/../b\""] {
+        let bad_toml = cast_with_checks(&format!("readonly_roots = [{bad}]"), "");
+        let msg = new_studio(&bad_env, &bad_s, &bad_toml)
+            .expect_err(&format!("expected reject for {bad}"));
+        assert!(msg.contains("readonly"), "{bad}: {msg}");
+    }
+}
+
+#[test]
 fn effective_preflight_timeout_respects_studio_check_timeout_s() {
     assert_eq!(
         crate::checks_preflight::effective_preflight_timeout_s(600, None),

@@ -111,6 +111,7 @@ pub fn apply(state: &mut StudioState, event: &Event) {
             design_gate,
             check_timeout_s,
             verify_auto_allow,
+            readonly_roots,
             machine,
         } => {
             state.kind = *studio_kind;
@@ -137,6 +138,7 @@ pub fn apply(state: &mut StudioState, event: &Event) {
                 design_gate: *design_gate,
                 check_timeout_s: *check_timeout_s,
                 verify_auto_allow: *verify_auto_allow,
+                readonly_roots: readonly_roots.clone(),
                 machine: machine.clone(),
                 worker_dir: None,
             });
@@ -179,6 +181,7 @@ pub fn apply(state: &mut StudioState, event: &Event) {
             design_gate,
             check_timeout_s,
             verify_auto_allow,
+            readonly_roots,
             card,
         } => {
             if let Some(cfg) = state.studio.as_mut() {
@@ -203,6 +206,7 @@ pub fn apply(state: &mut StudioState, event: &Event) {
                 cfg.design_gate = *design_gate;
                 cfg.check_timeout_s = *check_timeout_s;
                 cfg.verify_auto_allow = *verify_auto_allow;
+                cfg.readonly_roots = readonly_roots.clone();
                 // The cap and the declared checks change what the
                 // tasks' reduced statuses and reviews answer — the
                 // same recompute a `correction` of the cap runs.

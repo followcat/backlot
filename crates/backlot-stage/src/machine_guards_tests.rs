@@ -78,6 +78,7 @@ pub(crate) fn seed_machine(dir: &Path, bare: &str, worker: &str) {
         task_budget_s: None,
         check_timeout_s: None,
         verify_auto_allow: false,
+        readonly_roots: Vec::new(),
         limits: Default::default(),
         max_actors: backlot_model::event::default_max_actors(),
         push: PushPolicy {
@@ -1161,4 +1162,93 @@ async fn machine_guard_info_and_shell_permit_snapshot_sync_work_and_fail_closed(
     assert!(!bad.role_verified);
     assert!(bad.shell_permits.is_empty());
     assert!(bad.runner.is_none());
+}
+
+#[test]
+fn cast_set_updates_readonly_roots_and_syncs_guard_snapshot() {
+    let (s, mut env) = crate::cli_testkit::scratch();
+    let home = s.dir.join("home");
+    let ext_ro = home.join("Projects/baseline");
+    std::fs::create_dir_all(&ext_ro).unwrap();
+    env.vars
+        .insert("HOME".into(), home.to_string_lossy().into_owned());
+
+    let base_toml = crate::cli_testkit::CAST_TOML
+        .replace("\"runner-p\"", "\"fake\"")
+        .replace("\"runner-d\"", "\"fake\"")
+        .replace("\"runner-w\"", "\"fake\"")
+        .replace("\"runner-a\"", "\"fake\"")
+        .replace("\"runner-b\"", "\"fake\"");
+    let ext_s = ext_ro.to_string_lossy().into_owned();
+    let cast_path = crate::cli_testkit::fixture(
+        &s,
+        "cast-initial.toml",
+        &base_toml.replace(
+            "rework_cap = 2",
+            "rework_cap = 2\nverify_auto_allow = false",
+        ),
+    );
+    crate::cli_testkit::ok(
+        &env,
+        &format!("studio new --title Shop --repo /home/user/acme-shop --cast {cast_path}"),
+    );
+
+    let next_toml = base_toml.replace(
+        "rework_cap = 2",
+        &format!("rework_cap = 2\nverify_auto_allow = true\nreadonly_roots = [\"{ext_s}\"]"),
+    );
+    let next_path = crate::cli_testkit::fixture(&s, "cast-next.toml", &next_toml);
+    crate::cli_testkit::ok(
+        &env,
+        &format!("studio cast set --file {next_path} --as user"),
+    );
+
+    let sdir = studio_dir(&s.dir, "acme-shop");
+    let st = load_state(&sdir).unwrap();
+    assert_eq!(
+        st.studio.as_ref().unwrap().readonly_roots,
+        vec![ext_s.clone()]
+    );
+    assert!(st.studio.as_ref().unwrap().verify_auto_allow);
+
+    let snap = GuardSnapshot::from_state("acme-shop", &st).unwrap();
+    assert_eq!(snap.readonly_roots, vec![ext_s]);
+    assert!(snap.verify_auto_allow);
+
+    let mbase = tmp("cast-ro-mbase");
+    let rdir = mbase.join("roles/actor-t1-c1");
+    std::fs::create_dir_all(&rdir).unwrap();
+    std::fs::write(mbase.join("guard.json"), serde_json::to_vec(&snap).unwrap()).unwrap();
+    let mut guard_env = Env {
+        vars: env.vars.clone(),
+    };
+    guard_env.vars.insert(
+        "BACKLOT_MACHINE_BASE".into(),
+        mbase.to_string_lossy().into_owned(),
+    );
+    guard_env.vars.insert(
+        "BACKLOT_ROLE_DIR".into(),
+        rdir.to_string_lossy().into_owned(),
+    );
+    guard_env
+        .vars
+        .insert("BACKLOT_ROLE".into(), "actor-t1-c1".into());
+    let info = crate::guard::load_studio_guard_info(&guard_env);
+    assert!(info.verify_auto_allow);
+    assert_eq!(
+        info.readonly_roots,
+        vec![std::fs::canonicalize(&ext_ro).unwrap()]
+    );
+
+    // Unsafe root rejected cleanly by `studio cast set`.
+    let bad_toml = base_toml.replace(
+        "rework_cap = 2",
+        &format!("rework_cap = 2\nreadonly_roots = [\"{}\"]", home.display()),
+    );
+    let bad_path = crate::cli_testkit::fixture(&s, "cast-bad.toml", &bad_toml);
+    let msg = crate::cli_testkit::refused(
+        &env,
+        &format!("studio cast set --file {bad_path} --as user"),
+    );
+    assert!(msg.contains("readonly_roots"), "{msg}");
 }

@@ -113,7 +113,7 @@ fn role_roots(
     let fallback = sdir.join("roles").join(role_str);
     let rdir = info.role_dir.as_deref().unwrap_or(&fallback);
     let mut roots = crate::readonly_cmd::roots(sdir, repo, rdir, work);
-    for r in &info.permit_roots {
+    for r in info.permit_roots.iter().chain(info.readonly_roots.iter()) {
         let canon = crate::permit_cmd::deepest_canonical(r);
         if canon.parent().is_some() && !roots.contains(&canon) {
             roots.push(canon);
@@ -276,8 +276,7 @@ fn handle_role_mode(
             "refused by backlot: command is not proven read-only inside allowed roots",
         );
     }
-    if !crate::guard_machine::is_machine_role(env)
-        && crate::permit::is_actor(role_str)
+    if crate::permit::is_actor(role_str)
         && let Some(work_area) = info.work_area.as_deref()
     {
         let roots = role_roots(eff_cwd, &info, role_str, state_dir.as_deref());

@@ -58,6 +58,7 @@ fn studio_dir_with_started_role(base: &Path, name: &str, role: &str, runner: &st
                     task_budget_s: None,
                     check_timeout_s: None,
                     verify_auto_allow: false,
+                    readonly_roots: Vec::new(),
                     limits: Default::default(),
                     max_actors: backlot_model::event::default_max_actors(),
                     push: Default::default(),
