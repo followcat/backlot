@@ -20,6 +20,8 @@ records backlot's own releases; for the hc-tui releases selectively merged in
 - **Unchanged automatic workspace rename** (from `hc-tui` #123): confirming the workspace rename dialog without changing an automatic label no longer marks the workspace as user-renamed.
 - **Opaque workspace labels** (from `hc-tui` #124): opaque generated space ids no longer become display labels or promotion seeds; a truly folderless unadopted space keeps its raw fallback, explicit custom labels stay untouched, and a root-folder terminal shows `/`.
 - **Machine list after connect** (from `hc-tui` #125): a successful `machine.connect` on the viewed core refreshes the machine list immediately instead of waiting for the next heartbeat, without re-fetching watched documents.
+- Route `agy` `PreToolUse` classification (`hook.rs`) through `effective_hook_cwd` (matching `cline`, `cmd`, and `claude`), give tool-call-scoped `cwd` fields precedence over the enclosing workspace `cwd` (joining relative tool paths onto the session `cwd`), normalize a missing-payload fallback `.agents/` directory containing `hooks.json` to its parent workspace, and refuse outward `Card` verdicts whose target working directory does not exist instead of claiming a card was queued; also clarify `backlot ask --run` refusals (`hcard_outward_ask.rs`) when backlot's `git`/`gh` guard policy already permits the writable command without a card.
+- Return the cached `Arc<Vec<MachineSummary>>` directly from `App::panel_summaries()` (and clone only the matched studio in `sheet_summary()`), eliminating the remaining per-frame deep clone inside `update_hint()` (`draw_overlays.rs`) and across all other TUI callers.
 
 ## 0.6.53 — 2026-12-10
 

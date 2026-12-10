@@ -142,9 +142,10 @@ impl App {
     /// while the ledger reads are out.
     pub(super) fn sheet_summary(&self) -> Option<backlot_model::summary::StudioSummary> {
         let sheet = self.sheet.as_ref()?;
-        self.panel_summaries()
-            .into_iter()
-            .flat_map(|m| m.summary.studios.into_iter())
+        self.panel_summaries_shared()
+            .iter()
+            .flat_map(|m| m.summary.studios.iter())
             .find(|s| s.id == sheet.studio.id)
+            .cloned()
     }
 }
