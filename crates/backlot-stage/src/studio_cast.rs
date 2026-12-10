@@ -63,7 +63,8 @@ pub(crate) fn read_preserving(
 ) -> Result<CastSettings, Fail> {
     let file = commands::read_cast(path)?;
     let mut checks =
-        crate::checks::declarations(&file.check_env, &file.checks).map(|(_, checks)| checks)?;
+        crate::checks::declarations(&file.check_env, &file.checks, file.check_timeout_s)
+            .map(|(_, checks)| checks)?;
     for c in &mut checks {
         if let Some(prev) = existing_checks.iter().find(|p| p.same_spec(c)) {
             c.origin = prev.origin;
@@ -114,6 +115,8 @@ pub(crate) fn read_preserving(
         design_gate: file
             .design_gate
             .unwrap_or_else(backlot_model::design::DesignGate::default_for_new_studio),
+        check_timeout_s: file.check_timeout_s,
+        verify_auto_allow: file.verify_auto_allow,
     })
 }
 

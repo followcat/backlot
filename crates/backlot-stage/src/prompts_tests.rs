@@ -113,6 +113,8 @@ fn studio_config(checks: Vec<CheckDecl>) -> StudioConfig {
         check_env: Vec::new(),
         checks,
         task_budget_s: None,
+        check_timeout_s: None,
+        verify_auto_allow: false,
         limits: BTreeMap::new(),
         max_actors: backlot_model::event::default_max_actors(),
         push: Default::default(),
@@ -1671,7 +1673,7 @@ fn state_with_gate(design_gate: backlot_model::event::DesignGate) -> StudioState
 #[test]
 fn actor_template_and_render_stay_byte_identical_across_design_gates() {
     let raw = template(RoleKind::Actor);
-    assert_eq!(raw.len(), 6731, "actor.md size drifted");
+    assert_eq!(raw.len(), 7337, "actor.md size drifted");
     assert!(raw.contains(
         "Before `backlot deliver --report <file>` — especially after your session compacted — re-read `{acceptance}` and open again every `Binding: #<seq>` whose exact rule you rely on."
     ));
@@ -1788,13 +1790,13 @@ fn design_gate_off_omits_design_section_byte_identically() {
         (
             RoleKind::Writer,
             "writer",
-            4566usize,
+            5104usize,
             "(`backlot tell user --text <note> --note`).\n",
         ),
         (
             RoleKind::Director,
             "director",
-            12106usize,
+            12856usize,
             "`--false-positive` if the alarm was false).\n",
         ),
     ] {
@@ -2562,6 +2564,41 @@ fn s7_1b_prompts_and_skill_encode_a_and_b_rules_without_unshipped_flags() {
                 !doc.contains(forbidden),
                 "{name} contains unshipped CLI flag `{forbidden}`"
             );
+        }
+    }
+}
+
+/// S7-3c E+F prompt and skill rules: check-run subsets + `verify_auto_allow`,
+/// `$ROLE_SCRATCH_DIR` (never `BACKLOT_SCRATCH_DIR`), `Allowed alternatives:`,
+/// and `STOP: refused 3 times` loop halt.
+#[test]
+fn s7_3c_prompts_and_skill_encode_e_and_f_rules() {
+    let audit = include_str!("../prompts/supervisor_audit.md");
+    let skill = include_str!("../../../skills/backlot/SKILL.md");
+    for (name, doc) in [
+        ("actor.md", template(RoleKind::Actor)),
+        ("director.md", template(RoleKind::Director)),
+        ("writer.md", template(RoleKind::Writer)),
+        ("supervisor_audit.md", audit),
+        ("SKILL.md", skill),
+    ] {
+        for want in [
+            "backlot check-run <name> -- <subset>",
+            "verify_auto_allow = true",
+            "$ROLE_SCRATCH_DIR",
+            "Allowed alternatives:",
+            "STOP: refused 3 times",
+        ] {
+            assert!(doc.contains(want), "{name} misses `{want}`");
+        }
+        for forbidden in [
+            "BACKLOT_SCRATCH_DIR",
+            "--full",
+            "--verbose",
+            "--follow-ups",
+            "check-run --",
+        ] {
+            assert!(!doc.contains(forbidden), "{name} contains `{forbidden}`");
         }
     }
 }

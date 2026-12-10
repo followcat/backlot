@@ -963,6 +963,8 @@ async fn stage_studio_launches_fresh_resume_and_recast_trust_work_area() {
         check_env: Vec::new(),
         checks: Vec::new(),
         task_budget_s: None,
+        check_timeout_s: None,
+        verify_auto_allow: false,
         limits: Default::default(),
         max_actors: backlot_model::event::default_max_actors(),
         push: Default::default(),

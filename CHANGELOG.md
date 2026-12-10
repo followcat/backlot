@@ -10,6 +10,12 @@ records backlot's own releases; for the hc-tui releases selectively merged in
 
 ## Unreleased
 
+### Added
+
+- Support quoted filter/subset arguments in `backlot check-run`, alongside cast-level `check_timeout_s` and opt-in (default-off) `verify_auto_allow` worktree hook auto-approval (`verify_allow.rs`, fail-closed on corrupt ledgers and rejected for machine roles).
+- Provision per-role scratch directory (`ROLE_SCRATCH_DIR`), `pending_init_dirs` containment for `git init`, additional read-only git guard probes, and actionable refusal guidance (`refusal_help.rs`) with a turn flood cap and N=3 loop breaker.
+- Extract hook status tokenization into `hook_status.rs` and update role prompts (`actor.md`, `director.md`, `supervisor_audit.md`, `writer.md`) and `SKILL.md` for `check-run` subsets, `ROLE_SCRATCH_DIR`, and refusal-loop rules.
+
 ## 0.6.50 — 2026-12-10
 
 ### Added

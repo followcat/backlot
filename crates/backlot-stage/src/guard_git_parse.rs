@@ -4,6 +4,9 @@
 #[derive(Debug, Clone)]
 pub(crate) struct GitParsed {
     pub c_dirs: Vec<String>,
+    /// Count of `-C` flags preceding the first global `--bare` flag (whose effective
+    /// git dir is that prefix's working directory unless overridden by `--git-dir`/`GIT_DIR`).
+    pub bare_c_dirs: Option<usize>,
     pub git_dir_flags: Vec<String>,
     pub work_tree_flags: Vec<String>,
     pub c_configs: Vec<(String, String)>,
@@ -37,7 +40,6 @@ const STANDALONE_GLOBAL_FLAGS: &[&str] = &[
     "--paginate",
     "-P",
     "--no-pager",
-    "--bare",
     "--no-replace-objects",
     "--no-lazy-fetch",
     "--no-optional-locks",
@@ -52,6 +54,7 @@ const STANDALONE_GLOBAL_FLAGS: &[&str] = &[
 pub(crate) fn parse_git_invocation(args: &[String]) -> GitParsed {
     let mut parsed = GitParsed {
         c_dirs: Vec::new(),
+        bare_c_dirs: None,
         git_dir_flags: Vec::new(),
         work_tree_flags: Vec::new(),
         c_configs: Vec::new(),
@@ -129,6 +132,11 @@ pub(crate) fn parse_git_invocation(args: &[String]) -> GitParsed {
             i += 1;
             continue;
         }
+        if a == "--bare" {
+            parsed.bare_c_dirs.get_or_insert(parsed.c_dirs.len());
+            i += 1;
+            continue;
+        }
         if STANDALONE_GLOBAL_FLAGS.contains(&a) {
             i += 1;
             continue;
@@ -160,76 +168,27 @@ fn split_kv(raw: &str) -> (String, String) {
 
 /// Built-in git commands that git never resolves via `alias.<name>`.
 pub(crate) fn is_builtin_git_cmd(sub: &str) -> bool {
-    matches!(
-        sub,
-        "add"
-            | "am"
-            | "apply"
-            | "archive"
-            | "bisect"
-            | "blame"
-            | "branch"
-            | "bundle"
-            | "cat-file"
-            | "check-ignore"
-            | "checkout"
-            | "cherry-pick"
-            | "clean"
-            | "clone"
-            | "commit"
-            | "config"
-            | "describe"
-            | "diff"
-            | "fetch"
-            | "for-each-ref"
-            | "format-patch"
-            | "fsck"
-            | "gc"
-            | "grep"
-            | "help"
-            | "init"
-            | "log"
-            | "ls-files"
-            | "ls-remote"
-            | "ls-tree"
-            | "merge"
-            | "merge-base"
-            | "mv"
-            | "notes"
-            | "pull"
-            | "push"
-            | "range-diff"
-            | "rebase"
-            | "reflog"
-            | "remote"
-            | "reset"
-            | "restore"
-            | "rev-list"
-            | "rev-parse"
-            | "revert"
-            | "rm"
-            | "shortlog"
-            | "show"
-            | "show-ref"
-            | "sparse-checkout"
-            | "stash"
-            | "status"
-            | "submodule"
-            | "switch"
-            | "symbolic-ref"
-            | "tag"
-            | "update-ref"
-            | "version"
-            | "whatchanged"
-            | "worktree"
-    )
+    const CMDS: &str = "add am apply archive bisect blame branch bundle cat-file \
+        check-ignore checkout cherry-pick clean clone commit config describe diff \
+        fetch for-each-ref format-patch fsck gc grep help init log ls-files \
+        ls-remote ls-tree merge merge-base merge-tree mv notes pull push range-diff \
+        rebase reflog remote reset restore rev-list rev-parse revert rm shortlog \
+        show show-ref sparse-checkout stash status submodule switch symbolic-ref \
+        tag update-ref version whatchanged worktree";
+    CMDS.split_ascii_whitespace().any(|c| c == sub)
 }
 
-/// Re-encode global `-C`/`-c`/`--git-dir`/`--work-tree`/`--config-env` flags ahead of an expanded alias.
+/// Re-encode global `-C`/`--bare`/`-c`/`--git-dir`/`--work-tree`/`--config-env` flags ahead of an expanded alias.
 pub(crate) fn rebuild_global_prefix(parsed: &GitParsed) -> Vec<String> {
     let mut out = Vec::new();
-    for d in &parsed.c_dirs {
+    for (idx, d) in parsed.c_dirs.iter().enumerate() {
+        if parsed.bare_c_dirs == Some(idx) {
+            out.push("--bare".into());
+        }
         out.extend(["-C".into(), d.clone()]);
+    }
+    if parsed.bare_c_dirs == Some(parsed.c_dirs.len()) {
+        out.push("--bare".into());
     }
     for (k, v) in &parsed.c_configs {
         out.push("-c".into());
@@ -349,4 +308,45 @@ pub(super) fn is_read_only_git_branch(args: &[String]) -> bool {
         i += 1;
     }
     (!has_show_current || (pos == 0 && !has_list)) && (has_list || pos == 0)
+}
+
+/// Allow read-only `git symbolic-ref` forms (single ref read with quiet/short/recurse flags).
+pub(super) fn is_read_only_git_symbolic_ref(args: &[String]) -> bool {
+    let mut after_dashdash = false;
+    let mut positionals = 0usize;
+    for arg in args {
+        let s = arg.as_str();
+        if after_dashdash {
+            positionals += 1;
+            continue;
+        }
+        if s == "--" {
+            after_dashdash = true;
+            continue;
+        }
+        if matches!(
+            s,
+            "-q" | "--quiet" | "--short" | "--no-short" | "--recurse" | "--no-recurse"
+        ) || s
+            .strip_prefix('-')
+            .is_some_and(|rest| !rest.is_empty() && rest.bytes().all(|b| b == b'q'))
+        {
+            continue;
+        }
+        if s.starts_with('-') {
+            return false;
+        }
+        positionals += 1;
+    }
+    positionals == 1
+}
+
+/// True when `parsed` invokes `git diff --no-index` (with `--no-index` before `--`).
+pub(crate) fn is_diff_no_index(parsed: &GitParsed) -> bool {
+    parsed.subcmd.as_deref() == Some("diff")
+        && parsed
+            .sub_args
+            .iter()
+            .take_while(|a| a.as_str() != "--")
+            .any(|a| a == "--no-index")
 }

@@ -236,8 +236,9 @@ fn studio_created_kind(
     repo: &str,
     binding: &crate::draft::Binding,
 ) -> Result<EventKind, String> {
-    let (check_env, checks) = crate::checks::declarations(&cast.check_env, &cast.checks)
-        .map_err(|e| e.message().to_string())?;
+    let (check_env, checks) =
+        crate::checks::declarations(&cast.check_env, &cast.checks, cast.check_timeout_s)
+            .map_err(|e| e.message().to_string())?;
     let push = commands::build_push_policy(&cast.push, repo, &binding.members, binding.no_git);
     Ok(EventKind::StudioCreated {
         studio_kind: None,
@@ -281,6 +282,8 @@ fn studio_created_kind(
         design_gate: cast
             .design_gate
             .unwrap_or_else(backlot_model::design::DesignGate::default_for_new_studio),
+        check_timeout_s: cast.check_timeout_s,
+        verify_auto_allow: cast.verify_auto_allow,
         // Hollywood's cards create hub studios; a machine placement is
         // the person's own `studio new --machine` (B4).
         machine: None,

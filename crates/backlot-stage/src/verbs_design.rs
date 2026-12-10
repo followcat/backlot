@@ -261,8 +261,12 @@ pub(crate) fn design_write(
             .map_err(|e| Fail::refused(e.to_string()))?;
 
         let raw_checks = checks::parse_checks_file(&path)?;
-        let (_, decls) =
-            checks::declarations_with_origin(&studio.check_env, &raw_checks, CheckOrigin::Design)?;
+        let (_, decls) = checks::declarations_with_origin(
+            &studio.check_env,
+            &raw_checks,
+            CheckOrigin::Design,
+            studio.check_timeout_s,
+        )?;
         cast::validate_proposed_checks(&studio.checks, &decls)
             .map_err(|e| Fail::refused(e.to_string()))?;
         checks_preflight::run_director_preflight(&dir, studio, env, &decls)?;

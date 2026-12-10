@@ -77,6 +77,8 @@ fn seed(dir: &Path, machine: Option<&str>, repo: &str, worker: Option<&str>) {
         check_env: Vec::new(),
         checks: Vec::new(),
         task_budget_s: None,
+        check_timeout_s: None,
+        verify_auto_allow: false,
         limits: Default::default(),
         max_actors: backlot_model::event::default_max_actors(),
         push: Default::default(),
@@ -172,6 +174,8 @@ fn seed_no_git_with(dir: &Path, repo: &str, machine: Option<&str>, worker: Optio
         check_env: Vec::new(),
         checks: Vec::new(),
         task_budget_s: None,
+        check_timeout_s: None,
+        verify_auto_allow: false,
         limits: Default::default(),
         max_actors: backlot_model::event::default_max_actors(),
         push: Default::default(),
@@ -429,20 +433,33 @@ async fn the_shims_name_the_machine_backlot_and_executables_are_chmodded() {
         "the shim never names the hub binary: {body}"
     );
 
-    // Every written executable earns a `chmod 0755` on the machine.
+    // Every written executable earns `chmod 0755`, and scratch dir earns `chmod 700`.
     let chmods: Vec<_> = core
         .execs()
         .into_iter()
         .filter(|e| e.argv.first().map(String::as_str) == Some("chmod"))
         .collect();
-    assert!(!chmods.is_empty(), "executables are chmodded");
+    let (dir_chmods, exec_chmods): (Vec<_>, Vec<_>) = chmods
+        .into_iter()
+        .partition(|c| c.argv.get(2).is_some_and(|p| p.ends_with("/scratch")));
+    assert_eq!(
+        dir_chmods.len(),
+        1,
+        "scratch dir gets chmod 700: {dir_chmods:?}"
+    );
     assert!(
-        chmods.iter().all(|c| c.on.as_deref() == Some("host-b")
+        dir_chmods.iter().all(|c| c.on.as_deref() == Some("host-b")
+            && matches!(c.argv.get(1).map(String::as_str), Some("700" | "0700"))),
+        "scratch dir chmod is 700 on machine: {dir_chmods:?}"
+    );
+    assert!(!exec_chmods.is_empty(), "executables are chmodded");
+    assert!(
+        exec_chmods.iter().all(|c| c.on.as_deref() == Some("host-b")
             && c.argv.get(1).map(String::as_str) == Some("0755")),
-        "every chmod is `chmod 0755` on the machine: {chmods:?}"
+        "every executable chmod is `chmod 0755` on the machine: {exec_chmods:?}"
     );
     assert_eq!(
-        chmods.len(),
+        exec_chmods.len(),
         core.writes()
             .iter()
             .filter(|w| w.path.contains("/bin/") || w.path.contains("/git-hooks/"))

@@ -21,6 +21,16 @@ use crate::workareas;
 /// Short per-check timeout cap for opening-design preflights (120s).
 pub(crate) const PREFLIGHT_TIMEOUT_S: u64 = 120;
 
+/// Compute the effective per-check timeout for preflights, capping by
+/// `studio.check_timeout_s` when set or [`PREFLIGHT_TIMEOUT_S`] otherwise.
+pub(crate) fn effective_preflight_timeout_s(
+    check_timeout_s: u64,
+    studio_check_timeout_s: Option<u64>,
+) -> u64 {
+    let cap_s = studio_check_timeout_s.unwrap_or(PREFLIGHT_TIMEOUT_S);
+    check_timeout_s.min(cap_s)
+}
+
 fn resolve_exe_dir(path_env: &str) -> String {
     if let Ok(exe) = std::env::current_exe()
         && let Some(parent) = exe.parent()
@@ -97,7 +107,12 @@ pub(crate) fn run_director_preflight(
         )));
     }
     let preflight_env = build_director_preflight_env(studio_dir, &env.vars, &studio.check_env)?;
-    run_checks_list(checks_to_run, &work_dir, &preflight_env)
+    run_checks_list(
+        checks_to_run,
+        &work_dir,
+        &preflight_env,
+        studio.check_timeout_s,
+    )
 }
 
 /// Run user-added `--preflight` check in the director worktree (when initialized)
@@ -128,16 +143,17 @@ pub(crate) fn run_user_preflight(
         .entry("PATH".into())
         .or_insert_with(|| "/usr/bin:/bin".into());
     let clean_env = checks::env_for(&stage_vars, &studio.check_env);
-    run_checks_list(checks_to_run, &cwd, &clean_env)
+    run_checks_list(checks_to_run, &cwd, &clean_env, studio.check_timeout_s)
 }
 
 fn run_checks_list(
     checks_to_run: &[CheckDecl],
     dir: &Path,
     env: &[(String, String)],
+    studio_check_timeout_s: Option<u64>,
 ) -> Result<(), Fail> {
     for c in checks_to_run {
-        let secs = c.timeout_s.min(PREFLIGHT_TIMEOUT_S);
+        let secs = effective_preflight_timeout_s(c.timeout_s, studio_check_timeout_s);
         let res = crate::checkrun::run_shell_bounded(&c.run, dir, env, Duration::from_secs(secs))
             .map_err(|e| Fail::refused(format!("preflight check '{}': {e}", c.name)))?;
         let tail = cap_tail(&res.output);

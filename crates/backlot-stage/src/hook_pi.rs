@@ -184,7 +184,7 @@ fn handle_role_mode(
         );
     }
     if let Some(r) = classify_line_for_hook(cmd, &info, env, eff_cwd) {
-        let _ = crate::guard::record_verdict_with_hosts(
+        let stop_rule = crate::guard::record_verdict_with_hosts_counted(
             env,
             &r.cwd,
             &r.command,
@@ -192,8 +192,11 @@ fn handle_role_mode(
             Some(&r.rule),
             r.disposition,
             &r.hosts,
-        );
-        return deny(stdout, &r.reason);
+        )
+        .ok()
+        .flatten();
+        let reason = crate::refusal_help::append_loop_stop(r.reason, stop_rule.as_deref());
+        return deny(stdout, &reason);
     }
     if let Err(err) = crate::guard_shell_lex::split_shell_segments_checked(cmd) {
         return deny(
