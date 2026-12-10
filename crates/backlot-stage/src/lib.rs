@@ -22,6 +22,7 @@ mod ask_answer;
 pub(crate) mod catalog_doc;
 mod check_cmd;
 mod check_env;
+mod check_output;
 mod check_subset;
 mod checkrun;
 mod checks;
@@ -209,6 +210,7 @@ mod refusal_help;
 mod relabel;
 mod remote_git;
 pub mod render;
+mod render_compact;
 mod repo_note;
 mod repo_note_members;
 mod repos;
@@ -289,6 +291,7 @@ mod verdict_findings;
 mod verdict_horizon;
 mod verdict_notice;
 pub mod version;
+mod wake_digest;
 mod watch;
 mod watchdog;
 mod wizard;
@@ -328,6 +331,8 @@ mod check_cmd_tests;
 #[cfg(test)]
 mod check_env_tests;
 #[cfg(test)]
+mod check_output_tests;
+#[cfg(test)]
 mod checkrun_tests;
 #[cfg(test)]
 mod checks_tests;
@@ -357,6 +362,8 @@ mod daemon_tests;
 mod decide_tests;
 #[cfg(test)]
 mod delete_tests;
+#[cfg(test)]
+mod deliver_coalesce_tests;
 #[cfg(test)]
 mod deliver_refuse_tests;
 #[cfg(test)]
@@ -565,6 +572,8 @@ mod prompt_ask_cmd_tests;
 #[cfg(test)]
 mod prompt_fixtures;
 #[cfg(test)]
+mod prompts_delta_tests;
+#[cfg(test)]
 mod prompts_tests;
 #[cfg(test)]
 mod prune_cli_tests;
@@ -600,6 +609,8 @@ mod recast_standby_tests;
 mod refusal_help_tests;
 #[cfg(test)]
 mod refused_noise_tests;
+#[cfg(test)]
+mod render_compact_tests;
 #[cfg(test)]
 mod render_tests;
 #[cfg(test)]
@@ -749,6 +760,8 @@ mod usage_stage_tests;
 mod usage_tests;
 #[cfg(test)]
 mod verdict_notice_tests;
+#[cfg(test)]
+mod wake_digest_tests;
 #[cfg(test)]
 mod watch_tests;
 #[cfg(test)]

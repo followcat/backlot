@@ -128,7 +128,7 @@ timeout_s = 30
     );
     let work = task_work_area(&scratch, "t1");
 
-    let out = ok(&env, "check-run envprobe --as actor-t1-c1");
+    let out = ok(&env, "check-run envprobe --verbose --as actor-t1-c1");
 
     assert!(out.contains("pass (exit 0)"), "{out}");
     assert!(

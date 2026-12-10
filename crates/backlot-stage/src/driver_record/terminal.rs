@@ -199,8 +199,11 @@ async fn a_delivery_send_issues_one_terminal_send() {
     );
     let live = vec![live_terminal("bl-acme-director", "t5", &dir)];
     // The gate wants the role live for `MIN_UP_MS`; `since_ms` is the
-    // ledger's wall clock, so the sample time is just past it.
-    let now_ms = state.roles["director"].since_ms + crate::deliver::MIN_UP_MS + 1;
+    // ledger's wall clock, so the sample time is just past it — and past
+    // the S7-4a wake-coalesce window, so this exercises the send itself.
+    let queue_ts = state.messages.iter().map(|m| m.ts_ms).min().unwrap_or(0);
+    let now_ms = (state.roles["director"].since_ms + crate::deliver::MIN_UP_MS + 1)
+        .max(queue_ts + crate::deliver::STAGE_COALESCE_MS);
     stage
         .deliver("acme", &dir, &state, &live, now_ms)
         .await

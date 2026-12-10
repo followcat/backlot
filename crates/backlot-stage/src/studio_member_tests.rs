@@ -101,7 +101,7 @@ fn member_add_materializes_records_and_surfaces_one_member() {
             .iter()
             .all(|r| r.repo.as_deref() == Some(path.as_str()))
     );
-    assert!(ok(&env, "status").contains("members alpha, beta"));
+    assert!(ok(&env, "status --full").contains("members alpha, beta"));
     let state = store::load_state(&dir).unwrap();
     let member_notices: Vec<_> = crate::notices::owed(&state, &dir)
         .into_iter()

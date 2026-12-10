@@ -292,7 +292,10 @@ async fn a_cancelled_send_from_the_core_leaves_the_message_queued() {
             at_ms: SCREEN_STABLE_MS,
         },
     );
-    let now = 10_000;
+    // The clock sits past the S7-4a wake-coalesce window so this test
+    // exercises the send mechanics, not the hold.
+    let queued = state.messages.last().unwrap().ts_ms;
+    let now = queued + crate::deliver::STAGE_COALESCE_MS;
     stage
         .deliver("acme-shop", &dir, &state, &live, now)
         .await

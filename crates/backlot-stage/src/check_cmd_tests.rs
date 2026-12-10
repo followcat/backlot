@@ -126,7 +126,7 @@ run = "echo running-after-lint >> check-order.txt && cat check-order.txt"
 timeout_s = 30
 "#,
     );
-    let work = work_area(&scratch, "t1");
+    let work = actor_area(&scratch, "t1");
     let before_events = event_count(&scratch);
 
     let out = ok(&env, "check-run --as actor-t1-c1");
@@ -142,10 +142,6 @@ timeout_s = 30
     assert!(
         lint_pos < unit_pos,
         "checks must print in declared order: {out}"
-    );
-    assert!(
-        out.contains(&work.to_string_lossy().into_owned()),
-        "check must execute inside actor work area: {out}"
     );
 
     let order_file = fs::read_to_string(work.join("check-order.txt")).unwrap();
@@ -176,6 +172,18 @@ timeout_s = 30
     )
     .unwrap();
     assert!(unit_log.contains("running-after-lint"), "{unit_log}");
+    let work_canon = fs::canonicalize(&work).unwrap_or_else(|_| work.clone());
+    let work_text = work_canon.to_string_lossy().into_owned();
+    let lint_log = fs::read_to_string(
+        logs.iter()
+            .find(|p| p.to_string_lossy().ends_with("-lint.log"))
+            .unwrap(),
+    )
+    .unwrap();
+    assert!(
+        lint_log.contains(&work_text),
+        "the raw log keeps the work area: {lint_log}"
+    );
 }
 
 #[test]
@@ -193,7 +201,7 @@ run = "echo unit-ok && touch unit-ran"
 timeout_s = 30
 "#,
     );
-    let work = work_area(&scratch, "t1");
+    let work = actor_area(&scratch, "t1");
     let before_events = event_count(&scratch);
 
     let out = ok(&env, "check-run unit --as actor-t1-c1");
@@ -223,7 +231,7 @@ run = "echo second-check-ok"
 timeout_s = 30
 "#,
     );
-    let _work = work_area(&scratch, "t1");
+    let _work = actor_area(&scratch, "t1");
     let before_events = event_count(&scratch);
 
     let err = match run(
@@ -235,10 +243,9 @@ timeout_s = 30
     };
 
     assert_eq!(event_count(&scratch), before_events);
-    // Both checks must run and be printed.
+    // Both checks must run and be printed: one FAIL block plus one PASS line.
     assert!(err.contains("failing"), "{err}");
     assert!(err.contains("passing"), "{err}");
-    assert!(err.contains("second-check-ok"), "{err}");
     assert!(err.contains("exit 2") || err.contains("FAIL"), "{err}");
 
     let logs = check_logs(&scratch, "actor-t1-c1");
@@ -270,22 +277,27 @@ timeout_s = 30
     assert!(raw.contains("FAILED case-1"));
     assert!(raw.contains("FAILED case-50"));
 
-    // Split output around `passing` so we inspect each check block's cap independently.
-    let split_idx = err.find("\n\ncheck passing").unwrap();
+    // Each compact block stays within the FAIL line and byte caps.
+    let split_idx = err.find("\ncheck passing").unwrap();
     let first_block = &err[..split_idx];
-    let second_block = &err[split_idx + 2..];
+    let second_block = &err[split_idx + 1..];
     assert!(
-        first_block.len() <= 6144,
-        "first check output exceeded 6144 bytes: {}",
+        first_block.len() <= 2_048,
+        "FAIL block exceeded 2048 bytes: {}",
         first_block.len()
     );
     assert!(
-        second_block.len() <= 6144,
-        "second check output exceeded 6144 bytes: {}",
-        second_block.len()
+        first_block.lines().count() <= 25,
+        "FAIL block exceeded 25 lines: {}",
+        first_block.lines().count()
+    );
+    assert_eq!(
+        second_block.trim_end().lines().count(),
+        1,
+        "PASS block is one line: {second_block}"
     );
 
-    // At most 40 marker lines in failure summary (outside tail).
+    // At most 40 marker lines in the failure excerpt (compact keeps 10).
     let marker_count = first_block
         .lines()
         .filter(|l| l.starts_with("FAILED case-") || l.starts_with("error case-"))
@@ -294,6 +306,34 @@ timeout_s = 30
         marker_count <= 40,
         "expected <= 40 marker lines, got {marker_count}"
     );
+}
+
+#[test]
+fn verbose_fail_keeps_the_detailed_6kb_cap_and_the_log_path() {
+    let (scratch, env) = setup_studio(
+        r#"
+[[checks]]
+name = "huge"
+run = '''i=1; while [ $i -le 150 ]; do echo "FAILED huge-case-$i with more detail"; i=$((i+1)); done; printf 'tail-%0*d\n' 10000 1; exit 3'''
+timeout_s = 30
+"#,
+    );
+    let _work = actor_area(&scratch, "t1");
+    let err = refused(&env, "check-run --verbose --as actor-t1-c1");
+    assert!(
+        err.len() <= 6_144,
+        "verbose report exceeded 6 KiB: {}",
+        err.len()
+    );
+    assert!(err.contains("(in "), "verbose header keeps the work area");
+    assert!(err.contains("failure summary"), "{err}");
+    let logs = check_logs(&scratch, "actor-t1-c1");
+    assert_eq!(logs.len(), 1, "{logs:?}");
+    assert!(
+        err.contains(&logs[0].to_string_lossy().into_owned()),
+        "{err}"
+    );
+    assert!(err.ends_with(&logs[0].to_string_lossy().into_owned()));
 }
 
 #[test]
@@ -306,9 +346,9 @@ run = '''echo 'early FAILED'; echo 'early error'; echo 'early panicked'; echo 'e
 timeout_s = 30
 "#,
     );
-    let _work = work_area(&scratch, "t1");
+    let _work = actor_area(&scratch, "t1");
 
-    let err = refused(&env, "check-run --as actor-t1-c1");
+    let err = refused(&env, "check-run --verbose --as actor-t1-c1");
     for marker in [
         "early FAILED",
         "early error",
@@ -350,7 +390,7 @@ run = "sleep 5"
 timeout_s = 1
 "#,
     );
-    let _work = work_area(&scratch, "t1");
+    let _work = actor_area(&scratch, "t1");
 
     let err_expect = refused(&env, "check-run guarded --as actor-t1-c1");
     assert!(
@@ -376,7 +416,7 @@ run = "echo ok"
 timeout_s = 30
 "#,
     );
-    let _work = work_area(&scratch, "t1");
+    let _work = actor_area(&scratch, "t1");
     let log_dir = crate::store::studio_dir(&scratch.dir, "acme-shop")
         .join("roles")
         .join("actor-t1-c1")
@@ -430,13 +470,15 @@ fn director_runs_in_integration_work_area_and_check_env_strips_secrets() {
     let integration = integration_area(&scratch);
 
     let out = ok(&env, "check-run --as director");
-    assert!(
-        out.contains(&integration.to_string_lossy().into_owned()),
-        "director must run inside work/integration: {out}"
-    );
+    assert_eq!(out.trim_end().lines().count(), 1, "compact PASS: {out}");
     let logs = check_logs(&scratch, "director");
     assert_eq!(logs.len(), 1);
     let raw = fs::read_to_string(&logs[0]).unwrap();
+    let integration_canon = fs::canonicalize(&integration).unwrap_or_else(|_| integration.clone());
+    assert!(
+        raw.contains(&integration_canon.to_string_lossy().into_owned()),
+        "director must run inside work/integration: {raw}"
+    );
     assert!(raw.contains("pub=visible"), "check_env missing: {raw}");
     assert!(raw.contains("sec=unset"), "non-check env leaked: {raw}");
 }
@@ -477,13 +519,14 @@ run = "printf '[%s]\\n'"
 timeout_s = 30
 "#,
     );
-    let work = work_area(&scratch, "t1");
+    let work = actor_area(&scratch, "t1");
     let before_events = event_count(&scratch);
 
     let out = run(
         &[
             "check-run".into(),
             "echoarg".into(),
+            "--verbose".into(),
             "--as".into(),
             "actor-t1-c1".into(),
             "--".into(),
@@ -527,12 +570,13 @@ run = "echo clippy -- --deny warnings"
 timeout_s = 30
 "#,
     );
-    let _work = work_area(&scratch, "t1");
+    let _work = actor_area(&scratch, "t1");
 
     let out = run(
         &[
             "check-run".into(),
             "passthrough".into(),
+            "--verbose".into(),
             "--as".into(),
             "actor-t1-c1".into(),
             "--".into(),
@@ -601,7 +645,7 @@ run = "echo a && echo b"
 timeout_s = 30
 "#,
     );
-    let _work = work_area(&scratch, "t1");
+    let _work = actor_area(&scratch, "t1");
 
     // Bare `backlot check-run -- <cmd>` remains refused as a usage error.
     let err = run(
@@ -715,6 +759,7 @@ timeout_s = 30
         &scratch.dir,
         None,
         &["sub".into()],
+        false,
     );
     assert!(matches!(err, Err(Fail::Refused(_))), "{err:?}");
 
@@ -736,7 +781,7 @@ run = "printf '%s\\n'"
 timeout_s = 30
 "#,
     );
-    let work = work_area(&scratch, "t1");
+    let work = actor_area(&scratch, "t1");
     fs::create_dir_all(work.join("tests")).unwrap();
     fs::write(work.join("tests/case.rs"), "// test\n").unwrap();
 
@@ -745,6 +790,7 @@ timeout_s = 30
         &[
             "check-run".into(),
             "echoarg".into(),
+            "--verbose".into(),
             "--as".into(),
             "actor-t1-c1".into(),
             "--".into(),
@@ -852,4 +898,165 @@ timeout_s = 30
             );
         }
     }
+}
+
+// S7-4b: default output is file-backed and compact; `--verbose` keeps
+// the detailed report. RED before the compact renderer lands.
+
+fn actor_area(scratch: &Scratch, task: &str) -> std::path::PathBuf {
+    let area = crate::store::studio_dir(&scratch.dir, "acme-shop")
+        .join("work")
+        .join(task);
+    fs::create_dir_all(&area).unwrap();
+    area
+}
+
+#[test]
+fn compact_pass_prints_one_line_and_the_full_log_keeps_the_work_area() {
+    let (scratch, env) = setup_studio(
+        r#"
+[[checks]]
+name = "one"
+run = "pwd && echo first-body-line && echo second-body-line"
+timeout_s = 30
+"#,
+    );
+    let work = actor_area(&scratch, "t1");
+
+    let out = ok(&env, "check-run one --as actor-t1-c1");
+    assert_eq!(
+        out.trim_end().lines().count(),
+        1,
+        "default PASS is one line: {out}"
+    );
+    assert!(
+        out.starts_with("check one: pass (exit 0, "),
+        "compact pass header: {out}"
+    );
+    assert!(out.contains(" — log: "), "log path on the line: {out}");
+    assert!(
+        !out.contains("first-body-line") && !out.contains("last 3 lines"),
+        "raw output must not be inlined: {out}"
+    );
+
+    let logs = check_logs(&scratch, "actor-t1-c1");
+    assert_eq!(logs.len(), 1, "{logs:?}");
+    assert!(
+        out.contains(&logs[0].to_string_lossy().into_owned()),
+        "the one line names the saved log: {out}"
+    );
+    let raw = fs::read_to_string(&logs[0]).unwrap();
+    let work_canon = fs::canonicalize(&work).unwrap_or_else(|_| work.clone());
+    assert!(
+        raw.contains(&work_canon.to_string_lossy().into_owned()),
+        "the raw log keeps the work area: {raw}"
+    );
+    assert!(raw.contains("second-body-line"), "{raw}");
+}
+
+#[test]
+fn compact_fail_caps_multibyte_output_at_25_lines_and_2kb_with_log_last() {
+    // > 2 KiB of multibyte output, a long multibyte marker line and an
+    // overlong tail so the byte cap and the line cap both trigger.
+    let (scratch, env) = setup_studio(
+        r#"
+[[checks]]
+name = "ko"
+run = '''i=1; while [ $i -le 40 ]; do echo "FAILED 失敗 case-$i 尾部"; i=$((i+1)); done; printf '✗ '; i=1; while [ $i -le 300 ]; do printf '失敗'; i=$((i+1)); done; printf '\n'; echo 'tail end ✗ 最後'; exit 1'''
+timeout_s = 30
+"#,
+    );
+    let _work = actor_area(&scratch, "t1");
+
+    let err = refused(&env, "check-run ko --as actor-t1-c1");
+    assert!(
+        err.lines().count() <= 25,
+        "compact FAIL has <= 25 lines, got {}: {err}",
+        err.lines().count()
+    );
+    assert!(
+        err.len() <= 2_048,
+        "compact FAIL has <= 2048 bytes, got {}: {err}",
+        err.len()
+    );
+    assert!(
+        err.lines().last().unwrap_or("").starts_with("log: "),
+        "log path is the final line: {err}"
+    );
+
+    let logs = check_logs(&scratch, "actor-t1-c1");
+    assert_eq!(logs.len(), 1, "{logs:?}");
+    let raw = fs::read_to_string(&logs[0]).unwrap();
+    assert!(raw.len() > 2_048, "raw log keeps the full output: {raw}");
+    assert!(raw.contains("FAILED 失敗 case-40"), "{raw}");
+    assert!(raw.contains("tail end ✗ 最後"), "{raw}");
+}
+
+#[test]
+fn verbose_prints_the_detailed_header_tail_and_work_area() {
+    let (scratch, env) = setup_studio(
+        r#"
+[[checks]]
+name = "one"
+run = "pwd && echo first-body-line && echo second-body-line"
+timeout_s = 30
+"#,
+    );
+    let work = actor_area(&scratch, "t1");
+
+    let out = ok(&env, "check-run one --verbose --as actor-t1-c1");
+    assert!(
+        out.contains(&work.to_string_lossy().into_owned()),
+        "verbose header keeps the work area: {out}"
+    );
+    assert!(out.contains("last 3 lines:"), "{out}");
+    assert!(out.contains("second-body-line"), "{out}");
+    assert!(out.contains("log: "), "{out}");
+
+    // The flag also works before the optional check name.
+    let out_before = ok(&env, "check-run --verbose one --as actor-t1-c1");
+    assert!(out_before.contains("second-body-line"), "{out_before}");
+
+    // `--verbose` is only a flag before `--`; after it, it is a subset
+    // argument passed to the declared check verbatim.
+    let (scratch2, env2) = setup_studio(
+        r#"
+[[checks]]
+name = "echoarg"
+run = "printf '[%s]\\n'"
+timeout_s = 30
+"#,
+    );
+    let _work = actor_area(&scratch2, "t1");
+    ok(&env2, "check-run echoarg --as actor-t1-c1 -- --verbose");
+    let logs = check_logs(&scratch2, "actor-t1-c1");
+    assert_eq!(logs.len(), 1, "{logs:?}");
+    let raw = fs::read_to_string(&logs[0]).unwrap();
+    assert!(raw.contains("[--verbose]"), "subset arg passed: {raw}");
+}
+
+#[test]
+fn expect_scans_the_full_raw_output_beyond_the_compact_cap() {
+    let (scratch, env) = setup_studio(
+        r#"
+[[checks]]
+name = "long"
+run = '''i=1; while [ $i -le 150 ]; do echo "filler line $i 填充"; i=$((i+1)); done; echo 'needle 7 tests' '''
+timeout_s = 30
+expect = "needle [0-9]+ tests"
+min_matches = 1
+"#,
+    );
+    let _work = actor_area(&scratch, "t1");
+
+    let out = ok(&env, "check-run long --as actor-t1-c1");
+    assert_eq!(
+        out.trim_end().lines().count(),
+        1,
+        "a match beyond the cap still passes: {out}"
+    );
+    let logs = check_logs(&scratch, "actor-t1-c1");
+    let raw = fs::read_to_string(&logs[0]).unwrap();
+    assert!(raw.len() > 2_048, "raw output is long: {raw}");
+    assert!(raw.contains("needle 7 tests"), "{raw}");
 }

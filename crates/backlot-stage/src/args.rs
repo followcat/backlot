@@ -305,11 +305,13 @@ pub enum Cmd {
     /// `studio check add|remove`: user-only addition or removal of a
     /// single stage check on `studio.cast`.
     StudioCheck(crate::args_studio_check::CheckCmd),
-    /// `check-run [<name>]`: run the studio's declared `[[checks]]`
-    /// inside the caller's work area without appending to `events.jsonl`.
+    /// `check-run [<name>] [--verbose]`: run the studio's declared
+    /// `[[checks]]` inside the caller's work area without appending to
+    /// `events.jsonl`.
     CheckRun {
         name: Option<String>,
         subset: Vec<String>,
+        verbose: bool,
     },
     StudioCoach {
         muted: bool,

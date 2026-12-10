@@ -41,7 +41,7 @@ pub(crate) const U_FINDING: &str =
     "usage: backlot finding --task <id> --delivery <n> --findings <file.json>";
 pub(crate) const U_CORRECT: &str =
     "usage: backlot correct --event <seq> --reason <r> --set <key=value> [--set ...]";
-pub(crate) const U_STATUS: &str = "usage: backlot status [--studio <name>] [--all] [--json [--full]]\n       backlot --remote <host> status [--studio <name>] [--all] [--json [--full]]";
+pub(crate) const U_STATUS: &str = "usage: backlot status [--studio <name>] [--all] [--json] [--full]\n       backlot --remote <host> status [--studio <name>] [--all] [--json] [--full]\n  Prints a compact active summary by default; --full restores the full\n  historical view (all tasks, plans, reports, closed roles and account\n  details). --json is unchanged.";
 pub(crate) const U_RECORDS: &str = "usage: backlot records [--studio <name>] [--all] [--kind <task_kind>] [--json]\n       backlot --remote <host> records [--studio <name>] [--all] [--kind <task_kind>] [--json]";
 pub(crate) const U_METRICS: &str =
     "usage: backlot metrics [--studio <id> | --all] [--since <dur>] [--json]";
@@ -63,4 +63,4 @@ pub(crate) const U_DESIGN: &str = "usage: backlot design open [--req <v>] [--sug
 pub const U_PERMIT: &str = "usage: backlot permit grant --person <role> --path <abs-path> --reason <r> | backlot permit list [--role <role>] [--json] | backlot permit log --role <role> [--json] | backlot permit revoke --id <id>";
 
 /// `check-run` — run declared `[[checks]]` in the caller's work area.
-pub(crate) const U_CHECK_RUN: &str = "usage: backlot check-run [<name> [-- <subset_args>...]]\n\nRun the studio's declared [[checks]] (all in declared order, or one named check\noptionally narrowed with POSIX-quoted subset arguments after `--`) in your current\nwork area. Prints a short summary (at most 6 KB per check) and saves each raw log.\nRecords nothing in events.jsonl. Arbitrary commands without a check name (-- <cmd>)\nare not supported.";
+pub(crate) const U_CHECK_RUN: &str = "usage: backlot check-run [<name>] [--verbose] [-- <subset_args>...]\n\nRun the studio's declared [[checks]] (all in declared order, or one named check\noptionally narrowed with POSIX-quoted subset arguments after `--`) in your current\nwork area. On PASS prints one line with the saved log path and line count; on\nFAIL prints a <= 25-line excerpt with the log path last. --verbose prints the\ndetailed report (up to 6 KB per check). Records nothing in events.jsonl.\nArbitrary commands without a check name (-- <cmd>) are not supported.";

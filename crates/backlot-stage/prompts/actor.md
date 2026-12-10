@@ -95,6 +95,14 @@ Include an optional short section `## Decisions / Discoveries for siblings` in
 your delivery report whenever you hit a repo/environment trap or made an
 interface choice another task might rely on.
 
+Compact wakes and answers:
+
+- On a `[backlot]` wake, digest or nudge, act from the embedded `## Studio delta (since #<prev_seq>)` block instead of running `backlot status` on wake. `backlot status` prints a compact active summary by default; `backlot status --full` restores the full historical view.
+{#checks}
+- Use `backlot check-run` (or `backlot check-run <name>`) for declared checks — only they run without the role guard; never copy a check's `run` into your shell. It prints a one-line `PASS` summary with the saved log path (a concise excerpt on `FAIL`); pass `--verbose` for the full tail. Open the log only for the part you need.
+{/checks}
+- Keep the delivery report to the `<= 20`-line template: `1. Changes & commit range`, `2. Checks & targeted tests run`, `3. Risks / edge cases`. The supervision audit brief inlines at most `25` lines / `1,500` bytes of the report and points to the full archived report path.
+
 ## Rework
 
 A `[backlot]` message can bring the review back with changes

@@ -204,7 +204,7 @@ fn full_loop_status_and_records() {
     // Status shows the accepted task — and the step the ledger now
     // owes: every task terminal, no node report yet, so the director
     // holds it (S9a).
-    let status = ok(&env, "status");
+    let status = ok(&env, "status --full");
     assert!(status.contains("acme-shop"), "{status}");
     assert!(status.contains("t1"), "{status}");
     assert!(status.contains("accepted"), "{status}");

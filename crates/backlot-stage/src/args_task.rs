@@ -852,9 +852,6 @@ pub(crate) fn flags_only(
     if all && common.studio.is_some() {
         return Err(usage("--all and --studio do not mix", u));
     }
-    if full && !json {
-        return Err(usage("--full needs --json", u));
-    }
     Ok((std::mem::take(common), make(json, all, full)))
 }
 

@@ -10,6 +10,15 @@ records backlot's own releases; for the hc-tui releases selectively merged in
 
 ## Unreleased
 
+### Added
+
+- Coalesce queued stage deliveries to `Waiting` roles across an 8-second window (`deliver.rs`, `daemon.rs`, clearing stale deadlines on machine-down and inactive-ledger paths and guarding auto-park while coalescing is pending) and wrap wakes with immutable incremental studio-delta digests (`wake_digest.rs`, `messages/wake-<seq>.md`, `messages/digest-<top>.md`).
+- Add compact output rendering for `backlot check-run` (`check_output.rs`) and default-compact `backlot status` with `--full` expansion (`render_compact.rs`), plus a 25-line cap guidance for audit verdict reports (`supervisor_review.rs`).
+
+### Changed
+
+- Tighten role prompt templates (`actor.md`, `director.md`, `producer.md`, `writer.md`, `supervisor.md`, `hollywood-cli.md`) and `SKILL.md` for incremental wake digests, compact `check-run`/`status --full` usage, and concise audit reports.
+
 ## 0.6.54 — 2026-12-10
 
 ### Changed

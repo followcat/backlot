@@ -1,5 +1,7 @@
 //! Human-readable views: `backlot status` and `backlot records`.
 
+pub use crate::render_compact::status_compact;
+
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
