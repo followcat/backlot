@@ -39,6 +39,9 @@ pub const MIN_UP_MS: u64 = 5_000;
 pub const SEND_GAP_MS: u64 = 5_000;
 /// Two identical screen samples must span this to count as stable.
 pub const SCREEN_STABLE_MS: u64 = 2_000;
+/// A `Waiting` role's stage wake waits this long for company so one
+/// digest goes out instead of back-to-back taps (S7-4a).
+pub const STAGE_COALESCE_MS: u64 = 8_000;
 /// `terminal.send` may hold for the person's draft pause — give the
 /// wire a little longer than the core's own three minutes.
 pub(crate) const SEND_DEADLINE: Duration = Duration::from_secs(200);
@@ -228,6 +231,14 @@ async fn mirror_named_files(
     .await
     .map_err(|e| Fail::refused(format!("mirror task: {e}")))?;
     Ok(pairs)
+}
+
+/// Whether an item is sent as the stage's own words, verbatim, with no
+/// wrapper file: `prompt` and `house_rules` change a role's instructions
+/// and must not be paraphrased or joined.
+fn verbatim(it: &OutItem) -> bool {
+    matches!(it, OutItem::Message(m)
+        if matches!(m.purpose.as_deref(), Some("prompt" | "house_rules")))
 }
 
 /// The studio-relative paths a notice body names as `<hub>/<rel>`, keeping
@@ -422,6 +433,33 @@ pub fn gate_open(g: &Gate, now_ms: u64) -> bool {
             .is_none_or(|t| now_ms.saturating_sub(t) >= SEND_GAP_MS)
 }
 
+/// The urgent mail a wake never holds back: a person's own message, the
+/// stage's `prompt`/`consult-answer` words, and every wake of a halted
+/// studio.
+pub fn coalesce_bypass(state: &StudioState, items: &[OutItem]) -> bool {
+    if state.halted.is_some() {
+        return true;
+    }
+    items.iter().any(|it| match it {
+        OutItem::Message(m) => {
+            m.from == "user" || matches!(m.purpose.as_deref(), Some("prompt" | "consult-answer"))
+        }
+        OutItem::Report(_) => false,
+    })
+}
+
+/// How much of the coalesce window is left for a batch, `None` when it
+/// may go now. The clock starts at the oldest item's `message.queued`,
+/// so a later notice joins the batch instead of restarting it.
+pub fn coalesce_wait_ms(state: &StudioState, items: &[OutItem], now_ms: u64) -> Option<u64> {
+    if items.is_empty() || coalesce_bypass(state, items) {
+        return None;
+    }
+    let oldest = items.iter().map(OutItem::ts_ms).min()?;
+    let elapsed = now_ms.saturating_sub(oldest);
+    (elapsed < STAGE_COALESCE_MS).then(|| STAGE_COALESCE_MS - elapsed)
+}
+
 /// What a finished `terminal.send` answer means: an explicit
 /// `sent: false` is a refusal that leaves the message queued, the
 /// answer's `reason` (when given) for the stage's log. Anything
@@ -601,6 +639,7 @@ impl Stage {
             .await?;
         let machine_name = state.studio.as_ref().and_then(|s| s.machine.as_deref());
         if self.is_machine_down(machine_name) {
+            self.clear_coalesce_deadlines(studio);
             return Ok(());
         }
         // An actor's prompt waiting on a director who cannot answer is
@@ -650,6 +689,7 @@ impl Stage {
                 )
                 .await?
             else {
+                self.clear_coalesce_deadlines(studio);
                 return Ok(());
             };
             c.body = body;
@@ -703,6 +743,7 @@ impl Stage {
                 )
                 .await?
             else {
+                self.clear_coalesce_deadlines(studio);
                 return Ok(());
             };
             let dest = format!("messages/{}-{}.md", n.source_seq, n.label);
@@ -820,7 +861,13 @@ impl Stage {
             (Some(_), Some(base)) => Path::new(base).join("studio"),
             _ => dir.to_path_buf(),
         };
-        for out in outbox_named(state, dir, &name_dir) {
+        // Every deadline this studio held is re-recorded below or dropped
+        // — a batch that went, a gate that closed and an empty outbox all
+        // release the daemon's expiry tick.
+        self.coalesce_deadlines
+            .borrow_mut()
+            .retain(|k, _| k.0 != studio);
+        for mut out in outbox_named(state, dir, &name_dir) {
             let pair = (studio.to_string(), out.role.clone());
             let Some(name) = reconcile::terminal_name(studio, &out.role) else {
                 continue;
@@ -848,15 +895,52 @@ impl Stage {
             if !gate_open(&gate, now_ms) {
                 continue;
             }
-            // The digest file lands before the send names it — the
-            // stale sweep has already run, so its items are all live.
+            // S7-4a: a `Waiting` role's notice waits out the window so a
+            // burst lands as one digest. The deadline is what the daemon's
+            // expiry tick sleeps to; the send happens on a later tick.
+            if let Some(wait_ms) = coalesce_wait_ms(state, &out.items, now_ms) {
+                self.coalesce_deadlines
+                    .borrow_mut()
+                    .insert(pair, now_ms.saturating_add(wait_ms));
+                continue;
+            }
+            self.coalesce_deadlines.borrow_mut().remove(&pair);
+            // A single stage notice wakes through its own pre-send wrapper
+            // (`messages/wake-<seq>.md`) so the archived source file is
+            // never rewritten. A `prompt`/`house_rules` notice is the stage's
+            // own words and stays verbatim; a one-item batch of one is not
+            // worth a second file.
+            if out.items.len() == 1 && !verbatim(&out.items[0]) {
+                let seq = out.items[0].seq();
+                let file = format!("messages/wake-{seq}.md");
+                let from = match &out.items[0] {
+                    OutItem::Message(m) => m.from.clone(),
+                    OutItem::Report(r) => r.from.clone(),
+                };
+                out.text = format!(
+                    "[backlot] {from} → {}: read {}",
+                    out.role,
+                    name_dir.join(&file).display()
+                );
+                out.digest = Some(file);
+            }
+            // The pre-send file lands before the send names it — the
+            // stale sweep has already run, so its items are all live. The
+            // `## Studio delta` footer orients the role without a status
+            // call (S7-4a); a body that already carries one keeps it once.
             if let Some(file) = &out.digest {
                 let path = dir.join(file);
                 if let Some(parent) = path.parent() {
                     std::fs::create_dir_all(parent)
                         .map_err(|e| Fail::refused(format!("digest file: {e}")))?;
                 }
-                std::fs::write(&path, digest::body_named(&out.items, dir, &name_dir))
+                let body = crate::wake_digest::attach_to(
+                    state,
+                    Some(dir),
+                    &out.role,
+                    digest::body_named(&out.items, dir, &name_dir),
+                );
+                std::fs::write(&path, body)
                     .map_err(|e| Fail::refused(format!("digest file: {e}")))?;
             }
             // A machine role's files go to the mirror before the send.
@@ -886,6 +970,10 @@ impl Stage {
                 .map_err(|e| Fail::refused(format!("mirror task: {e}")))?;
                 if unavail.load(std::sync::atomic::Ordering::Relaxed) {
                     self.mark_machine_down(machine.as_deref(), now_ms);
+                    // Deadlines recorded earlier in this scan belong to a
+                    // batch that cannot go out now; the next tick re-records
+                    // them once the bridge answers again.
+                    self.clear_coalesce_deadlines(studio);
                     break;
                 }
             }
@@ -905,11 +993,12 @@ impl Stage {
                 },
             );
             match &out.digest {
-                Some(f) => eprintln!(
+                Some(f) if out.items.len() > 1 => eprintln!(
                     "stage: sending {f} ({} items) to {}",
                     out.items.len(),
                     out.role
                 ),
+                Some(f) => eprintln!("stage: sending {f} to {}", out.role),
                 None => eprintln!(
                     "stage: sending message {} to {}",
                     out.items[0].seq(),

@@ -1673,7 +1673,7 @@ fn state_with_gate(design_gate: backlot_model::event::DesignGate) -> StudioState
 #[test]
 fn actor_template_and_render_stay_byte_identical_across_design_gates() {
     let raw = template(RoleKind::Actor);
-    assert_eq!(raw.len(), 7408, "actor.md size drifted");
+    assert_eq!(raw.len(), 8337, "actor.md size drifted");
     assert!(raw.contains(
         "Before `backlot deliver --report <file>` — especially after your session compacted — re-read `{acceptance}` and open again every `Binding: #<seq>` whose exact rule you rely on."
     ));
@@ -1784,19 +1784,19 @@ fn design_gate_off_omits_design_section_byte_identically() {
         (
             RoleKind::Producer,
             "producer",
-            11271usize,
+            11494usize,
             "`--false-positive` when the stop was a false alarm).\n",
         ),
         (
             RoleKind::Writer,
             "writer",
-            5104usize,
+            5327usize,
             "(`backlot tell user --text <note> --note`).\n",
         ),
         (
             RoleKind::Director,
             "director",
-            12856usize,
+            13157usize,
             "`--false-positive` if the alarm was false).\n",
         ),
     ] {
@@ -2143,7 +2143,7 @@ fn supervisor_trouble_prompts_render_with_supervisor_and_vanish_without() {
 
 #[test]
 fn actor_check_run_appears_only_when_checks_declared() {
-    const LINE: &str = "Use `backlot check-run` (or `backlot check-run <name>`) for declared checks — only they run without the role guard; never copy a check's `run` into your shell. It prints a short result and saves the full log; open the log only for the part you need.";
+    const LINE: &str = "Use `backlot check-run` (or `backlot check-run <name>`) for declared checks — only they run without the role guard; never copy a check's `run` into your shell. It prints a one-line `PASS` summary with the saved log path (a concise excerpt on `FAIL`); pass `--verbose` for the full tail. Open the log only for the part you need.";
     let dir = tmp();
 
     let no_checks_state = state_with_gate(backlot_model::event::DesignGate::Off);
@@ -2216,7 +2216,7 @@ fn director_prompt_covers_check_run_and_task_sizing() {
     assert!(!text.contains("{#checks}") && !text.contains("{/checks}"));
     let flat = text.split_whitespace().collect::<Vec<_>>().join(" ");
     assert!(
-        flat.contains("Use `backlot check-run` (or `backlot check-run <name>`) for declared checks — only they run without the role guard; never copy a check's `run` into your shell. It prints a short result and saves the full log; open the log only for the part you need."),
+        flat.contains("Use `backlot check-run` (or `backlot check-run <name>`) for declared checks — only they run without the role guard; never copy a check's `run` into your shell. It prints a one-line `PASS` summary with the saved log path (a concise excerpt on `FAIL`); pass `--verbose` for the full tail. Open the log only for the part you need."),
         "director misses check-run guidance:\n{text}"
     );
     assert!(
@@ -2559,7 +2559,7 @@ fn s7_1b_prompts_and_skill_encode_a_and_b_rules_without_unshipped_flags() {
         ("actor.md", actor),
         ("SKILL.md", skill),
     ] {
-        for forbidden in ["--full", "--verbose", "--follow-ups", "check-run --"] {
+        for forbidden in ["--follow-ups", "check-run --"] {
             assert!(
                 !doc.contains(forbidden),
                 "{name} contains unshipped CLI flag `{forbidden}`"
@@ -2591,13 +2591,7 @@ fn s7_3c_prompts_and_skill_encode_e_and_f_rules() {
         ] {
             assert!(doc.contains(want), "{name} misses `{want}`");
         }
-        for forbidden in [
-            "BACKLOT_SCRATCH_DIR",
-            "--full",
-            "--verbose",
-            "--follow-ups",
-            "check-run --",
-        ] {
+        for forbidden in ["BACKLOT_SCRATCH_DIR", "--follow-ups", "check-run --"] {
             assert!(!doc.contains(forbidden), "{name} contains `{forbidden}`");
         }
     }

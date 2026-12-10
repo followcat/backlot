@@ -58,6 +58,10 @@ backlot guide agents
 what each actor delivered and how reviews went; `msg show <seq>` prints one recorded message,
 ask, design note or report. `backlot guide <topic>` prints the installed version's own docs.
 
+`status` prints a compact active summary by default; `backlot status --full` restores every task,
+plan, report and closed role. A `[backlot]` wake, digest or nudge carries a
+`## Studio delta (since #<prev_seq>)` block — act from it instead of running `backlot status` on wake.
+
 
 A studio with nothing in flight parks itself after its cast's idle time: producer and director close, and a message to one wakes only that role with its session intact. Parking is normal; do not unpark just to inspect a studio.
 
@@ -149,6 +153,8 @@ When the studio has a supervisor and you are stuck after one real attempt, write
 - **Scoped `d >= 2` delta review:** directors scope rework review to `Rework delta`, open findings, and touched callers/siblings; use the `Fast path: director already accepted` cue when present.
 - **No post-accept polling:** after accepting a supervised delivery, do not poll `backlot status` — wait for the `supervision-passed` or `supervision` notice.
 - **Supervisor audit evidence & sampling:** scoped `d >= 2` delta re-audit applies only when `d - 1` had a prior supervision audit (first supervision audits on `d >= 2` review the full delivery commit range while still using `Stage-verified evidence (factual)` and `checks/*.log`); trust passing `task.checked` (`checks/*.log`) plus diff test hunks instead of re-running whole suites; run targeted read-only commands only for gaps/hypotheses; read 100% of security, guard, permit, ledger, CLI, concurrency, and acceptance hunks; on `>= 5` repetitive fixture hunks read `>= 2` representative plus boundary cases and note the sampling in `--report`.
+- **File-backed check runs:** `backlot check-run` prints a one-line `PASS` summary with the saved log path (a concise excerpt on `FAIL`); pass `--verbose` for the full tail.
 - **Filtered check subsets:** `backlot check-run <name> -- <subset>` scopes a declared check to targeted files or tests; direct worktree test/lint/type-check runners auto-allow only when `verify_auto_allow = true`.
+- **Delivery report template (`<= 20` lines):** `1. Changes & commit range`, `2. Checks & targeted tests run`, `3. Risks / edge cases`. The supervision audit brief inlines at most `25` lines / `1,500` bytes of the report and points to the full archived report path.
 - **Role scratch dir (`$ROLE_SCRATCH_DIR`):** throwaway files and scratch `git init` repos go under `$ROLE_SCRATCH_DIR` (`<role_dir>/scratch`), not in `{work}`.
 - **Actionable refusals & `N = 3` loop breaker:** read every refusal's `Allowed alternatives:` line, never escalate via `ask` unless a refusal explicitly says `ask with backlot ask`, and stop immediately with zero further tool calls on `STOP: refused 3 times` (one `looping` attention is raised to the reviewer).

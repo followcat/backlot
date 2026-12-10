@@ -87,7 +87,7 @@ fn deliver_usage_flags_record_and_display() {
     assert_eq!(usage.cache_read_tokens, Some(2_000));
     assert_eq!(usage.cost_micros_usd, Some(80_000));
 
-    let status = ok(&env, "status");
+    let status = ok(&env, "status --full");
     assert!(
         status.contains("usage: 12.4k in / 3.1k out / 2.0k cache · $0.08"),
         "{status}"
@@ -98,7 +98,7 @@ fn deliver_usage_flags_record_and_display() {
         "{recs}"
     );
     // `--all` spells the same line.
-    let status_all = ok(&env, "status --all");
+    let status_all = ok(&env, "status --all --full");
     assert!(status_all.contains("usage: 12.4k in"), "{status_all}");
 }
 

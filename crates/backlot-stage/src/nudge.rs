@@ -109,7 +109,19 @@ fn verdict_task(step: &Step) -> Option<&str> {
 /// delivery or audit-verdict step gets the directive form — name the task,
 /// keep working until the closing verb lands, do not end the turn on a
 /// progress line, and a block goes to the task's reviewer.
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn nudge_body(state: &StudioState, step: &Step) -> String {
+    nudge_body_in(state, None, step)
+}
+
+/// [`nudge_body`] with the studio dir the `## Studio delta` footer reads
+/// its previous wake from (S7-4a); `None` keeps the footer's reduced-state
+/// fallback.
+pub(crate) fn nudge_body_in(state: &StudioState, dir: Option<&Path>, step: &Step) -> String {
+    crate::wake_digest::attach_to(state, dir, &step.owner, nudge_body_text(state, step))
+}
+
+fn nudge_body_text(state: &StudioState, step: &Step) -> String {
     if let Some(task) = delivery_task(step) {
         let reviewer = reviewer_of(state, task);
         return format!(
@@ -147,7 +159,19 @@ fn reviewer_of<'a>(state: &'a StudioState, task: &str) -> &'a str {
 /// The second nudge body: the same step, said as a directive — keep
 /// working until the delivery lands, do not end the turn on a
 /// progress line, and a block goes to the task's reviewer by name.
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn nudge_body_second(state: &StudioState, step: &Step) -> String {
+    nudge_body_second_in(state, None, step)
+}
+
+/// [`nudge_body_second`] with the studio dir the `## Studio delta` footer
+/// reads its previous wake from (S7-4a); `None` keeps the reduced-state
+/// fallback.
+pub(crate) fn nudge_body_second_in(state: &StudioState, dir: Option<&Path>, step: &Step) -> String {
+    crate::wake_digest::attach_to(state, dir, &step.owner, nudge_body_second_text(state, step))
+}
+
+fn nudge_body_second_text(state: &StudioState, step: &Step) -> String {
     let reviewer = delivery_task(step).map_or("producer", |task| reviewer_of(state, task));
     format!(
         "# {label} is still owed\n\nYou answered the last nudge and went back to your prompt, but the ledger still owes {label} — the step is yours:\n\n    {command}\n\nKeep working until that command lands; do not end the turn with a `backlot progress` line. If something blocks you, say why with `backlot tell {reviewer} --file <file>` — the stage reads the ledger, so a message there reaches whoever can unblock you.\n",
@@ -474,7 +498,7 @@ impl Stage {
                         std::fs::create_dir_all(parent)
                             .map_err(|e| Fail::refused(format!("nudge file: {e}")))?;
                     }
-                    std::fs::write(&path, nudge_body(state, &step))
+                    std::fs::write(&path, nudge_body_in(state, Some(dir), &step))
                         .map_err(|e| Fail::refused(format!("nudge file: {e}")))?;
                     record(
                         dir,
@@ -500,7 +524,7 @@ impl Stage {
                         std::fs::create_dir_all(parent)
                             .map_err(|e| Fail::refused(format!("nudge file: {e}")))?;
                     }
-                    std::fs::write(&path, nudge_body_second(state, &step))
+                    std::fs::write(&path, nudge_body_second_in(state, Some(dir), &step))
                         .map_err(|e| Fail::refused(format!("nudge file: {e}")))?;
                     record(
                         dir,
