@@ -603,3 +603,33 @@ fn studio_park_and_unpark_map_to_server_requests() {
         }
     }
 }
+
+/// `ask acknowledged` (the Hollywood `x` mark-read action) maps to
+/// `ReqAction::AskAcknowledge` through the server instead of falling
+/// back to `not available through the server yet`.
+#[test]
+fn ask_acknowledged_maps_to_server_request() {
+    let env = Env {
+        vars: BTreeMap::new(),
+    };
+    for verb in ["acknowledged", "acknowledge"] {
+        let line = format!("ask {verb} --person producer --target 42 --studio acme-shop --as user");
+        let (common, cmd) = args::parse(&words(&line)).unwrap();
+        let action = match map_cmd(&common, &cmd, &env, None).unwrap() {
+            MappedCmd::Action(a) => a,
+            MappedCmd::NeedsStudio(mk) => mk("acme-shop".into()),
+            MappedCmd::Unsupported => panic!("{line} is not available through the server"),
+        };
+        assert!(
+            matches!(
+                action,
+                ReqAction::AskAcknowledge {
+                    ref studio,
+                    ref role,
+                    target: 42,
+                } if studio == "acme-shop" && role == "producer"
+            ),
+            "{line} mapped to {action:?}"
+        );
+    }
+}

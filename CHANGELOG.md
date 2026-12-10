@@ -11,6 +11,7 @@ records backlot's own releases; for the hc-tui releases selectively merged in
 ## Unreleased
 
 ### Fixed
+- `backlot ask acknowledged` (the Hollywood `x` mark-read action) now maps onto `plugin.backlot.req` in server mode instead of failing with `not available through the server yet`.
 - A remote machine's workspace tagged only with an opaque 32-hex `herdr.space` id (from `hc-tui` #116) now displays its terminal's folder name in the sidebar instead of the raw id, and is not marked as user-renamed.
 
 ## 0.6.49 — 2026-12-10
