@@ -922,6 +922,7 @@ async fn a_director_token_review_names_its_task_and_appends_via_doc() {
         conclusion: "looks good".into(),
         findings: None,
         upstream_changes: None,
+        follow_ups: None,
     };
     let answer = post_drain_answer(&core, &stage, &dir, &mut docs, &token, action)
         .await
