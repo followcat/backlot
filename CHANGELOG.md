@@ -10,6 +10,8 @@ records backlot's own releases; for the hc-tui releases selectively merged in
 
 ## Unreleased
 
+## 0.6.58 — 2026-12-11
+
 ### Fixed
 
 - Clear open launch, resume, prep, and work-area refusal attentions in the same append as `role.started`/`role.resumed`, and let reconcile clear any such attention still open on a live role (`role live`), so a role that recovered no longer keeps a stale `needs you` badge.
