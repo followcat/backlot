@@ -37,10 +37,13 @@ function isGitPath(p) {
   return typeof p === "string" && /(^|\/)\.git(\/|$)/.test(p);
 }
 
-function isUnderWorktree(real, worktreeReal) {
+function isUnderAnyRoot(real, roots) {
   if (typeof real !== "string" || real.length === 0) return false;
-  if (worktreeReal === "/") return true;
-  return real === worktreeReal || real.startsWith(worktreeReal + "/");
+  for (const root of roots) {
+    if (root === "/") return true;
+    if (real === root || real.startsWith(root + "/")) return true;
+  }
+  return false;
 }
 
 function hasDotMatchingCharClass(seg) {
@@ -198,7 +201,7 @@ pub(super) const TOOL_RESULT_HOOK: &str = r#"  function resolveLiteralCandidate(
       }
       const cleanRel = allowTrailingSlash && rel.endsWith("/") ? rel.slice(0, -1) : rel;
       const c = resolveLiteralCandidate(base.real, cleanRel);
-      if (!c || hasGit(c) || !isUnderWorktree(c.real, WORKTREE_REAL)) {
+      if (!c || hasGit(c) || !isUnderAnyRoot(c.real, READ_ROOTS_REAL)) {
         allowed.set(rel, false);
         continue;
       }
@@ -272,7 +275,7 @@ pub(super) const TOOL_RESULT_HOOK: &str = r#"  function resolveLiteralCandidate(
       !isGitPath(base.lexical) &&
       !isGitPath(base.mapped) &&
       !isGitPath(base.real) &&
-      (isSingleFile || isUnderWorktree(base.real, WORKTREE_REAL)) &&
+      (isSingleFile || isUnderAnyRoot(base.real, READ_ROOTS_REAL)) &&
       !checkPaths([base.lexical, base.mapped, base.real], "read_files");
 
     if (!baseSafe) {

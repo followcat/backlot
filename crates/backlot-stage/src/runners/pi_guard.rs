@@ -4,18 +4,23 @@
 //! Every tool call is validated synchronously against `<role_dir>/pi-hook.sh`
 //! (`cline_hook`) before execution.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 #[path = "pi_guard_prompt.rs"]
 mod prompt;
 
-/// Render the fail-closed ESM `pi-guard.js` extension bound to `hook_path`
-/// and `worktree`.
-pub(crate) fn guard_script(hook_path: &Path, worktree: &Path) -> String {
+/// Render the fail-closed ESM `pi-guard.js` extension bound to `hook_path`,
+/// `worktree` and the role's read roots (the worktree is always one).
+pub(crate) fn guard_script(hook_path: &Path, worktree: &Path, read_roots: &[PathBuf]) -> String {
     let hook_lit =
         serde_json::to_string(&hook_path.to_string_lossy().as_ref()).expect("hook path json");
     let worktree_lit =
         serde_json::to_string(&worktree.to_string_lossy().as_ref()).expect("worktree path json");
+    let roots: Vec<String> = read_roots
+        .iter()
+        .map(|p| p.to_string_lossy().into_owned())
+        .collect();
+    let roots_lit = serde_json::to_string(&roots).expect("read roots json");
     let body = TEMPLATE
         .replace("@@FILTER_HELPERS@@", super::pi_guard_filter::FILTER_HELPERS)
         .replace("@@PROMPT_HELPERS@@", prompt::PROMPT_HELPERS)
@@ -28,6 +33,7 @@ pub(crate) fn guard_script(hook_path: &Path, worktree: &Path) -> String {
          import {{ fileURLToPath }} from \"node:url\";\n\n\
          const HOOK_PATH = {hook_lit};\n\
          const WORKTREE_RAW = {worktree_lit};\n\
+         const READ_ROOTS_RAW = {roots_lit};\n\
          {body}"
     )
 }
@@ -181,6 +187,18 @@ export default function (pi) {
   fs.accessSync(HOOK_PATH, fs.constants.R_OK);
   const WORKTREE_PATH = trimTrailingSlash(WORKTREE_RAW);
   const WORKTREE_REAL = trimTrailingSlash(fs.realpathSync(WORKTREE_PATH));
+  const READ_ROOTS_REAL = [WORKTREE_REAL].concat(
+    READ_ROOTS_RAW
+      .filter((p) => typeof p === "string" && p.length > 0)
+      .map((p) => {
+        try {
+          return trimTrailingSlash(fs.realpathSync(p));
+        } catch {
+          return null;
+        }
+      })
+      .filter((p) => p !== null)
+  );
 
   function remapUnderWorktree(realPath) {
     if (realPath === WORKTREE_REAL) return WORKTREE_PATH;
@@ -272,7 +290,7 @@ export default function (pi) {
         isFile = false;
       }
     }
-    if (!isFile && !isUnderWorktree(c.real, WORKTREE_REAL)) {
+    if (!isFile && !isUnderAnyRoot(c.real, READ_ROOTS_REAL)) {
       return { blocked: deny(), dir: null };
     }
     const r = checkPaths([c.lexical, c.mapped, c.real], "read_files");

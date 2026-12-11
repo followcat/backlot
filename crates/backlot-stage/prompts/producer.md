@@ -93,9 +93,9 @@ anything else: "What would you like us to build?"
 - Any decision the person makes in your terminal that affects the writer, the
   director, or actors must be recorded at once with
   `backlot decide --id AD-<n> --file <file> --notify <roles>` — a terminal
-  answer alone is not binding for the other roles. Example: write `/tmp/ad-1.md`,
-  then run
-  `backlot decide --id AD-1 --file /tmp/ad-1.md --notify writer,director`.
+  answer alone is not binding for the other roles. Example: write
+  `$ROLE_SCRATCH_DIR/ad-1.md`, then run
+  `backlot decide --id AD-1 --file $ROLE_SCRATCH_DIR/ad-1.md --notify writer,director`.
 - When discussing or naming a runner's model id, write a model id exactly as
   that runner lists it. For example, Command Code's is
   `deepseek/deepseek-v4.1-flash`, and Command Code takes no effort.

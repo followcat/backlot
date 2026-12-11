@@ -204,6 +204,41 @@ pub fn prepare_with(driver: &dyn MachineDriver, prep: &PiPrep) -> Result<(), Str
     Ok(())
 }
 
+/// The read roots the guard's native `ls`/`find`/`grep` may traverse: the
+/// role's work area, the studio state directory, `work/integration`, the
+/// studio's bound repo and its configured `readonly_roots`. The work
+/// area is already the studio repo for producer and writer; a director's
+/// integration worktree gets the bound repo as an extra root. A machine
+/// role's paths are machine paths, so the hub ledger is not inspected
+/// there. Every path still goes through the role's hook for its final
+/// verdict, and the guard keeps `.git` and secret paths shielded.
+fn guard_read_roots(ctx: &LaunchCtx<'_>) -> Vec<PathBuf> {
+    let studio = Path::new(ctx.studio_dir);
+    let mut roots = vec![
+        PathBuf::from(ctx.cwd),
+        studio.to_path_buf(),
+        studio.join("work").join("integration"),
+    ];
+    if !ctx.machine
+        && let Ok(state) = crate::store::load_state(studio)
+        && let Some(cfg) = state.studio.as_ref()
+    {
+        roots.push(PathBuf::from(&cfg.repo));
+        let env = crate::cli::Env {
+            vars: ctx.stage_env.clone(),
+        };
+        roots.extend(crate::guard::sanitize_readonly_roots(
+            &cfg.readonly_roots,
+            Some(studio),
+            &env,
+        ));
+    }
+    roots.retain(|p| !p.as_os_str().is_empty() && p.is_absolute());
+    roots.sort();
+    roots.dedup();
+    roots
+}
+
 /// Build pi's argv, env, pre-assigned session handle, and per-launch prep.
 pub fn plan(identity: &ActorIdentity, ctx: &LaunchCtx) -> Result<Launch, PlanError> {
     valid_model(&identity.model)?;
@@ -248,7 +283,8 @@ pub fn plan(identity: &ActorIdentity, ctx: &LaunchCtx) -> Result<Launch, PlanErr
     } else {
         super::pi_hook::script(&spec)
     };
-    let guard_content = super::pi_guard::guard_script(&hook, Path::new(ctx.cwd));
+    let read_roots = guard_read_roots(ctx);
+    let guard_content = super::pi_guard::guard_script(&hook, Path::new(ctx.cwd), &read_roots);
 
     let mut argv: Vec<String> = vec!["pi".into(), "--model".into(), identity.model.clone()];
     if let Some(effort) = thinking {
