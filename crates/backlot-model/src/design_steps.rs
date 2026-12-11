@@ -208,7 +208,7 @@ pub(crate) fn opening_step(state: &StudioState) -> Option<Step> {
                     if state
                         .tasks
                         .values()
-                        .any(|t| t.created_seq > signed_seq || t.requirement_version == rv)
+                        .any(|t| t.counts_as_post_sign_work(signed_seq, rv))
                     {
                         return None;
                     }
@@ -251,7 +251,7 @@ pub(crate) fn writer_wanted_for_design(state: &StudioState) -> bool {
             if state
                 .tasks
                 .values()
-                .any(|t| t.created_seq > signed_seq || t.requirement_version == d.version)
+                .any(|t| t.counts_as_post_sign_work(signed_seq, d.version))
             {
                 return false;
             }

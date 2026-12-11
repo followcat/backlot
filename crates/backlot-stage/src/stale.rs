@@ -236,7 +236,7 @@ pub(crate) fn stale_reason(state: &StudioState, m: &Message) -> Option<&'static 
                             && !state
                                 .tasks
                                 .values()
-                                .any(|t| t.created_seq > seq || t.requirement_version == d.version)
+                                .any(|t| t.counts_as_post_sign_work(seq, d.version))
                             && (d.sign_mode != Some(SignMode::Approved)
                                 || !has_version_plan(state, d.version))
                     });
