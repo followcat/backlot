@@ -104,6 +104,8 @@ pub(crate) struct StudioGuardInfo {
     pub audit_tasks: std::collections::BTreeSet<String>,
     pub pending_supervision_tasks: std::collections::BTreeSet<String>,
     pub permit_roots: Vec<PathBuf>,
+    pub readonly_roots: Vec<PathBuf>,
+    pub verify_auto_allow: bool,
     pub snapshot_error: Option<String>,
     pub remote_role_key: Option<String>,
     pub remote_hosts: std::collections::BTreeSet<String>,
@@ -139,6 +141,8 @@ fn empty_guard_info(
         audit_tasks: std::collections::BTreeSet::new(),
         pending_supervision_tasks: std::collections::BTreeSet::new(),
         permit_roots: Vec::new(),
+        readonly_roots: Vec::new(),
+        verify_auto_allow: false,
         snapshot_error: None,
         remote_role_key: None,
         remote_hosts: std::collections::BTreeSet::new(),
@@ -206,6 +210,7 @@ pub(crate) fn load_studio_guard_info(env: &Env) -> StudioGuardInfo {
         .filter(|p| p.kind == backlot_model::event::PermitKind::Path)
         .map(|p| PathBuf::from(&p.rule))
         .collect();
+    let readonly_roots = sanitize_readonly_roots(&cfg.readonly_roots, Some(&sdir), env);
     let shell_permits = if role_verified {
         grants
             .into_iter()
@@ -245,6 +250,8 @@ pub(crate) fn load_studio_guard_info(env: &Env) -> StudioGuardInfo {
         audit_tasks,
         pending_supervision_tasks,
         permit_roots,
+        readonly_roots,
+        verify_auto_allow: cfg.verify_auto_allow,
         snapshot_error: None,
         remote_role_key,
         remote_hosts,
@@ -256,6 +263,142 @@ pub(crate) fn load_studio_guard_info(env: &Env) -> StudioGuardInfo {
         is_audit,
         role_verified,
     }
+}
+
+fn readonly_root_overlap(canon: &Path, existing: &Path) -> bool {
+    canon.starts_with(existing) || existing.starts_with(canon)
+}
+
+fn backlot_state_child(resolved: &Path, state_dir: &Path) -> bool {
+    ["studios", "hollywood", "remote", "archive", "server"]
+        .iter()
+        .any(|sub| resolved.starts_with(state_dir.join(sub)))
+}
+
+fn readonly_root_blocked(
+    resolved: &Path,
+    studio_or_base: Option<&Path>,
+    env: &Env,
+) -> Option<&'static str> {
+    if resolved.parent().is_none() {
+        return Some("filesystem root '/' cannot be a readonly root");
+    }
+    if [
+        "/tmp",
+        "/private/tmp",
+        "/var/tmp",
+        "/private/var/tmp",
+        "/var",
+        "/private/var",
+    ]
+    .iter()
+    .any(|exact| resolved == Path::new(exact))
+    {
+        return Some("shared temp/var root cannot be a readonly root");
+    }
+    if crate::permit_cmd::secret_path(resolved) {
+        return Some("secret path cannot be a readonly root");
+    }
+    if resolved.components().any(|c| {
+        matches!(
+            c.as_os_str().to_str(),
+            Some(".ssh" | ".gnupg" | ".aws" | ".kube")
+        )
+    }) {
+        return Some("credential directory cannot be a readonly root");
+    }
+    let home = env
+        .get("HOME")
+        .map(str::trim)
+        .filter(|h| !h.is_empty())
+        .map(|h| crate::permit_cmd::deepest_canonical(Path::new(h)));
+    if let Some(ref home_dir) = home
+        && home_dir.starts_with(resolved)
+    {
+        return Some("$HOME or an ancestor of $HOME cannot be a readonly root");
+    }
+    let default_state = crate::permit_cmd::deepest_canonical(&store::root_dir(&env.vars));
+    if readonly_root_overlap(resolved, &default_state) {
+        return Some("backlot state directory cannot overlap a readonly root");
+    }
+    if let Some(sb_raw) = env
+        .get("BACKLOT_STATE_DIR")
+        .filter(|s| !s.trim().is_empty())
+    {
+        let sb = crate::permit_cmd::deepest_canonical(Path::new(sb_raw));
+        let home_inside_sb = home.as_ref().is_some_and(|h| h.starts_with(&sb));
+        if resolved == sb
+            || sb.starts_with(resolved)
+            || (!home_inside_sb && resolved.starts_with(&sb))
+            || backlot_state_child(resolved, &sb)
+        {
+            return Some("BACKLOT_STATE_DIR cannot overlap a readonly root");
+        }
+    }
+    if let Some(base) = studio_or_base {
+        let base = crate::permit_cmd::deepest_canonical(base);
+        let is_same_as_state_env = env
+            .get("BACKLOT_STATE_DIR")
+            .filter(|s| !s.trim().is_empty())
+            .is_some_and(|s| crate::permit_cmd::deepest_canonical(Path::new(s)) == base);
+        if !is_same_as_state_env && readonly_root_overlap(resolved, &base) {
+            return Some("studio state directory cannot overlap a readonly root");
+        }
+    }
+    None
+}
+
+/// Runtime filter on configured `readonly_roots`: keeps only existing
+/// canonical directories that satisfy every model and host safety boundary.
+pub(crate) fn sanitize_readonly_roots(
+    raw: &[String],
+    studio_or_base: Option<&Path>,
+    env: &Env,
+) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    for entry in raw {
+        let Ok(norm) = backlot_model::cast::validate_readonly_root(entry) else {
+            continue;
+        };
+        let Ok(canon) = std::fs::canonicalize(Path::new(&norm)) else {
+            continue;
+        };
+        if !canon.is_dir() {
+            continue;
+        }
+        if backlot_model::cast::validate_readonly_root(&canon.to_string_lossy()).is_err() {
+            continue;
+        }
+        if readonly_root_blocked(&canon, studio_or_base, env).is_some() {
+            continue;
+        }
+        if !out.contains(&canon) {
+            out.push(canon);
+        }
+    }
+    out
+}
+
+/// Cast-time validation for `readonly_roots` (`studio new`, `studio cast`).
+/// Runs on the control host where `--machine` paths may not exist yet, so it
+/// does NOT require `is_dir()`, while still checking model rules and host
+/// `$HOME` / state / secret boundaries via `deepest_canonical`.
+pub(crate) fn validate_cast_readonly_roots(
+    roots: &[String],
+    studio_or_base: Option<&Path>,
+    env: &Env,
+) -> Result<(), String> {
+    backlot_model::cast::validate_readonly_roots(roots).map_err(|e| e.to_string())?;
+    for entry in roots {
+        let norm = backlot_model::cast::validate_readonly_root(entry).map_err(|e| e.to_string())?;
+        let resolved = crate::permit_cmd::deepest_canonical(Path::new(&norm));
+        backlot_model::cast::validate_readonly_root(&resolved.to_string_lossy())
+            .map_err(|e| e.to_string())?;
+        if let Some(reason) = readonly_root_blocked(&resolved, studio_or_base, env) {
+            return Err(format!("bad readonly_roots entry '{entry}': {reason}"));
+        }
+    }
+    Ok(())
 }
 
 #[derive(Debug)]

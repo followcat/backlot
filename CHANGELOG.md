@@ -10,6 +10,35 @@ records backlot's own releases; for the hc-tui releases selectively merged in
 
 ## Unreleased
 
+## 0.6.58 — 2026-12-11
+
+### Fixed
+
+- Clear open launch, resume, prep, and work-area refusal attentions in the same append as `role.started`/`role.resumed`, and let reconcile clear any such attention still open on a live role (`role live`), so a role that recovered no longer keeps a stale `needs you` badge.
+- Rank a role's open attentions as user-owned `permission prompt`, then `needs you`, then `stuck`, then `info` in `role_open_attention`, so `attention_seq`, `attention` and `attention_detail` always describe the same attention that sets `attention_user`.
+- Offer `x clear` on Call Sheet `needs you` role rows that carry an open attention, opening the `attention clear` confirm with the attention's reason in its body.
+
+## 0.6.57 — 2026-12-10
+
+### Added
+
+- Add studio-level strictly read-only external directory roots (`readonly_roots` in `cast.toml`, `StudioCreated`/`StudioCast`, `StudioConfig`, and `GuardSnapshot`) checked at cast time against filesystem root, `$HOME` ancestors, state directories, and secret paths, sanitized at runtime, and wired solely into read-only hook/git allowances without granting any write permission.
+
+### Fixed
+
+- Enable `hook_pi_allow` worktree/scratch auto-allows and `verify_auto_allow` (`GuardSnapshot.verify_auto_allow`) for `--machine` roles instead of gating them out by `is_machine_role`.
+- Enforce `ctx.read_roots` on non-in-place `sed` file/script operands (`check_sed_inplace`), add `wc` and `sha256sum` to `READ_PROGS`, and exclude `readonly_roots` from `guard_git::throwaway_pair_root` so directories under `/tmp` stay non-writable to mutating git commands.
+
+## 0.6.56 — 2026-12-11
+
+### Added
+
+- Support optional `--follow-ups` specs on accepted reviews and passing supervision verdicts (`follow_up.rs`, `role_wire.rs`, `follow_up_spawn.rs`): additive ledger fields (`LEDGER_VERSION = 1`) with reader-first `Unknown` tolerance, four write-time validation gates (declared checks, low severity only, known category, and bounded unique item/file metadata), anti-anchoring hiding of director follow-up items from audit briefs, and atomic low-priority `<task>-fu<n>` task spawning via `store::append_many` on final accept (unsupervised, passing supervised, or skipped supervision).
+
+### Changed
+
+- Update `director.md`, `supervisor_audit.md`, and `skills/backlot/SKILL.md` to document `--follow-ups` acceptance rules, hidden director items, and spawned low-priority follow-up tasks.
+
 ## 0.6.55 — 2026-12-10
 
 ### Added

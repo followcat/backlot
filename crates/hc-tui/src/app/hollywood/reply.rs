@@ -43,6 +43,35 @@ impl App {
         }
     }
 
+    /// `x` on a `Wait::Role` row: acknowledge a question when it is an ASKS row,
+    /// or confirm clearing the open attention when it is a NEEDS YOU row.
+    pub(super) fn hollywood_role_x(&mut self, studio: &StudioKey, role: &str) {
+        let role_summary = {
+            let machines = self.panel_summaries();
+            crate::panel::data::studio(&machines, studio)
+                .and_then(|s| s.studio.roles.iter().find(|r| r.role == role).cloned())
+        };
+        if let Some(r) = role_summary
+            && crate::studio::glyphs::Person::of(&r) == crate::studio::glyphs::Person::NeedsYou
+        {
+            match r.attention_seq {
+                Some(seq) => self.open_clear_attention_confirm(
+                    studio.clone(),
+                    r.role.clone(),
+                    &r.name,
+                    seq,
+                    r.attention.as_deref(),
+                ),
+                None => self.show_notice(
+                    "Nothing to clear",
+                    &format!("{} has no open attention", r.name),
+                ),
+            }
+            return;
+        }
+        self.hollywood_ack(studio, role);
+    }
+
     /// `x` on an ASKS row: acknowledge the question without answering it.
     pub(super) fn hollywood_ack(&mut self, studio: &StudioKey, role: &str) {
         match self.ask_target(studio, role) {

@@ -307,7 +307,7 @@ impl App {
                 self.hollywood_reply(&studio, &role, crate::hollywood::ReplyTargetKind::Ask);
             }
             (Some(Target::Role(studio, role)), KeyCode::Char('x')) => {
-                self.hollywood_ack(&studio, &role);
+                self.hollywood_role_x(&studio, &role);
             }
             (Some(Target::Tell(key)), KeyCode::Char('p')) => {
                 self.hollywood_peek(&key, "producer");

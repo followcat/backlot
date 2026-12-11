@@ -596,10 +596,45 @@ fn check_timeout_s_and_verify_auto_allow_validate_diff_and_round_trip() {
     let mut next = base_cast.clone();
     next.check_timeout_s = Some(120);
     next.verify_auto_allow = true;
+    next.readonly_roots = vec!["/opt/reference-a".into(), "/data/shared-corpus".into()];
     assert_eq!(
         validate(&state, &new_ev("user", next.event_kind(None))),
         Ok(())
     );
+    for bad_root in [
+        "",
+        " /opt/reference-a",
+        "relative/path",
+        "/",
+        "/home",
+        "/etc",
+        "/etc/nginx",
+        "/proc/self",
+        "/tmp",
+        "/opt/../etc",
+        "/opt/*",
+        "/opt/$HOME",
+        "/home/user/.ssh",
+        "/home/user/repo/.git",
+        "/home/user/app/.env",
+    ] {
+        let mut bad = base_cast.clone();
+        bad.readonly_roots = vec![bad_root.into()];
+        assert!(
+            matches!(
+                validate(&state, &new_ev("user", bad.event_kind(None))),
+                Err(Refusal::CastBadReadonlyRoot { .. })
+            ),
+            "expected CastBadReadonlyRoot for {bad_root:?}"
+        );
+    }
+    let mut dup = base_cast.clone();
+    dup.readonly_roots = vec!["/opt/ref".into(), "/opt/ref/".into()];
+    assert!(matches!(
+        validate(&state, &new_ev("user", dup.event_kind(None))),
+        Err(Refusal::CastBadReadonlyRoot { .. })
+    ));
+
     let lines = cast::diff(&base_cast, &next).lines();
     assert!(
         lines.iter().any(|l| l == "check_timeout_s none → 120"),
@@ -609,6 +644,12 @@ fn check_timeout_s_and_verify_auto_allow_validate_diff_and_round_trip() {
         lines.iter().any(|l| l == "verify_auto_allow false → true"),
         "{lines:?}"
     );
+    assert!(
+        lines
+            .iter()
+            .any(|l| l == "readonly_roots (none) → /opt/reference-a, /data/shared-corpus"),
+        "{lines:?}"
+    );
 
     let default_toml = cast::to_toml(&base_cast);
     assert!(!default_toml.contains("check_timeout_s"), "{default_toml}");
@@ -616,6 +657,7 @@ fn check_timeout_s_and_verify_auto_allow_validate_diff_and_round_trip() {
         !default_toml.contains("verify_auto_allow"),
         "{default_toml}"
     );
+    assert!(!default_toml.contains("readonly_roots"), "{default_toml}");
     let custom_toml = cast::to_toml(&next);
     assert!(
         custom_toml.contains("check_timeout_s = 120"),
@@ -625,17 +667,23 @@ fn check_timeout_s_and_verify_auto_allow_validate_diff_and_round_trip() {
         custom_toml.contains("verify_auto_allow = true"),
         "{custom_toml}"
     );
+    assert!(
+        custom_toml.contains("readonly_roots = [\"/opt/reference-a\", \"/data/shared-corpus\"]"),
+        "{custom_toml}"
+    );
 
     // Unset values omit keys in JSON and deserialize cleanly from legacy JSON.
     let legacy_json = serde_json::to_string(&studio_kind()).unwrap();
     assert!(!legacy_json.contains("check_timeout_s"), "{legacy_json}");
     assert!(!legacy_json.contains("verify_auto_allow"), "{legacy_json}");
+    assert!(!legacy_json.contains("readonly_roots"), "{legacy_json}");
     let round: EventKind = serde_json::from_str(&legacy_json).unwrap();
     assert_eq!(round, studio_kind());
 
     let cast_json = serde_json::to_string(&base_cast).unwrap();
     assert!(!cast_json.contains("check_timeout_s"), "{cast_json}");
     assert!(!cast_json.contains("verify_auto_allow"), "{cast_json}");
+    assert!(!cast_json.contains("readonly_roots"), "{cast_json}");
     let parsed_cast: CastSettings = serde_json::from_str(&cast_json).unwrap();
     assert_eq!(parsed_cast, base_cast);
 
@@ -647,6 +695,10 @@ fn check_timeout_s_and_verify_auto_allow_validate_diff_and_round_trip() {
     );
     assert!(
         !cast_kind_json.contains("verify_auto_allow"),
+        "{cast_kind_json}"
+    );
+    assert!(
+        !cast_kind_json.contains("readonly_roots"),
         "{cast_kind_json}"
     );
     let round_cast_kind: EventKind = serde_json::from_str(&cast_kind_json).unwrap();

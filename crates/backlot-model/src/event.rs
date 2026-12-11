@@ -613,6 +613,9 @@ pub enum EventKind {
         /// Optional opt-in for verification hooks to auto-allow safe commands.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         verify_auto_allow: bool,
+        /// Optional external directories declared as read-only reference roots.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        readonly_roots: Vec<String>,
         /// The machine the studio's roles run on (B4): `None` — the
         /// common case, and every ledger written before B4 — means the
         /// hub. A named machine launches its role terminals there
@@ -669,6 +672,9 @@ pub enum EventKind {
         /// Optional opt-in for verification hooks to auto-allow safe commands.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         verify_auto_allow: bool,
+        /// Optional external directories declared as read-only reference roots.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        readonly_roots: Vec<String>,
         /// The `c<n>` marker when a card carried the change out — the
         /// idempotence key on a restart, like `role.recast`'s.
         #[serde(default, skip_serializing_if = "Option::is_none")]

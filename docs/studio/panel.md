@@ -636,3 +636,5 @@ detail line names the adviser, its allow/deny advice, and the first sentence
 of its reason; peek shows the complete reason. A free-form unanswered question
 stays an ASKS row and, when selected, offers `r reply`, `x mark read`, and
 `↵ read it`.
+A non-prompt `needs you` row with an open attention offers `↵ open`, `p peek`,
+and `x clear` (confirmed before `attention clear <seq>`).

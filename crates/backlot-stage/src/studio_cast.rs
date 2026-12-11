@@ -117,6 +117,7 @@ pub(crate) fn read_preserving(
             .unwrap_or_else(backlot_model::design::DesignGate::default_for_new_studio),
         check_timeout_s: file.check_timeout_s,
         verify_auto_allow: file.verify_auto_allow,
+        readonly_roots: file.readonly_roots,
     })
 }
 
@@ -132,6 +133,8 @@ pub(crate) fn check(
     next: &CastSettings,
 ) -> Result<(), Fail> {
     cast::check(state, next).map_err(|e| Fail::refused(e.to_string()))?;
+    crate::guard::validate_cast_readonly_roots(&next.readonly_roots, Some(base), env)
+        .map_err(Fail::refused)?;
     check_runners(
         base,
         env,
@@ -151,6 +154,8 @@ fn check_runnable(
     next: &CastSettings,
 ) -> Result<(), Fail> {
     cast::check_runnable(state, next).map_err(|e| Fail::refused(e.to_string()))?;
+    crate::guard::validate_cast_readonly_roots(&next.readonly_roots, Some(base), env)
+        .map_err(Fail::refused)?;
     check_runners(
         base,
         env,

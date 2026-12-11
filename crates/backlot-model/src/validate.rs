@@ -133,6 +133,7 @@ pub fn validate(state: &StudioState, new: &NewEvent) -> Result<(), Refusal> {
             compaction,
             park_after_s,
             check_timeout_s,
+            readonly_roots,
             ..
         } => {
             if state.studio.is_some() {
@@ -143,6 +144,7 @@ pub fn validate(state: &StudioState, new: &NewEvent) -> Result<(), Refusal> {
                     seconds: check_timeout_s.unwrap_or(0),
                 });
             }
+            crate::cast::validate_readonly_roots(readonly_roots)?;
             crate::compaction::validate_map(compaction)?;
             if !crate::park::validate_park_after_s(*park_after_s) {
                 return Err(Refusal::CastBadParkAfter {
@@ -176,6 +178,7 @@ pub fn validate(state: &StudioState, new: &NewEvent) -> Result<(), Refusal> {
             design_gate,
             check_timeout_s,
             verify_auto_allow,
+            readonly_roots,
             ..
         } => {
             if !crate::park::validate_park_after_s(*park_after_s) {
@@ -203,6 +206,7 @@ pub fn validate(state: &StudioState, new: &NewEvent) -> Result<(), Refusal> {
                     design_gate: *design_gate,
                     check_timeout_s: *check_timeout_s,
                     verify_auto_allow: *verify_auto_allow,
+                    readonly_roots: readonly_roots.clone(),
                 },
             )
         }

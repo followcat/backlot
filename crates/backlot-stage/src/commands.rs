@@ -136,6 +136,8 @@ pub(crate) struct CastFile {
     pub(crate) check_timeout_s: Option<u64>,
     #[serde(default)]
     pub(crate) verify_auto_allow: bool,
+    #[serde(default)]
+    pub(crate) readonly_roots: Vec<String>,
 }
 
 /// Read and validate a `--cast` file — the same checks `studio new`
@@ -228,7 +230,7 @@ pub(crate) fn read_cast(path: &Path) -> Result<CastFile, Fail> {
             }
         }
     }
-    let cast: CastFile = toml::from_str(&text)
+    let mut cast: CastFile = toml::from_str(&text)
         .map_err(|e| Fail::usage(format!("--cast {}: {e}", path.display())))?;
     backlot_model::compaction::validate_map(&cast.compaction)
         .map_err(|e| Fail::usage(e.to_string()))?;
@@ -258,6 +260,15 @@ pub(crate) fn read_cast(path: &Path) -> Result<CastFile, Fail> {
     if !backlot_model::cast::validate_check_timeout_s(cast.check_timeout_s) {
         return Err(Fail::usage("check_timeout_s must be between 1 and 3600"));
     }
+    cast.readonly_roots = cast
+        .readonly_roots
+        .iter()
+        .map(|r| {
+            backlot_model::cast::validate_readonly_root(r).map_err(|e| Fail::usage(e.to_string()))
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    backlot_model::cast::validate_readonly_roots(&cast.readonly_roots)
+        .map_err(|e| Fail::usage(e.to_string()))?;
     // A zero cap seats nobody — a runner is either limited by a real
     // number or absent and unlimited.
     if let Some((runner, _)) = cast.limits.iter().find(|(_, cap)| **cap == 0) {
@@ -709,6 +720,8 @@ pub(crate) fn build_studio_new(
     let cast = read_cast(&cast_file.expect("non-interactive parses require --cast"))?;
     let (check_env, checks) =
         crate::checks::declarations(&cast.check_env, &cast.checks, cast.check_timeout_s)?;
+    crate::guard::validate_cast_readonly_roots(&cast.readonly_roots, Some(base), env)
+        .map_err(Fail::refused)?;
     if has_members && !checks.is_empty() {
         return Err(Fail::refused(
             "[[checks]] need a single git repository — a workspace or no-git studio cannot run them",
@@ -812,6 +825,7 @@ pub(crate) fn build_studio_new(
                     .unwrap_or_else(DesignGate::default_for_new_studio),
                 check_timeout_s: cast.check_timeout_s,
                 verify_auto_allow: cast.verify_auto_allow,
+                readonly_roots: cast.readonly_roots,
                 machine,
             },
             by,

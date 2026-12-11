@@ -132,9 +132,10 @@ pub fn lost_actions(
     }
 }
 
-/// The clear an open `cannot resume` is owed this pass — once the
-/// role is live again or no longer wanted. `cleared` keeps a seq
-/// from clearing twice in one pass.
+/// The clear an open launch, resume, or prep refusal owes this pass: once a
+/// role is live again any open launch-refusal attention clears with `role live`;
+/// while it is lost/unwanted an open `cannot resume` clears with `no longer
+/// wanted`. `cleared` keeps a seq from clearing twice in one pass.
 pub fn cannot_resume_clear(
     key: &str,
     role: &RoleState,
@@ -146,17 +147,21 @@ pub fn cannot_resume_clear(
     let Some(reason) = cannot_resume_done(role, wanted) else {
         return;
     };
-    let Some(a) = state
-        .open_attention()
-        .find(|a| a.role == key && a.reason == CANNOT_RESUME)
-    else {
-        return;
-    };
-    if cleared.insert(a.seq) {
-        records.push(Action::ClearAttention {
-            target: a.seq,
-            reason: reason.into(),
-        });
+    let is_live = role.lifecycle() == RoleLifecycle::Live;
+    for a in state.open_attention().filter(|a| {
+        a.role == key
+            && if is_live {
+                crate::reasons::is_launch_refusal(&a.reason)
+            } else {
+                a.reason == CANNOT_RESUME
+            }
+    }) {
+        if cleared.insert(a.seq) {
+            records.push(Action::ClearAttention {
+                target: a.seq,
+                reason: reason.into(),
+            });
+        }
     }
 }
 

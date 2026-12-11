@@ -168,6 +168,8 @@ fn fail_closed(
         audit_tasks: std::collections::BTreeSet::new(),
         pending_supervision_tasks: std::collections::BTreeSet::new(),
         permit_roots: Vec::new(),
+        readonly_roots: Vec::new(),
+        verify_auto_allow: false,
         snapshot_error: Some(err),
         remote_role_key: None,
         remote_hosts: std::collections::BTreeSet::new(),
@@ -283,6 +285,9 @@ pub(crate) fn load_machine_guard_info(env: &Env, role_dir: Option<PathBuf>) -> S
             .map(PathBuf::from)
             .collect()
     };
+    let snap_base = machine_base_from_env(env, role_dir.as_deref());
+    let readonly_roots =
+        crate::guard::sanitize_readonly_roots(&snap.readonly_roots, snap_base.as_deref(), env);
     let shell_permits = if role_verified {
         snap.shell_permits_for(role)
     } else {
@@ -306,6 +311,8 @@ pub(crate) fn load_machine_guard_info(env: &Env, role_dir: Option<PathBuf>) -> S
         audit_tasks: snap.audit_tasks,
         pending_supervision_tasks: snap.pending_supervision_tasks,
         permit_roots,
+        readonly_roots,
+        verify_auto_allow: snap.verify_auto_allow,
         snapshot_error: None,
         remote_role_key,
         remote_hosts,

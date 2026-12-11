@@ -63,6 +63,7 @@ fn seed_studio(dir: &std::path::Path, title: &str) {
         task_budget_s: None,
         check_timeout_s: None,
         verify_auto_allow: false,
+        readonly_roots: Vec::new(),
         limits: Default::default(),
         max_actors: default_max_actors(),
         push: Default::default(),

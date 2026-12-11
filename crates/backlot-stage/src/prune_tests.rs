@@ -646,6 +646,7 @@ fn binding(repo: &str, members: &[&str], no_git: bool) -> StudioConfig {
         task_budget_s: None,
         check_timeout_s: None,
         verify_auto_allow: false,
+        readonly_roots: Vec::new(),
         limits: Default::default(),
         max_actors: backlot_model::event::default_max_actors(),
         push: Default::default(),

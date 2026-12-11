@@ -251,7 +251,7 @@ pub(crate) fn decision(
     }
     let repo = info.repo_root.unwrap_or_else(|| PathBuf::from(&studio_dir));
     let mut roots = crate::readonly_cmd::roots(&studio_dir, &repo, &role_dir, &work_area);
-    for r in &info.permit_roots {
+    for r in info.permit_roots.iter().chain(info.readonly_roots.iter()) {
         let canon = crate::permit_cmd::deepest_canonical(r);
         if canon.parent().is_some() && !roots.contains(&canon) {
             roots.push(canon);
@@ -263,11 +263,8 @@ pub(crate) fn decision(
             auto_line(&command, &cwd, runner, ts_ms),
         ));
     }
-    let verify_auto_allow = !is_machine
-        && load_studio_state()
-            .and_then(|state| state.studio.as_ref())
-            .is_some_and(|s| s.verify_auto_allow);
-    if verify_auto_allow && verify_allow::is_allowed(&command, &cwd, &work_area, info.readonly) {
+    if info.verify_auto_allow && verify_allow::is_allowed(&command, &cwd, &work_area, info.readonly)
+    {
         let reason = "opt-in verify command";
         return Some((
             allow_json(runner, reason)?,

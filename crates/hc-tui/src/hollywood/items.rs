@@ -137,18 +137,28 @@ pub(crate) fn chips_of(wait: &Wait<'_>) -> Vec<Chip> {
                 primary: false,
             },
         ],
-        Wait::Role(_) => vec![
-            Chip {
-                label: "open",
-                key: "↵",
-                primary: true,
-            },
-            Chip {
-                label: "peek",
-                key: "p",
-                primary: false,
-            },
-        ],
+        Wait::Role(item) => {
+            let mut chips = vec![
+                Chip {
+                    label: "open",
+                    key: "↵",
+                    primary: true,
+                },
+                Chip {
+                    label: "peek",
+                    key: "p",
+                    primary: false,
+                },
+            ];
+            if item.role.attention_seq.is_some() {
+                chips.push(Chip {
+                    label: "clear",
+                    key: "x",
+                    primary: false,
+                });
+            }
+            chips
+        }
         Wait::Hollywood(hollywood) => {
             if let Some(chips) = super::handoff_ui::handoff_chips(hollywood, wait.can_answer()) {
                 return chips;

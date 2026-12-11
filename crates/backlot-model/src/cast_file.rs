@@ -27,6 +27,9 @@ pub fn to_toml(s: &CastSettings) -> String {
     if s.verify_auto_allow {
         let _ = writeln!(out, "verify_auto_allow = true");
     }
+    if !s.readonly_roots.is_empty() {
+        let _ = writeln!(out, "readonly_roots = {}", array(&s.readonly_roots));
+    }
     if !s.check_env.is_empty() {
         let _ = writeln!(out, "check_env = {}", array(&s.check_env));
     }

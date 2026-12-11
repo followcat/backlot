@@ -1103,3 +1103,71 @@ async fn hollywood_question_wait_opens_report_i_t_address_hollywood_and_reply_cl
     let after = screen_lines(&draw_to(&mut app, 120, 36)).join("\n");
     assert!(!after.contains("ASKS hollywood"), "{after}");
 }
+
+/// Pressing `x` on a non-question NEEDS YOU role row opens the
+/// `ClearAttention` confirm dialog and confirming runs `attention clear <seq>`.
+#[tokio::test]
+async fn pressing_x_on_needs_you_role_confirms_and_clears_attention() {
+    let mut app = app_with_hollywood();
+    let mut value = summary_json();
+    value["studios"][0]["roles"][0]["attention"] = "launch refused".into();
+    value["studios"][0]["roles"][0]["attention_class"] = "needs_you".into();
+    value["studios"][0]["roles"][0]["attention_seq"] = 19.into();
+    value["studios"][0]["roles"][0]["attention_detail"] = "terminal.run: spawn_failed".into();
+    value["studios"][0]["roles"][0]["attention_user"] = false.into();
+    app.view.documents_mut().insert(
+        doc_key(),
+        Document {
+            value,
+            ..Document::default()
+        }
+        .into(),
+    );
+    app.reconcile_published_view();
+    let recorded = std::sync::Arc::new(std::sync::Mutex::new(Vec::<Vec<String>>::new()));
+    let sink = recorded.clone();
+    app.set_panel_runner(std::sync::Arc::new(move |argv| {
+        sink.lock().unwrap().push(argv);
+        Box::pin(async { Ok(()) })
+    }));
+    let sink = recorded.clone();
+    app.set_hollywood_runner(std::sync::Arc::new(move |argv| {
+        sink.lock().unwrap().push(argv.clone());
+        Box::pin(async { Ok(String::new()) })
+    }));
+    app.area = (120, 36);
+    alt_y(&mut app);
+    app.hollywood_select(Target::Role("acme-shop".into(), "producer".into()));
+
+    key(&mut app, hc_vt::Key::Char('x'));
+    let Some(crate::studio_dialog::StudioDialog::Confirm(d)) = &app.studio_dialog else {
+        panic!("expected the ClearAttention confirm dialog");
+    };
+    assert!(
+        matches!(
+            &d.for_,
+            crate::studio_dialog::ConfirmFor::ClearAttention { seq: 19, .. }
+        ),
+        "{:?}",
+        d.body
+    );
+    assert!(d.body.contains("launch refused"), "{}", d.body);
+
+    key(&mut app, hc_vt::Key::Char('y'));
+    let want: Vec<String> = [
+        "attention",
+        "clear",
+        "19",
+        "--studio",
+        "acme-shop",
+        "--as",
+        "user",
+    ]
+    .map(String::from)
+    .to_vec();
+    assert!(
+        recorded.lock().unwrap().contains(&want),
+        "{:?}",
+        recorded.lock().unwrap()
+    );
+}

@@ -104,6 +104,12 @@ pub struct GuardSnapshot {
     /// Single-line non-empty trimmed `run` commands from `cfg.checks`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub declared_checks: Vec<String>,
+    /// Studio opt-in for verification hooks to auto-allow safe commands.
+    #[serde(default, skip_serializing_if = "crate::event::is_false")]
+    pub verify_auto_allow: bool,
+    /// Declared external directories allowed for read-only access only.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub readonly_roots: Vec<String>,
 }
 
 impl GuardSnapshot {
@@ -242,6 +248,8 @@ impl GuardSnapshot {
             shell_permits,
             role_runners,
             declared_checks,
+            verify_auto_allow: cfg.verify_auto_allow,
+            readonly_roots: cfg.readonly_roots.clone(),
         })
     }
 
@@ -263,6 +271,8 @@ impl GuardSnapshot {
             && self.shell_permits == other.shell_permits
             && self.role_runners == other.role_runners
             && self.declared_checks == other.declared_checks
+            && self.verify_auto_allow == other.verify_auto_allow
+            && self.readonly_roots == other.readonly_roots
     }
 
     /// Validate schema, studio identity and ledger `seq`.
@@ -301,6 +311,9 @@ impl GuardSnapshot {
                     && p.role.as_deref().is_none_or(|r| r.trim().is_empty()))
         }) {
             return Err("guard snapshot has invalid shell permit entry".into());
+        }
+        if let Err(e) = crate::cast::validate_readonly_roots(&self.readonly_roots) {
+            return Err(format!("guard snapshot has invalid readonly_roots: {e}"));
         }
         Ok(())
     }

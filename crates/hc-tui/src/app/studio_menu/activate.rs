@@ -2,11 +2,50 @@
 //! each `StudioAct` to a `run_action`, a native dialog or a
 //! navigation (split from the open paths to keep files small).
 
+use crate::studio::StudioKey;
 use crate::studio_dialog::{ConfirmFor, ReasonFor, StudioDialog};
 use crate::studio_menu::{StudioAct, StudioMenu};
 use crate::{studio_cmds, studio_dialog};
 
 use super::App;
+
+impl App {
+    /// Ask the person before running `backlot attention clear <seq>`.
+    pub(in crate::app) fn open_clear_attention_confirm(
+        &mut self,
+        key: StudioKey,
+        role_id: String,
+        role_name: &str,
+        seq: u64,
+        attention_reason: Option<&str>,
+    ) {
+        let body = if attention_reason.is_some_and(backlot_model::attention::is_prompt_reason) {
+            format!(
+                "drop {role_name}'s open prompt without answering it — the role keeps whatever it was doing. Clear #{seq}?"
+            )
+        } else if let Some(reason) = attention_reason {
+            format!(
+                "clear {role_name}'s open attention ({reason}) — the role keeps whatever it was doing. Clear #{seq}?"
+            )
+        } else {
+            format!(
+                "clear {role_name}'s open attention — the role keeps whatever it was doing. Clear #{seq}?"
+            )
+        };
+        self.studio_dialog = Some(StudioDialog::confirm(
+            format!(
+                "Clear attention #{seq} · {}",
+                studio_dialog::StudioDialog::place(&key)
+            ),
+            body,
+            ConfirmFor::ClearAttention {
+                key,
+                role: role_id,
+                seq,
+            },
+        ));
+    }
+}
 
 impl App {
     /// `context_menu_activate`'s studio arm — a dimmed row does
@@ -189,21 +228,13 @@ impl App {
                     menu.role.as_ref(),
                     menu.role.as_ref().and_then(|r| r.attention_seq),
                 ) {
-                    self.studio_dialog = Some(StudioDialog::confirm(
-                        format!(
-                            "Clear attention #{seq} · {}",
-                            studio_dialog::StudioDialog::place(key)
-                        ),
-                        format!(
-                            "drop {}'s open prompt without answering it — the role keeps whatever it was doing. Clear #{seq}?",
-                            role.name
-                        ),
-                        ConfirmFor::ClearAttention {
-                            key: key.clone(),
-                            role: role.role.clone(),
-                            seq,
-                        },
-                    ));
+                    self.open_clear_attention_confirm(
+                        key.clone(),
+                        role.role.clone(),
+                        &role.name,
+                        seq,
+                        role.attention.as_deref(),
+                    );
                 }
             }
             StudioAct::StageStart => {

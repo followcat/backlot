@@ -940,6 +940,9 @@ prompt. The advice records the prompt attention's seq, appears on the `PROMPT` r
 reason. When you answer the prompt, or the attention clears because it was answered elsewhere,
 the linked advice closes with it; it never leaves a stale ASKS row. A genuine free-form question
 still appears as ASKS and, when selected, offers `r reply`, `x mark read`, and Enter to read it.
+A `needs you` row that is not a prompt (`launch refused`, `work area failed`, and the like)
+offers Enter to open, `p peek`, and `x clear`, which confirms before running `attention clear <seq>`;
+the stage also clears launch refusals itself once the role starts, resumes, or is seen live.
 
 Answer the prompt with `backlot approve`, naming the role's key — `producer`, `director`,
 `writer` or `actor-<task>-c<n>` (the panel and `backlot status` show it):

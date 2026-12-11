@@ -394,4 +394,9 @@ pub(crate) fn add_studio_read_roots(
         work_roots.push(nm.clone());
         git_roots.push(nm);
     }
+    for r in ctx.readonly_roots {
+        let nr = normalize_resolve(ctx.cwd, r);
+        work_roots.push(nr.clone());
+        git_roots.push(nr);
+    }
 }
