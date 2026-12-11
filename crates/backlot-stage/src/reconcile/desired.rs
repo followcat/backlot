@@ -70,10 +70,14 @@ pub fn desired(studio: &str, state: &StudioState) -> Vec<Start> {
             // one that recorded it (a consult, or a replan's `plan
             // request`). A recast changes that identity, so the new
             // person starts fresh instead of inheriting context.
+            // An unconsumed `role.restart` owns the next start: a
+            // `--fresh` one must not inherit the session it asked to
+            // abandon, so the fallback stays out of its way (#465).
             if resume.is_none()
                 && matches!(w.role.as_str(), "supervisor" | "writer")
                 && let Some(recorded) = r
                 && recorded.lifecycle() == backlot_model::state::RoleLifecycle::Closed
+                && recorded.restart.is_none()
                 && recorded
                     .actor
                     .as_ref()

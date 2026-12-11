@@ -2,7 +2,7 @@
 //! refusals, and the `restarted` word the reduced state keeps.
 
 use crate::event::*;
-use crate::state::{RoleLifecycle, apply};
+use crate::state::{RoleLifecycle, apply, replay};
 use crate::testkit::*;
 use crate::validate::{Refusal, validate};
 
@@ -122,6 +122,80 @@ fn a_fresh_restart_starts_a_new_conversation() {
     assert_eq!(r.session_id.as_deref(), Some("sess-new"));
     assert_eq!(r.restarted_ms, Some(10_000));
     assert!(r.restart.is_none());
+}
+
+/// An old ledger's fresh restart loop replays to the same state it
+/// always derived: the deliberate close keeps the abandoned id and
+/// the pending request, and the session-less start that follows the
+/// restart clears both. The stage decides which start is chosen; the
+/// reducer only finishes what that start records (#465).
+#[test]
+fn an_old_fresh_restart_loop_replays_unchanged() {
+    let mut events = base_events();
+    events.push(ev(
+        4,
+        "stage",
+        started("writer", "bl-acme-shop-writer", "sess-w"),
+    ));
+    events.push(ev(5, "user", restart("writer", true)));
+    events.push(ev(
+        6,
+        "stage",
+        EventKind::RoleClosed {
+            role: "writer".into(),
+            reason: Some("restarted".into()),
+        },
+    ));
+    // The loop's old move: a stage that read the fresh request's close
+    // through the closed writer fallback.
+    events.push(ev(
+        7,
+        "stage",
+        EventKind::RoleResumed {
+            role: "writer".into(),
+            terminal: Some("bl-acme-shop-writer".into()),
+            actor: Some(actor("a")),
+            session_id: Some("sess-w".into()),
+            reason: Some("replan".into()),
+            prompt_hash: None,
+        },
+    ));
+    events.push(ev(
+        8,
+        "stage",
+        EventKind::RoleClosed {
+            role: "writer".into(),
+            reason: Some("restarted".into()),
+        },
+    ));
+    // The historical prefix derives as it always did: the deliberate
+    // close keeps the id and the request, so old ledgers replay
+    // exactly as before.
+    let old = replay(&events);
+    let r = &old.roles["writer"];
+    assert_eq!(r.lifecycle(), RoleLifecycle::Closed);
+    assert_eq!(r.session_id.as_deref(), Some("sess-w"));
+    assert!(r.restart.is_some());
+
+    // The session-less start a fresh restart asks for clears both.
+    events.push(ev(
+        9,
+        "stage",
+        EventKind::RoleStarted {
+            role: "writer".into(),
+            terminal: Some("bl-acme-shop-writer".into()),
+            actor: Some(actor("a")),
+            session_id: None,
+            reason: Some("restarted".into()),
+            prompt_hash: None,
+        },
+    ));
+    let fresh = replay(&events);
+    let r = &fresh.roles["writer"];
+    assert_eq!(r.lifecycle(), RoleLifecycle::Live);
+    assert!(r.restart.is_none());
+    assert_eq!(r.session_id, None);
+    assert_eq!(r.restarted_ms, Some(9_000));
 }
 
 /// A plain close (not a restart's) ends a pending request.
