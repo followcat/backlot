@@ -384,3 +384,59 @@ fn reduced_state_cache_hits_reads_only_appended_bytes_and_reloads_shrinks() {
     .unwrap();
     assert_eq!(appended.seq, 3);
 }
+
+/// A bad entry under `studios/` never aborts the tolerant listing: the
+/// good studios still come back and each bad entry comes back as a
+/// reason naming it, ready for the daemon's once-per-line log.
+#[test]
+fn tolerant_listing_skips_bad_entries_and_keeps_the_good_ones() {
+    let base = tmp();
+    let dir = base.join("studios");
+    fs::create_dir_all(dir.join("good")).unwrap();
+    fs::write(dir.join("good").join("events.jsonl"), b"").unwrap();
+    fs::create_dir_all(dir.join("plain")).unwrap();
+    fs::create_dir_all(dir.join("second")).unwrap();
+    seed_studio(&dir.join("second"));
+
+    let (names, errors) = studios_tolerant(&base).unwrap();
+    assert_eq!(names, vec!["good".to_string(), "second".to_string()]);
+    assert!(errors.is_empty(), "{errors:?}");
+
+    // The two shapes a concurrent delete gives: a `read_dir` entry
+    // error and a failing `file_type()`.
+    let read = fs::read_dir(&dir).unwrap();
+    let entries =
+        std::iter::once(Err(std::io::Error::from(std::io::ErrorKind::NotFound))).chain(read);
+    let (names, errors) = tolerant_names(entries, &dir, |e| {
+        if e.file_name().to_string_lossy() == "plain" {
+            return Err(std::io::Error::from(std::io::ErrorKind::NotFound));
+        }
+        e.file_type()
+    });
+    assert_eq!(names, vec!["good".to_string(), "second".to_string()]);
+    assert_eq!(errors.len(), 2, "{errors:?}");
+    assert!(
+        errors.iter().any(|e| e.contains("plain")),
+        "the failing entry is named: {errors:?}"
+    );
+}
+
+/// A missing `studios/` directory is an empty list for both listings,
+/// while a directory that cannot be opened still fails the strict one.
+#[test]
+fn a_missing_dir_is_empty_and_an_unreadable_one_still_fails_the_strict_listing() {
+    use std::os::unix::fs::PermissionsExt;
+    let base = tmp();
+    assert!(studios(&base).unwrap().is_empty());
+    assert!(studios_tolerant(&base).unwrap().0.is_empty());
+
+    let dir = base.join("studios");
+    fs::create_dir_all(&dir).unwrap();
+    fs::set_permissions(&dir, fs::Permissions::from_mode(0o000)).unwrap();
+    assert!(
+        studios(&base).is_err(),
+        "the CLI's strict listing must surface an unreadable directory"
+    );
+    assert!(studios_tolerant(&base).is_err());
+    fs::set_permissions(&dir, fs::Permissions::from_mode(0o755)).unwrap();
+}
