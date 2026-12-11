@@ -34,6 +34,7 @@ fn producer_role(summary: &StudioSummary) -> Option<MenuRole> {
         model: None,
         effort: None,
         attention_seq: None,
+        attention: None,
         attention_user: false,
         can_answer_prompt: true,
         attention_target: None,
@@ -63,6 +64,8 @@ pub(crate) struct MenuRole {
     pub effort: Option<String>,
     /// An open attention's seq — `Clear stale attention #<seq>`.
     pub attention_seq: Option<u64>,
+    /// The open attention's reason, if any (`launch refused`, `permission prompt`, …).
+    pub attention: Option<String>,
     /// A user-owned prompt (`y`/`d`); `false` is director-routed (D9).
     pub attention_user: bool,
     /// Whether the runner can answer its own prompt — `false` hides the
@@ -87,6 +90,7 @@ impl From<&RoleSummary> for MenuRole {
             model: role.model.clone(),
             effort: role.effort.clone(),
             attention_seq: role.attention_seq,
+            attention: role.attention.clone(),
             attention_user: role.attention_user,
             can_answer_prompt: role.can_answer_prompt,
             attention_target: role
@@ -666,6 +670,7 @@ impl StudioMenu {
                 model: None,
                 effort: None,
                 attention_seq: None,
+                attention: None,
                 attention_user: false,
                 can_answer_prompt: true,
                 attention_target: None,
@@ -737,6 +742,7 @@ impl StudioMenu {
                 model: None,
                 effort: None,
                 attention_seq: None,
+                attention: None,
                 attention_user: false,
                 can_answer_prompt: true,
                 attention_target: None,
@@ -763,6 +769,7 @@ impl StudioMenu {
                 model: cfg.map(|c| c.model.clone()),
                 effort: cfg.and_then(|c| c.effort.clone()),
                 attention_seq: None,
+                attention: None,
                 attention_user: false,
                 can_answer_prompt: true,
                 attention_target: None,
