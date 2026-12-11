@@ -4,14 +4,17 @@
 //! `reopen` works from there. Work areas are not recreated — the
 //! studio comes back as the finished thing it was archived as. A name
 //! already taken under `studios/` refuses; `--name` renames the copy.
+//! The copy lands whole in `<base>/staging/` and only its rename into
+//! `studios/<name>` publishes it, so a failed restore leaves no
+//! half-populated studio and a retry can take the same name.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
 use crate::args::Common;
 use crate::cli::{Env, Fail};
-use crate::store;
+use crate::{delete_ops, store};
 
 /// What a restore did or (with `--dry-run`) would do.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -80,7 +83,7 @@ pub(crate) fn execute(
     }
     let report = RestoreReport {
         archived: archived.to_string(),
-        name,
+        name: name.clone(),
         dest: dest.to_string_lossy().into_owned(),
         dry_run,
         renamed: new_name.is_some(),
@@ -88,8 +91,43 @@ pub(crate) fn execute(
     if dry_run {
         return Ok(report);
     }
-    copy_tree(&src, &dest)?;
+    // Copy into a staging tree beside `studios/`, never inside it, so a
+    // half-copied tree never lists as a studio; only a full copy is
+    // renamed into `studios/<name>`. A failure removes the staging tree,
+    // so the name stays free for a retry.
+    let staged = staging_dir(base, &name);
+    if let Err(e) = copy_tree(&src, &staged) {
+        return Err(clean_staging(e, &staged));
+    }
+    if let Err(e) = delete_ops::rename_noreplace(&staged, &dest) {
+        return Err(clean_staging(e, &staged));
+    }
     Ok(report)
+}
+
+/// The staging tree a restore copies into — `<base>/staging/` beside
+/// `studios/`, keyed by the destination name and unique per process run
+/// so a crashed attempt's leftover never collides with a retry.
+fn staging_dir(base: &Path, name: &str) -> PathBuf {
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    base.join("staging")
+        .join(format!("{name}-{}-{stamp}", std::process::id()))
+}
+
+/// Drop a failed attempt's staging tree and report the failure — naming
+/// where the tree stayed when even the cleanup failed.
+fn clean_staging(e: Fail, staged: &Path) -> Fail {
+    match std::fs::remove_dir_all(staged) {
+        Ok(()) => e,
+        Err(cleanup) => Fail::refused(format!(
+            "{}; could not remove the staging tree {}: {cleanup}",
+            e.message(),
+            staged.display()
+        )),
+    }
 }
 
 /// The human line or the `--json` document.
@@ -139,16 +177,21 @@ fn split_archive(name: &str) -> (String, String) {
     }
 }
 
-/// Copy a directory tree — `archive/<id>-<stamp>` back into
-/// `studios/<name>` — with no symlink following. The ledger is the
-/// source of truth; `work/` is not required for a finished studio and
-/// is copied only if it is still there.
+/// Copy a directory tree — `archive/<id>-<stamp>` into a staging tree —
+/// with no symlink following. The ledger is the source of truth; `work/`
+/// is not required for a finished studio and is copied only if it is
+/// still there. Every entry is read with `entry?`: a skipped entry would
+/// make a restored studio quietly incomplete. Symlinks and special files
+/// are refused by name, never silently dropped.
 fn copy_tree(src: &Path, dst: &Path) -> Result<(), Fail> {
     std::fs::create_dir_all(dst)
         .map_err(|e| Fail::refused(format!("cannot create {}: {e}", dst.display())))?;
     let entries = std::fs::read_dir(src)
         .map_err(|e| Fail::refused(format!("cannot read the archive: {e}")))?;
-    for entry in entries.flatten() {
+    for entry in entries {
+        let entry = entry.map_err(|e| {
+            Fail::refused(format!("cannot read an entry in {}: {e}", src.display()))
+        })?;
         let from = entry.path();
         let to = dst.join(entry.file_name());
         let file_type = entry
@@ -159,6 +202,16 @@ fn copy_tree(src: &Path, dst: &Path) -> Result<(), Fail> {
         } else if file_type.is_file() {
             std::fs::copy(&from, &to)
                 .map_err(|e| Fail::refused(format!("cannot copy {}: {e}", from.display())))?;
+        } else if file_type.is_symlink() {
+            return Err(Fail::refused(format!(
+                "cannot restore {}: a symlink is not copied",
+                from.display()
+            )));
+        } else {
+            return Err(Fail::refused(format!(
+                "cannot restore {}: not a regular file or directory",
+                from.display()
+            )));
         }
     }
     Ok(())
