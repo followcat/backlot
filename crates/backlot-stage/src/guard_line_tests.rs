@@ -571,3 +571,31 @@ fn shell_leading_append_assign_and_cd_double_dash_dash_refusals() {
         );
     }
 }
+
+#[test]
+fn remote_only_lines_need_a_resolved_remote_host() {
+    for allow in [
+        "ssh host-a uptime",
+        "cd /tmp && scp host-a:/x .",
+        "rsync -a host-a:/x ./y",
+        "FOO=1 ssh host-a uptime",
+    ] {
+        assert!(
+            crate::guard_shell::line_is_remote_only(allow),
+            "must be remote-only: `{allow}`"
+        );
+    }
+    for deny in [
+        "scp a.txt b.txt",
+        "rsync -a a.txt b.txt",
+        "ssh -V",
+        "cd /tmp && scp a.txt b.txt",
+        "scp a.txt b.txt && ssh host-a uptime",
+        "touch x",
+    ] {
+        assert!(
+            !crate::guard_shell::line_is_remote_only(deny),
+            "must not be remote-only: `{deny}`"
+        );
+    }
+}
