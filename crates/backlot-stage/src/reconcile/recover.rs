@@ -3,12 +3,17 @@
 //! guard caps a crash loop — losses inside the window count, and
 //! the third one stops the resume and raises the attention instead.
 //! The loss times live in `RoleState`, so a stage restart keeps
-//! the count.
+//! the count. The restart guard mirrors it: the restarts in
+//! `state.restarts` count, and the third one holds the pending
+//! restart back with one `restart capped` until an older restart
+//! leaves the window (#465).
 
 use std::collections::BTreeSet;
 
 use backlot_model::event::{CANNOT_RESUME, RECOVERED};
-use backlot_model::state::{RoleLifecycle, RoleState, StudioState};
+use backlot_model::state::{RestartRecord, RoleLifecycle, RoleState, StudioState};
+
+use crate::reasons::RESTART_CAPPED;
 
 use super::{Action, Resume, Start};
 
@@ -41,6 +46,79 @@ pub fn lost_step(role: &RoleState, now_ms: u64) -> Lost {
         Some(session) if recent < LOSS_MAX => Lost::Resume(session.clone()),
         Some(_) => Lost::Attention(format!("lost {recent} times in 10 minutes")),
         None => Lost::Attention("no session id to resume".into()),
+    }
+}
+
+/// Restarts of one role inside this window count against the
+/// restart guard — the loss guard's ten-minute shape.
+pub const RESTART_WINDOW_MS: u64 = LOSS_WINDOW_MS;
+
+/// A role with this many restart requests inside the window is
+/// held back with one `restart capped` attention; the request stays
+/// owed and lands once an older restart leaves the window.
+pub const RESTART_MAX: usize = LOSS_MAX;
+
+/// What a pending `role.restart` gets this pass.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Restart {
+    /// Carry the request out: stop the terminal, then start again.
+    Go,
+    /// `attention.raised` with `restart capped` and this detail.
+    Capped(String),
+}
+
+/// The restart guard: restarts of `role` inside
+/// [`RESTART_WINDOW_MS`] count, and [`RESTART_MAX`] or more hold the
+/// next restart back with a detail mirroring the loss guard's.
+pub fn restart_step(restarts: &[RestartRecord], role: &str, now_ms: u64) -> Restart {
+    let recent = restarts
+        .iter()
+        .filter(|r| r.role == role && now_ms.saturating_sub(r.ts_ms) <= RESTART_WINDOW_MS)
+        .count();
+    if recent < RESTART_MAX {
+        Restart::Go
+    } else {
+        Restart::Capped(format!("restarted {recent} times in 10 minutes"))
+    }
+}
+
+/// The clear an open `restart capped` attention owes this pass: the
+/// request it held back is gone — it landed, or a close or recast
+/// dropped it — or the role is no longer wanted. `cleared` keeps a
+/// seq from clearing twice in one pass.
+pub fn restart_capped_clear(
+    key: &str,
+    role: &RoleState,
+    state: &StudioState,
+    wanted: bool,
+    records: &mut Vec<Action>,
+    cleared: &mut BTreeSet<u64>,
+) {
+    let Some(reason) = restart_capped_done(role, wanted) else {
+        return;
+    };
+    for a in state
+        .open_attention()
+        .filter(|a| a.role == key && a.reason == RESTART_CAPPED)
+    {
+        if cleared.insert(a.seq) {
+            records.push(Action::ClearAttention {
+                target: a.seq,
+                reason: reason.into(),
+            });
+        }
+    }
+}
+
+/// Whether an open `restart capped` attention is done, and the
+/// clear's reason.
+pub fn restart_capped_done(role: &RoleState, wanted: bool) -> Option<&'static str> {
+    if role.restart.is_none() {
+        Some("restart done")
+    } else if !wanted {
+        Some("no longer wanted")
+    } else {
+        None
     }
 }
 
