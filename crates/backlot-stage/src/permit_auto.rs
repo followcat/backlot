@@ -56,6 +56,25 @@ pub(crate) fn readonly_shell(
     crate::readonly_cmd::check_command(command, cwd, &roots, home.as_deref()).is_ok()
 }
 
+/// Whether the prompt is the user's to answer, so the automatic
+/// path must leave it alone: the same ownership predicates
+/// `raise_permission` flags with `needs_user` (S9b). A non-actor
+/// role is always the user's; so is an actor's prompt whose screen
+/// or hook command reaches for the role-identity variables, an
+/// environment-clearing flag or secret material, and a cursor file
+/// picker whose target the stage cannot verify inside the role's
+/// work area (S12f). A grant never makes any of them answerable.
+pub(crate) fn user_owned(
+    role: &str,
+    runner: &str,
+    screen: &str,
+    command: Option<&str>,
+    area: &Path,
+) -> bool {
+    crate::permit::needs_user(role, runner, screen, command)
+        || crate::permit::cursor_needs_user(runner, screen, area)
+}
+
 /// The active edit grant exactly matching a canonical edit rule.
 pub(crate) fn covering_edit_grant(
     state: &StudioState,

@@ -730,6 +730,44 @@ fn cursor_file_picker_target_through_a_symlink_is_the_users() {
     );
 }
 
+/// C2B-02: the auto path's entry gate composes both ownership
+/// predicates — a clean actor shell command is not owned, while a
+/// secret or identity reach, an `ENV_REACHES` shape and a non-actor
+/// role are; so is a cursor file picker whose target sits outside
+/// the role's area. None of them may be auto-answered by a grant.
+#[test]
+fn auto_entry_gate_composes_the_ownership_predicates() {
+    let dir = TestDir::new("bl-permit-auto-owner");
+    let area = dir.join("work/t1");
+    std::fs::create_dir_all(&area).unwrap();
+    assert!(!crate::permit_auto::user_owned(
+        "actor-t1-c1",
+        "claude",
+        "screen",
+        Some("cat notes.txt"),
+        &area
+    ));
+    for (role, command) in [
+        ("actor-t1-c1", "cat /home/user/.ssh/id_rsa"),
+        ("actor-t1-c1", "cat BACKLOT_FILE"),
+        ("writer", "cat notes.txt"),
+        ("director", "cat notes.txt"),
+    ] {
+        assert!(
+            crate::permit_auto::user_owned(role, "claude", "screen", Some(command), &area),
+            "{role} on `{command}` must be the user's"
+        );
+    }
+    let outside = dir.join("other.md").display().to_string();
+    assert!(crate::permit_auto::user_owned(
+        "actor-t1-c1",
+        "cursor",
+        &cursor_file_picker("Write to this file?", &outside),
+        None,
+        &area
+    ));
+}
+
 /// A cursor workspace-trust dialog is the user's even on an actor —
 /// the stage launches with `--trust`, so the dialog showing at all
 /// is a user decision, never something the stage answers.
