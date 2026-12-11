@@ -25,6 +25,12 @@ pub(super) struct DenyCtx<'a> {
 /// shell could resolve the name to another path, so the variable forms
 /// must not be trusted.
 pub(super) fn role_vars_stable(cmd: &str) -> bool {
+    if cmd
+        .split(|c: char| c.is_whitespace() || matches!(c, ';' | '|' | '&' | '(' | ')' | '<' | '>'))
+        .any(|word| is_env_assign(word.trim_matches(['"', '\''])))
+    {
+        return false;
+    }
     ["ROLE_SCRATCH_DIR", "TMPDIR"].iter().all(|var| {
         let mut rest = cmd;
         while let Some(pos) = rest.find(var) {
@@ -466,6 +472,7 @@ mod tests {
             "echo hi > $TMPDIR/x.txt".into(),
             "echo hi > ${TMPDIR}/deep/x.txt".into(),
             "echo hi > $TMPDIR//x.txt".into(),
+            format!("FOO=1 echo hi > {}", scratch.join("x.txt").display()),
         ] {
             assert_eq!(check_work(&work, &studio, &cmd), Ok(()), "{cmd}");
         }
@@ -481,6 +488,7 @@ mod tests {
             format!("echo hi > {}", scratch.join(".env").display()),
             format!("echo hi >{}/.env", scratch.display()),
             "TMPDIR=/tmp && echo hi > $TMPDIR/x.txt".into(),
+            "a=TM; b=PDIR; eval \"$a$b=/etc\"; echo hi > $TMPDIR/x.txt".into(),
             "ROLE_SCRATCH_DIR=/tmp; echo hi > $ROLE_SCRATCH_DIR/x.txt".into(),
             "export TMPDIR=/tmp; echo hi > $TMPDIR/x.txt".into(),
             "unset ROLE_SCRATCH_DIR; echo hi > $ROLE_SCRATCH_DIR/x.txt".into(),
