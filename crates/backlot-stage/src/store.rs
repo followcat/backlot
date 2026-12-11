@@ -172,6 +172,57 @@ pub fn studios(base: &Path) -> io::Result<Vec<String>> {
     Ok(out)
 }
 
+/// All known studio names under the base directory, tolerating bad
+/// entries: one entry that cannot be read — its `read_dir` item, or its
+/// `file_type()` as a concurrent delete gives — is skipped and its
+/// reason returned for the caller to log once, so no single bad entry
+/// can end a daemon tick. A missing `studios/` directory is an empty
+/// list; a directory that cannot be opened still fails, which the CLI's
+/// strict [`studios`] surfaces on demand.
+pub(crate) fn studios_tolerant(base: &Path) -> io::Result<(Vec<String>, Vec<String>)> {
+    let dir = base.join("studios");
+    match fs::read_dir(&dir) {
+        Ok(entries) => Ok(tolerant_names(entries, &dir, fs::DirEntry::file_type)),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok((Vec::new(), Vec::new())),
+        Err(e) => Err(e),
+    }
+}
+
+/// [`studios_tolerant`] over an arbitrary entry source: `file_type` is
+/// the seam a test uses to fail one entry deterministically. Names come
+/// back sorted; every bad entry comes back as a reason naming its path.
+pub(crate) fn tolerant_names<I, F>(
+    entries: I,
+    dir: &Path,
+    mut file_type: F,
+) -> (Vec<String>, Vec<String>)
+where
+    I: IntoIterator<Item = io::Result<fs::DirEntry>>,
+    F: FnMut(&fs::DirEntry) -> io::Result<fs::FileType>,
+{
+    let mut out = Vec::new();
+    let mut errors = Vec::new();
+    for entry in entries {
+        let entry = match entry {
+            Ok(e) => e,
+            Err(e) => {
+                errors.push(format!("cannot read an entry in {}: {e}", dir.display()));
+                continue;
+            }
+        };
+        let path = entry.path();
+        match file_type(&entry) {
+            Ok(t) if t.is_dir() && path.join("events.jsonl").exists() => {
+                out.push(entry.file_name().to_string_lossy().into_owned());
+            }
+            Ok(_) => {}
+            Err(e) => errors.push(format!("cannot read {}: {e}", path.display())),
+        }
+    }
+    out.sort();
+    (out, errors)
+}
+
 /// A sane file/dir name component: keep a small charset.
 pub fn sanitize(name: &str) -> String {
     let s: String = name

@@ -309,6 +309,11 @@ pub(crate) struct Stage {
     /// Every error line already printed — each distinct message logs
     /// once, whatever its studio.
     pub(crate) logged: BTreeSet<String>,
+    /// Test-only: reasons the listing reports as if a `studios/` entry
+    /// had failed, so a tick test proves a bad entry never ends the
+    /// tick. Production reads the real directory.
+    #[cfg(test)]
+    pub(crate) listing_errors: Vec<String>,
     /// Distinct role-document drain error lines already printed (B4 slice
     /// 5), so a machine whose line is down logs once, not every tick.
     /// `studio_pass` takes `&self`, so this is a `RefCell` like `hlogged`.
@@ -460,6 +465,28 @@ impl Stage {
     fn log_once(&mut self, studio: &str, msg: &str) {
         if self.logged.insert(format!("{studio}: {msg}")) {
             crate::stagelog::stage_log!("{studio}: {msg}");
+        }
+    }
+
+    /// The daemon's tolerant reading of `studios/`: `None` when the
+    /// directory itself cannot be read — the caller keeps its studios
+    /// and retries next tick rather than treating it as empty — plus
+    /// the reason for each skipped entry, to log once. A listing error
+    /// is one bad entry's problem, never a failure of the tick (Q1-02).
+    fn studio_listing(&self) -> (Option<Vec<String>>, Vec<String>) {
+        match store::studios_tolerant(&self.base) {
+            Ok((names, errors)) => {
+                #[cfg(test)]
+                let errors = errors
+                    .into_iter()
+                    .chain(self.listing_errors.iter().cloned())
+                    .collect();
+                (Some(names), errors)
+            }
+            Err(e) => (
+                None,
+                vec![format!("cannot read {}: {e}", self.base.display())],
+            ),
         }
     }
 
@@ -868,10 +895,17 @@ impl Stage {
 
     pub(crate) async fn tick_at(&mut self, live: &Inventory, now_ms: u64) -> Result<(), Fail> {
         self.read_stage_config();
-        let present: BTreeSet<String> = store::studios(&self.base)
-            .map_err(|e| Fail::refused(format!("cannot read {}: {e}", self.base.display())))?
-            .into_iter()
-            .collect();
+        let (listing, listing_errors) = self.studio_listing();
+        for msg in &listing_errors {
+            self.log_once("studios", msg);
+        }
+        let Some(names) = listing else {
+            // `studios/` itself could not be read (a torn mount, a racing
+            // cleanup): retry next tick with the studios already cached
+            // instead of reading it as empty and evicting every one.
+            return Ok(());
+        };
+        let present: BTreeSet<String> = names.into_iter().collect();
         self.evict_missing(&present);
         for name in present {
             let dir = store::studio_dir(&self.base, &name);
@@ -1668,6 +1702,8 @@ impl Stage {
             broken: BTreeMap::new(),
             failed: BTreeMap::new(),
             logged: BTreeSet::new(),
+            #[cfg(test)]
+            listing_errors: Vec::new(),
             role_doc_logged: std::cell::RefCell::new(BTreeSet::new()),
             guard_snapshots: std::cell::RefCell::new(BTreeMap::new()),
             hstate: std::cell::RefCell::new(Default::default()),
@@ -1839,6 +1875,8 @@ async fn run_impl(
         broken: BTreeMap::new(),
         failed: BTreeMap::new(),
         logged: BTreeSet::new(),
+        #[cfg(test)]
+        listing_errors: Vec::new(),
         role_doc_logged: std::cell::RefCell::new(BTreeSet::new()),
         guard_snapshots: std::cell::RefCell::new(BTreeMap::new()),
         hstate: std::cell::RefCell::new(Default::default()),
