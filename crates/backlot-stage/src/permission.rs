@@ -66,7 +66,19 @@ impl Stage {
                     && !crate::act::attention_open(state, role, PERMISSION_PROMPT)
                 {
                     let signal_cwd = request.and_then(|s| s.cwd.as_deref()).map(PathBuf::from);
-                    let target = pi::auto_target(w.runner, w.term.status.as_ref(), text, request);
+                    // A user-owned prompt — a secret or identity
+                    // reach, an environment-clearing flag, a non-actor
+                    // role, an unverifiable cursor picker — never takes
+                    // the automatic path, however broad the remembered
+                    // grant covering it is (C2B-02).
+                    let command = request.and_then(|s| s.tool_target());
+                    let user_owned =
+                        crate::permit_auto::user_owned(role, w.runner, text, command, &area);
+                    let target = if user_owned {
+                        None
+                    } else {
+                        pi::auto_target(w.runner, w.term.status.as_ref(), text, request)
+                    };
                     let auto = target.and_then(|target| {
                         let env = crate::cli::Env {
                             vars: self.env_vars.clone(),
@@ -348,8 +360,7 @@ impl Stage {
         // `PermissionRequest` signal and no identifiable block —
         // is the user's (S12d). A signal-bound raise needs no
         // block: the decision compares on the request.
-        let user_owned = permit::needs_user(role, runner, text, command)
-            || permit::cursor_needs_user(runner, text, area)
+        let user_owned = crate::permit_auto::user_owned(role, runner, text, command, area)
             || (request.is_none() && permit::prompt_block(runner, text).is_none());
         // The bound request: `backlot approve` refuses a key when
         // the last signal is no longer this one.
