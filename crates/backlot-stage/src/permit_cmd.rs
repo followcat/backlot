@@ -280,7 +280,8 @@ pub(crate) fn approve_scoped_with_ancestry(
 }
 
 /// Scoped approval for an already validated user caller — shared by the
-/// local CLI and the server queue.
+/// local CLI and the server queue. Only the person answers a prompt, so
+/// this refuses every other caller, exactly like the once-only path.
 pub(crate) fn approve_scoped_caller(
     base: &Path,
     env: &Env,
@@ -289,9 +290,7 @@ pub(crate) fn approve_scoped_caller(
     decision: ApprovalDecision,
     scope: ApprovalScope,
 ) -> Result<String, Fail> {
-    if caller.role != "user" {
-        return Err(Fail::refused("remembering a permission is the user's"));
-    }
+    crate::commands::approval_gate(caller)?;
     if decision != ApprovalDecision::Allow {
         return Err(Fail::refused("only an allow decision can be remembered"));
     }

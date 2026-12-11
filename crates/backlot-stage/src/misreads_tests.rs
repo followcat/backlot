@@ -525,7 +525,7 @@ async fn assert_cmd_permission_flow(name: &str, screen: &str, expected_detail_su
         );
     }
 
-    approve(&dir, "actor-t1-c1", "director", ApprovalDecision::Allow);
+    approve(&dir, "actor-t1-c1", "user", ApprovalDecision::Allow);
     sample_role(&stage, &dir, &term, "actor-t1-c1", "cmd", t0 + 3_000).await;
     assert_eq!(fake.lock().unwrap().keys.as_slice(), ["enter"]);
 }
