@@ -899,8 +899,10 @@ const INTERPRETERS: &[&str] = &[
 ];
 
 /// True when `line` parses cleanly, every segment is a remote transport
-/// (`ssh`/`scp`/`rsync`) or directory setup (`cd`), and at least one
-/// remote transport segment is present.
+/// (`ssh`/`scp`/`rsync`) with at least one resolved remote host or
+/// directory setup (`cd`), and at least one transport segment is present.
+/// Host-less transports (`scp src dst`, `rsync -a src dst`, `ssh -V`) are
+/// local or no-connection work and never qualify.
 pub(crate) fn line_is_remote_only(line: &str) -> bool {
     let Ok(parsed) = split_shell_segments_checked(line) else {
         return false;
@@ -915,6 +917,9 @@ pub(crate) fn line_is_remote_only(line: &str) -> bool {
         };
         let base = seg[idx].rsplit('/').next().unwrap_or(seg[idx].as_str());
         if crate::guard_remote::is_remote_transport_program(base) {
+            if crate::guard_remote::transport_hosts(base, &seg[idx + 1..]).is_empty() {
+                return false;
+            }
             saw_remote = true;
         } else if base != "cd" {
             return false;

@@ -1005,3 +1005,75 @@ fn machine_actor_allows_worktree_writes_and_readonly_roots_while_keeping_ext_ro_
         );
     }
 }
+
+#[test]
+fn remote_fast_path_requires_a_resolved_host_for_local_copies() {
+    let (_s, env, sdir, work_t1) = setup_v2_hub(&[]);
+    let t2 = sdir.join("work/t2");
+    let t3 = sdir.join("work/t3");
+    let local_copies = ["scp a.txt b.txt", "rsync -a a.txt b.txt"];
+
+    // Readonly and audit roles must not auto-allow a host-less local copy.
+    for (role, area, label) in [
+        ("actor-t3-c1", t3.clone(), "readonly"),
+        ("actor-t2-c1", t2.clone(), "audit"),
+    ] {
+        let mut r_env = Env {
+            vars: env.vars.clone(),
+        };
+        r_env.vars.insert("BACKLOT_ROLE".into(), role.into());
+        for cmd in local_copies {
+            let out = invoke_pi(&["pi"], &r_env, &area, &bash_payload(&area, cmd));
+            assert_verdict(&out, "deny", true, &format!("{label} {role}: {cmd}"));
+        }
+    }
+
+    // A writable actor's local copy reaches at least an interactive ask.
+    for cmd in local_copies {
+        let out = invoke_pi(&["pi"], &env, &work_t1, &bash_payload(&work_t1, cmd));
+        assert_verdict(&out, "ask", true, &format!("writable actor: {cmd}"));
+    }
+
+    // A real host still allows once granted, and stays denied before the grant.
+    assert_verdict(
+        &invoke_pi(
+            &["pi"],
+            &env,
+            &work_t1,
+            &bash_payload(&work_t1, "ssh host-a uptime"),
+        ),
+        "deny",
+        true,
+        "ungranted host-a",
+    );
+    crate::store::append(&sdir, |_, _| {
+        Ok::<_, std::convert::Infallible>(crate::store::Pending {
+            event: NewEvent::new(
+                EventBy::role("user"),
+                EventKind::PermitGranted {
+                    id: "p-rem-t14".into(),
+                    scope: PermitScope::Role,
+                    role: Some("actor-a".into()),
+                    permit_kind: PermitKind::Remote,
+                    rule: "host-a".into(),
+                    outward: true,
+                    from: 1,
+                    runner: "stage".into(),
+                },
+            ),
+            files: Vec::new(),
+        })
+    })
+    .unwrap();
+    assert_verdict(
+        &invoke_pi(
+            &["pi"],
+            &env,
+            &work_t1,
+            &bash_payload(&work_t1, "ssh host-a uptime"),
+        ),
+        "allow",
+        false,
+        "granted host-a",
+    );
+}

@@ -74,6 +74,19 @@ pub(crate) fn is_remote_transport_program(name: &str) -> bool {
     matches!(name, "ssh" | "scp" | "rsync")
 }
 
+/// The remote hosts named by one transport segment's `args`, using the same
+/// operand parse as the grant check. An empty set means the segment never
+/// leaves this host (`scp src dst`, `rsync -a src dst`, `ssh -V`).
+pub(crate) fn transport_hosts(name: &str, args: &[String]) -> BTreeSet<String> {
+    let parsed = match name {
+        "ssh" => parse_ssh(args),
+        "scp" => parse_scp(args),
+        "rsync" => parse_rsync(args),
+        _ => return BTreeSet::new(),
+    };
+    parsed.hosts
+}
+
 /// Normalize a destination or host operand to its canonical grant key:
 /// drop scheme (`ssh://`, `rsync://`, `scp://`), strip `user@`, drop `:port`,
 /// strip IPv6 `[` `]`, and lowercase.

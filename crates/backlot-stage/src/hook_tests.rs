@@ -644,3 +644,23 @@ fn cmd_and_cline_pre_tool_remote_card_before_and_allow_after_grant() {
         "deny"
     );
 }
+
+#[test]
+fn a_local_copy_is_not_the_remote_fast_path_on_the_pre_tool_face() {
+    for runner in ["cmd", "claude"] {
+        for cmd in ["scp a.txt b.txt", "rsync -a a.txt b.txt"] {
+            let (_dir, _signals, out) = hook_roundtrip(
+                runner,
+                json!({
+                    "hook_event_name": "PreToolUse",
+                    "cwd": "@work",
+                    "tool_input": {"command": cmd},
+                }),
+            );
+            assert!(
+                out.is_empty(),
+                "{runner} `{cmd}` must not take the remote fast path: {out}"
+            );
+        }
+    }
+}
