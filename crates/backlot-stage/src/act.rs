@@ -293,6 +293,23 @@ pub(crate) fn work_area_cleared_events(state: &StudioState, role: &str) -> Vec<E
         .collect()
 }
 
+/// Clear events for open launch/resume/prep refusal attentions when `role`
+/// starts or resumes.
+pub(crate) fn launch_cleared_events(
+    state: &StudioState,
+    role: &str,
+    clear_reason: &str,
+) -> Vec<EventKind> {
+    state
+        .open_attention()
+        .filter(|a| a.role == role && reasons::is_launch_refusal(&a.reason))
+        .map(|a| EventKind::AttentionCleared {
+            target: a.seq,
+            reason: Some(clear_reason.into()),
+        })
+        .collect()
+}
+
 /// The attention detail a launch refused for want of a role token carries:
 /// the refusal's own line (the token never exists to name). `// B4 slice 5`.
 pub(crate) fn launch_token_refusal(e: &Fail) -> String {
@@ -475,11 +492,11 @@ fn write_launch_files(
     Ok(prep_result)
 }
 
-/// Record `role.resumed` and, when one is owed, its `prompt changed`
-/// notice in one append: a crash can never record the new hash without
-/// the notice it owed, nor queue the notice without the hash that keeps
-/// it from repeating.
-fn record_resume(
+/// Record `role.started` or `role.resumed`, any owed `prompt changed` notice,
+/// and clears for open launch-refusal attentions in one atomic append: a crash
+/// cannot record a launch without clearing stale launch refusals or pair a new
+/// hash without the notice it owed.
+fn record_start(
     dir: &Path,
     kind: EventKind,
     role: &str,
@@ -488,6 +505,10 @@ fn record_resume(
     if !dir.join("events.jsonl").is_file() {
         return Err(Fail::refused("studio archived"));
     }
+    let clear_reason = match &kind {
+        EventKind::RoleResumed { .. } => "role resumed",
+        _ => "role started",
+    };
     let queued = match notice {
         Some((dest, body)) => {
             let path = dir.join(&dest);
@@ -508,10 +529,13 @@ fn record_resume(
         }
         None => None,
     };
-    let events = std::iter::once(kind).chain(queued);
-    store::append_many(dir, move |_state, _seq| {
+    let role = role.to_string();
+    store::append_many(dir, move |live_state, _seq| {
+        let clears = launch_cleared_events(live_state, &role, clear_reason);
         Ok::<_, std::convert::Infallible>(
-            events
+            std::iter::once(kind)
+                .chain(queued)
+                .chain(clears)
                 .map(|kind| store::Pending {
                     event: NewEvent::new(EventBy::role("stage"), kind),
                     files: Vec::new(),
@@ -1082,16 +1106,10 @@ impl Stage {
             .and_then(|r| r.restart.as_ref())
             .and_then(|r| r.fresh.then_some(RESTARTED));
         let kind = start_event(start, launch, &address, start_reason, prompt_hash);
-        match kind {
-            // A resume records its `role.resumed` and any owed `prompt
-            // changed` notice together — both or neither.
-            EventKind::RoleResumed { .. } => {
-                record_resume(dir, kind, &start.role, prompt_notice)?;
-            }
-            _ => {
-                record(dir, kind)?;
-            }
-        }
+        let notice = matches!(kind, EventKind::RoleResumed { .. })
+            .then_some(prompt_notice)
+            .flatten();
+        record_start(dir, kind, &start.role, notice)?;
         crate::stagelog::stage_log!("started {} as {}", start.role, start.terminal);
         Ok(true)
     }

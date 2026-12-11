@@ -48,6 +48,22 @@ pub const OVER_BUDGET: &str = "over budget";
 pub const MACHINE_BACKLOT_VERSION: &str = "machine backlot mismatch";
 pub const MACHINE_LINE_DOWN: &str = "machine line down";
 
+/// Whether `reason` is an unsuccessful launch, resume, or work-area setup
+/// refusal that stops once the role starts, resumes, or reconciles live.
+pub(crate) fn is_launch_refusal(reason: &str) -> bool {
+    reason == LAUNCH_REFUSED
+        || reason == backlot_model::event::CANNOT_RESUME
+        || reason == WORK_AREA_FAILED
+        || reason == NOT_A_GIT_REPO
+        || reason == crate::runners::RUNNER_NOT_SUPPORTED
+        || reason == crate::runners::PROFILE_NOT_SUPPORTED
+        || reason == crate::runners::CONFIG_MALFORMED
+        || reason == crate::runners::cline::MODEL_NOT_SUPPORTED
+        || reason == crate::runners::cline::EFFORT_NOT_SUPPORTED
+        || reason == crate::runners::cursor::XDG_CONFIG_HOME_SET
+        || reason.ends_with(" prep failed")
+}
+
 /// Every attention reason the stage raises — the docs test's copy of
 /// the guide's table.
 #[cfg(test)]

@@ -191,16 +191,20 @@ pub(crate) fn role_open_attention<'a>(
     state: &'a StudioState,
     role: &str,
 ) -> Option<&'a crate::state::Attention> {
-    let mut first_info = None;
-    for a in state.open_attention().filter(|a| a.role == role) {
-        if crate::attention::AttentionClass::of(&a.reason, a.needs_user)
-            != crate::attention::AttentionClass::Info
-        {
-            return Some(a);
-        }
-        first_info.get_or_insert(a);
-    }
-    first_info
+    state
+        .open_attention()
+        .filter(|a| a.role == role)
+        .min_by_key(|a| {
+            if a.reason == crate::event::PERMISSION_PROMPT && prompt_is_users(state, a) {
+                0u8
+            } else {
+                match crate::attention::AttentionClass::of(&a.reason, a.needs_user) {
+                    crate::attention::AttentionClass::NeedsYou => 1,
+                    crate::attention::AttentionClass::Stuck => 2,
+                    crate::attention::AttentionClass::Info => 3,
+                }
+            }
+        })
 }
 
 /// The open attention on this role, if any. A `permission

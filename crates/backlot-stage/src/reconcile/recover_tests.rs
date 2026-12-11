@@ -289,6 +289,28 @@ fn an_open_cannot_resume_clears() {
     );
 }
 
+/// Regression: an already-live role that still carries an open `launch refused`
+/// or runner prep refusal self-heals on reconcile with `role live`.
+#[test]
+fn live_role_clears_stale_launch_refusal() {
+    let mut events = studio();
+    events.push(attention(3, "producer", crate::reasons::LAUNCH_REFUSED));
+    events.push(attention(4, "producer", crate::reasons::PI_PREP_FAILED));
+    events.push(started(5, "producer", Some("sess-1")));
+    events.push(attention(6, "producer", PERMISSION_PROMPT));
+    let view = live(&[("bl-acme-shop-producer", "t5")]);
+    let actions = reconcile(STUDIO, &log(events), &view, 10_000);
+    let mut clears: Vec<(u64, &str)> = actions
+        .iter()
+        .filter_map(|a| match a {
+            Action::ClearAttention { target, reason } => Some((*target, reason.as_str())),
+            _ => None,
+        })
+        .collect();
+    clears.sort();
+    assert_eq!(clears, vec![(3, "role live"), (4, "role live")]);
+}
+
 /// `role.lost` clears the role's open attention in the same pass —
 /// the prompt or stall it named is gone with the terminal. Another
 /// role's attention is untouched.

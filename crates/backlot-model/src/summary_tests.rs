@@ -1254,6 +1254,71 @@ fn attention_seq_and_detail_follow_the_open_attention() {
     assert_eq!(actor.attention_detail, None);
 }
 
+/// Regression: if a role still carries an older `launch refused` attention
+/// alongside a newer user-owned `permission prompt`, `role_open_attention` must
+/// select the user prompt so `attention_user`, `attention_seq`, `attention`,
+/// and `attention_detail` never split across two different events.
+#[test]
+fn user_permission_prompt_outranks_older_launch_refusal() {
+    let mut base = base_events();
+    base.push(ev(4, "director", cast("t1", "actor-a", "a")));
+    let mut state = state_with(&base, vec![("stage", started("actor-t1-c1", "t7", "a"))]);
+    crate::state::apply(
+        &mut state,
+        &Event {
+            v: crate::event::LEDGER_VERSION,
+            seq: 9,
+            ts_ms: 0,
+            by: crate::event::EventBy::role("stage"),
+            kind: EventKind::AttentionRaised {
+                role: "actor-t1-c1".into(),
+                reason: "launch refused".into(),
+                detail: "terminal.run: spawn_failed".into(),
+                needs_user: false,
+                account: None,
+                reset_at_ms: None,
+            },
+        },
+    );
+    crate::state::apply(
+        &mut state,
+        &Event {
+            v: crate::event::LEDGER_VERSION,
+            seq: 10,
+            ts_ms: 1,
+            by: crate::event::EventBy::role("stage"),
+            kind: EventKind::AttentionRaised {
+                role: "actor-t1-c1".into(),
+                reason: crate::event::PERMISSION_PROMPT.into(),
+                detail: "Bash: cargo test; needs the user; screen saved to attention/10.txt".into(),
+                needs_user: true,
+                account: None,
+                reset_at_ms: None,
+            },
+        },
+    );
+    let s = summary(
+        &[("acme-shop".into(), state)],
+        &BTreeMap::new(),
+        &BTreeMap::new(),
+        &BTreeMap::new(),
+        &BTreeMap::new(),
+        1,
+    );
+    let actor = s.studios[0]
+        .roles
+        .iter()
+        .find(|r| r.role == "actor-t1-c1")
+        .unwrap();
+    assert!(actor.attention_user);
+    assert_eq!(actor.attention_seq, Some(10));
+    assert_eq!(
+        actor.attention.as_deref(),
+        Some("permission prompt — needs the user")
+    );
+    assert_eq!(actor.attention_detail.as_deref(), Some("Bash: cargo test"));
+}
+
 /// S1: `tasks_done` counts accepted and partially accepted tasks;
 /// `tasks_total` every recorded task.
 #[test]

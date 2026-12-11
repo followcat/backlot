@@ -10,6 +10,12 @@ records backlot's own releases; for the hc-tui releases selectively merged in
 
 ## Unreleased
 
+### Fixed
+
+- Clear open launch, resume, prep, and work-area refusal attentions in the same append as `role.started`/`role.resumed`, and let reconcile clear any such attention still open on a live role (`role live`), so a role that recovered no longer keeps a stale `needs you` badge.
+- Rank a role's open attentions as user-owned `permission prompt`, then `needs you`, then `stuck`, then `info` in `role_open_attention`, so `attention_seq`, `attention` and `attention_detail` always describe the same attention that sets `attention_user`.
+- Offer `x clear` on Call Sheet `needs you` role rows that carry an open attention, opening the `attention clear` confirm with the attention's reason in its body.
+
 ## 0.6.57 — 2026-12-10
 
 ### Added

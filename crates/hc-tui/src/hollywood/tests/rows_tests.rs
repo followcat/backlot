@@ -860,3 +860,28 @@ fn a_freeform_ask_names_reply_mark_read_and_read_it() {
         ]
     );
 }
+
+/// A non-question NEEDS YOU role with an open attention seq advertises `clear x`
+/// alongside `open` and `peek`.
+#[test]
+fn a_needs_you_role_with_seq_names_open_peek_and_clear() {
+    let mut value = summary_json();
+    value["studios"][0]["roles"][0]["attention"] = serde_json::json!("launch refused");
+    value["studios"][0]["roles"][0]["attention_class"] = serde_json::json!("needs_you");
+    value["studios"][0]["roles"][0]["attention_seq"] = serde_json::json!(7);
+    value["studios"][0]["roles"][0]["attention_detail"] =
+        serde_json::json!("terminal.run: spawn_failed");
+    value["studios"][0]["roles"][0]["attention_user"] = serde_json::json!(false);
+    let summary: Summary = serde_json::from_value(value).unwrap();
+    let list = machines(Some(&summary));
+    let (waits, _) = band_rows(&list, &all_live, true);
+    let needs_you = waits
+        .iter()
+        .find(|w| matches!(w, Wait::Role(item) if !item.asks))
+        .expect("needs-you role wait row");
+    let keys: Vec<(&str, &str)> = crate::hollywood::items::chips_of(needs_you)
+        .iter()
+        .map(|c| (c.key, c.label))
+        .collect();
+    assert_eq!(keys, [("↵", "open"), ("p", "peek"), ("x", "clear")]);
+}

@@ -6,7 +6,9 @@ use std::collections::BTreeMap;
 use backlot_model::event::ActorIdentity;
 use backlot_model::state::{Attention, StudioState};
 
-use crate::act::{attention_open, labels, role_env, start_event, work_area_cleared_events};
+use crate::act::{
+    attention_open, labels, launch_cleared_events, role_env, start_event, work_area_cleared_events,
+};
 use crate::reconcile::{RoleKind, Start};
 use crate::runners::{Launch, Session};
 
@@ -362,4 +364,46 @@ fn work_area_cleared_events_clears_matching_open_attention() {
         }
         other => panic!("unexpected event {other:?}"),
     }
+}
+
+/// When a role finally starts or resumes after launch/prep refusals, open
+/// launch/prep refusal attentions clear while unrelated runtime attentions stay
+/// open.
+#[test]
+fn launch_cleared_events_clears_launch_and_prep_refusals_and_keeps_others() {
+    let att = |seq: u64, role: &str, reason: &str| Attention {
+        seq,
+        role: role.into(),
+        reason: reason.into(),
+        detail: "d".into(),
+        open: true,
+        ts_ms: 0,
+        needs_user: false,
+        cleared_reason: None,
+        account: None,
+        reset_at_ms: None,
+    };
+    let state = StudioState {
+        attention: vec![
+            att(3, "actor-t1-c1", crate::reasons::LAUNCH_REFUSED),
+            att(4, "actor-t1-c1", crate::reasons::PI_PREP_FAILED),
+            att(5, "actor-t1-c1", crate::reasons::PERMISSION_PROMPT),
+            att(6, "actor-t2-c1", crate::reasons::LAUNCH_REFUSED),
+        ],
+        ..StudioState::default()
+    };
+    let events = launch_cleared_events(&state, "actor-t1-c1", "role started");
+    let targets: Vec<(u64, Option<&str>)> = events
+        .iter()
+        .map(|ev| match ev {
+            backlot_model::EventKind::AttentionCleared { target, reason } => {
+                (*target, reason.as_deref())
+            }
+            other => panic!("unexpected event {other:?}"),
+        })
+        .collect();
+    assert_eq!(
+        targets,
+        vec![(3, Some("role started")), (4, Some("role started"))]
+    );
 }
