@@ -88,6 +88,13 @@ Cannot proceed? Say why and stop guessing:
 
 - `backlot block --reason <reason>`
 
+Every internal report — delivery report, review conclusion, wave or node
+report, tell, progress, stage notice — opens with one or two plain-language
+sentences saying what behavior changed, what now happens, and what the reader
+should do, before any ids, file paths or commit SHAs. Write a ledger citation
+as `Binding: #<seq> (one sentence on what it decided)`, never as a bare
+number, and explain every id or abbreviation the first time it appears.
+
 Your delivery report says what changed and where, how and why, how you
 verified it (for a bug fix, a test that failed before the fix), and what
 is not done or uncertain — never claim a fix or a check you did not run.
@@ -101,7 +108,7 @@ Compact wakes and answers:
 {#checks}
 - Use `backlot check-run` (or `backlot check-run <name>`) for declared checks — only they run without the role guard; never copy a check's `run` into your shell. It prints a one-line `PASS` summary with the saved log path (a concise excerpt on `FAIL`); pass `--verbose` for the full tail. Open the log only for the part you need.
 {/checks}
-- Keep the delivery report to the `<= 20`-line template: `1. Changes & commit range`, `2. Checks & targeted tests run`, `3. Risks / edge cases`. The supervision audit brief inlines at most `25` lines / `1,500` bytes of the report and points to the full archived report path.
+- Keep the delivery report to the `<= 20`-line template: `1. Changes & commit range` — open with one or two plain-language sentences saying what behavior changed, what now happens, and what the reader should do, before any ids, file paths or commit SHAs; `2. Checks & targeted tests run`, `3. Risks / edge cases`. The supervision audit brief inlines at most `25` lines / `1,500` bytes of the report and points to the full archived report path.
 
 ## Rework
 
