@@ -16,12 +16,26 @@ Read `{acceptance}` first — it names the target build task, delivery, commit r
 
 End this audit ONLY with `backlot verdict` (never `backlot deliver`):
 
-- When everything meets acceptance and checks:
+- When everything meets acceptance and checks, write the full audit body, not a token:
   ```sh
   backlot verdict --verdict pass --report - <<'EOF'
-  Summary of verified behavior and checks.
+  # audit verdict
+
+  Verified behavior: the delivery refuses an empty report, runs the declared checks,
+  and keeps older ledgers replayable.
+  Diffs read: crates/backlot-model/src/validate.rs (verdict arm) and its tests.
+  Checks inspected: checks/model-tests.log, checks/stage-tests.log.
   EOF
   ```
+  A `pass` report must be substantive: it names the behavior you verified, the diff
+  hunks you read and the tests/checks you inspected (`task.checked`, `checks/*.log`,
+  or targeted read-only runs). A one-word, empty or placeholder body such as
+  `probe` is refused by `backlot verdict` and never closes the audit; the report is
+  the audit's only written record.
+
+  The readonly profile never needs a file write: `--report -` reads the body from
+  stdin as above. A cancelled editor or a refused `touch` is not a reason to submit
+  a placeholder.
   When the audit itself leaves only strictly `low`-severity polish (all
   declared checks passed on the delivery, 1–3 known-category items across
   at most 2 files), record it beside the pass instead of a rework round:

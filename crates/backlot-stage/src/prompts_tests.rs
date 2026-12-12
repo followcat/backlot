@@ -2498,6 +2498,26 @@ fn director_prompt_advises_instead_of_approving_prompts() {
     assert!(section.contains("never open a free-form ask"), "{section}");
 }
 
+/// W0-S1: a passing audit report must be substantive, and readonly auditors
+/// learn that `--report -` stdin needs no file write so a refused write never
+/// becomes a placeholder.
+#[test]
+fn supervisor_audit_prompt_requires_a_substantive_pass_report() {
+    let audit = include_str!("../prompts/supervisor_audit.md");
+    for want in [
+        "A `pass` report must be substantive",
+        "the behavior you verified",
+        "hunks you read",
+        "tests/checks you inspected",
+        "one-word, empty or placeholder",
+        "`probe` is refused by `backlot verdict`",
+        "`--report -` reads the body from",
+        "A cancelled editor or a refused `touch` is not a reason to submit",
+    ] {
+        assert!(audit.contains(want), "supervisor_audit.md misses `{want}`");
+    }
+}
+
 /// S7-1b A+B prompt and skill rules: supervisor audit evidence/sampling,
 /// director `d >= 2` delta review & no polling, actor linear rework commits,
 /// matching SKILL.md summary, and no unshipped CLI flags.
