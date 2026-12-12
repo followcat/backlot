@@ -201,7 +201,9 @@ fn producer_prompt_covers_terminal_question_visibility_decide_and_model_ids() {
         "{prod}"
     );
     assert!(
-        prod.contains("backlot decide --id AD-1 --file /tmp/ad-1.md --notify writer,director"),
+        prod.contains(
+            "backlot decide --id AD-1 --file $ROLE_SCRATCH_DIR/ad-1.md --notify writer,director"
+        ),
         "{prod}"
     );
     assert!(

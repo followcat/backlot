@@ -11,6 +11,76 @@ pub(super) struct DenyCtx<'a> {
     pub state_dir: Option<&'a Path>,
     pub canon_state: Option<&'a Path>,
     pub home: Option<&'a Path>,
+    /// The role's `$ROLE_SCRATCH_DIR` / `$TMPDIR` expansions name the
+    /// role's own directories only while the command line never
+    /// reassigns or unsets either name. A reassignment would make the
+    /// shell expand a different path than this check, so expansion is
+    /// then refused and the write stays denied (fail-closed).
+    pub role_vars_stable: bool,
+}
+
+/// Whether every occurrence of `ROLE_SCRATCH_DIR` / `TMPDIR` in `cmd` is
+/// the `$VAR` or `${VAR}` expansion form. Anything else — an assignment,
+/// `export`/`unset`, an inline `NAME=value`, or a bare mention — means the
+/// shell could resolve the name to another path, so the variable forms
+/// must not be trusted.
+pub(super) fn role_vars_stable(cmd: &str) -> bool {
+    if cmd
+        .split(|c: char| c.is_whitespace() || matches!(c, ';' | '|' | '&' | '(' | ')' | '<' | '>'))
+        .any(|word| is_env_assign(word.trim_matches(['"', '\''])))
+    {
+        return false;
+    }
+    ["ROLE_SCRATCH_DIR", "TMPDIR"].iter().all(|var| {
+        let mut rest = cmd;
+        while let Some(pos) = rest.find(var) {
+            let head = &rest[..pos];
+            if !(head.ends_with('$') || head.ends_with("${")) {
+                return false;
+            }
+            rest = &rest[pos + var.len()..];
+        }
+        true
+    })
+}
+
+/// The current role's private write directories, canonicalized
+/// `state_dir/roles/<role>/scratch` and `.../tmp`. A role that is not a
+/// single plain path component names no private directory.
+fn role_private_roots(ctx: &DenyCtx<'_>) -> Option<(PathBuf, PathBuf)> {
+    let cs = ctx.canon_state?;
+    let role = ctx.role;
+    if role.is_empty()
+        || role == "."
+        || role == ".."
+        || role.contains(['/', '\\', '\0'])
+        || role.chars().any(char::is_control)
+    {
+        return None;
+    }
+    let base = cs.join("roles").join(role);
+    Some((base.join("scratch"), base.join("tmp")))
+}
+
+/// Expand `$ROLE_SCRATCH_DIR/x`, `${ROLE_SCRATCH_DIR}/x`, `$TMPDIR/x`
+/// and `${TMPDIR}/x` (and the bare forms) to the role's own directories.
+/// `None` leaves the target unexpanded, which keeps it fail-closed.
+fn role_var_target(target: &str, ctx: &DenyCtx<'_>) -> Option<PathBuf> {
+    if !ctx.role_vars_stable {
+        return None;
+    }
+    let (scratch, tmp) = role_private_roots(ctx)?;
+    for (var, dir) in [("ROLE_SCRATCH_DIR", &scratch), ("TMPDIR", &tmp)] {
+        for form in [format!("${var}"), format!("${{{var}}}")] {
+            if target == form {
+                return Some(dir.clone());
+            }
+            if let Some(rest) = target.strip_prefix(&form).and_then(|s| s.strip_prefix('/')) {
+                return Some(dir.join(rest.trim_start_matches('/')));
+            }
+        }
+    }
+    None
 }
 
 pub(super) fn quoted_deliver_heredoc(raw: &str, body: &str) -> bool {
@@ -195,7 +265,9 @@ pub(super) fn check_state_target(target: &str, ctx: &DenyCtx<'_>) -> Result<(), 
     let Some(cs) = ctx.canon_state else {
         return Err("write redirection cannot verify studio state target");
     };
-    let joined = if target == "~" || target.starts_with("~/") {
+    let joined = if let Some(private) = role_var_target(target, ctx) {
+        private
+    } else if target == "~" || target.starts_with("~/") {
         let Some(home) = ctx
             .home
             .filter(|h| !h.as_os_str().is_empty() && h.is_absolute())
@@ -236,6 +308,11 @@ pub(super) fn check_state_target(target: &str, ctx: &DenyCtx<'_>) -> Result<(), 
         return Ok(());
     }
     if resolved.starts_with(cs) {
+        if let Some((scratch, tmp)) = role_private_roots(ctx)
+            && (resolved.starts_with(&scratch) || resolved.starts_with(&tmp))
+        {
+            return Ok(());
+        }
         return Err("write redirection targeting studio state");
     }
     Ok(())
@@ -365,6 +442,71 @@ mod tests {
             let cmd = format!("echo hi > {target}");
             assert!(check_work(&work, &studio, &cmd).is_err(), "{cmd}");
         }
+    }
+
+    #[test]
+    fn role_private_scratch_and_tmp_writes_allowed_other_state_locked() {
+        let dir = TestDir::new("pi-deny-role-private");
+        let studio = dir.join("studio");
+        let work = studio.join("work/t1");
+        let own = studio.join("roles/actor-t1-c1");
+        let other = studio.join("roles/actor-t2-c1");
+        for d in [
+            work.clone(),
+            own.join("scratch"),
+            own.join("tmp"),
+            other.join("scratch"),
+        ] {
+            fs::create_dir_all(&d).unwrap();
+        }
+        fs::write(studio.join("events.jsonl"), "{}\n").unwrap();
+        fs::write(own.join("pi-guard.js"), "").unwrap();
+        let scratch = own.join("scratch");
+        let tmp = own.join("tmp");
+
+        for cmd in [
+            format!("echo hi > {}", scratch.join("x.txt").display()),
+            format!("echo hi > {}", tmp.join("x.txt").display()),
+            "echo hi > $ROLE_SCRATCH_DIR/x.txt".into(),
+            "echo hi > ${ROLE_SCRATCH_DIR}/x.txt".into(),
+            "echo hi > $TMPDIR/x.txt".into(),
+            "echo hi > ${TMPDIR}/deep/x.txt".into(),
+            "echo hi > $TMPDIR//x.txt".into(),
+            format!("FOO=1 echo hi > {}", scratch.join("x.txt").display()),
+        ] {
+            assert_eq!(check_work(&work, &studio, &cmd), Ok(()), "{cmd}");
+        }
+
+        for cmd in [
+            format!("echo hi > {}", studio.join("events.jsonl").display()),
+            format!("echo hi > {}", other.join("scratch/x.txt").display()),
+            format!("echo hi > {}", own.join("pi-guard.js").display()),
+            format!("echo hi > {}/../pi-guard.js", scratch.display()),
+            "echo hi > $ROLE_SCRATCH_DIR/pi-guard.js".to_string(),
+            "echo hi > $ROLE_SCRATCH_DIR/pi-hook.sh".to_string(),
+            "echo hi > $ROLE_SCRATCH_DIR/pi-agent/settings.json".to_string(),
+            format!("echo hi > {}", scratch.join(".env").display()),
+            format!("echo hi >{}/.env", scratch.display()),
+            "TMPDIR=/tmp && echo hi > $TMPDIR/x.txt".into(),
+            "a=TM; b=PDIR; eval \"$a$b=/etc\"; echo hi > $TMPDIR/x.txt".into(),
+            "ROLE_SCRATCH_DIR=/tmp; echo hi > $ROLE_SCRATCH_DIR/x.txt".into(),
+            "export TMPDIR=/tmp; echo hi > $TMPDIR/x.txt".into(),
+            "unset ROLE_SCRATCH_DIR; echo hi > $ROLE_SCRATCH_DIR/x.txt".into(),
+            "echo hi > $TMPDIR/../pi-guard.js".into(),
+        ] {
+            assert!(check_work(&work, &studio, &cmd).is_err(), "{cmd}");
+        }
+
+        assert!(
+            check_hard_deny(
+                "echo hi > $ROLE_SCRATCH_DIR/x.txt",
+                "../other",
+                Some(&work),
+                Some(&studio),
+            )
+            .is_err(),
+            "an invalid role name must not name a private directory"
+        );
     }
 
     #[test]

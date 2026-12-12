@@ -9,6 +9,9 @@ use backlot_model::event::{PermitKind, PermitRecord, PermitScope};
 
 use super::pi::*;
 use super::{LaunchCtx, Prep, apply_permits, plan, session_in_argv};
+use crate::store::{self, Pending};
+use crate::test_support::TestDir;
+use backlot_model::event::{EventBy, EventKind, NewEvent};
 
 fn pi_actor(profile: &str) -> ActorIdentity {
     ActorIdentity {
@@ -227,4 +230,71 @@ fn apply_permits_patches_worktree_pi_hook_and_skips_readonly() {
     };
     assert_eq!(ro_prep.hook_content, before);
     assert!(!ro_prep.hook_content.contains("/home/user/extra-checkout"));
+}
+
+#[test]
+fn plan_embeds_the_studios_read_roots_in_the_guard() {
+    let dir = TestDir::new("bl-pi-plan-read-roots");
+    let studio = dir.join("studio");
+    let host = dir.join("host-repo");
+    let readonly = dir.join("readonly-root");
+    for d in [&studio, &host, &readonly] {
+        std::fs::create_dir_all(d).unwrap();
+    }
+    let mut kind = backlot_model::testkit::studio_kind();
+    if let EventKind::StudioCreated {
+        repo,
+        readonly_roots,
+        ..
+    } = &mut kind
+    {
+        *repo = host.to_string_lossy().into_owned();
+        *readonly_roots = vec![readonly.to_string_lossy().into_owned()];
+    }
+    store::append(&studio, move |_, _| {
+        Ok::<_, std::convert::Infallible>(Pending {
+            event: NewEvent::new(EventBy::role("director"), kind),
+            files: Vec::new(),
+        })
+    })
+    .unwrap();
+
+    let env = BTreeMap::from([(
+        "HOME".into(),
+        dir.join("home").to_string_lossy().into_owned(),
+    )]);
+    let studio_s = studio.to_string_lossy().into_owned();
+    let cwd_s = studio.join("work/t1").to_string_lossy().into_owned();
+    let ctx = LaunchCtx {
+        terminal: "bl-s-t1",
+        cwd: &cwd_s,
+        prompt: None,
+        resume: None,
+        studio_dir: &studio_s,
+        stage_env: &env,
+        role: "actor-t1-c1",
+        checks: &[],
+        answer_trust: true,
+        machine: false,
+        compact_tokens: None,
+    };
+    let launch = plan(&pi_actor("worktree"), &ctx).unwrap();
+    let Some(Prep::Pi(prep)) = launch.prep else {
+        panic!("pi prep");
+    };
+    let host_s = host.to_string_lossy().into_owned();
+    let readonly_s = std::fs::canonicalize(&readonly)
+        .unwrap()
+        .to_string_lossy()
+        .into_owned();
+    let integration_s = studio
+        .join("work/integration")
+        .to_string_lossy()
+        .into_owned();
+    for needle in [host_s.as_str(), readonly_s.as_str(), integration_s.as_str()] {
+        assert!(
+            prep.guard_content.contains(needle),
+            "guard is missing read root {needle}"
+        );
+    }
 }

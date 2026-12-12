@@ -23,9 +23,11 @@ pub const TARGET_CAP: usize = 200;
 /// What the script is generated from: the role's work area, the
 /// studio's role directory and the commands the role may run.
 pub struct Spec<'a> {
-    /// The role's work area — the only place an edit may land.
+    /// The role's work area — the only place an edit may land outside
+    /// the role's own scratch and tmp directories.
     pub worktree: &'a str,
-    /// `roles/<role>/cline-signals.jsonl`.
+    /// `roles/<role>/cline-signals.jsonl`; its parent is the role dir
+    /// whose `scratch` and `tmp` this role may write.
     pub signals: &'a Path,
     /// The commands the role may run, bare (`backlot`, `git status`).
     pub allowed: &'a [String],
@@ -65,7 +67,12 @@ fn script_for(spec: &Spec<'_>, allow_editor: bool) -> String {
     };
     let allowed = spec.allowed.join("\n");
     let editor_tool = if allow_editor { "editor|" } else { "" };
-    let editor_branch = if allow_editor { EDITOR_BRANCH } else { "" };
+    let editor_branch = if allow_editor {
+        let private = role_private_pattern(spec.signals);
+        EDITOR_BRANCH.replace("@@ROLE_PRIVATE@@", &private)
+    } else {
+        String::new()
+    };
     SCRIPT
         .replace("@@WORKTREE@@", &sh_quote(worktree))
         .replace("@@SIGNALS@@", &sh_quote(&spec.signals.to_string_lossy()))
@@ -76,7 +83,7 @@ fn script_for(spec: &Spec<'_>, allow_editor: bool) -> String {
         .replace("@@MESSAGE@@", &sh_quote(MESSAGE))
         .replace("@@CAP@@", &TARGET_CAP.to_string())
         .replace("@@EDITOR_TOOL@@", editor_tool)
-        .replace("@@EDITOR_BRANCH@@", editor_branch)
+        .replace("@@EDITOR_BRANCH@@", &editor_branch)
 }
 
 const EDITOR_BRANCH: &str = r#"if [ "$name" = editor ]; then
@@ -85,6 +92,7 @@ const EDITOR_BRANCH: &str = r#"if [ "$name" = editor ]; then
     [ -n "$path" ] || deny "$name" tool ""
     case "$path" in
         *..*) deny "$name" path "$path" ;;
+        @@ROLE_PRIVATE@@) ;;
         /*) case "$path" in "$worktree"/*) ;; *) deny "$name" path "$path" ;; esac ;;
     esac
     ep=$path
@@ -99,6 +107,25 @@ const EDITOR_BRANCH: &str = r#"if [ "$name" = editor ]; then
 fi
 
 "#;
+
+/// The role's own private write directories as `case` patterns: the
+/// role dir is the signals file's parent (`roles/<role>`). Both the
+/// generated spelling and its deepest canonical form match, so a
+/// symlinked studio state still accepts the role's own scratch.
+fn role_private_pattern(signals: &Path) -> String {
+    let role_dir = signals.parent().unwrap_or(Path::new(""));
+    let mut pats: Vec<String> = Vec::new();
+    for dir in [role_dir.join("scratch"), role_dir.join("tmp")] {
+        for path in [dir.clone(), crate::permit_cmd::deepest_canonical(&dir)] {
+            let quoted = sh_quote(&path.to_string_lossy());
+            let pat = format!("{quoted}/*");
+            if !pats.contains(&pat) {
+                pats.push(pat);
+            }
+        }
+    }
+    pats.join("|")
+}
 
 /// The hook file's path: `<cwd>/.cline/hooks/PreToolUse.sh` — where
 /// cline discovers a workspace hook.

@@ -44,9 +44,19 @@ pub(super) fn write_guard_mode(
     guard_wt: &Path,
     ro: bool,
 ) -> (PathBuf, PathBuf) {
+    write_guard_with_roots(dir, &dir.join("signals.jsonl"), spec_wt, guard_wt, ro, &[])
+}
+
+pub(super) fn write_guard_with_roots(
+    dir: &Path,
+    signals: &Path,
+    spec_wt: &Path,
+    guard_wt: &Path,
+    ro: bool,
+    roots: &[PathBuf],
+) -> (PathBuf, PathBuf) {
     let tag = if ro { "-ro" } else { "" };
     let hook = dir.join(format!("pi-hook{tag}.sh"));
-    let signals = dir.join("signals.jsonl");
     let allowed: Vec<String> = ["backlot", "git status", "git diff", "git add", "cargo test"]
         .into_iter()
         .map(str::to_string)
@@ -54,7 +64,7 @@ pub(super) fn write_guard_mode(
     let wt_str = spec_wt.to_string_lossy().into_owned();
     let spec = Spec {
         worktree: &wt_str,
-        signals: &signals,
+        signals,
         allowed: &allowed,
         role: "actor-t1-c1",
     };
@@ -65,7 +75,7 @@ pub(super) fn write_guard_mode(
     };
     fs::write(&hook, hook_body).unwrap();
     let guard = dir.join(format!("pi-guard{tag}.js"));
-    fs::write(&guard, guard_script(&hook, guard_wt)).unwrap();
+    fs::write(&guard, guard_script(&hook, guard_wt, roots)).unwrap();
     (guard, hook)
 }
 
@@ -135,8 +145,8 @@ fn guard_throws_at_load_when_hook_or_worktree_missing() {
     let bad_hook = dir.join("bad-hook.js");
     let bad_wt = dir.join("bad-wt.js");
     let (_, hook) = write_guard(&dir, &wt, &wt);
-    fs::write(&bad_hook, guard_script(&dir.join("no.sh"), &wt)).unwrap();
-    fs::write(&bad_wt, guard_script(&hook, &dir.join("no-wt"))).unwrap();
+    fs::write(&bad_hook, guard_script(&dir.join("no.sh"), &wt, &[])).unwrap();
+    fs::write(&bad_wt, guard_script(&hook, &dir.join("no-wt"), &[])).unwrap();
     let driver = format!(
         r#"import fs from "node:fs";
 import {{ pathToFileURL }} from "node:url";
@@ -309,4 +319,172 @@ fs.writeFileSync(process.env.DRIVER_OUT, JSON.stringify({{ allowed, blocked }}))
     );
     let (_, res) = run_loaded_guard(&dir, &guard, &body, &[]);
     assert_verdicts(&res);
+}
+
+#[test]
+fn guard_allows_native_reads_in_read_roots_and_shields_git_and_secrets() {
+    let dir = TestDir::new("bl-pi-guard-read-roots");
+    let studio = dir.join("studio");
+    let worktree = studio.join("work/t1");
+    let role_dir = studio.join("roles/actor-t1-c1");
+    let other_role = studio.join("roles/actor-t2-c1");
+    let plan = studio.join("plan");
+    let integration = studio.join("work/integration");
+    let host = dir.join("host-repo");
+    let readonly = dir.join("readonly-root");
+    let outside = dir.join("outside");
+    for d in [
+        &worktree,
+        &role_dir,
+        &other_role,
+        &plan,
+        &integration,
+        &host,
+        &readonly,
+        &outside,
+    ] {
+        fs::create_dir_all(d).unwrap();
+    }
+    let scratch = role_dir.join("scratch");
+    let role_tmp = role_dir.join("tmp");
+    for d in [&scratch, &role_tmp, &other_role.join("scratch")] {
+        fs::create_dir_all(d).unwrap();
+    }
+    fs::write(plan.join("a.md"), "# a\n").unwrap();
+    fs::write(plan.join(".env"), "SECRET=1\n").unwrap();
+    fs::create_dir_all(host.join(".git")).unwrap();
+    fs::write(host.join(".git/config"), "[core]\n").unwrap();
+    fs::write(host.join("src.rs"), "fn main() {}\n").unwrap();
+    fs::write(readonly.join("baseline.md"), "# b\n").unwrap();
+    fs::write(outside.join("x.txt"), "x\n").unwrap();
+    let roots = [
+        worktree.clone(),
+        studio.clone(),
+        integration.clone(),
+        host.clone(),
+        readonly.clone(),
+    ];
+    let signals = role_dir.join("pi-signals.jsonl");
+    let (guard, _) = write_guard_with_roots(&dir, &signals, &worktree, &worktree, false, &roots);
+    let p = serde_json::json!({
+        "worktree": worktree.to_string_lossy(),
+        "plan": plan.to_string_lossy(),
+        "integration": integration.to_string_lossy(),
+        "host": host.to_string_lossy(),
+        "readonly": readonly.to_string_lossy(),
+        "outside": outside.to_string_lossy(),
+        "scratch": scratch.to_string_lossy(),
+        "tmp": role_tmp.to_string_lossy(),
+        "other": other_role.join("scratch").to_string_lossy(),
+        "dotgit": host.join(".git").to_string_lossy(),
+        "secret": plan.join(".env").to_string_lossy(),
+        "guard": role_dir.join("pi-guard.js").to_string_lossy(),
+        "lsbase": plan.to_string_lossy(),
+    });
+    let body = format!(
+        r#"const P = {p};
+const ctx = {{ cwd: P.worktree, abort() {{}} }};
+const call = (toolName, input) => h.tool_call({{ toolName, input }}, ctx);
+
+const allowed = [
+  call("ls", {{ path: P.plan }}),
+  call("ls", {{ path: P.integration }}),
+  call("ls", {{ path: P.host }}),
+  call("ls", {{ path: P.readonly }}),
+  call("find", {{ path: P.plan, pattern: "*.md" }}),
+  call("grep", {{ path: P.plan, pattern: "x" }}),
+  call("write", {{ path: P.scratch + "/ad-1.md", content: "x" }}),
+  call("write", {{ path: P.tmp + "/x", content: "x" }}),
+  call("edit", {{ path: P.scratch + "/ad-1.md", oldText: "x", newText: "y" }}),
+];
+const blocked = [
+  call("ls", {{ path: P.dotgit }}),
+  call("ls", {{ path: P.secret }}),
+  call("ls", {{ path: P.outside }}),
+  call("find", {{ path: P.plan, pattern: ".env*" }}),
+  call("grep", {{ path: P.plan, pattern: "x", glob: ".env*" }}),
+  call("write", {{ path: P.guard, content: "x" }}),
+  call("write", {{ path: P.other + "/x", content: "x" }}),
+  call("write", {{ path: P.dotgit + "/config", content: "x" }}),
+  call("write", {{ path: P.secret, content: "x" }}),
+  call("write", {{ path: P.outside + "/x", content: "x" }}),
+];
+const lsResult = h.tool_result(
+  {{ toolName: "ls", input: {{ path: P.lsbase }}, isError: false,
+     content: [{{ type: "text", text: "a.md\n.env\n.git" }}] }}, ctx);
+fs.writeFileSync(process.env.DRIVER_OUT, JSON.stringify({{ allowed, blocked, lsResult }}));"#,
+        p = serde_json::to_string(&p).unwrap()
+    );
+    let (_, res) = run_loaded_guard(&dir, &guard, &body, &[]);
+    assert_verdicts(&res);
+    let text = res["lsResult"]["content"][0]["text"]
+        .as_str()
+        .unwrap_or("")
+        .to_string();
+    assert!(text.contains("a.md"), "{text}");
+    assert!(!text.contains(".env"), "{text}");
+    assert!(!text.contains(".git"), "{text}");
+}
+
+/// Read roots widen reads only: a producer or writer whose own root is a
+/// worktree still cannot write the host repo (a read root here), the
+/// studio ledger, or another directory, while its own scratch takes edits.
+#[test]
+fn fixed_role_read_roots_do_not_widen_writes_to_the_host_repo() {
+    let dir = TestDir::new("bl-pi-guard-fixed-writes");
+    let studio = dir.join("studio");
+    let worktree = studio.join("work/t1");
+    let host = dir.join("host-repo");
+    let outside = dir.join("outside");
+    for d in [&worktree, &host, &outside] {
+        fs::create_dir_all(d).unwrap();
+    }
+    fs::write(host.join("src.rs"), "fn main() {}\n").unwrap();
+    fs::write(studio.join("events.jsonl"), "{}\n").unwrap();
+    let wt = worktree.to_string_lossy().into_owned();
+    for role in ["producer", "writer"] {
+        let role_dir = studio.join("roles").join(role);
+        fs::create_dir_all(role_dir.join("scratch")).unwrap();
+        let signals = role_dir.join("pi-signals.jsonl");
+        let hook = dir.join(format!("{role}-hook.sh"));
+        let allowed = vec!["backlot".to_string()];
+        fs::write(
+            &hook,
+            script(&Spec {
+                worktree: &wt,
+                signals: &signals,
+                allowed: &allowed,
+                role,
+            }),
+        )
+        .unwrap();
+        let guard = dir.join(format!("{role}-guard.js"));
+        let roots = [worktree.clone(), studio.clone(), host.clone()];
+        fs::write(&guard, guard_script(&hook, &worktree, &roots)).unwrap();
+        let p = serde_json::json!({
+            "worktree": wt.as_str(),
+            "host": host.to_string_lossy(),
+            "events": studio.join("events.jsonl").to_string_lossy(),
+            "scratch": role_dir.join("scratch").to_string_lossy(),
+            "outside": outside.to_string_lossy(),
+        });
+        let body = format!(
+            r#"const P = {p};
+const ctx = {{ cwd: P.worktree, abort() {{}} }};
+const call = (toolName, input) => h.tool_call({{ toolName, input }}, ctx);
+const allowed = [
+  call("ls", {{ path: P.host }}),
+  call("write", {{ path: P.scratch + "/x", content: "x" }}),
+];
+const blocked = [
+  call("write", {{ path: P.host + "/src.rs", content: "x" }}),
+  call("write", {{ path: P.events, content: "x" }}),
+  call("write", {{ path: P.outside + "/x", content: "x" }}),
+];
+fs.writeFileSync(process.env.DRIVER_OUT, JSON.stringify({{ allowed, blocked }}));"#,
+            p = serde_json::to_string(&p).unwrap()
+        );
+        let (_, res) = run_loaded_guard(&dir, &guard, &body, &[]);
+        assert_verdicts(&res);
+    }
 }
