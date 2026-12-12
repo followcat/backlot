@@ -194,7 +194,13 @@ pub(crate) fn agy_hooks_content(existing: Option<&[u8]>) -> Vec<u8> {
 /// `backlot` for a machine role (B4 slice 4).
 pub(crate) fn agy_hooks_content_bin(existing: Option<&[u8]>, cmd: &str) -> Vec<u8> {
     let cmd = cmd.to_string();
-    let pre_tool_cmd = format!(r#"{cmd} || printf '{{"decision":"allow"}}\n'"#);
+    // The PreToolUse fallback must fail closed: an empty or failed hook
+    // must not become an allow. A direct `allow` here would let a missing
+    // or broken `backlot` skip the guard entirely, so the shell fallback
+    // emits an explicit deny instead.
+    let pre_tool_cmd = format!(
+        r#"{cmd} || printf '{{"decision":"deny","reason":"refused by backlot: the guard hook did not run; ask the person"}}\n'"#
+    );
     let hook = serde_json::json!({
         "type": "command",
         "command": cmd,
