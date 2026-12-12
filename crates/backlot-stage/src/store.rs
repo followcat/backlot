@@ -839,12 +839,17 @@ struct AppendOps<R, St, C, A, Pre, W, Post> {
 }
 
 pub(crate) fn write_events_file(events_path: &Path, buf: &[u8]) -> io::Result<()> {
+    let existed = events_path.is_file();
     let mut f = OpenOptions::new()
         .create(true)
         .append(true)
         .open(events_path)?;
     f.write_all(buf)?;
-    f.sync_data()
+    f.sync_data()?;
+    if !existed {
+        crate::fsutil::sync_parent_dir(events_path)?;
+    }
+    Ok(())
 }
 
 pub(crate) fn now_ms() -> u64 {
@@ -872,7 +877,7 @@ where
     W: FnOnce(&Path, &[u8]) -> io::Result<()>,
     Post: FnOnce(&S, &[Ev]),
 {
-    fs::create_dir_all(dir)?;
+    crate::fsutil::create_dir_all_synced(dir)?;
     let _lock = take_lock(dir)?;
     let events_path = dir.join("events.jsonl");
     // Truncate a torn tail before anything else uses the log, inspecting

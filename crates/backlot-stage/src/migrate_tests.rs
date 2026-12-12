@@ -9,6 +9,7 @@ use backlot_model::event::{EventBy, EventKind, NewEvent};
 use backlot_model::testkit::actor;
 
 use crate::cli_testkit::{ok, refused, scratch, usage};
+use crate::fsutil;
 use crate::store::{self, Pending};
 
 /// Append one `kind` event to `dir`'s ledger.
@@ -76,6 +77,64 @@ fn a_legacy_log_migrates_with_a_backup_and_equal_state() {
     let out = ok(&env, "studio migrate acme-shop");
     assert_eq!(out.trim(), "acme-shop: already at ledger v1 (3 events)");
     assert_eq!(fs::read(&bak).unwrap(), original);
+}
+
+/// An existing `.bak` that does not match the current log is never
+/// reused: the migration refuses and leaves the ledger unchanged.
+#[test]
+fn an_existing_backup_with_different_bytes_is_refused() {
+    let (scratch, env) = scratch();
+    let dir = studio(&scratch.dir, "acme-shop", 2);
+    unversion(&dir);
+    let original = fs::read(dir.join("events.jsonl")).unwrap();
+    fs::write(dir.join("events.jsonl.v0.bak"), b"half a copy").unwrap();
+
+    let msg = refused(&env, "studio migrate acme-shop");
+    assert!(msg.contains("backup"), "{msg}");
+    assert_eq!(fs::read(dir.join("events.jsonl")).unwrap(), original);
+}
+
+/// A failed backup write leaves the original ledger byte-identical,
+/// creates no `.bak`, and a later run refuses a partial legacy backup.
+#[test]
+fn a_failed_backup_copy_is_not_reused() {
+    let (scratch, env) = scratch();
+    let dir = studio(&scratch.dir, "acme-shop", 2);
+    unversion(&dir);
+    let original = fs::read(dir.join("events.jsonl")).unwrap();
+    let backup = dir.join("events.jsonl.v0.bak");
+    let hooks = fsutil::test_support::install();
+    fsutil::test_support::fail_write_at(&backup, 8);
+
+    let msg = refused(&env, "studio migrate acme-shop");
+    assert!(msg.contains("backup"), "{msg}");
+    assert_eq!(fs::read(dir.join("events.jsonl")).unwrap(), original);
+    assert!(!backup.exists());
+    drop(hooks);
+
+    // A partial backup left by an interrupted legacy copy must not be
+    // treated as a usable backup by the next run.
+    fs::write(&backup, b"half a copy").unwrap();
+    let msg = refused(&env, "studio migrate acme-shop");
+    assert!(msg.contains("backup"), "{msg}");
+    assert_eq!(fs::read(dir.join("events.jsonl")).unwrap(), original);
+}
+
+/// A directory sync failure surfaces as a refused command rather than
+/// a silent success; the ledger is not rewritten before the backup is
+/// durable.
+#[test]
+fn a_parent_sync_failure_fails_the_migration() {
+    let (scratch, env) = scratch();
+    let dir = studio(&scratch.dir, "acme-shop", 2);
+    unversion(&dir);
+    let original = fs::read(dir.join("events.jsonl")).unwrap();
+    let _hooks = fsutil::test_support::install();
+    fsutil::test_support::fail_parent_sync(std::io::ErrorKind::PermissionDenied);
+
+    let msg = refused(&env, "studio migrate acme-shop");
+    assert!(msg.contains("backup"), "{msg}");
+    assert_eq!(fs::read(dir.join("events.jsonl")).unwrap(), original);
 }
 
 /// `--dry-run` reports the same count but writes nothing — no

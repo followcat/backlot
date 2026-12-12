@@ -3,10 +3,8 @@
 
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
-use std::fs::{self, OpenOptions};
-use std::io::Write as _;
-use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::fs;
+use std::path::Path;
 
 use backlot_model::design::{DesignPhase, DesignSlot, DesignState, EntrySource, SignMode};
 use backlot_model::state::StudioState;
@@ -16,35 +14,9 @@ use crate::args::Common;
 use crate::cli::{Env, Fail};
 use crate::store::{self, PendingFile, StoreError};
 
-static TMP_SEQ: AtomicU64 = AtomicU64::new(0);
-
-struct TempCleanup(Option<PathBuf>);
-
-impl Drop for TempCleanup {
-    fn drop(&mut self) {
-        if let Some(path) = self.0.take() {
-            let _ = fs::remove_file(path);
-        }
-    }
-}
-
-/// Atomically write `bytes` to `dest` via a temp file in `dest.parent()`.
+/// Atomically write `bytes` to `dest` via the shared durable helper.
 pub(crate) fn atomic_write(dest: &Path, bytes: &[u8]) -> std::io::Result<()> {
-    let parent = dest
-        .parent()
-        .ok_or_else(|| std::io::Error::other("missing destination parent directory"))?;
-    fs::create_dir_all(parent)?;
-    let n = TMP_SEQ.fetch_add(1, Ordering::Relaxed);
-    let tmp = parent.join(format!(".tmp-{}-{n}", std::process::id()));
-    let mut guard = TempCleanup(Some(tmp.clone()));
-    {
-        let mut f = OpenOptions::new().create_new(true).write(true).open(&tmp)?;
-        f.write_all(bytes)?;
-        f.sync_data()?;
-    }
-    fs::rename(&tmp, dest)?;
-    guard.0 = None;
-    Ok(())
+    crate::fsutil::write_atomic(dest, bytes)
 }
 
 /// Copy one [`PendingFile`] (plus optional trailing annotation) atomically.

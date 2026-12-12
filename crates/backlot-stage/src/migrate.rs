@@ -10,12 +10,32 @@
 //! to report success unless the state matches identically.
 
 use std::fmt::Write as _;
-use std::fs::{self, OpenOptions};
-use std::io::Write;
+use std::fs;
 use std::path::{Path, PathBuf};
 
 use crate::cli::Fail;
 use crate::store::{self, StoreError};
+
+/// Keep one byte-identical pre-migration backup. An existing backup
+/// is reused only when its bytes equal the current log; any other
+/// content is refused instead of silently trusted.
+fn ensure_backup(backup: &Path, original: &[u8], name: &str) -> Result<(), Fail> {
+    match fs::read(backup) {
+        Ok(existing) if existing == original => Ok(()),
+        Ok(_) => Err(Fail::refused(format!(
+            "{name}: backup {} differs from the current events.jsonl; move it aside and migrate again",
+            backup.display()
+        ))),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            crate::fsutil::write_atomic(backup, original)
+                .map_err(|e| Fail::refused(format!("{name}: backup {}: {e}", backup.display())))
+        }
+        Err(e) => Err(Fail::refused(format!(
+            "{name}: backup {}: {e}",
+            backup.display()
+        ))),
+    }
+}
 
 fn store_err(e: StoreError<()>) -> Fail {
     match e {
@@ -164,27 +184,14 @@ fn migrate_log(t: &Target, dry_run: bool) -> Result<String, Fail> {
     let before = image(&t.dir, t.hollywood)?;
 
     let backup = t.dir.join("events.jsonl.v0.bak");
-    if !backup.exists() {
-        fs::copy(&path, &backup).map_err(|e| Fail::refused(format!("{}: backup: {e}", t.name)))?;
+    ensure_backup(&backup, &bytes, &t.name)?;
+    let mut body = String::new();
+    for line in &lines {
+        body.push_str(line);
+        body.push('\n');
     }
-    let tmp = t.dir.join("events.jsonl.migrate.tmp");
-    {
-        let mut body = String::new();
-        for line in &lines {
-            body.push_str(line);
-            body.push('\n');
-        }
-        let mut f =
-            fs::File::create(&tmp).map_err(|e| Fail::refused(format!("{}: {e}", t.name)))?;
-        f.write_all(body.as_bytes())
-            .and_then(|_| f.sync_all())
-            .map_err(|e| Fail::refused(format!("{}: {e}", t.name)))?;
-    }
-    fs::rename(&tmp, &path).map_err(|e| Fail::refused(format!("{}: {e}", t.name)))?;
-    // fsync the directory so the rename itself is durable.
-    if let Ok(d) = OpenOptions::new().read(true).open(&t.dir) {
-        let _ = d.sync_all();
-    }
+    crate::fsutil::write_atomic(&path, body.as_bytes())
+        .map_err(|e| Fail::refused(format!("{}: rewrite events.jsonl: {e}", t.name)))?;
 
     let same = match (&before, t.hollywood) {
         (Image::Studio(b), false) => store::load_state(&t.dir).map_err(store_err)? == **b,

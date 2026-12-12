@@ -69,7 +69,7 @@ impl ServerLockGuard {
     }
 
     pub(crate) fn acquire(base: &Path, session: &str) -> Result<Self, Fail> {
-        fs::create_dir_all(base).map_err(|e| {
+        crate::fsutil::create_dir_all_synced(base).map_err(|e| {
             Fail::refused(format!("create server state dir {}: {e}", base.display()))
         })?;
         let lock_path = base.join(LOCK_FILE);
@@ -198,7 +198,7 @@ pub fn pointer_probe_command(core_id: &str) -> String {
 
 /// Atomically write `dir/server-pointer.json`.
 pub(crate) fn write_pointer(dir: &Path, ptr: &ServerPointer) -> Result<(), Fail> {
-    fs::create_dir_all(dir)
+    crate::fsutil::create_dir_all_synced(dir)
         .map_err(|e| Fail::refused(format!("create core dir {}: {e}", dir.display())))?;
     let json = serde_json::to_string_pretty(ptr)
         .map_err(|e| Fail::refused(format!("encode {POINTER_FILE}: {e}")))?;
@@ -366,17 +366,8 @@ fn write_lease_file(base: &Path, lease: &ServerLease) -> Result<(), Fail> {
 }
 
 fn atomic_write(path: &Path, bytes: &[u8]) -> Result<(), Fail> {
-    let parent = path.parent().unwrap_or_else(|| Path::new("."));
-    let tmp = parent.join(format!(
-        ".{}.{}.tmp",
-        path.file_name().and_then(|n| n.to_str()).unwrap_or("tmp"),
-        std::process::id()
-    ));
-    fs::write(&tmp, bytes).map_err(|e| Fail::refused(format!("write {}: {e}", tmp.display())))?;
-    fs::rename(&tmp, path).map_err(|e| {
-        let _ = fs::remove_file(&tmp);
-        Fail::refused(format!("rename {}: {e}", path.display()))
-    })
+    crate::fsutil::write_atomic(path, bytes)
+        .map_err(|e| Fail::refused(format!("write {}: {e}", path.display())))
 }
 
 #[cfg(unix)]
