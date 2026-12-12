@@ -129,32 +129,29 @@ fn the_writer_records_only_plans_and_messages() {
     );
     let note = fixture(&scratch, "note.md", "note\n");
     ok(&env, &format!("tell director --file {note} --as writer"));
-    // Refused.
-    for (args, who) in [
+    // Refused: the first three by the role gate, the last by the
+    // strict user-only approval gate (C2B-05).
+    for (args, want) in [
         (
             "review --task t1 --delivery 1 --verdict accepted --conclusion done --as writer",
-            "the user, the producer or the director",
+            "role 'writer' cannot do this; the user, the producer or the director can",
         ),
         (
             "block --reason stuck --task t1 --as writer",
-            "the task's own actor or a person",
+            "role 'writer' cannot do this; the task's own actor or a person can",
         ),
         (
             "dispatch --file {disp} --as writer",
-            "the producer or the stage",
+            "role 'writer' cannot do this; the producer or the stage can",
         ),
         (
             "approve --person writer --decision allow --as writer",
-            "the user or the director",
+            "answering the permission prompt on 'writer' is the user's alone — cannot run --as 'writer'",
         ),
     ] {
         let args = args.replace("{disp}", &fixture(&scratch, "d.md", "go\n"));
         let msg = refused(&env, &args);
-        assert_eq!(
-            msg,
-            format!("role 'writer' cannot do this; {who} can"),
-            "{args}"
-        );
+        assert_eq!(msg, want, "{args}");
     }
 }
 

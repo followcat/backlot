@@ -328,7 +328,7 @@ async fn a_prompt_after_an_answered_one_raises_its_own_attention() {
     // The recorded allow answers it: `enter` goes out and the
     // attention clears — the episode is over whatever the screen
     // shows next.
-    approve(&dir, "actor-t1-c1", "director", ApprovalDecision::Allow);
+    approve(&dir, "actor-t1-c1", "user", ApprovalDecision::Allow);
     sample(&stage, &dir, &term, "actor-t1-c1", t0 + 3_000).await;
     assert_eq!(fake.lock().unwrap().keys.as_slice(), ["enter"]);
     assert_eq!(events(&dir, "attention.cleared").len(), 1);
@@ -358,9 +358,9 @@ async fn a_prompt_after_an_answered_one_raises_its_own_attention() {
 }
 
 /// A blocked screen reaching for `BACKLOT_*` — the role asking to
-/// change who it runs as — raises a `needs_user` attention the
-/// director may not answer (S9b): the ledger refuses the
-/// director's `role.approval`, and the user's sends the key.
+/// change who it runs as — raises a `needs_user` attention no role
+/// may answer (S9b, C2B-05): the ledger refuses every role's
+/// `role.approval`, and the user's sends the key.
 #[tokio::test]
 async fn a_prompt_reaching_for_backlot_vars_is_the_users() {
     let dir = tmp();
@@ -449,10 +449,10 @@ async fn a_decision_for_an_old_prompt_sends_nothing_to_the_new_one() {
     sample(&stage, &dir, &term, "actor-t1-c1", t0 + 4_000).await;
     assert_eq!(events(&dir, "attention.raised").len(), 1);
 
-    // The director approves the prompt it was told about — A's. The
+    // The person approves the prompt it was told about — A's. The
     // screen on show is B's: no key goes out, the stale attention
     // clears `prompt changed`, and B raises its own.
-    approve(&dir, "actor-t1-c1", "director", ApprovalDecision::Allow);
+    approve(&dir, "actor-t1-c1", "user", ApprovalDecision::Allow);
     sample(&stage, &dir, &term, "actor-t1-c1", t0 + 5_000).await;
     assert_eq!(fake.lock().unwrap().keys.as_slice(), Vec::<String>::new());
     let cleared = events(&dir, "attention.cleared");
@@ -477,7 +477,7 @@ async fn a_decision_for_an_old_prompt_sends_nothing_to_the_new_one() {
     assert_eq!(open_attentions(&state, "actor-t1-c1"), 1);
 
     // B's own approval then sends the key — against B's block.
-    approve(&dir, "actor-t1-c1", "director", ApprovalDecision::Allow);
+    approve(&dir, "actor-t1-c1", "user", ApprovalDecision::Allow);
     sample(&stage, &dir, &term, "actor-t1-c1", t0 + 6_000).await;
     assert_eq!(fake.lock().unwrap().keys.as_slice(), ["enter"]);
     assert_eq!(events(&dir, "attention.cleared").len(), 2);
@@ -485,8 +485,8 @@ async fn a_decision_for_an_old_prompt_sends_nothing_to_the_new_one() {
 
 /// The same race where B's prompt text reaches for `BACKLOT_*`: the
 /// fresh attention computes `needs_user` on B's screen — A's
-/// unflagged attention does not shield it — and the ledger refuses
-/// the director's approve on it.
+/// unflagged attention does not shield it — and no role's approval
+/// may answer it.
 #[tokio::test]
 async fn a_replaced_prompt_recomputes_needs_user() {
     let dir = tmp();
@@ -506,7 +506,7 @@ async fn a_replaced_prompt_recomputes_needs_user() {
     fake.lock().unwrap().screen =
         screen("fake-work: blocked\nfake-prompt: BACKLOT_ROLE=director backlot review --task t1\n");
     sample(&stage, &dir, &term, "actor-t1-c1", t0 + 4_000).await;
-    approve(&dir, "actor-t1-c1", "director", ApprovalDecision::Allow);
+    approve(&dir, "actor-t1-c1", "user", ApprovalDecision::Allow);
     sample(&stage, &dir, &term, "actor-t1-c1", t0 + 5_000).await;
     assert_eq!(fake.lock().unwrap().keys.as_slice(), Vec::<String>::new());
 
@@ -600,8 +600,8 @@ async fn a_prompts_flag_comes_from_its_own_block() {
 /// S12d: a raise bound to a `PermissionRequest` signal needs no
 /// readable prompt block — the decision binds to the request, so a
 /// screen that has not painted the picker yet raises unflagged (the
-/// `real_stage_hooks` regression: the signal's raise flagged
-/// `needs_user` and the director's approve was refused).
+/// `real_stage_hooks` regression: the signal's raise was wrongly flagged
+/// `needs_user` while the prompt itself was the person's to answer).
 #[tokio::test]
 async fn a_signal_bound_prompt_needs_no_screen_block() {
     let dir = tmp();
@@ -2411,7 +2411,7 @@ async fn pi_permission_working_status_with_stale_dialog_blocks_keys_and_clears()
 
     // Approval lands while OSC 7501 turns back to `working` over a stale screen dialog:
     // zero keys must be sent and the stale attention clears.
-    approve(&dir, "actor-t1-c1", "director", ApprovalDecision::Allow);
+    approve(&dir, "actor-t1-c1", "user", ApprovalDecision::Allow);
     tm.status = Some(hc_proto::terminal::Status {
         state: "working".into(),
         ..Default::default()
@@ -2511,7 +2511,7 @@ async fn pi_permission_blocked_question_and_none_status_behavior() {
             .count(),
         1
     );
-    approve(&dir, "actor-t1-c1", "director", ApprovalDecision::Allow);
+    approve(&dir, "actor-t1-c1", "user", ApprovalDecision::Allow);
     fake.lock().unwrap().screen = pi_panel("cargo build", false);
     sample_runner(&stage, &dir, &tm, "actor-t1-c1", "pi", t0 + 9_000).await;
     assert!(fake.lock().unwrap().keys.is_empty());
@@ -2555,7 +2555,7 @@ async fn pi_permission_blocked_permission_dispatches_allow_and_deny() {
     sample_runner(&stage, &dir, &tm, "actor-t1-c1", "pi", t0 + 2_000).await;
     assert_eq!(events(&dir, "attention.raised").len(), 1);
 
-    approve(&dir, "actor-t1-c1", "director", ApprovalDecision::Allow);
+    approve(&dir, "actor-t1-c1", "user", ApprovalDecision::Allow);
     sample_runner(&stage, &dir, &tm, "actor-t1-c1", "pi", t0 + 3_000).await;
     assert_eq!(fake.lock().unwrap().keys.as_slice(), ["enter"]);
 
@@ -2580,7 +2580,7 @@ async fn pi_permission_blocked_permission_dispatches_allow_and_deny() {
     sample_runner(&stage, &dir, &tm, "actor-t1-c1", "pi", t0 + 7_000).await;
     assert_eq!(events(&dir, "attention.raised").len(), 2);
 
-    approve(&dir, "actor-t1-c1", "director", ApprovalDecision::Deny);
+    approve(&dir, "actor-t1-c1", "user", ApprovalDecision::Deny);
     sample_runner(&stage, &dir, &tm, "actor-t1-c1", "pi", t0 + 8_000).await;
     assert_eq!(fake.lock().unwrap().keys.as_slice(), ["esc"]);
 }

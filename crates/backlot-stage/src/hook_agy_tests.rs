@@ -407,7 +407,8 @@ fn agy_pre_tool_use_blocks_self_approval_backlot_env_and_mutations() {
             "director",
             "backlot approve --person actor-t1-c1 --decision allow"
         ),
-        "allow"
+        "deny",
+        "answering a prompt is the user's alone"
     );
     assert_eq!(run_role("actor-t1-c1", "backlot card list"), "allow");
 }

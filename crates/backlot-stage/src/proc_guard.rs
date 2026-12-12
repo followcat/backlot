@@ -355,50 +355,15 @@ pub(crate) fn check_cli_gate_with(
             common,
             "modifying house rules is the user's call",
         ),
-        CliVerb::Approve { person } => {
-            if let Some(a) = anc {
-                let anc_role = a.effective_role().ok_or_else(|| {
-                    Fail::refused(format!(
-                        "cannot determine ancestor role for approve (pid {})",
-                        a.pid
-                    ))
-                })?;
-                let Some(er) = env_role else {
-                    return Err(Fail::refused(format!(
-                        "approve from role '{anc_role}' terminal requires matching BACKLOT_ROLE"
-                    )));
-                };
-                if er != anc_role {
-                    return Err(Fail::refused(format!(
-                        "BACKLOT_ROLE '{er}' disagrees with role terminal ancestor '{anc_role}'"
-                    )));
-                }
-                if let Some(flag_role) = common.role.as_deref()
-                    && flag_role != anc_role
-                {
-                    return Err(Fail::refused(format!(
-                        "--as '{flag_role}' disagrees with role terminal ancestor '{anc_role}'"
-                    )));
-                }
-                if !matches!(anc_role, "producer" | "director") {
-                    return Err(Fail::refused(format!(
-                        "role '{anc_role}' cannot approve; only user, producer, or director can"
-                    )));
-                }
-                if person == anc_role {
-                    return Err(Fail::refused(format!(
-                        "role '{anc_role}' cannot approve its own prompt"
-                    )));
-                }
-            } else if let Some(er) = env_role
-                && person == er
-            {
-                return Err(Fail::refused(format!(
-                    "role '{er}' cannot approve its own prompt"
-                )));
-            }
-            Ok(())
-        }
+        // Answering any role's permission prompt is the person's alone
+        // (C2B-05): the once-only and scoped approve paths share this
+        // gate, so no role terminal, role env or non-user `--as` answers.
+        CliVerb::Approve { person } => enforce_user_only_gate(
+            env_role,
+            anc.as_ref(),
+            common,
+            &format!("answering the permission prompt on '{person}' is the user's alone"),
+        ),
     }
 }
 
@@ -442,7 +407,8 @@ fn refuse_role_gate(
 
 /// Inspect one already-split shell segment (program + args, before wrapper unwrapping)
 /// for Hole 3 self-approval patterns: `BACKLOT_*`, `env -i`, `--ignore-environment`,
-/// `backlot card apply|cancel`, `backlot perms revoke`, and unauthorised `backlot approve`.
+/// `backlot card apply|cancel`, `backlot perms revoke`, and any role's
+/// `backlot approve`: answering a permission prompt is the person's alone.
 pub(crate) fn check_segment_self_approval(words: &[String], role: Option<&str>) -> Option<String> {
     if words.iter().any(|w| w.contains("BACKLOT_")) {
         return Some("touching BACKLOT_* environment".into());
@@ -465,28 +431,27 @@ pub(crate) fn check_segment_self_approval(words: &[String], role: Option<&str>) 
 }
 
 fn check_backlot_args(args: &[String], role: Option<&str>) -> Option<String> {
+    const VALUE_FLAGS: &[&str] = &[
+        "--as",
+        "--studio",
+        "--task",
+        "--session",
+        "--remote",
+        "--server",
+        "--via",
+        "--person",
+        "--decision",
+        "--reason",
+        "-s",
+    ];
     let mut positionals: Vec<&str> = Vec::new();
-    let mut saw_as = false;
-    let mut person: Option<&str> = None;
     let mut i = 0usize;
     while i < args.len() {
         let a = args[i].as_str();
-        if a == "--as" {
-            saw_as = true;
-            i += 2;
-        } else if a.starts_with("--as=") {
-            saw_as = true;
-            i += 1;
-        } else if a == "--person" {
-            person = args.get(i + 1).map(String::as_str);
-            i += 2;
-        } else if let Some(p) = a.strip_prefix("--person=") {
-            person = Some(p);
-            i += 1;
-        } else if matches!(
-            a,
-            "--studio" | "--task" | "--session" | "--remote" | "--decision" | "--reason"
-        ) {
+        if a == "--" {
+            break;
+        }
+        if VALUE_FLAGS.contains(&a) {
             i += 2;
         } else if a.starts_with('-') {
             i += 1;
@@ -515,18 +480,9 @@ fn check_backlot_args(args: &[String], role: Option<&str>) -> Option<String> {
         ["studio", "member", ..] => {
             Some("adding a repository to a studio is the person's (backlot studio member)".into())
         }
-        ["approve", ..] => {
-            if !matches!(role, Some("producer" | "director")) {
-                return Some("self-approval blocked (backlot approve)".into());
-            }
-            if saw_as {
-                return Some("self-approval blocked (backlot approve --as)".into());
-            }
-            if person.is_some() && person == role {
-                return Some("self-approval blocked (cannot approve own role)".into());
-            }
-            None
-        }
+        ["approve", ..] => role
+            .is_some()
+            .then(|| "answering permission prompts is the user's (backlot approve)".into()),
         _ => None,
     }
 }

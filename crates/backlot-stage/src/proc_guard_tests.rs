@@ -108,6 +108,14 @@ fn cli_ancestor_tree_blocks_unsetting_backlot_role_and_bad_approvals() {
                     ("BACKLOT_TERMINAL".into(), "bl-acme-shop-director".into()),
                 ],
             )),
+            600 => Some((
+                100,
+                vec![
+                    ("BACKLOT_STUDIO".into(), "acme-shop".into()),
+                    ("BACKLOT_ROLE".into(), "producer".into()),
+                    ("BACKLOT_TERMINAL".into(), "bl-acme-shop-producer".into()),
+                ],
+            )),
             500 => Some((
                 100,
                 vec![("BACKLOT_TERMINAL".into(), "bl-hollywood".into())],
@@ -154,19 +162,13 @@ fn cli_ancestor_tree_blocks_unsetting_backlot_role_and_bad_approvals() {
         .is_err()
     );
 
-    // Director ancestor: unset BACKLOT_ROLE fails, `--as user` fails, self-approval fails.
-    assert!(
-        check_cli_gate_with(
-            CliVerb::Approve {
-                person: "actor-t1-c1"
-            },
-            &common,
-            &clean_env,
-            &reader,
-            400
-        )
-        .is_err()
-    );
+    // Director ancestor: answering a prompt is the user's alone, so
+    // every director shape refuses — unset BACKLOT_ROLE, `--as user`,
+    // a matching role env, and the old successful actor approval.
+    let approve = || CliVerb::Approve {
+        person: "actor-t1-c1",
+    };
+    assert!(check_cli_gate_with(approve(), &common, &clean_env, &reader, 400).is_err());
     let mut dir_env = Env::default();
     dir_env
         .vars
@@ -175,18 +177,7 @@ fn cli_ancestor_tree_blocks_unsetting_backlot_role_and_bad_approvals() {
         role: Some("user".into()),
         ..Common::default()
     };
-    assert!(
-        check_cli_gate_with(
-            CliVerb::Approve {
-                person: "actor-t1-c1"
-            },
-            &bad_as,
-            &dir_env,
-            &reader,
-            400
-        )
-        .is_err()
-    );
+    assert!(check_cli_gate_with(approve(), &bad_as, &dir_env, &reader, 400).is_err());
     assert!(
         check_cli_gate_with(
             CliVerb::Approve { person: "director" },
@@ -197,19 +188,27 @@ fn cli_ancestor_tree_blocks_unsetting_backlot_role_and_bad_approvals() {
         )
         .is_err()
     );
-    // Director approving an actor with matching BACKLOT_ROLE succeeds.
-    assert!(
-        check_cli_gate_with(
-            CliVerb::Approve {
-                person: "actor-t1-c1"
-            },
-            &common,
-            &dir_env,
-            &reader,
-            400
-        )
-        .is_ok()
+    // Fail-before: this matching director approval used to succeed.
+    let err = check_cli_gate_with(approve(), &common, &dir_env, &reader, 400).unwrap_err();
+    assert_eq!(
+        err.message(),
+        "answering the permission prompt on 'actor-t1-c1' is the user's alone — \
+         BACKLOT_ROLE is set"
     );
+
+    // A producer terminal is not a person either: refused.
+    let mut prod_env = Env::default();
+    prod_env
+        .vars
+        .insert("BACKLOT_ROLE".into(), "producer".into());
+    let err = check_cli_gate_with(approve(), &common, &prod_env, &reader, 600).unwrap_err();
+    assert!(err.message().contains("the user's alone"), "{err:?}");
+    // `--as producer` from a person shell is refused by the same gate.
+    let as_producer = Common {
+        role: Some("producer".into()),
+        ..Common::default()
+    };
+    assert!(check_cli_gate_with(approve(), &as_producer, &clean_env, &reader, 100).is_err());
 
     // Hollywood terminal-only ancestor blocks card mutate, perms revoke, and approve.
     assert!(check_cli_gate_with(CliVerb::CardMutate, &common, &clean_env, &reader, 500).is_err());
@@ -226,21 +225,16 @@ fn cli_ancestor_tree_blocks_unsetting_backlot_role_and_bad_approvals() {
         .is_err()
     );
 
-    // Outside any role ancestor (ppid 100), card apply, perms revoke, and approve succeed.
+    // Outside any role ancestor (ppid 100), card apply, perms revoke, and
+    // the person's own approval succeed.
     assert!(check_cli_gate_with(CliVerb::CardMutate, &common, &clean_env, &reader, 100).is_ok());
     assert!(check_cli_gate_with(CliVerb::PermsRevoke, &common, &clean_env, &reader, 100).is_ok());
-    assert!(
-        check_cli_gate_with(
-            CliVerb::Approve {
-                person: "actor-t1-c1"
-            },
-            &common,
-            &clean_env,
-            &reader,
-            100
-        )
-        .is_ok()
-    );
+    assert!(check_cli_gate_with(approve(), &common, &clean_env, &reader, 100).is_ok());
+    let as_user = Common {
+        role: Some("user".into()),
+        ..Common::default()
+    };
+    assert!(check_cli_gate_with(approve(), &as_user, &clean_env, &reader, 100).is_ok());
 }
 
 #[test]

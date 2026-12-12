@@ -114,7 +114,7 @@ file, a dry-run command or the card request text, and tell the person.
 - Sign off or skip opening design (`backlot design sign`, including `--skip` and `--no-checks`).
 - Finish or reopen your studio with a `finish-studio`/`reopen-studio` card (`--as producer`); deleting or restoring a studio stays a person-only command (`backlot studio delete`, `backlot studio restore <archived-name>`).
 - Configure, switch, or cancel Hollywood setup (`backlot hollywood setup --runner <r> --model <m>`, `backlot hollywood switch --status` or `--cancel`).
-- Answer permission prompts (`backlot approve --person <role> --decision allow`, or `deny`); approvals are person-only, while roles may attach prompt-linked advice.
+- Answer permission prompts (`backlot approve --person <role> --decision allow`, or `deny`) — answering a prompt is the person's alone on every path (`--scope once|role|studio`); a role may only attach prompt-linked advice.
 - Accept a delivery while declared `[[checks]]` still have no recorded run (`backlot review --task <task> --delivery 1 --verdict accepted --conclusion <r>`).
 - List or revoke remembered permissions (`backlot permit list`, `backlot permit revoke --id <id>`).
 - Start, stop, adopt, or manage the server (`backlot server start`, `run`, `stop`, `adopt`, `service`).
