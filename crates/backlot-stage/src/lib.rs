@@ -459,6 +459,8 @@ mod guard_remote_tests;
 #[cfg(test)]
 mod guard_tests;
 #[cfg(test)]
+mod guard_tmux_probe_tests;
+#[cfg(test)]
 mod guard_tmux_tests;
 #[cfg(test)]
 mod guide_tests;
