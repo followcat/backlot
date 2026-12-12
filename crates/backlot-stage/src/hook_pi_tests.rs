@@ -771,6 +771,38 @@ fn pi_three_verdicts_and_shell_permit_on_machine_without_hub_ledger() {
         );
         assert_verdict(&out, "allow", false, ok_cmd);
     }
+    // Machine auto-allow keeps the same fail-closed proof: unknown programs
+    // ask, escaping input channels ask, and an unshadowed role temp variable
+    // stays allowed.
+    for cmd in [
+        "xargs rm -rf .".to_string(),
+        "awk 'BEGIN{system(\"env\")}' x.txt".to_string(),
+        format!("strings {}/secret", mach_work_t2.display()),
+        "find . -exec sh -c env ;".to_string(),
+        "rg --pre env needle .".to_string(),
+        "printf x | bash".to_string(),
+        format!(
+            "export TMPDIR={} && touch \"$TMPDIR/pwn\"",
+            mach_work_t2.display()
+        ),
+    ] {
+        let out = invoke_pi(
+            &["pi"],
+            &env,
+            &mach_work_t1,
+            &bash_payload(&mach_work_t1, &cmd),
+        );
+        assert_eq!(out["cancel"], true, "machine {cmd}: {out}");
+    }
+    for cmd in ["touch x.txt", "touch \"$TMPDIR/x\"", "pytest -q"] {
+        let out = invoke_pi(
+            &["pi"],
+            &env,
+            &mach_work_t1,
+            &bash_payload(&mach_work_t1, cmd),
+        );
+        assert_verdict(&out, "allow", false, &format!("machine allow {cmd}"));
+    }
     assert!(
         fs::read_to_string(&sig)
             .unwrap()
@@ -1003,6 +1035,60 @@ fn machine_actor_allows_worktree_writes_and_readonly_roots_while_keeping_ext_ro_
             out["cancel"], true,
             "expected blocked/ask for `{blocked_cmd}`: {out}"
         );
+    }
+}
+
+#[test]
+fn writable_actor_auto_allow_is_fail_closed_for_unproven_programs_and_inputs() {
+    let (s, env, sdir, work) = setup_v2_hub(&[]);
+    let outside = s.files.join("outside");
+    let sibling = sdir.join("work/t2");
+    fs::create_dir_all(&outside).unwrap();
+    fs::create_dir_all(&sibling).unwrap();
+    fs::write(outside.join("secret.txt"), "TOP\n").unwrap();
+    fs::write(outside.join("archive.tar"), "not a tar\n").unwrap();
+    fs::write(outside.join("script.sh"), "touch pwn\n").unwrap();
+    let out_s = outside.to_string_lossy().into_owned();
+    let sib = sibling.to_string_lossy().into_owned();
+
+    let cases = [
+        "xargs rm -rf .".to_string(),
+        "awk 'BEGIN{system(\"env\")}' config/models.json".to_string(),
+        format!("strings {out_s}/secret.txt"),
+        format!("xxd {out_s}/secret.txt"),
+        "uvx ruff check .".to_string(),
+        format!("sed -n '1w {out_s}/events.jsonl' config/models.json"),
+        format!("sed -n '1W {out_s}/events.jsonl' config/models.json"),
+        format!("tar -tf {out_s}/archive.tar"),
+        format!("tar -C {out_s} -tf archive.tar"),
+        "find . -exec sh -c env ;".to_string(),
+        "rg --pre env needle .".to_string(),
+        format!("cat < {out_s}/secret.txt"),
+        format!("bash < {out_s}/script.sh"),
+        "printf x | bash".to_string(),
+        "cat config/models.json | python3".to_string(),
+        format!("export TMPDIR={sib} && touch \"$TMPDIR/pwn\""),
+        format!("export ROLE_SCRATCH_DIR={sib} && touch \"$ROLE_SCRATCH_DIR/pwn\""),
+    ];
+    for cmd in &cases {
+        let out = invoke_pi(&["pi"], &env, &work, &bash_payload(&work, cmd));
+        assert_eq!(out["cancel"], true, "{cmd}: {out}");
+        assert!(
+            matches!(out["decision"].as_str(), Some("ask" | "deny")),
+            "{cmd}: {out}"
+        );
+    }
+
+    // The documented routine allow shapes, including the unshadowed role
+    // temp/scratch variables, stay green.
+    for cmd in [
+        "touch new.txt",
+        "pytest -q",
+        "touch \"$TMPDIR/x\"",
+        "touch \"$ROLE_SCRATCH_DIR/x\"",
+    ] {
+        let out = invoke_pi(&["pi"], &env, &work, &bash_payload(&work, cmd));
+        assert_verdict(&out, "allow", false, cmd);
     }
 }
 
