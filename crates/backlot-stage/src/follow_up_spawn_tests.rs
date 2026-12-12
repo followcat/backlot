@@ -89,7 +89,13 @@ impl H {
         assert!(crate::supervisor_review::pass(&self.dir, 10_000).unwrap());
     }
     pub(crate) fn verdict(&self, follow_ups: Option<&str>) {
-        let report = cli_testkit::fixture(&self.scratch, "report.md", "# verdict\nPassed.\n");
+        let report = cli_testkit::fixture(
+            &self.scratch,
+            "report.md",
+            "# verdict\n\nRead the delivery diff in the follow-up spawn path and its tests. \
+             Inspected checks/model-tests.log and reran the focused guard test. \
+             Verified the pass accepts the merged director and audit items.\n",
+        );
         let fu = follow_ups.map_or(String::new(), |f| format!(" --follow-ups {f}"));
         cli_testkit::ok(
             &self.env,

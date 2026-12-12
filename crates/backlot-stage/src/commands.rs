@@ -1000,6 +1000,13 @@ pub(crate) fn append_verdict(
     usage: Option<backlot_model::event::Usage>,
 ) -> Result<Vec<backlot_model::event::Event>, Fail> {
     must_exist(report, "--report")?;
+    if verdict == backlot_model::supervise::AuditVerdict::Pass {
+        let body =
+            fs::read_to_string(report).map_err(|e| Fail::refused(format!("--report: {e}")))?;
+        if let Some(refusal) = backlot_model::validate::audit_pass_report_refusal(&body) {
+            return Err(Fail::refused(refusal.to_string()));
+        }
+    }
     let findings_data: Vec<Finding> = match findings {
         Some(f) => read_findings(f, "--findings")?,
         None => Vec::new(),

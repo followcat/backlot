@@ -123,7 +123,9 @@ pub(crate) fn materialize(cmd: &mut Cmd, stdin: Option<&str>) -> Result<StagedIn
         } if is_dash(report) => {
             let body = body.as_deref().unwrap_or_default();
             if body.trim().is_empty() {
-                return Err(Fail::refused("the report body is empty"));
+                return Err(Fail::refused(
+                    "the report body is empty; name the diffs you read, the tests/checks you inspected, and the behavior you verified",
+                ));
             }
             let blocks = crate::verdict_findings::blocks(body);
             if findings.is_some() {

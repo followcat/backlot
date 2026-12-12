@@ -417,7 +417,11 @@ fn supervised_all_accept_holds_creates_audit_and_pass_completes() {
     crate::cli_testkit::run_stdin_no_role_ancestor(
         &pass_argv,
         &env,
-        Some("# Audit Pass\nAll checks verified; advisory note only.\n"),
+        Some(
+            "# Audit Pass\n\nRead the delivery diff in the supervised build task and its tests. \
+              Inspected checks/model-tests.log and reran the focused pass test. \
+              Verified the pass completes the audit and unblocks the dependent task.\n",
+        ),
     )
     .unwrap();
 
@@ -1292,6 +1296,25 @@ fn run_verdict_stdin(env: &Env, extra: &[&str], stdin: &str) -> Result<String, c
     crate::cli_testkit::run_stdin_no_role_ancestor(&argv, env, Some(stdin))
 }
 
+/// Run `verdict --task t2 --verdict pass --report -` as the audit actor.
+fn run_pass_verdict_stdin(env: &Env, stdin: &str) -> Result<String, crate::cli::Fail> {
+    let argv: Vec<String> = [
+        "verdict",
+        "--task",
+        "t2",
+        "--verdict",
+        "pass",
+        "--report",
+        "-",
+        "--as",
+        "actor-t2-c1",
+    ]
+    .iter()
+    .map(|s| s.to_string())
+    .collect();
+    crate::cli_testkit::run_stdin_no_role_ancestor(&argv, env, Some(stdin))
+}
+
 fn usage_message(result: Result<String, crate::cli::Fail>) -> String {
     match result {
         Err(crate::cli::Fail::Usage(m)) => m,
@@ -1431,6 +1454,84 @@ fn audit_stdin_report_may_carry_one_findings_json_block() {
         copied.contains("```findings-json"),
         "the report copy keeps the block: {copied}"
     );
+}
+
+#[test]
+fn a_vacuous_pass_verdict_is_refused_before_the_audit_closes() {
+    let (scratch, env) = scratch();
+    setup_studio_with_repo(&scratch, &env, SUPERVISED_CAST);
+    let acc = fixture(&scratch, "acc.md", "# Acceptance\nReturn non-zero\n");
+    ok(
+        &env,
+        &format!("task new --title FixBug --kind fix --acceptance-file {acc} --as director"),
+    );
+    ok(&env, "cast --task t1 --actor actor-a --as director");
+    let w1 = shared_area(&scratch, "t1");
+    let c1 = commit_in(&w1, "v1");
+    let rep1 = fixture(&scratch, "rep1.md", "fixed v1\n");
+    ok(
+        &env,
+        &format!("deliver --commits {c1}^..{c1} --report {rep1} --as actor-t1-c1 --task t1"),
+    );
+    ok(
+        &env,
+        "review --task t1 --delivery 1 --verdict accepted --conclusion ok --as director",
+    );
+    tick(&scratch.dir, 10_000);
+    let _w2 = shared_area(&scratch, "t2");
+
+    let sdir = store::studio_dir(&scratch.dir, "acme-shop");
+    let ledger = sdir.join("events.jsonl");
+    let lines = || fs::read_to_string(&ledger).unwrap().lines().count();
+    let before = lines();
+
+    // The historical t16/t22 placeholder is refused before the audit closes.
+    let placeholder = run_pass_verdict_stdin(&env, "probe").unwrap_err();
+    assert!(
+        placeholder.message().contains("diffs")
+            && placeholder.message().contains("tests/checks")
+            && placeholder.message().contains("verified"),
+        "placeholder refusal must be actionable: {}",
+        placeholder.message()
+    );
+    assert_eq!(lines(), before, "a refused verdict appends no event");
+
+    // Empty/whitespace stdin is refused with the same guidance.
+    let empty = run_pass_verdict_stdin(&env, "   \n").unwrap_err();
+    assert!(empty.message().contains("diffs"), "{}", empty.message());
+    assert_eq!(lines(), before);
+
+    // A one-line file-backed body is refused too.
+    let short = fixture(&scratch, "short.md", "Checks pass.\n");
+    let short_err = refused(
+        &env,
+        &format!("verdict --task t2 --verdict pass --report {short} --as actor-t2-c1"),
+    );
+    assert!(
+        short_err.contains("too short") || short_err.contains("placeholder"),
+        "one-line report must be refused: {short_err}"
+    );
+    assert_eq!(lines(), before);
+
+    // A substantive report records the pass and closes both tasks.
+    let body = "# audit verdict\n\nRead the delivery diff in src/validate.rs and its tests. \
+        Inspected checks/model-tests.log and reran the focused guard test. \
+        Verified that a placeholder pass is refused while a substantive pass still validates.\n";
+    run_pass_verdict_stdin(&env, body).unwrap();
+    assert!(lines() > before);
+    let state = store::load_state(&sdir).unwrap();
+    assert_eq!(state.tasks["t1"].status, TaskStatus::Accepted);
+    assert_eq!(state.tasks["t2"].status, TaskStatus::Accepted);
+    let outcome = state.tasks["t1"]
+        .latest_supervision
+        .as_ref()
+        .expect("t1 carries the pass outcome");
+    assert_eq!(
+        outcome.verdict,
+        backlot_model::supervise::AuditVerdict::Pass
+    );
+    let copied = fs::read_to_string(sdir.join(&outcome.report)).unwrap();
+    assert_eq!(copied, body, "the archived report keeps the full body");
 }
 
 #[test]

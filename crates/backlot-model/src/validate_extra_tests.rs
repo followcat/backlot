@@ -651,6 +651,164 @@ fn a_tell_to_an_actor_of_a_closed_task_is_refused() {
     );
 }
 
+/// A `pass` verdict must carry a substantive body: the diff hunks read,
+/// the tests/checks inspected and the behavior verified.
+#[test]
+fn supervision_pass_report_needs_substantive_content() {
+    let state = crate::follow_up_testkit::supervision_state(Vec::new(), Vec::new());
+
+    let pass = |report: &str| {
+        new_ev(
+            "actor-t2-c1",
+            EventKind::SupervisionVerdict {
+                task: "t2".into(),
+                verdict: AuditVerdict::Pass,
+                report: report.into(),
+                findings: Vec::new(),
+                follow_ups: Vec::new(),
+                usage: None,
+            },
+        )
+    };
+
+    // Empty, whitespace-only, placeholder and one-line bodies are refused.
+    for body in [
+        "probe",
+        "PROBE",
+        "  Probe\n",
+        "ok",
+        "Checks pass.",
+        "",
+        "   \n\t",
+    ] {
+        let err = validate(&state, &pass(body)).expect_err("vacuous pass must be refused");
+        assert!(
+            matches!(err, Refusal::SupervisionRefused(_)),
+            "{body:?}: unexpected refusal {err}"
+        );
+        let msg = err.to_string();
+        assert!(msg.contains("diffs"), "{body:?}: {msg}");
+        assert!(msg.contains("tests/checks"), "{body:?}: {msg}");
+        assert!(msg.contains("verified"), "{body:?}: {msg}");
+    }
+
+    // An archived report reference is not a body, so it stays valid here;
+    // the subcommand checks the body it is about to archive.
+    assert_eq!(
+        validate(&state, &pass("reports/1650-t2-verdict-report.md")),
+        Ok(())
+    );
+
+    let substantive = "Read the delivery diff in src/validate.rs and its tests. \
+        Inspected checks/model-tests.log and reran the focused guard test. \
+        Verified that a placeholder pass is refused while a substantive pass \
+        and an evidence-bearing changes-requested remain accepted.";
+    assert_eq!(validate(&state, &pass(substantive)), Ok(()));
+
+    // `changes-requested` keeps its existing findings/evidence rule; the
+    // body floor applies only to a passing verdict.
+    let evidence_finding = Finding {
+        id: "S1".into(),
+        summary: "missing edge check".into(),
+        severity: Severity::High,
+        cause: Cause::DeliveryDefect,
+        evidence: Some(Evidence::Command {
+            command: "cargo test -p backlot-model".into(),
+            output: "1 failed".into(),
+        }),
+    };
+    let changes_requested = new_ev(
+        "actor-t2-c1",
+        EventKind::SupervisionVerdict {
+            task: "t2".into(),
+            verdict: AuditVerdict::ChangesRequested,
+            report: substantive.into(),
+            findings: vec![evidence_finding],
+            follow_ups: Vec::new(),
+            usage: None,
+        },
+    );
+    assert_eq!(validate(&state, &changes_requested), Ok(()));
+}
+
+/// The guard only validates new writes: a recorded `pass` whose archived
+/// body was the historical one-word `probe` still replays unchanged.
+#[test]
+fn recorded_pass_verdicts_replay_without_revalidation() {
+    fn ledger(report: &str) -> Vec<crate::event::Event> {
+        let mut events = crate::follow_up_testkit::delivery_events(Vec::new(), Vec::new());
+        events.push(ev(
+            6,
+            "director",
+            reviewed_supervised("t1", 1, Verdict::Accepted, Vec::new()),
+        ));
+        events.push(ev(
+            7,
+            "stage",
+            EventKind::TaskCreated {
+                task: "t2".into(),
+                title: "Supervise t1 delivery 1".into(),
+                task_kind: "audit".into(),
+                requirement_version: 1,
+                acceptance: "plan/7-t2-acceptance.md".into(),
+                dependencies: Vec::new(),
+                follow_up_for: None,
+            },
+        ));
+        let mut sup = actor("sup");
+        sup.permission_profile = "readonly".into();
+        events.push(ev(
+            8,
+            "stage",
+            EventKind::TaskCast {
+                task: "t2".into(),
+                candidate: "supervisor".into(),
+                actor: sup,
+                reason: "supervise t1".into(),
+                tier_override: false,
+                priority: None,
+            },
+        ));
+        events.push(ev(
+            9,
+            "stage",
+            EventKind::SupervisionStarted {
+                task: "t1".into(),
+                delivery: 1,
+                audit_task: "t2".into(),
+                review_seq: 6,
+            },
+        ));
+        events.push(ev(
+            10,
+            "actor-t2-c1",
+            EventKind::SupervisionVerdict {
+                task: "t2".into(),
+                verdict: AuditVerdict::Pass,
+                report: report.into(),
+                findings: Vec::new(),
+                follow_ups: Vec::new(),
+                usage: None,
+            },
+        ));
+        events
+    }
+
+    // The real t16/t22 shape stores the archived path whose file body was
+    // `probe`; the inline variant proves replay itself never re-validates.
+    for report in ["reports/1606-t16-verdict-report.md", "probe"] {
+        let state = replay(&ledger(report));
+        assert_eq!(state.tasks["t1"].status, TaskStatus::Accepted);
+        assert_eq!(state.tasks["t2"].status, TaskStatus::Accepted);
+        let outcome = state.tasks["t1"]
+            .latest_supervision
+            .as_ref()
+            .expect("t1 carries the pass outcome");
+        assert_eq!(outcome.verdict, AuditVerdict::Pass);
+        assert_eq!(outcome.report, report);
+    }
+}
+
 #[test]
 fn correction_needs_a_known_target_and_field() {
     let state = running_state();
