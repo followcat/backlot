@@ -8,9 +8,11 @@
 use std::collections::BTreeMap;
 
 use backlot_model::ActorIdentity;
+#[cfg(test)]
 use backlot_model::event::CheckDecl;
-use backlot_model::state::actor_task;
 
+use super::policy::RoleGrants;
+use super::profile::Profile;
 use super::{HookSetup, Launch, LaunchCtx, PlanError, Session, uuid_v4};
 
 /// The marker names a parent Claude Code leaves in its
@@ -48,12 +50,13 @@ pub const MODELS: &[&str] = &[
     "claude-haiku-5-5",
 ];
 
-/// `--permission-mode`'s value for the profile.
-fn permission_mode(profile: &str) -> Result<&'static str, PlanError> {
+/// `--permission-mode`'s value for the profile. The three values are
+/// claude's own mapping; the policy that decides what a role may run
+/// lives in [`super::policy`].
+fn permission_mode(profile: Profile) -> &'static str {
     match profile {
-        "standard" | "readonly" => Ok("manual"),
-        "worktree" => Ok("acceptEdits"),
-        other => Err(PlanError::profile(other)),
+        Profile::Standard | Profile::Readonly => "manual",
+        Profile::Worktree => "acceptEdits",
     }
 }
 
@@ -109,14 +112,17 @@ pub fn hollywood_commands() -> &'static [&'static str] {
 /// match nothing.
 #[cfg(test)]
 pub(crate) fn allowed_tools(studio_dir: &str, role: &str, checks: &[CheckDecl]) -> String {
-    allowed_tools_for(studio_dir, role, checks, false, false, "")
+    let grants = RoleGrants::for_role(role, checks, Profile::Standard);
+    render_allowed_tools(studio_dir, role, &grants, false, "")
 }
 
-fn allowed_tools_for(
+/// Render the grants in Claude Code's `Bash(<cmd>)` / `Bash(<cmd> *)`
+/// rule syntax. Rules the syntax cannot express (`(`, `)`, `,` in a
+/// check's `run`) are dropped, never written wider.
+fn render_allowed_tools(
     studio_dir: &str,
     role: &str,
-    checks: &[CheckDecl],
-    readonly: bool,
+    grants: &RoleGrants,
     worktree: bool,
     cwd: &str,
 ) -> String {
@@ -127,7 +133,7 @@ fn allowed_tools_for(
         rules.push(format!("Bash({cmd})"));
         rules.push(format!("Bash({cmd} *)"));
     };
-    if role == "hollywood" {
+    if let Some(commands) = grants.hollywood {
         let studios = super::hollywood_studios_dir(studio_dir);
         let studios = studios.to_string_lossy();
         let studios_dir = studios.strip_prefix('/').unwrap_or(&studios);
@@ -135,17 +141,21 @@ fn allowed_tools_for(
             format!("Read(//{dir}/**)"),
             format!("Read(//{studios_dir}/**)"),
         ];
-        for cmd in hollywood_commands() {
+        for cmd in commands {
             command(&mut rules, cmd);
         }
         return rules.join(",");
     }
-    let mut rules = vec!["Bash(backlot *)".to_string(), format!("Read(//{dir}/**)")];
-    for cmd in super::native_read_only() {
+    let mut rules = Vec::new();
+    if grants.backlot {
+        rules.push("Bash(backlot *)".to_string());
+    }
+    rules.push(format!("Read(//{dir}/**)"));
+    for cmd in &grants.read_only {
         command(&mut rules, cmd);
     }
     if worktree {
-        for cmd in super::WORKTREE_DIAGNOSTICS {
+        for cmd in grants.worktree_diagnostics {
             command(&mut rules, cmd);
         }
         for cmd in super::worktree_scoped_commands(role, cwd, |c| !c.contains(['(', ')', ',', '*']))
@@ -157,24 +167,19 @@ fn allowed_tools_for(
             }
         }
     }
-    let is_actor = actor_task(role).is_some();
-    if is_actor && !readonly {
-        for cmd in ["git add", "git commit"] {
-            command(&mut rules, cmd);
-        }
+    for cmd in &grants.actor_writes {
+        command(&mut rules, cmd);
     }
-    if role == "director" {
-        command(&mut rules, "git merge");
+    if let Some(merge) = grants.director_merge {
+        command(&mut rules, merge);
     }
-    if is_actor || role == "director" {
-        for check in checks {
-            // `(` and `,` are the rule syntax's own — a `run`
-            // holding either is never pre-allowed (the cast still
-            // accepted it; `studio new` refuses the words that would
-            // change who the command runs as).
-            if !check.run.contains(['(', ')', ',']) {
-                rules.push(format!("Bash({})", check.run));
-            }
+    for check in &grants.checks {
+        // `(` and `,` are the rule syntax's own — a `run`
+        // holding either is never pre-allowed (the cast still
+        // accepted it; `studio new` refuses the words that would
+        // change who the command runs as).
+        if !check.contains(['(', ')', ',']) {
+            rules.push(format!("Bash({check})"));
         }
     }
     rules.join(",")
@@ -278,9 +283,9 @@ pub(crate) fn compact_pct(model: &str, tokens: u32) -> u32 {
 }
 
 pub fn plan(identity: &ActorIdentity, ctx: &LaunchCtx) -> Result<Launch, PlanError> {
-    let readonly = identity.permission_profile == "readonly";
-    let worktree = identity.permission_profile == "worktree";
-    let mode = permission_mode(&identity.permission_profile)?;
+    let profile = Profile::parse(&identity.permission_profile)?;
+    let grants = RoleGrants::for_role(ctx.role, ctx.checks, profile);
+    let mode = permission_mode(profile);
     let mut argv: Vec<String> = Vec::new();
     let markers: Vec<&String> = ctx.stage_env.keys().filter(|k| is_marker(k)).collect();
     if !markers.is_empty() {
@@ -301,13 +306,12 @@ pub fn plan(identity: &ActorIdentity, ctx: &LaunchCtx) -> Result<Launch, PlanErr
     // The `--allowedTools` list is variadic, so the pair goes before
     // `--model`: a `--flag` must follow the value or the positional
     // prompt would be swallowed as a tool name.
-    let hooks = hook_setup_with_deny(ctx, readonly);
-    let tools = allowed_tools_for(
+    let hooks = hook_setup_with_deny(ctx, profile.is_readonly());
+    let tools = render_allowed_tools(
         ctx.studio_dir,
         ctx.role,
-        ctx.checks,
-        readonly,
-        worktree,
+        &grants,
+        profile.is_worktree(),
         ctx.cwd,
     );
     argv.extend([

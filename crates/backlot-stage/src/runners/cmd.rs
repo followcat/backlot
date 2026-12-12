@@ -35,8 +35,9 @@ use std::path::{Path, PathBuf};
 
 use backlot_model::ActorIdentity;
 use backlot_model::event::CheckDecl;
-use backlot_model::state::actor_task;
 
+use super::policy::RoleGrants;
+use super::profile::Profile;
 use super::splice::splice_permissions;
 use super::{Launch, LaunchCtx, PlanError, Prep, Session, predates_start};
 
@@ -132,30 +133,38 @@ pub fn slug(cwd: &str) -> String {
 /// forms are allowed, never the bare family.
 #[cfg(test)]
 pub(crate) fn allow_rules(role: &str, checks: &[CheckDecl]) -> Vec<String> {
-    allow_rules_for(role, checks, false, false, "")
+    render_allow_rules(
+        &RoleGrants::for_role(role, checks, Profile::Standard),
+        role,
+        checks,
+        false,
+        "",
+    )
 }
 
-fn allow_rules_for(
+/// Render the grants as cmd's `Shell(<spec>:*)` rules. Rules the matcher
+/// would widen are dropped, never written wider.
+pub(crate) fn render_allow_rules(
+    grants: &RoleGrants,
     role: &str,
     checks: &[CheckDecl],
-    readonly: bool,
     worktree: bool,
     cwd: &str,
 ) -> Vec<String> {
-    if role == "hollywood" {
+    if let Some(commands) = grants.hollywood {
         // D17a: exactly the overseer's set — anything else stops at
         // the prompt, which is the user's to answer.
-        return super::claude::hollywood_commands()
-            .iter()
-            .map(|c| format!("Shell({c}:*)"))
-            .collect();
+        return commands.iter().map(|c| format!("Shell({c}:*)")).collect();
     }
-    let mut rules = vec!["Shell(backlot)".to_string()];
-    for cmd in super::native_read_only() {
+    let mut rules = Vec::new();
+    if grants.backlot {
+        rules.push("Shell(backlot)".to_string());
+    }
+    for cmd in &grants.read_only {
         rules.push(format!("Shell({cmd}:*)"));
     }
     if worktree {
-        for cmd in super::WORKTREE_DIAGNOSTICS {
+        for cmd in grants.worktree_diagnostics {
             rules.push(format!("Shell({cmd}:*)"));
         }
         // The build and check runners an actor inside its own worktree
@@ -168,20 +177,15 @@ fn allow_rules_for(
             rules.push(format!("Shell({cmd}:*)"));
         }
     }
-    let is_actor = actor_task(role).is_some();
-    if is_actor && !readonly {
-        for cmd in ["git add", "git commit"] {
-            rules.push(format!("Shell({cmd}:*)"));
-        }
+    for cmd in &grants.actor_writes {
+        rules.push(format!("Shell({cmd}:*)"));
     }
-    if role == "director" {
-        rules.push("Shell(git merge:*)".to_string());
+    if let Some(merge) = grants.director_merge {
+        rules.push(format!("Shell({merge}:*)"));
     }
-    if is_actor || role == "director" {
-        for check in checks {
-            if expressible(&check.run) {
-                rules.push(format!("Shell({}:*)", check.run));
-            }
+    for check in &grants.checks {
+        if expressible(check) {
+            rules.push(format!("Shell({check}:*)"));
         }
     }
     // The pinned cargo prefix is narrower than a declared check's full
@@ -191,8 +195,7 @@ fn allow_rules_for(
     // environment has pinned the toolchain, target dir, and cargo PATH.
     // These rules belong only to actors: fixed roles keep their previous
     // permission surface, and readonly actors get no new build-command allow.
-    if is_actor
-        && !readonly
+    if !grants.actor_writes.is_empty()
         && let Some(pins) = super::cargo_pins::from_checks(checks)
     {
         for stem in pins.command_stems() {
@@ -432,12 +435,10 @@ pub fn session_at(
 }
 
 pub fn plan(identity: &ActorIdentity, ctx: &LaunchCtx) -> Result<Launch, PlanError> {
-    let (readonly, worktree) = match identity.permission_profile.as_str() {
-        "standard" => (false, false),
-        "worktree" => (false, true),
-        "readonly" => (true, false),
-        other => return Err(PlanError::profile(other)),
-    };
+    let profile = Profile::parse(&identity.permission_profile)?;
+    let grants = RoleGrants::for_role(ctx.role, ctx.checks, profile);
+    let readonly = profile.is_readonly();
+    let worktree = profile.is_worktree();
     let mut argv = vec!["cmd".to_string()];
     match ctx.resume {
         // `-r` takes the recorded id or the `-n` name; the
@@ -498,7 +499,7 @@ pub fn plan(identity: &ActorIdentity, ctx: &LaunchCtx) -> Result<Launch, PlanErr
         hooks: None,
         prep: Some(Prep::Cmd(CmdPrep {
             settings: Path::new(ctx.cwd).join(".commandcode/settings.json"),
-            allow: allow_rules_for(ctx.role, ctx.checks, readonly, worktree, ctx.cwd),
+            allow: render_allow_rules(&grants, ctx.role, ctx.checks, worktree, ctx.cwd),
             additional_dirs,
             global_mcp,
             signals: Path::new(ctx.studio_dir)

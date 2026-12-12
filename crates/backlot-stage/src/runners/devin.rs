@@ -9,6 +9,8 @@ use std::path::{Path, PathBuf};
 use backlot_model::ActorIdentity;
 
 use super::hook_files::{hooks_member_json, hooks_member_json_bin, work_dir_of};
+use super::policy::RoleGrants;
+use super::profile::Profile;
 use super::splice::splice_member;
 use super::{Launch, LaunchCtx, PlanError, Prep, PrepNote, Session};
 use crate::driver::MachineDriver;
@@ -57,18 +59,34 @@ pub(crate) const HOOK_EVENTS: &[&str] = &[
 /// form and no `Bash(...)`. Nothing a role's job adds (an actor's
 /// commits, the director's merge, a check's `run`) is pre-allowed here:
 /// Devin takes no argv allow list and its smart mode governs the rest.
+#[cfg(test)]
 pub(crate) fn allow_rules() -> Vec<String> {
-    std::iter::once("Exec(backlot)".to_string())
-        .chain(super::native_read_only().map(|cmd| format!("Exec({cmd})")))
-        .collect()
+    let grants = RoleGrants::for_role("producer", &[], Profile::Standard);
+    render_allow_rules(&grants)
 }
 
 /// The overseer's command set for Hollywood in Devin's `Exec(<cmd>)` form.
+#[cfg(test)]
 pub(crate) fn hollywood_allow_rules() -> Vec<String> {
-    super::claude::hollywood_commands()
-        .iter()
-        .map(|cmd| format!("Exec({cmd})"))
-        .collect()
+    let grants = RoleGrants::for_role("hollywood", &[], Profile::Standard);
+    render_allow_rules(&grants)
+}
+
+/// Render the grants as Devin's `Exec(<cmd>)` entries. Smart mode owns
+/// the write and check half, so the renderer deliberately reads only
+/// the backlot, read-only and overseer groups.
+pub(crate) fn render_allow_rules(grants: &RoleGrants) -> Vec<String> {
+    if let Some(commands) = grants.hollywood {
+        return commands.iter().map(|cmd| format!("Exec({cmd})")).collect();
+    }
+    let mut rules = Vec::new();
+    if grants.backlot {
+        rules.push("Exec(backlot)".to_string());
+    }
+    for cmd in &grants.read_only {
+        rules.push(format!("Exec({cmd})"));
+    }
+    rules
 }
 
 /// Build or byte-preservingly splice `<cwd>/.devin/config.local.json`:
@@ -242,11 +260,9 @@ pub const MODELS: &[&str] = &[
 ];
 
 pub fn plan(identity: &ActorIdentity, ctx: &LaunchCtx) -> Result<Launch, PlanError> {
-    let readonly = match identity.permission_profile.as_str() {
-        "standard" | "worktree" => false,
-        "readonly" => true,
-        other => return Err(PlanError::profile(other)),
-    };
+    let profile = Profile::parse(&identity.permission_profile)?;
+    let readonly = profile.is_readonly();
+    let grants = RoleGrants::for_role(ctx.role, ctx.checks, profile);
     let mut argv = vec!["devin".to_string()];
     if let Some(id) = ctx.resume {
         argv.extend(["-r".into(), id.to_string()]);
@@ -276,12 +292,8 @@ pub fn plan(identity: &ActorIdentity, ctx: &LaunchCtx) -> Result<Launch, PlanErr
                 .join(ctx.role)
                 .join("signals.jsonl"),
             // Hollywood uses the shared overseer set; studio roles use the
-            // shared read-only set.
-            allow: if ctx.role == "hollywood" {
-                hollywood_allow_rules()
-            } else {
-                allow_rules()
-            },
+            // shared read-only set. Smart mode governs the rest.
+            allow: render_allow_rules(&grants),
             readonly,
         })),
     })

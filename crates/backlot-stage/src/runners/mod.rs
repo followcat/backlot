@@ -38,7 +38,9 @@ pub mod pi;
 mod pi_guard;
 mod pi_guard_filter;
 pub(crate) mod pi_hook;
+mod policy;
 mod probe;
+mod profile;
 pub(crate) mod prompt;
 pub(crate) mod resolve;
 pub(crate) mod splice;
@@ -826,6 +828,8 @@ mod pi_guard_tests;
 mod pi_prep_tests;
 #[cfg(test)]
 mod pi_tests;
+#[cfg(test)]
+mod policy_tests;
 #[cfg(test)]
 mod readonly_tests;
 #[cfg(test)]

@@ -19,6 +19,7 @@ use backlot_model::ActorIdentity;
 
 use crate::driver::MachineDriver;
 
+use super::profile::Profile;
 use super::{Launch, LaunchCtx, PlanError, Prep, Session};
 
 /// Recommended pi model ids (`<provider>/<id>`). Any well-formed
@@ -243,11 +244,8 @@ fn guard_read_roots(ctx: &LaunchCtx<'_>) -> Vec<PathBuf> {
 pub fn plan(identity: &ActorIdentity, ctx: &LaunchCtx) -> Result<Launch, PlanError> {
     valid_model(&identity.model)?;
     let thinking = thinking(identity.effort.as_deref())?;
-    let readonly = match identity.permission_profile.as_str() {
-        "standard" | "worktree" => false,
-        "readonly" => true,
-        other => return Err(PlanError::profile(other)),
-    };
+    let profile = Profile::parse(&identity.permission_profile)?;
+    let readonly = profile.is_readonly();
     let shared_home = if ctx.machine {
         None
     } else {
