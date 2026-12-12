@@ -240,7 +240,7 @@ fn classify_non_git(name: &str, args: &[String]) -> GuardVerdict {
         "socat" | "nc" | "ncat" => (names_server_socket(args) || talks_to_a_unix_socket(args))
             .then_some(("server socket", false)),
         "systemd-run" => Some(("detaching from the role's tree", false)),
-        "tmux" => is_tmux_detached(args).then_some(("detaching from the role's tree", false)),
+        "tmux" => crate::guard_tmux::refusal(args).map(|rule| (rule, false)),
         "backlot" => backlot_person_only_rule(args).map(|r| (r, false)),
         "npm" => is_npm_refused(args).then_some(("publish", false)),
         "cargo" => is_cargo_refused(args).then_some(("publish", false)),
@@ -343,20 +343,6 @@ fn talks_to_a_unix_socket(args: &[String]) -> bool {
             || (a.starts_with('-') && !a.starts_with("--") && a[1..].contains('U'))
             || a == "UNIX"
             || a.starts_with("UNIX-")
-    })
-}
-
-/// `tmux new -d` / `tmux new-session -d` detach from the role's tree.
-fn is_tmux_detached(args: &[String]) -> bool {
-    const VALUE_FLAGS: &[&str] = &["-L", "-S", "-f", "-c", "-T"];
-    let Some((idx, sub)) = next_positional(args, VALUE_FLAGS) else {
-        return false;
-    };
-    if !matches!(sub, "new" | "new-session") {
-        return false;
-    }
-    args[idx + 1..].iter().any(|a| {
-        a == "--detached" || (a.starts_with('-') && !a.starts_with("--") && a[1..].contains('d'))
     })
 }
 

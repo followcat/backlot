@@ -221,25 +221,7 @@ pub(super) fn check_compgen(args: &[String]) -> Result<(), &'static str> {
 }
 
 pub(super) fn check_tmux(args: &[String]) -> Result<(), &'static str> {
-    let (mut i, mut sub) = (0, None);
-    while i < args.len() && args[i] != "--" {
-        let a = args[i].as_str();
-        if sub.is_none() && matches!(a, "-f" | "-L" | "-S" | "-c" | "-T") {
-            i += 2;
-            continue;
-        }
-        if sub.is_none() && !a.starts_with('-') {
-            sub = Some(a);
-        } else if matches!(sub, Some("new" | "new-session"))
-            && a.starts_with('-')
-            && !a.starts_with("--")
-            && a[1..].contains('d')
-        {
-            return Err("detached tmux session denied");
-        }
-        i += 1;
-    }
-    Ok(())
+    crate::guard_tmux::refusal(args).map_or(Ok(()), Err)
 }
 
 pub(super) fn check_backlot(args: &[String], role: &str) -> Result<(), &'static str> {

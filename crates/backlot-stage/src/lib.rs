@@ -78,6 +78,7 @@ mod guard_rules;
 mod guard_shell;
 mod guard_shell_lex;
 mod guard_snapshot_sync;
+mod guard_tmux;
 mod guide;
 mod handoff;
 mod handoff_commit;
@@ -457,6 +458,8 @@ mod guard_remote_git_tests;
 mod guard_remote_tests;
 #[cfg(test)]
 mod guard_tests;
+#[cfg(test)]
+mod guard_tmux_tests;
 #[cfg(test)]
 mod guide_tests;
 #[cfg(test)]
