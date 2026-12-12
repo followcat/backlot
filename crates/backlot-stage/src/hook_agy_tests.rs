@@ -281,8 +281,20 @@ fn agy_pre_tool_use_allows_outside_role_env_and_refuses_in_role_env() {
     );
 }
 
+struct BrokenStdin;
+
+impl std::io::Read for BrokenStdin {
+    fn read(&mut self, _buf: &mut [u8]) -> std::io::Result<usize> {
+        Err(std::io::Error::other("broken pipe"))
+    }
+}
+
+fn unrecorded_remote_reason() -> &'static str {
+    "refused by backlot (unrecorded remote URL 'origin'): sent to the person as a card; wait for the result"
+}
+
 #[test]
-fn agy_pre_tool_use_fails_open_on_internal_error_invalid_json_and_timeout() {
+fn agy_pre_tool_use_fails_closed_on_internal_error_invalid_json_and_timeout() {
     let (s, mut env) = scratch();
     let studio = studio_dir(&s.dir, "acme-shop");
     std::fs::create_dir_all(&studio).unwrap();
@@ -299,16 +311,95 @@ fn agy_pre_tool_use_fails_open_on_internal_error_invalid_json_and_timeout() {
     ];
     let push_payload = r#"{"conversationId":"conv-1","hookEventName":"PreToolUse","toolCall":{"name":"run_command","args":{"CommandLine":"git push origin HEAD"}}}"#;
 
+    // The refusal is decided before recording; a failed best-effort
+    // recording must return the same deny and reason.
     let on_err = run_agy(&args, &env, &s.files, push_payload);
-    assert_eq!(
-        serde_json::from_str::<serde_json::Value>(on_err.trim()).unwrap()["decision"],
-        "allow"
+    let err_json: serde_json::Value = serde_json::from_str(on_err.trim()).unwrap();
+    assert_eq!(err_json["decision"], "deny", "{on_err}");
+    assert_eq!(err_json["reason"], unrecorded_remote_reason(), "{on_err}");
+
+    // Unreadable hook input cannot be classified: deny, never allow.
+    let mut out = Vec::new();
+    let (code, done) = run_io_with_delay(
+        &args,
+        &env,
+        &s.files,
+        Duration::from_millis(1500),
+        None,
+        &mut BrokenStdin,
+        &mut out,
+    );
+    done.recv_timeout(Duration::from_secs(5)).unwrap();
+    assert_eq!(code, ExitCode::SUCCESS);
+    let unreadable = String::from_utf8(out).unwrap();
+    let unreadable_json: serde_json::Value = serde_json::from_str(unreadable.trim()).unwrap();
+    assert_eq!(unreadable_json["decision"], "deny", "{unreadable}");
+    assert!(
+        unreadable_json["reason"]
+            .as_str()
+            .is_some_and(|r| r.contains("could not read its input")),
+        "{unreadable}"
     );
 
+    // Bad JSON is just as undecidable: deny, never allow.
     let on_bad_json = run_agy(&args, &env, &s.files, "{broken");
+    let bad_json: serde_json::Value = serde_json::from_str(on_bad_json.trim()).unwrap();
+    assert_eq!(bad_json["decision"], "deny", "{on_bad_json}");
+    assert!(
+        bad_json["reason"].as_str().is_some_and(|r| !r.is_empty()),
+        "{on_bad_json}"
+    );
+
+    // A recorder that misses the budget must not downgrade the verdict.
+    let mut out = Vec::new();
+    let (code, done) = run_io_with_delay(
+        &args,
+        &env,
+        &s.files,
+        Duration::from_millis(20),
+        Some(Duration::from_millis(120)),
+        &mut Cursor::new(push_payload.as_bytes()),
+        &mut out,
+    );
+    done.recv_timeout(Duration::from_secs(5)).unwrap();
+    assert_eq!(code, ExitCode::SUCCESS);
+    let timed_out = String::from_utf8(out).unwrap();
+    let timeout_json: serde_json::Value = serde_json::from_str(timed_out.trim()).unwrap();
+    assert_eq!(timeout_json["decision"], "deny", "{timed_out}");
     assert_eq!(
-        serde_json::from_str::<serde_json::Value>(on_bad_json.trim()).unwrap()["decision"],
-        "allow"
+        timeout_json["reason"],
+        unrecorded_remote_reason(),
+        "{timed_out}"
+    );
+}
+
+/// The machine guard already fails closed on a recording error or timeout;
+/// the shared deny path must keep that behavior byte for byte.
+#[test]
+fn agy_pre_tool_use_machine_refusal_stays_denied_on_recording_error_and_timeout() {
+    let (s, mut env) = scratch();
+    env.vars.insert("BACKLOT_ROLE".into(), "director".into());
+    env.vars.insert(
+        "BACKLOT_MACHINE_BASE".into(),
+        s.files.join("machine-base").to_string_lossy().into_owned(),
+    );
+    let sig = s.files.join("signals.jsonl");
+    let args = vec![
+        "--runner".into(),
+        "agy".into(),
+        "--file".into(),
+        sig.to_string_lossy().into_owned(),
+    ];
+    let push_payload = r#"{"conversationId":"conv-machine","hookEventName":"PreToolUse","toolCall":{"name":"run_command","args":{"CommandLine":"git push origin HEAD"}}}"#;
+
+    let on_err = run_agy(&args, &env, &s.files, push_payload);
+    let err_json: serde_json::Value = serde_json::from_str(on_err.trim()).unwrap();
+    assert_eq!(err_json["decision"], "deny", "{on_err}");
+    assert!(
+        err_json["reason"]
+            .as_str()
+            .is_some_and(|r| r.starts_with("refused by backlot")),
+        "{on_err}"
     );
 
     let mut out = Vec::new();
@@ -324,9 +415,13 @@ fn agy_pre_tool_use_fails_open_on_internal_error_invalid_json_and_timeout() {
     done.recv_timeout(Duration::from_secs(5)).unwrap();
     assert_eq!(code, ExitCode::SUCCESS);
     let timed_out = String::from_utf8(out).unwrap();
-    assert_eq!(
-        serde_json::from_str::<serde_json::Value>(timed_out.trim()).unwrap()["decision"],
-        "allow"
+    let timeout_json: serde_json::Value = serde_json::from_str(timed_out.trim()).unwrap();
+    assert_eq!(timeout_json["decision"], "deny", "{timed_out}");
+    assert!(
+        timeout_json["reason"]
+            .as_str()
+            .is_some_and(|r| r.starts_with("refused by backlot")),
+        "{timed_out}"
     );
 }
 
