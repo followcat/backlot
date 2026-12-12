@@ -1059,6 +1059,11 @@ fn writable_actor_auto_allow_is_fail_closed_for_unproven_programs_and_inputs() {
         "uvx ruff check .".to_string(),
         format!("sed -n '1w {out_s}/events.jsonl' config/models.json"),
         format!("sed -n '1W {out_s}/events.jsonl' config/models.json"),
+        // Literal /home/user escape: the test home path contains a `w`, which
+        // the conservative script-write scanner would catch by accident.
+        "sed -n 'r /home/user/outside/notes.txt' config/models.json".to_string(),
+        "sed -n 'R /home/user/outside/notes.txt' config/models.json".to_string(),
+        "sed -n '\\#needle#r /home/user/outside/notes.txt' config/models.json".to_string(),
         format!("tar -tf {out_s}/archive.tar"),
         format!("tar -C {out_s} -tf archive.tar"),
         "find . -exec sh -c env ;".to_string(),
@@ -1084,6 +1089,7 @@ fn writable_actor_auto_allow_is_fail_closed_for_unproven_programs_and_inputs() {
     for cmd in [
         "touch new.txt",
         "pytest -q",
+        "sed -n 'r config/models.json' config/models.json",
         "touch \"$TMPDIR/x\"",
         "touch \"$ROLE_SCRATCH_DIR/x\"",
     ] {

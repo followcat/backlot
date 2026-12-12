@@ -26,6 +26,8 @@ mod paths;
 mod progs;
 #[path = "hook_pi_allow_sed.rs"]
 mod sed;
+#[path = "hook_pi_allow_sed_script.rs"]
+mod sed_script;
 #[path = "hook_pi_allow_tar.rs"]
 mod tar;
 

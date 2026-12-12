@@ -1,9 +1,10 @@
-//! Proof for `sed`: script write/exec commands, script files, and targets.
+//! Proof for `sed`: script write/exec/read commands, script files, and targets.
 
 use std::path::Path;
 
 use super::AllowCtx;
 use super::paths::inside_roots;
+use super::sed_script::{script_reads_outside, script_writes_or_execs};
 
 const SAFE_SED_LONG_OPTIONS: &[&str] = &[
     "--quiet",
@@ -20,54 +21,6 @@ const SAFE_SED_LONG_OPTIONS: &[&str] = &[
     "--version",
     "--line-length",
 ];
-
-fn script_writes_or_execs(script: &str) -> bool {
-    let chars: Vec<char> = script.chars().collect();
-    let mut escaped = false;
-    for (idx, c) in chars.iter().enumerate() {
-        if escaped {
-            escaped = false;
-            continue;
-        }
-        if *c == '\\' {
-            escaped = true;
-            continue;
-        }
-        // `w`/`W` write a named file from a script. Conservative: any
-        // unescaped occurrence asks, including one inside a regex or an
-        // `s///` replacement, where a false ask beats a missed write.
-        if matches!(*c, 'w' | 'W') {
-            return true;
-        }
-        if *c == '/' {
-            // Substitution exec flag: `s/a/b/e` or `s/a/b/ge`.
-            let run: String = chars
-                .iter()
-                .skip(idx + 1)
-                .take(8)
-                .take_while(|f| "gimnp0123456789e".contains(**f))
-                .copied()
-                .collect();
-            let after = chars.get(idx + 1 + run.len()).copied();
-            if run.contains('e') && after.is_none_or(|n| matches!(n, ';' | '\n' | '}')) {
-                return true;
-            }
-        }
-        if *c == 'e' {
-            // Standalone `e` command, possibly behind an address (`1e cmd`).
-            let boundary = idx == 0
-                || chars[idx - 1].is_whitespace()
-                || matches!(chars[idx - 1], ';' | '{' | '}' | ',' | '$' | '/')
-                || chars[idx - 1].is_ascii_digit();
-            let after = chars.get(idx + 1).copied();
-            if boundary && after.is_none_or(|n| n.is_whitespace() || matches!(n, ';' | '}' | '\n'))
-            {
-                return true;
-            }
-        }
-    }
-    false
-}
 
 pub(super) fn check_sed_inplace(args: &[String], cwd: &Path, ctx: &AllowCtx<'_>) -> bool {
     let mut inplace = false;
@@ -130,6 +83,9 @@ pub(super) fn check_sed_inplace(args: &[String], cwd: &Path, ctx: &AllowCtx<'_>)
         scripts.push(script);
     }
     if scripts.iter().any(|s| script_writes_or_execs(s)) {
+        return false;
+    }
+    if scripts.iter().any(|s| script_reads_outside(s, cwd, ctx)) {
         return false;
     }
     let files = positionals

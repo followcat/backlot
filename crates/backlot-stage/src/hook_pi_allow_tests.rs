@@ -19,7 +19,9 @@ struct Fixture {
 }
 
 fn fixture() -> Fixture {
-    let dir = TestDir::new("bl-pi-allow");
+    // A path free of stray `w`/`e` letters: the sed script scanner is
+    // conservative, and the regression target must not trip it accidentally.
+    let dir = TestDir::new("bl-pi-guard");
     let work = dir.join("work/t1");
     let role = dir.join("roles/actor-t1-c1");
     let scratch = role.join("scratch");
@@ -105,6 +107,15 @@ fn every_input_channel_is_checked_before_auto_allow() {
         format!("sed -n '1w {outside}' config.json"),
         format!("sed -n '1W {outside}' config.json"),
         format!("sed 's/x/y/;w {outside}' config.json"),
+        // sed script read commands, including uppercase `R` and an address.
+        // The literal /home/user path avoids a `w` in the test home path,
+        // which the conservative script-write scanner would catch by accident.
+        "sed -n 'r /home/user/outside.txt' config.json".to_string(),
+        "sed -n 'R /home/user/outside.txt' config.json".to_string(),
+        "sed -n '1r /home/user/outside.txt' config.json".to_string(),
+        "sed 's/x/y/;r /home/user/outside.txt' config.json".to_string(),
+        // Alternate-delimiter address: the read command follows `\#…#`.
+        "sed -n '\\#needle#r /home/user/outside.txt' config.json".to_string(),
         // tar list mode still proves the archive path and -C.
         format!("tar -tf {archive}"),
         format!("tar --list -f {archive}"),
@@ -143,6 +154,7 @@ fn role_variable_shadowing_forces_ask_for_the_whole_line() {
         format!("local ROLE_SCRATCH_DIR={sibling}; touch \"$ROLE_SCRATCH_DIR/pwn\""),
         "unset ROLE_SCRATCH_DIR; touch \"$ROLE_SCRATCH_DIR/pwn\"".to_string(),
         "env TMPDIR=/tmp touch \"$TMPDIR/pwn\"".to_string(),
+        format!("export TMPDIR={sibling} && sed -n \"r $TMPDIR/notes.txt\" main.rs"),
     ] {
         f.assert_ask(&cmd);
     }
@@ -167,6 +179,9 @@ fn routine_allow_shapes_stay_allowed() {
         "sed -n '1,3p' main.rs".to_string(),
         "sed -n '/needle/p' config.json".to_string(),
         "sed -i 's/needle/bad/' main.rs".to_string(),
+        "sed -n 'r config.json' main.rs".to_string(),
+        "sed -n 'R config.json' main.rs".to_string(),
+        "sed -n 's/x/r/p' config.json".to_string(),
         "wc -l main.rs".to_string(),
         "sha256sum main.rs".to_string(),
         format!("cp config.json {scratch}/copy.json"),
