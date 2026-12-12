@@ -425,6 +425,41 @@ fn agy_pre_tool_use_machine_refusal_stays_denied_on_recording_error_and_timeout(
     );
 }
 
+/// A successfully recorded refusal keeps its reason and the loop-stop
+/// trailer the third identical refusal earns.
+#[test]
+fn agy_pre_tool_use_keeps_the_loop_stop_trailer_on_a_recorded_refusal() {
+    let (s, mut env) = scratch();
+    let cast = fixture(&s, "cast.toml", CAST_TOML);
+    ok(
+        &env,
+        &format!("studio new --title Shop --repo /home/user/acme-shop --cast {cast}"),
+    );
+    env.vars.insert("BACKLOT_ROLE".into(), "director".into());
+    let sig = s.files.join("signals.jsonl");
+    let args = vec![
+        "--runner".into(),
+        "agy".into(),
+        "--file".into(),
+        sig.to_string_lossy().into_owned(),
+    ];
+    let force_payload = r#"{"conversationId":"conv-loop","hookEventName":"PreToolUse","toolCall":{"name":"run_command","args":{"CommandLine":"git push --force origin HEAD"}}}"#;
+
+    let mut last = String::new();
+    for _ in 0..3 {
+        last = run_agy(&args, &env, &s.files, force_payload);
+        let parsed: serde_json::Value = serde_json::from_str(last.trim()).unwrap();
+        assert_eq!(parsed["decision"], "deny", "{last}");
+    }
+    let parsed: serde_json::Value = serde_json::from_str(last.trim()).unwrap();
+    assert!(
+        parsed["reason"]
+            .as_str()
+            .is_some_and(|r| r.contains("STOP: refused 3 times for (force push)")),
+        "{last}"
+    );
+}
+
 #[test]
 fn agy_pre_tool_use_blocks_self_approval_backlot_env_and_mutations() {
     let (s, env_base) = scratch();
