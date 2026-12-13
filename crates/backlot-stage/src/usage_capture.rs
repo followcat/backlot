@@ -1,0 +1,179 @@
+//! Close/exit observational usage capture (AD-82).
+//!
+//! A one-shot `audit` or `supervisor` role is often closed right after its
+//! `backlot verdict` / `backlot tell` tool call, before a final `Stop` hook
+//! reaches disk. The polling capture in `sample.rs` then never sees the turn
+//! end and `backlot metrics` reports the role as missing. This module flushes
+//! the role's current turn once more on every local exit path. It is
+//! counts-only, best-effort and never part of the ledger.
+
+use std::path::Path;
+
+use backlot_model::state::{RoleLifecycle, StudioState};
+
+use crate::daemon::Stage;
+use crate::reconcile::LiveTerminal;
+use crate::signals;
+use crate::usage_readers;
+
+impl Stage {
+    /// Record the working directories of this studio's live role terminals —
+    /// the `devin`, `cmd` and `claude` readers need `cwd` and the close path
+    /// has no [`crate::reconcile::Action`] field for it. Called from
+    /// `studio_pass` beside `reconcile::studio_view` so a close later in the
+    /// same tick still finds the terminal's directory.
+    pub(crate) fn record_role_cwd(&self, studio: &str, state: &StudioState, live: &[LiveTerminal]) {
+        let mut cwds = self.role_cwd.borrow_mut();
+        for role in state.roles.keys() {
+            let Some(name) = crate::reconcile::terminal_name(studio, role) else {
+                continue;
+            };
+            let Some(term) = live.iter().find(|t| {
+                t.name == name
+                    && t.labels.get("backlot.studio").is_some_and(|s| s == studio)
+                    && !t.labels.contains_key("backlot.shell")
+            }) else {
+                continue;
+            };
+            cwds.insert((studio.to_string(), role.clone()), term.cwd.clone());
+        }
+    }
+
+    /// Flush `role`'s current turn into `roles/<role>/usage.jsonl`.
+    ///
+    /// Hub/local studios only: a machine role's runner files live on the
+    /// worker. Returns `true` once the turn is settled on disk (written, or
+    /// already there) and `false` when there is nothing readable yet, so the
+    /// caller may retry. Never returns an error, never touches the ledger and
+    /// never blocks a close.
+    ///
+    /// Idempotency is runner-specific. `agy` delegates to
+    /// [`usage_readers::append_turn_usage`], whose reader-supplied
+    /// `turn_ts_ms` dedupes or atomically upgrades the same turn. The other
+    /// readers leave `turn_ts_ms` empty, so this anchors their turn to the
+    /// `Stop` signal, a turn-start signal, or the role's start instead: a
+    /// blind `now_ms` would double-count a turn polling already captured.
+    pub(crate) fn flush_role_usage(
+        &self,
+        studio: &str,
+        dir: &Path,
+        state: &StudioState,
+        role: &str,
+        now_ms: u64,
+    ) -> bool {
+        if state
+            .studio
+            .as_ref()
+            .and_then(|s| s.machine.as_deref())
+            .is_some()
+        {
+            return false;
+        }
+        let Some(entry) = state.roles.get(role) else {
+            return false;
+        };
+        let Some(actor) = entry.actor.as_ref() else {
+            return false;
+        };
+        let Some(home) = self.env_vars.get("HOME").map(Path::new) else {
+            return false;
+        };
+        let pair = (studio.to_string(), role.to_string());
+        let tail = signals::tail(&signals::signals_path(dir, role));
+        let session = match entry.session_id.as_deref() {
+            Some(session) => session.to_string(),
+            None => {
+                // An ultra-short `PostLaunch` role can close before the watch
+                // recorded its `RoleSession`. Only agy transcripts are safe to
+                // attribute this way, and only to a signal written after this
+                // role's life began (`v8-3` cross-consult bleed).
+                if actor.runner != "agy" || entry.lifecycle() != RoleLifecycle::Live {
+                    return false;
+                }
+                let Some(session) = signals::newest_session_id(&tail, entry.since_ms) else {
+                    return false;
+                };
+                session
+            }
+        };
+        let cwd = self
+            .role_cwd
+            .borrow()
+            .get(&pair)
+            .cloned()
+            .unwrap_or_default();
+        let model = actor.model.as_str();
+        if actor.runner == "agy" {
+            return usage_readers::append_turn_usage(
+                dir,
+                role,
+                &actor.runner,
+                home,
+                &cwd,
+                &session,
+                model,
+                now_ms,
+            );
+        }
+        let path = usage_readers::usage_path(dir, role);
+        let Some(sig) = signals::last_non_notification(&tail, &session) else {
+            // No signal at all for this session: a hookless or lost role.
+            // Live roles anchor to their start (a stage restart must not
+            // re-count a turn captured before it); a finished role skips any
+            // record already flushed for this session.
+            let cutoff = match entry.lifecycle() {
+                RoleLifecycle::Live => Some(entry.since_ms),
+                RoleLifecycle::Lost | RoleLifecycle::Closed => None,
+            };
+            if usage_readers::has_record_since(&path, &session, cutoff) {
+                return true;
+            }
+            return usage_readers::append_turn_usage(
+                dir,
+                role,
+                &actor.runner,
+                home,
+                &cwd,
+                &session,
+                model,
+                now_ms,
+            );
+        };
+        if matches!(sig.event.as_str(), "Stop" | "StopFailure") {
+            if self.usage_stop.borrow().get(&pair).copied() == Some(sig.ts_ms) {
+                return true;
+            }
+            let settled = usage_readers::append_turn_usage(
+                dir,
+                role,
+                &actor.runner,
+                home,
+                &cwd,
+                &session,
+                model,
+                sig.ts_ms,
+            );
+            if settled {
+                self.usage_stop.borrow_mut().insert(pair, sig.ts_ms);
+            }
+            return settled;
+        }
+        // A mid-turn signal (a frozen or interrupted turn): anchor the turn
+        // at its newest prompt so every retry maps to the same record.
+        let turn_start =
+            signals::last_prompt_submit(&tail, &session).map_or(sig.ts_ms, |prompt| prompt.ts_ms);
+        if usage_readers::has_record_since(&path, &session, Some(turn_start)) {
+            return true;
+        }
+        usage_readers::append_turn_usage(
+            dir,
+            role,
+            &actor.runner,
+            home,
+            &cwd,
+            &session,
+            model,
+            sig.ts_ms,
+        )
+    }
+}

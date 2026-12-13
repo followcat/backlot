@@ -208,6 +208,10 @@ pub(crate) struct Stage {
     /// this keeps the resample from re-reading a large runner transcript
     /// (agy in particular) once per second.
     pub(crate) usage_stop: std::cell::RefCell<BTreeMap<(String, String), u64>>,
+    /// `(studio, role)` → the role terminal's working directory — the
+    /// close-time usage flush's `cwd` for the `devin`/`cmd`/`claude`
+    /// readers. Evicted with the role's terminal.
+    pub(crate) role_cwd: std::cell::RefCell<BTreeMap<(String, String), String>>,
     /// `(studio, role)` → the screen-stability track the send gate
     /// reads — updated with each work sample.
     pub(crate) screens: std::cell::RefCell<BTreeMap<(String, String), deliver::Screen>>,
@@ -537,6 +541,7 @@ impl Stage {
         self.work.borrow_mut().retain(|(s, _), _| keep(s));
         self.work_looked.borrow_mut().retain(|(s, _), _| keep(s));
         self.usage_stop.borrow_mut().retain(|(s, _), _| keep(s));
+        self.role_cwd.borrow_mut().retain(|(s, _), _| keep(s));
         self.screens.borrow_mut().retain(|(s, _), _| keep(s));
         self.sent_ms.borrow_mut().retain(|(s, _), _| keep(s));
         self.sending.borrow_mut().retain(|(s, _), _| keep(s));
@@ -603,6 +608,7 @@ impl Stage {
         self.work.borrow_mut().retain(|(s, _), _| s != name);
         self.work_looked.borrow_mut().retain(|(s, _), _| s != name);
         self.usage_stop.borrow_mut().retain(|(s, _), _| s != name);
+        self.role_cwd.borrow_mut().retain(|(s, _), _| s != name);
         self.screens.borrow_mut().retain(|(s, _), _| s != name);
         self.sent_ms.borrow_mut().retain(|(s, _), _| s != name);
         self.sending.borrow_mut().retain(|(s, _), _| s != name);
@@ -1050,6 +1056,7 @@ impl Stage {
             state
         };
         let view = reconcile::studio_view(name, &live.terms);
+        self.record_role_cwd(name, state, &live.terms);
         for action in reconcile::reconcile(name, state, &view, now_ms) {
             if reconcile::park::defer_close(self, name, state, &action, now_ms) {
                 continue;
@@ -1638,6 +1645,7 @@ impl Stage {
             work: std::cell::RefCell::new(BTreeMap::new()),
             work_looked: std::cell::RefCell::new(BTreeMap::new()),
             usage_stop: std::cell::RefCell::new(BTreeMap::new()),
+            role_cwd: std::cell::RefCell::new(BTreeMap::new()),
             screens: std::cell::RefCell::new(BTreeMap::new()),
             sent_ms: std::cell::RefCell::new(BTreeMap::new()),
             sending: std::cell::RefCell::new(BTreeMap::new()),
@@ -1809,6 +1817,7 @@ async fn run_impl(
         work: std::cell::RefCell::new(BTreeMap::new()),
         work_looked: std::cell::RefCell::new(BTreeMap::new()),
         usage_stop: std::cell::RefCell::new(BTreeMap::new()),
+        role_cwd: std::cell::RefCell::new(BTreeMap::new()),
         screens: std::cell::RefCell::new(BTreeMap::new()),
         sent_ms: std::cell::RefCell::new(BTreeMap::new()),
         sending: std::cell::RefCell::new(BTreeMap::new()),
