@@ -85,6 +85,7 @@ fn run_agy(gs: &GitStudio, env: &Env, cwd: &Path, cmd: &str) -> serde_json::Valu
     let payload = serde_json::json!({
         "conversationId": "conv-probe",
         "hookEventName": "PreToolUse",
+        "cwd": cwd,
         "toolCall": { "name": "run_command", "args": { "CommandLine": cmd } }
     })
     .to_string();

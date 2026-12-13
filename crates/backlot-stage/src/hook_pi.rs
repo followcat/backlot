@@ -8,9 +8,7 @@ use std::process::ExitCode;
 
 use backlot_model::event::{EventKind, PermitRecord, PushPolicy};
 
-use crate::hook::{
-    STDIN_CAP, append, classify_line_for_hook, file_arg, in_role_env, payload_cwd, worktree_arg,
-};
+use crate::hook::{STDIN_CAP, append, classify_line_for_hook, file_arg, in_role_env, worktree_arg};
 
 #[path = "hook_pi_allow.rs"]
 mod allow;
@@ -174,6 +172,7 @@ fn try_shell_permit_allow(
 fn handle_role_mode(
     cmd: &str,
     eff_cwd: &Path,
+    hook_cwd: &crate::hook_cwd::HookCwd,
     args: &[String],
     payload: &serde_json::Value,
     env: &crate::cli::Env,
@@ -207,7 +206,7 @@ fn handle_role_mode(
             &format!("refused by backlot: shell command rejected ({err})"),
         );
     }
-    if let Some(reason) = crate::readonly_hook::pinned_cargo_refusal("pi", payload, env) {
+    if let Some(reason) = crate::readonly_hook::pinned_cargo_refusal("pi", payload, hook_cwd, env) {
         return deny(stdout, reason);
     }
     let role_str = info
@@ -234,7 +233,8 @@ fn handle_role_mode(
     }
     let bare_gt_amp_write = crate::hook_pi_deny_redirs::has_bare_gt_amp_file_target(cmd);
     if !bare_gt_amp_write
-        && let Some((_json, auto_line)) = crate::readonly_hook::decision("pi", payload, env, ts_ms)
+        && let Some((_json, auto_line)) =
+            crate::readonly_hook::decision_at("pi", payload, hook_cwd, env, ts_ms)
     {
         if let Some(file) = file_arg(args) {
             append(&file, &auto_line);
@@ -351,6 +351,7 @@ fn handle_standalone_mode(
 pub(crate) fn handle_pi_pre_tool(
     args: &[String],
     env: &crate::cli::Env,
+    cwd: &Path,
     stdin: &mut impl Read,
     stdout: &mut impl Write,
 ) -> ExitCode {
@@ -372,16 +373,10 @@ pub(crate) fn handle_pi_pre_tool(
     if cmd.contains('\0') {
         return deny(stdout, "pi hook rejected embedded NUL byte");
     }
-    let Some(cwd_raw) = payload_cwd(&payload)
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-    else {
-        return deny(stdout, "pi hook payload missing cwd");
+    let hook_cwd = crate::hook_cwd::effective_hook_cwd(&payload, cwd);
+    let Some(eff_cwd) = hook_cwd.as_proven() else {
+        return deny(stdout, crate::hook_cwd::CWD_UNPROVEN_REASON);
     };
-    let eff_cwd = PathBuf::from(cwd_raw);
-    if !eff_cwd.is_absolute() {
-        return deny(stdout, "pi hook payload cwd must be absolute");
-    }
     let role_env = env.get("BACKLOT_ROLE").map(str::trim).unwrap_or("");
     if role_env == backlot_model::hollywood::HOLLYWOOD {
         return deny(
@@ -390,7 +385,7 @@ pub(crate) fn handle_pi_pre_tool(
         );
     }
     if in_role_env(env) {
-        return handle_role_mode(&cmd, &eff_cwd, args, &payload, env, stdout);
+        return handle_role_mode(&cmd, eff_cwd, &hook_cwd, args, &payload, env, stdout);
     }
     if !role_env.is_empty() {
         return deny(
@@ -398,5 +393,5 @@ pub(crate) fn handle_pi_pre_tool(
             "refused by backlot: incomplete role environment for BACKLOT_ROLE",
         );
     }
-    handle_standalone_mode(&cmd, &eff_cwd, args, env, stdout)
+    handle_standalone_mode(&cmd, eff_cwd, args, env, stdout)
 }

@@ -67,6 +67,44 @@ fn setup_studio_role(role: &str) -> (crate::cli_testkit::Scratch, Env, PathBuf, 
 }
 
 #[test]
+fn pi_resolves_relative_tool_call_cwd_against_session_cwd_and_fails_closed_without_one() {
+    let (_s, env, _sdir, work, sig) = setup_studio_role("director");
+    let sig_s = sig.to_string_lossy().into_owned();
+    let payload = json!({
+        "cwd": work,
+        "tool_call": {
+            "name": "run_commands",
+            "input": {"cwd": "config", "commands": ["ls"]}
+        },
+    });
+    let out = invoke_pi(
+        &["pi", "--file", &sig_s],
+        &env,
+        &work,
+        &serde_json::to_vec(&payload).unwrap(),
+    );
+    assert_eq!(out["cancel"], false, "{out}");
+    let auto = fs::read_to_string(&sig).unwrap();
+    let line: Value = serde_json::from_str(auto.lines().next_back().unwrap()).unwrap();
+    assert_eq!(line["event"], "PermitAutoAllow", "{line}");
+    assert_eq!(
+        line["cwd"],
+        work.join("config").to_string_lossy().as_ref(),
+        "{line}"
+    );
+
+    // Without a proven session cwd the relative tool cwd stays unproven.
+    let payload = json!({
+        "tool_call": {
+            "name": "run_commands",
+            "input": {"cwd": "config", "commands": ["ls"]}
+        },
+    });
+    let out = invoke_pi(&["pi"], &env, &work, &serde_json::to_vec(&payload).unwrap());
+    assert_eq!(out["cancel"], true, "{out}");
+}
+
+#[test]
 fn studio_role_supports_positional_and_flag_runners_ignores_worktree_and_logs_auto_allow() {
     let (s, env, _sdir, work, sig) = setup_studio_role("director");
     let decoy = s.files.join("decoy-wt");

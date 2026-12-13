@@ -319,6 +319,7 @@ fn agy_hook_denies_file_writes_on_readonly_role() {
     let cmd_payload = serde_json::json!({
         "conversationId": "c1",
         "hookEventName": "PreToolUse",
+        "cwd": s.files,
         "toolCall": {
             "name": "run_command",
             "args": {

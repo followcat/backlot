@@ -689,6 +689,7 @@ fn custom_push_in_cast_toml_and_agy_hook_classification() {
         let payload = serde_json::json!({
             "conversationId": "c1",
             "hookEventName": "PreToolUse",
+            "cwd": gs.work,
             "toolCall": { "name": "run_command", "args": { "CommandLine": cmd } }
         })
         .to_string();

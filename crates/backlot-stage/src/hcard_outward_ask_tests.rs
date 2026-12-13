@@ -231,8 +231,22 @@ fn pinned_cargo_live_hook_and_fallback_match_readonly_hook() {
         "tool_input": { "command": "cargo test -p other" }, "cwd": work.to_string_lossy(),
     });
     assert_eq!(
-        crate::readonly_hook::pinned_cargo_refusal("claude", &hook_payload, &live_env),
+        crate::readonly_hook::pinned_cargo_refusal(
+            "claude",
+            &hook_payload,
+            &crate::hook_cwd::HookCwd::Proven(work.clone()),
+            &live_env,
+        ),
         Some("plain cargo without the pinned launch environment"),
+    );
+    assert_eq!(
+        crate::readonly_hook::pinned_cargo_refusal(
+            "claude",
+            &hook_payload,
+            &crate::hook_cwd::HookCwd::Unproven,
+            &live_env,
+        ),
+        Some("pinned cargo command without a proven working directory"),
     );
 
     let fb_env = env_map(&[("HOME", &home_s)]);
