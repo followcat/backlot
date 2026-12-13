@@ -1,0 +1,248 @@
+//! Fail-first matrix for the writable-actor auto-allow proof (C2A-02, C2A-03).
+
+use std::fs;
+use std::path::PathBuf;
+
+use crate::test_support::TestDir;
+
+use super::should_auto_allow_actor_cmd;
+
+struct Fixture {
+    dir: TestDir,
+    work: PathBuf,
+    role: PathBuf,
+    scratch: PathBuf,
+    tmp: PathBuf,
+    home: PathBuf,
+    ext: PathBuf,
+    sibling: PathBuf,
+}
+
+fn fixture() -> Fixture {
+    // A path free of stray `w`/`e` letters: the sed script scanner is
+    // conservative, and the regression target must not trip it accidentally.
+    let dir = TestDir::new("bl-pi-guard");
+    let work = dir.join("work/t1");
+    let role = dir.join("roles/actor-t1-c1");
+    let scratch = role.join("scratch");
+    let tmp = role.join("tmp");
+    let home = dir.join("home");
+    let ext = dir.join("ext-ro");
+    let sibling = dir.join("work/t2");
+    for d in [&work, &scratch, &tmp, &home, &ext, &sibling] {
+        fs::create_dir_all(d).unwrap();
+    }
+    fs::write(work.join("main.rs"), "fn main() {}\n").unwrap();
+    fs::write(work.join("config.json"), "{}\n").unwrap();
+    fs::write(ext.join("baseline.rs"), "needle\n").unwrap();
+    fs::write(dir.join("outside.txt"), "outside\n").unwrap();
+    fs::write(dir.join("archive.tar"), "not really a tar\n").unwrap();
+    fs::write(dir.join("script.sh"), "touch pwn.txt\n").unwrap();
+    Fixture {
+        dir,
+        work,
+        role,
+        scratch,
+        tmp,
+        home,
+        ext,
+        sibling,
+    }
+}
+
+impl Fixture {
+    fn allow(&self, cmd: &str) -> bool {
+        let roots = vec![self.ext.clone()];
+        should_auto_allow_actor_cmd(
+            cmd,
+            &self.work,
+            &self.work,
+            Some(&self.role),
+            &roots,
+            Some(&self.home),
+        )
+    }
+
+    fn assert_allow(&self, cmd: &str) {
+        assert!(self.allow(cmd), "expected auto-allow for `{cmd}`");
+    }
+
+    fn assert_ask(&self, cmd: &str) {
+        assert!(!self.allow(cmd), "expected no auto-allow for `{cmd}`");
+    }
+
+    fn outside(&self, name: &str) -> String {
+        self.dir.join(name).to_string_lossy().into_owned()
+    }
+}
+
+#[test]
+fn unknown_programs_are_never_silently_allowed() {
+    let f = fixture();
+    let outside = f.outside("outside.txt");
+    for cmd in [
+        "xargs rm -rf .".to_string(),
+        "awk 'BEGIN{system(\"env\")}' config.json".to_string(),
+        "gawk 'BEGIN{system(\"env\")}'".to_string(),
+        format!("strings {outside}"),
+        format!("xxd {outside}"),
+        "uvx ruff check .".to_string(),
+        "less config.json".to_string(),
+        "more config.json".to_string(),
+        "git-lfs status".to_string(),
+    ] {
+        f.assert_ask(&cmd);
+    }
+}
+
+#[test]
+fn every_input_channel_is_checked_before_auto_allow() {
+    let f = fixture();
+    let outside = f.outside("outside.txt");
+    let archive = f.outside("archive.tar");
+    let script = f.outside("script.sh");
+    let sibling = f.sibling.to_string_lossy().into_owned();
+    for cmd in [
+        // sed script write commands, not only in-place editing.
+        format!("sed -n '1w {outside}' config.json"),
+        format!("sed -n '1W {outside}' config.json"),
+        format!("sed 's/x/y/;w {outside}' config.json"),
+        // sed script read commands, including uppercase `R` and an address.
+        // The literal /home/user path avoids a `w` in the test home path,
+        // which the conservative script-write scanner would catch by accident.
+        "sed -n 'r /home/user/outside.txt' config.json".to_string(),
+        "sed -n 'R /home/user/outside.txt' config.json".to_string(),
+        "sed -n '1r /home/user/outside.txt' config.json".to_string(),
+        "sed 's/x/y/;r /home/user/outside.txt' config.json".to_string(),
+        // Alternate-delimiter address: the read command follows `\#…#`.
+        "sed -n '\\#needle#r /home/user/outside.txt' config.json".to_string(),
+        // tar list mode still proves the archive path and -C.
+        format!("tar -tf {archive}"),
+        format!("tar --list -f {archive}"),
+        format!("tar -C {sibling} -tf archive.tar"),
+        // find exec-style subcommands and the ripgrep pre-processor.
+        "find . -exec sh -c env ;".to_string(),
+        "find . -execdir env x ;".to_string(),
+        "rg --pre env needle .".to_string(),
+        "rg --pre=env needle .".to_string(),
+        // read redirects that escape the read roots.
+        format!("cat < {outside}"),
+        format!("bash < {script}"),
+        format!("bash 0< {outside}"),
+        format!("wc -l < {outside}"),
+        // piped stdin into an interpreter.
+        "printf 'import os\\nprint(os.environ)' | python3".to_string(),
+        "echo 'touch x' | sh".to_string(),
+        "cat script.sh | bash".to_string(),
+        // here-doc/here-string code is not proven by an argv scan.
+        "python3 <<'EOF'\nprint(1)\nEOF".to_string(),
+        "python3 <<< 'print(1)'".to_string(),
+    ] {
+        f.assert_ask(&cmd);
+    }
+}
+
+#[test]
+fn sed_whitespace_terminated_arguments_still_expose_reads() {
+    let f = fixture();
+    // GNU sed ends a label, branch or version argument at whitespace, so a
+    // following `r`/`R` command still runs; the scanner must see it instead of
+    // consuming the read target as part of the argument.
+    for cmd in [
+        "sed -n ': x r /home/user/outside.txt' config.json".to_string(),
+        "sed -n 'v 4.0 r /home/user/outside.txt' config.json".to_string(),
+        "sed -n 'b x r /home/user/outside.txt' config.json".to_string(),
+        "sed -n 't x r /home/user/outside.txt' config.json".to_string(),
+        "sed -n 'T x r /home/user/outside.txt' config.json".to_string(),
+        "sed -n ': x R /home/user/outside.txt' config.json".to_string(),
+        "sed -n ':\tx r /home/user/outside.txt' config.json".to_string(),
+    ] {
+        f.assert_ask(&cmd);
+    }
+    // The whitespace boundary is a separator, not a blanket refusal: scripts
+    // whose reads stay inside the roots keep auto-allowing.
+    for cmd in [
+        "sed -n ':x p' main.rs".to_string(),
+        "sed -n ': x r config.json' main.rs".to_string(),
+        "sed -n 'v 4.0 r config.json' main.rs".to_string(),
+        "sed -n 'b end; :end' main.rs".to_string(),
+        "sed -n 't x p; :x' main.rs".to_string(),
+    ] {
+        f.assert_allow(&cmd);
+    }
+}
+
+#[test]
+fn role_variable_shadowing_forces_ask_for_the_whole_line() {
+    let f = fixture();
+    let sibling = f.sibling.to_string_lossy().into_owned();
+    for cmd in [
+        format!("export TMPDIR={sibling} && touch \"$TMPDIR/pwn\""),
+        format!("export ROLE_SCRATCH_DIR={sibling} && touch \"$ROLE_SCRATCH_DIR/pwn\""),
+        format!("TMPDIR={sibling} touch \"$TMPDIR/pwn\""),
+        format!("declare -x TMPDIR={sibling}; touch \"${{TMPDIR}}/pwn\""),
+        format!("local ROLE_SCRATCH_DIR={sibling}; touch \"$ROLE_SCRATCH_DIR/pwn\""),
+        "unset ROLE_SCRATCH_DIR; touch \"$ROLE_SCRATCH_DIR/pwn\"".to_string(),
+        "env TMPDIR=/tmp touch \"$TMPDIR/pwn\"".to_string(),
+        format!("export TMPDIR={sibling} && sed -n \"r $TMPDIR/notes.txt\" main.rs"),
+    ] {
+        f.assert_ask(&cmd);
+    }
+}
+
+#[test]
+fn routine_allow_shapes_stay_allowed() {
+    let f = fixture();
+    let scratch = f.scratch.to_string_lossy().into_owned();
+    let tmp = f.tmp.to_string_lossy().into_owned();
+    let ext = f.ext.to_string_lossy().into_owned();
+    for cmd in [
+        "pytest -q".to_string(),
+        "cargo test --lib".to_string(),
+        "git status && pytest -q".to_string(),
+        "touch new.txt".to_string(),
+        "mkdir -p nested/dir".to_string(),
+        "cat config.json".to_string(),
+        "grep needle main.rs".to_string(),
+        "rg needle main.rs".to_string(),
+        "find . -name '*.rs'".to_string(),
+        "sed -n '1,3p' main.rs".to_string(),
+        "sed -n '/needle/p' config.json".to_string(),
+        "sed -i 's/needle/bad/' main.rs".to_string(),
+        "sed -n 'r config.json' main.rs".to_string(),
+        "sed -n 'R config.json' main.rs".to_string(),
+        "sed -n 's/x/r/p' config.json".to_string(),
+        "wc -l main.rs".to_string(),
+        "sha256sum main.rs".to_string(),
+        format!("cp config.json {scratch}/copy.json"),
+        format!("ls -la {ext}"),
+        format!("cat {ext}/baseline.rs"),
+        format!("sed -n '/needle/p' {ext}/baseline.rs"),
+        "touch \"$TMPDIR/x\"".to_string(),
+        "touch \"$ROLE_SCRATCH_DIR/x\"".to_string(),
+        format!("touch {tmp}/x"),
+        "sh -c 'touch nested/dir/file.txt'".to_string(),
+        "printf x | grep x".to_string(),
+        "tar czf out.tar main.rs".to_string(),
+        "uv run python -c 'print(1)'".to_string(),
+        "git commit -m 'fix: path/to/thing'".to_string(),
+        "git add main.rs".to_string(),
+        "pytest -k 'db/test'".to_string(),
+        "ps aux".to_string(),
+        format!("unzip {ext}/archive.zip -d {scratch}/unzipped"),
+        "zip -r out.zip main.rs".to_string(),
+    ] {
+        f.assert_allow(&cmd);
+    }
+    f.assert_ask("ps eww");
+    let outside = f.dir.join("outside.txt");
+    f.assert_ask(&format!("git -C {}/.. status", outside.display()));
+    f.assert_ask(&format!("pytest --rootdir {}/.. tests", outside.display()));
+    f.assert_ask("cargo --target-dir=/outside build");
+    f.assert_ask("uv --directory=/outside sync");
+    f.assert_ask(&format!("zip out.zip {}/.. outside.txt", outside.display()));
+    // A glob target inside the scratch root stays readable.
+    f.assert_allow("cat *.rs");
+    // A read root outside the write roots stays readable but not writable.
+    f.assert_ask(&format!("touch {ext}/new.txt"));
+}
