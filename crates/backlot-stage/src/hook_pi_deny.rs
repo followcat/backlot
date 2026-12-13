@@ -5,11 +5,11 @@ use std::path::Path;
 use crate::guard_shell_lex::{Heredoc, split_shell_segments_checked};
 use crate::hook_pi_deny_cmds::{
     check_backlot, check_compgen, check_declare, check_export, check_tmux, inline_interp_snippets,
-    is_deliver_seg, seg_program_base, unwrap_cmd_index,
+    is_deliver_seg, seg_program_base, unwrap_cmd_index_with_subst,
 };
 use crate::hook_pi_deny_paths::{
     DenyCtx, check_inline_code, check_state_target, check_token_paths, has_server_indicator,
-    is_env_assign, quoted_deliver_heredoc, resolve_abs, role_vars_stable, seg_has_socket_hint,
+    quoted_deliver_heredoc, resolve_abs, role_vars_stable, seg_has_socket_hint,
 };
 use crate::hook_pi_deny_redirs::{
     is_fd_dup_target, is_standalone_write_redir, preprocess_redirs, split_fd_op, split_redir,
@@ -132,7 +132,8 @@ fn check_cmd(
     }
     for (idx, seg) in parsed.segments.iter().enumerate() {
         let subst = parsed.subst.get(idx).map_or(&[][..], Vec::as_slice);
-        check_segment(seg, subst, depth, ctx, home_stable)?;
+        let plain = parsed.plain_assign.get(idx).map_or(&[][..], Vec::as_slice);
+        check_segment(seg, subst, plain, depth, ctx, home_stable)?;
     }
     for h in &parsed.heredocs {
         check_heredoc(
@@ -184,6 +185,7 @@ fn check_heredoc(
 fn check_segment(
     seg: &[String],
     subst: &[bool],
+    plain: &[bool],
     depth: usize,
     ctx: &DenyCtx<'_>,
     home_stable: bool,
@@ -219,7 +221,8 @@ fn check_segment(
             check_token_paths(tok, ctx)?;
         }
     }
-    let (cmd, here_strings, cmd_subst) = strip_segment_redirs_with_subst(seg, subst)?;
+    let (cmd, here_strings, cmd_subst, cmd_plain) =
+        strip_segment_redirs_with_subst(seg, subst, plain)?;
     for hs in &here_strings {
         if hs.contains("BACKLOT_") {
             return Err("touches BACKLOT_* environment");
@@ -228,19 +231,24 @@ fn check_segment(
             check_token_paths(w, ctx)?;
         }
     }
-    if cmd.iter().all(|t| is_env_assign(t)) {
-        return Ok(());
-    }
-    let idx = match unwrap_cmd_index(&cmd)? {
+    let idx = match unwrap_cmd_index_with_subst(&cmd, &cmd_subst)? {
         Some(idx) => idx,
         None => {
             // No program word: a wrapper whose only operand is a substitution
             // can still expand into the command the wrapper runs.
-            return crate::guard_synth::prefix_rule(&cmd, &cmd_subst, None, home_stable)
-                .map_or(Ok(()), Err);
+            return crate::guard_synth::prefix_rule(
+                &cmd,
+                &cmd_subst,
+                &cmd_plain,
+                None,
+                home_stable,
+            )
+            .map_or(Ok(()), Err);
         }
     };
-    if let Some(rule) = crate::guard_synth::prefix_rule(&cmd, &cmd_subst, Some(idx), home_stable) {
+    if let Some(rule) =
+        crate::guard_synth::prefix_rule(&cmd, &cmd_subst, &cmd_plain, Some(idx), home_stable)
+    {
         // A variable, substitution or glob in the prefix can become the
         // program or a wrapper operand after this layer lexed the line. An
         // expanded `$HOME/` directory prefix keeps a literal base name.

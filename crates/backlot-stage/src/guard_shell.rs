@@ -9,6 +9,9 @@ use crate::guard_git::{GitContext, classify_git};
 use crate::guard_rules::{GuardMatch, GuardVerdict, cap_command, classify_with_context};
 use crate::guard_shell_lex::split_shell_segments_checked;
 use crate::guard_synth::{prefix_rule, skip_prefix_noise};
+use crate::hook_pi_deny_redirs::{
+    preprocess_redirs, strip_segment_redirs, strip_segment_redirs_with_subst,
+};
 
 /// Inspect a shell command line and return the formatted command if refused or carded.
 #[cfg(test)]
@@ -65,7 +68,20 @@ fn classify_line_depth_state(
     ctx: &GitContext<'_>,
     state: &mut LineEvalState,
 ) -> GuardMatch {
-    let parsed = match split_shell_segments_checked(line) {
+    let preprocessed = match preprocess_redirs(line) {
+        Ok(p) => p,
+        Err(reason) => {
+            return GuardMatch {
+                verdict: GuardVerdict::Refuse {
+                    command: cap_command(line),
+                    rule: reason.into(),
+                },
+                argv: Vec::new(),
+                cwd: cwd.to_path_buf(),
+            };
+        }
+    };
+    let parsed = match split_shell_segments_checked(&preprocessed) {
         Ok(p) => p,
         Err(reason) => {
             return GuardMatch {
@@ -113,7 +129,9 @@ fn classify_line_depth_state(
 
     let mut nested_base = state.clone();
     for seg in &parsed.segments {
-        apply_segment_env_mutations(seg, &mut nested_base);
+        if let Ok((cmd, _)) = strip_segment_redirs(seg) {
+            apply_segment_env_mutations(&cmd, &mut nested_base);
+        }
     }
     for sub in &parsed.nested {
         if depth < 4 {
@@ -135,13 +153,30 @@ fn classify_line_depth_state(
                 return refuse_seg(seg, &rule, &eff_cwd);
             }
         }
-        if let Some(code) = interpreter_code(seg)
+        let subst = parsed.subst.get(idx).map_or(&[][..], Vec::as_slice);
+        let plain = parsed.plain_assign.get(idx).map_or(&[][..], Vec::as_slice);
+        let (cmd, here_strings, cmd_subst, cmd_plain) =
+            match strip_segment_redirs_with_subst(seg, subst, plain) {
+                Ok(layout) => layout,
+                Err(rule) => return refuse_seg(seg, rule, &eff_cwd),
+            };
+        if let Some(code) = interpreter_code(&cmd)
             && interpreter_code_names_server(&code)
         {
             return refuse_seg(seg, "server socket or queue write", &eff_cwd);
         }
-        let subst = parsed.subst.get(idx).map_or(&[][..], Vec::as_slice);
-        let m = eval_segment(seg, subst, depth, &mut eff_cwd, ctx, state);
+        if interpreter_here_strings_name_server(&cmd, &here_strings) {
+            return refuse_seg(seg, "server socket or queue write", &eff_cwd);
+        }
+        let m = eval_segment(
+            &cmd,
+            &cmd_subst,
+            &cmd_plain,
+            depth,
+            &mut eff_cwd,
+            ctx,
+            state,
+        );
         if let Some(refused) = consider(m) {
             return refused;
         }
@@ -387,6 +422,31 @@ fn apply_post_unwrap_env_mutations(seg: &[String], prog_idx: usize, state: &mut 
         }
         _ => {}
     }
+}
+
+/// A keyword or `builtin` token that a wrapper unwrapped onto is still
+/// structure; unwrap past it and classify the command it runs.
+fn is_unwrap_noise_word(tok: &str) -> bool {
+    matches!(
+        tok,
+        "{" | "}"
+            | "!"
+            | "if"
+            | "then"
+            | "elif"
+            | "else"
+            | "do"
+            | "while"
+            | "until"
+            | "for"
+            | "case"
+            | "select"
+            | "coproc"
+            | "function"
+            | "builtin"
+            | "["
+            | "[["
+    )
 }
 
 fn apply_segment_env_mutations(seg: &[String], state: &mut LineEvalState) {
@@ -754,32 +814,40 @@ fn expand_git_path_args(
 fn eval_segment(
     seg: &[String],
     subst: &[bool],
+    plain: &[bool],
     depth: usize,
     eff_cwd: &mut PathBuf,
     ctx: &GitContext<'_>,
     state: &mut LineEvalState,
 ) -> GuardMatch {
-    let start = skip_prefix_noise(seg);
-    let i = match unwrap_command(&seg[start..], false, false) {
-        Ok(Unwrapped::Program(idx)) => {
-            let i = start + idx;
-            update_line_state_prefix(&seg[..i], state);
-            i
+    let mut start = 0usize;
+    let i = loop {
+        start += skip_prefix_noise(&seg[start..], &subst[start..]);
+        match unwrap_command(&seg[start..], false, false) {
+            Ok(Unwrapped::Program(idx)) => {
+                let abs = start + idx;
+                update_line_state_prefix(&seg[..abs], state);
+                if !subst.get(abs).copied().unwrap_or(false) && is_unwrap_noise_word(&seg[abs]) {
+                    start = abs + 1;
+                    continue;
+                }
+                break abs;
+            }
+            Ok(Unwrapped::NonExecuting) => {
+                update_line_state_prefix(seg, state);
+                return match prefix_rule(seg, subst, plain, None, state.home_stable) {
+                    Some(rule) => refuse_seg(seg, rule, eff_cwd),
+                    None => GuardMatch {
+                        verdict: GuardVerdict::Allow,
+                        argv: Vec::new(),
+                        cwd: eff_cwd.clone(),
+                    },
+                };
+            }
+            Err(rule) => return refuse_seg(seg, &rule, eff_cwd),
         }
-        Ok(Unwrapped::NonExecuting) => {
-            update_line_state_prefix(seg, state);
-            return match prefix_rule(seg, subst, None, state.home_stable) {
-                Some(rule) => refuse_seg(seg, rule, eff_cwd),
-                None => GuardMatch {
-                    verdict: GuardVerdict::Allow,
-                    argv: Vec::new(),
-                    cwd: eff_cwd.clone(),
-                },
-            };
-        }
-        Err(rule) => return refuse_seg(seg, &rule, eff_cwd),
     };
-    if let Some(rule) = prefix_rule(seg, subst, Some(i), state.home_stable) {
+    if let Some(rule) = prefix_rule(seg, subst, plain, Some(i), state.home_stable) {
         // The shell can turn a variable, substitution or glob into the program
         // word or a wrapper operand after this layer lexed the line, so the
         // guard cannot know which program runs. An expanded `$HOME/` directory
@@ -981,8 +1049,9 @@ fn check_heredoc_target(
     ctx: &GitContext<'_>,
     state: &LineEvalState,
 ) -> Option<GuardMatch> {
-    let idx = program_index(seg)?;
-    let base = seg[idx].rsplit('/').next().unwrap_or(&seg[idx]);
+    let (cmd, _) = strip_segment_redirs(seg).ok()?;
+    let idx = program_index(&cmd)?;
+    let base = cmd[idx].rsplit('/').next().unwrap_or(&cmd[idx]);
     if INTERPRETERS.contains(&base) {
         if heredoc.body.contains("BACKLOT_") {
             return Some(refuse_seg(seg, "touches BACKLOT_* environment", eff_cwd));
@@ -1028,6 +1097,19 @@ fn interpreter_code(seg: &[String]) -> Option<String> {
         }
     }
     None
+}
+
+/// A here-string feeding interpreter code is an inline script the stripped
+/// command tokens no longer show.
+fn interpreter_here_strings_name_server(cmd: &[String], here_strings: &[String]) -> bool {
+    let Some(idx) = program_index(cmd) else {
+        return false;
+    };
+    let base = cmd[idx].rsplit('/').next().unwrap_or(&cmd[idx]);
+    INTERPRETERS.contains(&base)
+        && here_strings
+            .iter()
+            .any(|code| interpreter_code_names_server(code))
 }
 
 /// Interpreter code that writes the person's queue or reaches the core

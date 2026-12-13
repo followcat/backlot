@@ -277,6 +277,17 @@ fn has_disallowed_prefix(prefix: &[String]) -> bool {
 /// Unwrap assignments, wrapper programs (`guard_shell::unwrap_command`), and
 /// `builtin [--]`, failing closed if any unwrapped prefix is disallowed.
 pub(super) fn unwrap_cmd_index(cmd: &[String]) -> Result<Option<usize>, &'static str> {
+    unwrap_cmd_index_with_subst(cmd, &[])
+}
+
+/// Like `unwrap_cmd_index`, but a token with a substitution is live argv even
+/// when it looks like `builtin` or a prefix keyword, so it is returned as the
+/// program for `prefix_rule` to refuse instead of being skipped.
+pub(super) fn unwrap_cmd_index_with_subst(
+    cmd: &[String],
+    subst: &[bool],
+) -> Result<Option<usize>, &'static str> {
+    let synthesized = |i: usize| subst.get(i).copied().unwrap_or(false);
     let mut i = 0usize;
     while i < cmd.len() {
         let rest = &cmd[i..];
@@ -300,10 +311,33 @@ pub(super) fn unwrap_cmd_index(cmd: &[String]) -> Result<Option<usize>, &'static
             tok.as_str(),
             "{" | "!" | "if" | "then" | "elif" | "else" | "do" | "while" | "until"
         ) {
+            if synthesized(i) {
+                return Ok(Some(i));
+            }
             i += 1;
             continue;
         }
         if tok == "coproc" {
+            if synthesized(i) {
+                return Ok(Some(i));
+            }
+            i += 1;
+            if cmd.get(i).is_some_and(|name| is_shell_ident(name))
+                && cmd.get(i + 1).is_some_and(|next| {
+                    matches!(
+                        next.as_str(),
+                        "{" | "if" | "while" | "until" | "for" | "case" | "select" | "[["
+                    )
+                })
+            {
+                i += 1;
+            }
+            continue;
+        }
+        if tok == "function" {
+            if synthesized(i) {
+                return Ok(Some(i));
+            }
             i += 1;
             if cmd.get(i).is_some_and(|name| is_shell_ident(name))
                 && cmd.get(i + 1).is_some_and(|next| {
@@ -318,6 +352,9 @@ pub(super) fn unwrap_cmd_index(cmd: &[String]) -> Result<Option<usize>, &'static
             continue;
         }
         if tok.rsplit('/').next().unwrap_or(tok) == "builtin" {
+            if synthesized(i) {
+                return Ok(Some(i));
+            }
             i += 1;
             if cmd.get(i).map(String::as_str) == Some("--") {
                 i += 1;

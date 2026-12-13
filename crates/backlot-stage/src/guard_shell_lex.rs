@@ -29,6 +29,11 @@ pub(crate) struct ParsedLine {
     /// expands those after the guard has lexed the line, so a literal token
     /// list can hide a separator, a format opener or a program name.
     pub subst: Vec<Vec<bool>>,
+    /// Per segment, per argument: true when the token is shaped like a
+    /// `NAME=value` assignment and no substitution or quote appeared before
+    /// the `=`. Only such a token is lexically an assignment word the shell
+    /// never field-splits; an expansion before the `=` makes it an operand.
+    pub plain_assign: Vec<Vec<bool>>,
     /// Separator directly joining `segments[i]` to `segments[i + 1]`.
     pub seps: Vec<SegSep>,
     /// True if any unquoted `(` or `)` grouping token appeared.
@@ -53,9 +58,12 @@ pub(crate) fn split_shell_segments_checked(line: &str) -> Result<ParsedLine, &'s
     let mut pending_heredocs = Vec::new();
     let mut seg = Vec::new();
     let mut seg_subst = Vec::new();
+    let mut seg_plain = Vec::new();
+    let mut plain_assign = Vec::new();
     let mut pipe_id = 0usize;
     let mut word = String::new();
     let mut word_subst = false;
+    let mut word_plain = true;
     let mut has_word = false;
     let mut in_single = false;
     let mut in_double = false;
@@ -66,10 +74,14 @@ pub(crate) fn split_shell_segments_checked(line: &str) -> Result<ParsedLine, &'s
                       word: &mut String,
                       has_word: &mut bool,
                       word_subst: &mut bool,
-                      seg_subst: &mut Vec<bool>| {
+                      seg_subst: &mut Vec<bool>,
+                      word_plain: &mut bool,
+                      seg_plain: &mut Vec<bool>| {
         if *has_word {
             seg.push(std::mem::take(word));
             seg_subst.push(std::mem::take(word_subst));
+            seg_plain.push(*word_plain);
+            *word_plain = true;
             *has_word = false;
         }
     };
@@ -80,6 +92,8 @@ pub(crate) fn split_shell_segments_checked(line: &str) -> Result<ParsedLine, &'s
                      pipe_ids: &mut Vec<usize>,
                      seg: &mut Vec<String>,
                      seg_subst: &mut Vec<bool>,
+                     seg_plain: &mut Vec<bool>,
+                     plain_assign: &mut Vec<Vec<bool>>,
                      pid: usize| {
         if !seg.is_empty() {
             if !segs.is_empty() {
@@ -88,6 +102,7 @@ pub(crate) fn split_shell_segments_checked(line: &str) -> Result<ParsedLine, &'s
             *pending_sep = None;
             segs.push(std::mem::take(seg));
             subst.push(std::mem::take(seg_subst));
+            plain_assign.push(std::mem::take(seg_plain));
             pipe_ids.push(pid);
         }
     };
@@ -121,6 +136,9 @@ pub(crate) fn split_shell_segments_checked(line: &str) -> Result<ParsedLine, &'s
             let sub = read_cmd_subst(&mut chars)?;
             nested.push(sub);
             word_subst = true;
+            if !word.contains('=') {
+                word_plain = false;
+            }
             has_word = true;
             continue;
         }
@@ -129,6 +147,9 @@ pub(crate) fn split_shell_segments_checked(line: &str) -> Result<ParsedLine, &'s
             let sub = read_cmd_subst(&mut chars)?;
             nested.push(sub);
             word_subst = true;
+            if !word.contains('=') {
+                word_plain = false;
+            }
             has_word = true;
             continue;
         }
@@ -136,6 +157,9 @@ pub(crate) fn split_shell_segments_checked(line: &str) -> Result<ParsedLine, &'s
             let sub = read_backtick(&mut chars)?;
             nested.push(sub);
             word_subst = true;
+            if !word.contains('=') {
+                word_plain = false;
+            }
             has_word = true;
             continue;
         }
@@ -164,6 +188,8 @@ pub(crate) fn split_shell_segments_checked(line: &str) -> Result<ParsedLine, &'s
                         &mut has_word,
                         &mut word_subst,
                         &mut seg_subst,
+                        &mut word_plain,
+                        &mut seg_plain,
                     );
                 }
                 let (strip_tabs, delim, quoted) = read_heredoc_spec(&mut chars)?;
@@ -189,10 +215,16 @@ pub(crate) fn split_shell_segments_checked(line: &str) -> Result<ParsedLine, &'s
             '\'' => {
                 in_single = true;
                 has_word = true;
+                if !word.contains('=') {
+                    word_plain = false;
+                }
             }
             '"' => {
                 in_double = true;
                 has_word = true;
+                if !word.contains('=') {
+                    word_plain = false;
+                }
             }
             '\\' => escape = true,
             '\n' => {
@@ -202,6 +234,8 @@ pub(crate) fn split_shell_segments_checked(line: &str) -> Result<ParsedLine, &'s
                     &mut has_word,
                     &mut word_subst,
                     &mut seg_subst,
+                    &mut word_plain,
+                    &mut seg_plain,
                 );
                 flush_seg(
                     &mut segs,
@@ -211,6 +245,8 @@ pub(crate) fn split_shell_segments_checked(line: &str) -> Result<ParsedLine, &'s
                     &mut pipe_ids,
                     &mut seg,
                     &mut seg_subst,
+                    &mut seg_plain,
+                    &mut plain_assign,
                     pipe_id,
                 );
                 note_sep(&mut pending_sep, SegSep::Other);
@@ -231,6 +267,8 @@ pub(crate) fn split_shell_segments_checked(line: &str) -> Result<ParsedLine, &'s
                     &mut has_word,
                     &mut word_subst,
                     &mut seg_subst,
+                    &mut word_plain,
+                    &mut seg_plain,
                 );
                 flush_seg(
                     &mut segs,
@@ -240,6 +278,8 @@ pub(crate) fn split_shell_segments_checked(line: &str) -> Result<ParsedLine, &'s
                     &mut pipe_ids,
                     &mut seg,
                     &mut seg_subst,
+                    &mut seg_plain,
+                    &mut plain_assign,
                     pipe_id,
                 );
                 note_sep(&mut pending_sep, SegSep::Other);
@@ -253,6 +293,8 @@ pub(crate) fn split_shell_segments_checked(line: &str) -> Result<ParsedLine, &'s
                     &mut has_word,
                     &mut word_subst,
                     &mut seg_subst,
+                    &mut word_plain,
+                    &mut seg_plain,
                 );
                 flush_seg(
                     &mut segs,
@@ -262,6 +304,8 @@ pub(crate) fn split_shell_segments_checked(line: &str) -> Result<ParsedLine, &'s
                     &mut pipe_ids,
                     &mut seg,
                     &mut seg_subst,
+                    &mut seg_plain,
+                    &mut plain_assign,
                     pipe_id,
                 );
                 note_sep(&mut pending_sep, SegSep::Other);
@@ -288,6 +332,8 @@ pub(crate) fn split_shell_segments_checked(line: &str) -> Result<ParsedLine, &'s
                     &mut has_word,
                     &mut word_subst,
                     &mut seg_subst,
+                    &mut word_plain,
+                    &mut seg_plain,
                 );
                 flush_seg(
                     &mut segs,
@@ -297,6 +343,8 @@ pub(crate) fn split_shell_segments_checked(line: &str) -> Result<ParsedLine, &'s
                     &mut pipe_ids,
                     &mut seg,
                     &mut seg_subst,
+                    &mut seg_plain,
+                    &mut plain_assign,
                     pipe_id,
                 );
                 note_sep(&mut pending_sep, sep);
@@ -311,6 +359,8 @@ pub(crate) fn split_shell_segments_checked(line: &str) -> Result<ParsedLine, &'s
                     &mut has_word,
                     &mut word_subst,
                     &mut seg_subst,
+                    &mut word_plain,
+                    &mut seg_plain,
                 );
             }
             _ => {
@@ -328,6 +378,8 @@ pub(crate) fn split_shell_segments_checked(line: &str) -> Result<ParsedLine, &'s
         &mut has_word,
         &mut word_subst,
         &mut seg_subst,
+        &mut word_plain,
+        &mut seg_plain,
     );
     flush_seg(
         &mut segs,
@@ -337,11 +389,14 @@ pub(crate) fn split_shell_segments_checked(line: &str) -> Result<ParsedLine, &'s
         &mut pipe_ids,
         &mut seg,
         &mut seg_subst,
+        &mut seg_plain,
+        &mut plain_assign,
         pipe_id,
     );
     Ok(ParsedLine {
         segments: segs,
         subst,
+        plain_assign,
         seps,
         has_group,
         backgrounded,

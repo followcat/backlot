@@ -5,6 +5,7 @@
 //! become a different program word or a wrapper operand. Both layers inspect
 //! the whole unwrapped command prefix, not only the final program word.
 
+use crate::guard_shell_lex::split_shell_segments_checked;
 use crate::hook_pi_deny_redirs::{is_standalone_write_redir, split_fd_op, split_redir};
 
 /// Rule reported when a prefix word can become a different command.
@@ -23,6 +24,7 @@ const PREFIX_KEYWORDS: &[&str] = &[
 pub(crate) fn prefix_rule(
     tokens: &[String],
     subst: &[bool],
+    plain_assign: &[bool],
     program: Option<usize>,
     home_stable: bool,
 ) -> Option<&'static str> {
@@ -31,19 +33,27 @@ pub(crate) fn prefix_rule(
     let mut seen_wrapper = false;
     for (i, tok) in tokens.iter().enumerate().take(end + 1) {
         let tok = tok.as_str();
-        if is_skipped_prefix_word(tok) {
+        if !seen_wrapper && is_env_assignment(tok) && is_plain_assign(plain_assign, i) {
+            // Only a lexically plain assignment word is exempt from field
+            // splitting; an assignment after a wrapper is an operand, and a
+            // substitution or quote before the `=` makes it one too.
             continue;
         }
-        if is_env_assignment(tok) && !seen_wrapper {
-            // A shell assignment word undergoes no field splitting or pathname
-            // expansion, so its value cannot become a program word. After a
-            // wrapper token, the same shape is an operand the shell does split.
+        if subst.get(i).copied().unwrap_or(false) {
+            // An expansion in this word becomes an argv element after the
+            // guard lexed the line, including an assignment name or a prefix
+            // keyword the unwrappers would otherwise skip.
+            return Some(SYNTHESIZED_RULE);
+        }
+        if is_group_word(tok) {
+            // A bare `{`/`}` is compound structure, not brace expansion, even
+            // after a named `coproc` or a wrapper word.
+            continue;
+        }
+        if !seen_wrapper && is_skipped_prefix_word(tok) {
             continue;
         }
         seen_wrapper = true;
-        if subst.get(i).copied().unwrap_or(false) {
-            return Some(SYNTHESIZED_RULE);
-        }
         if tok.contains(['$', '`']) {
             if !is_safe_home_word(tok, home_stable) {
                 return Some(SYNTHESIZED_RULE);
@@ -57,23 +67,53 @@ pub(crate) fn prefix_rule(
     None
 }
 
-/// Whether every `HOME` mention in the raw command line is a `$HOME` or
-/// `${HOME}` expansion. An assignment (`HOME=`, `HOME+=`), an `export`/`unset`
-/// `/read`/`printf -v` target or any bare mention could make the shell expand
-/// another value, so a `$HOME/...` prefix is then not trusted (fail-closed).
+fn is_plain_assign(plain_assign: &[bool], i: usize) -> bool {
+    plain_assign.get(i).copied().unwrap_or(false)
+}
+
+/// Whether every `HOME` mention in the command line is a `$HOME` or
+/// `${HOME}` expansion. An assignment (`HOME=`, `HOME+=`), a quoted splice,
+/// a line continuation, an `export`/`unset`/`read`/`printf -v` target or any
+/// bare mention could make the shell expand another value, so a `$HOME/...`
+/// prefix is then not trusted (fail-closed). The lexer removes quotes and
+/// line continuations, so `'HO'ME=` and `H\<newline>OME=` are seen as the
+/// assignments they are.
 pub(crate) fn home_stable(cmd: &str) -> bool {
-    for word in cmd
-        .split(|c: char| c.is_whitespace() || matches!(c, ';' | '|' | '&' | '(' | ')' | '<' | '>'))
-    {
-        let word = word.trim_matches(['"', '\'']);
-        let Some((name, _)) = word.split_once('=') else {
-            continue;
-        };
-        if name.strip_suffix('+').unwrap_or(name) == "HOME" {
-            return false;
-        }
+    home_stable_depth(cmd, 0)
+}
+
+fn home_stable_depth(cmd: &str, depth: usize) -> bool {
+    if depth > 4 {
+        return false;
     }
-    let mut rest = cmd;
+    let Ok(parsed) = split_shell_segments_checked(cmd) else {
+        return false;
+    };
+    if !parsed
+        .segments
+        .iter()
+        .flatten()
+        .all(|tok| home_token_stable(tok))
+    {
+        return false;
+    }
+    parsed
+        .nested
+        .iter()
+        .all(|nest| home_stable_depth(nest, depth + 1))
+}
+
+fn home_token_stable(tok: &str) -> bool {
+    let base = tok.rsplit('/').next().unwrap_or(tok);
+    if is_mutating_builtin(base) {
+        return false;
+    }
+    if let Some((name, _)) = tok.split_once('=')
+        && name.strip_suffix('+').unwrap_or(name) == "HOME"
+    {
+        return false;
+    }
+    let mut rest = tok;
     while let Some(pos) = rest.find("HOME") {
         let head = &rest[..pos];
         if !(head.ends_with('$') || head.ends_with("${")) {
@@ -84,9 +124,37 @@ pub(crate) fn home_stable(cmd: &str) -> bool {
     true
 }
 
+/// Builtins that can write a variable other than by a literal `HOME=` word:
+/// quote splicing, indirect names (`"$a$b"`), `read`, `printf -v`, `eval` or
+/// sourced code. A line that names any of them no longer trusts `$HOME`
+/// (fail-closed: a token in argument position counts too).
+fn is_mutating_builtin(base: &str) -> bool {
+    matches!(
+        base,
+        "export"
+            | "declare"
+            | "typeset"
+            | "local"
+            | "readonly"
+            | "unset"
+            | "read"
+            | "printf"
+            | "eval"
+            | "source"
+            | "."
+            | "mapfile"
+            | "readarray"
+            | "getopts"
+    )
+}
+
 /// Words the unwrapper treats as structure and that carry no expansion.
 fn is_skipped_prefix_word(tok: &str) -> bool {
     PREFIX_KEYWORDS.contains(&tok) || matches!(tok, "[" | "[[") || is_literal_brace_word(tok)
+}
+
+fn is_group_word(tok: &str) -> bool {
+    matches!(tok, "{" | "}" | "[" | "[[" | "]")
 }
 
 fn is_env_assignment(tok: &str) -> bool {
@@ -129,7 +197,11 @@ fn is_safe_home_word(tok: &str, home_stable: bool) -> bool {
             None => return false,
         },
     };
-    (rest.is_empty() || rest.starts_with('/'))
+    // A bare `$HOME` or `$HOME/` expansion has no literal base name: after
+    // `unset HOME` it becomes no word or a directory argument, shifting the
+    // real program past the unwrapper. Only a literal base name is trusted.
+    rest.starts_with('/')
+        && !rest.ends_with('/')
         && !rest.contains(['$', '`', '*', '?', '[', ']', '{', '}'])
 }
 
@@ -145,13 +217,31 @@ fn is_env_name(name: &str) -> bool {
 /// Index of the first program word after leading keywords and redirections.
 /// The `pi` layer already strips these; `agy` needs the same program word so
 /// `</dev/null tmux …`, `! tmux …` and `{ tmux …; }` cannot evade the rules.
-pub(crate) fn skip_prefix_noise(seg: &[String]) -> usize {
+pub(crate) fn skip_prefix_noise(seg: &[String], subst: &[bool]) -> usize {
     let mut i = 0usize;
     while i < seg.len() {
+        if subst.get(i).copied().unwrap_or(false) {
+            // A synthesized keyword or `builtin` is live argv, not structure.
+            break;
+        }
         let tok = seg[i].as_str();
         if tok == "builtin" {
             i += 1;
             if seg.get(i).map(String::as_str) == Some("--") {
+                i += 1;
+            }
+            continue;
+        }
+        if tok == "coproc" {
+            i += 1;
+            if named_compound(seg, i) {
+                i += 1;
+            }
+            continue;
+        }
+        if tok == "function" {
+            i += 1;
+            if named_compound(seg, i) {
                 i += 1;
             }
             continue;
@@ -168,6 +258,26 @@ pub(crate) fn skip_prefix_noise(seg: &[String]) -> usize {
         break;
     }
     i
+}
+
+/// True when `seg[i]` names a compound command and `seg[i + 1]` starts its body.
+fn named_compound(seg: &[String], i: usize) -> bool {
+    seg.get(i).is_some_and(|name| is_shell_ident(name))
+        && seg.get(i + 1).is_some_and(|next| {
+            matches!(
+                next.as_str(),
+                "{" | "if" | "while" | "until" | "for" | "case" | "select" | "[[" | "("
+            )
+        })
+}
+
+fn is_shell_ident(s: &str) -> bool {
+    let mut chars = s.chars();
+    let Some(first) = chars.next() else {
+        return false;
+    };
+    (first.is_ascii_alphabetic() || first == '_')
+        && chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
 }
 
 /// Words consumed by a leading redirection: the operator and its target when
