@@ -859,3 +859,7 @@ pub(crate) fn first_file_machine(
     driver.write_file(&file, format!("{line}\n").as_bytes())?;
     Ok(file.to_string_lossy().into_owned())
 }
+
+#[cfg(test)]
+#[path = "prompts_audit_tests.rs"]
+mod prompts_audit_tests;
