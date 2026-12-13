@@ -509,3 +509,6 @@ fn a_merge_card_for_an_unrecorded_repository_is_not_proposed() {
             if output_tail.contains("not a recorded remote")
     )));
 }
+
+#[path = "outward_card_bind_tests.rs"]
+mod bind_tests;

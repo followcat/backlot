@@ -739,7 +739,7 @@ pub(crate) fn run_in_with_stdin(
             GuardVerdict::Card { command, rule } => {
                 let _ = record_verdict(
                     env,
-                    &m.cwd,
+                    &m.spawn_cwd,
                     &command,
                     &m.argv,
                     Some(&rule),
@@ -753,7 +753,7 @@ pub(crate) fn run_in_with_stdin(
             GuardVerdict::RemoteCard { hosts, command } => {
                 let _ = record_verdict_with_hosts(
                     env,
-                    &m.cwd,
+                    &m.spawn_cwd,
                     &command,
                     &m.argv,
                     Some("remote connection"),
@@ -770,7 +770,7 @@ pub(crate) fn run_in_with_stdin(
             GuardVerdict::Refuse { command, rule } => {
                 let stop_rule = record_verdict_counted(
                     env,
-                    &m.cwd,
+                    &m.spawn_cwd,
                     &command,
                     &m.argv,
                     Some(&rule),

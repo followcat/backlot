@@ -5,7 +5,9 @@
 use std::path::{Component, Path, PathBuf};
 
 use crate::cli::Env;
-use crate::guard_git_env::{effective_cwd, normalize_resolve, path_inside, run_real_git};
+use crate::guard_git_env::{
+    effective_cwd, has_git_override, normalize_resolve, path_inside, run_real_git,
+};
 use crate::guard_git_parse::parse_git_invocation;
 
 /// The role's own cwd: the process cwd when it already sits inside the work
@@ -100,6 +102,14 @@ pub(crate) fn effective_from_argv(argv: &[String], request_cwd: &Path) -> PathBu
     effective_cwd(request_cwd, &parsed.c_dirs)
 }
 
+/// The two directories a recorded outward command names: where it spawns
+/// (the request cwd) and where it targets (after `git -C`). They stay apart
+/// so a relative `-C repo` is applied once, when the argv runs, and never
+/// again when a card re-resolves the target.
+pub(crate) fn spawn_and_target(cwd: &Path, argv: &[String]) -> (PathBuf, PathBuf) {
+    (cwd.to_path_buf(), effective_from_argv(argv, cwd))
+}
+
 fn member_leaf(path: &str) -> String {
     Path::new(path)
         .file_name()
@@ -119,7 +129,10 @@ pub(crate) fn repo_label(repo_top: &str, members: &[String]) -> String {
 }
 
 /// Refuse an outward git/gh request whose effective directory is not in a
-/// repository. Workspace refusals teach both valid member-selecting forms.
+/// repository, keeping three outcomes apart: a missing target, a directory
+/// that is not in a repository, and a git that cannot be probed. Workspace
+/// refusals teach both valid member-selecting forms. The same wording is
+/// used for hub and machine (`--machine`) checks.
 pub(crate) fn ensure_outward_repo(
     argv0: &str,
     effective: &Path,
@@ -134,10 +147,21 @@ pub(crate) fn ensure_outward_repo(
     if name != "git" && name != "gh" {
         return Ok(());
     }
-    if let Some((0, _, _)) =
-        run_real_git(&["rev-parse", "--show-toplevel"], effective, env, role_dir)
-    {
-        return Ok(());
+    // A machine studio's target is a remote path the hub cannot stat; git's
+    // own "cannot change to" error is the missing-target signal there.
+    if !has_git_override() && !effective.is_dir() {
+        return Err(missing_target(effective));
+    }
+    match run_real_git(&["rev-parse", "--show-toplevel"], effective, env, role_dir) {
+        Some((0, _, _)) => return Ok(()),
+        Some((_, _, stderr)) if looks_missing(&stderr) => return Err(missing_target(effective)),
+        Some(_) => {}
+        None => {
+            return Err(format!(
+                "cannot check outward target '{}': git is unavailable; re-run with an existing repository path",
+                effective.display()
+            ));
+        }
     }
     let mut msg = format!(
         "outward directory '{}' is not inside a git repository",
@@ -152,3 +176,20 @@ pub(crate) fn ensure_outward_repo(
     }
     Err(msg)
 }
+
+fn missing_target(effective: &Path) -> String {
+    format!(
+        "outward target directory '{}' does not exist; re-run with an existing repository or member directory",
+        effective.display()
+    )
+}
+
+/// Git reports a cwd it could not enter this way (local and remote alike).
+fn looks_missing(stderr: &str) -> bool {
+    let s = stderr.to_ascii_lowercase();
+    s.contains("cannot change to") || s.contains("no such file or directory")
+}
+
+#[cfg(test)]
+#[path = "hcard_outward_cwd_tests.rs"]
+mod tests;

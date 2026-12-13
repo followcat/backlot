@@ -17,13 +17,13 @@ use crate::cli::Fail;
 use crate::daemon::Stage;
 use crate::guard_git::GitContext;
 use crate::guard_git_env::{
-    has_git_override, machine_git_override, normalize_resolve, path_inside, run_real_git,
-    with_git_override,
+    has_git_override, machine_git_override, normalize_resolve, path_inside, with_git_override,
 };
 use crate::guard_prep::{find_real_binary, studio_role_dir};
 use crate::guard_rules::{GuardVerdict, classify_with_context};
 use crate::hcard::Step;
 use crate::hcard_outward::{outward_stale, outward_work_roots};
+use crate::hcard_outward_cwd::{effective_from_argv, ensure_outward_repo};
 use crate::hcard_outward_env::{
     cap_tail, finish_reason, github_credential_fallback, person_exec_env, record_outward_completed,
     stage_probe_env, write_outward_log,
@@ -171,6 +171,7 @@ fn prepare_outward_exec(
         source_seq,
         argv,
         cwd: cwd_str,
+        remote_url,
         ..
     } = &card.action
     else {
@@ -199,7 +200,7 @@ fn prepare_outward_exec(
     if cfg.machine.is_none() {
         if !cwd.is_dir() {
             return Err(PrepErr::Fail(format!(
-                "outward cwd does not exist: {}",
+                "outward request directory '{}' does not exist; re-run from an existing directory",
                 cwd.display()
             )));
         }
@@ -213,6 +214,21 @@ fn prepare_outward_exec(
     if !path_inside(&norm_cwd, std::slice::from_ref(&norm_work)) {
         return Err(PrepErr::Fail("outward cwd outside role work area".into()));
     }
+    // Where the argv spawns and where its `-C` sends it stay distinct: the
+    // card runs its own argv once, and the target is resolved once here.
+    let norm_eff = normalize_resolve(cwd, &effective_from_argv(argv, cwd));
+    if !path_inside(&norm_eff, std::slice::from_ref(&norm_work)) {
+        return Err(PrepErr::Fail(
+            "outward target directory outside role work area".into(),
+        ));
+    }
+    ensure_outward_repo(bin_name, &norm_eff, &cfg.members, &clean_probe, None)
+        .map_err(PrepErr::Fail)?;
+    // Bind the approved card to the repository it named: a remote URL or a
+    // pushurl that moved since proposal makes the card stale, never a push.
+    let bind_ctx = GitContext::bare(&cfg.push, &norm_eff, &clean_probe);
+    crate::hcard_outward_bind::execution_drift(argv, remote_url, &norm_eff, &bind_ctx)
+        .map_err(PrepErr::Stale)?;
     let ctx = GitContext {
         work_area: Some(&work_area),
         repo_root: Some(&repo_root),
@@ -235,27 +251,6 @@ fn prepare_outward_exec(
         GuardVerdict::Refuse { rule, .. } => {
             return Err(PrepErr::Fail(format!(
                 "outward command refused by policy ({rule})"
-            )));
-        }
-    }
-    let norm_eff = normalize_resolve(cwd, &matched.cwd);
-    if !path_inside(&norm_eff, std::slice::from_ref(&norm_work)) {
-        return Err(PrepErr::Fail(
-            "outward target directory outside role work area".into(),
-        ));
-    }
-    if cfg.machine.is_some() {
-        let ok = run_real_git(
-            &["rev-parse", "--show-toplevel"],
-            &norm_eff,
-            &clean_probe,
-            None,
-        )
-        .is_some_and(|(c, _, _)| c == 0);
-        if !ok {
-            return Err(PrepErr::Fail(format!(
-                "outward target directory is not inside a git repository: {}",
-                norm_eff.display()
             )));
         }
     }

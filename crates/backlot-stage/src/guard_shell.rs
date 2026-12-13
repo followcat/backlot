@@ -76,7 +76,8 @@ fn classify_line_depth_state(
                     rule: reason.into(),
                 },
                 argv: Vec::new(),
-                cwd: cwd.to_path_buf(),
+                spawn_cwd: cwd.to_path_buf(),
+                effective_cwd: cwd.to_path_buf(),
             };
         }
     };
@@ -89,7 +90,8 @@ fn classify_line_depth_state(
                     rule: reason.into(),
                 },
                 argv: Vec::new(),
-                cwd: cwd.to_path_buf(),
+                spawn_cwd: cwd.to_path_buf(),
+                effective_cwd: cwd.to_path_buf(),
             };
         }
     };
@@ -142,7 +144,8 @@ fn classify_line_depth_state(
                 rule: "command nesting too deep".into(),
             },
             argv: Vec::new(),
-            cwd: eff_cwd,
+            spawn_cwd: eff_cwd.clone(),
+            effective_cwd: eff_cwd,
         };
     }
     for sub in &parsed.nested {
@@ -235,7 +238,8 @@ fn classify_line_depth_state(
     best_card.unwrap_or(GuardMatch {
         verdict: GuardVerdict::Allow,
         argv: Vec::new(),
-        cwd: eff_cwd,
+        spawn_cwd: eff_cwd.clone(),
+        effective_cwd: eff_cwd,
     })
 }
 
@@ -878,7 +882,8 @@ fn eval_segment(
                     None => GuardMatch {
                         verdict: GuardVerdict::Allow,
                         argv: Vec::new(),
-                        cwd: eff_cwd.clone(),
+                        spawn_cwd: eff_cwd.clone(),
+                        effective_cwd: eff_cwd.clone(),
                     },
                 };
             }
@@ -896,7 +901,8 @@ fn eval_segment(
         return GuardMatch {
             verdict: GuardVerdict::Allow,
             argv: Vec::new(),
-            cwd: eff_cwd.clone(),
+            spawn_cwd: eff_cwd.clone(),
+            effective_cwd: eff_cwd.clone(),
         };
     };
     let base = cmd.rsplit('/').next().unwrap_or(cmd);
@@ -932,7 +938,8 @@ fn eval_segment(
         return GuardMatch {
             verdict: GuardVerdict::Allow,
             argv: Vec::new(),
-            cwd: eff_cwd.clone(),
+            spawn_cwd: eff_cwd.clone(),
+            effective_cwd: eff_cwd.clone(),
         };
     }
     match base {
@@ -962,7 +969,8 @@ fn eval_segment(
             GuardMatch {
                 verdict,
                 argv,
-                cwd: cwd_used,
+                spawn_cwd: eff_cwd.clone(),
+                effective_cwd: cwd_used,
             }
         }
         _ => {
@@ -993,7 +1001,8 @@ fn eval_nested_shell(
         ShellScript::None => GuardMatch {
             verdict: GuardVerdict::Allow,
             argv: Vec::new(),
-            cwd: eff_cwd.to_path_buf(),
+            spawn_cwd: eff_cwd.to_path_buf(),
+            effective_cwd: eff_cwd.to_path_buf(),
         },
         ShellScript::Unsupported => {
             let rule = if depth >= 4 {
@@ -1102,7 +1111,8 @@ fn refuse_seg(seg: &[String], rule: &str, cwd: &Path) -> GuardMatch {
             rule: rule.into(),
         },
         argv: seg.to_vec(),
-        cwd: cwd.to_path_buf(),
+        spawn_cwd: cwd.to_path_buf(),
+        effective_cwd: cwd.to_path_buf(),
     }
 }
 

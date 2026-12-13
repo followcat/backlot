@@ -92,6 +92,7 @@ mod hcard;
 mod hcard_cast;
 mod hcard_new;
 mod hcard_outward;
+mod hcard_outward_bind;
 mod hcard_outward_cwd;
 mod hcard_outward_env;
 mod hcard_outward_exec;
