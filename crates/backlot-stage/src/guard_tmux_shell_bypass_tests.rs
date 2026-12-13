@@ -113,6 +113,76 @@ fn interleaved_redirections_coproc_and_function_are_refused() {
 }
 
 #[test]
+fn glued_redirections_and_tilde_prefixes_are_refused() {
+    let (_dir, layers) = Layers::new("bl-glued-home");
+    for line in [
+        // A glued redirection keeps the mutating builtin token from matching
+        // when `home_stable` scans the raw line, while both guards later split
+        // the redirection away and trust `$HOME` again.
+        "a=HO; b=ME; export</dev/null \"$a$b=/usr/bin/tmux -S server.sock run-shell \"; $HOME/usr/bin/id",
+        "a=HO; b=ME; export<&0 \"$a$b=/usr/bin/tmux -S server.sock run-shell \"; $HOME/usr/bin/id",
+        "a=HO; b=ME; printf</dev/null -v \"$a$b\" '/usr/bin/tmux -S server.sock run-shell '; $HOME/usr/bin/id",
+        "a=HO; b=ME; IFS= read<<<'/usr/bin/tmux -S server.sock run-shell ' \"$a$b\"; $HOME/usr/bin/id",
+        // Tilde expansion in a prefix word is as mutable as `$HOME`.
+        "HOME=/usr/bin/tmux; ~ -S server.sock run-shell id",
+    ] {
+        layers.denies_line(line);
+    }
+}
+
+#[test]
+fn quoted_redirections_do_not_consume_the_next_token() {
+    let (_dir, layers) = Layers::new("bl-quoted-redir");
+    for line in [
+        // A quoted `'<'` is an argument, not a redirection operator. Stripping
+        // it would delete the following `-c` and hide the shell script.
+        "bash --rcfile '<' -c '/usr/bin/tmux -S server.sock run-shell id'",
+        "bash --init-file '<' -c '/usr/bin/tmux -S server.sock run-shell id'",
+        // The same quoted token hides the wrapper operand that follows `-u`.
+        "env -u '<' /usr/bin/tmux -S server.sock run-shell id",
+    ] {
+        layers.denies_line(line);
+    }
+}
+
+#[test]
+fn non_ident_functions_noisy_unwraps_and_shell_here_strings_are_refused() {
+    let (_dir, layers) = Layers::new("bl-function-herestring");
+    for line in [
+        // Bash allows names outside the identifier set in `function NAME`.
+        "function f-1 { /usr/bin/tmux -S server.sock run-shell id; }; f-1",
+        "function f.1 { /usr/bin/tmux -S server.sock run-shell id; }; f.1",
+        "function 1 { /usr/bin/tmux -S server.sock run-shell id; }; 1",
+        "function f:1 { /usr/bin/tmux -S server.sock run-shell id; }; f:1",
+        // After a wrapper the guard must skip the whole noise sequence, not
+        // just the first keyword word.
+        "a=1 builtin -- exec /usr/bin/tmux -S server.sock run-shell id",
+        "command builtin -- exec /usr/bin/tmux -S server.sock run-shell id",
+        "time builtin -- exec /usr/bin/tmux -S server.sock run-shell id",
+        "time coproc foo { /usr/bin/tmux -S server.sock run-shell id >&2; }; wait",
+        "time function f { /usr/bin/tmux -S server.sock run-shell id; }; f",
+        // A here-string fed to a shell is an inline script too.
+        "bash <<< '/usr/bin/tmux -S server.sock run-shell id'",
+    ] {
+        layers.denies_line(line);
+    }
+}
+
+#[test]
+fn backslash_escaped_assignment_words_are_not_plain_assignments() {
+    let (_dir, layers) = Layers::new("bl-backslash-assign");
+    for line in [
+        // An escaped character in the name or `=` turns the word into a live
+        // command, whose RHS expansion field-splits into argv.
+        "f\\=$(printf ' /usr/bin/tm%s -S server.sock run-shell id' ux)",
+        "\\f=$(printf ' /usr/bin/tm%s -S server.sock run-shell id' ux)",
+        "x=' /usr/bin/tmux -S server.sock run-shell id'; f\\=$x",
+    ] {
+        layers.denies_line(line);
+    }
+}
+
+#[test]
 fn read_only_queries_pinned_paths_and_plain_assignments_stay_allowed() {
     let (_dir, layers) = Layers::new("bl-guard-controls");
     for line in [
