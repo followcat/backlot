@@ -201,6 +201,23 @@ fn home_prefixed_program_words_stay_allowed() {
 }
 
 #[test]
+fn reassigned_home_and_env_operands_are_refused_by_both_layers() {
+    let (_dir, layers) = Layers::new("bl-home-reassign");
+    for line in [
+        // An assignment earlier on the line makes `$HOME` expand into the
+        // control words themselves.
+        "HOME='/usr/bin/tmux -S server.sock run-shell '; $HOME/usr/bin/id",
+        "HOME='/usr/bin/tmux -S server.sock source-file '; ${HOME}/home/user/p.conf",
+        // `a=...` after `env` is an operand the shell word-splits, not a
+        // non-splitting assignment word.
+        "env a=$(printf '1 /usr/bin/tmux -S server.sock run-shell') id",
+        "v='1 /usr/bin/tmux -S server.sock run-shell'; env a=$v id",
+    ] {
+        layers.denies_line(line);
+    }
+}
+
+#[test]
 fn plain_assignment_words_keep_their_substitutions() {
     let (_dir, layers) = Layers::new("bl-assignment-subst");
     for line in ["sha=$(git rev-parse HEAD)", "files=$(rg -l needle)"] {

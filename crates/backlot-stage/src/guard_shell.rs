@@ -42,6 +42,7 @@ fn classify_line_depth(line: &str, depth: usize, cwd: &Path, ctx: &GitContext<'_
     let mut state = LineEvalState {
         allow_role_scratch: true,
         allow_tmpdir: true,
+        home_stable: true,
         pending_init_dirs: ctx.pending_init_dirs.clone(),
     };
     classify_line_depth_state(line, depth, cwd, ctx, &mut state)
@@ -51,6 +52,9 @@ fn classify_line_depth(line: &str, depth: usize, cwd: &Path, ctx: &GitContext<'_
 struct LineEvalState {
     allow_role_scratch: bool,
     allow_tmpdir: bool,
+    /// `HOME` is never assigned or mentioned bare anywhere in this line (or
+    /// an enclosing one), so a `$HOME/...` prefix expands to the home path.
+    home_stable: bool,
     pending_init_dirs: Vec<(PathBuf, PathBuf)>,
 }
 
@@ -77,6 +81,7 @@ fn classify_line_depth_state(
 
     let mut eff_cwd = cwd.to_path_buf();
     let mut best_card: Option<GuardMatch> = None;
+    state.home_stable = state.home_stable && crate::guard_synth::home_stable(line);
 
     let mut consider = |m: GuardMatch| -> Option<GuardMatch> {
         match &m.verdict {
@@ -763,7 +768,7 @@ fn eval_segment(
         }
         Ok(Unwrapped::NonExecuting) => {
             update_line_state_prefix(seg, state);
-            return match prefix_rule(seg, subst, None) {
+            return match prefix_rule(seg, subst, None, state.home_stable) {
                 Some(rule) => refuse_seg(seg, rule, eff_cwd),
                 None => GuardMatch {
                     verdict: GuardVerdict::Allow,
@@ -774,7 +779,7 @@ fn eval_segment(
         }
         Err(rule) => return refuse_seg(seg, &rule, eff_cwd),
     };
-    if let Some(rule) = prefix_rule(seg, subst, Some(i)) {
+    if let Some(rule) = prefix_rule(seg, subst, Some(i), state.home_stable) {
         // The shell can turn a variable, substitution or glob into the program
         // word or a wrapper operand after this layer lexed the line, so the
         // guard cannot know which program runs. An expanded `$HOME/` directory

@@ -17,29 +17,35 @@ const PREFIX_KEYWORDS: &[&str] = &[
 
 /// Refuse when any token up to and including `program` can synthesize a name.
 /// `program` is `None` when the unwrapper found no program word, for example a
-/// wrapper whose only operand is a substitution.
+/// wrapper whose only operand is a substitution. `home_stable` is the line-wide
+/// check that `HOME` is never assigned, so only an unmutated `$HOME/...`
+/// prefix is trusted.
 pub(crate) fn prefix_rule(
     tokens: &[String],
     subst: &[bool],
     program: Option<usize>,
+    home_stable: bool,
 ) -> Option<&'static str> {
     let last = tokens.len().checked_sub(1)?;
     let end = program.map_or(last, |i| i.min(last));
+    let mut seen_wrapper = false;
     for (i, tok) in tokens.iter().enumerate().take(end + 1) {
         let tok = tok.as_str();
         if is_skipped_prefix_word(tok) {
             continue;
         }
-        if is_env_assignment(tok) {
-            // An assignment word undergoes no field splitting or pathname
-            // expansion, so its value cannot become a program word.
+        if is_env_assignment(tok) && !seen_wrapper {
+            // A shell assignment word undergoes no field splitting or pathname
+            // expansion, so its value cannot become a program word. After a
+            // wrapper token, the same shape is an operand the shell does split.
             continue;
         }
+        seen_wrapper = true;
         if subst.get(i).copied().unwrap_or(false) {
             return Some(SYNTHESIZED_RULE);
         }
         if tok.contains(['$', '`']) {
-            if !is_safe_home_word(tok) {
+            if !is_safe_home_word(tok, home_stable) {
                 return Some(SYNTHESIZED_RULE);
             }
             continue;
@@ -49,6 +55,33 @@ pub(crate) fn prefix_rule(
         }
     }
     None
+}
+
+/// Whether every `HOME` mention in the raw command line is a `$HOME` or
+/// `${HOME}` expansion. An assignment (`HOME=`, `HOME+=`), an `export`/`unset`
+/// `/read`/`printf -v` target or any bare mention could make the shell expand
+/// another value, so a `$HOME/...` prefix is then not trusted (fail-closed).
+pub(crate) fn home_stable(cmd: &str) -> bool {
+    for word in cmd
+        .split(|c: char| c.is_whitespace() || matches!(c, ';' | '|' | '&' | '(' | ')' | '<' | '>'))
+    {
+        let word = word.trim_matches(['"', '\'']);
+        let Some((name, _)) = word.split_once('=') else {
+            continue;
+        };
+        if name.strip_suffix('+').unwrap_or(name) == "HOME" {
+            return false;
+        }
+    }
+    let mut rest = cmd;
+    while let Some(pos) = rest.find("HOME") {
+        let head = &rest[..pos];
+        if !(head.ends_with('$') || head.ends_with("${")) {
+            return false;
+        }
+        rest = &rest[pos + "HOME".len()..];
+    }
+    true
 }
 
 /// Words the unwrapper treats as structure and that carry no expansion.
@@ -76,12 +109,22 @@ fn is_literal_brace_word(tok: &str) -> bool {
 }
 
 /// A `$HOME/` or `${HOME}/` prefix keeps a literal base name (the pinned
-/// `$HOME/.cargo/bin/cargo`). Any other expansion or wildcard in that word is
-/// refused.
-fn is_safe_home_word(tok: &str) -> bool {
-    let rest = match tok.strip_prefix("${HOME}") {
+/// `$HOME/.cargo/bin/cargo`), including as a wrapper operand value. It is only
+/// trusted while the line never mutates `HOME`; any other expansion or wildcard
+/// in that word is refused.
+fn is_safe_home_word(tok: &str, home_stable: bool) -> bool {
+    if !home_stable {
+        return false;
+    }
+    let (name, value) = tok.split_once('=').unwrap_or(("", tok));
+    let value = if is_env_name(name.strip_suffix('+').unwrap_or(name)) {
+        value
+    } else {
+        tok
+    };
+    let rest = match value.strip_prefix("${HOME}") {
         Some(rest) => rest,
-        None => match tok.strip_prefix("$HOME") {
+        None => match value.strip_prefix("$HOME") {
             Some(rest) => rest,
             None => return false,
         },

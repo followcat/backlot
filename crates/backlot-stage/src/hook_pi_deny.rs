@@ -96,16 +96,22 @@ fn check_hard_deny_inner(
         home,
         role_vars_stable: role_vars_stable(cmd),
     };
-    check_cmd(cmd, 0, &ctx)
+    check_cmd(cmd, 0, &ctx, true)
 }
 
-fn check_cmd(cmd: &str, depth: usize, ctx: &DenyCtx<'_>) -> Result<(), &'static str> {
+fn check_cmd(
+    cmd: &str,
+    depth: usize,
+    ctx: &DenyCtx<'_>,
+    home_stable: bool,
+) -> Result<(), &'static str> {
     if depth > MAX_DEPTH {
         return Err("command nesting too deep");
     }
     if cmd.trim().is_empty() {
         return Ok(());
     }
+    let home_stable = home_stable && crate::guard_synth::home_stable(cmd);
     let preprocessed = preprocess_redirs(cmd).map_err(|e| {
         if e == "unparseable shell syntax" {
             "unparseable shell command"
@@ -122,14 +128,22 @@ fn check_cmd(cmd: &str, depth: usize, ctx: &DenyCtx<'_>) -> Result<(), &'static 
         if has_server_indicator(nest) {
             return Err("server socket or queue write");
         }
-        check_cmd(nest, depth + 1, ctx)?;
+        check_cmd(nest, depth + 1, ctx, home_stable)?;
     }
     for (idx, seg) in parsed.segments.iter().enumerate() {
         let subst = parsed.subst.get(idx).map_or(&[][..], Vec::as_slice);
-        check_segment(seg, subst, depth, ctx)?;
+        check_segment(seg, subst, depth, ctx, home_stable)?;
     }
     for h in &parsed.heredocs {
-        check_heredoc(&parsed.segments, &parsed.pipe_ids, cmd, h, depth, ctx)?;
+        check_heredoc(
+            &parsed.segments,
+            &parsed.pipe_ids,
+            cmd,
+            h,
+            depth,
+            ctx,
+            home_stable,
+        )?;
     }
     Ok(())
 }
@@ -141,6 +155,7 @@ fn check_heredoc(
     h: &Heredoc,
     depth: usize,
     ctx: &DenyCtx<'_>,
+    home_stable: bool,
 ) -> Result<(), &'static str> {
     let mut is_deliver = false;
     for idx in h.seg_idx..segs.len() {
@@ -152,7 +167,7 @@ fn check_heredoc(
         };
         let prog = prog.as_str();
         if SHELLS.contains(&prog) || prog == "eval" {
-            check_cmd(&h.body, depth + 1, ctx)?;
+            check_cmd(&h.body, depth + 1, ctx, home_stable)?;
         } else if INTERPRETERS.contains(&prog) || NET_TOOLS.contains(&prog) {
             check_inline_code(&h.body, ctx)?;
         } else if prog == "backlot" && is_deliver_seg(&segs[idx]) {
@@ -171,6 +186,7 @@ fn check_segment(
     subst: &[bool],
     depth: usize,
     ctx: &DenyCtx<'_>,
+    home_stable: bool,
 ) -> Result<(), &'static str> {
     let mut prev_write_redir = false;
     for (i, tok) in seg.iter().enumerate() {
@@ -220,10 +236,11 @@ fn check_segment(
         None => {
             // No program word: a wrapper whose only operand is a substitution
             // can still expand into the command the wrapper runs.
-            return crate::guard_synth::prefix_rule(&cmd, &cmd_subst, None).map_or(Ok(()), Err);
+            return crate::guard_synth::prefix_rule(&cmd, &cmd_subst, None, home_stable)
+                .map_or(Ok(()), Err);
         }
     };
-    if let Some(rule) = crate::guard_synth::prefix_rule(&cmd, &cmd_subst, Some(idx)) {
+    if let Some(rule) = crate::guard_synth::prefix_rule(&cmd, &cmd_subst, Some(idx), home_stable) {
         // A variable, substitution or glob in the prefix can become the
         // program or a wrapper operand after this layer lexed the line. An
         // expanded `$HOME/` directory prefix keeps a literal base name.
@@ -249,17 +266,17 @@ fn check_segment(
         "compgen" => check_compgen(args),
         "tmux" => check_tmux(args),
         "eval" => {
-            check_cmd(&args.join(" "), depth + 1, ctx)?;
+            check_cmd(&args.join(" "), depth + 1, ctx, home_stable)?;
             for hs in &here_strings {
-                check_cmd(hs, depth + 1, ctx)?;
+                check_cmd(hs, depth + 1, ctx, home_stable)?;
             }
             Ok(())
         }
         "backlot" => check_backlot(args, ctx.role),
         p if SHELLS.contains(&p) => {
-            check_shell_args(args, depth, ctx)?;
+            check_shell_args(args, depth, ctx, home_stable)?;
             for hs in &here_strings {
-                check_cmd(hs, depth + 1, ctx)?;
+                check_cmd(hs, depth + 1, ctx, home_stable)?;
             }
             Ok(())
         }
@@ -289,7 +306,12 @@ fn check_segment(
     }
 }
 
-fn check_shell_args(args: &[String], depth: usize, ctx: &DenyCtx<'_>) -> Result<(), &'static str> {
+fn check_shell_args(
+    args: &[String],
+    depth: usize,
+    ctx: &DenyCtx<'_>,
+    home_stable: bool,
+) -> Result<(), &'static str> {
     let (mut i, mut saw_c, mut end_flags) = (0usize, false, false);
     while i < args.len() {
         let a = args[i].as_str();
@@ -320,7 +342,7 @@ fn check_shell_args(args: &[String], depth: usize, ctx: &DenyCtx<'_>) -> Result<
             continue;
         }
         if saw_c && (end_flags || (!a.starts_with('-') && !a.starts_with('+'))) {
-            check_cmd(a, depth + 1, ctx)?;
+            check_cmd(a, depth + 1, ctx, home_stable)?;
             break;
         }
         i += 1;
