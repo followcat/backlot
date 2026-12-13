@@ -15,13 +15,21 @@ pub(crate) fn is_bare_gt_amp_fd_dup(target: &str, target_raw: bool) -> bool {
 }
 
 /// Whether `target` duplicates an fd instead of naming a write target.
-/// Fd-prefixed `n>&digit`/`n>&digit-` keep bash's duplication and move forms.
+/// Fd-prefixed `n>&digit`/`n>&digit-` keep bash's duplication and move forms,
+/// but bash only reads `<digits>-` as a move while the target carries no
+/// quote: `1>&'2-'` falls back to `&>file` and writes `./2-` in cwd.
 pub(crate) fn is_dup_for_op(fd: &str, op: &str, target: &str, target_raw: bool) -> bool {
     if fd.is_empty() && op == ">&" {
-        is_bare_gt_amp_fd_dup(target, target_raw)
-    } else {
-        is_fd_dup_target(target)
+        return is_bare_gt_amp_fd_dup(target, target_raw);
     }
+    if target
+        .strip_suffix('-')
+        .filter(|digits| !digits.is_empty())
+        .is_some_and(|digits| digits.bytes().all(|b| b.is_ascii_digit()))
+    {
+        return target_raw;
+    }
+    is_fd_dup_target(target)
 }
 
 /// True when a command has a bare `>&` that bash writes as a file (quoted

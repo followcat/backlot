@@ -13,7 +13,7 @@ use crate::hook_pi_deny_paths::{
 };
 use crate::hook_pi_deny_redirs::{
     is_dup_for_op, is_standalone_write_redir, preprocess_redirs, split_fd_op, split_redir,
-    strip_segment_redirs,
+    strip_segment_redirs_raw,
 };
 use crate::permit::is_actor;
 
@@ -210,7 +210,7 @@ fn check_segment(
             check_token_paths(tok, ctx)?;
         }
     }
-    let (cmd, here_strings) = strip_segment_redirs(seg)?;
+    let (cmd, here_strings) = strip_segment_redirs_raw(seg, raw)?;
     for hs in &here_strings {
         if hs.contains("BACKLOT_") {
             return Err("touches BACKLOT_* environment");
