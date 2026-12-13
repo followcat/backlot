@@ -32,7 +32,7 @@ pub(crate) fn run(
     stop_stages: bool,
     core_arg: Option<&str>,
 ) -> Result<String, Fail> {
-    if let Some(srv) = server_lock::running_server(&env.vars) {
+    if let Some(srv) = server_lock::running_server(&env.vars)? {
         return Err(server_lock::running_server_refusal(&srv));
     }
 

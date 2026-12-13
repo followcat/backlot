@@ -136,14 +136,15 @@ fn migrate_log(t: &Target, dry_run: bool) -> Result<String, Fail> {
     let bytes = fs::read(&path).map_err(|e| Fail::refused(format!("{}: {e}", t.name)))?;
 
     // Split lines exactly as `store::parse_log` does: empty lines
-    // skip, a last line without its newline is a torn tail.
+    // skip, a last line without its newline is a torn tail. Parse the
+    // raw bytes so a non-UTF-8 line refuses instead of being rewritten
+    // as lossy text, and keep unchanged lines byte-identical.
     let terminated = bytes.ends_with(b"\n");
-    let text = String::from_utf8_lossy(&bytes);
-    let mut lines: Vec<String> = Vec::new();
+    let mut lines: Vec<Vec<u8>> = Vec::new();
     let mut total = 0usize;
     let mut changed = 0usize;
     let mut torn = false;
-    let mut it = text.split('\n').enumerate().peekable();
+    let mut it = bytes.split(|b| *b == b'\n').enumerate().peekable();
     while let Some((i, line)) = it.next() {
         if line.is_empty() {
             continue;
@@ -153,15 +154,15 @@ fn migrate_log(t: &Target, dry_run: bool) -> Result<String, Fail> {
             continue;
         }
         total += 1;
-        let val: serde_json::Value = serde_json::from_str(line)
+        let val: serde_json::Value = serde_json::from_slice(line)
             .map_err(|e| Fail::refused(format!("{}: events.jsonl line {}: {e}", t.name, i + 1)))?;
         let (val, ch) = migrate(val)
             .map_err(|e| Fail::refused(format!("{}: events.jsonl line {}: {e}", t.name, i + 1)))?;
         if ch {
             changed += 1;
-            lines.push(serde_json::to_string(&val).map_err(|e| Fail::refused(e.to_string()))?);
+            lines.push(serde_json::to_vec(&val).map_err(|e| Fail::refused(e.to_string()))?);
         } else {
-            lines.push(line.to_string());
+            lines.push(line.to_vec());
         }
     }
 
@@ -185,12 +186,12 @@ fn migrate_log(t: &Target, dry_run: bool) -> Result<String, Fail> {
 
     let backup = t.dir.join("events.jsonl.v0.bak");
     ensure_backup(&backup, &bytes, &t.name)?;
-    let mut body = String::new();
+    let mut body = Vec::new();
     for line in &lines {
-        body.push_str(line);
-        body.push('\n');
+        body.extend_from_slice(line);
+        body.push(b'\n');
     }
-    crate::fsutil::write_atomic(&path, body.as_bytes())
+    crate::fsutil::write_atomic(&path, &body)
         .map_err(|e| Fail::refused(format!("{}: rewrite events.jsonl: {e}", t.name)))?;
 
     let same = match (&before, t.hollywood) {

@@ -330,9 +330,9 @@ pub(crate) fn run_cli_install(
             common.remote.as_deref(),
         )
         .await?;
-        let hub_base = match env.get("BACKLOT_STATE_DIR") {
+        let hub_base = match crate::store::env_nonempty(&env.vars, "BACKLOT_STATE_DIR") {
             Some(d) => PathBuf::from(d),
-            None => crate::server_lock::effective_base(&env.vars, &link.core_id),
+            None => crate::server_lock::effective_base(&env.vars, &link.core_id)?,
         };
         let out = crate::machine_install::install_for_env(&link.client, machine, env).await?;
         write_install_stamp(&hub_base, machine);
@@ -354,7 +354,7 @@ pub(crate) fn preflight_studio_new(
         || env.get("HC_SESSION").is_some()
         || env.get("HC_CORE_SOCKET").is_some()
         || env.get("HC_SOCKET").is_some();
-    if env.get("BACKLOT_STATE_DIR").is_some() && !has_core_pin {
+    if crate::store::env_nonempty(&env.vars, "BACKLOT_STATE_DIR").is_some() && !has_core_pin {
         if install {
             return Err(Fail::refused(
                 "cannot reach the hc core: set HC_SESSION or HC_SOCKET alongside BACKLOT_STATE_DIR to run --install",

@@ -91,23 +91,29 @@ impl<E> From<HRefusal> for StoreError<E, HRefusal> {
     }
 }
 
+/// A nonempty environment value. An empty variable acts as unset for
+/// every state and config root, so no empty `XDG_STATE_HOME`, `HOME`
+/// or `BACKLOT_STATE_DIR` can collapse into a path beside the cwd.
+pub(crate) fn env_nonempty<'a>(env: &'a BTreeMap<String, String>, key: &str) -> Option<&'a str> {
+    env.get(key).map(String::as_str).filter(|v| !v.is_empty())
+}
+
 /// The parent every core's state lives under:
 /// `$XDG_STATE_HOME/backlot` or `~/.local/state/backlot`.
 pub fn root_dir(env: &BTreeMap<String, String>) -> PathBuf {
-    if let Some(x) = env.get("XDG_STATE_HOME") {
+    if let Some(x) = env_nonempty(env, "XDG_STATE_HOME") {
         return PathBuf::from(x).join("backlot");
     }
-    let home = env
-        .get("HOME")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("."));
+    // A missing or empty HOME falls back to `/`, keeping the path
+    // absolute; a relative fallback would put state in the cwd.
+    let home = PathBuf::from(env_nonempty(env, "HOME").unwrap_or("/"));
     home.join(".local/state/backlot")
 }
 
 /// The per-core base directory: `$BACKLOT_STATE_DIR` always wins;
 /// otherwise `root_dir/<core id>` so scratch sessions stay apart.
 pub fn base_dir(env: &BTreeMap<String, String>, core_id: &str) -> PathBuf {
-    if let Some(d) = env.get("BACKLOT_STATE_DIR") {
+    if let Some(d) = env_nonempty(env, "BACKLOT_STATE_DIR") {
         return PathBuf::from(d);
     }
     root_dir(env).join(sanitize(core_id))
@@ -250,7 +256,8 @@ pub type MigrateFn = fn(
 
 /// Parse newline-terminated log lines, returning the events, whether
 /// an unterminated tail was ignored and the byte offset that tail
-/// starts at. Middle lines are never tolerated.
+/// starts at. Middle lines are never tolerated, and a line holding a
+/// non-UTF-8 byte is corrupt rather than silently read as lossy text.
 fn parse_log_parts<T: DeserializeOwned>(
     bytes: &[u8],
     migrate: MigrateFn,
@@ -269,12 +276,11 @@ fn parse_log_parts<T: DeserializeOwned>(
         if raw.is_empty() {
             continue;
         }
-        let line = String::from_utf8_lossy(raw);
         let corrupt = |e: &dyn std::fmt::Display| Corrupt {
             line: line_no,
             message: e.to_string(),
         };
-        let val = match serde_json::from_str::<serde_json::Value>(&line) {
+        let val = match serde_json::from_slice::<serde_json::Value>(raw) {
             Ok(v) => v,
             Err(err) => return Err(corrupt(&err)),
         };

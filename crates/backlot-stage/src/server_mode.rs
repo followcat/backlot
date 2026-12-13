@@ -61,7 +61,7 @@ pub(crate) fn daemon_params(
     }
     let (argv, line) = match endpoint {
         Endpoint::Local(local) => {
-            if let Some(d) = env.get("BACKLOT_STATE_DIR") {
+            if let Some(d) = crate::store::env_nonempty(&env.vars, "BACKLOT_STATE_DIR") {
                 tenv.insert("BACKLOT_STATE_DIR".into(), d.into());
             }
             let session = spec.session_override.unwrap_or(&local.session).to_string();
@@ -201,7 +201,7 @@ async fn start_async(common: &Common, session: &str, env: &Env) -> Result<String
         return Ok(format!("{SERVER_NAME} is already running ({})", t.address));
     }
     if common.remote.is_none()
-        && let Some(srv) = server_lock::running_server(&env.vars)
+        && let Some(srv) = server_lock::running_server(&env.vars)?
     {
         return Err(server_lock::running_server_refusal(&srv));
     }

@@ -1805,9 +1805,9 @@ async fn run_impl(
     }
     let base = resolved_base(match base_override {
         Some(dir) => dir,
-        None => match env.get("BACKLOT_STATE_DIR") {
+        None => match crate::store::env_nonempty(&env.vars, "BACKLOT_STATE_DIR") {
             Some(d) => PathBuf::from(d),
-            None => crate::server_lock::effective_base(&env.vars, &link.core_id),
+            None => crate::server_lock::effective_base(&env.vars, &link.core_id)?,
         },
     });
     let exe_dir = std::env::current_exe()

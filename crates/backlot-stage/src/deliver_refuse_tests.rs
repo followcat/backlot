@@ -3,6 +3,7 @@
 //! half drives the ledger seam directly; the second drives a real
 //! deliver tick against a fake core that answers `cancelled`.
 
+use std::fs;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
@@ -107,6 +108,30 @@ fn only_a_success_records_a_delivery() {
             .collect::<Vec<_>>(),
         seqs
     );
+}
+
+/// A ledger append that fails after the send is observable: the line
+/// says the record failed and the items stay queued, never `delivered`.
+#[test]
+fn a_failed_delivery_record_is_reported_as_still_queued() {
+    let dir = tmp("record-failed");
+    queued_message(&dir);
+    let seqs: Vec<u64> = store::load_state(&dir)
+        .unwrap()
+        .messages
+        .iter()
+        .map(|m| m.seq)
+        .collect();
+    // A concurrent archive removes events.jsonl before the record lands.
+    let ledger = dir.join("events.jsonl");
+    let aside = dir.join("events.jsonl.aside");
+    fs::rename(&ledger, &aside).unwrap();
+    let line = settle(&dir, &seqs, Ok(json!({ "status": "working" }))).unwrap();
+    fs::rename(&aside, &ledger).unwrap();
+    assert!(!line.starts_with("delivered"), "{line}");
+    assert!(line.contains("still queued"), "{line}");
+    assert!(line.contains("studio archived"), "{line}");
+    assert_eq!(delivered(&dir), 0, "the message must stay owed");
 }
 
 /// A broken wire is not tolerated — it still ends the tick.

@@ -64,7 +64,7 @@ pub(crate) fn run(
     }
     let id = resolve_studio_id(env, common, studio)?;
     if let Some(target) = common.remote.as_deref()
-        && env.get("BACKLOT_STATE_DIR").is_none()
+        && crate::store::env_nonempty(&env.vars, "BACKLOT_STATE_DIR").is_none()
     {
         return link::runtime()?
             .block_on(run_remote(env, common, target, &id, dry_run, force, json));
@@ -115,23 +115,22 @@ async fn run_local(
         || env.get("HC_SESSION").is_some()
         || env.get("HC_CORE_SOCKET").is_some()
         || env.get("HC_SOCKET").is_some_and(|p| Path::new(p).exists());
-    let (base, connected) = if env.get("BACKLOT_STATE_DIR").is_none() || has_core_pin {
-        let link = link::connect(
-            env,
-            common.session.as_deref().map(OsStr::new),
-            common.remote.as_deref(),
-        )
-        .await?;
-        let base = match env.get("BACKLOT_STATE_DIR") {
-            Some(d) => PathBuf::from(d),
-            None => crate::server_lock::effective_base(&env.vars, &link.core_id),
-        };
-        (base, Some(link))
-    } else {
-        (
-            PathBuf::from(env.get("BACKLOT_STATE_DIR").expect("checked above")),
-            None,
-        )
+    let pinned = crate::store::env_nonempty(&env.vars, "BACKLOT_STATE_DIR").map(PathBuf::from);
+    let (base, connected) = match pinned {
+        Some(d) if !has_core_pin => (d, None),
+        other => {
+            let link = link::connect(
+                env,
+                common.session.as_deref().map(OsStr::new),
+                common.remote.as_deref(),
+            )
+            .await?;
+            let base = match other {
+                Some(d) => d,
+                None => crate::server_lock::effective_base(&env.vars, &link.core_id)?,
+            };
+            (base, Some(link))
+        }
     };
     let base = crate::cli::resolve_base(env, common, &base, id)?;
     let client = connected.as_ref().map(|l| &l.client);
