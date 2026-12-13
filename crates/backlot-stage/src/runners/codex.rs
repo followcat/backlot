@@ -8,6 +8,7 @@ use std::collections::BTreeMap;
 
 use backlot_model::ActorIdentity;
 
+use super::profile::Profile;
 use super::{Launch, LaunchCtx, PlanError, Session};
 
 /// The models `codex -m` is offered: the slugs the CLI's own
@@ -33,11 +34,12 @@ pub fn plan(identity: &ActorIdentity, ctx: &LaunchCtx) -> Result<Launch, PlanErr
     // directory and the stage socket outside the sandbox, and
     // `-a never` would have nothing escalate them. A `-a never` auto
     // mode needs an explicit writable studio root and is not verified,
-    // so `worktree` stays identical to `standard`.
-    let sandbox = match identity.permission_profile.as_str() {
-        "standard" | "worktree" | "readonly" => "workspace-write",
-        other => return Err(PlanError::profile(other)),
-    };
+    // so `worktree` stays identical to `standard`; `readonly` keeps the
+    // same sandbox and relies on the guard, `deliver` and codex's own
+    // prompt for the rest. The parse is still the shared one: an
+    // unknown profile is a plan refusal, not a silent fallback.
+    Profile::parse(&identity.permission_profile)?;
+    let sandbox = "workspace-write";
     let mut argv = vec!["codex".to_string()];
     if let Some(id) = ctx.resume {
         argv.extend(["resume".into(), id.to_string()]);

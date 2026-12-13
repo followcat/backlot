@@ -31,6 +31,8 @@ use std::path::{Path, PathBuf};
 
 use backlot_model::ActorIdentity;
 
+use super::policy::RoleGrants;
+use super::profile::Profile;
 use super::splice::{splice_member, splice_permissions};
 use super::{Launch, LaunchCtx, PlanError, Prep, Session, predates_start};
 
@@ -509,11 +511,8 @@ pub fn session_at(
 
 pub fn plan(identity: &ActorIdentity, ctx: &LaunchCtx) -> Result<Launch, PlanError> {
     let is_hollywood = ctx.role == "hollywood";
-    let readonly = match identity.permission_profile.as_str() {
-        "standard" | "worktree" => is_hollywood,
-        "readonly" => true,
-        other => return Err(PlanError::profile(other)),
-    };
+    let profile = Profile::parse(&identity.permission_profile)?;
+    let readonly = profile.is_readonly() || is_hollywood;
     let settings = Path::new(ctx.cwd).join(format!(".agy-settings.{}.json", ctx.role));
     let mut argv = vec!["agy".to_string()];
     if let Some(id) = ctx.resume {
@@ -549,14 +548,10 @@ pub fn plan(identity: &ActorIdentity, ctx: &LaunchCtx) -> Result<Launch, PlanErr
             trusted_workspaces.push(studios);
         }
     }
-    let allow = if is_hollywood {
-        super::claude::hollywood_commands()
-            .iter()
-            .map(|c| (*c).to_string())
-            .collect()
-    } else {
-        Vec::new()
-    };
+    let allow = RoleGrants::for_role(ctx.role, ctx.checks, profile)
+        .hollywood
+        .map(|commands| commands.iter().map(|c| (*c).to_string()).collect())
+        .unwrap_or_default();
     let signals = Path::new(ctx.studio_dir)
         .join("roles")
         .join(ctx.role)

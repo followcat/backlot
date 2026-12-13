@@ -34,6 +34,9 @@ use std::path::{Path, PathBuf};
 use backlot_model::ActorIdentity;
 use backlot_model::event::CheckDecl;
 
+use super::policy::RoleGrants;
+use super::profile::Profile;
+
 use super::{Launch, LaunchCtx, PlanError, Prep, Session};
 
 /// The omp model ids measured through the ClinePass provider. omp
@@ -87,11 +90,20 @@ pub fn thinking(effort: Option<&str>) -> Result<Option<&'static str>, PlanError>
     Ok(Some(mapped))
 }
 
-/// The bash allow rules a role may run, as omp pattern entries —
-/// the same policy as cline's [`super::cline::allow_commands`] plus
-/// the read-only set every role gets. Each rule becomes a `<cmd>*`
-/// prefix glob; the trailing `*` deny is added by [`config_yaml`].
+/// The bash allow rules a role may run, as omp pattern entries — the
+/// same semantic groups as the other renderers, in omp's `<cmd>*`
+/// prefix-glob form. Each rule becomes a `match` prefix; the trailing
+/// `*` deny is added by [`config_yaml`].
 pub fn allow_patterns(role: &str, checks: &[CheckDecl], readonly: bool) -> Vec<String> {
+    let profile = if readonly {
+        Profile::Readonly
+    } else {
+        Profile::Standard
+    };
+    render_allow_patterns(&RoleGrants::for_role(role, checks, profile))
+}
+
+pub(crate) fn render_allow_patterns(grants: &RoleGrants) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     let mut add = |cmd: &str| {
         if !cmd.is_empty() && !cmd.contains(['\'', '\n', '"']) {
@@ -101,13 +113,31 @@ pub fn allow_patterns(role: &str, checks: &[CheckDecl], readonly: bool) -> Vec<S
             }
         }
     };
-    for cmd in super::cline::allow_commands_for(role, checks, readonly) {
-        add(&cmd);
+    if let Some(commands) = grants.hollywood {
+        for cmd in commands {
+            add(cmd);
+        }
+        return out;
     }
-    for cmd in super::native_read_only() {
+    if grants.backlot {
+        add("backlot");
+    }
+    for cmd in &grants.read_only {
         add(cmd);
     }
-    for cmd in super::WORKTREE_DIAGNOSTICS {
+    for cmd in &grants.actor_writes {
+        add(cmd);
+    }
+    if let Some(merge) = grants.director_merge {
+        add(merge);
+    }
+    for check in &grants.checks {
+        add(check);
+    }
+    // omp's standard and worktree profiles are identical, so the
+    // diagnostics are part of its single shape rather than a
+    // worktree-only group.
+    for cmd in grants.worktree_diagnostics {
         add(cmd);
     }
     out
@@ -261,11 +291,8 @@ pub fn session_at(
 }
 
 pub fn plan(identity: &ActorIdentity, ctx: &LaunchCtx) -> Result<Launch, PlanError> {
-    let readonly = match identity.permission_profile.as_str() {
-        "standard" | "worktree" => false,
-        "readonly" => true,
-        other => return Err(PlanError::profile(other)),
-    };
+    let profile = Profile::parse(&identity.permission_profile)?;
+    let readonly = profile.is_readonly();
     let thinking = thinking(identity.effort.as_deref())?;
     let role_dir = Path::new(ctx.studio_dir).join("roles").join(ctx.role);
     let config = role_dir.join("omp-config.yml");
