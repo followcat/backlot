@@ -1097,7 +1097,7 @@ impl Stage {
                 return Ok(false);
             }
         }
-        for action in reconcile::finish_sweep(name, state, &live.terms, &live.finished) {
+        for action in reconcile::finish_sweep(name, state, &live.terms, &live.finished, now_ms) {
             if !live_ledger() {
                 return Ok(false);
             }

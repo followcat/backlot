@@ -142,7 +142,7 @@ fn sweep(
     live: &[LiveTerminal],
     finished: &[LiveTerminal],
 ) -> Vec<Action> {
-    finish_sweep(studio, state, live, finished)
+    finish_sweep(studio, state, live, finished, NOW)
 }
 
 fn removed(actions: &[Action]) -> Vec<(&str, &str)> {

@@ -108,7 +108,7 @@ fn convert_finished_single_repo_end_to_end_and_reopen_continuity() {
     ok(&env, "tell writer --text wake --as user");
     ok(&env, "tell supervisor --text wake --as user");
     let state = store::load_state(&fx.sdir).unwrap();
-    let starts = desired("acme-shop", &state);
+    let starts = desired("acme-shop", &state, 0);
     for role in ["writer", "supervisor"] {
         let start = starts
             .iter()
