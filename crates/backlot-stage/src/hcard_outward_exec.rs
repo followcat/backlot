@@ -525,6 +525,12 @@ impl Stage {
         }
         *self.outward_running.borrow_mut() = still;
 
+        if !finished.is_empty() {
+            // A card that was cancelled while its child ran still gets
+            // its real outcome recorded; only an `applied` card can take
+            // the Hollywood event that closes it.
+            self.hrefresh(hdir);
+        }
         for (run, out) in finished {
             let outcome = if run.term_ms.is_some()
                 || run
@@ -549,6 +555,19 @@ impl Stage {
                 tail.clone(),
                 log_file,
             );
+            let still_applied = self
+                .hstate
+                .borrow()
+                .cards
+                .get(&run.card)
+                .is_some_and(|c| c.state == CardState::Applied);
+            if !still_applied {
+                crate::stagelog::stage_log!(
+                    "card c{} outward outcome after cancellation: {outcome:?}",
+                    run.card
+                );
+                continue;
+            }
             let kind = match outcome {
                 OutwardOutcome::Succeeded => HollywoodKind::CardDone {
                     card: run.card,
@@ -565,8 +584,10 @@ impl Stage {
         Ok(())
     }
 
-    /// Ensure every cancelled `CardAction::Outward` card records one
-    /// `OutwardCompleted { outcome: Denied }` event in its studio ledger.
+    /// Ensure every cancelled outward card without an in-flight child
+    /// records one `OutwardCompleted { outcome: Denied }` event in its
+    /// studio ledger. A child this stage still holds is left alone: its
+    /// real `Succeeded`/`Failed`/`TimedOut` outcome is the record.
     pub(crate) fn reconcile_cancelled_outward(&self) {
         let cancelled: Vec<(u64, String, u64, String)> = self
             .hstate
@@ -598,8 +619,12 @@ impl Stage {
             if sstate.finished.is_some() || sstate.has_outward_completion(card_id) {
                 continue;
             }
-            if let Some(mut run) = self.outward_running.borrow_mut().remove(&card_id) {
-                run.child.kill();
+            // A child this stage still holds finishes on its own: dropping
+            // or killing it would replace its real Succeeded/Failed/TimedOut
+            // outcome with `Denied`, which is exactly what a person would
+            // read as "nothing ran".
+            if self.outward_running.borrow().contains_key(&card_id) {
+                continue;
             }
             let tail = if detail.trim().is_empty() {
                 "cancelled by user".into()

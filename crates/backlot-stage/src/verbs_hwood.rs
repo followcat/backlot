@@ -7,7 +7,9 @@
 use std::path::{Path, PathBuf};
 
 use backlot_model::EventBy;
-use backlot_model::hollywood::{self, CardAction, HollywoodKind, NewHollywoodEvent};
+use backlot_model::hollywood::{
+    self, Card, CardAction, CardState, HollywoodKind, NewHollywoodEvent,
+};
 use backlot_model::req_results::{
     CardApplyResult, CardCancelResult, CardWithdrawResult, HollywoodSetupResult, RestartResult,
     TellHollywoodResult,
@@ -177,7 +179,11 @@ pub(crate) fn card_apply(
     })
 }
 
-/// `card cancel <id> [--reason <r>]`.
+/// `card cancel <id> [--reason <r>]` — only a card still `open`
+/// (proposed, not yet applied) can be cancelled. An applied card is
+/// the stage's to carry out, and an outward command it already
+/// started cannot be aborted from here: the real subprocess outcome
+/// is the record, not a cancellation.
 pub(crate) fn card_cancel(
     base: &Path,
     by: EventBy,
@@ -186,6 +192,14 @@ pub(crate) fn card_cancel(
 ) -> Result<CardCancelResult, Fail> {
     require_user_role(&by.role)?;
     let hdir = store::hollywood_dir(base);
+    let state = store::load_hstate(&hdir).map_err(store_fail)?;
+    let card = state
+        .cards
+        .get(&id)
+        .ok_or_else(|| Fail::refused(format!("no card 'c{id}'")))?;
+    if card.state != CardState::Open {
+        return Err(Fail::refused(cancel_closed(card)));
+    }
     let reason_owned = reason.to_string();
     let event = store::append_hollywood(&hdir, |_, _| {
         Ok::<HPending, Fail>(HPending {
@@ -206,6 +220,31 @@ pub(crate) fn card_cancel(
         outcome_seq: event.seq,
         reason: reason.to_string(),
     })
+}
+
+/// Why a card that already left `open` cannot be cancelled: an
+/// outward command in flight cannot be safely aborted, and any other
+/// closed card has nothing left for the user to take back.
+fn cancel_closed(card: &Card) -> String {
+    let id = card.seq;
+    match (&card.action, card.state) {
+        (CardAction::Outward { .. } | CardAction::RemoteAccess { .. }, CardState::Applied) => {
+            format!(
+                "card 'c{id}' is already applied and its outward command is running; \
+             the stage cannot safely abort an in-flight or remote subprocess — wait \
+             for its real terminal outcome (Succeeded, Failed or TimedOut)"
+            )
+        }
+        (_, CardState::Applied) => format!(
+            "card 'c{id}' is already applied and is the stage's to carry out; \
+             only a proposed (not yet applied) card can be cancelled"
+        ),
+        (_, state) => format!(
+            "card 'c{id}' is already {}; only a proposed (not yet applied) card \
+             can be cancelled",
+            state.as_str()
+        ),
+    }
 }
 
 pub(crate) fn format_card_cancel(res: &CardCancelResult) -> String {

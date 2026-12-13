@@ -577,6 +577,8 @@ mod notices_tests;
 #[cfg(test)]
 mod nudge_tests;
 #[cfg(test)]
+mod outward_cancel_tests;
+#[cfg(test)]
 mod outward_card_tests;
 #[cfg(test)]
 mod outward_exec_tests;
