@@ -247,7 +247,7 @@ pub(crate) fn skip_prefix_noise(seg: &[String], subst: &[bool], raw: &[bool]) ->
         }
         if tok == "function" {
             i += 1;
-            if function_compound(seg, i) {
+            if !subst.get(i).copied().unwrap_or(false) && function_compound(seg, i) {
                 i += 1;
             }
             continue;

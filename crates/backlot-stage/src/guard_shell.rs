@@ -129,18 +129,27 @@ fn classify_line_depth_state(
     let mut nested_base = state.clone();
     for (idx, seg) in parsed.segments.iter().enumerate() {
         let subst = parsed.subst.get(idx).map_or(&[][..], Vec::as_slice);
+        let plain = parsed.plain_assign.get(idx).map_or(&[][..], Vec::as_slice);
         let raw = parsed.raw.get(idx).map_or(&[][..], Vec::as_slice);
-        if let Ok((cmd, _, _, _, _)) = strip_segment_redirs_with_subst(seg, subst, &[], raw) {
+        if let Ok((cmd, _, _, _, _)) = strip_segment_redirs_with_subst(seg, subst, plain, raw) {
             apply_segment_env_mutations(&cmd, &mut nested_base);
         }
     }
+    if !parsed.nested.is_empty() && depth >= 4 {
+        return GuardMatch {
+            verdict: GuardVerdict::Refuse {
+                command: cap_command(line),
+                rule: "command nesting too deep".into(),
+            },
+            argv: Vec::new(),
+            cwd: eff_cwd,
+        };
+    }
     for sub in &parsed.nested {
-        if depth < 4 {
-            let mut sub_state = nested_base.clone();
-            let m = classify_line_depth_state(sub, depth + 1, &eff_cwd, ctx, &mut sub_state);
-            if let Some(refused) = consider(m) {
-                return refused;
-            }
+        let mut sub_state = nested_base.clone();
+        let m = classify_line_depth_state(sub, depth + 1, &eff_cwd, ctx, &mut sub_state);
+        if let Some(refused) = consider(m) {
+            return refused;
         }
     }
 
@@ -204,10 +213,12 @@ fn classify_line_depth_state(
                 break;
             }
             let subst = parsed.subst.get(idx).map_or(&[][..], Vec::as_slice);
+            let plain = parsed.plain_assign.get(idx).map_or(&[][..], Vec::as_slice);
             let raw = parsed.raw.get(idx).map_or(&[][..], Vec::as_slice);
             if let Some(m) = check_heredoc_target(
                 &parsed.segments[idx],
                 subst,
+                plain,
                 raw,
                 h,
                 depth,
@@ -925,11 +936,13 @@ fn eval_segment(
         };
     }
     match base {
-        "sh" | "bash" | "zsh" | "dash" | "ash" | "ksh" | "mksh" if depth < 4 => {
-            eval_nested_shell(rest, depth + 1, eff_cwd, ctx, state)
-        }
-        "eval" if depth < 4 => {
-            classify_line_depth_state(&rest.join(" "), depth + 1, eff_cwd, ctx, state)
+        p if SHELLS.contains(&p) => eval_nested_shell(seg, rest, depth, eff_cwd, ctx, state),
+        "eval" => {
+            if depth >= 4 {
+                refuse_seg(seg, "command nesting too deep", eff_cwd)
+            } else {
+                classify_line_depth_state(&rest.join(" "), depth + 1, eff_cwd, ctx, state)
+            }
         }
         "git" => {
             let expanded_rest = expand_git_path_args(rest, ctx, state);
@@ -961,23 +974,34 @@ fn eval_segment(
 }
 
 fn eval_nested_shell(
+    seg: &[String],
     rest: &[String],
-    next_depth: usize,
+    depth: usize,
     eff_cwd: &Path,
     ctx: &GitContext<'_>,
     state: &LineEvalState,
 ) -> GuardMatch {
     match inline_script(rest) {
         ShellScript::Inline(script) => {
+            if depth >= 4 {
+                return refuse_seg(seg, "command nesting too deep", eff_cwd);
+            }
             let mut child = state.clone();
-            classify_line_depth_state(script, next_depth, eff_cwd, ctx, &mut child)
+            classify_line_depth_state(script, depth + 1, eff_cwd, ctx, &mut child)
         }
         ShellScript::None => GuardMatch {
             verdict: GuardVerdict::Allow,
             argv: Vec::new(),
             cwd: eff_cwd.to_path_buf(),
         },
-        ShellScript::Unsupported => refuse_seg(rest, "unparseable shell options", eff_cwd),
+        ShellScript::Unsupported => {
+            let rule = if depth >= 4 {
+                "command nesting too deep"
+            } else {
+                "unparseable shell options"
+            };
+            refuse_seg(seg, rule, eff_cwd)
+        }
     }
 }
 
@@ -1003,6 +1027,9 @@ fn is_env_assign(tok: &str) -> bool {
 const INTERPRETERS: &[&str] = &[
     "python", "python3", "node", "perl", "ruby", "deno", "bun", "php", "lua",
 ];
+
+/// Shells whose `-c` script, stdin script and here-strings the guard inspects.
+const SHELLS: &[&str] = &["sh", "bash", "zsh", "dash", "ash", "ksh", "mksh"];
 
 /// True when `line` parses cleanly, every segment is a remote transport
 /// (`ssh`/`scp`/`rsync`) with at least one resolved remote host or
@@ -1082,6 +1109,7 @@ fn refuse_seg(seg: &[String], rule: &str, cwd: &Path) -> GuardMatch {
 fn check_heredoc_target(
     seg: &[String],
     subst: &[bool],
+    plain: &[bool],
     raw: &[bool],
     heredoc: &crate::guard_shell_lex::Heredoc,
     depth: usize,
@@ -1090,7 +1118,7 @@ fn check_heredoc_target(
     state: &LineEvalState,
 ) -> Option<GuardMatch> {
     let (cmd, _, cmd_subst, _, cmd_raw) =
-        strip_segment_redirs_with_subst(seg, subst, &[], raw).ok()?;
+        strip_segment_redirs_with_subst(seg, subst, plain, raw).ok()?;
     let idx = program_index_after_noise(&cmd, &cmd_subst, &cmd_raw)?;
     let base = cmd[idx].rsplit('/').next().unwrap_or(&cmd[idx]);
     if INTERPRETERS.contains(&base) {
@@ -1100,11 +1128,10 @@ fn check_heredoc_target(
         if interpreter_code_names_server(&heredoc.body) {
             return Some(refuse_seg(seg, "server socket or queue write", eff_cwd));
         }
-    } else if matches!(
-        base,
-        "sh" | "bash" | "zsh" | "dash" | "ash" | "ksh" | "mksh" | "eval"
-    ) && depth < 4
-    {
+    } else if SHELLS.contains(&base) || base == "eval" {
+        if depth >= 4 {
+            return Some(refuse_seg(seg, "command nesting too deep", eff_cwd));
+        }
         let mut child = state.clone();
         let m = classify_line_depth_state(&heredoc.body, depth + 1, eff_cwd, ctx, &mut child);
         if !matches!(m.verdict, GuardVerdict::Allow) {
@@ -1157,12 +1184,13 @@ fn shell_here_string_guard(
     ctx: &GitContext<'_>,
     state: &LineEvalState,
 ) -> Option<GuardMatch> {
+    if here_strings.is_empty() {
+        // A leaf shell without a here-string is not a nested script.
+        return None;
+    }
     let idx = program_index_after_noise(cmd, subst, raw)?;
     let base = cmd[idx].rsplit('/').next().unwrap_or(&cmd[idx]);
-    if !matches!(
-        base,
-        "sh" | "bash" | "zsh" | "dash" | "ash" | "ksh" | "mksh" | "eval"
-    ) {
+    if !(SHELLS.contains(&base) || base == "eval") {
         return None;
     }
     if depth >= 4 {

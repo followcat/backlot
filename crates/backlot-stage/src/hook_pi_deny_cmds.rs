@@ -3,7 +3,7 @@
 use crate::guard_shell::{Unwrapped, unwrap_command};
 use crate::guard_shell_lex::split_shell_segments_checked;
 use crate::hook_pi_deny_paths::{has_server_indicator, is_env_assign};
-use crate::hook_pi_deny_redirs::{strip_segment_redirs, strip_segment_redirs_with_subst};
+use crate::hook_pi_deny_redirs::strip_segment_redirs_with_subst;
 
 pub(super) fn is_shell_ident(s: &str) -> bool {
     let mut b = s.bytes();
@@ -378,15 +378,20 @@ fn compound_after(cmd: &[String], i: usize) -> bool {
     })
 }
 
-pub(super) fn seg_program_base(seg: &[String], subst: &[bool], raw: &[bool]) -> Option<String> {
-    let (cmd, _, cmd_subst, _, _) = strip_segment_redirs_with_subst(seg, subst, &[], raw).ok()?;
+pub(super) fn seg_program_base(
+    seg: &[String],
+    subst: &[bool],
+    plain: &[bool],
+    raw: &[bool],
+) -> Option<String> {
+    let (cmd, _, cmd_subst, _, _) = strip_segment_redirs_with_subst(seg, subst, plain, raw).ok()?;
     let idx = unwrap_cmd_index_with_subst(&cmd, &cmd_subst).ok()??;
     let tok = cmd.get(idx)?;
     Some(tok.rsplit('/').next().unwrap_or(tok).to_string())
 }
 
-pub(super) fn is_deliver_seg(seg: &[String]) -> bool {
-    let Ok((cmd, _)) = strip_segment_redirs(seg) else {
+pub(super) fn is_deliver_seg(seg: &[String], subst: &[bool], plain: &[bool], raw: &[bool]) -> bool {
+    let Ok((cmd, _, _, _, _)) = strip_segment_redirs_with_subst(seg, subst, plain, raw) else {
         return false;
     };
     let mut saw_backlot = false;

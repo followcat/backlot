@@ -236,8 +236,10 @@ impl RedirScan {
 /// Split unquoted glued redirections (e.g. `echo x>.git/config`, `cat</etc/shadow`,
 /// `bash<<<'env'`, `2>&1>out`, `>12>out`) before invoking
 /// `split_shell_segments_checked`, while keeping quoted strings, escapes,
-/// command/process substitutions, POSIX fd `io_number` prefixes (`2>out`),
-/// `2>&1`, and heredoc bodies intact.
+/// command/process substitutions, POSIX fd `io_number` prefixes (`2>out`)
+/// and heredoc bodies intact. `>&`/`<&` are always separated from their target
+/// (`2>&1` becomes `2>& 1`, `>&"file"` becomes `>& "file"`), so a quoted or
+/// escaped target never turns the operator into a quoted argument.
 pub(super) fn preprocess_redirs(cmd: &str) -> Result<String, &'static str> {
     let mut st = RedirScan {
         out: String::with_capacity(cmd.len() + 16),

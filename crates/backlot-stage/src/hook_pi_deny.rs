@@ -141,6 +141,7 @@ fn check_cmd(
         check_heredoc(
             &parsed.segments,
             &parsed.subst,
+            &parsed.plain_assign,
             &parsed.raw,
             &parsed.pipe_ids,
             cmd,
@@ -157,6 +158,7 @@ fn check_cmd(
 fn check_heredoc(
     segs: &[Vec<String>],
     substs: &[Vec<bool>],
+    plains: &[Vec<bool>],
     raws: &[Vec<bool>],
     pipe_ids: &[usize],
     raw_cmd: &str,
@@ -171,8 +173,9 @@ fn check_heredoc(
             break;
         }
         let subst = substs.get(idx).map_or(&[][..], Vec::as_slice);
+        let plain = plains.get(idx).map_or(&[][..], Vec::as_slice);
         let raw = raws.get(idx).map_or(&[][..], Vec::as_slice);
-        let Some(prog) = seg_program_base(&segs[idx], subst, raw) else {
+        let Some(prog) = seg_program_base(&segs[idx], subst, plain, raw) else {
             continue;
         };
         let prog = prog.as_str();
@@ -180,7 +183,7 @@ fn check_heredoc(
             check_cmd(&h.body, depth + 1, ctx, home_stable)?;
         } else if INTERPRETERS.contains(&prog) || NET_TOOLS.contains(&prog) {
             check_inline_code(&h.body, ctx)?;
-        } else if prog == "backlot" && is_deliver_seg(&segs[idx]) {
+        } else if prog == "backlot" && is_deliver_seg(&segs[idx], subst, plain, raw) {
             is_deliver = true;
         }
     }

@@ -15,21 +15,6 @@ pub(crate) enum ShellScript<'a> {
     Unsupported,
 }
 
-/// Long options that never consume the following argument.
-const LONG_BARE: &[&str] = &[
-    "--debugger",
-    "--help",
-    "--login",
-    "--noediting",
-    "--norc",
-    "--noprofile",
-    "--posix",
-    "--pretty-print",
-    "--restricted",
-    "--verbose",
-    "--version",
-];
-
 /// Extract the `-c` command string from shell arguments.
 ///
 /// `-c` selects the first non-option argument as the script; the parser keeps
@@ -42,6 +27,9 @@ pub(crate) fn inline_script(args: &[String]) -> ShellScript<'_> {
     while i < args.len() {
         let arg = args[i].as_str();
         if !end_flags && arg == "--" {
+            if !saw_c {
+                return ShellScript::None;
+            }
             end_flags = true;
             i += 1;
             continue;
@@ -53,29 +41,25 @@ pub(crate) fn inline_script(args: &[String]) -> ShellScript<'_> {
                 ShellScript::None
             };
         }
+        if arg == "-" {
+            if !saw_c {
+                return ShellScript::None;
+            }
+            end_flags = true;
+            i += 1;
+            continue;
+        }
         if arg.starts_with("--") {
             if matches!(arg, "--rcfile" | "--init-file") {
-                if args.get(i + 1).is_none() {
-                    return ShellScript::Unsupported;
-                }
+                // Consume the filename operand even when it looks like a flag.
                 i += 2;
                 continue;
             }
-            if arg.starts_with("--rcfile=") || arg.starts_with("--init-file=") {
-                i += 1;
-                continue;
-            }
-            if LONG_BARE.contains(&arg) {
-                i += 1;
-                continue;
-            }
-            // An unknown long option may consume the script; refuse it.
-            return ShellScript::Unsupported;
+            // Every other long option (known or not) is a bare flag here.
+            i += 1;
+            continue;
         }
-        if arg == "-" || arg == "+" || !(arg.starts_with('-') || arg.starts_with('+')) {
-            if arg == "-" || arg == "+" {
-                return ShellScript::Unsupported;
-            }
+        if arg == "+" || !(arg.starts_with('-') || arg.starts_with('+')) {
             if saw_c {
                 return ShellScript::Inline(arg);
             }
@@ -90,14 +74,17 @@ pub(crate) fn inline_script(args: &[String]) -> ShellScript<'_> {
         while let Some(ch) = cluster[at..].chars().next() {
             match ch {
                 'o' | 'O' => {
-                    // `-o optname`, `+O optname`; an attached tail is the
-                    // operand and ends the cluster.
-                    let tail = &cluster[at + ch.len_utf8()..];
-                    if tail.is_empty() {
+                    // `-o optname`, `+O optname`; an attached tail is
+                    // accepted as an option name by bash/zsh but rejected
+                    // fail-closed here because the same cluster can hide a
+                    // `c` flag (`-oc errexit`).
+                    if cluster[at + ch.len_utf8()..].is_empty() {
                         if args.get(i + 1).is_none() {
                             return ShellScript::Unsupported;
                         }
                         i += 1;
+                    } else {
+                        return ShellScript::Unsupported;
                     }
                     break;
                 }
