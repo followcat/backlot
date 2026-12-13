@@ -354,6 +354,7 @@ fn cmd_safe(cmd: &str, depth: usize, initial_cwd: &Path, ctx: &AllowCtx<'_>) -> 
         }
     }
     let mut cur_cwd = initial_cwd.to_path_buf();
+    let mut cwd_moved = false;
     for (idx, seg) in parsed.segments.iter().enumerate() {
         let seg_heredocs: Vec<CodeBody<'_>> = parsed
             .heredocs
@@ -367,6 +368,7 @@ fn cmd_safe(cmd: &str, depth: usize, initial_cwd: &Path, ctx: &AllowCtx<'_>) -> 
         let piped_stdin = idx > 0 && parsed.seps.get(idx - 1) == Some(&SegSep::Pipe);
         let allow_cd_advance = parsed.seps.get(idx) == Some(&SegSep::And);
         let cd_other = parsed.seps.get(idx) == Some(&SegSep::Other);
+        let prev_cwd = cur_cwd.clone();
         if !check_segment(
             seg,
             &seg_heredocs,
@@ -379,11 +381,14 @@ fn cmd_safe(cmd: &str, depth: usize, initial_cwd: &Path, ctx: &AllowCtx<'_>) -> 
         ) {
             return false;
         }
+        if cur_cwd != prev_cwd {
+            cwd_moved = true;
+        }
     }
-    if ctx.tier != RoleTier::Actor && !parsed.nested.is_empty() && cur_cwd.as_path() != initial_cwd
-    {
-        // Substitutions were checked against the initial cwd, but a proven
-        // `cd` moves them to another directory; fail closed on the mix.
+    if ctx.tier != RoleTier::Actor && !parsed.nested.is_empty() && cwd_moved {
+        // Substitutions were checked against the initial cwd, but any proven
+        // `cd` in the line moves them, including a round trip back to the
+        // starting directory; fail closed on the mix.
         return false;
     }
     true

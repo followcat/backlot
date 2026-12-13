@@ -208,3 +208,42 @@ fn t47_d5_attached_flags_dash_targets_and_archive_dirs_are_not_allowed() {
         assert_not_allowed(&out, &format!("director: {cmd}"));
     }
 }
+
+#[test]
+fn t47_d6_cd_roundtrip_with_substitution_is_not_allowed() {
+    let (_s, env, sdir, _work_t1) = setup_v2_hub(&[]);
+    let repo = sdir.join("repo");
+    fs::write(repo.join("README.md"), "# Neutral fixture\n").unwrap();
+    for role in ["producer", "writer"] {
+        prepare_role(&sdir, role);
+        let role_env = env_for(&env, role);
+        let scratch = sdir.join("roles").join(role).join("scratch");
+        // The substitution was proven against the starting scratch cwd, but
+        // the shell runs it after `cd <repo>`; a second cd back to scratch
+        // keeps the final cwd equal to the initial one.
+        let cmd = format!(
+            "cd {} && echo $(touch pwn.txt) && cd {} && pwd",
+            repo.display(),
+            scratch.display()
+        );
+        let out = invoke_pi(&["pi"], &role_env, &scratch, &bash_payload(&scratch, &cmd));
+        assert_not_allowed(&out, &format!("{role} from scratch: {cmd}"));
+        let safe = format!(
+            "cd {} && touch y && cd {} && pwd",
+            scratch.display(),
+            scratch.display()
+        );
+        let out = invoke_pi(&["pi"], &role_env, &scratch, &bash_payload(&scratch, &safe));
+        assert_verdict(&out, "allow", false, &format!("{role}: {safe}"));
+    }
+    prepare_role(&sdir, "director");
+    let work = sdir.join("work/integration");
+    let director_env = env_for(&env, "director");
+    let cmd = format!(
+        "cd {} && echo $(touch pwn.txt) && cd {} && pwd",
+        repo.display(),
+        work.display()
+    );
+    let out = invoke_pi(&["pi"], &director_env, &work, &bash_payload(&work, &cmd));
+    assert_not_allowed(&out, &format!("director: {cmd}"));
+}
