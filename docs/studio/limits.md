@@ -140,7 +140,10 @@ By default the person starts the stage again with `backlot stage start` — the 
 the original commands. Anything a role was running at that moment is gone; the ledger replays and
 a role with a recorded session id resumes into it. A role with no recorded session cannot be
 resumed, and three losses inside ten minutes stops automatic recovery with a `cannot resume`
-attention.
+attention. A role explicitly restarted three times inside ten minutes is held the same way —
+one `cannot resume` naming `restarted N times in 10 minutes` instead of the relaunch — until
+the oldest restart leaves the window. Ordinary releases, replans, consults and recovered
+resumes never count against that budget.
 
 `backlot stage watch --restart` is the automated version: the watch also supervises the stage.
 When `backlot-stage` is not live it starts it again through the same idempotent path as

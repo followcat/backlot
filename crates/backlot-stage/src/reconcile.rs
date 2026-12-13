@@ -6,7 +6,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use backlot_model::event::{ActorIdentity, PARKED, RESTARTED};
+use backlot_model::event::{ActorIdentity, CANNOT_RESUME, PARKED, RESTARTED};
 use backlot_model::state::{RoleLifecycle, StudioState};
 
 mod budget;
@@ -15,6 +15,7 @@ pub(crate) mod desired;
 mod finish;
 pub(crate) mod park;
 mod recover;
+mod restart_budget;
 
 pub use finish::finish_sweep;
 
@@ -282,7 +283,13 @@ pub fn reconcile(
                             // tick, after the close makes the role
                             // startable again.
                             if let Some(address) = term {
-                                recover::closed_records(state, key, &mut records, &mut cleared);
+                                recover::closed_records(
+                                    state,
+                                    key,
+                                    None,
+                                    &mut records,
+                                    &mut cleared,
+                                );
                                 stops.push(Action::Stop {
                                     role: key.clone(),
                                     terminal: name,
@@ -300,7 +307,13 @@ pub fn reconcile(
                             // after `role.closed` makes the role
                             // startable again.
                             if let Some(address) = term {
-                                recover::closed_records(state, key, &mut records, &mut cleared);
+                                recover::closed_records(
+                                    state,
+                                    key,
+                                    None,
+                                    &mut records,
+                                    &mut cleared,
+                                );
                                 stops.push(Action::Stop {
                                     role: key.clone(),
                                     terminal: name,
@@ -318,7 +331,7 @@ pub fn reconcile(
                         // The prompt or stall an open attention
                         // named is gone with the terminal — clear
                         // it alongside the close (S12f).
-                        recover::closed_records(state, key, &mut records, &mut cleared);
+                        recover::closed_records(state, key, None, &mut records, &mut cleared);
                         stops.push(Action::Stop {
                             role: key.clone(),
                             terminal: name,
@@ -355,8 +368,13 @@ pub fn reconcile(
                     // An open attention left on an already-closed
                     // role — an older ledger's orphan, or a raise
                     // that raced the close — is dead weight the
-                    // same way (S12f).
-                    recover::closed_records(state, key, &mut records, &mut cleared);
+                    // same way (S12f). A pending restart is the
+                    // exception: the gate's `cannot resume` names
+                    // the restart budget, not the terminal that
+                    // closed, so it stays open until the relaunch
+                    // clears it `role live`.
+                    let keep = r.restart.is_some().then_some(CANNOT_RESUME);
+                    recover::closed_records(state, key, keep, &mut records, &mut cleared);
                 }
                 // A wanted lost role comes back into its recorded
                 // session; without one — or once the loss guard trips —
@@ -376,7 +394,11 @@ pub fn reconcile(
                             // intervention: free any stale terminal
                             // on the name and start the role again —
                             // resumed or fresh, as the request asked
-                            // — without the loss guard's delay.
+                            // — without the loss guard's delay. This
+                            // arm closes with `close: false`, so it
+                            // records no `restarted` close and its
+                            // restarts are intentionally not counted
+                            // by the budget gate.
                             if let Some(address) = term {
                                 stops.push(Action::Stop {
                                     role: key.clone(),
@@ -386,7 +408,14 @@ pub fn reconcile(
                                     reason: String::new(),
                                 });
                             }
-                            starts.push(Action::Start(want.clone()));
+                            // A spent restart budget withholds the
+                            // relaunch: one `cannot resume` stands
+                            // instead, until the window ages out.
+                            if let Some(attention) = restart_budget::attention(key, r, now_ms) {
+                                records.push(attention);
+                            } else {
+                                starts.push(Action::Start(want.clone()));
+                            }
                         } else if moved(state, r, want) {
                             // A recast never resumes the old session:
                             // it belongs to the runner that left. Free
@@ -460,8 +489,17 @@ pub fn reconcile(
             // decided in the role pass above; no fresh start here.
             Some(r) if r.lifecycle() == RoleLifecycle::Lost => {}
             // Closed comes back when desired again (the writer on the
-            // next `plan request`), as a new `role.started`.
-            Some(_) => starts.push(Action::Start(want)),
+            // next `plan request`), as a new `role.started` — unless
+            // a restart asked for it and the restart budget is spent:
+            // then one `cannot resume` attention stands instead of
+            // the relaunch until the window ages out.
+            Some(r) => {
+                if let Some(attention) = restart_budget::attention(&want.role, r, now_ms) {
+                    records.push(attention);
+                } else {
+                    starts.push(Action::Start(want));
+                }
+            }
             None => {
                 if let Some(address) = live.get(&want.terminal) {
                     // A terminal under that name is up. If another
@@ -536,6 +574,8 @@ mod recast_tests;
 mod recover_tests;
 #[cfg(test)]
 mod reopen_tests;
+#[cfg(test)]
+mod restart_budget_tests;
 #[cfg(test)]
 mod restart_tests;
 #[cfg(test)]
