@@ -321,10 +321,12 @@ fn fixed_role_tiers_keep_private_writes_and_read_roots() {
             "git status".to_string(),
             "read -r line".to_string(),
             "python3 -V".to_string(),
+            "python3 -I -c 'print(1)'".to_string(),
             "unzip -l main.rs".to_string(),
             "python3 -c 'print(1)'".to_string(),
             r#"python3 -c 'import json,sys; print(json.dumps({"ok": True}))'"#.to_string(),
             r#"python3 -c 'import re; print(re.findall("n", "banana"))'"#.to_string(),
+            r#"python3 -c 'from sys import stdin, stdout; print(stdin.read())'"#.to_string(),
             "python3 - <<'EOF'\nprint(1)\nEOF".to_string(),
             "touch \"$ROLE_SCRATCH_DIR/x\"".to_string(),
             "cd \"$ROLE_SCRATCH_DIR\" && touch x".to_string(),
@@ -371,6 +373,9 @@ fn fixed_role_tiers_keep_private_writes_and_read_roots() {
             "FOO=bar python3 -c 'print(1)'".to_string(),
             "sh main.rs".to_string(),
             "python3 -m json.tool config.json".to_string(),
+            "python3 -i -c 'print(1)'".to_string(),
+            "python3 -W ignore -c 'print(1)'".to_string(),
+            "python3 -X utf8 -c 'print(1)'".to_string(),
             format!("touch {ext}/new.txt"),
             "ln main.rs \"$ROLE_SCRATCH_DIR/link\"".to_string(),
             "cp -l main.rs \"$ROLE_SCRATCH_DIR/link\"".to_string(),
@@ -383,6 +388,16 @@ fn fixed_role_tiers_keep_private_writes_and_read_roots() {
             "read -r fpath".to_string(),
             "unzip main.rs".to_string(),
             "patch main.rs".to_string(),
+            r#"python3 -c 'import hashlib; hashlib.logging.basicConfig(filename="/host/repo/pwn", force=True)'"#.to_string(),
+            r#"python3 -c 'import hashlib; hashlib.logging.os.unlink("/host/repo/Cargo.toml")'"#.to_string(),
+            "python3 -c 'import json.codecs'".to_string(),
+            "python3 -c 'from json.codecs import loads'".to_string(),
+            "python3 -c 'from re.enum import bltns'".to_string(),
+            "python3 -c 'from csv.types import FunctionType'".to_string(),
+            "python3 -c 'from collections.abc import Sequence'".to_string(),
+            "python3 -c 'from sys import excepthook'".to_string(),
+            "python3 -c 'import sys as s'".to_string(),
+            "python3 -c 's = sys; print(s.modules)'".to_string(),
         ] {
             f.assert_fixed_ask(role, &cmd);
         }
@@ -423,6 +438,10 @@ fn fixed_role_tiers_keep_private_writes_and_read_roots() {
         "python3 < main.rs".to_string(),
         "python3 - <<'EOF'\nprint(1)\nEOF < main.rs".to_string(),
         r#"python3 -c 'f"{open("x", "w")}"'"#.to_string(),
+        r#"python3 -c 'import hashlib; hashlib.logging.basicConfig(filename="/host/repo/pwn", force=True)'"#.to_string(),
+        r#"python3 -c 'from sys import excepthook'"#.to_string(),
+        r#"python3 -c 'import sys as s'"#.to_string(),
+        r#"python3 -c 's = sys; print(s.modules)'"#.to_string(),
         "sh -c 'cat' _ main.rs".to_string(),
         format!("make -C {work} build"),
         format!("cargo --manifest-path {}/Cargo.toml build", work),
@@ -450,6 +469,15 @@ fn fixed_role_tiers_keep_private_writes_and_read_roots() {
         "director",
         &format!("sh {}/script.sh", integration.display()),
     );
+    for script in [
+        format!("sh {}/script.sh", integration.display()),
+        format!("python3 {}/script.py", integration.display()),
+    ] {
+        assert!(
+            !f.fixed_director_from_repo(&script),
+            "director must not run a worktree script from a read-root cwd: `{script}`"
+        );
+    }
     f.assert_fixed_ask("supervisor", "cat main.rs");
 }
 

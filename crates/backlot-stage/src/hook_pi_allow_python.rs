@@ -15,7 +15,6 @@ const SAFE_MODULES: &[&str] = &[
     "decimal",
     "difflib",
     "fractions",
-    "hashlib",
     "itertools",
     "json",
     "math",
@@ -27,6 +26,9 @@ const SAFE_MODULES: &[&str] = &[
     "textwrap",
     "unicodedata",
 ];
+
+/// The only `sys` attributes fixed-role code may name.
+const SAFE_SYS_ATTRS: &[&str] = &["argv", "exit", "stderr", "stdin", "stdout", "version"];
 
 /// Names that are dangerous as builtins, module objects, frame internals or
 /// dynamic attribute escapes. Non-imported modules cannot be referenced here,
@@ -54,11 +56,62 @@ const FORBIDDEN_WORDS: &[&str] = &[
     "object",
     "super",
     "hasattr",
+    "input",
     "class",
+    "classmethod",
+    "staticmethod",
+    "property",
     "Formatter",
     "vformat",
+    "get_field",
     "attrgetter",
     "methodcaller",
+    "FunctionType",
+    "CodeType",
+    "basicConfig",
+    "FileHandler",
+    "FileIO",
+    "BufferedWriter",
+    "BufferedRandom",
+    "TextIOWrapper",
+    "fdopen",
+    "linecache",
+    "inspect",
+    "traceback",
+    "excepthook",
+    "unraisablehook",
+    "addaudithook",
+    "audit",
+    "monitoring",
+    "reconfigure",
+    "detach",
+    "fileno",
+    "unlink",
+    "remove",
+    "rmdir",
+    "mkdir",
+    "makedirs",
+    "rename",
+    "replace",
+    "chmod",
+    "chown",
+    "symlink",
+    "link",
+    "truncate",
+    "write_text",
+    "write_bytes",
+    "write",
+    "writelines",
+    "os",
+    "io",
+    "logging",
+    "codecs",
+    "bltns",
+    "enum",
+    "types",
+    "random",
+    "copyreg",
+    "operator",
     "system",
     "popen",
     "spawn",
@@ -123,10 +176,12 @@ fn has_word(snippet: &str, needle: &str) -> bool {
 }
 
 fn module_is_safe(module: &str, cwd: &Path) -> bool {
-    let base = module.split('.').next().unwrap_or("");
-    if base.is_empty() || !SAFE_MODULES.contains(&base) {
+    if module.is_empty() || !SAFE_MODULES.contains(&module) {
         return false;
     }
+    // Dotted imports would reach transitive submodules with broader handles;
+    // only the exact top-level module is allowed.
+    let base = module;
     // A module file in the current directory shadows the standard library for
     // `python -c` and script runs; ask instead of executing it.
     let py = cwd.join(format!("{base}.py"));
@@ -161,7 +216,11 @@ fn import_list_is_safe(rest: &str, cwd: &Path) -> bool {
         if !module_is_safe(module, cwd) {
             return false;
         }
-        match fields.collect::<Vec<_>>().as_slice() {
+        let tail = fields.collect::<Vec<_>>();
+        if module == "sys" && !tail.is_empty() {
+            return false;
+        }
+        match tail.as_slice() {
             [] | ["as", _] => {}
             _ => return false,
         }
@@ -177,25 +236,67 @@ fn from_import_is_safe(rest: &str, cwd: &Path) -> bool {
     if !module_is_safe(module, cwd) {
         return false;
     }
-    let names = names.trim();
+    let names = names.split('#').next().unwrap_or("").trim();
+    let names = names
+        .strip_prefix('(')
+        .and_then(|inner| inner.strip_suffix(')'))
+        .unwrap_or(names)
+        .trim();
     if names.is_empty() || names.contains('*') {
         return false;
     }
-    if module.split('.').next() == Some("sys") && has_word(names, "path") {
-        return false;
+    for clause in names.split(',') {
+        let mut fields = clause.split_whitespace();
+        let Some(name) = fields.next() else {
+            return false;
+        };
+        let tail = fields.collect::<Vec<_>>();
+        match tail.as_slice() {
+            [] | ["as", _] => {}
+            _ => return false,
+        }
+        if module == "sys" && !SAFE_SYS_ATTRS.contains(&name) {
+            return false;
+        }
     }
     true
 }
 
-fn uses_sys_path(snippet: &str) -> bool {
-    let mut previous = "";
-    for word in words(snippet) {
-        if previous == "sys" && word == "path" {
-            return true;
+fn sys_usage_is_safe(snippet: &str) -> bool {
+    for line in snippet.split(['\n', '\r', ';']) {
+        let line = line.trim();
+        if line.is_empty()
+            || line.starts_with('#')
+            || line.starts_with("import")
+            || line.starts_with("from")
+        {
+            continue;
         }
-        previous = word;
+        for (start, _) in line.match_indices("sys") {
+            let before = line[..start].chars().next_back();
+            let after = line[start + 3..].chars().next();
+            if before.is_some_and(|c| c.is_ascii_alphanumeric() || c == '_')
+                || after.is_some_and(|c| c.is_ascii_alphanumeric() || c == '_')
+            {
+                continue;
+            }
+            if line[..start].trim_end().ends_with('.') {
+                return false;
+            }
+            let Some(rest) = line[start + 3..].trim_start().strip_prefix('.') else {
+                return false;
+            };
+            let attr: String = rest
+                .trim_start()
+                .chars()
+                .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
+                .collect();
+            if !SAFE_SYS_ATTRS.contains(&attr.as_str()) {
+                return false;
+            }
+        }
     }
-    false
+    true
 }
 
 fn imports_are_safe(snippet: &str, cwd: &Path) -> bool {
@@ -257,61 +358,12 @@ pub(super) fn readonly_snippet(snippet: &str, cwd: &Path) -> bool {
             return false;
         }
     }
-    if uses_sys_path(snippet) {
+    if !sys_usage_is_safe(snippet) {
         return false;
     }
     imports_are_safe(snippet, cwd)
 }
 
 #[cfg(test)]
-mod tests {
-    use super::readonly_snippet;
-    use std::path::Path;
-
-    #[test]
-    fn safe_json_and_text_analysis_is_readonly() {
-        let cwd = Path::new("/home/user/checkout");
-        for code in [
-            "import json,sys; print(json.dumps(json.load(sys.stdin)))",
-            "import json as j; print(j.dumps({\"ok\": True}))",
-            "from json import loads, dumps; print(dumps(loads('{}')))",
-            "import re; print(re.findall('n', 'banana'))",
-            "import sys; print(sys.stdin.read())",
-            "print(1)",
-        ] {
-            assert!(readonly_snippet(code, cwd), "{code}");
-        }
-    }
-
-    #[test]
-    fn dynamic_file_exec_env_and_dynamic_escapes_are_refused() {
-        let cwd = Path::new("/home/user/checkout");
-        for code in [
-            "from os import system; system('touch pwn')",
-            "open ('pwn', 'w')",
-            "from io import open as o; f = o('pwn', 'w')",
-            "from os import environ; print(environ)",
-            "print('{0.__class__}'.format(()))",
-            "import sys; print(sys.modules)",
-            "import sys; print(sys.path)",
-            "getattr(1, 'real')",
-            "import subprocess",
-            "import json; print(json.__dict__)",
-            "__import__('os')",
-        ] {
-            assert!(!readonly_snippet(code, cwd), "{code}");
-        }
-    }
-
-    #[test]
-    fn local_modules_shadowing_the_stdlib_are_refused() {
-        let dir = crate::test_support::TestDir::new("bl-py-shadow");
-        let cwd = dir.join("checkout");
-        std::fs::create_dir_all(cwd.join("json")).unwrap();
-        std::fs::write(cwd.join("json.py"), "raise SystemExit\n").unwrap();
-        assert!(!readonly_snippet("import json; print(1)", &cwd));
-        std::fs::remove_file(cwd.join("json.py")).unwrap();
-        std::fs::remove_dir(cwd.join("json")).unwrap();
-        assert!(readonly_snippet("import json; print(1)", &cwd));
-    }
-}
+#[path = "hook_pi_allow_python_tests.rs"]
+mod tests;

@@ -75,10 +75,15 @@ pub(super) fn check_shell_invocation(
                 if !super::paths::only_role_expansions(std::slice::from_ref(script)) {
                     return false;
                 }
+                if script.contains('$') && !ctx.role_vars_stable {
+                    return false;
+                }
                 super::cmd_safe(script, depth + 1, cwd, ctx)
             }
             [script] if !script.starts_with('-') => {
-                ctx.tier == RoleTier::Director && inside_roots(script, cwd, &ctx.write_roots, ctx)
+                ctx.tier == RoleTier::Director
+                    && ctx.write_roots.iter().any(|root| cwd.starts_with(root))
+                    && inside_roots(script, cwd, &ctx.write_roots, ctx)
             }
             _ => false,
         };
@@ -123,7 +128,8 @@ fn fixed_shell_stdin(io: &SegmentIo<'_>, depth: usize, cwd: &Path, ctx: &AllowCt
         .map(String::as_str)
         .chain(io.heredocs.iter().copied())
         .all(|body| {
-            super::paths::only_role_expansions(&[body.to_string()])
+            (!body.contains('$') || ctx.role_vars_stable)
+                && super::paths::only_role_expansions(&[body.to_string()])
                 && super::cmd_safe(body, depth + 1, cwd, ctx)
         })
 }
@@ -213,10 +219,57 @@ pub(super) fn check_interpreter(
     }
 }
 
+fn safe_python_flag(c: char) -> bool {
+    matches!(c, 'u' | 'B' | 'E' | 'I' | 'S' | 's' | 'O' | 'q')
+}
+
+/// Safe boolean flags only, up to the `-c` code or the first script/stdin
+/// positional. Flags after `-c` are script argv and cannot change the
+/// interpreter mode.
+fn python_flags_are_safe(args: &[String]) -> bool {
+    if args.len() == 1 && matches!(args[0].as_str(), "-V" | "--version") {
+        return true;
+    }
+    let mut i = 0usize;
+    while let Some(arg) = args.get(i).map(String::as_str) {
+        if arg == "-" || !arg.starts_with('-') {
+            return true;
+        }
+        if arg == "--" || arg.starts_with("--") {
+            return false;
+        }
+        if arg[1..].contains('c') {
+            let pos = arg[1..].find('c').unwrap_or(0);
+            return arg[1..1 + pos].chars().all(safe_python_flag);
+        }
+        if arg[1..].chars().all(safe_python_flag) {
+            i += 1;
+            continue;
+        }
+        return false;
+    }
+    true
+}
+
 fn python_dash_c_shape(args: &[String]) -> bool {
-    args.first().is_some_and(|arg| {
-        arg.starts_with('-') && !arg.starts_with("--") && arg.len() > 1 && arg[1..].contains('c')
-    })
+    let mut i = 0usize;
+    while let Some(arg) = args.get(i).map(String::as_str) {
+        if arg == "-" || !arg.starts_with('-') {
+            return false;
+        }
+        if arg == "--" || arg.starts_with("--") {
+            return false;
+        }
+        if arg[1..].contains('c') {
+            let pos = arg[1..].find('c').unwrap_or(0);
+            return arg[1..1 + pos].chars().all(safe_python_flag);
+        }
+        if !arg[1..].chars().all(safe_python_flag) {
+            return false;
+        }
+        i += 1;
+    }
+    false
 }
 
 /// Fixed roles only prove Python inline/text analysis. Other interpreters,
@@ -230,6 +283,9 @@ fn check_fixed_interpreter(
     ctx: &AllowCtx<'_>,
 ) -> bool {
     if !matches!(prog, "python" | "python3") {
+        return false;
+    }
+    if !python_flags_are_safe(args) {
         return false;
     }
     if has_short_flag(args, 'm') {
@@ -263,7 +319,9 @@ fn check_fixed_interpreter(
         // and only from its own write roots. Producer/writer scripts ask.
         Some("-") => false,
         Some(script) => {
-            ctx.tier == RoleTier::Director && inside_roots(script, cwd, &ctx.write_roots, ctx)
+            ctx.tier == RoleTier::Director
+                && ctx.write_roots.iter().any(|root| cwd.starts_with(root))
+                && inside_roots(script, cwd, &ctx.write_roots, ctx)
         }
         None => {
             args.len() == 1
