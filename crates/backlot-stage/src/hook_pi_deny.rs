@@ -13,7 +13,7 @@ use crate::hook_pi_deny_paths::{
 };
 use crate::hook_pi_deny_redirs::{
     is_fd_dup_target, is_standalone_write_redir, preprocess_redirs, split_fd_op, split_redir,
-    strip_segment_redirs,
+    strip_segment_redirs_with_subst,
 };
 use crate::permit::is_actor;
 
@@ -124,8 +124,9 @@ fn check_cmd(cmd: &str, depth: usize, ctx: &DenyCtx<'_>) -> Result<(), &'static 
         }
         check_cmd(nest, depth + 1, ctx)?;
     }
-    for seg in &parsed.segments {
-        check_segment(seg, depth, ctx)?;
+    for (idx, seg) in parsed.segments.iter().enumerate() {
+        let subst = parsed.subst.get(idx).map_or(&[][..], Vec::as_slice);
+        check_segment(seg, subst, depth, ctx)?;
     }
     for h in &parsed.heredocs {
         check_heredoc(&parsed.segments, &parsed.pipe_ids, cmd, h, depth, ctx)?;
@@ -165,7 +166,12 @@ fn check_heredoc(
     Ok(())
 }
 
-fn check_segment(seg: &[String], depth: usize, ctx: &DenyCtx<'_>) -> Result<(), &'static str> {
+fn check_segment(
+    seg: &[String],
+    subst: &[bool],
+    depth: usize,
+    ctx: &DenyCtx<'_>,
+) -> Result<(), &'static str> {
     let mut prev_write_redir = false;
     for (i, tok) in seg.iter().enumerate() {
         if tok.contains("BACKLOT_") {
@@ -197,7 +203,7 @@ fn check_segment(seg: &[String], depth: usize, ctx: &DenyCtx<'_>) -> Result<(), 
             check_token_paths(tok, ctx)?;
         }
     }
-    let (cmd, here_strings) = strip_segment_redirs(seg)?;
+    let (cmd, here_strings, cmd_subst) = strip_segment_redirs_with_subst(seg, subst)?;
     for hs in &here_strings {
         if hs.contains("BACKLOT_") {
             return Err("touches BACKLOT_* environment");
@@ -214,7 +220,18 @@ fn check_segment(seg: &[String], depth: usize, ctx: &DenyCtx<'_>) -> Result<(), 
     };
     let prog = &cmd[idx];
     let base = prog.rsplit('/').next().unwrap_or(prog);
+    if base.contains(['$', '`']) || cmd_subst.get(idx).copied().unwrap_or(false) {
+        // A variable or substitution can become the program name, so the guard
+        // cannot know which program it is denying. An expanded directory
+        // prefix (`$HOME/.cargo/bin/cargo`) keeps a literal base name.
+        return Err("synthesized command name");
+    }
     let args = &cmd[idx + 1..];
+    if base == "tmux" && subst.iter().any(|&s| s) {
+        // tmux expands its arguments after the guard saw the lexed tokens, so
+        // an expanded segment can smuggle a `;` sequence or a `#(` format.
+        return Err("tmux shell expansion");
+    }
     match base {
         "env" | "printenv" | "systemd-run" | "hc" | "sudo" | "su" | "doas" | "pkexec" => {
             Err("disallowed command")

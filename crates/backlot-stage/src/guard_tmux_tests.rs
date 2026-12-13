@@ -37,6 +37,10 @@ impl Layers {
             "agy rules must refuse `tmux {line}`"
         );
         let pi_line = format!("tmux {line}");
+        assert!(
+            refused_command_line(&pi_line).is_some(),
+            "agy shell-line guard must refuse `{pi_line}`"
+        );
         let pi = check_hard_deny(&pi_line, "actor-t1-c1", Some(&self.work), Some(&self.state));
         assert!(pi.is_err(), "pi hook must deny `{pi_line}`, got {pi:?}");
     }
@@ -50,6 +54,11 @@ impl Layers {
             "agy rules must allow `tmux {line}`"
         );
         let pi_line = format!("tmux {line}");
+        assert_eq!(
+            refused_command_line(&pi_line),
+            None,
+            "agy shell-line guard must allow `{pi_line}`"
+        );
         let pi = check_hard_deny(&pi_line, "actor-t1-c1", Some(&self.work), Some(&self.state));
         assert!(pi.is_ok(), "pi hook must allow `{pi_line}`, got {pi:?}");
     }
@@ -123,6 +132,8 @@ fn both_layers_refuse_the_seven_control_and_exec_families() {
         "capturep -p",
         "show-buffer",
         "showb",
+        "list-buffers",
+        "lsb",
         "show-environment",
         "showenv",
         "save-buffer /tmp/backlot-buffer.txt",
@@ -139,7 +150,7 @@ fn both_layers_keep_the_read_only_query_family() {
     for line in [
         "ls",
         "list-sessions",
-        "ls -F plain",
+        "ls -t 1",
         "list-windows",
         "lsw",
         "list-panes",
@@ -150,13 +161,10 @@ fn both_layers_keep_the_read_only_query_family() {
         "lsk",
         "list-commands",
         "lscm",
-        "list-buffers",
-        "lsb",
         "has-session",
         "has -t 1",
         "display-message -p",
-        "display-message -p ok",
-        "display -p ok",
+        "display -p",
         "show-options -g",
         "show -g status-left",
         "show-window-options -g",
@@ -219,6 +227,12 @@ fn non_printing_display_is_refused_by_both_layers() {
         "display-message ok -p",
         "display-message -t -p",
         "display-message -- -p",
+        // Print mode alone does not allow a role-controlled format argument,
+        // and `-a` dumps every format variable.
+        "display-message -p ok",
+        "display-message -p -- ok",
+        "display-message -p -a",
+        "display -p ok",
         "display",
         "display ok",
     ] {
@@ -226,10 +240,9 @@ fn non_printing_display_is_refused_by_both_layers() {
     }
     for line in [
         "display-message -p",
-        "display-message -p ok",
-        "display-message -t 1 -p ok",
-        "display-message -p -- ok",
-        "display -p ok",
+        "display-message -t 1 -p",
+        "display-message -p --",
+        "display -p",
     ] {
         layers.allows(line);
     }
@@ -274,7 +287,7 @@ fn socket_flag_separator_and_smuggling_variants_are_refused() {
     for line in [
         "-L sock ls",
         "-S /tmp/backlot-test.sock list-sessions",
-        "-L sock display-message -p ok",
+        "-L sock display-message -p",
         "-2 ls",
         "-N list-sessions",
         "-V",
@@ -317,11 +330,7 @@ fn the_agy_shell_line_guard_refuses_control_subcommands() {
     ] {
         assert!(refused_command_line(line).is_some(), "must refuse `{line}`");
     }
-    for line in [
-        "tmux ls",
-        "tmux list-sessions",
-        "tmux display-message -p ok",
-    ] {
+    for line in ["tmux ls", "tmux list-sessions", "tmux display-message -p"] {
         assert_eq!(refused_command_line(line), None, "must allow `{line}`");
     }
 }

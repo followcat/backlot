@@ -64,7 +64,21 @@ pub(super) fn split_redir(t: &str) -> Option<(bool, &str)> {
 pub(super) fn strip_segment_redirs(
     seg: &[String],
 ) -> Result<(Vec<String>, Vec<String>), &'static str> {
-    let (mut cmd, mut here_strings) = (Vec::new(), Vec::new());
+    strip_segment_redirs_with_subst(seg, &[]).map(|(cmd, here_strings, _)| (cmd, here_strings))
+}
+
+/// `(cmd_tokens, here_strings, cmd_subst)` as returned by
+/// `strip_segment_redirs_with_subst`.
+pub(super) type StrippedWithSubst = (Vec<String>, Vec<String>, Vec<bool>);
+
+/// Like `strip_segment_redirs`, but also maps the segment's per-token
+/// substitution flags onto the remaining command tokens, so callers can
+/// refuse a program name the shell synthesized.
+pub(super) fn strip_segment_redirs_with_subst(
+    seg: &[String],
+    subst: &[bool],
+) -> Result<StrippedWithSubst, &'static str> {
+    let (mut cmd, mut here_strings, mut cmd_subst) = (Vec::new(), Vec::new(), Vec::new());
     let mut i = 0usize;
     while i < seg.len() {
         let t = seg[i].as_str();
@@ -111,9 +125,10 @@ pub(super) fn strip_segment_redirs(
             return Err("unrecognized fd redirection");
         }
         cmd.push(seg[i].clone());
+        cmd_subst.push(subst.get(i).copied().unwrap_or(false));
         i += 1;
     }
-    Ok((cmd, here_strings))
+    Ok((cmd, here_strings, cmd_subst))
 }
 
 struct RedirScan {

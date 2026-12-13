@@ -8,7 +8,10 @@
 //! therefore gets the read-only query family and nothing else: everything
 //! unknown, abbreviated or content-bearing is refused fail-closed. Roles
 //! control no part of the format language, because tmux expands formats
-//! recursively and `#{E:...}` can synthesize `#(command)` from it.
+//! recursively and `#{E:...}` can synthesize `#(command)` from it. The shell
+//! also expands `$`/backticks and word-splits substitutions after this layer
+//! sees the tokens, so any expansion in a `tmux` segment is refused before
+//! the argument list is trusted.
 
 /// Global flags that scope which server or terminal a query reads; they
 /// start no server and run no command.
@@ -21,15 +24,14 @@ const GLOBAL_BARE_FLAGS: &[&str] = &["-2", "-l", "-N", "-u"];
 /// The read-only query family and its aliases. Only these subcommands are
 /// allowed by name; prefixes, unknown names and every control, exec or
 /// mutating subcommand stay refused. Content-bearing queries
-/// (`capture-pane`, `show-buffer`, `show-environment`, `show-prompt-history`)
-/// are deliberately absent: they would hand the person's screen or
-/// environment to the role.
+/// (`capture-pane`, `show-buffer`, `list-buffers`, `show-environment`,
+/// `show-prompt-history`) are deliberately absent: they would hand the
+/// person's screen, paste buffers or environment to the role.
 const READ_ONLY_QUERIES: &[&str] = &[
     "display",
     "display-message",
     "has",
     "has-session",
-    "list-buffers",
     "list-clients",
     "list-commands",
     "list-keys",
@@ -37,7 +39,6 @@ const READ_ONLY_QUERIES: &[&str] = &[
     "list-sessions",
     "list-windows",
     "ls",
-    "lsb",
     "lsc",
     "lscm",
     "lsk",
@@ -55,11 +56,15 @@ const READ_ONLY_QUERIES: &[&str] = &[
 const CONTROL_RULE: &str = "tmux control surface";
 const FORMAT_RULE: &str = "tmux format string";
 const SEQUENCE_RULE: &str = "tmux command sequence";
+const EXPANSION_RULE: &str = "tmux shell expansion";
 
 /// Why this `tmux` invocation must be refused, or `None` when it is one of
 /// the read-only queries. Both the `agy` guard rules and the `pi` hard-deny
 /// hook consult this one function, so the two layers cannot drift.
 pub(crate) fn refusal(args: &[String]) -> Option<&'static str> {
+    if let Some(rule) = expansion_rule(args) {
+        return Some(rule);
+    }
     let mut i = 0;
     while i < args.len() {
         let a = args[i].as_str();
@@ -101,20 +106,26 @@ pub(crate) fn refusal(args: &[String]) -> Option<&'static str> {
         return Some(CONTROL_RULE);
     }
     let rest = &args[i + 1..];
-    if matches!(sub.as_str(), "display" | "display-message")
-        && let Some(rule) = display_query_refusal(rest)
-    {
-        return Some(rule);
+    if matches!(sub.as_str(), "display" | "display-message") {
+        return display_query_refusal(rest);
     }
-    for a in rest {
+    query_args_refusal(sub, rest)
+}
+
+/// Reject a `;`, `#`, `$` or backtick anywhere in the argument list. The
+/// shell word-splits and expands those after the guard has lexed the line,
+/// and tmux splits a command sequence on `;` tokens.
+fn expansion_rule(args: &[String]) -> Option<&'static str> {
+    for a in args {
+        if a.contains(['$', '`']) {
+            return Some(EXPANSION_RULE);
+        }
         if a.contains(';') {
-            // tmux splits a command sequence on `;` tokens.
             return Some(SEQUENCE_RULE);
         }
         if a.contains('#') {
             // Formats expand `#(command)` and `#{E:...}` expands a second
             // time, so even a string without a literal `#(` can execute.
-            // Roles control no format content at all.
             return Some(FORMAT_RULE);
         }
     }
@@ -122,8 +133,9 @@ pub(crate) fn refusal(args: &[String]) -> Option<&'static str> {
 }
 
 /// `display`/`display-message` only count as a query in print mode; without
-/// `-p` they write into the person's status area. Unknown flags are refused
-/// rather than guessed at, and `-I` forwards stdin into a pane.
+/// `-p` they write into the person's status area. Unknown flags and `-I`
+/// (stdin forwarding) are refused rather than guessed at, and the optional
+/// format argument stays out because roles control no format content.
 fn display_query_refusal(rest: &[String]) -> Option<&'static str> {
     let mut printed = false;
     let mut i = 0;
@@ -134,7 +146,7 @@ fn display_query_refusal(rest: &[String]) -> Option<&'static str> {
         }
         match a {
             "-p" => printed = true,
-            "-a" | "-v" => {}
+            "-v" => {}
             "-I" => return Some(CONTROL_RULE),
             "-c" | "-d" | "-t" => {
                 if i + 1 == rest.len() {
@@ -146,5 +158,50 @@ fn display_query_refusal(rest: &[String]) -> Option<&'static str> {
         }
         i += 1;
     }
-    (!printed).then_some(CONTROL_RULE)
+    if !printed {
+        return Some(CONTROL_RULE);
+    }
+    let trailing = &rest[i..];
+    if trailing.is_empty() || (trailing.len() == 1 && trailing[0] == "--") {
+        None
+    } else {
+        Some(FORMAT_RULE)
+    }
+}
+
+/// After the subcommand: `-F`/`-f` carry a role-controlled format or filter,
+/// and the queries take no positional argument beyond one option name for
+/// the `show` family. Unknown flags stay allowed only where they cannot
+/// change a format; value flags keep their argument out of the positional
+/// count.
+fn query_args_refusal(sub: &str, rest: &[String]) -> Option<&'static str> {
+    let positional_limit = match sub {
+        "show" | "show-options" | "show-window-options" | "showw" => 1,
+        _ => 0,
+    };
+    let mut positionals = 0usize;
+    let mut i = 0;
+    while i < rest.len() {
+        let a = rest[i].as_str();
+        if a == "--" {
+            positionals += rest.len() - i - 1;
+            break;
+        }
+        if a.starts_with('-') {
+            if a.starts_with("-F") || a.starts_with("-f") {
+                return Some(FORMAT_RULE);
+            }
+            if matches!(a, "-t" | "-T") {
+                if i + 1 == rest.len() {
+                    return Some(CONTROL_RULE);
+                }
+                i += 1;
+            }
+            i += 1;
+            continue;
+        }
+        positionals += 1;
+        i += 1;
+    }
+    (positionals > positional_limit).then_some(FORMAT_RULE)
 }

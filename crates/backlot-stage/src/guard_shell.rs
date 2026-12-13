@@ -119,7 +119,7 @@ fn classify_line_depth_state(
         }
     }
 
-    for seg in &parsed.segments {
+    for (idx, seg) in parsed.segments.iter().enumerate() {
         if seg.iter().any(|t| t.contains("BACKLOT_")) {
             return refuse_seg(seg, "touches BACKLOT_* environment", &eff_cwd);
         }
@@ -134,7 +134,8 @@ fn classify_line_depth_state(
         {
             return refuse_seg(seg, "server socket or queue write", &eff_cwd);
         }
-        let m = eval_segment(seg, depth, &mut eff_cwd, ctx, state);
+        let subst = parsed.subst.get(idx).map_or(&[][..], Vec::as_slice);
+        let m = eval_segment(seg, subst, depth, &mut eff_cwd, ctx, state);
         if let Some(refused) = consider(m) {
             return refused;
         }
@@ -746,6 +747,7 @@ fn expand_git_path_args(
 
 fn eval_segment(
     seg: &[String],
+    subst: &[bool],
     depth: usize,
     eff_cwd: &mut PathBuf,
     ctx: &GitContext<'_>,
@@ -774,6 +776,19 @@ fn eval_segment(
         };
     };
     let base = cmd.rsplit('/').next().unwrap_or(cmd);
+    if base.contains(['$', '`']) || subst.get(i).copied().unwrap_or(false) {
+        // The shell can turn a variable or a substitution into the program
+        // name, so the guard cannot know which program it must classify. An
+        // expanded directory prefix (`$HOME/.cargo/bin/cargo`) keeps a literal
+        // base name and is classified normally.
+        return refuse_seg(seg, "synthesized command name", eff_cwd);
+    }
+    if base == "tmux" && subst.iter().any(|&s| s) {
+        // tmux expands its arguments after the guard saw them: a substitution
+        // can add a `;` token or a `#(` format, so no expanded tmux segment is
+        // a read-only query the guard can vouch for.
+        return refuse_seg(seg, "tmux shell expansion", eff_cwd);
+    }
     let rest = &seg[i + 1..];
     apply_post_unwrap_env_mutations(seg, i, state);
     if matches!(base, "rm" | "mv" | "ln") {
