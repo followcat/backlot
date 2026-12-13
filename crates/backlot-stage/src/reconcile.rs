@@ -575,6 +575,8 @@ mod recover_tests;
 #[cfg(test)]
 mod reopen_tests;
 #[cfg(test)]
+mod restart_budget_recovery_tests;
+#[cfg(test)]
 mod restart_budget_tests;
 #[cfg(test)]
 mod restart_tests;

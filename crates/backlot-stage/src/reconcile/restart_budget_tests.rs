@@ -2,7 +2,8 @@
 //! `role.closed(restarted)` inside ten minutes withhold the relaunch
 //! and raise one `cannot resume` attention until the window ages out.
 //! Only `restarted` closes count — ordinary releases, replans and
-//! crash recoveries never feed the budget.
+//! crash recoveries never feed the budget. Clearing lives in
+//! `restart_budget_recovery_tests.rs`.
 
 use std::collections::BTreeMap;
 
@@ -106,32 +107,6 @@ fn restart(seq: u64, role: &str) -> Event {
             role: role.into(),
             fresh: false,
             reason: None,
-        },
-    )
-}
-
-fn attention(seq: u64, role: &str, reason: &str) -> Event {
-    ev(
-        seq,
-        "stage",
-        EventKind::AttentionRaised {
-            role: role.into(),
-            reason: reason.into(),
-            detail: "restarted 3 times in 10 minutes".into(),
-            needs_user: false,
-            account: None,
-            reset_at_ms: None,
-        },
-    )
-}
-
-fn parked(seq: u64) -> Event {
-    ev(
-        seq,
-        "user",
-        EventKind::StudioParked {
-            quiet_since_ms: None,
-            reason: Some("manual".into()),
         },
     )
 }
@@ -241,75 +216,6 @@ fn the_restart_history_replays_from_the_ledger() {
         attention_for(&actions, "producer"),
         Some("restarted 3 times in 10 minutes"),
         "{actions:?}"
-    );
-}
-
-/// The gate auto-clears: once the oldest restarts leave the window
-/// the pending request relaunches the role, and the open attention
-/// clears `role live`.
-#[test]
-fn the_gate_clears_once_the_window_ages_out() {
-    let mut events = studio();
-    events.push(started(3, "producer", "sess-p"));
-    events.push(restart(4, "producer"));
-    events.push(restarted_at(5, "producer", 100_000));
-    events.push(resumed(6, "producer", "sess-p"));
-    events.push(restart(7, "producer"));
-    events.push(restarted_at(8, "producer", 200_000));
-    events.push(resumed(9, "producer", "sess-p"));
-    events.push(restart(10, "producer"));
-    events.push(restarted_at(11, "producer", 300_000));
-    events.push(attention(12, "producer", CANNOT_RESUME));
-    let state = log(events.clone());
-    let held = reconcile(STUDIO, &state, &live(&[]), 310_000);
-    assert!(start_for(&held, "producer").is_none(), "{held:?}");
-
-    // Ten minutes after the newest restart the budget is empty again.
-    let expired = reconcile(STUDIO, &state, &live(&[]), 1_000_000);
-    let start = start_for(&expired, "producer").expect("relaunched after the window");
-    assert_eq!(start.resume.as_ref().map(|r| r.reason), Some(RESTARTED));
-
-    // The start lands; the open attention clears `role live`.
-    events.push(resumed(13, "producer", "sess-p"));
-    let view = live(&[("bl-acme-shop-producer", "t13")]);
-    let cleared = reconcile(STUDIO, &log(events), &view, 1_010_000);
-    assert!(
-        cleared.iter().any(|a| matches!(a,
-            Action::ClearAttention { target: 12, reason } if reason == "role live")),
-        "{cleared:?}"
-    );
-}
-
-/// A gated role stays wanted: a `role.restart` request puts the role
-/// in `wanted_roles` even in a parked studio, so parking does not
-/// silently drop the relaunch the budget holds — the gate keeps its
-/// `cannot resume` open and starts nothing.
-#[test]
-fn a_restart_owed_role_stays_wanted_while_the_gate_holds_it() {
-    let mut events = studio();
-    events.push(started(3, "producer", "sess-p"));
-    events.push(restart(4, "producer"));
-    events.push(restarted_at(5, "producer", 100_000));
-    events.push(resumed(6, "producer", "sess-p"));
-    events.push(restart(7, "producer"));
-    events.push(restarted_at(8, "producer", 200_000));
-    events.push(resumed(9, "producer", "sess-p"));
-    events.push(restart(10, "producer"));
-    events.push(restarted_at(11, "producer", 300_000));
-    events.push(attention(12, "producer", CANNOT_RESUME));
-    events.push(parked(13));
-    let actions = reconcile(STUDIO, &log(events), &live(&[]), 310_000);
-    assert!(start_for(&actions, "producer").is_none(), "{actions:?}");
-    assert_eq!(
-        attention_for(&actions, "producer"),
-        Some("restarted 3 times in 10 minutes"),
-        "{actions:?}"
-    );
-    assert!(
-        !actions
-            .iter()
-            .any(|a| matches!(a, Action::ClearAttention { .. })),
-        "the held attention stays open while the role is wanted: {actions:?}"
     );
 }
 
