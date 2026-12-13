@@ -881,6 +881,49 @@ fn blocked_c_config_and_git_ssh_env_are_refused_on_non_push() {
     assert_eq!(code, ExitCode::from(126), "msg={msg:?}");
 }
 
+/// C2B-04: git splits `--config-env=<name>=<envvar>` on the last `=`
+/// (`strrchr`), so a subsection name that itself contains `=` must not
+/// hide a blocked key from the non-push refusal (and the fast path).
+#[test]
+fn config_env_with_equals_in_subsection_still_refuses_blocked_key() {
+    let gs = setup_git_studio(CAST_TOML);
+    let policy = studio_policy(&gs.sdir);
+
+    for args in [
+        &[
+            "--config-env=url.https://host-b/?a=b.insteadOf=MY_URL",
+            "fetch",
+            "git@host-b:repo",
+        ][..],
+        &[
+            "--config-env=remote.a=b.pushurl=MY_PUSH",
+            "fetch",
+            "git@host-b:repo",
+        ][..],
+        &["--config-env=remote.a=b.receivepack=MY_RP", "status"][..],
+    ] {
+        let v = classify_command("git", &argv(args), &policy, &gs.work, &gs.env);
+        assert!(
+            matches!(&v, GuardVerdict::Refuse { rule, .. } if rule.contains("config override")),
+            "expected a config override Refuse for {args:?}, got {v:?}"
+        );
+    }
+
+    // The fast path must not wave a `=`-bearing subsection through either.
+    let (code, msg) = run_in(
+        &argv(&[
+            "git",
+            "--",
+            "--config-env=url.https://host-b/?a=b.insteadOf=MY_URL",
+            "status",
+        ]),
+        &gs.env,
+        &gs.work,
+        false,
+    );
+    assert_eq!(code, ExitCode::from(126), "msg={msg:?}");
+}
+
 /// C2B-08: with `protect_default_branch`, a push whose remote default
 /// branch cannot be resolved is a card rather than an allow; a resolved
 /// default and `protect_default_branch = false` keep their behavior.

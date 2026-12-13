@@ -1134,7 +1134,9 @@ fn blocked_config_override(parsed: &GitParsed) -> Option<String> {
         });
     }
     for raw in &parsed.config_envs {
-        let Some((key, env_name)) = raw.split_once('=') else {
+        // Git parses `--config-env=<name>=<envvar>` on the last `=`
+        // (`strrchr`): subsection names may contain `=`, env names may not.
+        let Some((key, env_name)) = raw.rsplit_once('=') else {
             if !is_push {
                 return Some("malformed git --config-env override".into());
             }
