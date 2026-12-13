@@ -43,7 +43,7 @@ fn read_program(prog: &str, args: &[String], cwd: &Path, ctx: &AllowCtx<'_>) -> 
     crate::readonly_args::check_program(&words, cwd, &ctx.read_roots, ctx.home).is_ok()
 }
 
-fn explicit_read_paths(args: &[String], cwd: &Path, ctx: &AllowCtx<'_>) -> bool {
+fn explicit_paths(args: &[String], cwd: &Path, roots: &[PathBuf], ctx: &AllowCtx<'_>) -> bool {
     let explicit = |s: &str| {
         s.starts_with(['/', '~'])
             || Path::new(s)
@@ -58,17 +58,21 @@ fn explicit_read_paths(args: &[String], cwd: &Path, ctx: &AllowCtx<'_>) -> bool 
         if s.starts_with('-') {
             if let Some((_, value)) = s.split_once('=')
                 && explicit(value)
-                && !inside_roots(value, cwd, &ctx.read_roots, ctx)
+                && !inside_roots(value, cwd, roots, ctx)
             {
                 return false;
             }
             continue;
         }
-        if explicit(s) && !inside_roots(s, cwd, &ctx.read_roots, ctx) {
+        if explicit(s) && !inside_roots(s, cwd, roots, ctx) {
             return false;
         }
     }
     true
+}
+
+fn explicit_read_paths(args: &[String], cwd: &Path, ctx: &AllowCtx<'_>) -> bool {
+    explicit_paths(args, cwd, &ctx.read_roots, ctx)
 }
 
 fn ps_exposes_env(args: &[String]) -> bool {
@@ -107,70 +111,55 @@ fn check_git(args: &[String], cwd: &Path, ctx: &AllowCtx<'_>) -> bool {
         return false;
     }
     match ctx.tier {
-        RoleTier::ProducerWriter => read_program("git", args, cwd, ctx),
-        RoleTier::Director => check_director_git(args, cwd, ctx),
+        RoleTier::Director | RoleTier::ProducerWriter => read_program("git", args, cwd, ctx),
         RoleTier::Actor => explicit_read_paths(args, cwd, ctx),
     }
 }
 
-/// The director may run mutating git only inside its own worktree. Read-only
-/// subcommands keep the ordinary read-root proof; `push`/`reset`/`clean`,
-/// config overrides and repository locations outside the write roots stay on
-/// the interactive prompt.
-fn check_director_git(args: &[String], cwd: &Path, ctx: &AllowCtx<'_>) -> bool {
-    let parsed = crate::guard_git_parse::parse_git_invocation(args);
-    if parsed.unknown_global_opt.is_some()
-        || !parsed.c_configs.is_empty()
-        || !parsed.config_envs.is_empty()
-        || parsed.exec_path_override
-        || parsed.bare_c_dirs.is_some()
-    {
-        return false;
-    }
-    let Some(sub) = parsed.subcmd.as_deref() else {
-        return false;
-    };
-    if matches!(sub, "push" | "reset" | "clean") {
-        return false;
-    }
-    if read_program("git", args, cwd, ctx) {
-        return true;
-    }
-    let mut effective = cwd.to_path_buf();
-    for dir in &parsed.c_dirs {
-        let Some(next) = resolve_under(dir, &effective, ctx) else {
-            return false;
-        };
-        if !ctx.write_roots.iter().any(|root| next.starts_with(root)) {
-            return false;
-        }
-        effective = next;
-    }
-    if !ctx
-        .write_roots
-        .iter()
-        .any(|root| effective.starts_with(root))
-    {
-        return false;
-    }
-    for dir in parsed
-        .git_dir_flags
-        .iter()
-        .chain(parsed.work_tree_flags.iter())
-    {
-        if !inside_roots(dir, &effective, &ctx.write_roots, ctx) {
-            return false;
-        }
-    }
-    explicit_read_paths(args, cwd, ctx)
+/// Shell builtins a fixed read/write tier may run without a prompt. `read`
+/// only takes `-r` and lowercase shell names, so it can read stdin but cannot
+/// overwrite PATH/IFS/LD_PRELOAD or another environment variable.
+fn check_read_builtin(args: &[String]) -> bool {
+    const SENSITIVE: &[&str] = &[
+        "all_proxy",
+        "bash_env",
+        "cargo_target_dir",
+        "cdpath",
+        "env",
+        "git_dir",
+        "git_work_tree",
+        "home",
+        "http_proxy",
+        "https_proxy",
+        "ifs",
+        "ld_library_path",
+        "ld_preload",
+        "no_proxy",
+        "node_options",
+        "path",
+        "perl5lib",
+        "pythonhome",
+        "pythonpath",
+        "pythonstartup",
+        "role_scratch_dir",
+        "rubyopt",
+        "rustup_toolchain",
+        "ssh_auth_sock",
+        "tmpdir",
+        "xdg_config_home",
+        "xdg_runtime_dir",
+        "xdg_state_home",
+    ];
+    args.iter().all(|arg| {
+        arg == "-r"
+            || (crate::hook_pi_deny_cmds::is_shell_ident(arg)
+                && !arg.chars().any(|c| c.is_ascii_uppercase())
+                && !SENSITIVE.contains(&arg.to_ascii_lowercase().as_str()))
+    })
 }
 
-/// Shell builtins a fixed read/write tier may run without a prompt. `read`
-/// only takes identifiers and `-r`, so it can read stdin but never execute or
-/// mutate anything.
-fn check_read_builtin(args: &[String]) -> bool {
-    args.iter()
-        .all(|arg| arg == "-r" || crate::hook_pi_deny_cmds::is_shell_ident(arg))
+pub(super) fn is_runner(prog: &str) -> bool {
+    RUNNERS.contains(&prog)
 }
 
 pub(super) fn runner_blocked_for_tier(prog: &str, tier: RoleTier) -> bool {
@@ -192,7 +181,11 @@ fn check_runner(prog: &str, args: &[String], cwd: &Path, ctx: &AllowCtx<'_>) -> 
     {
         return false;
     }
-    explicit_read_paths(args, cwd, ctx)
+    if ctx.tier == RoleTier::Actor {
+        explicit_read_paths(args, cwd, ctx)
+    } else {
+        explicit_paths(args, cwd, &ctx.write_roots, ctx)
+    }
 }
 
 fn check_dd(args: &[String], cwd: &Path, ctx: &AllowCtx<'_>) -> bool {
@@ -333,7 +326,8 @@ pub(super) fn check_known_program(
         return ctx.tier != RoleTier::Actor && check_read_builtin(args);
     }
     if prog == "eval" {
-        return super::cmd_safe(&args.join(" "), depth + 1, cwd, ctx)
+        return ctx.tier == RoleTier::Actor
+            && super::cmd_safe(&args.join(" "), depth + 1, cwd, ctx)
             && io
                 .here_strings
                 .iter()
@@ -382,6 +376,10 @@ pub(super) fn check_known_program(
     }
     if RUNNERS.contains(&prog) {
         if runner_blocked_for_tier(prog, ctx.tier) {
+            return false;
+        }
+        if ctx.tier != RoleTier::Actor && !ctx.write_roots.iter().any(|root| cwd.starts_with(root))
+        {
             return false;
         }
         return check_runner(prog, args, cwd, ctx);

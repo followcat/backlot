@@ -49,13 +49,17 @@ fn fixed_roles_auto_allow_private_writes_and_read_only_analysis() {
         let scratch = sdir.join("roles").join(role).join("scratch");
         let cases = [
             "read -r line".to_string(),
-            r#"python3 -c 'import json; print(json.dumps({"ok": True}))'"#.to_string(),
+            r#"python3 -c 'import json,sys; print(json.dumps({"ok": True}))'"#.to_string(),
+            r#"python3 -c 'import json as j; print(j.dumps({"ok": True}))'"#.to_string(),
+            r#"python3 -c 'import re; print(re.findall("n", "banana"))'"#.to_string(),
+            r#"python3 -c 'import sys; print(sys.stdin.read())'"#.to_string(),
             "python3 - <<'EOF'\nimport json\nprint(json.dumps({\"ok\": True}))\nEOF".to_string(),
             format!(
                 "cat {}/data.json | python3 -c 'import json,sys; print(json.load(sys.stdin))'",
                 repo.display()
             ),
             "touch \"$ROLE_SCRATCH_DIR/x\"".to_string(),
+            "sh -c 'touch \"$ROLE_SCRATCH_DIR/x\"'".to_string(),
             format!(
                 "cp {}/README.md \"$ROLE_SCRATCH_DIR/README.md\"",
                 repo.display()
@@ -85,8 +89,10 @@ fn director_auto_allows_integration_work_and_keeps_git_gates() {
         "touch build.log".to_string(),
         "mkdir -p out".to_string(),
         "cp README.md out/README.md".to_string(),
-        "git add README.md".to_string(),
         "cargo test".to_string(),
+        "git status".to_string(),
+        "git log --oneline -1".to_string(),
+        "python3 -c 'print(1)'".to_string(),
         format!("cat {}/README.md", repo.display()),
         format!("cd {} && cat README.md", repo.display()),
     ] {
@@ -98,6 +104,21 @@ fn director_auto_allows_integration_work_and_keeps_git_gates() {
         "git push origin backlot/fixture".to_string(),
         "git reset --hard HEAD".to_string(),
         "git clean -fd".to_string(),
+        "git add README.md".to_string(),
+        "git commit -m fixture".to_string(),
+        "git config core.sshCommand fixture".to_string(),
+        "git remote set-url origin host-a:fixture".to_string(),
+        "git worktree remove fixture".to_string(),
+        "git branch -D main".to_string(),
+        "git branch -f main HEAD".to_string(),
+        "git update-ref refs/heads/main HEAD".to_string(),
+        "git fetch origin".to_string(),
+        "git pull".to_string(),
+        "/usr/bin/git merge backlot/fixture".to_string(),
+        "python3 -c 'open(\"pwn\", \"w\").write(\"x\")'".to_string(),
+        "node -e 'console.log(1)'".to_string(),
+        format!("a='> {}/pwn'; sh -c \"echo hi $a\"", repo.display()),
+        "read -r PATH".to_string(),
         format!("touch {}/host-write.txt", repo.display()),
         format!("git -C {} commit -m fixture", repo.display()),
     ] {
@@ -139,6 +160,28 @@ fn producer_and_writer_host_repo_writes_and_unproven_execution_stay_prompted() {
             r#"python3 -c 'open("x", "w").write("x")'"#.to_string(),
             r#"python3 -c 'from pathlib import Path; print(Path("/home/alice/.ssh/id_rsa").read_text())'"#.to_string(),
             r#"python3 -c 'import os; print(os.listdir("/"))'"#.to_string(),
+            r#"python3 -c 'from os import system; system("touch pwn")'"#.to_string(),
+            r#"python3 -c 'open ("pwn", "w")'"#.to_string(),
+            r#"python3 -c 'from io import open as o; f = o("pwn", "w"); getattr(f, "wr"+"ite")("x")'"#.to_string(),
+            r#"python3 -c 'from os import environ; print(environ)'"#.to_string(),
+            r#"python3 -c 'print("{0.__class__}".format(()))'"#.to_string(),
+            "python3 -c 'ｏｐｅｎ(\"pwn\", \"w\")'".to_string(),
+            "python3 -c 'import sys; print(sys.modules)'".to_string(),
+            "python3 -c 'import os; print(1)'".to_string(),
+            "python3 -c 'from json import *'".to_string(),
+            "FOO=bar python3 -c 'print(1)'".to_string(),
+            format!("PYTHONPATH={} python3 -c 'print(1)'", repo.display()),
+            format!("a='> {}/pwn'; eval \"echo hi $a\"", repo.display()),
+            format!("a='> {}/pwn'; sh -c \"echo hi $a\"", repo.display()),
+            format!(r#"sh -c 'cat "$1"' _ {}/x"#, repo.display()),
+            "read -r PATH".to_string(),
+            "read -r IFS".to_string(),
+            "read -r LD_PRELOAD".to_string(),
+            "read -r http_proxy".to_string(),
+            "read -r path".to_string(),
+            "echo \"$PATH\"".to_string(),
+            "echo \"$HOME\"".to_string(),
+            "python3 -c 'import sys as s; print(s.path)'".to_string(),
             "python3 - <<'EOF'\nimport os\nopen('x', 'w').write('x')\nEOF".to_string(),
             "python3 -m json.tool data.json".to_string(),
             r#"node -e 'require("fs").writeFileSync("x", "x")'"#.to_string(),
@@ -171,5 +214,55 @@ fn readonly_and_audit_seats_stay_non_allowed_after_tiering() {
         let cmd = "touch \"$ROLE_SCRATCH_DIR/x\"";
         let out = invoke_pi(&["pi"], &role_env, &cwd, &bash_payload(&cwd, cmd));
         assert_not_allowed(&out, &format!("{role}: {cmd}"));
+    }
+}
+
+#[test]
+fn producer_python_inline_refuses_imports_shadowed_by_the_host_repo() {
+    let (_s, env, sdir, _work_t1) = setup_v2_hub(&[]);
+    let repo = sdir.join("repo");
+    fs::write(repo.join("json.py"), "raise SystemExit('shadow')\n").unwrap();
+    prepare_role(&sdir, "producer");
+    let role_env = env_for(&env, "producer");
+    let cmd = r#"python3 -c 'import json; print(json.dumps({"ok": True}))'"#;
+    let out = invoke_pi(&["pi"], &role_env, &repo, &bash_payload(&repo, cmd));
+    assert_not_allowed(&out, &format!("producer: {cmd}"));
+}
+
+#[test]
+fn director_read_root_cwd_cannot_build_or_run_scripts() {
+    let (_s, env, sdir, _work_t1) = setup_v2_hub(&[]);
+    let repo = sdir.join("repo");
+    let work = sdir.join("work/integration");
+    fs::write(repo.join("README.md"), "# Host repo\n").unwrap();
+    fs::write(repo.join("script.sh"), "touch pwn\n").unwrap();
+    fs::write(repo.join("script.py"), "open('pwn', 'w').write('x')\n").unwrap();
+    fs::write(work.join("script.sh"), "printf 'ok\\n'\n").unwrap();
+    fs::write(work.join("script.py"), "print('ok')\n").unwrap();
+    prepare_role(&sdir, "director");
+    let role_env = env_for(&env, "director");
+
+    for cmd in [
+        "cargo build".to_string(),
+        "make".to_string(),
+        "sh script.sh".to_string(),
+        "python3 script.py".to_string(),
+        format!("cd {} && cargo build", repo.display()),
+        format!("sh {}/script.sh", repo.display()),
+        format!("python3 {}/script.py", repo.display()),
+        "sh -c 'touch x'".to_string(),
+    ] {
+        let out = invoke_pi(&["pi"], &role_env, &repo, &bash_payload(&repo, &cmd));
+        assert_not_allowed(&out, &format!("director read-root cwd: {cmd}"));
+    }
+
+    for cmd in [
+        "cargo test".to_string(),
+        "sh script.sh".to_string(),
+        "python3 script.py".to_string(),
+        format!("sh {}/script.sh", work.display()),
+    ] {
+        let out = invoke_pi(&["pi"], &role_env, &work, &bash_payload(&work, &cmd));
+        assert_verdict(&out, "allow", false, &format!("director worktree: {cmd}"));
     }
 }

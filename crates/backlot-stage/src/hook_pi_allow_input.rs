@@ -61,17 +61,23 @@ pub(super) fn check_shell_invocation(
         }
         break;
     }
-    if ctx.tier == RoleTier::ProducerWriter {
-        // Only inline `-c` code or a static stdin heredoc/here-string is
-        // proven; a script file and an interactive shell are not.
+    if ctx.tier != RoleTier::Actor {
+        // Fixed roles get inline code or static stdin code; a script file is
+        // accepted only for the director inside its write roots.
         if dash_c {
             let Some(script) = args.get(i) else {
                 return false;
             };
+            if !super::paths::only_role_expansions(std::slice::from_ref(script)) {
+                return false;
+            }
             return super::cmd_safe(script, depth + 1, cwd, ctx);
         }
-        if args.get(i).is_some() {
-            return false;
+        if let Some(script) = args.get(i) {
+            if ctx.tier == RoleTier::ProducerWriter {
+                return false;
+            }
+            return inside_roots(script, cwd, &ctx.write_roots, ctx);
         }
         if io.here_strings.is_empty() && io.heredocs.is_empty() {
             return false;
@@ -81,7 +87,10 @@ pub(super) fn check_shell_invocation(
             .iter()
             .map(String::as_str)
             .chain(io.heredocs.iter().copied())
-            .all(|body| super::cmd_safe(body, depth + 1, cwd, ctx));
+            .all(|body| {
+                super::paths::only_role_expansions(&[body.to_string()])
+                    && super::cmd_safe(body, depth + 1, cwd, ctx)
+            });
     }
     if dash_c {
         let Some(script) = args.get(i) else {
@@ -148,8 +157,8 @@ pub(super) fn check_interpreter(
             return false;
         }
     }
-    if ctx.tier == RoleTier::ProducerWriter {
-        return check_fixed_interpreter(prog, args, io);
+    if ctx.tier != RoleTier::Actor {
+        return check_fixed_interpreter(prog, args, io, cwd, ctx);
     }
     // Inline here-doc/here-string code is not proven by an argv scan.
     if !io.here_strings.is_empty() || !io.heredocs.is_empty() {
@@ -196,109 +205,22 @@ pub(super) fn check_interpreter(
     }
 }
 
-/// Markers that prove a Python snippet can write, execute, reach the network,
-/// probe the environment or shell-expand into something else. Plain text and
-/// JSON reads (`sys.stdin`, `json`, `re`, `str.replace`) stay clear.
-const PYTHON_UNSAFE_MARKERS: &[&str] = &[
-    "open(",
-    ".write(",
-    ".writelines(",
-    ".write_text(",
-    ".write_bytes(",
-    ".read_text(",
-    ".read_bytes(",
-    ".truncate(",
-    ".unlink(",
-    ".mkdir(",
-    ".rmdir(",
-    ".rename(",
-    ".chmod(",
-    ".touch(",
-    "os.remove(",
-    "os.unlink(",
-    "os.rename(",
-    "os.replace(",
-    "os.mkdir(",
-    "os.makedirs(",
-    "os.rmdir(",
-    "os.chmod(",
-    "os.chown(",
-    "os.chflags(",
-    "os.symlink(",
-    "os.link(",
-    "os.truncate(",
-    "os.write(",
-    "os.read(",
-    "os.listdir(",
-    "os.scandir(",
-    "os.walk(",
-    "tempfile",
-    "mkstemp",
-    "mkdtemp",
-    "NamedTemporaryFile",
-    "shutil",
-    "subprocess",
-    "os.system",
-    "os.popen",
-    "popen(",
-    "os.exec",
-    "os.spawn",
-    "os.fork",
-    "pty.",
-    "pathlib",
-    "glob(",
-    "ctypes",
-    "cffi",
-    "socket",
-    "urllib",
-    "requests.",
-    "httpx",
-    "aiohttp",
-    "http.client",
-    "ftplib",
-    "smtplib",
-    "telnetlib",
-    "paramiko",
-    "websocket",
-    "eval(",
-    "exec(",
-    "breakpoint(",
-    "runpy",
-    "pdb",
-    "code.interact",
-    "FileHandler",
-    "__builtins__",
-    "__import__",
-    "importlib",
-    "pickle",
-    "dill",
-    "marshal",
-    "yaml",
-    "sqlite3",
-    "zipfile",
-    "tarfile",
-    "putenv(",
-    "os.environ",
-    "os.getenv",
-    "getenv(",
-    "$",
-    "`",
-    "\0",
-];
-
-fn readonly_python_snippet(snippet: &str) -> bool {
-    !PYTHON_UNSAFE_MARKERS
-        .iter()
-        .any(|marker| snippet.contains(marker))
-}
-
 fn python_dash_c_shape(args: &[String]) -> bool {
     args.first().is_some_and(|arg| {
         arg.starts_with('-') && !arg.starts_with("--") && arg.len() > 1 && arg[1..].contains('c')
     })
 }
 
-fn check_fixed_interpreter(prog: &str, args: &[String], io: &SegmentIo<'_>) -> bool {
+/// Fixed roles only prove Python inline/text analysis. Other interpreters,
+/// `-m` module execution, script files outside the director's write roots,
+/// and unproven stdin scripts fall back to the prompt.
+fn check_fixed_interpreter(
+    prog: &str,
+    args: &[String],
+    io: &SegmentIo<'_>,
+    cwd: &Path,
+    ctx: &AllowCtx<'_>,
+) -> bool {
     if !matches!(prog, "python" | "python3") {
         return false;
     }
@@ -310,18 +232,28 @@ fn check_fixed_interpreter(prog: &str, args: &[String], io: &SegmentIo<'_>) -> b
         return python_dash_c_shape(args)
             && snippets
                 .iter()
-                .all(|snippet| readonly_python_snippet(snippet));
+                .all(|snippet| super::pycheck::readonly_snippet(snippet, cwd));
     }
     let pos = positionals(args);
-    if !(pos.is_empty() || pos.first().copied() == Some("-")) {
-        return false;
-    }
     let mut code: Vec<&str> = io.here_strings.iter().map(String::as_str).collect();
     code.extend(io.heredocs.iter().copied());
-    if code.is_empty() {
-        return args
+    if !code.is_empty() {
+        if !(pos.is_empty() || pos.first().copied() == Some("-")) {
+            return false;
+        }
+        return code
             .iter()
-            .all(|arg| matches!(arg.as_str(), "-V" | "--version"));
+            .all(|snippet| super::pycheck::readonly_snippet(snippet, cwd));
     }
-    code.iter().all(|snippet| readonly_python_snippet(snippet))
+    match pos.first().copied() {
+        // A script file is worktree code; only the director may run it,
+        // and only from its own write roots. Producer/writer scripts ask.
+        Some("-") => false,
+        Some(script) => {
+            ctx.tier == RoleTier::Director && inside_roots(script, cwd, &ctx.write_roots, ctx)
+        }
+        None => args
+            .iter()
+            .all(|arg| matches!(arg.as_str(), "-V" | "--version")),
+    }
 }

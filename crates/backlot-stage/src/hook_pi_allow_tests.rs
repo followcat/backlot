@@ -83,25 +83,51 @@ impl Fixture {
         for sub in ["scratch", "tmp"] {
             fs::create_dir_all(role_dir.join(sub)).unwrap();
         }
-        let cwd = if role == "director" {
+        let (cwd, work_area) = if role == "director" {
             let integration = self.dir.join("work/integration");
             fs::create_dir_all(&integration).unwrap();
             fs::write(integration.join("main.rs"), "fn main() {}\n").unwrap();
-            integration
+            (integration.clone(), integration)
         } else {
-            self.work.clone()
+            (self.work.clone(), self.work.clone())
         };
+        self.fixed_at(role, &cwd, &work_area, Some(&self.work), cmd)
+    }
+
+    fn fixed_at(
+        &self,
+        role: &str,
+        cwd: &std::path::Path,
+        work_area: &std::path::Path,
+        repo_root: Option<&std::path::Path>,
+        cmd: &str,
+    ) -> bool {
+        let role_dir = self.dir.join("roles").join(role);
+        for sub in ["scratch", "tmp"] {
+            fs::create_dir_all(role_dir.join(sub)).unwrap();
+        }
         let roots = vec![self.work.clone(), self.ext.clone()];
         should_auto_allow_role_cmd(
             cmd,
-            &cwd,
-            &cwd,
-            Some(&self.work),
+            cwd,
+            work_area,
+            repo_root,
             role,
             Some(&role_dir),
             &roots,
             Some(&self.home),
         )
+    }
+
+    fn fixed_director_from_repo(&self, cmd: &str) -> bool {
+        let integration = self.dir.join("work/integration");
+        self.fixed_at("director", &self.work, &integration, Some(&self.work), cmd)
+    }
+
+    fn fixed_director_without_repo_root(&self, cmd: &str) -> bool {
+        let integration = self.dir.join("work/integration");
+        fs::create_dir_all(&integration).unwrap();
+        self.fixed_at("director", &integration, &integration, None, cmd)
     }
 
     fn assert_fixed_allow(&self, role: &str, cmd: &str) {
@@ -295,12 +321,16 @@ fn fixed_role_tiers_keep_private_writes_and_read_roots() {
             "git status".to_string(),
             "read -r line".to_string(),
             "python3 -c 'print(1)'".to_string(),
+            r#"python3 -c 'import json,sys; print(json.dumps({"ok": True}))'"#.to_string(),
+            r#"python3 -c 'import re; print(re.findall("n", "banana"))'"#.to_string(),
             "python3 - <<'EOF'\nprint(1)\nEOF".to_string(),
             "touch \"$ROLE_SCRATCH_DIR/x\"".to_string(),
             "cd \"$ROLE_SCRATCH_DIR\" && touch x".to_string(),
             "cp main.rs \"$ROLE_SCRATCH_DIR/main.rs\"".to_string(),
             format!("cd {work} && cat main.rs"),
             format!("cat {ext}/baseline.rs"),
+            "echo \"$ROLE_SCRATCH_DIR\"".to_string(),
+            "sh -c 'touch \"$ROLE_SCRATCH_DIR/x\"'".to_string(),
         ] {
             f.assert_fixed_allow(role, &cmd);
         }
@@ -311,9 +341,31 @@ fn fixed_role_tiers_keep_private_writes_and_read_roots() {
             "cargo test".to_string(),
             "uv run python -c 'print(1)'".to_string(),
             r#"python3 -c 'open("x", "w").write("x")'"#.to_string(),
+            r#"python3 -c 'open ("x", "w")'"#.to_string(),
+            r#"python3 -c 'from os import system; system("touch pwn")'"#.to_string(),
+            r#"python3 -c 'from io import open as o; f = o("x", "w"); getattr(f, "wr"+"ite")("x")'"#.to_string(),
+            r#"python3 -c 'from os import environ; print(environ)'"#.to_string(),
+            r#"python3 -c 'print("{0.__class__}".format(()))'"#.to_string(),
+            "python3 -c 'ｏｐｅｎ(\"x\", \"w\")'".to_string(),
+            "python3 -c 'import sys; print(sys.modules)'".to_string(),
+            "python3 -c 'from json import *'".to_string(),
             r#"python3 -c 'from pathlib import Path; print(Path("/home/alice/.ssh/id_rsa").read_text())'"#.to_string(),
             "node -e 'console.log(1)'".to_string(),
             "sh -c 'touch x'".to_string(),
+            format!("a='> {work}/pwn'; eval \"echo hi $a\""),
+            format!("a='> {work}/pwn'; sh -c \"echo hi $a\""),
+            format!(r#"sh -c 'cat "$1"' _ {work}/x"#),
+            "read -r PATH".to_string(),
+            "read -r IFS".to_string(),
+            "read -r LD_PRELOAD".to_string(),
+            "read -r http_proxy".to_string(),
+            "read -r path".to_string(),
+            "echo \"$PATH\"".to_string(),
+            "echo \"$HOME\"".to_string(),
+            "python3 -c 'import sys as s; print(s.path)'".to_string(),
+            "python3 -c 'from sys import path'".to_string(),
+            "python3 -c 'print(\"{0.modules}\".format(sys))'".to_string(),
+            "FOO=bar python3 -c 'print(1)'".to_string(),
             "sh main.rs".to_string(),
             "python3 -m json.tool config.json".to_string(),
             format!("touch {ext}/new.txt"),
@@ -326,7 +378,8 @@ fn fixed_role_tiers_keep_private_writes_and_read_roots() {
         "touch build.log".to_string(),
         "mkdir -p out".to_string(),
         "cargo test".to_string(),
-        "git add main.rs".to_string(),
+        "git status".to_string(),
+        "git log --oneline -1".to_string(),
         format!("cat {work}/main.rs"),
         format!("cd {work} && cat main.rs"),
     ] {
@@ -336,10 +389,51 @@ fn fixed_role_tiers_keep_private_writes_and_read_roots() {
         "git push origin main".to_string(),
         "git reset --hard HEAD".to_string(),
         "git clean -fd".to_string(),
+        "git add main.rs".to_string(),
+        "git commit -m fixture".to_string(),
+        "git config core.sshCommand fixture".to_string(),
+        "git remote set-url origin host-a".to_string(),
+        "git worktree remove fixture".to_string(),
+        "git branch -D main".to_string(),
+        "git update-ref refs/heads/main HEAD".to_string(),
+        "git fetch origin".to_string(),
+        "git pull".to_string(),
+        "/usr/bin/git merge backlot/fixture".to_string(),
         format!("touch {work}/new.txt"),
         format!("git -C {work} commit -m fixture"),
     ] {
         f.assert_fixed_ask("director", &cmd);
     }
+    for cmd in [
+        "cargo test".to_string(),
+        "make".to_string(),
+        "sh script.sh".to_string(),
+        "python3 script.py".to_string(),
+    ] {
+        f.assert_fixed_allow("director", &cmd);
+        assert!(
+            !f.fixed_director_from_repo(&cmd),
+            "director must not auto-allow from the host repo: `{cmd}`"
+        );
+    }
+    assert!(
+        !f.fixed_director_without_repo_root("touch build.log"),
+        "director must not write work_area without repo_root"
+    );
+    let integration = f.dir.join("work/integration");
+    f.assert_fixed_allow(
+        "director",
+        &format!("sh {}/script.sh", integration.display()),
+    );
     f.assert_fixed_ask("supervisor", "cat main.rs");
+}
+
+#[test]
+fn fixed_python_import_shadowing_in_the_host_repo_is_not_allowed() {
+    let f = fixture();
+    fs::write(f.work.join("json.py"), "raise SystemExit('shadow')\n").unwrap();
+    f.assert_fixed_ask(
+        "producer",
+        r#"python3 -c 'import json; print(json.dumps({"ok": True}))'"#,
+    );
 }

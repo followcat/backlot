@@ -24,6 +24,8 @@ mod mutate;
 mod paths;
 #[path = "hook_pi_allow_progs.rs"]
 mod progs;
+#[path = "hook_pi_allow_python.rs"]
+mod pycheck;
 #[path = "hook_pi_allow_sed.rs"]
 mod sed;
 #[path = "hook_pi_allow_sed_script.rs"]
@@ -153,7 +155,10 @@ fn should_auto_allow_tiered(
             read_roots.push(canon_work.clone());
         }
         RoleTier::Director => {
-            if canon_repo.as_deref() != Some(canon_work.as_path()) {
+            if canon_repo
+                .as_deref()
+                .is_some_and(|repo| repo != canon_work.as_path())
+            {
                 write_roots.push(canon_work.clone());
             }
             read_roots.push(canon_work.clone());
@@ -206,6 +211,9 @@ fn check_segment(
     ctx: &AllowCtx<'_>,
 ) -> bool {
     let mut seg_cwd = cwd.clone();
+    if ctx.tier != RoleTier::Actor && !paths::only_role_expansions(seg) {
+        return false;
+    }
     if !paths::check_write_redirs(seg, &seg_cwd, ctx) {
         return false;
     }
@@ -222,14 +230,23 @@ fn check_segment(
         return false;
     };
     let Some(idx) = idx_opt else {
-        return cmd_toks.iter().all(|t| is_env_assign(t));
+        return ctx.tier == RoleTier::Actor && cmd_toks.iter().all(|t| is_env_assign(t));
     };
+    if ctx.tier != RoleTier::Actor && cmd_toks[..idx].iter().any(|t| is_env_assign(t)) {
+        return false;
+    }
     if !progs::wrapper_prefix_safe(&cmd_toks[..idx], &mut seg_cwd, ctx) {
         return false;
     }
     let mut active = &cmd_toks[idx..];
     let first = active[0].rsplit('/').next().unwrap_or(active[0].as_str());
     if progs::runner_blocked_for_tier(first, ctx.tier) {
+        return false;
+    }
+    if ctx.tier != RoleTier::Actor
+        && progs::is_runner(first)
+        && !ctx.write_roots.iter().any(|root| seg_cwd.starts_with(root))
+    {
         return false;
     }
     if first == "uv" {

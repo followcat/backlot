@@ -89,6 +89,47 @@ pub(super) fn inside_roots(raw: &str, cwd: &Path, roots: &[PathBuf], ctx: &Allow
     resolve_under(raw, cwd, ctx).is_some_and(|canon| roots.iter().any(|r| canon.starts_with(r)))
 }
 
+fn strip_role_expansion(tail: &str) -> Option<&str> {
+    for prefix in ["${ROLE_SCRATCH_DIR}", "${TMPDIR}"] {
+        if let Some(rest) = tail.strip_prefix(prefix) {
+            return Some(rest);
+        }
+    }
+    for prefix in ["$ROLE_SCRATCH_DIR", "$TMPDIR"] {
+        if let Some(rest) = tail.strip_prefix(prefix) {
+            if rest
+                .chars()
+                .next()
+                .is_some_and(|c| c.is_ascii_alphanumeric() || c == '_')
+            {
+                return None;
+            }
+            return Some(rest);
+        }
+    }
+    None
+}
+
+/// Fixed roles may expand only their own scratch/tmp variables. Any other
+/// `$name`, `${name}` or backtick asks, so PATH/HOME secrets and `read`-set
+/// shell variables cannot be smuggled into a later word.
+pub(super) fn only_role_expansions(tokens: &[String]) -> bool {
+    for token in tokens {
+        let mut rest = token.as_str();
+        while let Some(idx) = rest.find(['$', '`']) {
+            if rest.as_bytes()[idx] == b'`' {
+                return false;
+            }
+            let tail = &rest[idx..];
+            let Some(after) = strip_role_expansion(tail) else {
+                return false;
+            };
+            rest = after;
+        }
+    }
+    true
+}
+
 pub(super) fn check_write_redirs(seg: &[String], cwd: &Path, ctx: &AllowCtx<'_>) -> bool {
     let mut i = 0usize;
     while i < seg.len() {
