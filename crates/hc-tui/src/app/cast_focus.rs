@@ -357,12 +357,7 @@ impl App {
                 let Some(r) = found else {
                     return;
                 };
-                if r.state == "live"
-                    && let Some(term) = r.terminal
-                {
-                    self.cast_focus_leave();
-                    self.focus_pane(term);
-                } else if r.state == "closed" {
+                if r.state == "closed" {
                     self.show_notice(
                         "Person closed",
                         &format!("{} is closed — press o to reopen", r.name),
@@ -372,6 +367,13 @@ impl App {
                         "Terminal unavailable",
                         &crate::studio::standby_unavailable(&r),
                     );
+                } else if let Some(term) = r.terminal {
+                    // A `live` row focuses its terminal; so does a `lost`
+                    // or `parked` row whose terminal is still up — the
+                    // person needs that screen to see what the role left
+                    // behind, and Enter used to do nothing there.
+                    self.cast_focus_leave();
+                    self.focus_pane(term);
                 }
             }
             CastTarget::ClosedRoles { studio } => self.open_cast_reopen_picker(&studio),
