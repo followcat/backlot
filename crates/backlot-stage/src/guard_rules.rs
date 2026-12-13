@@ -254,7 +254,7 @@ fn classify_non_git(name: &str, args: &[String]) -> GuardVerdict {
         "tmux" => crate::guard_tmux::refusal(args).map(|rule| (rule, false)),
         "backlot" => backlot_person_only_rule(args).map(|r| (r, false)),
         "npm" | "pnpm" | "yarn" | "bun" => {
-            is_package_publish_refused(args).then_some(("publish", false))
+            is_package_publish_refused(name, args).then_some(("publish", false))
         }
         "cargo" => is_cargo_refused(args).then_some(("publish", false)),
         _ => None,
@@ -380,7 +380,7 @@ fn backlot_person_only_rule(args: &[String]) -> Option<&'static str> {
     }
 }
 
-fn is_package_publish_refused(args: &[String]) -> bool {
+fn is_package_publish_refused(name: &str, args: &[String]) -> bool {
     const VALUE_FLAGS: &[&str] = &[
         "-C",
         "--prefix",
@@ -401,28 +401,17 @@ fn is_package_publish_refused(args: &[String]) -> bool {
         "--network-timeout",
         "--mutex",
     ];
-    // The first two positional words, skipping option words and their
-    // values: `npm|pnpm|bun publish` and Yarn Berry's `yarn npm publish`
-    // are both publish forms.
-    let mut positionals: Vec<&str> = Vec::new();
-    let mut i = 0;
-    while i < args.len() && positionals.len() < 2 {
-        let a = args[i].as_str();
-        if a == "--" {
-            return false;
-        }
-        if VALUE_FLAGS.contains(&a) {
-            i += 2;
-            continue;
-        }
-        if a.starts_with('-') {
-            i += 1;
-            continue;
-        }
-        positionals.push(a);
-        i += 1;
+    let Some((idx, sub)) = next_positional(args, VALUE_FLAGS) else {
+        return false;
+    };
+    if sub == "publish" {
+        return true;
     }
-    matches!(positionals.as_slice(), ["publish"] | ["npm", "publish"])
+    // Yarn Berry publishes through `yarn npm publish`; the two-level form is
+    // Yarn's alone, so flags before `npm` or `publish` are still skipped.
+    name == "yarn"
+        && sub == "npm"
+        && next_positional(&args[idx + 1..], VALUE_FLAGS).is_some_and(|(_, word)| word == "publish")
 }
 
 fn is_cargo_refused(args: &[String]) -> bool {

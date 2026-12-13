@@ -782,13 +782,15 @@ fn blocked_c_config_and_git_ssh_env_are_refused_on_non_push() {
             "hooksPath",
         ),
         (
-            &["--config-env=alias.st=MY_ST", "status"][..],
+            &["--config-env=alias.st=MY_ST", "st"][..],
             "config override",
         ),
         (
             &["--config-env=core.sshCommand", "fetch"][..],
             "--config-env",
         ),
+        (&["--config-env==MY_EMPTY", "status"][..], "--config-env"),
+        (&["--config-env=user.name=", "status"][..], "--config-env"),
     ] {
         let v = classify_command("git", &argv(args), &policy, &gs.work, &gs.env);
         assert!(
@@ -796,6 +798,15 @@ fn blocked_c_config_and_git_ssh_env_are_refused_on_non_push() {
             "expected a --config-env Refuse for {args:?}, got {v:?}"
         );
     }
+    // A benign `--config-env` key and readonly status stay allowed.
+    let v = classify_command(
+        "git",
+        &argv(&["--config-env=user.name=MY_NAME", "status"]),
+        &policy,
+        &gs.work,
+        &gs.env,
+    );
+    assert!(matches!(v, GuardVerdict::Allow), "got {v:?}");
     // Push keeps its own broad `--config-env` refusal.
     let v = classify_command(
         "git",

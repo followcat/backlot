@@ -1134,13 +1134,21 @@ fn blocked_config_override(parsed: &GitParsed) -> Option<String> {
         });
     }
     for raw in &parsed.config_envs {
-        let Some((key, _)) = raw.split_once('=') else {
+        let Some((key, env_name)) = raw.split_once('=') else {
             if !is_push {
                 return Some("malformed git --config-env override".into());
             }
             continue;
         };
-        let lower = key.trim().to_ascii_lowercase();
+        let key = key.trim();
+        let env_name = env_name.trim();
+        if key.is_empty() || env_name.is_empty() {
+            if !is_push {
+                return Some("malformed git --config-env override".into());
+            }
+            continue;
+        }
+        let lower = key.to_ascii_lowercase();
         if lower == "core.hookspath" {
             return Some("git hooksPath tampered".into());
         }
