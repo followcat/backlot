@@ -158,6 +158,29 @@ fn a_same_task_consult_inside_the_window_resumes() {
     assert_eq!(start.resume.as_ref().map(|r| r.reason), Some("consult"));
 }
 
+/// The current consult is the newest one still owed, not a newer
+/// consult that was already answered: the owed one resumes on its
+/// own thread's clock.
+#[test]
+fn the_current_consult_is_the_newest_owed_one() {
+    let events = [
+        ev(1, "user", studio_with_supervisor()),
+        started(2),
+        closed(3),
+        consult(4, "actor-t1-c1"),
+        answer(5, 4, "actor-t1-c1"),
+        consult(6, "actor-t1-c1"),
+        consult(8, "actor-t2-c1"),
+        answer(9, 8, "actor-t2-c1"),
+    ];
+    // #8 is answered but #6 (t1) is still owed; #4 is the same task's
+    // previous consult, well inside the window.
+    assert_eq!(
+        resumed_session(&events, 4_000 + 60_000).as_deref(),
+        Some("ses-sup")
+    );
+}
+
 /// A stage consult on the same task's behalf resumes the same way.
 #[test]
 fn a_stage_consult_on_the_same_task_inside_the_window_resumes() {
