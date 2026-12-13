@@ -186,16 +186,58 @@ fn gh_pr_create_repo_flag_is_checked_for_root_and_sub_forms() {
         &env,
         "ask --run --why open_pr -- gh -R acme/other pr create --title Other --body x",
     );
+    ok(
+        &env,
+        "ask --run --why open_pr -- gh pr create -Revil/repo --title Evil --body x",
+    );
+    ok(
+        &env,
+        "ask --run --why open_pr -- gh pr create -dRacme/evil --title Evil --body x",
+    );
+    ok(
+        &env,
+        "ask --run --why open_pr -- gh pr create -R acme/shop -R acme/shop --title Dup --body x",
+    );
+    ok(
+        &env,
+        "ask --run --why open_pr -- gh pr create -R= --title Empty --body x",
+    );
     rt.propose_outward(&hdir).unwrap();
     assert_eq!(
         store::load_hstate(&hdir).unwrap().cards.len(),
         2,
-        "a repo flag naming an unrecorded repository is never carded"
+        "unrecorded, malformed or repeated repo flags are never carded"
     );
     let (events, _) = store::load_events(&sdir).unwrap();
-    assert!(events.iter().any(|e| matches!(
-        &e.kind,
-        EventKind::OutwardCompleted { card: 0, output_tail, .. }
-            if output_tail.contains("acme/other") && output_tail.contains("not a recorded remote")
-    )));
+    let failures: Vec<String> = events
+        .iter()
+        .filter_map(|e| match &e.kind {
+            EventKind::OutwardCompleted {
+                card: 0,
+                output_tail,
+                ..
+            } => Some(output_tail.clone()),
+            _ => None,
+        })
+        .collect();
+    assert!(
+        failures
+            .iter()
+            .any(|f| f.contains("acme/other") && f.contains("not a recorded remote")),
+        "{failures:?}"
+    );
+    assert!(
+        failures
+            .iter()
+            .any(|f| f.contains("evil/repo") && f.contains("not a recorded remote")),
+        "{failures:?}"
+    );
+    assert!(
+        failures.iter().any(|f| f.contains("more than one")),
+        "{failures:?}"
+    );
+    assert!(
+        failures.iter().any(|f| f.contains("non-empty")),
+        "{failures:?}"
+    );
 }

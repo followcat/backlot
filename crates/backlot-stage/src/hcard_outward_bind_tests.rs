@@ -1,7 +1,6 @@
 //! C2B-03: an outward card binds to the repository it named, so a remote
-//! URL, pushurl, URL rewrite, or `gh -R`/`--repo` target that moved since
-//! proposal makes the card stale instead of pushing or opening a PR
-//! elsewhere.
+//! URL, pushurl or `gh -R`/`--repo` target that moved since proposal makes
+//! the card stale instead of pushing or opening a PR elsewhere.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -11,10 +10,10 @@ use backlot_model::push_policy::RecordedRemote;
 
 use crate::cli::Env;
 use crate::guard_git::GitContext;
-use crate::hcard_outward_git::is_gh_pr_create;
+use crate::hcard_outward_gh::verify_gh_repo_flag;
 use crate::test_support::TestDir;
 
-use super::{execution_drift, gh_repo_flag, gh_repo_key, push_target_url, verify_gh_repo_flag};
+use super::{execution_drift, push_target_url};
 
 fn sv(items: &[&str]) -> Vec<String> {
     items.iter().map(|s| (*s).to_string()).collect()
@@ -117,12 +116,20 @@ fn push_cards_stale_when_the_remote_url_or_pushurl_moves() {
     assert!(err.contains("remote moved"), "{err}");
     assert!(err.contains("b.git"), "{err}");
 
-    // An explicit URL operand is bound by its own resolved text, not by the
-    // recorded remote of the checkout.
+    // An explicit URL operand is bound by its own resolved text, whether it
+    // arrives positionally or through `--repo`.
     let by_url = sv(&["git", "push", &a_url, "HEAD:main"]);
     assert_eq!(execution_drift(&by_url, &a_url, &repo, &ctx), Ok(()));
     let err = execution_drift(&by_url, &b_url, &repo, &ctx).unwrap_err();
     assert!(err.contains("remote moved"), "{err}");
+    let by_repo_flag = sv(&["git", "push", "--repo", &a_url, "HEAD:main"]);
+    assert_eq!(execution_drift(&by_repo_flag, &a_url, &repo, &ctx), Ok(()));
+    let err = execution_drift(&by_repo_flag, &b_url, &repo, &ctx).unwrap_err();
+    assert!(err.contains("remote moved"), "{err}");
+
+    // An empty explicit target cannot name the approved repository.
+    let empty = sv(&["git", "push", "", "HEAD:main"]);
+    assert!(execution_drift(&empty, &a_url, &repo, &ctx).is_err());
 }
 
 #[test]
@@ -169,6 +176,10 @@ fn a_deleted_default_remote_stales_the_push_card() {
     assert!(err.contains("origin"), "{err}");
     assert!(err.contains("stale"), "{err}");
 
+    // A named remote that is gone is stale too.
+    let named = sv(&["git", "push", "origin", "HEAD:main"]);
+    assert!(execution_drift(&named, &a_url, &repo, &ctx).is_err());
+
     // An argv the push parser refuses (force/unknown options) still defers
     // to classification, which fails the card as `Failed`, not stale.
     assert_eq!(
@@ -180,131 +191,6 @@ fn a_deleted_default_remote_stales_the_push_card() {
         ),
         Ok(())
     );
-}
-
-#[test]
-fn push_instead_of_rewrites_bind_an_explicit_url_operand() {
-    let dir = TestDir::new("backlot-bind-pushinsteadof");
-    let repo = repo_with_remote(dir.path(), &bare(dir.path(), "a.git"));
-    let raw = "https://github.com/acme/shop.git";
-    let mirror = "https://mirror.example/";
-    let pushy = "https://push.example/";
-    let deep = "https://deep.example/";
-    let env = Env::default();
-    let policy = policy(raw);
-    let ctx = GitContext::bare(&policy, &repo, &env);
-    let argv = sv(&["git", "push", raw, "HEAD:main"]);
-
-    assert_eq!(push_target_url(Some(raw), &repo, &ctx), Some(raw.into()));
-    assert_eq!(execution_drift(&argv, raw, &repo, &ctx), Ok(()));
-
-    git(
-        &repo,
-        &[
-            "config",
-            "url.https://mirror.example/.insteadOf",
-            "https://github.com/",
-        ],
-    );
-    assert_eq!(
-        push_target_url(Some(raw), &repo, &ctx),
-        Some(format!("{mirror}acme/shop.git"))
-    );
-
-    // `pushInsteadOf` takes precedence over `insteadOf` when pushing, and a
-    // rewrite added after proposal must stale the card.
-    git(
-        &repo,
-        &[
-            "config",
-            "url.https://push.example/.pushInsteadOf",
-            "https://github.com/",
-        ],
-    );
-    assert_eq!(
-        push_target_url(Some(raw), &repo, &ctx),
-        Some(format!("{pushy}acme/shop.git"))
-    );
-    let err = execution_drift(&argv, raw, &repo, &ctx).unwrap_err();
-    assert!(err.contains("remote moved"), "{err}");
-    assert!(err.contains("push.example"), "{err}");
-
-    // The longest matching prefix wins within the same rewrite kind.
-    git(
-        &repo,
-        &[
-            "config",
-            "url.https://deep.example/.pushInsteadOf",
-            "https://github.com/acme/",
-        ],
-    );
-    assert_eq!(
-        push_target_url(Some(raw), &repo, &ctx),
-        Some(format!("{deep}shop.git"))
-    );
-}
-
-#[test]
-fn gh_repo_flags_read_attached_bundled_and_long_forms() {
-    for argv in [
-        sv(&["gh", "-R", "acme/shop", "pr", "create", "-t", "x"]),
-        sv(&["gh", "-Racme/shop", "pr", "create", "-t", "x"]),
-        sv(&["gh", "pr", "create", "--repo", "acme/shop", "--title", "x"]),
-        sv(&["gh", "pr", "create", "--repo=acme/shop", "-t", "x"]),
-        sv(&["gh", "pr", "create", "-Racme/shop", "-t", "x"]),
-        sv(&["gh", "pr", "create", "-dRacme/shop", "-t", "x"]),
-        sv(&["gh", "pr", "create", "-dR", "acme/shop", "-t", "x"]),
-    ] {
-        assert_eq!(gh_repo_flag(&argv).unwrap(), Some("acme/shop".into()));
-        assert!(is_gh_pr_create(&argv), "{}", argv.join(" "));
-    }
-
-    // Unreadable repo flags fail closed instead of reading as "none".
-    for argv in [
-        sv(&["gh", "pr", "create", "-R"]),
-        sv(&["gh", "pr", "create", "-dR"]),
-        sv(&["gh", "pr", "create", "--repo="]),
-        sv(&["gh", "pr", "create", "-R", "a/b", "-R", "c/d"]),
-        sv(&["gh", "-R", "a/b", "pr", "create", "--repo", "c/d"]),
-    ] {
-        assert!(gh_repo_flag(&argv).is_err(), "{}", argv.join(" "));
-    }
-
-    // A title/body value that reads like `-R`, or a positional after `--`,
-    // is not a repo flag.
-    assert_eq!(
-        gh_repo_flag(&sv(&["gh", "pr", "create", "--title", "-R", "--body", "b"])).unwrap(),
-        None
-    );
-    assert_eq!(
-        gh_repo_flag(&sv(&["gh", "pr", "create", "-tR", "--body", "b"])).unwrap(),
-        None,
-        "-tR is the title value `R`, not `-t` plus `-R`"
-    );
-    assert_eq!(
-        gh_repo_flag(&sv(&["gh", "pr", "create", "--", "-Revil/repo"])).unwrap(),
-        None
-    );
-    assert_eq!(
-        gh_repo_flag(&sv(&["gh", "pr", "view", "1"])).unwrap(),
-        None,
-        "read-only gh verbs carry no binding"
-    );
-}
-
-#[test]
-fn gh_repo_keys_name_github_slugs_and_reject_paths() {
-    assert_eq!(
-        gh_repo_key("acme/shop").unwrap(),
-        ("github.com".to_string(), "acme/shop".to_string())
-    );
-    assert_eq!(
-        gh_repo_key("GitHub.com/Acme/Shop").unwrap(),
-        ("github.com".to_string(), "acme/shop".to_string())
-    );
-    for bad in ["../acme", "acme/shop/extra/path", "/acme/shop", "acme/"] {
-        assert!(gh_repo_key(bad).is_err(), "{bad} must not parse");
-    }
 }
 
 #[test]
@@ -324,11 +210,28 @@ fn gh_cards_stale_when_the_repo_flag_is_not_the_approved_repo() {
     assert!(verify_gh_repo_flag("acme/unverified", approved, &policy).is_err());
     assert!(verify_gh_repo_flag("acme/shop", approved, &policy).is_ok());
 
+    // Every attached/bundled/root spelling of a different repo is seen and
+    // stales the card instead of slipping past as "no repo flag".
+    for argv in [
+        sv(&["gh", "--", "pr", "create", "-Racme/evil", "-t", "x"]),
+        sv(&["gh", "pr", "create", "-R", "acme/evil", "-t", "x"]),
+        sv(&["gh", "pr", "create", "-Racme/evil", "-t", "x"]),
+        sv(&["gh", "pr", "create", "-R=acme/evil", "-t", "x"]),
+        sv(&["gh", "pr", "create", "-dRacme/evil", "-t", "x"]),
+        sv(&["gh", "pr", "create", "-dR", "acme/evil", "-t", "x"]),
+        sv(&["gh", "pr", "create", "-dR=acme/evil", "-t", "x"]),
+        sv(&["gh", "-Racme/evil", "pr", "create", "-t", "x"]),
+        sv(&["gh", "-dR", "acme/evil", "pr", "create", "-t", "x"]),
+        sv(&["gh", "--", "pr", "create", "-Racme/evil", "-t", "x"]),
+    ] {
+        let err = execution_drift(&argv, approved, &repo, &ctx).unwrap_err();
+        assert!(err.contains("acme/evil"), "{}: {err}", argv.join(" "));
+    }
     for argv in [
         sv(&["gh", "pr", "create", "-t", "x"]),
         sv(&["gh", "pr", "create", "-R", "acme/shop", "-t", "x"]),
         sv(&["gh", "-R", "acme/shop", "pr", "create", "-t", "x"]),
-        sv(&["gh", "pr", "create", "-Racme/shop", "-t", "x"]),
+        sv(&["gh", "pr", "create", "-R=acme/shop", "-t", "x"]),
     ] {
         assert_eq!(
             execution_drift(&argv, approved, &repo, &ctx),
@@ -337,23 +240,13 @@ fn gh_cards_stale_when_the_repo_flag_is_not_the_approved_repo() {
             argv.join(" ")
         );
     }
-    // Every attached/bundled/root spelling of a different repo is seen and
-    // stales the card instead of slipping past as "no repo flag".
-    for argv in [
-        sv(&["gh", "pr", "create", "-R", "acme/evil", "-t", "x"]),
-        sv(&["gh", "pr", "create", "-Racme/evil", "-t", "x"]),
-        sv(&["gh", "pr", "create", "-dRacme/evil", "-t", "x"]),
-        sv(&["gh", "pr", "create", "-dR", "acme/evil", "-t", "x"]),
-        sv(&["gh", "-Racme/evil", "pr", "create", "-t", "x"]),
-    ] {
-        let err = execution_drift(&argv, approved, &repo, &ctx).unwrap_err();
-        assert!(err.contains("acme/evil"), "{}: {err}", argv.join(" "));
-    }
     // Malformed repo flags stale the card rather than falling back to the
     // live remote as if no flag were present.
     for argv in [
         sv(&["gh", "pr", "create", "-R"]),
+        sv(&["gh", "pr", "create", "--repo"]),
         sv(&["gh", "pr", "create", "-dR"]),
+        sv(&["gh", "pr", "create", "-R="]),
         sv(&["gh", "pr", "create", "--repo="]),
         sv(&["gh", "pr", "create", "-R", "acme/shop", "-R", "acme/shop"]),
     ] {

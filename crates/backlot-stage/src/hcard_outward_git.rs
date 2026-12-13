@@ -19,14 +19,14 @@ use crate::hcard_outward_env::stage_probe_env;
 
 pub(crate) fn is_gh_pr_merge(argv: &[String]) -> bool {
     matches!(
-        crate::hcard_outward_bind::gh_pr_action(argv),
+        crate::hcard_outward_gh::gh_pr_action(argv),
         Some(("merge", _))
     )
 }
 
 pub(crate) fn is_gh_pr_create(argv: &[String]) -> bool {
     matches!(
-        crate::hcard_outward_bind::gh_pr_action(argv),
+        crate::hcard_outward_gh::gh_pr_action(argv),
         Some(("create", _))
     )
 }
@@ -68,7 +68,7 @@ pub(crate) fn inspect_gh_pr(
     head_oid: &str,
 ) -> Result<(String, String, String, Vec<String>, u32), String> {
     let args = argv
-        .get(crate::hcard_outward_bind::gh_pr_action(argv).map_or(3, |(_, end)| end)..)
+        .get(crate::hcard_outward_gh::gh_pr_action(argv).map_or(3, |(_, end)| end)..)
         .unwrap_or(&[]);
     let explicit_head = flag_opt(args, "-H", "--head")
         .map(|h| h.rsplit_once(':').map(|(_, b)| b.to_string()).unwrap_or(h));
@@ -89,8 +89,8 @@ pub(crate) fn inspect_gh_pr(
         .find(|u| url_matches_policy(u, cwd, ctx))
         .cloned()
         .ok_or_else(|| format!("remote '{remote_name}' URL is not recorded in studio policy"))?;
-    if let Some(flag) = crate::hcard_outward_bind::gh_repo_flag(argv)? {
-        crate::hcard_outward_bind::verify_gh_repo_flag(&flag, &matched_url, &cfg.push)?;
+    if let Some(flag) = crate::hcard_outward_gh::gh_repo_flag(argv)? {
+        crate::hcard_outward_gh::verify_gh_repo_flag(&flag, &matched_url, &cfg.push)?;
     }
     let head_oid = if named {
         named_head_oid(cwd, ctx.env, &remote_name, &matched_url, &head_branch)?
@@ -221,14 +221,20 @@ pub(crate) fn inspect_git_push(
     let repo_flag = pushed.repo_flag;
     let pos = pushed.positional;
     let cur = current_branch(cwd, ctx);
-    let remote = pos
-        .first()
-        .cloned()
-        .or(repo_flag)
-        .unwrap_or_else(|| resolve_default_remote(cwd, cur.as_deref(), ctx));
+    // `--repo <repository>` replaces the repository word, so the positionals
+    // are refspecs; without it the first positional names the remote.
+    let (remote, spec_from) = match repo_flag {
+        Some(repo) => (repo, 0),
+        None => (
+            pos.first()
+                .cloned()
+                .unwrap_or_else(|| resolve_default_remote(cwd, cur.as_deref(), ctx)),
+            1,
+        ),
+    };
     let remote_url = crate::hcard_outward_bind::push_target_url(Some(&remote), cwd, ctx)
         .unwrap_or_else(|| remote.clone());
-    let first_spec = pos.get(1).map(String::as_str);
+    let first_spec = pos.get(spec_from).map(String::as_str);
     let (src_spec, dst_ref) = match first_spec {
         Some(rs) if rs.contains(':') => {
             let (s, d) = rs.split_once(':').unwrap();
