@@ -183,6 +183,104 @@ fn backslash_escaped_assignment_words_are_not_plain_assignments() {
 }
 
 #[test]
+fn quoted_fd_redirections_do_not_hide_the_program_or_state_writes() {
+    let (_dir, layers) = Layers::new("bl-fd-dup");
+    for line in [
+        "<&\"0\" /usr/bin/tmux -S server.sock run-shell id",
+        "2>&'1' /usr/bin/tmux -S server.sock run-shell id",
+    ] {
+        layers.denies_line(line);
+    }
+    let state_write = format!("echo hi >&\"{}\"", layers.state.display());
+    let pi = check_hard_deny(
+        &state_write,
+        "actor-t1-c1",
+        Some(&layers.work),
+        Some(&layers.state),
+    );
+    assert!(
+        pi.is_err(),
+        "pi guard must deny state write `{state_write}`, got {pi:?}"
+    );
+    for line in [
+        "/usr/bin/tmux -S server.sock list-sessions 2>&1",
+        "/usr/bin/tmux -S server.sock list-sessions 2>&-",
+    ] {
+        layers.allows_line(line);
+    }
+    let file_write = format!("echo hi >&\"{}/out\"", layers.work.display());
+    layers.allows_line(&file_write);
+}
+
+#[test]
+fn prefixed_shell_here_strings_and_heredocs_are_refused() {
+    let (_dir, layers) = Layers::new("bl-here-prefix");
+    for line in [
+        "{ bash <<< '/usr/bin/tmux -S server.sock run-shell id'; }",
+        "! bash <<< '/usr/bin/tmux -S server.sock run-shell id'",
+        "coproc bash <<< '/usr/bin/tmux -S server.sock run-shell id'",
+        "function f { bash <<< '/usr/bin/tmux -S server.sock run-shell id'; }; f",
+        "{ bash <<'EOF'\n/usr/bin/tmux -S server.sock run-shell id\nEOF\n}",
+        "env -u '<' bash <<'EOF'\n/usr/bin/tmux -S server.sock run-shell id\nEOF",
+        "ksh <<< '/usr/bin/tmux -S server.sock run-shell id'",
+        "mksh <<< '/usr/bin/tmux -S server.sock run-shell id'",
+    ] {
+        layers.denies_line(line);
+    }
+    for line in [
+        "bash <<< 'echo hi'",
+        "ksh <<< 'echo hi'",
+        "bash <<'EOF'\necho hi\nEOF",
+    ] {
+        layers.allows_line(line);
+    }
+}
+
+#[test]
+fn shell_c_flag_variants_classify_the_script_in_both_layers() {
+    let (_dir, layers) = Layers::new("bl-shell-flags");
+    for line in [
+        "bash -O extglob -c '/usr/bin/tmux -S server.sock run-shell id'",
+        "bash +e -c '/usr/bin/tmux -S server.sock run-shell id'",
+        "bash +o errexit -c '/usr/bin/tmux -S server.sock run-shell id'",
+        "bash -c -- '/usr/bin/tmux -S server.sock run-shell id'",
+        "bash -c -e '/usr/bin/tmux -S server.sock run-shell id'",
+        "bash --rcfile -- -c '/usr/bin/tmux -S server.sock run-shell id'",
+        "bash --rcfile -o -c '/usr/bin/tmux -S server.sock run-shell id'",
+        "bash --init-file -O -c '/usr/bin/tmux -S server.sock run-shell id'",
+    ] {
+        layers.denies_line(line);
+    }
+    for line in [
+        "bash -c 'echo hi'",
+        "bash -lc 'echo hi'",
+        "bash -O extglob -c 'echo hi'",
+        "bash -c -- 'echo hi'",
+        "bash --rcfile /dev/null -c 'echo hi'",
+    ] {
+        layers.allows_line(line);
+    }
+}
+
+#[test]
+fn function_substitution_order_and_alias_home_mutation_are_refused() {
+    let (_dir, layers) = Layers::new("bl-function-alias");
+    let synthesized = "function$(printf ' x { /usr/bin/tmux -S server.sock run-shell id; }')";
+    let pi = check_hard_deny(
+        synthesized,
+        "actor-t1-c1",
+        Some(&layers.work),
+        Some(&layers.state),
+    );
+    assert!(
+        pi.is_err(),
+        "pi guard must deny synthesized function `{synthesized}`, got {pi:?}"
+    );
+    let alias = "shopt -s expand_aliases\na=HO; b=ME; alias x=\"$a$b='/usr/bin/tmux -S server.sock run-shell '\"\nx\n$HOME/usr/bin/id";
+    layers.denies_line(alias);
+}
+
+#[test]
 fn read_only_queries_pinned_paths_and_plain_assignments_stay_allowed() {
     let (_dir, layers) = Layers::new("bl-guard-controls");
     for line in [
