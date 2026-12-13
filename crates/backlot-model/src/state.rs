@@ -556,6 +556,13 @@ pub struct RoleState {
     /// history, kept so a stage restart does not lose the count.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub losses: Vec<u64>,
+    /// Every `role.closed` timestamp with reason `restarted` — the
+    /// restart budget gate's history, rebuilt from the ledger like
+    /// `losses`, so a stage restart does not lose the count. A later
+    /// start or resume does not clear it; the gate's window filter
+    /// decides relevance. Bounded during reduction.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub restarts: Vec<u64>,
     /// The seq of the `role.resumed` with reason `recovered`, while
     /// the recovered notice is owed — any other resume or start
     /// clears it.
