@@ -17,6 +17,7 @@ use crate::cli::Fail;
 use crate::config;
 use crate::daemon::Stage;
 use crate::discover;
+use crate::launch_telemetry::{self, LaunchTelemetry};
 use crate::prompts;
 use crate::reasons;
 use crate::reconcile::{Action, RoleKind, Start};
@@ -322,13 +323,16 @@ pub(crate) fn launch_token_refusal(e: &Fail) -> String {
 /// `role.restart` — its session the requested one, since post-launch
 /// runners report no id on a resume — and `role.started` otherwise.
 /// `start_reason` names a fresh start's own reason (`restarted` for a
-/// `--fresh` restart); an ordinary fresh start has none.
+/// `--fresh` restart); an ordinary fresh start has none. `telemetry`
+/// carries the counts already known at launch; `conversation_db_bytes`
+/// lands only on a resume.
 pub(crate) fn start_event(
     start: &Start,
     launch: &runners::Launch,
     address: &str,
     start_reason: Option<&'static str>,
     prompt_hash: Option<String>,
+    telemetry: LaunchTelemetry,
 ) -> EventKind {
     match &start.resume {
         Some(resume) => EventKind::RoleResumed {
@@ -338,9 +342,9 @@ pub(crate) fn start_event(
             session_id: Some(resume.session.clone()),
             reason: Some(resume.reason.into()),
             prompt_hash,
-            prompt_bytes: None,
-            compact_tokens: None,
-            conversation_db_bytes: None,
+            prompt_bytes: telemetry.prompt_bytes,
+            compact_tokens: telemetry.compact_tokens,
+            conversation_db_bytes: telemetry.conversation_db_bytes,
         },
         None => EventKind::RoleStarted {
             role: start.role.clone(),
@@ -349,9 +353,40 @@ pub(crate) fn start_event(
             session_id: launch.session_id(),
             reason: start_reason.map(String::from),
             prompt_hash,
-            prompt_bytes: None,
-            compact_tokens: None,
+            prompt_bytes: telemetry.prompt_bytes,
+            compact_tokens: telemetry.compact_tokens,
         },
+    }
+}
+
+/// The counts a launch records (AD-73): the rendered prompt's byte
+/// length and the effective compaction threshold it already computed,
+/// plus — on a hub resume — the resumed agy conversation database's
+/// size under `home`. Every value is a count; a missing or unsupported
+/// one stays `None` and never blocks the launch. A machine role's
+/// database lives on its machine, so its resume records none.
+pub(crate) fn launch_counts(
+    start: &Start,
+    prompt_bytes: Option<u64>,
+    compact_tokens: u32,
+    machine: bool,
+    home: Option<&Path>,
+) -> LaunchTelemetry {
+    let conversation_db_bytes = if machine {
+        None
+    } else {
+        start.resume.as_ref().and_then(|resume| {
+            launch_telemetry::conversation_db_bytes(
+                &start.actor.runner,
+                home,
+                Some(resume.session.as_str()),
+            )
+        })
+    };
+    LaunchTelemetry {
+        prompt_bytes,
+        compact_tokens: Some(compact_tokens),
+        conversation_db_bytes,
     }
 }
 
@@ -393,15 +428,16 @@ fn machine_prompt_notice_body(start: &Start, prompt_file: &Path) -> (String, Str
 }
 
 /// A rendered machine role's prompt: the first prompt (fresh start), the
-/// text hash for the ledger, and the file a resume's notice names.
-type MachinePrompt = (Option<String>, Option<String>, Option<PathBuf>);
+/// text hash for the ledger, its byte length, and the file a resume's
+/// notice names.
+type MachinePrompt = (Option<String>, Option<String>, Option<u64>, Option<PathBuf>);
 
 /// Render a machine role's prompt on the hub, mirror the studio files it
 /// names, and write the prompt (and `devin`'s first-prompt file) to the
-/// machine role dir (B4 slice 4). Returns `(first prompt, hash, file)`:
-/// the first prompt for a fresh start, the text hash for the ledger, and
-/// the file the resume's notice names. This runs on a blocking thread —
-/// its file calls block on the worker bridge.
+/// machine role dir (B4 slice 4). Returns `(first prompt, hash, bytes,
+/// file)`: the first prompt for a fresh start, the text hash for the
+/// ledger, its byte length, and the file the resume's notice names. This
+/// runs on a blocking thread — its file calls block on the worker bridge.
 #[allow(clippy::too_many_arguments)]
 fn machine_prompt(
     machine: &str,
@@ -436,17 +472,19 @@ fn machine_prompt(
     );
     if resume {
         return match prepared {
-            Ok((file, hash)) => Ok((None, Some(hash), Some(PathBuf::from(file)))),
+            Ok((file, hash, bytes)) => {
+                Ok((None, Some(hash), Some(bytes), Some(PathBuf::from(file))))
+            }
             Err(e) if crate::remote_git::is_unavailable_io(&e) => {
                 Err(Fail::unavailable(format!("prompt: {e}")))
             }
             Err(e) => {
                 crate::stagelog::stage_log!("{}: prompt render failed on resume: {e}", start.role);
-                Ok((None, None, None))
+                Ok((None, None, None, None))
             }
         };
     }
-    let (file, hash) = prepared.map_err(|e| map_launch_io("prompt", e))?;
+    let (file, hash, bytes) = prepared.map_err(|e| map_launch_io("prompt", e))?;
     let line = prompts::first_line(Path::new(&file));
     let cmd_prompt = if devin {
         let f = prompts::first_file_machine(&remote, &machine_role_dir, &start.role, &line)
@@ -455,7 +493,61 @@ fn machine_prompt(
     } else {
         Some(line)
     };
-    Ok((cmd_prompt, Some(hash), None))
+    Ok((cmd_prompt, Some(hash), Some(bytes), None))
+}
+
+/// A hub role's rendered prompt at launch: the first prompt a fresh start
+/// sends (`None` on a resume), the identity hash, the byte length the
+/// launch records as `prompt_bytes`, and the file a resume's notice names.
+#[derive(Default)]
+pub(crate) struct HubPrompt {
+    pub(crate) first: Option<String>,
+    pub(crate) hash: Option<String>,
+    pub(crate) bytes: Option<u64>,
+    pub(crate) file: Option<PathBuf>,
+}
+
+/// The hub role's prompt at launch. A resume tolerates a render failure —
+/// the terminal was never asked to carry a prompt on a resume — and keeps
+/// every count `None`, so no telemetry claims a prompt it never rendered;
+/// a fresh start refuses without one.
+pub(crate) fn hub_prompt(
+    dir: &Path,
+    studio: &str,
+    start: &Start,
+    state: &StudioState,
+) -> Result<HubPrompt, Fail> {
+    if start.resume.is_some() {
+        return Ok(match prompts::prepare_hashed(dir, studio, start, state) {
+            Ok(p) => HubPrompt {
+                first: None,
+                hash: Some(p.hash),
+                bytes: Some(p.bytes),
+                file: Some(p.file),
+            },
+            Err(e) => {
+                crate::stagelog::stage_log!("{}: prompt render failed on resume: {e}", start.role);
+                HubPrompt::default()
+            }
+        });
+    }
+    let prepared = prompts::prepare_hashed(dir, studio, start, state)
+        .map_err(|e| Fail::refused(format!("prompt: {e}")))?;
+    let file = prepared.file;
+    let line = prompts::first_line(&file);
+    let first = if start.actor.runner == "devin" {
+        let f = prompts::first_file(dir, &start.role, &line)
+            .map_err(|e| Fail::refused(format!("prompt: {e}")))?;
+        Some(f.to_string_lossy().into_owned())
+    } else {
+        Some(line)
+    };
+    Ok(HubPrompt {
+        first,
+        hash: Some(prepared.hash),
+        bytes: Some(prepared.bytes),
+        file: None,
+    })
 }
 
 /// The role's pre-launch files through one driver: the runner's prep, its
@@ -565,6 +657,11 @@ struct LaunchCall<'a> {
     launch: &'a runners::Launch,
     runner_env: BTreeMap<String, String>,
     prompt_hash: Option<String>,
+    /// The rendered prompt's byte length, for `prompt_bytes`.
+    prompt_bytes: Option<u64>,
+    /// The effective compaction threshold this launch applies, for
+    /// `compact_tokens`.
+    compact_tokens: u32,
     /// The work area `ensure` just produced — a hub path for a hub
     /// studio, the machine base's role dir for a machine studio.
     cwd: &'a str,
@@ -845,6 +942,8 @@ impl Stage {
             launch,
             runner_env,
             prompt_hash,
+            prompt_bytes,
+            compact_tokens,
             cwd,
             prompt_notice,
         } = call;
@@ -1110,7 +1209,21 @@ impl Stage {
             .get(&start.role)
             .and_then(|r| r.restart.as_ref())
             .and_then(|r| r.fresh.then_some(RESTARTED));
-        let kind = start_event(start, launch, &address, start_reason, prompt_hash);
+        let telemetry = launch_counts(
+            start,
+            prompt_bytes,
+            compact_tokens,
+            machine.is_some(),
+            self.env_vars.get("HOME").map(String::as_str).map(Path::new),
+        );
+        let kind = start_event(
+            start,
+            launch,
+            &address,
+            start_reason,
+            prompt_hash,
+            telemetry,
+        );
         let notice = matches!(kind, EventKind::RoleResumed { .. })
             .then_some(prompt_notice)
             .flatten();
@@ -1458,7 +1571,7 @@ impl Stage {
                 // calls block on the worker bridge, and the stage's
                 // runtime is current-thread, so this runs off-thread — the
                 // same rule `machine.exec` follows in `ensure`.
-                let (prompt, prompt_hash, prompt_file) = match (&machine, &base) {
+                let (prompt, prompt_hash, prompt_bytes, prompt_file) = match (&machine, &base) {
                     (Some(name), Some(base)) => {
                         let machine_name = name.clone();
                         let base_in = base.clone();
@@ -1498,33 +1611,10 @@ impl Stage {
                         }
                         res?
                     }
-                    _ => match &start.resume {
-                        Some(_) => match prompts::prepare_hashed(dir, studio, start, state) {
-                            Ok(p) => (None, Some(p.hash), Some(p.file)),
-                            Err(e) => {
-                                crate::stagelog::stage_log!(
-                                    "{}: prompt render failed on resume: {e}",
-                                    start.role
-                                );
-                                (None, None, None)
-                            }
-                        },
-                        None => {
-                            let prepared = prompts::prepare_hashed(dir, studio, start, state)
-                                .map_err(|e| Fail::refused(format!("prompt: {e}")))?;
-                            let file = prepared.file;
-                            let hash = Some(prepared.hash);
-                            let line = prompts::first_line(&file);
-                            let cmd_prompt = if start.actor.runner == "devin" {
-                                let f = prompts::first_file(dir, &start.role, &line)
-                                    .map_err(|e| Fail::refused(format!("prompt: {e}")))?;
-                                Some(f.to_string_lossy().into_owned())
-                            } else {
-                                Some(line)
-                            };
-                            (cmd_prompt, hash, None)
-                        }
-                    },
+                    _ => {
+                        let p = hub_prompt(dir, studio, start, state)?;
+                        (p.first, p.hash, p.bytes, p.file)
+                    }
                 };
                 // A resume whose rendered prompt differs from the last
                 // recorded hash leaves the role working from old
@@ -1581,6 +1671,7 @@ impl Stage {
                     answer_trust: self.stage_cfg.get().answer_trust,
                     compact_tokens: explicit_compact,
                 };
+                let compact_tokens = runners::compact_tokens_for(&ctx);
                 if start.resume.is_some()
                     && matches!(start.kind, RoleKind::Director | RoleKind::Writer)
                 {
@@ -1661,6 +1752,8 @@ impl Stage {
                                     launch: launch.as_ref(),
                                     runner_env,
                                     prompt_hash,
+                                    prompt_bytes,
+                                    compact_tokens,
                                     cwd: &cwd,
                                     prompt_notice,
                                 },

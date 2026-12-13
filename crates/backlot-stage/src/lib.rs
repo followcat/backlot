@@ -130,6 +130,7 @@ mod hwood_answers;
 mod hwood_base;
 mod hwood_read;
 mod hwood_show;
+mod launch_telemetry;
 mod lease_doc;
 mod limits;
 pub mod link;
@@ -520,6 +521,8 @@ mod hwood_read_tests;
 mod hwood_show_tests;
 #[cfg(test)]
 mod hwood_tests;
+#[cfg(test)]
+mod launch_telemetry_tests;
 #[cfg(test)]
 mod limits_cmd_tests;
 #[cfg(test)]
