@@ -101,6 +101,8 @@ fn seed_base_with_actor(dir: &Path) -> u64 {
             session_id: Some("sess-t1-1".into()),
             reason: None,
             prompt_hash: None,
+            prompt_bytes: None,
+            compact_tokens: None,
         },
     );
     append_ev(
@@ -253,6 +255,8 @@ async fn drops_mail_when_actor_is_closed_exited_finished_or_recast() {
             session_id: Some("sess-t1-2".into()),
             reason: None,
             prompt_hash: None,
+            prompt_bytes: None,
+            compact_tokens: None,
         },
     );
     let c2_seq = append_ev(
@@ -448,6 +452,8 @@ async fn never_drops_fixed_role_mail() {
                 session_id: Some(format!("sess-{role}")),
                 reason: None,
                 prompt_hash: None,
+                prompt_bytes: None,
+                compact_tokens: None,
             },
         );
         append_ev(
@@ -517,6 +523,8 @@ async fn old_ledger_with_stale_actor_mail_is_cleaned_without_rewrite() {
                 session_id: Some("sess-1".into()),
                 reason: None,
                 prompt_hash: None,
+                prompt_bytes: None,
+                compact_tokens: None,
             },
         ),
         ev(
@@ -592,6 +600,8 @@ async fn dropped_actor_mail_no_longer_counts_as_pending_and_stays_visible() {
             session_id: Some("sess-t1".into()),
             reason: None,
             prompt_hash: None,
+            prompt_bytes: None,
+            compact_tokens: None,
         },
     );
     let msg_seq = append_ev(

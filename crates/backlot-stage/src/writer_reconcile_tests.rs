@@ -51,6 +51,8 @@ fn started(seq: u64) -> Event {
             session_id: Some("ses-writer".into()),
             reason: None,
             prompt_hash: None,
+            prompt_bytes: None,
+            compact_tokens: None,
         },
     )
 }

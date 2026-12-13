@@ -39,6 +39,8 @@ fn studio(scratch: &Scratch, env: &Env) -> PathBuf {
                     session_id: Some("sess-p1".into()),
                     reason: None,
                     prompt_hash: None,
+                    prompt_bytes: None,
+                    compact_tokens: None,
                 },
             ),
             files: Vec::new(),

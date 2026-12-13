@@ -32,6 +32,8 @@ fn started_on(role: &str, address: &str) -> EventKind {
         session_id: None,
         reason: None,
         prompt_hash: None,
+        prompt_bytes: None,
+        compact_tokens: None,
     }
 }
 

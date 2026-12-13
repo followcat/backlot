@@ -26,6 +26,8 @@ fn role_started(role: &str, runner: &str, model: &str, session: &str) -> EventKi
         session_id: Some(session.into()),
         reason: None,
         prompt_hash: None,
+        prompt_bytes: None,
+        compact_tokens: None,
     }
 }
 

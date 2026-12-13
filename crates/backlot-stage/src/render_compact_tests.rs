@@ -41,6 +41,8 @@ fn started(dir: &Path, role: &str, identity: &ActorIdentity) {
             session_id: Some(format!("s-{role}")),
             reason: None,
             prompt_hash: None,
+            prompt_bytes: None,
+            compact_tokens: None,
         },
     );
 }

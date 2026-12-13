@@ -292,6 +292,7 @@ pub fn apply(state: &mut StudioState, event: &Event) {
             session_id,
             reason,
             prompt_hash,
+            ..
         }
         | EventKind::RoleResumed {
             role,
@@ -300,6 +301,7 @@ pub fn apply(state: &mut StudioState, event: &Event) {
             actor,
             reason,
             prompt_hash,
+            ..
         } => {
             let entry = state.roles.entry(role.clone()).or_default();
             entry.live = true;

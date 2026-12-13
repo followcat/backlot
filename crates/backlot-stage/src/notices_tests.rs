@@ -453,6 +453,9 @@ fn a_recovered_resume_owes_the_role_one_notice() {
                 session_id: Some("sess-1".into()),
                 reason: Some(reason.into()),
                 prompt_hash: None,
+                prompt_bytes: None,
+                compact_tokens: None,
+                conversation_db_bytes: None,
             },
         )
     };
@@ -468,6 +471,8 @@ fn a_recovered_resume_owes_the_role_one_notice() {
                     session_id: Some("sess-1".into()),
                     reason: None,
                     prompt_hash: None,
+                    prompt_bytes: None,
+                    compact_tokens: None,
                 },
             ),
             resumed(5, "producer", "recovered"),
@@ -530,6 +535,8 @@ fn a_recovered_resume_owes_the_role_one_notice() {
                     session_id: Some("sess-1".into()),
                     reason: None,
                     prompt_hash: None,
+                    prompt_bytes: None,
+                    compact_tokens: None,
                 },
             ),
             resumed(5, "producer", "reopened"),

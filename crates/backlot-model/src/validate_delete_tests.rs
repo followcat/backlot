@@ -18,6 +18,8 @@ fn studio_deleted_requires_finished_and_closes_all_roles() {
             session_id: Some("s1".into()),
             reason: None,
             prompt_hash: None,
+            prompt_bytes: None,
+            compact_tokens: None,
         },
     ));
     events.push(ev(

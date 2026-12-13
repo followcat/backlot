@@ -173,6 +173,8 @@ fn setup_studio(dir: &std::path::Path, limit_s: u32) {
             actor: None,
             reason: None,
             prompt_hash: None,
+            prompt_bytes: None,
+            compact_tokens: None,
         },
     ] {
         store::append(dir, |_, _| {
@@ -867,6 +869,8 @@ async fn long_job_candidate_stalls_at_10x_stall_limit_while_default_stalls_at_1x
             actor: None,
             reason: None,
             prompt_hash: None,
+            prompt_bytes: None,
+            compact_tokens: None,
         },
         EventKind::TaskCreated {
             task: "t2".into(),
@@ -892,6 +896,8 @@ async fn long_job_candidate_stalls_at_10x_stall_limit_while_default_stalls_at_1x
             actor: None,
             reason: None,
             prompt_hash: None,
+            prompt_bytes: None,
+            compact_tokens: None,
         },
     ] {
         store::append(&dir, |_, _| {

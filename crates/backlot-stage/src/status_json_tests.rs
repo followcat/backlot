@@ -91,6 +91,8 @@ fn boundary_studio(scratch: &crate::cli_testkit::Scratch, tasks: usize, pairs: u
                 session_id: Some(format!("session-{t}")),
                 reason: None,
                 prompt_hash: Some(format!("{t:064x}")),
+                prompt_bytes: None,
+                compact_tokens: None,
             },
         );
         for n in 0..5 {

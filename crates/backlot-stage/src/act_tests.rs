@@ -267,6 +267,7 @@ fn a_resume_launch_records_role_resumed_with_the_asked_session() {
             session_id,
             reason,
             prompt_hash,
+            ..
         } => {
             assert_eq!(role, "producer");
             assert_eq!(terminal.as_deref(), Some("t7"));

@@ -249,6 +249,8 @@ fn queued_message(dir: &Path) {
             session_id: None,
             reason: None,
             prompt_hash: None,
+            prompt_bytes: None,
+            compact_tokens: None,
         },
     );
 }

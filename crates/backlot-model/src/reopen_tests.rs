@@ -14,6 +14,8 @@ fn started(role: &str, terminal: &str, session: &str) -> EventKind {
         session_id: Some(session.into()),
         reason: None,
         prompt_hash: None,
+        prompt_bytes: None,
+        compact_tokens: None,
     }
 }
 
@@ -108,6 +110,8 @@ fn reopen_refusals() {
                     session_id: None,
                     reason: None,
                     prompt_hash: None,
+                    prompt_bytes: None,
+                    compact_tokens: None,
                 },
             ),
             (

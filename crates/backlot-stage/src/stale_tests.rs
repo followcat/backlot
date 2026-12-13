@@ -475,6 +475,8 @@ fn studio_finished_drops_every_notice() {
             session_id: Some("sess-d".into()),
             reason: None,
             prompt_hash: None,
+            prompt_bytes: None,
+            compact_tokens: None,
         },
     ));
     held.push(ev(

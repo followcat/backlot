@@ -904,6 +904,8 @@ fn live_notice_idle_gated_per_role_and_no_repeat_after_restart() {
                             session_id: Some(format!("s-{role}")),
                             prompt_hash: None,
                             reason: None,
+                            prompt_bytes: None,
+                            compact_tokens: None,
                         },
                     ),
                     files: Vec::new(),

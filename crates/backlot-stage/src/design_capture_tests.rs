@@ -171,6 +171,8 @@ pub(super) fn setup_studio(
                     session_id: Some("s-prod".into()),
                     reason: None,
                     prompt_hash: None,
+                    prompt_bytes: None,
+                    compact_tokens: None,
                 },
             ),
             files: Vec::new(),

@@ -802,6 +802,8 @@ fn metrics_streams_wakes_and_accepted_economy_end_to_end() {
                 session_id: Some(sid.into()),
                 reason: None,
                 prompt_hash: None,
+                prompt_bytes: None,
+                compact_tokens: None,
             },
         )
     };

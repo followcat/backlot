@@ -83,6 +83,8 @@ fn studio_dir_with_started_role(base: &Path, name: &str, role: &str, runner: &st
                     session_id: Some("sess-1".into()),
                     reason: None,
                     prompt_hash: None,
+                    prompt_bytes: None,
+                    compact_tokens: None,
                 },
             ),
             files: Vec::new(),

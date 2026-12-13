@@ -80,6 +80,8 @@ fn role_started(role: &str, terminal: &str) -> EventKind {
         session_id: None,
         reason: None,
         prompt_hash: None,
+        prompt_bytes: None,
+        compact_tokens: None,
     }
 }
 

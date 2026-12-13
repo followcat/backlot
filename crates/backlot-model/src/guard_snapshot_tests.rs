@@ -307,6 +307,8 @@ fn snapshot_tracks_shell_permits_role_runners_and_declared_checks() {
                 session_id: None,
                 reason: None,
                 prompt_hash: None,
+                prompt_bytes: None,
+                compact_tokens: None,
             },
         ),
     );

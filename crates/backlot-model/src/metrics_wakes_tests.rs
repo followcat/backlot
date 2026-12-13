@@ -43,6 +43,8 @@ fn st(seq: u64, ts: u64, role: &str, run: &str, modl: &str) -> Event {
             session_id: Some(role.into()),
             reason: None,
             prompt_hash: None,
+            prompt_bytes: None,
+            compact_tokens: None,
         },
     )
 }
@@ -313,6 +315,9 @@ fn wake_timeline_classifies_all_reasons_and_attention_rules() {
         session_id: None,
         reason: None,
         prompt_hash: None,
+        prompt_bytes: None,
+        compact_tokens: None,
+        conversation_db_bytes: None,
     };
     let events = vec![
         e(1, 1_000, "user", studio_kind()),
