@@ -62,35 +62,26 @@ pub(super) fn check_shell_invocation(
         break;
     }
     if ctx.tier != RoleTier::Actor {
-        // Fixed roles get inline code or static stdin code; a script file is
-        // accepted only for the director inside its write roots.
-        if dash_c {
-            let Some(script) = args.get(i) else {
-                return false;
-            };
-            if !super::paths::only_role_expansions(std::slice::from_ref(script)) {
-                return false;
+        // Fixed shells accept only `-c <script>`, `-s`/bare static stdin,
+        // or a director script file inside its write roots. Any other flag,
+        // attached value or extra argument asks.
+        return match args {
+            [] => fixed_shell_stdin(io, depth, cwd, ctx),
+            [only] if only == "-s" => fixed_shell_stdin(io, depth, cwd, ctx),
+            [flag, script] if flag == "-c" => {
+                if !io.here_strings.is_empty() || !io.heredocs.is_empty() {
+                    return false;
+                }
+                if !super::paths::only_role_expansions(std::slice::from_ref(script)) {
+                    return false;
+                }
+                super::cmd_safe(script, depth + 1, cwd, ctx)
             }
-            return super::cmd_safe(script, depth + 1, cwd, ctx);
-        }
-        if let Some(script) = args.get(i) {
-            if ctx.tier == RoleTier::ProducerWriter {
-                return false;
+            [script] if !script.starts_with('-') => {
+                ctx.tier == RoleTier::Director && inside_roots(script, cwd, &ctx.write_roots, ctx)
             }
-            return inside_roots(script, cwd, &ctx.write_roots, ctx);
-        }
-        if io.here_strings.is_empty() && io.heredocs.is_empty() {
-            return false;
-        }
-        return io
-            .here_strings
-            .iter()
-            .map(String::as_str)
-            .chain(io.heredocs.iter().copied())
-            .all(|body| {
-                super::paths::only_role_expansions(&[body.to_string()])
-                    && super::cmd_safe(body, depth + 1, cwd, ctx)
-            });
+            _ => false,
+        };
     }
     if dash_c {
         let Some(script) = args.get(i) else {
@@ -118,6 +109,23 @@ pub(super) fn check_shell_invocation(
         .map(String::as_str)
         .chain(io.heredocs.iter().copied())
         .all(|body| super::cmd_safe(body, depth + 1, cwd, ctx))
+}
+
+fn fixed_shell_stdin(io: &SegmentIo<'_>, depth: usize, cwd: &Path, ctx: &AllowCtx<'_>) -> bool {
+    if io.stdin_file || io.piped_stdin {
+        return false;
+    }
+    if io.here_strings.is_empty() && io.heredocs.is_empty() {
+        return false;
+    }
+    io.here_strings
+        .iter()
+        .map(String::as_str)
+        .chain(io.heredocs.iter().copied())
+        .all(|body| {
+            super::paths::only_role_expansions(&[body.to_string()])
+                && super::cmd_safe(body, depth + 1, cwd, ctx)
+        })
 }
 
 fn positionals(args: &[String]) -> Vec<&str> {
@@ -238,6 +246,11 @@ fn check_fixed_interpreter(
     let mut code: Vec<&str> = io.here_strings.iter().map(String::as_str).collect();
     code.extend(io.heredocs.iter().copied());
     if !code.is_empty() {
+        if io.stdin_file || io.piped_stdin {
+            // `< file` or a pipe replaces fd 0, so the interpreter would
+            // execute that source instead of the reviewed heredoc.
+            return false;
+        }
         if !(pos.is_empty() || pos.first().copied() == Some("-")) {
             return false;
         }
@@ -252,8 +265,11 @@ fn check_fixed_interpreter(
         Some(script) => {
             ctx.tier == RoleTier::Director && inside_roots(script, cwd, &ctx.write_roots, ctx)
         }
-        None => args
-            .iter()
-            .all(|arg| matches!(arg.as_str(), "-V" | "--version")),
+        None => {
+            args.len() == 1
+                && matches!(args[0].as_str(), "-V" | "--version")
+                && !io.stdin_file
+                && !io.piped_stdin
+        }
     }
 }

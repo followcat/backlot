@@ -48,6 +48,17 @@ const FORBIDDEN_WORDS: &[&str] = &[
     "breakpoint",
     "breakpointhook",
     "help",
+    "input",
+    "memoryview",
+    "type",
+    "object",
+    "super",
+    "hasattr",
+    "class",
+    "Formatter",
+    "vformat",
+    "attrgetter",
+    "methodcaller",
     "system",
     "popen",
     "spawn",
@@ -225,6 +236,13 @@ pub(super) fn readonly_snippet(snippet: &str, cwd: &Path) -> bool {
         || snippet.contains("__")
         || snippet.contains('$')
         || snippet.contains('`')
+        || snippet.contains('@')
+        || [
+            "f\"", "f'", "F\"", "F'", "rf\"", "rf'", "fr\"", "fr'", "RF\"", "RF'", "FR\"", "FR'",
+            "rF\"", "rF'", "Rf\"", "Rf'", "fR\"", "fR'",
+        ]
+        .iter()
+        .any(|prefix| snippet.contains(prefix))
     {
         return false;
     }

@@ -37,7 +37,7 @@ const RUNNERS: &[&str] = &[
     "prettier", "uv",
 ];
 
-fn read_program(prog: &str, args: &[String], cwd: &Path, ctx: &AllowCtx<'_>) -> bool {
+pub(super) fn read_program(prog: &str, args: &[String], cwd: &Path, ctx: &AllowCtx<'_>) -> bool {
     let mut words = vec![prog.to_string()];
     words.extend(expand_words(args, ctx));
     crate::readonly_args::check_program(&words, cwd, &ctx.read_roots, ctx.home).is_ok()
@@ -71,7 +71,7 @@ fn explicit_paths(args: &[String], cwd: &Path, roots: &[PathBuf], ctx: &AllowCtx
     true
 }
 
-fn explicit_read_paths(args: &[String], cwd: &Path, ctx: &AllowCtx<'_>) -> bool {
+pub(super) fn explicit_read_paths(args: &[String], cwd: &Path, ctx: &AllowCtx<'_>) -> bool {
     explicit_paths(args, cwd, &ctx.read_roots, ctx)
 }
 
@@ -111,7 +111,8 @@ fn check_git(args: &[String], cwd: &Path, ctx: &AllowCtx<'_>) -> bool {
         return false;
     }
     match ctx.tier {
-        RoleTier::Director | RoleTier::ProducerWriter => read_program("git", args, cwd, ctx),
+        RoleTier::Director => super::gitcheck::check_director_git(args, cwd, ctx),
+        RoleTier::ProducerWriter => read_program("git", args, cwd, ctx),
         RoleTier::Actor => explicit_read_paths(args, cwd, ctx),
     }
 }
@@ -119,45 +120,6 @@ fn check_git(args: &[String], cwd: &Path, ctx: &AllowCtx<'_>) -> bool {
 /// Shell builtins a fixed read/write tier may run without a prompt. `read`
 /// only takes `-r` and lowercase shell names, so it can read stdin but cannot
 /// overwrite PATH/IFS/LD_PRELOAD or another environment variable.
-fn check_read_builtin(args: &[String]) -> bool {
-    const SENSITIVE: &[&str] = &[
-        "all_proxy",
-        "bash_env",
-        "cargo_target_dir",
-        "cdpath",
-        "env",
-        "git_dir",
-        "git_work_tree",
-        "home",
-        "http_proxy",
-        "https_proxy",
-        "ifs",
-        "ld_library_path",
-        "ld_preload",
-        "no_proxy",
-        "node_options",
-        "path",
-        "perl5lib",
-        "pythonhome",
-        "pythonpath",
-        "pythonstartup",
-        "role_scratch_dir",
-        "rubyopt",
-        "rustup_toolchain",
-        "ssh_auth_sock",
-        "tmpdir",
-        "xdg_config_home",
-        "xdg_runtime_dir",
-        "xdg_state_home",
-    ];
-    args.iter().all(|arg| {
-        arg == "-r"
-            || (crate::hook_pi_deny_cmds::is_shell_ident(arg)
-                && !arg.chars().any(|c| c.is_ascii_uppercase())
-                && !SENSITIVE.contains(&arg.to_ascii_lowercase().as_str()))
-    })
-}
-
 pub(super) fn is_runner(prog: &str) -> bool {
     RUNNERS.contains(&prog)
 }
@@ -335,7 +297,7 @@ pub(super) fn check_known_program(
         return false;
     }
     if prog == "read" {
-        return ctx.tier != RoleTier::Actor && check_read_builtin(args);
+        return ctx.tier != RoleTier::Actor && super::readcheck::check_read_builtin(args);
     }
     if prog == "eval" {
         return ctx.tier == RoleTier::Actor

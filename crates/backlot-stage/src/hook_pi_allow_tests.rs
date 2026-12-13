@@ -320,6 +320,8 @@ fn fixed_role_tiers_keep_private_writes_and_read_roots() {
             "cat main.rs".to_string(),
             "git status".to_string(),
             "read -r line".to_string(),
+            "python3 -V".to_string(),
+            "unzip -l main.rs".to_string(),
             "python3 -c 'print(1)'".to_string(),
             r#"python3 -c 'import json,sys; print(json.dumps({"ok": True}))'"#.to_string(),
             r#"python3 -c 'import re; print(re.findall("n", "banana"))'"#.to_string(),
@@ -372,6 +374,15 @@ fn fixed_role_tiers_keep_private_writes_and_read_roots() {
             format!("touch {ext}/new.txt"),
             "ln main.rs \"$ROLE_SCRATCH_DIR/link\"".to_string(),
             "cp -l main.rs \"$ROLE_SCRATCH_DIR/link\"".to_string(),
+            "python3 < main.rs".to_string(),
+            "python3 - <<'EOF'\nprint(1)\nEOF < main.rs".to_string(),
+            r#"python3 -c 'f"{open("x", "w")}"'"#.to_string(),
+            r#"python3 -c 'import string; print(string.Formatter())'"#.to_string(),
+            r#"python3 -c 'import operator; print(operator.attrgetter("x"))'"#.to_string(),
+            "sh -c 'cat' _ main.rs".to_string(),
+            "read -r fpath".to_string(),
+            "unzip main.rs".to_string(),
+            "patch main.rs".to_string(),
         ] {
             f.assert_fixed_ask(role, &cmd);
         }
@@ -383,6 +394,9 @@ fn fixed_role_tiers_keep_private_writes_and_read_roots() {
         "cargo test".to_string(),
         "git status".to_string(),
         "git log --oneline -1".to_string(),
+        "git add main.rs".to_string(),
+        "git commit -m fixture".to_string(),
+        "python3 -V".to_string(),
         format!("cat {work}/main.rs"),
         format!("cd {work} && cat main.rs"),
     ] {
@@ -392,8 +406,8 @@ fn fixed_role_tiers_keep_private_writes_and_read_roots() {
         "git push origin main".to_string(),
         "git reset --hard HEAD".to_string(),
         "git clean -fd".to_string(),
-        "git add main.rs".to_string(),
-        "git commit -m fixture".to_string(),
+        "git stash branch fixture".to_string(),
+        "git stash clear".to_string(),
         "git config core.sshCommand fixture".to_string(),
         "git remote set-url origin host-a".to_string(),
         "git worktree remove fixture".to_string(),
@@ -406,6 +420,12 @@ fn fixed_role_tiers_keep_private_writes_and_read_roots() {
         format!("git -C {work} commit -m fixture"),
         format!("cd {work}; cargo build"),
         format!("cd {work}; touch pwn"),
+        "python3 < main.rs".to_string(),
+        "python3 - <<'EOF'\nprint(1)\nEOF < main.rs".to_string(),
+        r#"python3 -c 'f"{open("x", "w")}"'"#.to_string(),
+        "sh -c 'cat' _ main.rs".to_string(),
+        format!("make -C {work} build"),
+        format!("cargo --manifest-path {}/Cargo.toml build", work),
     ] {
         f.assert_fixed_ask("director", &cmd);
     }

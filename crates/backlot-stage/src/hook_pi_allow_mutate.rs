@@ -15,6 +15,7 @@ pub(super) fn check_mutating_operands(
     let mut check_next_write = false;
     let mut check_next_read = false;
     let mut after_dd = false;
+    let mut patch_dir = false;
     let mut positionals: Vec<&str> = Vec::new();
     for a in args {
         let s = a.as_str();
@@ -43,8 +44,11 @@ pub(super) fn check_mutating_operands(
         if !after_dd && s.starts_with('-') && s != "-" {
             if matches!(s, "-t" | "--target-directory" | "-o" | "--output")
                 || (prog == "unzip" && s == "-d")
-                || (prog == "patch" && matches!(s, "-d" | "-r" | "--reject-file"))
+                || (prog == "patch" && matches!(s, "-d" | "--directory" | "-r" | "--reject-file"))
             {
+                if prog == "patch" && matches!(s, "-d" | "--directory") {
+                    patch_dir = true;
+                }
                 check_next_write = true;
                 continue;
             }
@@ -64,6 +68,9 @@ pub(super) fn check_mutating_operands(
                 && !inside_roots(val, cwd, &ctx.write_roots, ctx)
             {
                 return false;
+            }
+            if prog == "patch" && s.starts_with("--directory=") {
+                patch_dir = true;
             }
             if prog == "patch"
                 && let Some(val) = s.strip_prefix("--input=")
@@ -86,6 +93,14 @@ pub(super) fn check_mutating_operands(
         positionals.push(s);
     }
     if check_next_read {
+        return false;
+    }
+    if prog == "patch"
+        && !patch_dir
+        && ctx.tier != super::RoleTier::Actor
+        && !ctx.write_roots.iter().any(|root| cwd.starts_with(root))
+    {
+        // patch without -d changes files in its cwd; a read-root cwd asks.
         return false;
     }
     let skip_first = usize::from(
@@ -145,6 +160,21 @@ pub(super) fn check_unzip(args: &[String], cwd: &Path, ctx: &AllowCtx<'_>) -> bo
     if let Some(dir) = dir
         && !inside_roots(dir, cwd, &ctx.write_roots, ctx)
     {
+        return false;
+    }
+    let lists = args.iter().any(|a| {
+        matches!(
+            a.as_str(),
+            "-l" | "--list" | "-p" | "--pipe" | "-t" | "--test"
+        )
+    });
+    if dir.is_none()
+        && !lists
+        && ctx.tier != super::RoleTier::Actor
+        && !ctx.write_roots.iter().any(|root| cwd.starts_with(root))
+    {
+        // Without -d, unzip extracts into its cwd; only proven write roots
+        // are safe. Listing/printing modes do not touch disk.
         return false;
     }
     let Some(archive) = positionals.first() else {

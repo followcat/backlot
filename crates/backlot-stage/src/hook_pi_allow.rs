@@ -16,6 +16,8 @@ use crate::hook_pi_deny_paths::is_env_assign;
 use crate::hook_pi_deny_redirs::strip_segment_redirs;
 use crate::permit_cmd::deepest_canonical;
 
+#[path = "hook_pi_allow_git.rs"]
+mod gitcheck;
 #[path = "hook_pi_allow_input.rs"]
 mod input;
 #[path = "hook_pi_allow_mutate.rs"]
@@ -26,6 +28,8 @@ mod paths;
 mod progs;
 #[path = "hook_pi_allow_python.rs"]
 mod pycheck;
+#[path = "hook_pi_allow_read.rs"]
+mod readcheck;
 #[path = "hook_pi_allow_sed.rs"]
 mod sed;
 #[path = "hook_pi_allow_sed_script.rs"]
