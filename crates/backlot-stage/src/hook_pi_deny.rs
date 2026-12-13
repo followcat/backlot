@@ -300,7 +300,7 @@ fn check_segment(
         }
         "backlot" => check_backlot(args, ctx.role),
         p if SHELLS.contains(&p) => {
-            check_shell_args(args, depth, ctx, home_stable)?;
+            check_shell_args(p, args, depth, ctx, home_stable)?;
             for hs in &here_strings {
                 check_cmd(hs, depth + 1, ctx, home_stable)?;
             }
@@ -333,12 +333,13 @@ fn check_segment(
 }
 
 fn check_shell_args(
+    shell: &str,
     args: &[String],
     depth: usize,
     ctx: &DenyCtx<'_>,
     home_stable: bool,
 ) -> Result<(), &'static str> {
-    match inline_script(args) {
+    match inline_script(shell, args) {
         ShellScript::Inline(script) => check_cmd(script, depth + 1, ctx, home_stable),
         ShellScript::None => Ok(()),
         ShellScript::Unsupported => Err("unparseable shell options"),

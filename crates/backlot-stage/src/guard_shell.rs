@@ -936,7 +936,7 @@ fn eval_segment(
         };
     }
     match base {
-        p if SHELLS.contains(&p) => eval_nested_shell(seg, rest, depth, eff_cwd, ctx, state),
+        p if SHELLS.contains(&p) => eval_nested_shell(seg, p, rest, depth, eff_cwd, ctx, state),
         "eval" => {
             if depth >= 4 {
                 refuse_seg(seg, "command nesting too deep", eff_cwd)
@@ -975,13 +975,14 @@ fn eval_segment(
 
 fn eval_nested_shell(
     seg: &[String],
+    shell: &str,
     rest: &[String],
     depth: usize,
     eff_cwd: &Path,
     ctx: &GitContext<'_>,
     state: &LineEvalState,
 ) -> GuardMatch {
-    match inline_script(rest) {
+    match inline_script(shell, rest) {
         ShellScript::Inline(script) => {
             if depth >= 4 {
                 return refuse_seg(seg, "command nesting too deep", eff_cwd);
