@@ -5,6 +5,7 @@
 use std::path::{Path, PathBuf};
 
 use crate::guard_shell_lex::{SegSep, split_shell_segments_checked};
+use crate::readonly_cd_semi::{Sep, boundary, push_unique, raw_separators};
 
 fn redirection(word: &str) -> Option<Result<usize, &'static str>> {
     let digits = word.len() - word.trim_start_matches(|c: char| c.is_ascii_digit()).len();
@@ -156,26 +157,82 @@ pub(crate) fn check_command(
     if parsed.segments.is_empty() {
         return Err("an empty command is not read-only");
     }
-    let mut effective_cwd = cwd.to_path_buf();
-    for (idx, segment) in parsed.segments.iter().enumerate() {
-        let words = shell_words(segment)?;
+
+    let mut all_words = Vec::with_capacity(parsed.segments.len());
+    for segment in &parsed.segments {
+        all_words.push(shell_words(segment)?);
+    }
+    let has_cd = all_words.iter().any(|words| words[0] == "cd");
+    let raw = if has_cd {
+        Some(raw_separators(line).ok_or("shell separators cannot be verified")?)
+    } else {
+        None
+    };
+    let raw = raw.as_deref();
+    if raw.is_some_and(|r| r.len() != parsed.seps.len()) {
+        return Err("shell separators cannot be verified");
+    }
+
+    // `chain` holds every cwd reachable when the current segment starts.
+    // `list_start` is the same for the start of the current and-or list; a
+    // later `;` widens back to it, because that list may have failed before
+    // a `cd` ran and the next list still executes.
+    let mut chain = vec![cwd.to_path_buf()];
+    let mut list_start = vec![cwd.to_path_buf()];
+    let mut list_cds: Vec<PathBuf> = Vec::new();
+    let mut effective = cwd.to_path_buf();
+
+    for (idx, words) in all_words.iter().enumerate() {
+        let sep_after = boundary(&parsed.seps, raw, idx);
         if words[0] == "cd" {
-            // Restrict `cd` to ungrouped `&&`-chained prefixes (with only `&&`
-            // or tighter-binding `|` afterwards) so a failed `cd` can never
-            // execute a later relative-path segment against an outer directory.
+            // A `cd` is only part of the read-only proof when it opens the
+            // line's first and-or list joined strictly by `&&`, and is
+            // followed by `&&` or a bare `;`. `||`, `|`, newlines and
+            // grouping stay refused, and so does any `Other` separator later
+            // in the line: a failed `cd` would run that alternative from the
+            // outer cwd.
             if parsed.has_group
-                || parsed.seps.get(idx) != Some(&SegSep::And)
                 || !parsed.seps[..idx].iter().all(|s| *s == SegSep::And)
-                || !parsed.seps[idx + 1..]
-                    .iter()
-                    .all(|s| matches!(s, SegSep::And | SegSep::Pipe))
+                || !matches!(sep_after, Some(Sep::And | Sep::Semicolon))
+                || (idx + 1..parsed.seps.len()).any(|i| {
+                    !matches!(
+                        boundary(&parsed.seps, raw, i),
+                        Some(Sep::And | Sep::Pipe | Sep::Semicolon)
+                    )
+                })
             {
-                return Err("cd is read-only only when chained strictly with &&");
+                return Err("cd is read-only only when chained strictly with && or a proven ;");
             }
-            effective_cwd = resolve_cd_target(&words, &effective_cwd, roots, home)?;
+            let next = resolve_cd_target(words, &effective, roots, home)?;
+            if sep_after == Some(Sep::Semicolon) {
+                // A `;` still executes the next list when the runtime `cd`
+                // fails, so the target must exist now and every outer cwd
+                // stays reachable for the tail.
+                if !next.is_dir() {
+                    return Err("cd target is not an existing directory");
+                }
+                effective = next.clone();
+                push_unique(&mut list_cds, next);
+                for target in list_cds.drain(..) {
+                    push_unique(&mut list_start, target);
+                }
+                chain = list_start.clone();
+            } else {
+                // `&&` runs the tail only when the `cd` succeeded.
+                effective = next.clone();
+                chain = vec![next];
+            }
             continue;
         }
-        crate::readonly_args::check_program(&words, &effective_cwd, roots, home)?;
+        for candidate in &chain {
+            crate::readonly_args::check_program(words, candidate, roots, home)?;
+        }
+        if sep_after == Some(Sep::Semicolon) {
+            for target in list_cds.drain(..) {
+                push_unique(&mut list_start, target);
+            }
+            chain = list_start.clone();
+        }
     }
     Ok(())
 }
