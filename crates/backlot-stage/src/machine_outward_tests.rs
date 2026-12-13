@@ -656,11 +656,17 @@ fn machine_ask_remote_grants_and_refreshes_snapshot() {
         "--runner".into(),
         "claude".into(),
     ];
-    let hook_payload = br#"{"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"ssh ops@deploy.example.com uptime"}}"#;
+    let hook_payload = serde_json::json!({
+        "hook_event_name": "PreToolUse",
+        "tool_name": "Bash",
+        "tool_input": {"command": "ssh ops@deploy.example.com uptime"},
+        "cwd": work,
+    })
+    .to_string();
 
     // Before approval, hook denies ssh ops@deploy.example.com with a remote-card hint.
     let mut before_out = Vec::new();
-    let mut before_in: &[u8] = hook_payload;
+    let mut before_in: &[u8] = hook_payload.as_bytes();
     let before_code = crate::hook::run_io_env(
         &hook_args,
         &menv,
@@ -753,7 +759,7 @@ fn machine_ask_remote_grants_and_refreshes_snapshot() {
 
     std::fs::write(mbase.join("guard.json"), &write.body).unwrap();
     let mut after_out = Vec::new();
-    let mut after_in: &[u8] = hook_payload;
+    let mut after_in: &[u8] = hook_payload.as_bytes();
     let after_code = crate::hook::run_io_env(
         &hook_args,
         &menv,

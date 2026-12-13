@@ -120,17 +120,10 @@ fn is_actor_role(env: &crate::cli::Env) -> bool {
 pub(crate) fn pinned_cargo_refusal(
     runner: &str,
     payload: &serde_json::Value,
+    hook_cwd: &crate::hook_cwd::HookCwd,
     env: &crate::cli::Env,
 ) -> Option<&'static str> {
     let command = shell_command(runner, payload)?;
-    let cwd_raw = crate::hook::payload_cwd(payload)?.trim();
-    if cwd_raw.is_empty() {
-        return None;
-    }
-    let cwd = PathBuf::from(cwd_raw);
-    if !cwd.is_absolute() {
-        return None;
-    }
     let info = crate::guard::load_studio_guard_info(env);
     if info.readonly
         || info.snapshot_error.is_some()
@@ -154,7 +147,10 @@ pub(crate) fn pinned_cargo_refusal(
     ) {
         return None;
     }
-    if !crate::runners::cargo_pins::inside_work_area(&cwd, &work_area) {
+    let Some(cwd) = hook_cwd.as_proven() else {
+        return Some("pinned cargo command without a proven working directory");
+    };
+    if !crate::runners::cargo_pins::inside_work_area(cwd, &work_area) {
         return Some("pinned cargo command outside the actor work area");
     }
     if crate::runners::cargo_pins::pinned_cargo_path_selector(
@@ -173,22 +169,29 @@ pub(crate) fn pinned_cargo_refusal(
 }
 
 /// Assess one pre-tool payload. Guards classify first; only a plain
-/// guard-allow proceeds to the read-only classifier.
+/// guard-allow proceeds to the read-only classifier. Unit tests resolve
+/// the cwd from the payload alone; production callers pass the same
+/// [`crate::hook_cwd::HookCwd`] they classified the command with.
+#[cfg(test)]
 pub(crate) fn decision(
     runner: &str,
     payload: &serde_json::Value,
     env: &crate::cli::Env,
     ts_ms: u64,
 ) -> Option<(String, String)> {
+    let hook_cwd = crate::hook_cwd::effective_hook_cwd(payload, Path::new("."));
+    decision_at(runner, payload, &hook_cwd, env, ts_ms)
+}
+
+pub(crate) fn decision_at(
+    runner: &str,
+    payload: &serde_json::Value,
+    hook_cwd: &crate::hook_cwd::HookCwd,
+    env: &crate::cli::Env,
+    ts_ms: u64,
+) -> Option<(String, String)> {
     let command = shell_command(runner, payload)?;
-    let cwd_raw = crate::hook::payload_cwd(payload)?.trim();
-    if cwd_raw.is_empty() {
-        return None;
-    }
-    let cwd = PathBuf::from(cwd_raw);
-    if !cwd.is_absolute() {
-        return None;
-    }
+    let cwd = hook_cwd.as_proven()?;
     let info = crate::guard::load_studio_guard_info(env);
     if info.snapshot_error.is_some() {
         return None;
@@ -202,7 +205,7 @@ pub(crate) fn decision(
     };
     let work_area = info.work_area.clone()?;
     let role_dir = info.role_dir.clone()?;
-    let ctx = crate::guard_git::GitContext::from_info(&info, &info.policy, &cwd, env);
+    let ctx = crate::guard_git::GitContext::from_info(&info, &info.policy, cwd, env);
     if !matches!(
         crate::guard_shell::classify_command_line_with_ctx(&command, &ctx).verdict,
         crate::guard_rules::GuardVerdict::Allow
@@ -229,7 +232,7 @@ pub(crate) fn decision(
         && !is_machine
         && is_actor_role(env)
         && let Some(home) = home.as_deref().and_then(|h| h.to_str())
-        && crate::runners::cargo_pins::inside_work_area(&cwd, &work_area)
+        && crate::runners::cargo_pins::inside_work_area(cwd, &work_area)
         && let Some(checks) = load_studio_state()
             .and_then(|state| state.studio.as_ref())
             .map(|s| &s.checks)
@@ -246,7 +249,7 @@ pub(crate) fn decision(
         let reason = "studio-pinned cargo command";
         return Some((
             allow_json(runner, reason)?,
-            auto_line_reason(&command, &cwd, runner, ts_ms, reason),
+            auto_line_reason(&command, cwd, runner, ts_ms, reason),
         ));
     }
     let repo = info.repo_root.unwrap_or_else(|| PathBuf::from(&studio_dir));
@@ -257,18 +260,18 @@ pub(crate) fn decision(
             roots.push(canon);
         }
     }
-    if crate::readonly_cmd::check_command(&command, &cwd, &roots, home.as_deref()).is_ok() {
+    if crate::readonly_cmd::check_command(&command, cwd, &roots, home.as_deref()).is_ok() {
         return Some((
             allow_json(runner, "provably read-only command")?,
-            auto_line(&command, &cwd, runner, ts_ms),
+            auto_line(&command, cwd, runner, ts_ms),
         ));
     }
-    if info.verify_auto_allow && verify_allow::is_allowed(&command, &cwd, &work_area, info.readonly)
+    if info.verify_auto_allow && verify_allow::is_allowed(&command, cwd, &work_area, info.readonly)
     {
         let reason = "opt-in verify command";
         return Some((
             allow_json(runner, reason)?,
-            auto_line_reason(&command, &cwd, runner, ts_ms, reason),
+            auto_line_reason(&command, cwd, runner, ts_ms, reason),
         ));
     }
     None

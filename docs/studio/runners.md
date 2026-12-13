@@ -92,6 +92,27 @@ hub-only because a machine role has no local ledger. Codex and OpenCode have no 
 allow path in the table above; cline already runs its measured local-approval mode rather than
 interactive permission prompts.
 
+### Hook working-directory provenance
+
+Every wired pre-tool decision (`agy`, `claude`, `cmd`, `cline`, `pi`, and the shared read-only
+classifier) resolves the working directory of the tool call from the hook payload before it applies
+any cwd-sensitive allow or scope rule:
+
+1. A tool-call-scoped cwd (`tool_input.cwd` on `claude`/`cmd`, `toolCall.args.Cwd` on `agy`,
+   `tool_call.input.cwd` on `pi`) wins over the payload's session cwd
+   (`cwd`/`workingDirectory`/`workdir`).
+2. A relative tool-call cwd resolves against an absolute session cwd. A relative directory with no
+   absolute session cwd is not proven.
+3. A payload that carries no cwd is only proven when the hook subprocess was launched from the
+   project's `<workspace>/.agents` directory that contains `hooks.json`: that directory strips back
+   to its parent `<workspace>`.
+4. Anything else is unproven, and the hook fails closed for cwd-sensitive allow and scope rules.
+   `cmd`/`claude` answer `deny` in their `hookSpecificOutput`, `agy` answers
+   `{"decision":"deny","reason":…}`, `cline` answers `{"cancel":true,…}`, and `pi` answers its
+   `deny` JSON. None of them fall back to the hook subprocess's ambient
+   `std::env::current_dir()`, and a recognized pinned-cargo shape with an unproven cwd is refused
+   for the same reason. The shared read-only classifier returns no allow when the cwd is unproven.
+
 Screen detection exists only on the followcat core and covers each agent partially (`docs/screen-status.md` in that core).
 On official hc, an agent that does not report status has none, so the stage's own screen sampling matters there. Running
 backlot on official hc is intended but has not been verified.
@@ -619,7 +640,9 @@ Measured on agy 1.5.16 (with session-discovery layout from 1.5.14–1.5.16; `tru
   answers an explicit `{"decision":"deny","reason":...}` and logs the recording failure only to the
   stage log. Allowed calls answer `{"decision":"allow"}`; an unreadable or malformed payload is
   denied explicitly, and the generated `PreToolUse` command's shell fallback emits a deny (never an
-  allow) if `backlot` itself cannot run.
+  allow) if `backlot` itself cannot run. Pre-tool decisions take their effective cwd from the payload
+  (see [Hook working-directory provenance](#hook-working-directory-provenance)); a payload that
+  proves none is denied instead of being classified against the hook subprocess's ambient directory.
   New `.agents/hooks.json` files are added to `<git>/info/exclude` (following linked-worktree `commondir`);
   if tracked in git, `.agents/hooks.json` is left untouched (`hooks unavailable`), keeping `.agy-settings.<role>.json`
   `permissions.deny` as fallback. On an untrusted workspace's turn 1, `agy` only loads user global hooks at

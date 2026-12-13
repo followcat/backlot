@@ -34,7 +34,12 @@ pub(super) fn pinned_refusal(
         "tool_input": { "command": cmd_line },
         "cwd": request_cwd.to_string_lossy(),
     });
-    if let Some(msg) = pinned_cargo_refusal("claude", &payload, ctx.env) {
+    if let Some(msg) = pinned_cargo_refusal(
+        "claude",
+        &payload,
+        &crate::hook_cwd::HookCwd::Proven(request_cwd.to_path_buf()),
+        ctx.env,
+    ) {
         return Some(msg.to_string());
     }
     let work_area = ctx.work_area?;

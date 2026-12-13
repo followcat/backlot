@@ -98,68 +98,9 @@ fn tool_input(payload: &serde_json::Value, cap: usize) -> Option<serde_json::Val
     (!out.is_empty()).then(|| out.into())
 }
 
-fn tool_payload_cwd(payload: &serde_json::Value) -> Option<&str> {
-    payload
-        .get("tool_input")
-        .or_else(|| payload.get("toolInput"))
-        .and_then(|input| {
-            field(input, "cwd")
-                .or_else(|| field(input, "Cwd"))
-                .or_else(|| field(input, "workingDirectory"))
-                .or_else(|| field(input, "WorkingDirectory"))
-        })
-        .or_else(|| {
-            payload
-                .get("toolCall")
-                .and_then(|tc| tc.get("args"))
-                .and_then(|args| {
-                    field(args, "Cwd")
-                        .or_else(|| field(args, "cwd"))
-                        .or_else(|| field(args, "WorkingDirectory"))
-                        .or_else(|| field(args, "workingDirectory"))
-                })
-        })
-}
+pub(crate) use crate::hook_cwd::payload_cwd;
 
-fn session_payload_cwd(payload: &serde_json::Value) -> Option<&str> {
-    field(payload, "cwd")
-        .or_else(|| field(payload, "workingDirectory"))
-        .or_else(|| field(payload, "workdir"))
-}
-
-/// The shell cwd a runner hook payload carries, across the payload
-/// spellings backlot's runners use. Tool-call-scoped fields take
-/// precedence over the enclosing workspace cwd. `None` means the
-/// command's real directory cannot be proven.
-pub(crate) fn payload_cwd(payload: &serde_json::Value) -> Option<&str> {
-    tool_payload_cwd(payload).or_else(|| session_payload_cwd(payload))
-}
-
-/// Runners that launch project hooks from `<workspace>/.agents/hooks.json`
-/// can invoke the hook subprocess with `cwd == <workspace>/.agents`. When
-/// the payload carries no working directory, step back to `<workspace>` so
-/// relative paths (such as `git -C <repo>`) resolve against the work area.
-fn normalize_hook_fallback_cwd(fallback: &Path) -> PathBuf {
-    if fallback.file_name().is_some_and(|n| n == ".agents")
-        && fallback.join("hooks.json").is_file()
-        && let Some(parent) = fallback.parent()
-        && !parent.as_os_str().is_empty()
-    {
-        return parent.to_path_buf();
-    }
-    fallback.to_path_buf()
-}
-
-fn effective_hook_cwd(payload: &serde_json::Value, fallback: &Path) -> PathBuf {
-    match (tool_payload_cwd(payload), session_payload_cwd(payload)) {
-        (Some(tool), Some(session)) if Path::new(tool).is_relative() => {
-            Path::new(session).join(tool)
-        }
-        (Some(tool), _) => PathBuf::from(tool),
-        (None, Some(session)) => PathBuf::from(session),
-        (None, None) => normalize_hook_fallback_cwd(fallback),
-    }
-}
+use crate::hook_cwd::{CWD_UNPROVEN_REASON, HookCwd, effective_hook_cwd};
 
 /// One signal line for the payload: `ts_ms`, the `hook_event_name`
 /// as `event`, `session_id`, agy's `invocation` number, the
@@ -415,9 +356,8 @@ pub(crate) fn classify_line_for_hook(
 fn agy_classify_pre_tool(
     payload: &serde_json::Value,
     env: &crate::cli::Env,
-    cwd: &Path,
+    eff_cwd: &Path,
 ) -> Option<HookRefusal> {
-    let eff_cwd = effective_hook_cwd(payload, cwd);
     let info = crate::guard::load_studio_guard_info(env);
     if (info.readonly || info.snapshot_error.is_some())
         && let Some(tool) = payload
@@ -451,12 +391,12 @@ fn agy_classify_pre_tool(
             rule: "readonly file write".into(),
             disposition: backlot_model::event::RefusalDisposition::Refused,
             hosts: Vec::new(),
-            cwd: eff_cwd,
+            cwd: eff_cwd.to_path_buf(),
             reason,
         });
     }
     let line = agy_run_command_line(payload)?;
-    classify_line_for_hook(line, &info, env, &eff_cwd)
+    classify_line_for_hook(line, &info, env, eff_cwd)
 }
 
 pub(crate) fn cline_deny_json(reason: &str) -> String {
@@ -470,7 +410,7 @@ pub(crate) fn cline_deny_json(reason: &str) -> String {
 fn handle_cline_pre_tool(
     payload: &serde_json::Value,
     env: &crate::cli::Env,
-    cwd: &Path,
+    hook_cwd: &HookCwd,
     stdout: &mut impl Write,
 ) -> ExitCode {
     let Some(tc) = payload.get("tool_call") else {
@@ -484,7 +424,11 @@ fn handle_cline_pre_tool(
         let _ = stdout.flush();
         return ExitCode::SUCCESS;
     }
-    let eff_cwd = effective_hook_cwd(payload, cwd);
+    let Some(eff_cwd) = hook_cwd.as_proven() else {
+        let _ = writeln!(stdout, "{}", cline_deny_json(CWD_UNPROVEN_REASON));
+        let _ = stdout.flush();
+        return ExitCode::SUCCESS;
+    };
     let info = crate::guard::load_studio_guard_info(env);
     let cmds = tc
         .get("input")
@@ -494,7 +438,7 @@ fn handle_cline_pre_tool(
         .flatten()
         .filter_map(|v| v.as_str());
     for cmd in cmds {
-        if let Some(r) = classify_line_for_hook(cmd, &info, env, &eff_cwd) {
+        if let Some(r) = classify_line_for_hook(cmd, &info, env, eff_cwd) {
             let stop_rule = crate::guard::record_verdict_with_hosts_counted(
                 env,
                 &r.cwd,
@@ -625,7 +569,7 @@ fn run_io_inner(
     let _ = test_done;
     let runner = runner_arg(args);
     if runner == Some("pi") {
-        return crate::hook_pi::handle_pi_pre_tool(args, env, stdin, stdout);
+        return crate::hook_pi::handle_pi_pre_tool(args, env, cwd, stdin, stdout);
     }
     let is_agy = runner == Some("agy");
     let is_cline = runner == Some("cline");
@@ -653,8 +597,9 @@ fn run_io_inner(
         }
         return ExitCode::SUCCESS;
     };
+    let hook_cwd = effective_hook_cwd(&payload, cwd);
     if is_cline {
-        return handle_cline_pre_tool(&payload, env, cwd, stdout);
+        return handle_cline_pre_tool(&payload, env, &hook_cwd, stdout);
     }
     let ts_ms = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -668,7 +613,7 @@ fn run_io_inner(
     let capture = crate::design_capture::prepare_hook_capture(env, &normalized, ts_ms);
     let runner_name = runner.unwrap_or("claude");
     let allow = if in_role_env(env) {
-        crate::readonly_hook::decision(runner_name, &payload, env, ts_ms)
+        crate::readonly_hook::decision_at(runner_name, &payload, &hook_cwd, env, ts_ms)
     } else {
         None
     };
@@ -683,9 +628,23 @@ fn run_io_inner(
                 .and_then(|i| i.get("command"))
                 .and_then(|v| v.as_str())
         {
-            let eff_cwd = effective_hook_cwd(&payload, cwd);
+            let Some(eff_cwd) = hook_cwd.as_proven() else {
+                if let (Some(f), Some(l)) = (file, line) {
+                    append(&f, &l);
+                }
+                if let Some((f, l)) = capture {
+                    append(&f, &l);
+                }
+                let _ = writeln!(
+                    stdout,
+                    "{}",
+                    pre_tool_decision_json("deny", CWD_UNPROVEN_REASON)
+                );
+                let _ = stdout.flush();
+                return ExitCode::SUCCESS;
+            };
             let info = crate::guard::load_studio_guard_info(env);
-            if let Some(r) = classify_line_for_hook(cmd_line, &info, env, &eff_cwd) {
+            if let Some(r) = classify_line_for_hook(cmd_line, &info, env, eff_cwd) {
                 if let (Some(f), Some(l)) = (file, line) {
                     append(&f, &l);
                 }
@@ -709,7 +668,7 @@ fn run_io_inner(
                 return ExitCode::SUCCESS;
             }
             if let Some(reason) =
-                crate::readonly_hook::pinned_cargo_refusal(runner_name, &payload, env)
+                crate::readonly_hook::pinned_cargo_refusal(runner_name, &payload, &hook_cwd, env)
             {
                 if let (Some(f), Some(l)) = (file, line) {
                     append(&f, &l);
@@ -755,7 +714,11 @@ fn run_io_inner(
 
     let is_pre_tool = field(&payload, "hookEventName") == Some("PreToolUse");
     let refused = if is_pre_tool && in_role_env(env) {
-        agy_classify_pre_tool(&payload, env, cwd)
+        let Some(eff_cwd) = hook_cwd.as_proven() else {
+            write_agy_deny(stdout, CWD_UNPROVEN_REASON);
+            return ExitCode::SUCCESS;
+        };
+        agy_classify_pre_tool(&payload, env, eff_cwd)
     } else {
         None
     };

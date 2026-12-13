@@ -11,7 +11,23 @@ use crate::hook::run_io_with_delay;
 use crate::signals;
 use crate::store::{load_events, studio_dir};
 
+fn with_payload_cwd(body: &str, cwd: &std::path::Path) -> String {
+    // Payloads normally carry a cwd. Tests for the `.agents/hooks.json`
+    // fallback deliberately launch there without one, so keep them intact.
+    if cwd.file_name().is_some_and(|n| n == ".agents") {
+        return body.to_string();
+    }
+    let Ok(mut value) = serde_json::from_str::<serde_json::Value>(body) else {
+        return body.to_string();
+    };
+    if value.get("cwd").is_none() {
+        value["cwd"] = serde_json::Value::String(cwd.to_string_lossy().into_owned());
+    }
+    value.to_string()
+}
+
 fn run_agy(args: &[String], env: &Env, cwd: &std::path::Path, body: &str) -> String {
+    let body = with_payload_cwd(body, cwd);
     let mut out = Vec::new();
     let (code, done) = run_io_with_delay(
         args,
@@ -358,7 +374,7 @@ fn agy_pre_tool_use_fails_closed_on_internal_error_invalid_json_and_timeout() {
         &s.files,
         Duration::from_millis(20),
         Some(Duration::from_millis(120)),
-        &mut Cursor::new(push_payload.as_bytes()),
+        &mut Cursor::new(with_payload_cwd(push_payload, &s.files).as_bytes()),
         &mut out,
     );
     done.recv_timeout(Duration::from_secs(5)).unwrap();
@@ -409,7 +425,7 @@ fn agy_pre_tool_use_machine_refusal_stays_denied_on_recording_error_and_timeout(
         &s.files,
         Duration::from_millis(20),
         Some(Duration::from_millis(120)),
-        &mut Cursor::new(push_payload.as_bytes()),
+        &mut Cursor::new(with_payload_cwd(push_payload, &s.files).as_bytes()),
         &mut out,
     );
     done.recv_timeout(Duration::from_secs(5)).unwrap();
@@ -1192,29 +1208,20 @@ fn agy_pre_tool_uses_payload_cwd_agents_fallback_and_refuses_missing_card_cwd() 
         (ws.to_string_lossy().into_owned(), RefusalDisposition::Card)
     );
 
-    // 4. Without `hooks.json`, `.agents` is not stripped, and a missing target dir refuses without promising a card.
-    //    The event still records the spawn directory; the reason names the target.
-    let out4: serde_json::Value =
-        serde_json::from_str(run_agy(&args, &env, &agents_plain, &p3).trim()).unwrap();
+    // 4. Without `hooks.json`, `.agents` is not stripped and a missing
+    //    payload cwd cannot be proven, so the hook fails closed instead of
+    //    classifying against the subprocess's ambient directory.
+    let out4 = run_agy(&args, &env, &agents_plain, &p3);
+    let out4: serde_json::Value = serde_json::from_str(out4.trim()).unwrap();
+    assert_eq!(out4["decision"], "deny", "{out4}");
     let reason4 = out4["reason"].as_str().unwrap();
     assert!(
-        reason4.contains("does not exist, so no outward card was queued"),
+        reason4.contains("does not prove a working directory"),
         "{reason4}"
-    );
-    assert!(
-        !reason4.contains("sent to the person as a card"),
-        "{reason4}"
-    );
-    assert!(
-        reason4.contains(&agents_plain.join("repo").to_string_lossy().into_owned()),
-        "the target is named in the advice: {reason4}"
     );
     assert_eq!(
         check_last_refusal(),
-        (
-            agents_plain.to_string_lossy().into_owned(),
-            RefusalDisposition::Refused
-        ),
-        "a missing target records the spawn dir, not the target"
+        (ws.to_string_lossy().into_owned(), RefusalDisposition::Card),
+        "an unproven cwd must not record a refusal under the ambient directory"
     );
 }

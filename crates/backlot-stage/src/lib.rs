@@ -111,6 +111,7 @@ mod hlife;
 mod hnotice;
 mod hnotice_stale;
 pub mod hook;
+mod hook_cwd;
 mod hook_pi;
 // Wave 1 helpers read by unit tests now and wired into hooks in Wave 2.
 #[cfg_attr(not(test), allow(dead_code))]
