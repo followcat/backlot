@@ -70,9 +70,6 @@ pub(crate) fn inspect_gh_pr(
     let args = argv
         .get(crate::hcard_outward_bind::gh_pr_action(argv).map_or(3, |(_, end)| end)..)
         .unwrap_or(&[]);
-    // `-R`/`--repo` at either `gh` level names the PR's repository; it must
-    // be one this studio records and match where the head branch is pushed.
-    let repo_flag = crate::hcard_outward_bind::gh_repo_flag(argv);
     let explicit_head = flag_opt(args, "-H", "--head")
         .map(|h| h.rsplit_once(':').map(|(_, b)| b.to_string()).unwrap_or(h));
     let named = explicit_head.is_some();
@@ -92,7 +89,7 @@ pub(crate) fn inspect_gh_pr(
         .find(|u| url_matches_policy(u, cwd, ctx))
         .cloned()
         .ok_or_else(|| format!("remote '{remote_name}' URL is not recorded in studio policy"))?;
-    if let Some(flag) = repo_flag {
+    if let Some(flag) = crate::hcard_outward_bind::gh_repo_flag(argv)? {
         crate::hcard_outward_bind::verify_gh_repo_flag(&flag, &matched_url, &cfg.push)?;
     }
     let head_oid = if named {
