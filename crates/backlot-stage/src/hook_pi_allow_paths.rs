@@ -83,7 +83,9 @@ pub(super) fn resolve_under(raw: &str, cwd: &Path, ctx: &AllowCtx<'_>) -> Option
 }
 
 pub(super) fn inside_roots(raw: &str, cwd: &Path, roots: &[PathBuf], ctx: &AllowCtx<'_>) -> bool {
-    if raw == "-" || raw == "/dev/null" {
+    // `-` is a literal file name for path operands, not stdin: proving it as
+    // a root member would let a redirect or mutator create `./-` in place.
+    if raw == "/dev/null" {
         return true;
     }
     resolve_under(raw, cwd, ctx).is_some_and(|canon| roots.iter().any(|r| canon.starts_with(r)))

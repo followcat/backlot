@@ -55,12 +55,23 @@ fn explicit_paths(args: &[String], cwd: &Path, roots: &[PathBuf], ctx: &AllowCtx
         if s == "-" {
             continue;
         }
-        if s.starts_with('-') {
+        if s.starts_with("--") {
             if let Some((_, value)) = s.split_once('=')
                 && explicit(value)
                 && !inside_roots(value, cwd, roots, ctx)
             {
                 return false;
+            }
+            continue;
+        }
+        if let Some(cluster) = s.strip_prefix('-') {
+            // Attached values (`make -C<dir>`, `go -C<dir>`) name a
+            // directory the runner changes into; check it like a positional.
+            if let Some(off) = cluster.find('C') {
+                let value = &cluster[off + 1..];
+                if !value.is_empty() && explicit(value) && !inside_roots(value, cwd, roots, ctx) {
+                    return false;
+                }
             }
             continue;
         }
@@ -212,6 +223,32 @@ pub(super) fn wrapper_prefix_safe(
                 return false;
             }
             *cwd = next;
+            i += 1;
+            continue;
+        }
+        // `env -C<dir>` attaches the directory to the short flag.
+        if tok.starts_with('-') && !tok.starts_with("--") {
+            let cluster = &tok[1..];
+            if let Some(off) = cluster.find('C') {
+                let rest = &cluster[off + 1..];
+                let (dir, step) = if rest.is_empty() {
+                    match prefix.get(i + 1) {
+                        Some(dir) => (dir.as_str(), 2usize),
+                        None => return false,
+                    }
+                } else {
+                    (rest, 1usize)
+                };
+                let Some(next) = resolve_under(dir, cwd, ctx) else {
+                    return false;
+                };
+                if !ctx.write_roots.iter().any(|r| next.starts_with(r)) {
+                    return false;
+                }
+                *cwd = next;
+                i += step;
+                continue;
+            }
         }
         i += 1;
     }
@@ -302,11 +339,9 @@ pub(super) fn check_known_program(
     if prog == "eval" {
         return ctx.tier == RoleTier::Actor
             && super::cmd_safe(&args.join(" "), depth + 1, cwd, ctx)
+            && io.heredocs_are_quoted()
             && io
-                .here_strings
-                .iter()
-                .map(String::as_str)
-                .chain(io.heredocs.iter().copied())
+                .code_bodies()
                 .all(|body| super::cmd_safe(body, depth + 1, cwd, ctx));
     }
     if SHELLS.contains(&prog) {

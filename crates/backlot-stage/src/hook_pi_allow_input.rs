@@ -109,10 +109,12 @@ pub(super) fn check_shell_invocation(
         // redirect is.
         return false;
     }
-    io.here_strings
-        .iter()
-        .map(String::as_str)
-        .chain(io.heredocs.iter().copied())
+    if !io.heredocs_are_quoted() {
+        // An unquoted delimiter expands `\` and variables before the shell
+        // runs the body, so the raw token scan would prove other code.
+        return false;
+    }
+    io.code_bodies()
         .all(|body| super::cmd_safe(body, depth + 1, cwd, ctx))
 }
 
@@ -123,15 +125,14 @@ fn fixed_shell_stdin(io: &SegmentIo<'_>, depth: usize, cwd: &Path, ctx: &AllowCt
     if io.here_strings.is_empty() && io.heredocs.is_empty() {
         return false;
     }
-    io.here_strings
-        .iter()
-        .map(String::as_str)
-        .chain(io.heredocs.iter().copied())
-        .all(|body| {
-            (!body.contains('$') || ctx.role_vars_stable)
-                && super::paths::only_role_expansions(&[body.to_string()])
-                && super::cmd_safe(body, depth + 1, cwd, ctx)
-        })
+    if !io.heredocs_are_quoted() {
+        return false;
+    }
+    io.code_bodies().all(|body| {
+        (!body.contains('$') || ctx.role_vars_stable)
+            && super::paths::only_role_expansions(&[body.to_string()])
+            && super::cmd_safe(body, depth + 1, cwd, ctx)
+    })
 }
 
 fn positionals(args: &[String]) -> Vec<&str> {
@@ -274,7 +275,9 @@ fn python_dash_c_shape(args: &[String]) -> bool {
 
 /// Fixed roles only prove Python inline/text analysis. Other interpreters,
 /// `-m` module execution, script files outside the director's write roots,
-/// and unproven stdin scripts fall back to the prompt.
+/// and unproven stdin scripts fall back to the prompt. Inline code must run
+/// isolated (`-I`), which also implies `-P`: without it the cwd and `PYTHON*`
+/// environment can shadow a safe module or load local code.
 fn check_fixed_interpreter(
     prog: &str,
     args: &[String],
@@ -285,6 +288,9 @@ fn check_fixed_interpreter(
     if !matches!(prog, "python" | "python3") {
         return false;
     }
+    if args.len() == 1 && matches!(args[0].as_str(), "-V" | "--version") {
+        return io.code_bodies().next().is_none() && !io.stdin_file && !io.piped_stdin;
+    }
     if !python_flags_are_safe(args) {
         return false;
     }
@@ -293,18 +299,27 @@ fn check_fixed_interpreter(
     }
     let snippets = crate::hook_pi_deny_cmds::inline_interp_snippets(args, prog);
     if !snippets.is_empty() {
-        return python_dash_c_shape(args)
+        // Inline code needs isolated mode (`-I`, which implies `-E`, `-P`
+        // and `-s`): otherwise the cwd or `PYTHON*` variables can shadow a
+        // safe module or load local code.
+        return python_is_isolated(args)
+            && python_dash_c_shape(args)
             && snippets
                 .iter()
                 .all(|snippet| super::pycheck::readonly_snippet(snippet, cwd));
     }
     let pos = positionals(args);
-    let mut code: Vec<&str> = io.here_strings.iter().map(String::as_str).collect();
-    code.extend(io.heredocs.iter().copied());
+    let code: Vec<&str> = io.code_bodies().collect();
     if !code.is_empty() {
         if io.stdin_file || io.piped_stdin {
             // `< file` or a pipe replaces fd 0, so the interpreter would
             // execute that source instead of the reviewed heredoc.
+            return false;
+        }
+        if !io.heredocs_are_quoted() || !python_is_isolated(args) {
+            // An unquoted heredoc expands `\` and variables before the
+            // interpreter sees the source, so the token scan proves other
+            // code than what runs. Missing `-I` leaves the cwd on sys.path.
             return false;
         }
         if !(pos.is_empty() || pos.first().copied() == Some("-")) {
@@ -323,11 +338,29 @@ fn check_fixed_interpreter(
                 && ctx.write_roots.iter().any(|root| cwd.starts_with(root))
                 && inside_roots(script, cwd, &ctx.write_roots, ctx)
         }
-        None => {
-            args.len() == 1
-                && matches!(args[0].as_str(), "-V" | "--version")
-                && !io.stdin_file
-                && !io.piped_stdin
-        }
+        None => false,
     }
+}
+
+/// The `-I` flag (isolated mode) must appear in the interpreter flags before
+/// any `-c` code or script positional. `-I` implies `-E`, `-P` and `-s`.
+fn python_is_isolated(args: &[String]) -> bool {
+    let mut i = 0usize;
+    while let Some(arg) = args.get(i).map(String::as_str) {
+        if arg == "-" || !arg.starts_with('-') {
+            return false;
+        }
+        if arg == "--" || arg.starts_with("--") {
+            return false;
+        }
+        let cluster = &arg[1..];
+        if let Some(pos) = cluster.find('c') {
+            return cluster[..pos].contains('I');
+        }
+        if cluster.contains('I') {
+            return true;
+        }
+        i += 1;
+    }
+    false
 }

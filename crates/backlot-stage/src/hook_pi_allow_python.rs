@@ -8,7 +8,6 @@ use std::path::Path;
 /// Modules whose use in an inline script cannot reach files, processes,
 /// sockets, the environment or dynamic execution.
 const SAFE_MODULES: &[&str] = &[
-    "base64",
     "collections",
     "csv",
     "datetime",
@@ -65,6 +64,8 @@ const FORBIDDEN_WORDS: &[&str] = &[
     "super",
     "hasattr",
     "input",
+    "main",
+    "remote_exec",
     "class",
     "classmethod",
     "staticmethod",
@@ -263,6 +264,12 @@ fn from_import_is_safe(rest: &str, cwd: &Path) -> bool {
             [] | ["as", _] => {}
             _ => return false,
         }
+        // `fractions`, `statistics` and other safe modules re-export `sys`;
+        // importing it from anywhere but `sys` hands back an unrestricted
+        // module object.
+        if name == "sys" && module != "sys" {
+            return false;
+        }
         if module == "sys" && !SAFE_SYS_ATTRS.contains(&name) {
             return false;
         }
@@ -273,11 +280,7 @@ fn from_import_is_safe(rest: &str, cwd: &Path) -> bool {
 fn sys_usage_is_safe(snippet: &str) -> bool {
     for line in snippet.split(['\n', '\r', ';']) {
         let line = line.trim();
-        if line.is_empty()
-            || line.starts_with('#')
-            || line.starts_with("import")
-            || line.starts_with("from")
-        {
+        if line.is_empty() || line.starts_with('#') || is_import_line(line) {
             continue;
         }
         for (start, _) in line.match_indices("sys") {
@@ -305,6 +308,15 @@ fn sys_usage_is_safe(snippet: &str) -> bool {
         }
     }
     true
+}
+
+/// `import`/`from` only introduce an import statement when a separator
+/// follows; `fromx = sys` starts like `from` but binds the bare module.
+fn is_import_line(line: &str) -> bool {
+    ["import", "from"].iter().any(|keyword| {
+        line.strip_prefix(*keyword)
+            .is_some_and(|rest| rest.chars().next().is_some_and(char::is_whitespace))
+    })
 }
 
 fn imports_are_safe(snippet: &str, cwd: &Path) -> bool {

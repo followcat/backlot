@@ -48,6 +48,14 @@ fn dynamic_file_exec_env_and_dynamic_escapes_are_refused() {
         "import sys as s",
         "s = sys; print(s.modules)",
         "import sys; sys.addaudithook(None)",
+        // `base64.main()` opens `sys.argv[1]`, reaching files outside read roots.
+        "import base64; base64.main()",
+        "import base64, sys; sys.argv = ['', '/etc/passwd']; base64.main()",
+        // Safe modules re-export `sys`; a from-import must not hand it back.
+        "from fractions import sys as s; print(s.argv)",
+        "from statistics import sys as s; print(s.version)",
+        // `fromx = sys` starts like `from` but binds the bare module.
+        "import sys; fromx = sys",
     ] {
         assert!(!readonly_snippet(code, cwd), "{code}");
     }

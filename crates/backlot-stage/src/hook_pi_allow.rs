@@ -72,9 +72,33 @@ pub(super) struct AllowCtx<'a> {
 
 pub(super) struct SegmentIo<'a> {
     pub(super) here_strings: &'a [String],
-    pub(super) heredocs: &'a [&'a str],
+    pub(super) heredocs: &'a [CodeBody<'a>],
     pub(super) piped_stdin: bool,
     pub(super) stdin_file: bool,
+}
+
+/// A heredoc body carried with its delimiter's quoting, because only a quoted
+/// delimiter guarantees the literal text executes without shell expansion.
+#[derive(Copy, Clone)]
+pub(super) struct CodeBody<'a> {
+    pub(super) body: &'a str,
+    pub(super) quoted: bool,
+}
+
+impl SegmentIo<'_> {
+    /// Bodies the shell or interpreter may treat as executable code.
+    pub(super) fn code_bodies(&self) -> impl Iterator<Item = &str> {
+        self.here_strings
+            .iter()
+            .map(String::as_str)
+            .chain(self.heredocs.iter().map(|h| h.body))
+    }
+
+    /// Unquoted heredocs expand `\` and variables before execution, so the
+    /// proof must refuse them instead of trusting the raw token scan.
+    pub(super) fn heredocs_are_quoted(&self) -> bool {
+        self.heredocs.iter().all(|h| h.quoted)
+    }
 }
 
 /// Return `true` when `cmd` may proceed without an interactive confirmation
@@ -208,7 +232,7 @@ fn should_auto_allow_tiered(
 #[allow(clippy::too_many_arguments)]
 fn check_segment(
     seg: &[String],
-    heredocs: &[&str],
+    heredocs: &[CodeBody<'_>],
     piped_stdin: bool,
     depth: usize,
     cwd: &mut PathBuf,
@@ -319,6 +343,11 @@ fn cmd_safe(cmd: &str, depth: usize, initial_cwd: &Path, ctx: &AllowCtx<'_>) -> 
     let Ok(parsed) = split_shell_segments_checked(&preprocessed) else {
         return false;
     };
+    if ctx.tier != RoleTier::Actor && parsed.has_group {
+        // Grouping hides whether a `cd` advances the shell's cwd, so fixed
+        // tiers fail closed instead of tracking subshell state.
+        return false;
+    }
     for nest in &parsed.nested {
         if !cmd_safe(nest, depth + 1, initial_cwd, ctx) {
             return false;
@@ -326,15 +355,18 @@ fn cmd_safe(cmd: &str, depth: usize, initial_cwd: &Path, ctx: &AllowCtx<'_>) -> 
     }
     let mut cur_cwd = initial_cwd.to_path_buf();
     for (idx, seg) in parsed.segments.iter().enumerate() {
-        let seg_heredocs: Vec<&str> = parsed
+        let seg_heredocs: Vec<CodeBody<'_>> = parsed
             .heredocs
             .iter()
             .filter(|h| h.seg_idx == idx)
-            .map(|h| h.body.as_str())
+            .map(|h| CodeBody {
+                body: h.body.as_str(),
+                quoted: h.quoted,
+            })
             .collect();
         let piped_stdin = idx > 0 && parsed.seps.get(idx - 1) == Some(&SegSep::Pipe);
-        let allow_cd_advance = !parsed.has_group && parsed.seps.get(idx) == Some(&SegSep::And);
-        let cd_other = !parsed.has_group && parsed.seps.get(idx) == Some(&SegSep::Other);
+        let allow_cd_advance = parsed.seps.get(idx) == Some(&SegSep::And);
+        let cd_other = parsed.seps.get(idx) == Some(&SegSep::Other);
         if !check_segment(
             seg,
             &seg_heredocs,
@@ -347,6 +379,12 @@ fn cmd_safe(cmd: &str, depth: usize, initial_cwd: &Path, ctx: &AllowCtx<'_>) -> 
         ) {
             return false;
         }
+    }
+    if ctx.tier != RoleTier::Actor && !parsed.nested.is_empty() && cur_cwd.as_path() != initial_cwd
+    {
+        // Substitutions were checked against the initial cwd, but a proven
+        // `cd` moves them to another directory; fail closed on the mix.
+        return false;
     }
     true
 }

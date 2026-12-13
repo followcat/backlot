@@ -5,6 +5,9 @@ pub(crate) struct Heredoc {
     pub seg_idx: usize,
     pub pipe_id: usize,
     pub body: String,
+    /// The delimiter was quoted (`<<'EOF'`, `<<"EOF"`, `<<\EOF`), so the
+    /// shell expands nothing in the body and the literal text executes.
+    pub quoted: bool,
 }
 
 struct PendingHeredoc {
@@ -391,6 +394,7 @@ fn consume_heredocs(
             seg_idx: p.seg_idx,
             pipe_id: p.pipe_id,
             body,
+            quoted: p.quoted,
         });
     }
     Ok(())

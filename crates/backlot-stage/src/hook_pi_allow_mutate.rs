@@ -5,95 +5,127 @@ use std::path::Path;
 use super::AllowCtx;
 use super::paths::inside_roots;
 
+/// How an option's value is used: not a path, read input, or write target.
+#[derive(Copy, Clone, PartialEq, Eq)]
+enum ValKind {
+    Skip,
+    Read,
+    Write,
+}
+
+/// Short options that consume a value, including attached forms such as
+/// `-t.` or `-p1`. Values that are not listed here stay boolean flags.
+fn short_value_kind(prog: &str, c: char) -> Option<ValKind> {
+    use ValKind::{Read, Skip, Write};
+    match prog {
+        "cp" | "mv" | "ln" => match c {
+            't' => Some(Write),
+            'S' => Some(Skip),
+            _ => None,
+        },
+        "install" => match c {
+            't' => Some(Write),
+            'm' | 'o' | 'g' | 'S' => Some(Skip),
+            _ => None,
+        },
+        "patch" => match c {
+            'd' | 'o' | 'r' => Some(Write),
+            'i' => Some(Read),
+            'p' | 'B' | 'F' | 'g' | 'D' | 'z' => Some(Skip),
+            _ => None,
+        },
+        "truncate" => (c == 's').then_some(Skip),
+        "shred" => matches!(c, 'n' | 's').then_some(Skip),
+        "touch" => matches!(c, 'd' | 't' | 'r').then_some(Skip),
+        "mkdir" => (c == 'm').then_some(Skip),
+        "mktemp" => (c == 'p').then_some(Write),
+        _ => None,
+    }
+}
+
+fn long_value_kind(prog: &str, flag: &str) -> Option<ValKind> {
+    use ValKind::{Read, Write};
+    match flag {
+        "--target-directory" | "--output" | "--tmpdir" => Some(Write),
+        "--directory" if matches!(prog, "unzip" | "patch") => Some(Write),
+        "--reject-file" if prog == "patch" => Some(Write),
+        "--input" if prog == "patch" => Some(Read),
+        _ => None,
+    }
+}
+
+fn value_inside(kind: ValKind, value: &str, cwd: &Path, ctx: &AllowCtx<'_>) -> bool {
+    match kind {
+        ValKind::Skip => true,
+        ValKind::Read => inside_roots(value, cwd, &ctx.read_roots, ctx),
+        ValKind::Write => inside_roots(value, cwd, &ctx.write_roots, ctx),
+    }
+}
+
 pub(super) fn check_mutating_operands(
     prog: &str,
     args: &[String],
     cwd: &Path,
     ctx: &AllowCtx<'_>,
 ) -> bool {
-    let mut skip_next = false;
-    let mut check_next_write = false;
-    let mut check_next_read = false;
     let mut after_dd = false;
     let mut patch_dir = false;
     let mut positionals: Vec<&str> = Vec::new();
-    for a in args {
-        let s = a.as_str();
-        if check_next_write {
-            check_next_write = false;
-            if !inside_roots(s, cwd, &ctx.write_roots, ctx) {
-                return false;
-            }
-            continue;
-        }
-        if check_next_read {
-            check_next_read = false;
-            if !inside_roots(s, cwd, &ctx.read_roots, ctx) {
-                return false;
-            }
-            continue;
-        }
-        if skip_next {
-            skip_next = false;
-            continue;
-        }
+    let mut i = 0usize;
+    while i < args.len() {
+        let s = args[i].as_str();
         if !after_dd && s == "--" {
             after_dd = true;
-            continue;
-        }
-        if !after_dd && s.starts_with('-') && s != "-" {
-            if matches!(s, "-t" | "--target-directory" | "-o" | "--output")
-                || (prog == "unzip" && s == "-d")
-                || (prog == "patch" && matches!(s, "-d" | "--directory" | "-r" | "--reject-file"))
-            {
-                if prog == "patch" && matches!(s, "-d" | "--directory") {
+        } else if !after_dd && s.starts_with("--") {
+            let (flag, attached) = s.split_once('=').map_or((s, None), |(f, v)| (f, Some(v)));
+            if let Some(kind) = long_value_kind(prog, flag) {
+                let (value, step) = match attached {
+                    Some(value) => (value, 1usize),
+                    None => match args.get(i + 1) {
+                        Some(value) => (value.as_str(), 2usize),
+                        None => return false,
+                    },
+                };
+                if prog == "patch" && flag == "--directory" {
                     patch_dir = true;
                 }
-                check_next_write = true;
+                if !value_inside(kind, value, cwd, ctx) {
+                    return false;
+                }
+                i += step;
                 continue;
             }
-            if prog == "patch" && matches!(s, "-i" | "--input") {
-                check_next_read = true;
-                continue;
+        } else if !after_dd && s.starts_with('-') && s != "-" {
+            let cluster = &s[1..];
+            let mut step = 1usize;
+            for (off, c) in cluster.char_indices() {
+                let Some(kind) = short_value_kind(prog, c) else {
+                    continue;
+                };
+                let rest = &cluster[off + c.len_utf8()..];
+                let (value, consumed) = if rest.is_empty() {
+                    match args.get(i + 1) {
+                        Some(value) => (value.as_str(), 2usize),
+                        None => return false,
+                    }
+                } else {
+                    (rest, 1usize)
+                };
+                if prog == "patch" && c == 'd' {
+                    patch_dir = true;
+                }
+                if !value_inside(kind, value, cwd, ctx) {
+                    return false;
+                }
+                step = consumed;
+                break;
             }
-            if let Some((flag, val)) = s.split_once('=')
-                && matches!(
-                    flag,
-                    "--target-directory"
-                        | "--output"
-                        | "--directory"
-                        | "--tmpdir"
-                        | "--reject-file"
-                )
-                && !inside_roots(val, cwd, &ctx.write_roots, ctx)
-            {
-                return false;
-            }
-            if prog == "patch" && s.starts_with("--directory=") {
-                patch_dir = true;
-            }
-            if prog == "patch"
-                && let Some(val) = s.strip_prefix("--input=")
-                && !inside_roots(val, cwd, &ctx.read_roots, ctx)
-            {
-                return false;
-            }
-            if (matches!(prog, "mkdir" | "install") && matches!(s, "-m" | "--mode"))
-                || (prog == "install" && matches!(s, "-o" | "-g" | "--owner" | "--group"))
-                || (prog == "truncate" && matches!(s, "-s" | "--size"))
-                || (prog == "shred" && matches!(s, "-n" | "--iterations" | "-s" | "--size"))
-                || (prog == "patch" && matches!(s, "-p" | "--strip"))
-                || (matches!(prog, "cp" | "mv" | "ln") && matches!(s, "-S" | "--suffix"))
-                || (prog == "touch" && matches!(s, "-d" | "--date" | "-t" | "-r" | "--reference"))
-            {
-                skip_next = true;
-            }
+            i += step;
             continue;
+        } else {
+            positionals.push(s);
         }
-        positionals.push(s);
-    }
-    if check_next_read {
-        return false;
+        i += 1;
     }
     if prog == "patch"
         && !patch_dir
@@ -128,6 +160,7 @@ pub(super) fn check_unzip(args: &[String], cwd: &Path, ctx: &AllowCtx<'_>) -> bo
     let mut dir: Option<&str> = None;
     let mut after_dd = false;
     let mut positionals: Vec<&str> = Vec::new();
+    let mut lists = false;
     let mut i = 0usize;
     while i < args.len() {
         let s = args[i].as_str();
@@ -151,6 +184,13 @@ pub(super) fn check_unzip(args: &[String], cwd: &Path, ctx: &AllowCtx<'_>) -> bo
             if let Some(value) = s.strip_prefix("--directory=") {
                 dir = Some(value);
             }
+            if positionals.is_empty()
+                && matches!(s, "-l" | "--list" | "-p" | "--pipe" | "-t" | "--test")
+            {
+                // Only options before the archive are options; a later
+                // `-l`-looking word is a member pattern, not list mode.
+                lists = true;
+            }
             i += 1;
             continue;
         }
@@ -162,12 +202,6 @@ pub(super) fn check_unzip(args: &[String], cwd: &Path, ctx: &AllowCtx<'_>) -> bo
     {
         return false;
     }
-    let lists = args.iter().any(|a| {
-        matches!(
-            a.as_str(),
-            "-l" | "--list" | "-p" | "--pipe" | "-t" | "--test"
-        )
-    });
     if dir.is_none()
         && !lists
         && ctx.tier != super::RoleTier::Actor
