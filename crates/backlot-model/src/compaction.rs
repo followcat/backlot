@@ -7,16 +7,14 @@
 //! | role | tokens |
 //! |---|---|
 //! | `actor` | 160000 |
-//! | `writer` | 120000 |
-//! | `supervisor` | 120000 |
-//! | `director` | 150000 |
-//! | `producer` | 150000 |
+//! | `writer` | 180000 |
+//! | `supervisor` | 180000 |
+//! | `director` | 220000 |
+//! | `producer` | 220000 |
 //! | `hollywood` | 220000 |
 //!
-//! Lowering a role's threshold shrinks the per-resume replay upper bound in
-//! proportion to the threshold, at the cost of earlier and more frequent
-//! compaction and some summarized detail. `actor` and `hollywood` keep their
-//! previous defaults.
+//! These defaults are quality-first: never lower them to save tokens. If
+//! consumption rises, tighten tool and step mechanics instead.
 
 use std::collections::BTreeMap;
 
@@ -33,10 +31,10 @@ pub const MAX_COMPACT_TOKENS: u32 = 1_000_000;
 
 /// Built-in default compaction thresholds in tokens per role kind.
 pub const DEFAULT_ACTOR_TOKENS: u32 = 160_000;
-pub const DEFAULT_WRITER_TOKENS: u32 = 120_000;
-pub const DEFAULT_SUPERVISOR_TOKENS: u32 = 120_000;
-pub const DEFAULT_DIRECTOR_TOKENS: u32 = 150_000;
-pub const DEFAULT_PRODUCER_TOKENS: u32 = 150_000;
+pub const DEFAULT_WRITER_TOKENS: u32 = 180_000;
+pub const DEFAULT_SUPERVISOR_TOKENS: u32 = 180_000;
+pub const DEFAULT_DIRECTOR_TOKENS: u32 = 220_000;
+pub const DEFAULT_PRODUCER_TOKENS: u32 = 220_000;
 pub const DEFAULT_HOLLYWOOD_TOKENS: u32 = 220_000;
 
 /// Valid `[compaction]` keys in a studio cast file.

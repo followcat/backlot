@@ -1659,10 +1659,10 @@ fn compaction_env_and_precedence_reach_hub_machine_and_hollywood() {
     // Built-in defaults per role kind when `compact_tokens` is None.
     for (role, expected) in [
         ("actor-t1-c1", "160000"),
-        ("writer", "120000"),
-        ("supervisor", "120000"),
-        ("director", "150000"),
-        ("producer", "150000"),
+        ("writer", "180000"),
+        ("supervisor", "180000"),
+        ("director", "220000"),
+        ("producer", "220000"),
         ("hollywood", "220000"),
     ] {
         let l = plan(
