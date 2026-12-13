@@ -215,6 +215,12 @@ fn mutating_and_smuggled_backlot_forms_ask_for_every_tier() {
         "backlot house-rule show $X".to_string(),
         "backlot repo-note show --member $X".to_string(),
         "X=\"--studio other\" && backlot guide $X".to_string(),
+        "X=/outside && backlot repo-note show --repo $X".to_string(),
+        // A here-string or heredoc feeds the command after lexing, and a
+        // substitution anywhere on the line can still rewrite its words.
+        "backlot status <<< \"--studio other\"".to_string(),
+        "backlot status <<EOF\n--studio other\nEOF".to_string(),
+        "echo $(date) && backlot status".to_string(),
         // Brace and glob expansion can turn one proved word into flags.
         "backlot guide {--studio,other}".to_string(),
         "backlot guide *".to_string(),

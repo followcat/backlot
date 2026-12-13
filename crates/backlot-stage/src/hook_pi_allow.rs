@@ -236,6 +236,7 @@ fn check_segment(
     seg: &[String],
     raw: &[bool],
     subst: &[bool],
+    nested: bool,
     heredocs: &[CodeBody<'_>],
     piped_stdin: bool,
     depth: usize,
@@ -294,7 +295,15 @@ fn check_segment(
         active = rest;
     }
     let prog = active[0].rsplit('/').next().unwrap_or(active[0].as_str());
-    if prog == "backlot" && !backlot_read::plain_invocation(first, idx, active, subst) {
+    if prog == "backlot"
+        && (!backlot_read::plain_invocation(first, idx, active, subst)
+            || !heredocs.is_empty()
+            || !here_strings.is_empty()
+            || nested)
+    {
+        // The shell expands substitutions and stdin bodies after the guard
+        // lexes the line, so a `backlot` segment is provable only as plain
+        // words with no substituted word, nested command or stdin body.
         return false;
     }
     let args = &active[1..];
@@ -398,6 +407,7 @@ fn cmd_safe(cmd: &str, depth: usize, initial_cwd: &Path, ctx: &AllowCtx<'_>) -> 
             seg,
             parsed.raw.get(idx).map(Vec::as_slice).unwrap_or(&[]),
             parsed.subst.get(idx).map(Vec::as_slice).unwrap_or(&[]),
+            !parsed.nested.is_empty(),
             &seg_heredocs,
             piped_stdin,
             depth,

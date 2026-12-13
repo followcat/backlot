@@ -215,6 +215,8 @@ fn mutating_and_redirecting_backlot_forms_are_refused() {
         "backlot status --help --studio other",
         "backlot status -h extra",
         "backlot guide server --help",
+        "backlot guide --help --full",
+        "backlot house-rule show --help AD-10",
         "backlot status --json --help",
         "backlot msg show 1 --help",
         "backlot house-rule list --json --help",
