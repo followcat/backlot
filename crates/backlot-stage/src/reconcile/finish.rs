@@ -26,11 +26,12 @@ pub fn finish_sweep(
     state: &StudioState,
     live: &[LiveTerminal],
     finished: &[LiveTerminal],
+    now_ms: u64,
 ) -> Vec<Action> {
     finished
         .iter()
         .filter(|term| owned(studio, term))
-        .filter(|term| state.finished.is_some() || active_stale(studio, state, live, term))
+        .filter(|term| state.finished.is_some() || active_stale(studio, state, live, term, now_ms))
         .map(|term| Action::RemoveFinished {
             terminal: term.name.clone(),
             address: term.address.clone(),
@@ -56,6 +57,7 @@ fn active_stale(
     state: &StudioState,
     live: &[LiveTerminal],
     term: &LiveTerminal,
+    now_ms: u64,
 ) -> bool {
     if term
         .labels
@@ -85,7 +87,7 @@ fn active_stale(
     let Some(role) = role else {
         return false;
     };
-    let wanted = desired::desired(studio, state)
+    let wanted = desired::desired(studio, state, now_ms)
         .iter()
         .any(|start| start.role == role);
     match state.roles.get(&role) {

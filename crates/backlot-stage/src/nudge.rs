@@ -467,7 +467,7 @@ impl Stage {
                 map.remove(&pair);
             }
         }
-        let wanted = reconcile::wanted(studio, state);
+        let wanted = reconcile::wanted(studio, state, now_ms);
         let moved = |role: &str| {
             self.liveness
                 .borrow()

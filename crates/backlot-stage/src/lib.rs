@@ -697,8 +697,6 @@ mod studio_members_card_delete_tests;
 #[cfg(test)]
 mod studio_members_tests;
 #[cfg(test)]
-mod supervisor_reconcile_tests;
-#[cfg(test)]
 mod supervisor_review_halt_tests;
 #[cfg(test)]
 mod supervisor_review_machine_tests;

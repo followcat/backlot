@@ -10,6 +10,7 @@ use backlot_model::event::{ActorIdentity, PARKED, RESTARTED};
 use backlot_model::state::{RoleLifecycle, StudioState};
 
 mod budget;
+mod consult;
 pub(crate) mod desired;
 mod finish;
 pub(crate) mod park;
@@ -223,8 +224,8 @@ fn moved(state: &StudioState, role: &backlot_model::state::RoleState, want: &Sta
 
 /// The role keys the ledger wants live right now — the nudge pass
 /// clears `owed` attention a role no longer desired still holds.
-pub(crate) fn wanted(studio: &str, state: &StudioState) -> BTreeSet<String> {
-    desired::desired(studio, state)
+pub(crate) fn wanted(studio: &str, state: &StudioState, now_ms: u64) -> BTreeSet<String> {
+    desired::desired(studio, state, now_ms)
         .into_iter()
         .map(|s| s.role)
         .collect()
@@ -241,7 +242,7 @@ pub fn reconcile(
     live: &BTreeMap<String, String>,
     now_ms: u64,
 ) -> Vec<Action> {
-    let wanted = desired::desired(studio, state);
+    let wanted = desired::desired(studio, state, now_ms);
     let wanted_keys: BTreeSet<&str> = wanted.iter().map(|w| w.role.as_str()).collect();
     // Whether any recorded role's key resolves to this terminal name.
     let owned = |name: &str, except: &str| {
@@ -537,5 +538,7 @@ mod recover_tests;
 mod reopen_tests;
 #[cfg(test)]
 mod restart_tests;
+#[cfg(test)]
+mod supervisor_reconcile_tests;
 #[cfg(test)]
 mod tests;
