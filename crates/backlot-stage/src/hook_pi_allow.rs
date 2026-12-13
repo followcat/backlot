@@ -201,6 +201,7 @@ fn should_auto_allow_tiered(
     cmd_safe(cmd, 0, &canon_cwd, &ctx)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn check_segment(
     seg: &[String],
     heredocs: &[&str],
@@ -208,6 +209,7 @@ fn check_segment(
     depth: usize,
     cwd: &mut PathBuf,
     allow_cd_advance: bool,
+    cd_other: bool,
     ctx: &AllowCtx<'_>,
 ) -> bool {
     let mut seg_cwd = cwd.clone();
@@ -267,6 +269,11 @@ fn check_segment(
         if args.len() != 1 || target.starts_with('-') {
             return false;
         }
+        if ctx.tier != RoleTier::Actor && cd_other {
+            // `;`/`||` may leave the shell in the old cwd after a failed cd;
+            // only `&&` proves the next command runs in the new root.
+            return false;
+        }
         let Some(next) = paths::resolve_under(target, &seg_cwd, ctx) else {
             return false;
         };
@@ -323,6 +330,7 @@ fn cmd_safe(cmd: &str, depth: usize, initial_cwd: &Path, ctx: &AllowCtx<'_>) -> 
             .collect();
         let piped_stdin = idx > 0 && parsed.seps.get(idx - 1) == Some(&SegSep::Pipe);
         let allow_cd_advance = !parsed.has_group && parsed.seps.get(idx) == Some(&SegSep::And);
+        let cd_other = !parsed.has_group && parsed.seps.get(idx) == Some(&SegSep::Other);
         if !check_segment(
             seg,
             &seg_heredocs,
@@ -330,6 +338,7 @@ fn cmd_safe(cmd: &str, depth: usize, initial_cwd: &Path, ctx: &AllowCtx<'_>) -> 
             depth,
             &mut cur_cwd,
             allow_cd_advance,
+            cd_other,
             ctx,
         ) {
             return false;

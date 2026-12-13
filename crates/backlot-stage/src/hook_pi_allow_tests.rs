@@ -404,6 +404,8 @@ fn fixed_role_tiers_keep_private_writes_and_read_roots() {
         "/usr/bin/git merge backlot/fixture".to_string(),
         format!("touch {work}/new.txt"),
         format!("git -C {work} commit -m fixture"),
+        format!("cd {work}; cargo build"),
+        format!("cd {work}; touch pwn"),
     ] {
         f.assert_fixed_ask("director", &cmd);
     }

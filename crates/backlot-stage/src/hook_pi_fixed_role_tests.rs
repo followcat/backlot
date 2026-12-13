@@ -122,6 +122,9 @@ fn director_auto_allows_integration_work_and_keeps_git_gates() {
         "read -r PATH".to_string(),
         format!("touch {}/host-write.txt", repo.display()),
         format!("git -C {} commit -m fixture", repo.display()),
+        format!("cd {} && cargo build", repo.display()),
+        format!("cd {}; cargo build", repo.display()),
+        format!("cd {}; touch pwn", repo.display()),
     ] {
         let out = invoke_pi(&["pi"], &role_env, &work, &bash_payload(&work, &cmd));
         assert_not_allowed(&out, &format!("director: {cmd}"));
@@ -203,6 +206,20 @@ fn producer_and_writer_host_repo_writes_and_unproven_execution_stay_prompted() {
         for cmd in cases {
             let out = invoke_pi(&["pi"], &role_env, &repo, &bash_payload(&repo, &cmd));
             assert_not_allowed(&out, &format!("{role}: {cmd}"));
+        }
+        let scratch_cwd = sdir.join("roles").join(role).join("scratch");
+        for cmd in [
+            format!("cd {}; touch pwn", repo.display()),
+            format!("cd {}; echo x > pwn", repo.display()),
+            format!("cd {}/; touch pwn", repo.display()),
+        ] {
+            let out = invoke_pi(
+                &["pi"],
+                &role_env,
+                &scratch_cwd,
+                &bash_payload(&scratch_cwd, &cmd),
+            );
+            assert_not_allowed(&out, &format!("{role} from scratch: {cmd}"));
         }
     }
 }
