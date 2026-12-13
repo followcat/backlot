@@ -88,7 +88,7 @@ fn validate_ask_run_with_ctx(
     }
     let GuardMatch {
         verdict,
-        cwd: matched_cwd,
+        effective_cwd: matched_cwd,
         ..
     } = classify_with_context(&argv[0], &argv[1..], "", ctx);
     match verdict {
@@ -410,7 +410,10 @@ fn build_proposal(
     let (work_area, repo_root) = outward_work_roots(sdir, cfg, &req.role)?;
     let cwd = Path::new(&req.cwd);
     if cfg.machine.is_none() && !cwd.is_dir() {
-        return Err(format!("outward cwd does not exist: {}", cwd.display()));
+        return Err(format!(
+            "outward request directory '{}' does not exist; re-run from an existing directory",
+            cwd.display()
+        ));
     }
     let norm_cwd = normalize_resolve(cwd, cwd);
     let norm_work = normalize_resolve(cwd, &work_area);
@@ -426,7 +429,7 @@ fn build_proposal(
     };
     let GuardMatch {
         verdict,
-        cwd: matched_cwd,
+        effective_cwd: matched_cwd,
         ..
     } = classify_with_context(&req.argv[0], &req.argv[1..], "", &ctx);
     let rule = match verdict {
@@ -445,16 +448,18 @@ fn build_proposal(
         verify_local_git_clean(&eff_cwd, &clean)?;
     }
 
-    let (0, top_out, _) = run_real_git(&["rev-parse", "--show-toplevel"], &eff_cwd, &clean, None)
-        .ok_or("git rev-parse --show-toplevel failed")?
+    let Some((0, top_out, _)) =
+        run_real_git(&["rev-parse", "--show-toplevel"], &eff_cwd, &clean, None)
     else {
-        return Err("outward directory is not inside a git repository".into());
+        return Err(format!(
+            "cannot resolve the repository for outward target '{}'",
+            eff_cwd.display()
+        ));
     };
     let repo_top = top_out.trim().to_string();
-    let (0, head_out, _) = run_real_git(&["rev-parse", "HEAD"], &eff_cwd, &clean, None)
-        .ok_or("git rev-parse HEAD failed")?
+    let Some((0, head_out, _)) = run_real_git(&["rev-parse", "HEAD"], &eff_cwd, &clean, None)
     else {
-        return Err("cannot resolve HEAD".into());
+        return Err(format!("cannot resolve HEAD in '{}'", eff_cwd.display()));
     };
     let head_oid = head_out.trim().to_string();
 
@@ -608,6 +613,7 @@ pub(crate) fn append_outward_preview(out: &mut String, action: &CardAction, base
         studio,
         role,
         argv,
+        cwd,
         repo,
         repo_label,
         remote_url,
@@ -624,9 +630,13 @@ pub(crate) fn append_outward_preview(out: &mut String, action: &CardAction, base
         CardBase::GitHead { remote_ref, .. } => remote_ref.as_str(),
         _ => "",
     };
+    let spawn = Path::new(cwd);
+    let (_, target) = crate::hcard_outward_cwd::spawn_and_target(spawn, argv);
     out.push_str(&format!(
-        "\nstudio: {studio}\nrole: {role}\ncommand: {}\nrepo: {repo_display}\nremote: {}\nref: {remote_ref}\nrule: {rule}",
+        "\nstudio: {studio}\nrole: {role}\ncommand: {}\ndirectory: {}\ntarget: {}\nrepo: {repo_display}\nremote: {}\nref: {remote_ref}\nrule: {rule}",
         backlot_model::redact::redact_command(&argv.join(" ")),
+        spawn.display(),
+        target.display(),
         backlot_model::redact::redact_command(remote_url),
     ));
     if commits.is_empty() && *commits_total == 0 {

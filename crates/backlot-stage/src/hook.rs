@@ -329,6 +329,9 @@ pub(crate) struct HookRefusal {
     pub(crate) rule: String,
     pub(crate) disposition: backlot_model::event::RefusalDisposition,
     pub(crate) hosts: Vec<String>,
+    /// Where the refused command would spawn (before any `git -C`): the
+    /// provenance `role.refused` records, so a later card proposal re-applies
+    /// a relative `-C` exactly once.
     pub(crate) cwd: PathBuf,
     pub(crate) reason: String,
 }
@@ -344,10 +347,10 @@ pub(crate) fn classify_line_for_hook(
     match m.verdict {
         crate::guard_rules::GuardVerdict::Allow => None,
         crate::guard_rules::GuardVerdict::Card { command, rule } => {
-            if !m.cwd.is_dir() {
+            if !m.effective_cwd.is_dir() {
                 let reason = format!(
                     "refused by backlot ({rule}): working directory '{}' does not exist, so no outward card was queued; re-run with an existing repository path",
-                    m.cwd.display()
+                    m.effective_cwd.display()
                 );
                 return Some(HookRefusal {
                     command,
@@ -355,7 +358,7 @@ pub(crate) fn classify_line_for_hook(
                     rule,
                     disposition: backlot_model::event::RefusalDisposition::Refused,
                     hosts: Vec::new(),
-                    cwd: m.cwd,
+                    cwd: m.spawn_cwd,
                     reason,
                 });
             }
@@ -365,7 +368,7 @@ pub(crate) fn classify_line_for_hook(
                 rule: rule.clone(),
                 disposition: backlot_model::event::RefusalDisposition::Card,
                 hosts: Vec::new(),
-                cwd: m.cwd,
+                cwd: m.spawn_cwd,
                 reason: format!(
                     "refused by backlot ({rule}): sent to the person as a card; wait for the result"
                 ),
@@ -383,7 +386,7 @@ pub(crate) fn classify_line_for_hook(
                 rule: "remote connection".into(),
                 disposition: backlot_model::event::RefusalDisposition::Card,
                 hosts,
-                cwd: m.cwd,
+                cwd: m.spawn_cwd,
                 reason,
             })
         }
@@ -402,7 +405,7 @@ pub(crate) fn classify_line_for_hook(
                 rule,
                 disposition: backlot_model::event::RefusalDisposition::Refused,
                 hosts: Vec::new(),
-                cwd: m.cwd,
+                cwd: m.spawn_cwd,
                 reason,
             })
         }

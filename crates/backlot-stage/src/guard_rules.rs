@@ -17,12 +17,19 @@ pub(crate) enum GuardVerdict {
     Refuse { command: String, rule: String },
 }
 
-/// Full guard classification match including normalized `argv` and `cwd`.
+/// Full guard classification match including normalized `argv`, the
+/// directory the command spawns in, and the directory it targets.
 #[derive(Debug, Clone)]
 pub(crate) struct GuardMatch {
     pub verdict: GuardVerdict,
     pub argv: Vec<String>,
-    pub cwd: PathBuf,
+    /// Where the command runs: the hook or shim directory after any shell
+    /// `cd`, before any `git -C`.
+    pub spawn_cwd: PathBuf,
+    /// The directory the command targets, after `git -C` too. It stays
+    /// separate from [`Self::spawn_cwd`] so a relative `-C repo` is never
+    /// applied twice by a later card proposal or execution.
+    pub effective_cwd: PathBuf,
 }
 
 /// Classify `(name, args)` using `PushPolicy`, `cwd`, and `env`.
@@ -51,7 +58,8 @@ pub(crate) fn classify_with_context(
         return GuardMatch {
             verdict,
             argv,
-            cwd: eff_cwd,
+            spawn_cwd: ctx.cwd.to_path_buf(),
+            effective_cwd: eff_cwd,
         };
     }
     if name == "git-push" {
@@ -62,7 +70,8 @@ pub(crate) fn classify_with_context(
         return GuardMatch {
             verdict: classify_pre_push(args, stdin, ctx),
             argv,
-            cwd: ctx.cwd.to_path_buf(),
+            spawn_cwd: ctx.cwd.to_path_buf(),
+            effective_cwd: ctx.cwd.to_path_buf(),
         };
     }
     let mut argv = Vec::with_capacity(args.len() + 1);
@@ -72,7 +81,8 @@ pub(crate) fn classify_with_context(
         return GuardMatch {
             verdict: crate::guard_remote::classify_remote(name, args, ctx),
             argv,
-            cwd: ctx.cwd.to_path_buf(),
+            spawn_cwd: ctx.cwd.to_path_buf(),
+            effective_cwd: ctx.cwd.to_path_buf(),
         };
     }
     let verdict = match (classify_non_git(name, args), ctx.snapshot_error) {
@@ -85,7 +95,8 @@ pub(crate) fn classify_with_context(
     GuardMatch {
         verdict,
         argv,
-        cwd: ctx.cwd.to_path_buf(),
+        spawn_cwd: ctx.cwd.to_path_buf(),
+        effective_cwd: ctx.cwd.to_path_buf(),
     }
 }
 

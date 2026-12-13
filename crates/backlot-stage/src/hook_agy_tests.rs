@@ -1121,6 +1121,8 @@ fn agy_pre_tool_uses_payload_cwd_agents_fallback_and_refuses_missing_card_cwd() 
     };
 
     // 1. Subprocess cwd is `<ws>/.agents`, payload `cwd` is `<ws>`.
+    //    The refusal records the spawn directory (`<ws>`); the `-C repo`
+    //    target (`<ws>/repo`) is resolved once, at proposal time.
     let p1 = serde_json::json!({
         "conversationId": "c-cwd",
         "hookEventName": "PreToolUse",
@@ -1139,13 +1141,12 @@ fn agy_pre_tool_uses_payload_cwd_agents_fallback_and_refuses_missing_card_cwd() 
     );
     assert_eq!(
         check_last_refusal(),
-        (
-            repo.to_string_lossy().into_owned(),
-            RefusalDisposition::Card
-        )
+        (ws.to_string_lossy().into_owned(), RefusalDisposition::Card),
+        "role.refused.cwd is the spawn cwd, never the `-C` target"
     );
 
     // 2. Per-command relative `toolCall.args.Cwd` overrides enclosing workspace `cwd`.
+    //    There is no `-C` left to apply, so spawn and target both read `<ws>/repo`.
     let p2 = serde_json::json!({
         "conversationId": "c-cwd",
         "hookEventName": "PreToolUse",
@@ -1188,13 +1189,11 @@ fn agy_pre_tool_uses_payload_cwd_agents_fallback_and_refuses_missing_card_cwd() 
     );
     assert_eq!(
         check_last_refusal(),
-        (
-            repo.to_string_lossy().into_owned(),
-            RefusalDisposition::Card
-        )
+        (ws.to_string_lossy().into_owned(), RefusalDisposition::Card)
     );
 
     // 4. Without `hooks.json`, `.agents` is not stripped, and a missing target dir refuses without promising a card.
+    //    The event still records the spawn directory; the reason names the target.
     let out4: serde_json::Value =
         serde_json::from_str(run_agy(&args, &env, &agents_plain, &p3).trim()).unwrap();
     let reason4 = out4["reason"].as_str().unwrap();
@@ -1206,11 +1205,16 @@ fn agy_pre_tool_uses_payload_cwd_agents_fallback_and_refuses_missing_card_cwd() 
         !reason4.contains("sent to the person as a card"),
         "{reason4}"
     );
+    assert!(
+        reason4.contains(&agents_plain.join("repo").to_string_lossy().into_owned()),
+        "the target is named in the advice: {reason4}"
+    );
     assert_eq!(
         check_last_refusal(),
         (
-            agents_plain.join("repo").to_string_lossy().into_owned(),
+            agents_plain.to_string_lossy().into_owned(),
             RefusalDisposition::Refused
-        )
+        ),
+        "a missing target records the spawn dir, not the target"
     );
 }
