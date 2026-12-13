@@ -64,6 +64,7 @@ fn fixed_roles_auto_allow_private_writes_and_read_only_analysis() {
                 "cp {}/README.md \"$ROLE_SCRATCH_DIR/README.md\"",
                 repo.display()
             ),
+            "ln -s README.md \"$ROLE_SCRATCH_DIR/README.md\"".to_string(),
             format!("cd {} && python3 -c 'print(1)'", repo.display()),
             "cd \"$ROLE_SCRATCH_DIR\" && touch y".to_string(),
             format!("mkdir -p {}", scratch.join("sub").display()),
@@ -196,6 +197,8 @@ fn producer_and_writer_host_repo_writes_and_unproven_execution_stay_prompted() {
             "python3 -c 'import os; print(os.environ)'".to_string(),
             "curl https://example.com".to_string(),
             "cat /home/alice/.ssh/id_rsa".to_string(),
+            "ln README.md \"$ROLE_SCRATCH_DIR/README.md\"".to_string(),
+            "cp -l README.md \"$ROLE_SCRATCH_DIR/README.md\"".to_string(),
         ];
         for cmd in cases {
             let out = invoke_pi(&["pi"], &role_env, &repo, &bash_payload(&repo, &cmd));

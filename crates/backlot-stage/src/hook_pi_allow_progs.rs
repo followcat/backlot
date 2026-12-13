@@ -166,6 +166,18 @@ pub(super) fn runner_blocked_for_tier(prog: &str, tier: RoleTier) -> bool {
     tier == RoleTier::ProducerWriter && RUNNERS.contains(&prog)
 }
 
+fn short_has(arg: &str, needle: char) -> bool {
+    arg.starts_with('-') && !arg.starts_with("--") && arg.len() > 1 && arg[1..].contains(needle)
+}
+
+fn hardlink_requested(prog: &str, args: &[String]) -> bool {
+    match prog {
+        "ln" => !args.iter().any(|a| a == "--symbolic" || short_has(a, 's')),
+        "cp" => args.iter().any(|a| a == "--link" || short_has(a, 'l')),
+        _ => false,
+    }
+}
+
 fn check_runner(prog: &str, args: &[String], cwd: &Path, ctx: &AllowCtx<'_>) -> bool {
     if prog == "uv"
         && args
@@ -366,6 +378,9 @@ pub(super) fn check_known_program(
         return mutate::check_zip(args, cwd, ctx);
     }
     if crate::permit_rules::exec_action(prog, args) {
+        return false;
+    }
+    if ctx.tier != RoleTier::Actor && hardlink_requested(prog, args) {
         return false;
     }
     if MUTATING_PROGS.contains(&prog) {

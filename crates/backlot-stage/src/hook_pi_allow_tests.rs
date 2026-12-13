@@ -327,6 +327,7 @@ fn fixed_role_tiers_keep_private_writes_and_read_roots() {
             "touch \"$ROLE_SCRATCH_DIR/x\"".to_string(),
             "cd \"$ROLE_SCRATCH_DIR\" && touch x".to_string(),
             "cp main.rs \"$ROLE_SCRATCH_DIR/main.rs\"".to_string(),
+            "ln -s main.rs \"$ROLE_SCRATCH_DIR/link\"".to_string(),
             format!("cd {work} && cat main.rs"),
             format!("cat {ext}/baseline.rs"),
             "echo \"$ROLE_SCRATCH_DIR\"".to_string(),
@@ -369,6 +370,8 @@ fn fixed_role_tiers_keep_private_writes_and_read_roots() {
             "sh main.rs".to_string(),
             "python3 -m json.tool config.json".to_string(),
             format!("touch {ext}/new.txt"),
+            "ln main.rs \"$ROLE_SCRATCH_DIR/link\"".to_string(),
+            "cp -l main.rs \"$ROLE_SCRATCH_DIR/link\"".to_string(),
         ] {
             f.assert_fixed_ask(role, &cmd);
         }
