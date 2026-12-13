@@ -57,6 +57,7 @@ const CONTROL_RULE: &str = "tmux control surface";
 const FORMAT_RULE: &str = "tmux format string";
 const SEQUENCE_RULE: &str = "tmux command sequence";
 const EXPANSION_RULE: &str = "tmux shell expansion";
+const GLOB_RULE: &str = "tmux glob or escape";
 
 /// Why this `tmux` invocation must be refused, or `None` when it is one of
 /// the read-only queries. Both the `agy` guard rules and the `pi` hard-deny
@@ -112,9 +113,10 @@ pub(crate) fn refusal(args: &[String]) -> Option<&'static str> {
     query_args_refusal(sub, rest)
 }
 
-/// Reject a `;`, `#`, `$` or backtick anywhere in the argument list. The
-/// shell word-splits and expands those after the guard has lexed the line,
-/// and tmux splits a command sequence on `;` tokens.
+/// Reject a `;`, `#`, `$`, backtick or glob/brace/escape character anywhere in
+/// the argument list. The shell word-splits and expands those after the guard
+/// has lexed the line, tmux splits a command sequence on `;` tokens, and a
+/// matching worktree file name would otherwise become an argument.
 fn expansion_rule(args: &[String]) -> Option<&'static str> {
     for a in args {
         if a.contains(['$', '`']) {
@@ -127,6 +129,9 @@ fn expansion_rule(args: &[String]) -> Option<&'static str> {
             // Formats expand `#(command)` and `#{E:...}` expands a second
             // time, so even a string without a literal `#(` can execute.
             return Some(FORMAT_RULE);
+        }
+        if a.contains(['*', '?', '[', ']', '{', '}', '~', '\\']) {
+            return Some(GLOB_RULE);
         }
     }
     None
@@ -169,16 +174,13 @@ fn display_query_refusal(rest: &[String]) -> Option<&'static str> {
     }
 }
 
-/// After the subcommand: `-F`/`-f` carry a role-controlled format or filter,
-/// and the queries take no positional argument beyond one option name for
-/// the `show` family. Unknown flags stay allowed only where they cannot
-/// change a format; value flags keep their argument out of the positional
-/// count.
+/// After the subcommand: each query has its own strict allowlist of bare and
+/// value flags. `-F`/`-f` carry a role-controlled format or filter, clustered
+/// short flags (`-aFplain`) smuggle one past a prefix check, and unknown
+/// flags are refused rather than guessed safe. Positional arguments stay
+/// limited to the optional option name of the `show` family.
 fn query_args_refusal(sub: &str, rest: &[String]) -> Option<&'static str> {
-    let positional_limit = match sub {
-        "show" | "show-options" | "show-window-options" | "showw" => 1,
-        _ => 0,
-    };
+    let (bare, value, positional_limit) = query_allowlist(sub);
     let mut positionals = 0usize;
     let mut i = 0;
     while i < rest.len() {
@@ -188,14 +190,15 @@ fn query_args_refusal(sub: &str, rest: &[String]) -> Option<&'static str> {
             break;
         }
         if a.starts_with('-') {
-            if a.starts_with("-F") || a.starts_with("-f") {
-                return Some(FORMAT_RULE);
-            }
-            if matches!(a, "-t" | "-T") {
+            if value.contains(&a) {
                 if i + 1 == rest.len() {
                     return Some(CONTROL_RULE);
                 }
-                i += 1;
+                i += 2;
+                continue;
+            }
+            if !bare.contains(&a) {
+                return Some(CONTROL_RULE);
             }
             i += 1;
             continue;
@@ -204,4 +207,26 @@ fn query_args_refusal(sub: &str, rest: &[String]) -> Option<&'static str> {
         i += 1;
     }
     (positionals > positional_limit).then_some(FORMAT_RULE)
+}
+
+/// `(bare flags, value flags, positional limit)` for each read-only query.
+fn query_allowlist(sub: &str) -> (&'static [&'static str], &'static [&'static str], usize) {
+    match sub {
+        "ls" | "list-sessions" => (&[], &["-t"], 0),
+        "lsc" | "list-clients" => (&[], &["-t"], 0),
+        "lscm" | "list-commands" => (&[], &[], 0),
+        "lsk" | "list-keys" => (&["-a", "-A", "-K", "-N"], &["-T"], 0),
+        "lsp" | "list-panes" => (&["-a", "-s"], &["-t"], 0),
+        "lsw" | "list-windows" => (&["-a"], &["-t"], 0),
+        "has" | "has-session" => (&[], &["-t"], 0),
+        "show" | "show-options" => (
+            &["-A", "-g", "-H", "-p", "-q", "-s", "-v", "-w"],
+            &["-t"],
+            1,
+        ),
+        "show-hooks" => (&["-g", "-w"], &["-t"], 1),
+        "show-messages" | "showmsgs" => (&["-J", "-T"], &[], 0),
+        "showw" | "show-window-options" => (&["-g", "-v"], &["-t"], 1),
+        _ => (&[], &[], 0),
+    }
 }

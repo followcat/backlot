@@ -78,6 +78,7 @@ mod guard_rules;
 mod guard_shell;
 mod guard_shell_lex;
 mod guard_snapshot_sync;
+mod guard_synth;
 mod guard_tmux;
 mod guide;
 mod handoff;

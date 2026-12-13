@@ -215,17 +215,22 @@ fn check_segment(
     if cmd.iter().all(|t| is_env_assign(t)) {
         return Ok(());
     }
-    let Some(idx) = unwrap_cmd_index(&cmd)? else {
-        return Ok(());
+    let idx = match unwrap_cmd_index(&cmd)? {
+        Some(idx) => idx,
+        None => {
+            // No program word: a wrapper whose only operand is a substitution
+            // can still expand into the command the wrapper runs.
+            return crate::guard_synth::prefix_rule(&cmd, &cmd_subst, None).map_or(Ok(()), Err);
+        }
     };
+    if let Some(rule) = crate::guard_synth::prefix_rule(&cmd, &cmd_subst, Some(idx)) {
+        // A variable, substitution or glob in the prefix can become the
+        // program or a wrapper operand after this layer lexed the line. An
+        // expanded `$HOME/` directory prefix keeps a literal base name.
+        return Err(rule);
+    }
     let prog = &cmd[idx];
     let base = prog.rsplit('/').next().unwrap_or(prog);
-    if base.contains(['$', '`']) || cmd_subst.get(idx).copied().unwrap_or(false) {
-        // A variable or substitution can become the program name, so the guard
-        // cannot know which program it is denying. An expanded directory
-        // prefix (`$HOME/.cargo/bin/cargo`) keeps a literal base name.
-        return Err("synthesized command name");
-    }
     let args = &cmd[idx + 1..];
     if base == "tmux" && subst.iter().any(|&s| s) {
         // tmux expands its arguments after the guard saw the lexed tokens, so

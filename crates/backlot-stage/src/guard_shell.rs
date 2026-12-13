@@ -8,6 +8,7 @@ use crate::cli::Env;
 use crate::guard_git::{GitContext, classify_git};
 use crate::guard_rules::{GuardMatch, GuardVerdict, cap_command, classify_with_context};
 use crate::guard_shell_lex::split_shell_segments_checked;
+use crate::guard_synth::{prefix_rule, skip_prefix_noise};
 
 /// Inspect a shell command line and return the formatted command if refused or carded.
 #[cfg(test)]
@@ -753,21 +754,33 @@ fn eval_segment(
     ctx: &GitContext<'_>,
     state: &mut LineEvalState,
 ) -> GuardMatch {
-    let i = match unwrap_command(seg, false, false) {
+    let start = skip_prefix_noise(seg);
+    let i = match unwrap_command(&seg[start..], false, false) {
         Ok(Unwrapped::Program(idx)) => {
-            update_line_state_prefix(&seg[..idx], state);
-            idx
+            let i = start + idx;
+            update_line_state_prefix(&seg[..i], state);
+            i
         }
         Ok(Unwrapped::NonExecuting) => {
             update_line_state_prefix(seg, state);
-            return GuardMatch {
-                verdict: GuardVerdict::Allow,
-                argv: Vec::new(),
-                cwd: eff_cwd.clone(),
+            return match prefix_rule(seg, subst, None) {
+                Some(rule) => refuse_seg(seg, rule, eff_cwd),
+                None => GuardMatch {
+                    verdict: GuardVerdict::Allow,
+                    argv: Vec::new(),
+                    cwd: eff_cwd.clone(),
+                },
             };
         }
         Err(rule) => return refuse_seg(seg, &rule, eff_cwd),
     };
+    if let Some(rule) = prefix_rule(seg, subst, Some(i)) {
+        // The shell can turn a variable, substitution or glob into the program
+        // word or a wrapper operand after this layer lexed the line, so the
+        // guard cannot know which program runs. An expanded `$HOME/` directory
+        // prefix keeps a literal base name and is classified normally.
+        return refuse_seg(seg, rule, eff_cwd);
+    }
     let Some(cmd) = seg.get(i) else {
         return GuardMatch {
             verdict: GuardVerdict::Allow,
@@ -776,13 +789,6 @@ fn eval_segment(
         };
     };
     let base = cmd.rsplit('/').next().unwrap_or(cmd);
-    if base.contains(['$', '`']) || subst.get(i).copied().unwrap_or(false) {
-        // The shell can turn a variable or a substitution into the program
-        // name, so the guard cannot know which program it must classify. An
-        // expanded directory prefix (`$HOME/.cargo/bin/cargo`) keeps a literal
-        // base name and is classified normally.
-        return refuse_seg(seg, "synthesized command name", eff_cwd);
-    }
     if base == "tmux" && subst.iter().any(|&s| s) {
         // tmux expands its arguments after the guard saw them: a substitution
         // can add a `;` token or a `#(` format, so no expanded tmux segment is
