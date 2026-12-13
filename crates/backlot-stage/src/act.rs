@@ -1319,6 +1319,10 @@ impl Stage {
         }
         match action {
             Action::Lost { role, reason } => {
+                // The turn's usage lands before the loss is recorded, so
+                // `metrics` sees a count for the role even when the terminal
+                // already vanished.
+                self.flush_role_usage(studio, dir, state, role, now_ms);
                 record(
                     dir,
                     EventKind::RoleLost {
@@ -1357,6 +1361,7 @@ impl Stage {
                 )?;
             }
             Action::Close { role, reason } => {
+                self.flush_role_usage(studio, dir, state, role, now_ms);
                 record(
                     dir,
                     EventKind::RoleClosed {
@@ -1364,6 +1369,9 @@ impl Stage {
                         reason: Some(reason.clone()),
                     },
                 )?;
+                let pair = (studio.to_string(), role.clone());
+                self.usage_stop.borrow_mut().remove(&pair);
+                self.role_cwd.borrow_mut().remove(&pair);
             }
             Action::Stop {
                 role,
@@ -1372,6 +1380,10 @@ impl Stage {
                 reason,
                 ..
             } => {
+                // Capture the turn before the role leaves the ledger; a
+                // readable-but-unsettled read gets one retry after the
+                // terminal is removed, when a trailing line may have flushed.
+                let settled = self.flush_role_usage(studio, dir, state, role, now_ms);
                 if *close {
                     record(
                         dir,
@@ -1383,6 +1395,12 @@ impl Stage {
                 }
                 crate::stagelog::stage_log!("stopping {role}");
                 self.remove(address).await?;
+                if !settled {
+                    self.flush_role_usage(studio, dir, state, role, now_ms);
+                }
+                let pair = (studio.to_string(), role.clone());
+                self.usage_stop.borrow_mut().remove(&pair);
+                self.role_cwd.borrow_mut().remove(&pair);
             }
             Action::DropTerminal { terminal, address } => {
                 crate::stagelog::stage_log!("dropping stray terminal {terminal} ({address})");

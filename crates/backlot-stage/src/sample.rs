@@ -87,6 +87,9 @@ impl Stage {
             return Ok(());
         }
         let pair = (studio.to_string(), w.role.to_string());
+        self.role_cwd
+            .borrow_mut()
+            .insert(pair.clone(), w.term.cwd.clone());
         if !work_due(self.work_looked.borrow().get(&pair).copied(), now_ms) {
             return Ok(());
         }

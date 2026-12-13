@@ -177,7 +177,7 @@ where
     Stage::for_test(client_on(serve).await)
 }
 
-async fn stage() -> Stage {
+pub(crate) async fn stage() -> Stage {
     stage_on(serve).await
 }
 
