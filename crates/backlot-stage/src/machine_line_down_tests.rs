@@ -291,6 +291,8 @@ fn record_role_live(
             session_id: None,
             reason: None,
             prompt_hash: None,
+            prompt_bytes: None,
+            compact_tokens: None,
         },
         t0_base() - 300_000,
     );

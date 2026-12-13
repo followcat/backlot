@@ -633,6 +633,8 @@ async fn watch_shared_cwd_agy_never_steals_producers_recorded_session() {
                 session_id: None,
                 reason: None,
                 prompt_hash: None,
+                prompt_bytes: None,
+                compact_tokens: None,
             },
         ),
         (
@@ -651,6 +653,8 @@ async fn watch_shared_cwd_agy_never_steals_producers_recorded_session() {
                 session_id: None,
                 reason: None,
                 prompt_hash: None,
+                prompt_bytes: None,
+                compact_tokens: None,
             },
         ),
     ] {

@@ -133,6 +133,8 @@ fn start_producer(dir: &Path, terminal: &str, session: &str) {
                     actor: Some(actor()),
                     reason: None,
                     prompt_hash: None,
+                    prompt_bytes: None,
+                    compact_tokens: None,
                 },
             ),
             files: Vec::new(),

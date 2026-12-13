@@ -136,6 +136,8 @@ fn role_progress_reduces_without_adding_obligations() {
             session_id: Some("s1".into()),
             reason: None,
             prompt_hash: None,
+            prompt_bytes: None,
+            compact_tokens: None,
         },
     ));
     let mut events = base.clone();
@@ -191,6 +193,8 @@ fn summary_populates_progress_and_working_only_running_capped_at_60() {
             session_id: None,
             reason: None,
             prompt_hash: None,
+            prompt_bytes: None,
+            compact_tokens: None,
         },
     });
     base.push(Event {
@@ -205,6 +209,8 @@ fn summary_populates_progress_and_working_only_running_capped_at_60() {
             session_id: None,
             reason: None,
             prompt_hash: None,
+            prompt_bytes: None,
+            compact_tokens: None,
         },
     });
     base.push(Event {
@@ -475,6 +481,8 @@ fn frozen_v030_summary_reads_new_document_with_legacy_doing_string() {
                 session_id: None,
                 reason: None,
                 prompt_hash: None,
+                prompt_bytes: None,
+                compact_tokens: None,
             },
         ),
         ev(
@@ -661,6 +669,8 @@ fn summary_carries_recent_progress_and_round_trips() {
                     session_id: None,
                     reason: None,
                     prompt_hash: None,
+                    prompt_bytes: None,
+                    compact_tokens: None,
                 },
             ),
             (

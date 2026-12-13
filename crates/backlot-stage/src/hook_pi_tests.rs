@@ -390,6 +390,8 @@ fn setup_v2_hub(checks: &[(&str, &str)]) -> (crate::cli_testkit::Scratch, Env, P
             session_id: None,
             reason: None,
             prompt_hash: None,
+            prompt_bytes: None,
+            compact_tokens: None,
         },
         task_created("t2", "audit", 1),
         EventKind::TaskCast {

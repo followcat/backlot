@@ -688,6 +688,9 @@ fn restart_recast_resume_and_progress_after_ask_do_not_clear_it() {
             actor: None,
             reason: Some(crate::event::RECOVERED.into()),
             prompt_hash: None,
+            prompt_bytes: None,
+            compact_tokens: None,
+            conversation_db_bytes: None,
         },
     ));
 

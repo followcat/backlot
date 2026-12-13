@@ -278,6 +278,8 @@ fn supervised_all_accept_holds_creates_audit_and_pass_completes() {
             session_id: Some("consult-sess-99".into()),
             reason: Some("consult".into()),
             prompt_hash: None,
+            prompt_bytes: None,
+            compact_tokens: None,
         },
     );
 

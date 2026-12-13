@@ -748,6 +748,15 @@ pub enum EventKind {
         reason: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         prompt_hash: Option<String>,
+        /// Byte length of the rendered role prompt — a count only,
+        /// never its text. Absent on older ledgers and when no
+        /// prompt could be rendered.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        prompt_bytes: Option<u64>,
+        /// The effective compaction threshold applied to this launch —
+        /// a count only. Absent when no threshold applies.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        compact_tokens: Option<u32>,
     },
     #[serde(rename = "role.lost")]
     RoleLost {
@@ -772,6 +781,21 @@ pub enum EventKind {
         /// be rendered.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         prompt_hash: Option<String>,
+        /// Byte length of the rendered role prompt — a count only,
+        /// never its text. Absent on older ledgers and when no
+        /// prompt could be rendered.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        prompt_bytes: Option<u64>,
+        /// The effective compaction threshold applied to this launch —
+        /// a count only. Absent when no threshold applies.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        compact_tokens: Option<u32>,
+        /// Byte length of the resumed runner's conversation database,
+        /// read locally without spawning a runner — a count only,
+        /// never a path. Absent when the runner keeps no such
+        /// database, the file is missing, or the read failed.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        conversation_db_bytes: Option<u64>,
     },
     /// The stage released the role on purpose (no longer desired, a
     /// recast replacement, an orphan). Distinct from `role.lost`: the

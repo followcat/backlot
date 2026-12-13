@@ -115,6 +115,8 @@ fn running_studio(base: &Path) {
             session_id: Some("s-a".into()),
             reason: None,
             prompt_hash: None,
+            prompt_bytes: None,
+            compact_tokens: None,
         },
     );
 }

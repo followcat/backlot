@@ -30,6 +30,8 @@ fn close_actor(env: &Env) {
             session_id: Some("sess-1".into()),
             reason: None,
             prompt_hash: None,
+            prompt_bytes: None,
+            compact_tokens: None,
         },
         backlot_model::EventKind::RoleClosed {
             role: "actor-t1-c1".into(),
@@ -43,6 +45,8 @@ fn close_actor(env: &Env) {
             session_id: Some("sess-w".into()),
             reason: None,
             prompt_hash: None,
+            prompt_bytes: None,
+            compact_tokens: None,
         },
     ] {
         store::append(&dir, move |_, _| {

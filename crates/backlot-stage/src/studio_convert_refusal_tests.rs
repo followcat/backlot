@@ -190,6 +190,8 @@ fn convert_refusals_write_nothing() {
             session_id: None,
             reason: None,
             prompt_hash: None,
+            prompt_bytes: None,
+            compact_tokens: None,
         },
     );
     assert_refused_no_write(

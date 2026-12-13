@@ -95,6 +95,8 @@ fn prepare_task(
             session_id: None,
             reason: Some("test start".into()),
             prompt_hash: None,
+            prompt_bytes: None,
+            compact_tokens: None,
         },
     );
 }

@@ -14,6 +14,8 @@ fn started(role: &str, terminal: &str, session: &str) -> EventKind {
         session_id: Some(session.into()),
         reason: None,
         prompt_hash: None,
+        prompt_bytes: None,
+        compact_tokens: None,
     }
 }
 
@@ -80,6 +82,9 @@ fn a_restart_is_a_request_the_start_clears() {
                 session_id: Some("sess-p".into()),
                 reason: Some("restarted".into()),
                 prompt_hash: None,
+                prompt_bytes: None,
+                compact_tokens: None,
+                conversation_db_bytes: None,
             },
         ),
     );
@@ -115,6 +120,8 @@ fn a_fresh_restart_starts_a_new_conversation() {
                 session_id: Some("sess-new".into()),
                 reason: Some("restarted".into()),
                 prompt_hash: None,
+                prompt_bytes: None,
+                compact_tokens: None,
             },
         ),
     );

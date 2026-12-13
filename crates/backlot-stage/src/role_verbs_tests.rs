@@ -957,6 +957,8 @@ async fn a_director_token_closes_a_held_role() {
             session_id: Some("sess-1".into()),
             reason: None,
             prompt_hash: None,
+            prompt_bytes: None,
+            compact_tokens: None,
         },
         EventKind::RoleClosed {
             role: "actor-t1-c1".into(),
@@ -1022,6 +1024,8 @@ async fn a_director_token_reopens_a_closed_role() {
             session_id: Some("sess-1".into()),
             reason: None,
             prompt_hash: None,
+            prompt_bytes: None,
+            compact_tokens: None,
         },
         EventKind::RoleClosed {
             role: "actor-t1-c1".into(),
@@ -1529,6 +1533,8 @@ async fn prompt_advice_maps_and_dispatches_through_the_role_wire() {
                 session_id: None,
                 reason: None,
                 prompt_hash: None,
+                prompt_bytes: None,
+                compact_tokens: None,
             },
         ),
         (

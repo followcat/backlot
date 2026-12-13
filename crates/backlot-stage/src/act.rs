@@ -338,6 +338,9 @@ pub(crate) fn start_event(
             session_id: Some(resume.session.clone()),
             reason: Some(resume.reason.into()),
             prompt_hash,
+            prompt_bytes: None,
+            compact_tokens: None,
+            conversation_db_bytes: None,
         },
         None => EventKind::RoleStarted {
             role: start.role.clone(),
@@ -346,6 +349,8 @@ pub(crate) fn start_event(
             session_id: launch.session_id(),
             reason: start_reason.map(String::from),
             prompt_hash,
+            prompt_bytes: None,
+            compact_tokens: None,
         },
     }
 }
@@ -1299,6 +1304,8 @@ impl Stage {
                         actor,
                         reason: Some("adopted after restart".into()),
                         prompt_hash: None,
+                        prompt_bytes: None,
+                        compact_tokens: None,
                     },
                 )?;
                 crate::stagelog::stage_log!("adopted {terminal} for {role}");
@@ -1317,6 +1324,9 @@ impl Stage {
                         session_id: Some(session.clone()),
                         reason: Some(RECOVERED.into()),
                         prompt_hash: None,
+                        prompt_bytes: None,
+                        compact_tokens: None,
+                        conversation_db_bytes: None,
                     },
                 )?;
                 crate::stagelog::stage_log!("resumed {role} on live terminal {address}");

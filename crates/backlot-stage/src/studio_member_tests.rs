@@ -372,6 +372,8 @@ fn no_git_finished_and_machine_studios_are_refused() {
         session_id: None,
         reason: None,
         prompt_hash: None,
+        prompt_bytes: None,
+        compact_tokens: None,
     };
     crate::store::append(&dir, move |_, _| {
         Ok::<_, std::convert::Infallible>(crate::store::Pending {

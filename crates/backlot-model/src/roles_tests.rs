@@ -157,6 +157,8 @@ fn an_actor_records_only_its_own_delivery_block_and_messages() {
                 session_id: None,
                 reason: None,
                 prompt_hash: None,
+                prompt_bytes: None,
+                compact_tokens: None,
             },
             "the stage",
         ),

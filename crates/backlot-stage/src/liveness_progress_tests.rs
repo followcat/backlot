@@ -73,6 +73,8 @@ fn task_cast_ev(seq: u64, ts_ms: u64, task: &str, kind: &str, readonly: bool) ->
                 session_id: Some("s1".into()),
                 reason: None,
                 prompt_hash: None,
+                prompt_bytes: None,
+                compact_tokens: None,
             },
         },
     ]
@@ -423,6 +425,8 @@ fn looping_and_no_progress_route_notices_without_halting_or_needing_user() {
             session_id: None,
             reason: Some("direct".into()),
             prompt_hash: None,
+            prompt_bytes: None,
+            compact_tokens: None,
         },
     });
     events.push(attn_raised(
@@ -496,6 +500,8 @@ fn no_progress_threshold_scales_10x_for_long_job_candidate() {
                 session_id: None,
                 reason: None,
                 prompt_hash: None,
+                prompt_bytes: None,
+                compact_tokens: None,
             },
         },
         Event {
@@ -531,6 +537,8 @@ fn no_progress_threshold_scales_10x_for_long_job_candidate() {
                 session_id: None,
                 reason: None,
                 prompt_hash: None,
+                prompt_bytes: None,
+                compact_tokens: None,
             },
         },
     ]);

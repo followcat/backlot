@@ -237,6 +237,8 @@ async fn a_changed_prompt_on_resume_queues_one_notice_naming_the_file() {
             session_id: Some("sess-1".into()),
             reason: None,
             prompt_hash: Some("old-hash".into()),
+            prompt_bytes: None,
+            compact_tokens: None,
         },
     );
 
@@ -290,6 +292,8 @@ async fn a_changed_prompt_on_a_parked_wake_queues_the_notice() {
             session_id: Some("sess-1".into()),
             reason: None,
             prompt_hash: Some("old-hash".into()),
+            prompt_bytes: None,
+            compact_tokens: None,
         },
     );
     let mut start = resume_start("fake");
@@ -326,6 +330,8 @@ async fn an_unchanged_prompt_on_resume_queues_nothing() {
             session_id: Some("sess-1".into()),
             reason: None,
             prompt_hash: Some(hash),
+            prompt_bytes: None,
+            compact_tokens: None,
         },
     );
 
@@ -472,6 +478,9 @@ fn role_resumed_prompt_hash_round_trips_and_old_lines_replay() {
             session_id: Some("sess-1".into()),
             reason: Some("restarted".into()),
             prompt_hash: Some("abc123".into()),
+            prompt_bytes: None,
+            compact_tokens: None,
+            conversation_db_bytes: None,
         },
     );
     let state = store::load_state(&dir).unwrap();

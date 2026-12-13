@@ -461,6 +461,8 @@ fn role_session_needs_a_recorded_role() {
             session_id: None,
             reason: None,
             prompt_hash: None,
+            prompt_bytes: None,
+            compact_tokens: None,
         },
     ));
     let state = replay(&base);

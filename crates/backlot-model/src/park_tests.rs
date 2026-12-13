@@ -39,6 +39,8 @@ fn started(role: &str, session: &str) -> EventKind {
         session_id: Some(session.into()),
         reason: None,
         prompt_hash: None,
+        prompt_bytes: None,
+        compact_tokens: None,
     }
 }
 
@@ -474,6 +476,9 @@ fn metrics_count_studio_parked_time_and_wake_on_tell_only() {
             session_id: Some("sess-d".into()),
             reason: Some(crate::park::PARKED.into()),
             prompt_hash: None,
+            prompt_bytes: None,
+            compact_tokens: None,
+            conversation_db_bytes: None,
         },
     ));
     events.push(ev(
@@ -495,6 +500,9 @@ fn metrics_count_studio_parked_time_and_wake_on_tell_only() {
             session_id: Some("sess-p".into()),
             reason: Some(crate::park::PARKED.into()),
             prompt_hash: None,
+            prompt_bytes: None,
+            compact_tokens: None,
+            conversation_db_bytes: None,
         },
     ));
     let report = compute_metrics(&MetricsInput {

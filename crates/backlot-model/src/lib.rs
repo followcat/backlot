@@ -144,6 +144,8 @@ mod hollywood_validate_tests;
 #[cfg(test)]
 mod house_rules_tests;
 #[cfg(test)]
+mod launch_telemetry_tests;
+#[cfg(test)]
 mod limits_tests;
 #[cfg(test)]
 mod loop_tests;
