@@ -846,3 +846,44 @@ fn cline_hook_blocks_hole3_past_all_common_value_flags() {
         "director must block --as override past --via: {msg}"
     );
 }
+
+/// Producer and writer native `write`/`edit` reach only their own
+/// `roles/<role>/{scratch,tmp}`; the host main repo is their worktree too,
+/// so absolute and relative worktree paths are refused. Actors and the
+/// director keep editing their own isolated worktree.
+#[test]
+fn producer_and_writer_edit_only_their_private_dirs() {
+    let dir = tmp("fixed-role-writes");
+    for sub in ["scratch", "tmp"] {
+        fs::create_dir_all(dir.join(sub)).unwrap();
+    }
+    let edit = |path: &str| {
+        serde_json::json!({"tool_call": {"name": "editor", "input": {
+            "path": path, "new_text": "hello", "old_text": "hi"
+        }}})
+        .to_string()
+    };
+
+    for role in ["producer", "writer"] {
+        for bad in [
+            "/home/user/acme-shop/work/src/main.rs",
+            "src/main.rs",
+            "/home/user/acme-shop/work/../secret.txt",
+            "../outside.txt",
+        ] {
+            let (cancel, _, signals) = run_as(&dir, role, &edit(bad));
+            assert!(cancel, "{role}: {bad}: {signals}");
+        }
+        for good in [dir.join("scratch/ad-1.md"), dir.join("tmp/x")] {
+            let (cancel, _, signals) = run_as(&dir, role, &edit(good.to_str().unwrap()));
+            assert!(!cancel, "{role}: {}: {signals}", good.display());
+        }
+    }
+
+    for role in ["actor-t1-c1", "director"] {
+        for good in ["/home/user/acme-shop/work/src/main.rs", "src/main.rs"] {
+            let (cancel, _, signals) = run_as(&dir, role, &edit(good));
+            assert!(!cancel, "{role}: {good}: {signals}");
+        }
+    }
+}

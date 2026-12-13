@@ -515,6 +515,16 @@ mod hook_pi_deny_t39_tests;
 #[cfg(test)]
 mod hook_pi_deny_tests;
 #[cfg(test)]
+mod hook_pi_fixed_role_audit_tests;
+#[cfg(test)]
+mod hook_pi_fixed_role_d11_tests;
+#[cfg(test)]
+mod hook_pi_fixed_role_d7_tests;
+#[cfg(test)]
+mod hook_pi_fixed_role_d8_tests;
+#[cfg(test)]
+mod hook_pi_fixed_role_tests;
+#[cfg(test)]
 mod hook_pi_tests;
 #[cfg(test)]
 mod hook_tests;

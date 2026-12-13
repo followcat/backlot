@@ -90,10 +90,21 @@ const EDITOR_BRANCH: &str = r#"if [ "$name" = editor ]; then
     path=$(pick '(^|\.)input\.path$' | head -n 1)
     [ -n "$path" ] || path=$(pick '(^|\.)path$' | head -n 1)
     [ -n "$path" ] || deny "$name" tool ""
-    case "$path" in
-        *..*) deny "$name" path "$path" ;;
-        @@ROLE_PRIVATE@@) ;;
-        /*) case "$path" in "$worktree"/*) ;; *) deny "$name" path "$path" ;; esac ;;
+    case "$role" in
+        producer|writer)
+            case "$path" in
+                *..*) deny "$name" path "$path" ;;
+                @@ROLE_PRIVATE@@) ;;
+                *) deny "$name" path "$path" ;;
+            esac
+            ;;
+        *)
+            case "$path" in
+                *..*) deny "$name" path "$path" ;;
+                @@ROLE_PRIVATE@@) ;;
+                /*) case "$path" in "$worktree"/*) ;; *) deny "$name" path "$path" ;; esac ;;
+            esac
+            ;;
     esac
     ep=$path
     while [ "${ep#./}" != "$ep" ]; do

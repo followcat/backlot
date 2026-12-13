@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 use super::input::{INTERPRETERS, SHELLS};
 use super::paths::{expand_words, inside_roots, resolve_under};
-use super::{AllowCtx, SegmentIo};
+use super::{AllowCtx, RoleTier, SegmentIo};
 use super::{mutate, sed, tar};
 
 pub(super) const ENV_SNIPPET_MARKERS: &[&str] = &[
@@ -28,6 +28,15 @@ pub(super) const MUTATING_PROGS: &[&str] = &[
     "tee", "touch", "mkdir", "patch",
 ];
 
+/// Flag-heavy mutators and archivers whose proof needs option parsing that a
+/// fixed tier does not own. Fixed roles auto-allow only flat private writes
+/// (`mkdir`, `touch`, `rm`, `cp`, `mv`, `mktemp`, plain `sed`); everything here
+/// asks instead of relying on per-flag checks.
+const FIXED_TIER_ASK_PROGS: &[&str] = &[
+    "rmdir", "tee", "chmod", "chown", "chgrp", "ln", "install", "truncate", "shred", "patch",
+    "tar", "zip", "unzip",
+];
+
 /// Test/build runners that execute code the actor already owns. They stay
 /// auto-allowed, but path-shaped arguments must still stay inside the read
 /// roots, and package-install or tool-run subcommands ask.
@@ -37,13 +46,13 @@ const RUNNERS: &[&str] = &[
     "prettier", "uv",
 ];
 
-fn read_program(prog: &str, args: &[String], cwd: &Path, ctx: &AllowCtx<'_>) -> bool {
+pub(super) fn read_program(prog: &str, args: &[String], cwd: &Path, ctx: &AllowCtx<'_>) -> bool {
     let mut words = vec![prog.to_string()];
     words.extend(expand_words(args, ctx));
     crate::readonly_args::check_program(&words, cwd, &ctx.read_roots, ctx.home).is_ok()
 }
 
-fn explicit_read_paths(args: &[String], cwd: &Path, ctx: &AllowCtx<'_>) -> bool {
+fn explicit_paths(args: &[String], cwd: &Path, roots: &[PathBuf], ctx: &AllowCtx<'_>) -> bool {
     let explicit = |s: &str| {
         s.starts_with(['/', '~'])
             || Path::new(s)
@@ -55,20 +64,35 @@ fn explicit_read_paths(args: &[String], cwd: &Path, ctx: &AllowCtx<'_>) -> bool 
         if s == "-" {
             continue;
         }
-        if s.starts_with('-') {
+        if s.starts_with("--") {
             if let Some((_, value)) = s.split_once('=')
                 && explicit(value)
-                && !inside_roots(value, cwd, &ctx.read_roots, ctx)
+                && !inside_roots(value, cwd, roots, ctx)
             {
                 return false;
             }
             continue;
         }
-        if explicit(s) && !inside_roots(s, cwd, &ctx.read_roots, ctx) {
+        if let Some(cluster) = s.strip_prefix('-') {
+            // Attached values (`make -C<dir>`, `go -C<dir>`) name a
+            // directory the runner changes into; check it like a positional.
+            if let Some(off) = cluster.find('C') {
+                let value = &cluster[off + 1..];
+                if !value.is_empty() && explicit(value) && !inside_roots(value, cwd, roots, ctx) {
+                    return false;
+                }
+            }
+            continue;
+        }
+        if explicit(s) && !inside_roots(s, cwd, roots, ctx) {
             return false;
         }
     }
     true
+}
+
+pub(super) fn explicit_read_paths(args: &[String], cwd: &Path, ctx: &AllowCtx<'_>) -> bool {
+    explicit_paths(args, cwd, &ctx.read_roots, ctx)
 }
 
 fn ps_exposes_env(args: &[String]) -> bool {
@@ -106,7 +130,41 @@ fn check_git(args: &[String], cwd: &Path, ctx: &AllowCtx<'_>) -> bool {
     if crate::permit_rules::exec_action("git", args) {
         return false;
     }
-    explicit_read_paths(args, cwd, ctx)
+    match ctx.tier {
+        RoleTier::Director => super::gitcheck::check_director_git(args, cwd, ctx),
+        RoleTier::ProducerWriter => read_program("git", args, cwd, ctx),
+        RoleTier::Actor => explicit_read_paths(args, cwd, ctx),
+    }
+}
+
+/// Shell builtins a fixed read/write tier may run without a prompt. `read`
+/// only takes `-r` and lowercase shell names, so it can read stdin but cannot
+/// overwrite PATH/IFS/LD_PRELOAD or another environment variable.
+pub(super) fn is_runner(prog: &str) -> bool {
+    RUNNERS.contains(&prog)
+}
+
+pub(super) fn runner_blocked_for_tier(prog: &str, tier: RoleTier) -> bool {
+    tier == RoleTier::ProducerWriter && RUNNERS.contains(&prog)
+}
+
+fn short_has(arg: &str, needle: char) -> bool {
+    arg.starts_with('-') && !arg.starts_with("--") && arg.len() > 1 && arg[1..].contains(needle)
+}
+
+pub(super) fn hardlink_requested(prog: &str, args: &[String]) -> bool {
+    // Options end at `--`; a later `-s`/`-l`-looking token is an operand, so
+    // it must not hide a hardlink request from the proof.
+    let mut options = args.iter().take_while(|a| a.as_str() != "--");
+    match prog {
+        "ln" => !options.any(|a| a == "--symbolic" || short_has(a, 's')),
+        "cp" => options.any(|a| {
+            matches!(a.as_str(), "--link" | "--symbolic-link")
+                || short_has(a, 'l')
+                || short_has(a, 's')
+        }),
+        _ => false,
+    }
 }
 
 fn check_runner(prog: &str, args: &[String], cwd: &Path, ctx: &AllowCtx<'_>) -> bool {
@@ -124,7 +182,11 @@ fn check_runner(prog: &str, args: &[String], cwd: &Path, ctx: &AllowCtx<'_>) -> 
     {
         return false;
     }
-    explicit_read_paths(args, cwd, ctx)
+    if ctx.tier == RoleTier::Actor {
+        explicit_read_paths(args, cwd, ctx)
+    } else {
+        explicit_paths(args, cwd, &ctx.write_roots, ctx)
+    }
 }
 
 fn check_dd(args: &[String], cwd: &Path, ctx: &AllowCtx<'_>) -> bool {
@@ -177,6 +239,32 @@ pub(super) fn wrapper_prefix_safe(
                 return false;
             }
             *cwd = next;
+            i += 1;
+            continue;
+        }
+        // `env -C<dir>` attaches the directory to the short flag.
+        if tok.starts_with('-') && !tok.starts_with("--") {
+            let cluster = &tok[1..];
+            if let Some(off) = cluster.find('C') {
+                let rest = &cluster[off + 1..];
+                let (dir, step) = if rest.is_empty() {
+                    match prefix.get(i + 1) {
+                        Some(dir) => (dir.as_str(), 2usize),
+                        None => return false,
+                    }
+                } else {
+                    (rest, 1usize)
+                };
+                let Some(next) = resolve_under(dir, cwd, ctx) else {
+                    return false;
+                };
+                if !ctx.write_roots.iter().any(|r| next.starts_with(r)) {
+                    return false;
+                }
+                *cwd = next;
+                i += step;
+                continue;
+            }
         }
         i += 1;
     }
@@ -261,13 +349,18 @@ pub(super) fn check_known_program(
     if NET_TOOLS.contains(&prog) || matches!(prog, "printenv" | "env") {
         return false;
     }
+    if ctx.tier != RoleTier::Actor && FIXED_TIER_ASK_PROGS.contains(&prog) {
+        return false;
+    }
+    if prog == "read" {
+        return ctx.tier != RoleTier::Actor && super::readcheck::check_read_builtin(args);
+    }
     if prog == "eval" {
-        return super::cmd_safe(&args.join(" "), depth + 1, cwd, ctx)
+        return ctx.tier == RoleTier::Actor
+            && super::cmd_safe(&args.join(" "), depth + 1, cwd, ctx)
+            && io.heredocs_are_quoted()
             && io
-                .here_strings
-                .iter()
-                .map(String::as_str)
-                .chain(io.heredocs.iter().copied())
+                .code_bodies()
                 .all(|body| super::cmd_safe(body, depth + 1, cwd, ctx));
     }
     if SHELLS.contains(&prog) {
@@ -303,6 +396,9 @@ pub(super) fn check_known_program(
     if crate::permit_rules::exec_action(prog, args) {
         return false;
     }
+    if ctx.tier != RoleTier::Actor && hardlink_requested(prog, args) {
+        return false;
+    }
     if MUTATING_PROGS.contains(&prog) {
         return mutate::check_mutating_operands(prog, args, cwd, ctx);
     }
@@ -310,6 +406,13 @@ pub(super) fn check_known_program(
         return read_program(prog, args, cwd, ctx);
     }
     if RUNNERS.contains(&prog) {
+        if runner_blocked_for_tier(prog, ctx.tier) {
+            return false;
+        }
+        if ctx.tier != RoleTier::Actor && !ctx.write_roots.iter().any(|root| cwd.starts_with(root))
+        {
+            return false;
+        }
         return check_runner(prog, args, cwd, ctx);
     }
     false

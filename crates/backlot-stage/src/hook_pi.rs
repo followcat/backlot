@@ -232,7 +232,10 @@ fn handle_role_mode(
     if crate::guard_shell::line_is_remote_only(cmd) {
         return allow_with_log(args, cmd, eff_cwd, ts_ms, stdout);
     }
-    if let Some((_json, auto_line)) = crate::readonly_hook::decision("pi", payload, env, ts_ms) {
+    let bare_gt_amp_write = crate::hook_pi_deny_redirs::has_bare_gt_amp_file_target(cmd);
+    if !bare_gt_amp_write
+        && let Some((_json, auto_line)) = crate::readonly_hook::decision("pi", payload, env, ts_ms)
+    {
         if let Some(file) = file_arg(args) {
             append(&file, &auto_line);
         }
@@ -276,14 +279,21 @@ fn handle_role_mode(
             "refused by backlot: command is not proven read-only inside allowed roots",
         );
     }
-    if crate::permit::is_actor(role_str)
-        && let Some(work_area) = info.work_area.as_deref()
-    {
+    if let Some(work_area) = info.work_area.as_deref() {
         let roots = role_roots(eff_cwd, &info, role_str, state_dir.as_deref());
         let fallback_role_dir = state_dir.as_deref().map(|s| s.join("roles").join(role_str));
         let rdir = info.role_dir.as_deref().or(fallback_role_dir.as_deref());
         let home = env.get("HOME").filter(|h| !h.is_empty()).map(Path::new);
-        if allow::should_auto_allow_actor_cmd(cmd, eff_cwd, work_area, rdir, &roots, home) {
+        if allow::should_auto_allow_role_cmd(
+            cmd,
+            eff_cwd,
+            work_area,
+            info.repo_root.as_deref(),
+            role_str,
+            rdir,
+            &roots,
+            home,
+        ) {
             return allow_with_log(args, cmd, eff_cwd, ts_ms, stdout);
         }
     }

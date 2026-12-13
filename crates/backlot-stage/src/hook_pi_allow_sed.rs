@@ -19,8 +19,14 @@ const SAFE_SED_LONG_OPTIONS: &[&str] = &[
     "--debug",
     "--help",
     "--version",
-    "--line-length",
 ];
+
+/// GNU sed replaces `*` in an in-place backup suffix with the input file name,
+/// and a `/` in the suffix writes the backup outside the file's directory, so
+/// both can escape the proven write roots.
+fn unsafe_backup_suffix(suffix: &str) -> bool {
+    suffix.contains('/') || suffix.contains('*')
+}
 
 pub(super) fn check_sed_inplace(args: &[String], cwd: &Path, ctx: &AllowCtx<'_>) -> bool {
     let mut inplace = false;
@@ -42,6 +48,11 @@ pub(super) fn check_sed_inplace(args: &[String], cwd: &Path, ctx: &AllowCtx<'_>)
         }
         if !after_dd && s.starts_with('-') && s != "-" {
             if s == "--in-place" || s.starts_with("--in-place=") {
+                if let Some(suffix) = s.strip_prefix("--in-place=")
+                    && unsafe_backup_suffix(suffix)
+                {
+                    return false;
+                }
                 inplace = true;
             } else if matches!(s, "-e" | "--expression") {
                 has_script_flag = true;
@@ -64,11 +75,23 @@ pub(super) fn check_sed_inplace(args: &[String], cwd: &Path, ctx: &AllowCtx<'_>)
                 if cluster.contains('f') {
                     return false;
                 }
-                if cluster.contains('i') {
+                if let Some(off) = cluster.find('i') {
+                    if unsafe_backup_suffix(&cluster[off + 1..]) {
+                        return false;
+                    }
                     inplace = true;
                 }
                 if cluster.contains('e') {
                     // A clustered `-e` cannot be separated from other flags.
+                    return false;
+                }
+                if cluster
+                    .chars()
+                    .any(|c| !matches!(c, 'n' | 'r' | 'E' | 's' | 'u' | 'z' | 'i'))
+                {
+                    // `-l`/`--line-length` take a numeric operand that would
+                    // shift the real script into the file operands, and an
+                    // unlisted flag may hide another such value.
                     return false;
                 }
             }
@@ -77,6 +100,11 @@ pub(super) fn check_sed_inplace(args: &[String], cwd: &Path, ctx: &AllowCtx<'_>)
         positionals.push(s);
     }
     if skip_next {
+        return false;
+    }
+    if inplace && ctx.tier != super::RoleTier::Actor {
+        // Fixed roles get the plain read-only `sed`; in-place editing and its
+        // backup-file surface stays on the interactive prompt.
         return false;
     }
     if !has_script_flag && let Some(script) = positionals.first().copied() {

@@ -12,7 +12,7 @@ use crate::hook_pi_deny_paths::{
     quoted_deliver_heredoc, resolve_abs, role_vars_stable, seg_has_socket_hint,
 };
 use crate::hook_pi_deny_redirs::{
-    is_fd_dup_target, is_standalone_write_redir, preprocess_redirs, split_fd_op, split_redir,
+    is_dup_for_op, is_standalone_write_redir, preprocess_redirs, split_fd_op, split_redir,
     strip_segment_redirs_with_subst,
 };
 use crate::permit::is_actor;
@@ -220,9 +220,12 @@ fn check_segment(
             prev_write_redir = false;
         }
         let raw_tok = raw.get(i).copied().unwrap_or(true);
+        let (fd, op) = split_fd_op(tok);
         let non_dup_gt_amp = raw_tok
-            && split_fd_op(tok).1 == ">&"
-            && seg.get(i + 1).is_some_and(|next| !is_fd_dup_target(next));
+            && op == ">&"
+            && seg.get(i + 1).is_some_and(|next| {
+                !is_dup_for_op(fd, op, next, raw.get(i + 1).copied().unwrap_or(true))
+            });
         if raw_tok && (is_standalone_write_redir(tok) || non_dup_gt_amp) {
             prev_write_redir = true;
             continue;

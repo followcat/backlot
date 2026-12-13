@@ -9,6 +9,10 @@ use crate::hook_pi_deny_heredocs::{
     split_lc, starts_with_line_cont,
 };
 
+#[path = "hook_pi_deny_dup.rs"]
+mod dup;
+pub(crate) use dup::{has_bare_gt_amp_file_target, is_bare_gt_amp_fd_dup, is_dup_for_op};
+
 pub(super) fn split_fd_op(t: &str) -> (&str, &str) {
     let n = t.len() - t.trim_start_matches(|c: char| c.is_ascii_digit()).len();
     (&t[..n], &t[n..])
@@ -37,7 +41,12 @@ pub(super) fn split_redir(t: &str) -> Option<(bool, &str)> {
         return (!r.is_empty()).then_some((true, r));
     }
     if let Some(r) = stripped.strip_prefix(">&") {
-        return (!r.is_empty() && !is_fd_dup_target(r)).then_some((true, r));
+        let dup = if fd.is_empty() {
+            is_bare_gt_amp_fd_dup(r, true)
+        } else {
+            is_fd_dup_target(r)
+        };
+        return (!r.is_empty() && !dup).then_some((true, r));
     }
     if stripped.starts_with("<&") {
         return None;
@@ -60,11 +69,15 @@ pub(super) fn split_redir(t: &str) -> Option<(bool, &str)> {
 }
 
 /// Strip redirection operators and their targets (plus heredoc specs) from a
-/// lexed segment, returning `(cmd_tokens, here_strings)`.
-pub(super) fn strip_segment_redirs(
+/// lexed segment, returning `(cmd_tokens, here_strings)`. `raw` marks which
+/// tokens were written without any quote or escape: a quoted `'<'` is an
+/// argument, not an operator, so it stays in `cmd_tokens` for the operand
+/// proof.
+pub(super) fn strip_segment_redirs_raw(
     seg: &[String],
+    raw: &[bool],
 ) -> Result<(Vec<String>, Vec<String>), &'static str> {
-    strip_segment_redirs_with_subst(seg, &[], &[], &[])
+    strip_segment_redirs_with_subst(seg, &[], &[], raw)
         .map(|(cmd, here_strings, _, _, _)| (cmd, here_strings))
 }
 
@@ -72,7 +85,7 @@ pub(super) fn strip_segment_redirs(
 /// returned by `strip_segment_redirs_with_subst`.
 pub(super) type StrippedWithSubst = (Vec<String>, Vec<String>, Vec<bool>, Vec<bool>, Vec<bool>);
 
-/// Like `strip_segment_redirs`, but also maps the segment's per-token
+/// Like `strip_segment_redirs_raw`, but also maps the segment's per-token
 /// substitution, assignment and quote/escape flags onto the remaining
 /// command tokens, so callers can refuse a program name the shell
 /// synthesized and never mistake a quoted `'<'` for a redirection operator.
@@ -103,7 +116,7 @@ pub(super) fn strip_segment_redirs_with_subst(
             i += 1;
             continue;
         }
-        let (_, op) = split_fd_op(t);
+        let (fd, op) = split_fd_op(t);
         if op == "<<<" {
             if let Some(hs) = seg.get(i + 1) {
                 here_strings.push(hs.clone());
@@ -122,20 +135,25 @@ pub(super) fn strip_segment_redirs_with_subst(
             i += 1;
             continue;
         }
-        if matches!(op, ">&" | "<&") && seg.get(i + 1).is_some_and(|n| is_fd_dup_target(n)) {
+        if matches!(op, ">&" | "<&")
+            && seg
+                .get(i + 1)
+                .is_some_and(|n| is_dup_for_op(fd, op, n, raw.get(i + 1).copied().unwrap_or(true)))
+        {
             i += 2;
             continue;
         }
-        if op
+        if let Some((base, r)) = op
             .strip_prefix(">&")
-            .or_else(|| op.strip_prefix("<&"))
-            .is_some_and(|r| !r.is_empty() && is_fd_dup_target(r))
+            .map(|r| (">&", r))
+            .or_else(|| op.strip_prefix("<&").map(|r| ("<&", r)))
+            && !r.is_empty()
+            && is_dup_for_op(fd, base, r, true)
         {
             i += 1;
             continue;
         }
         if matches!(op, ">&" | "<&") {
-            let (fd, _) = split_fd_op(t);
             // `>&file` (no fd prefix) redirects both streams to a file; every
             // other non-fd target is an invalid duplication and stays refused.
             if seg.get(i + 1).is_some() {
@@ -466,8 +484,8 @@ fn handle_redir_chars(
         chars.next();
         st.out.push('&');
         // Keep the target a separate token even when quoted or glued:
-        // otherwise the whole `>&"0"` token looks quoted and is not a
-        // redirection to either guard layer any more.
+        // otherwise `>&"0"` looks like one quoted argument and skips the
+        // redirection proof in either guard layer.
         sep_after(&mut st.out, chars.peek());
     } else {
         sep_after(&mut st.out, chars.peek());
