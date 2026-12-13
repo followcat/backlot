@@ -5,7 +5,7 @@ use std::borrow::Cow;
 use std::path::{Component, Path, PathBuf};
 
 use crate::hook_pi_deny_redirs::{
-    is_fd_dup_target, is_standalone_write_redir, split_fd_op, split_redir,
+    is_dup_for_op, is_fd_dup_target, is_standalone_write_redir, split_fd_op, split_redir,
 };
 use crate::permit_cmd::deepest_canonical;
 
@@ -161,7 +161,11 @@ pub(super) fn check_write_redirs(
             let Some(target) = seg.get(i + 1) else {
                 return false;
             };
-            if !is_fd_dup_target(target) && !inside_roots(target, cwd, &ctx.write_roots, ctx) {
+            let (fd, _) = split_fd_op(tok);
+            let target_raw = raw.get(i + 1).copied().unwrap_or(true);
+            if !is_dup_for_op(fd, op, target, target_raw)
+                && !inside_roots(target, cwd, &ctx.write_roots, ctx)
+            {
                 return false;
             }
             i += 2;

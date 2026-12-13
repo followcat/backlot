@@ -81,7 +81,7 @@ fn fixed_short_flag(prog: &str, c: char) -> bool {
         "mkdir" => matches!(c, 'p' | 'm' | 'v'),
         "touch" => matches!(c, 'a' | 'c' | 'm' | 'h' | 'd' | 't' | 'r'),
         "rm" => matches!(c, 'f' | 'i' | 'r' | 'R' | 'v' | 'd' | 'I'),
-        "cp" => matches!(c, 'f' | 'i' | 'n' | 'p' | 'R' | 'r' | 'u' | 'v' | 'L' | 't'),
+        "cp" => matches!(c, 'f' | 'i' | 'n' | 'p' | 'u' | 'v' | 'L' | 't'),
         "mv" => matches!(c, 'f' | 'i' | 'n' | 'u' | 'v' | 't'),
         "mktemp" => matches!(c, 'd' | 'u' | 'q' | 't' | 'p'),
         _ => false,
@@ -112,7 +112,6 @@ fn fixed_long_flag(prog: &str, flag: &str) -> bool {
                 | "--interactive"
                 | "--no-clobber"
                 | "--preserve"
-                | "--recursive"
                 | "--verbose"
                 | "--update"
                 | "--dereference"

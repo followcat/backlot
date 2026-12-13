@@ -12,7 +12,7 @@ use crate::hook_pi_deny_paths::{
     is_env_assign, quoted_deliver_heredoc, resolve_abs, role_vars_stable, seg_has_socket_hint,
 };
 use crate::hook_pi_deny_redirs::{
-    is_fd_dup_target, is_standalone_write_redir, preprocess_redirs, split_fd_op, split_redir,
+    is_dup_for_op, is_standalone_write_redir, preprocess_redirs, split_fd_op, split_redir,
     strip_segment_redirs,
 };
 use crate::permit::is_actor;
@@ -124,8 +124,13 @@ fn check_cmd(cmd: &str, depth: usize, ctx: &DenyCtx<'_>) -> Result<(), &'static 
         }
         check_cmd(nest, depth + 1, ctx)?;
     }
-    for seg in &parsed.segments {
-        check_segment(seg, depth, ctx)?;
+    for (idx, seg) in parsed.segments.iter().enumerate() {
+        check_segment(
+            seg,
+            parsed.raw.get(idx).map(Vec::as_slice).unwrap_or(&[]),
+            depth,
+            ctx,
+        )?;
     }
     for h in &parsed.heredocs {
         check_heredoc(&parsed.segments, &parsed.pipe_ids, cmd, h, depth, ctx)?;
@@ -165,7 +170,12 @@ fn check_heredoc(
     Ok(())
 }
 
-fn check_segment(seg: &[String], depth: usize, ctx: &DenyCtx<'_>) -> Result<(), &'static str> {
+fn check_segment(
+    seg: &[String],
+    raw: &[bool],
+    depth: usize,
+    ctx: &DenyCtx<'_>,
+) -> Result<(), &'static str> {
     let mut prev_write_redir = false;
     for (i, tok) in seg.iter().enumerate() {
         if tok.contains("BACKLOT_") {
@@ -182,8 +192,11 @@ fn check_segment(seg: &[String], depth: usize, ctx: &DenyCtx<'_>) -> Result<(), 
             check_state_target(tok, ctx)?;
             prev_write_redir = false;
         }
-        let non_dup_gt_amp = split_fd_op(tok).1 == ">&"
-            && seg.get(i + 1).is_some_and(|next| !is_fd_dup_target(next));
+        let (fd, op) = split_fd_op(tok);
+        let non_dup_gt_amp = op == ">&"
+            && seg.get(i + 1).is_some_and(|next| {
+                !is_dup_for_op(fd, op, next, raw.get(i + 1).copied().unwrap_or(true))
+            });
         if is_standalone_write_redir(tok) || non_dup_gt_amp {
             prev_write_redir = true;
             continue;

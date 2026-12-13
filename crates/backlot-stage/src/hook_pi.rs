@@ -232,7 +232,10 @@ fn handle_role_mode(
     if crate::guard_shell::line_is_remote_only(cmd) {
         return allow_with_log(args, cmd, eff_cwd, ts_ms, stdout);
     }
-    if let Some((_json, auto_line)) = crate::readonly_hook::decision("pi", payload, env, ts_ms) {
+    let bare_gt_amp_write = crate::hook_pi_deny_redirs::has_bare_gt_amp_file_target(cmd);
+    if !bare_gt_amp_write
+        && let Some((_json, auto_line)) = crate::readonly_hook::decision("pi", payload, env, ts_ms)
+    {
         if let Some(file) = file_arg(args) {
             append(&file, &auto_line);
         }
