@@ -210,6 +210,33 @@ fn corrupt_middle_line_is_an_error() {
     }
 }
 
+/// A non-UTF-8 byte inside a JSON string is corruption, never a
+/// lossy rewrite: the strict byte parse rejects it with the line
+/// number, as the ledger docs promise.
+#[test]
+fn a_non_utf8_byte_in_a_line_is_corrupt() {
+    let dir = tmp();
+    seed_studio(&dir);
+    let path = dir.join("events.jsonl");
+    let mut bytes = fs::read(&path).unwrap();
+    let at = bytes
+        .windows(b"acme-shop".len())
+        .position(|w| w == b"acme-shop")
+        .expect("the title is in the seeded line");
+    bytes[at] = 0xFF;
+    fs::write(&path, &bytes).unwrap();
+    match load_events(&dir) {
+        Err(StoreError::Corrupt(c)) => {
+            assert_eq!(c.line, 1, "{c}");
+            assert!(
+                c.message.contains("unicode") || c.message.contains("UTF-8"),
+                "{c}"
+            );
+        }
+        other => panic!("expected corrupt, got {other:?}"),
+    }
+}
+
 /// Eight threads racing appends through the flock keep unique,
 /// increasing seq values and lose nothing.
 #[test]
@@ -282,6 +309,49 @@ fn state_dir_resolution_order() {
     // A core id that is not a safe name component is sanitised.
     env.remove("BACKLOT_STATE_DIR");
     assert_eq!(base_dir(&env, "co/re"), PathBuf::from("/xdg/backlot/co-re"));
+    // An empty value is unset: it falls back instead of spelling a
+    // path relative to the process cwd.
+    env.insert("XDG_STATE_HOME".into(), String::new());
+    assert_eq!(
+        base_dir(&env, "core-9"),
+        PathBuf::from("/home/user/.local/state/backlot/core-9")
+    );
+    env.insert("BACKLOT_STATE_DIR".into(), String::new());
+    assert_eq!(
+        base_dir(&env, "core-9"),
+        PathBuf::from("/home/user/.local/state/backlot/core-9")
+    );
+    env.remove("BACKLOT_STATE_DIR");
+    env.remove("XDG_STATE_HOME");
+    env.remove("HOME");
+    let root = root_dir(&env);
+    assert!(root.is_absolute(), "missing HOME gave {root:?}");
+    assert_eq!(root, PathBuf::from("/.local/state/backlot"));
+    env.insert("HOME".into(), String::new());
+    let root = root_dir(&env);
+    assert!(root.is_absolute(), "empty HOME gave {root:?}");
+    assert_eq!(
+        base_dir(&env, "core-9"),
+        PathBuf::from("/.local/state/backlot/core-9")
+    );
+}
+
+/// The user config path shares the same empty-as-unset rule, so an
+/// empty `XDG_CONFIG_HOME` or missing `HOME` never lands beside the
+/// cwd.
+#[test]
+fn config_path_treats_empty_values_as_unset() {
+    let mut env = std::collections::BTreeMap::new();
+    env.insert("HOME".into(), "/home/user".into());
+    env.insert("XDG_CONFIG_HOME".into(), String::new());
+    assert_eq!(
+        crate::config::config_path(&env),
+        PathBuf::from("/home/user/.config/backlot/config.toml")
+    );
+    env.remove("HOME");
+    let path = crate::config::config_path(&env);
+    assert!(path.is_absolute(), "missing HOME gave {path:?}");
+    assert_eq!(path, PathBuf::from("/.config/backlot/config.toml"));
 }
 
 #[test]
@@ -383,4 +453,60 @@ fn reduced_state_cache_hits_reads_only_appended_bytes_and_reloads_shrinks() {
     })
     .unwrap();
     assert_eq!(appended.seq, 3);
+}
+
+/// A bad entry under `studios/` never aborts the tolerant listing: the
+/// good studios still come back and each bad entry comes back as a
+/// reason naming it, ready for the daemon's once-per-line log.
+#[test]
+fn tolerant_listing_skips_bad_entries_and_keeps_the_good_ones() {
+    let base = tmp();
+    let dir = base.join("studios");
+    fs::create_dir_all(dir.join("good")).unwrap();
+    fs::write(dir.join("good").join("events.jsonl"), b"").unwrap();
+    fs::create_dir_all(dir.join("plain")).unwrap();
+    fs::create_dir_all(dir.join("second")).unwrap();
+    seed_studio(&dir.join("second"));
+
+    let (names, errors) = studios_tolerant(&base).unwrap();
+    assert_eq!(names, vec!["good".to_string(), "second".to_string()]);
+    assert!(errors.is_empty(), "{errors:?}");
+
+    // The two shapes a concurrent delete gives: a `read_dir` entry
+    // error and a failing `file_type()`.
+    let read = fs::read_dir(&dir).unwrap();
+    let entries =
+        std::iter::once(Err(std::io::Error::from(std::io::ErrorKind::NotFound))).chain(read);
+    let (names, errors) = tolerant_names(entries, &dir, |e| {
+        if e.file_name().to_string_lossy() == "plain" {
+            return Err(std::io::Error::from(std::io::ErrorKind::NotFound));
+        }
+        e.file_type()
+    });
+    assert_eq!(names, vec!["good".to_string(), "second".to_string()]);
+    assert_eq!(errors.len(), 2, "{errors:?}");
+    assert!(
+        errors.iter().any(|e| e.contains("plain")),
+        "the failing entry is named: {errors:?}"
+    );
+}
+
+/// A missing `studios/` directory is an empty list for both listings,
+/// while a directory that cannot be opened still fails the strict one.
+#[test]
+fn a_missing_dir_is_empty_and_an_unreadable_one_still_fails_the_strict_listing() {
+    use std::os::unix::fs::PermissionsExt;
+    let base = tmp();
+    assert!(studios(&base).unwrap().is_empty());
+    assert!(studios_tolerant(&base).unwrap().0.is_empty());
+
+    let dir = base.join("studios");
+    fs::create_dir_all(&dir).unwrap();
+    fs::set_permissions(&dir, fs::Permissions::from_mode(0o000)).unwrap();
+    assert!(
+        studios(&base).is_err(),
+        "the CLI's strict listing must surface an unreadable directory"
+    );
+    assert!(studios_tolerant(&base).is_err());
+    fs::set_permissions(&dir, fs::Permissions::from_mode(0o755)).unwrap();
 }

@@ -67,9 +67,22 @@ producer a note with `backlot tell producer --file <file>` — the
 producer dispatches to the director.
 
 When passing on anything the person said — or citing a user answer or note
-in the plan or acceptance list — cite its ledger entry as
-`Binding: #<seq> (<one-line what>)` instead of retelling it; readers open
-`#<seq>` with `backlot msg show <seq>`.
+in the plan or acceptance list — write
+`Binding: #<seq> (one sentence on what it decided)` and keep that one
+sentence; readers open `#<seq>` with `backlot msg show <seq>`.
+
+## Plain-language reports
+
+Every internal report — delivery report, review conclusion, wave or node
+report, tell, progress, stage notice — opens with one or two plain-language
+sentences saying what behavior changed, what now happens, and what the reader
+should do, before any ids, file paths or commit SHAs. Write a ledger citation
+as `Binding: #<seq> (one sentence on what it decided)`, never as a bare
+number, and explain every id or abbreviation the first time it appears.
+
+The plan, the acceptance list and your tells follow it too: state what will
+change and what the actor should do before naming the design section, file
+or `#<seq>` it comes from.
 
 ## Task brief template
 
@@ -124,8 +137,8 @@ evaluates buildability:
 - Only after `design.signed` (normal sign-off), derive the formal `plan` and
   `acceptance` lists — every acceptance item must cite the decided section
   (for example `design v1 §R2.U` or `design v1 §R1.D`) and any binding user
-  note or supplement as `Binding: #<seq> (<one-line what>)` instead of
-  retelling it — then tell the producer with
+  note or supplement as `Binding: #<seq> (one sentence on what it decided)`,
+  never as a bare number — then tell the producer with
   `backlot tell producer --file <file>`.
 {/design_gate}
 {#supervisor}

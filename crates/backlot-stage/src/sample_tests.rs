@@ -328,7 +328,7 @@ async fn a_prompt_after_an_answered_one_raises_its_own_attention() {
     // The recorded allow answers it: `enter` goes out and the
     // attention clears — the episode is over whatever the screen
     // shows next.
-    approve(&dir, "actor-t1-c1", "director", ApprovalDecision::Allow);
+    approve(&dir, "actor-t1-c1", "user", ApprovalDecision::Allow);
     sample(&stage, &dir, &term, "actor-t1-c1", t0 + 3_000).await;
     assert_eq!(fake.lock().unwrap().keys.as_slice(), ["enter"]);
     assert_eq!(events(&dir, "attention.cleared").len(), 1);
@@ -358,9 +358,9 @@ async fn a_prompt_after_an_answered_one_raises_its_own_attention() {
 }
 
 /// A blocked screen reaching for `BACKLOT_*` — the role asking to
-/// change who it runs as — raises a `needs_user` attention the
-/// director may not answer (S9b): the ledger refuses the
-/// director's `role.approval`, and the user's sends the key.
+/// change who it runs as — raises a `needs_user` attention no role
+/// may answer (S9b, C2B-05): the ledger refuses every role's
+/// `role.approval`, and the user's sends the key.
 #[tokio::test]
 async fn a_prompt_reaching_for_backlot_vars_is_the_users() {
     let dir = tmp();
@@ -449,10 +449,10 @@ async fn a_decision_for_an_old_prompt_sends_nothing_to_the_new_one() {
     sample(&stage, &dir, &term, "actor-t1-c1", t0 + 4_000).await;
     assert_eq!(events(&dir, "attention.raised").len(), 1);
 
-    // The director approves the prompt it was told about — A's. The
+    // The person approves the prompt it was told about — A's. The
     // screen on show is B's: no key goes out, the stale attention
     // clears `prompt changed`, and B raises its own.
-    approve(&dir, "actor-t1-c1", "director", ApprovalDecision::Allow);
+    approve(&dir, "actor-t1-c1", "user", ApprovalDecision::Allow);
     sample(&stage, &dir, &term, "actor-t1-c1", t0 + 5_000).await;
     assert_eq!(fake.lock().unwrap().keys.as_slice(), Vec::<String>::new());
     let cleared = events(&dir, "attention.cleared");
@@ -477,7 +477,7 @@ async fn a_decision_for_an_old_prompt_sends_nothing_to_the_new_one() {
     assert_eq!(open_attentions(&state, "actor-t1-c1"), 1);
 
     // B's own approval then sends the key — against B's block.
-    approve(&dir, "actor-t1-c1", "director", ApprovalDecision::Allow);
+    approve(&dir, "actor-t1-c1", "user", ApprovalDecision::Allow);
     sample(&stage, &dir, &term, "actor-t1-c1", t0 + 6_000).await;
     assert_eq!(fake.lock().unwrap().keys.as_slice(), ["enter"]);
     assert_eq!(events(&dir, "attention.cleared").len(), 2);
@@ -485,8 +485,8 @@ async fn a_decision_for_an_old_prompt_sends_nothing_to_the_new_one() {
 
 /// The same race where B's prompt text reaches for `BACKLOT_*`: the
 /// fresh attention computes `needs_user` on B's screen — A's
-/// unflagged attention does not shield it — and the ledger refuses
-/// the director's approve on it.
+/// unflagged attention does not shield it — and no role's approval
+/// may answer it.
 #[tokio::test]
 async fn a_replaced_prompt_recomputes_needs_user() {
     let dir = tmp();
@@ -506,7 +506,7 @@ async fn a_replaced_prompt_recomputes_needs_user() {
     fake.lock().unwrap().screen =
         screen("fake-work: blocked\nfake-prompt: BACKLOT_ROLE=director backlot review --task t1\n");
     sample(&stage, &dir, &term, "actor-t1-c1", t0 + 4_000).await;
-    approve(&dir, "actor-t1-c1", "director", ApprovalDecision::Allow);
+    approve(&dir, "actor-t1-c1", "user", ApprovalDecision::Allow);
     sample(&stage, &dir, &term, "actor-t1-c1", t0 + 5_000).await;
     assert_eq!(fake.lock().unwrap().keys.as_slice(), Vec::<String>::new());
 
@@ -600,8 +600,8 @@ async fn a_prompts_flag_comes_from_its_own_block() {
 /// S12d: a raise bound to a `PermissionRequest` signal needs no
 /// readable prompt block — the decision binds to the request, so a
 /// screen that has not painted the picker yet raises unflagged (the
-/// `real_stage_hooks` regression: the signal's raise flagged
-/// `needs_user` and the director's approve was refused).
+/// `real_stage_hooks` regression: the signal's raise was wrongly flagged
+/// `needs_user` while the prompt itself was the person's to answer).
 #[tokio::test]
 async fn a_signal_bound_prompt_needs_no_screen_block() {
     let dir = tmp();
@@ -766,6 +766,182 @@ async fn a_grant_covered_prompt_autoanswers_instead_of_raising() {
     .expect("replacement-prompt second sample timed out");
     assert!(fake.lock().unwrap().keys.is_empty());
     assert_eq!(events(&dir, "permit.used").len(), 1);
+}
+
+/// C2B-02: the auto-answer path must respect `needs_user`. A
+/// remembered `cat` grant covers the command, yet a prompt reaching
+/// for a secret path, an `ENV_REACHES` shape, or a non-actor role is
+/// the user's: the ownership predicates run before the grant, so no
+/// key goes out and the raise flags `needs_user`. The same grant on
+/// a plain `cat file` still auto-answers.
+#[tokio::test]
+async fn a_grant_never_autoanswers_a_user_owned_prompt() {
+    let dir = tmp();
+    studio(&dir);
+    running_task(&dir);
+    for (role, session, actor) in [
+        ("actor-t1-c1", "fake-t1", Some(actor())),
+        ("writer", "fake-writer", Some(actor())),
+    ] {
+        store::append(&dir, |_, _| {
+            Ok::<_, std::convert::Infallible>(Pending {
+                event: NewEvent::new(
+                    EventBy::role("stage"),
+                    EventKind::RoleStarted {
+                        role: role.into(),
+                        terminal: Some(format!("bl-acme-shop-{role}")),
+                        actor: actor.clone(),
+                        session_id: Some(session.into()),
+                        reason: None,
+                        prompt_hash: None,
+                    },
+                ),
+                files: Vec::new(),
+            })
+        })
+        .unwrap();
+    }
+    // The wide `cat` grant the finding names, reaching every role.
+    store::append(&dir, |_, _| {
+        Ok::<_, std::convert::Infallible>(Pending {
+            event: NewEvent::new(
+                EventBy::role("user"),
+                EventKind::PermitGranted {
+                    id: "p90".into(),
+                    scope: backlot_model::event::PermitScope::Studio,
+                    role: None,
+                    permit_kind: backlot_model::event::PermitKind::Shell,
+                    rule: "cat".into(),
+                    outward: false,
+                    from: 1,
+                    runner: "claude".into(),
+                },
+            ),
+            files: Vec::new(),
+        })
+    })
+    .unwrap();
+
+    let (stage, fake) = stage().await;
+    let t0 = now_ms();
+    let screen_for = |command: &str| {
+        format!(
+            "compact\n────────────────────────────────────────\n Bash command\n╌╌╌╌╌╌\n {command}\n╌╌╌╌╌╌\n Do you want to proceed?\n ❯ 1. Yes\n  2. Yes, and don't ask again\n  3. No\n"
+        )
+    };
+    let set_prompt = |role: &str, session: &str, ts_ms: u64, command: &str| {
+        let sig_dir = dir.join("roles").join(role);
+        fs::create_dir_all(&sig_dir).unwrap();
+        fs::write(
+            sig_dir.join("signals.jsonl"),
+            format!(
+                "{{\"ts_ms\":{ts_ms},\"session_id\":\"{session}\",\"event\":\"PermissionRequest\",\"tool_name\":\"Bash\",\"tool_input\":{{\"command\":\"{command}\"}}}}\n"
+            ),
+        )
+        .unwrap();
+        fake.lock().unwrap().screen = screen_for(command);
+    };
+
+    // A secret path covered by `cat` is the user's: no key, and the
+    // attention says so.
+    set_prompt("actor-t1-c1", "fake-t1", 1, "cat /home/user/.ssh/id_rsa");
+    sample_runner(&stage, &dir, &term(), "actor-t1-c1", "claude", t0).await;
+    sample_runner(&stage, &dir, &term(), "actor-t1-c1", "claude", t0 + 2_000).await;
+    assert!(
+        fake.lock().unwrap().keys.is_empty(),
+        "the grant auto-answered a secret prompt: {:?}",
+        fake.lock().unwrap().keys
+    );
+    let raised = events(&dir, "attention.raised");
+    assert_eq!(raised.len(), 1, "the secret prompt raised no attention");
+    match &raised[0].kind {
+        EventKind::AttentionRaised {
+            needs_user, detail, ..
+        } => {
+            assert!(*needs_user, "the secret prompt did not flag needs_user");
+            assert!(detail.contains("needs the user"), "{detail}");
+        }
+        _ => unreachable!(),
+    }
+    assert!(events(&dir, "permit.used").is_empty());
+    // The user still answers it, and their key goes out.
+    approve(&dir, "actor-t1-c1", "user", ApprovalDecision::Allow);
+    sample_runner(&stage, &dir, &term(), "actor-t1-c1", "claude", t0 + 3_000).await;
+    assert_eq!(fake.lock().unwrap().keys.as_slice(), ["enter"]);
+    fake.lock().unwrap().keys.clear();
+
+    // An `ENV_REACHES` shape is the user's too.
+    set_prompt("actor-t1-c1", "fake-t1", 2, "cat BACKLOT_FILE");
+    sample_runner(&stage, &dir, &term(), "actor-t1-c1", "claude", t0 + 4_000).await;
+    sample_runner(&stage, &dir, &term(), "actor-t1-c1", "claude", t0 + 6_000).await;
+    assert!(
+        fake.lock().unwrap().keys.is_empty(),
+        "the grant auto-answered an ENV_REACHES prompt: {:?}",
+        fake.lock().unwrap().keys
+    );
+    let raised = events(&dir, "attention.raised");
+    assert_eq!(
+        raised.len(),
+        2,
+        "the ENV_REACHES prompt raised no attention"
+    );
+    match &raised[1].kind {
+        EventKind::AttentionRaised { needs_user, .. } => {
+            assert!(
+                *needs_user,
+                "the ENV_REACHES prompt did not flag needs_user"
+            )
+        }
+        _ => unreachable!(),
+    }
+    approve(&dir, "actor-t1-c1", "user", ApprovalDecision::Allow);
+    sample_runner(&stage, &dir, &term(), "actor-t1-c1", "claude", t0 + 7_000).await;
+    assert_eq!(fake.lock().unwrap().keys.as_slice(), ["enter"]);
+    fake.lock().unwrap().keys.clear();
+
+    // A non-actor role is always the user's, even on a plain command.
+    set_prompt("writer", "fake-writer", 3, "cat notes.txt");
+    let mut writer_term = term();
+    writer_term.name = "bl-acme-shop-writer".into();
+    sample_runner(&stage, &dir, &writer_term, "writer", "claude", t0 + 8_000).await;
+    sample_runner(&stage, &dir, &writer_term, "writer", "claude", t0 + 10_000).await;
+    assert!(
+        fake.lock().unwrap().keys.is_empty(),
+        "the grant auto-answered a non-actor role: {:?}",
+        fake.lock().unwrap().keys
+    );
+    let raised = events(&dir, "attention.raised");
+    assert_eq!(raised.len(), 3, "the non-actor prompt raised no attention");
+    match &raised[2].kind {
+        EventKind::AttentionRaised {
+            role, needs_user, ..
+        } => {
+            assert_eq!(role, "writer");
+            assert!(*needs_user, "a non-actor prompt did not flag needs_user");
+        }
+        _ => unreachable!(),
+    }
+    approve(&dir, "writer", "user", ApprovalDecision::Allow);
+    sample_runner(&stage, &dir, &writer_term, "writer", "claude", t0 + 11_000).await;
+    assert_eq!(fake.lock().unwrap().keys.as_slice(), ["enter"]);
+    fake.lock().unwrap().keys.clear();
+
+    // The paired control: the same grant on a plain actor command
+    // still auto-answers and records the use.
+    set_prompt("actor-t1-c1", "fake-t1", 4, "cat notes.txt");
+    sample_runner(&stage, &dir, &term(), "actor-t1-c1", "claude", t0 + 12_000).await;
+    sample_runner(&stage, &dir, &term(), "actor-t1-c1", "claude", t0 + 14_000).await;
+    assert_eq!(fake.lock().unwrap().keys.as_slice(), ["enter"]);
+    assert_eq!(events(&dir, "attention.raised").len(), 3);
+    let used = events(&dir, "permit.used");
+    assert_eq!(used.len(), 1, "the control recorded no permit use");
+    match &used[0].kind {
+        EventKind::PermitUsed { grants, role } => {
+            assert_eq!(grants, &vec!["p90".to_string()]);
+            assert_eq!(role, "actor-t1-c1");
+        }
+        _ => unreachable!(),
+    }
 }
 
 /// A cmd role on a 21-column terminal still raises `permission
@@ -2235,7 +2411,7 @@ async fn pi_permission_working_status_with_stale_dialog_blocks_keys_and_clears()
 
     // Approval lands while OSC 7501 turns back to `working` over a stale screen dialog:
     // zero keys must be sent and the stale attention clears.
-    approve(&dir, "actor-t1-c1", "director", ApprovalDecision::Allow);
+    approve(&dir, "actor-t1-c1", "user", ApprovalDecision::Allow);
     tm.status = Some(hc_proto::terminal::Status {
         state: "working".into(),
         ..Default::default()
@@ -2335,7 +2511,7 @@ async fn pi_permission_blocked_question_and_none_status_behavior() {
             .count(),
         1
     );
-    approve(&dir, "actor-t1-c1", "director", ApprovalDecision::Allow);
+    approve(&dir, "actor-t1-c1", "user", ApprovalDecision::Allow);
     fake.lock().unwrap().screen = pi_panel("cargo build", false);
     sample_runner(&stage, &dir, &tm, "actor-t1-c1", "pi", t0 + 9_000).await;
     assert!(fake.lock().unwrap().keys.is_empty());
@@ -2379,7 +2555,7 @@ async fn pi_permission_blocked_permission_dispatches_allow_and_deny() {
     sample_runner(&stage, &dir, &tm, "actor-t1-c1", "pi", t0 + 2_000).await;
     assert_eq!(events(&dir, "attention.raised").len(), 1);
 
-    approve(&dir, "actor-t1-c1", "director", ApprovalDecision::Allow);
+    approve(&dir, "actor-t1-c1", "user", ApprovalDecision::Allow);
     sample_runner(&stage, &dir, &tm, "actor-t1-c1", "pi", t0 + 3_000).await;
     assert_eq!(fake.lock().unwrap().keys.as_slice(), ["enter"]);
 
@@ -2404,7 +2580,7 @@ async fn pi_permission_blocked_permission_dispatches_allow_and_deny() {
     sample_runner(&stage, &dir, &tm, "actor-t1-c1", "pi", t0 + 7_000).await;
     assert_eq!(events(&dir, "attention.raised").len(), 2);
 
-    approve(&dir, "actor-t1-c1", "director", ApprovalDecision::Deny);
+    approve(&dir, "actor-t1-c1", "user", ApprovalDecision::Deny);
     sample_runner(&stage, &dir, &tm, "actor-t1-c1", "pi", t0 + 8_000).await;
     assert_eq!(fake.lock().unwrap().keys.as_slice(), ["esc"]);
 }

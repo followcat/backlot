@@ -71,6 +71,7 @@ impl AttentionClass {
             | "machine backlot mismatch"
             | "over budget"
             | "owed"
+            | "restart capped"
             | "auth error" => AttentionClass::NeedsYou,
             "permission prompt"
             | "agent error"

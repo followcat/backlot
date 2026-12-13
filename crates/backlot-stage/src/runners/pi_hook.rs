@@ -7,6 +7,8 @@ use backlot_model::event::CheckDecl;
 
 use super::cline_hook::{Spec, script as cline_script, script_readonly as cline_script_readonly};
 use super::cline_hook_awk::SEGMENTS;
+use super::policy::RoleGrants;
+use super::profile::Profile;
 
 const RUN_START: &str = "if [ \"$name\" = run_commands ]; then\n";
 const RUN_END: &str = "if [ \"$name\" = read_files ]; then\n";
@@ -83,26 +85,34 @@ fi
 /// Allowed shell rule prefixes for `pi-hook.sh`: omits `native_read_only()`
 /// because read-only shell commands are classified by `backlot hook pi`.
 pub(crate) fn allow_commands_for(role: &str, checks: &[CheckDecl], readonly: bool) -> Vec<String> {
-    if role == "hollywood" {
-        return super::claude::hollywood_commands()
-            .iter()
-            .map(|c| (*c).to_string())
-            .collect();
+    let profile = if readonly {
+        Profile::Readonly
+    } else {
+        Profile::Standard
+    };
+    render_allow_commands(&RoleGrants::for_role(role, checks, profile))
+}
+
+/// Render the grants as the bare strings `pi-hook.sh` embeds. The
+/// shared read-only set is deliberately absent: read-only shell
+/// commands are classified by `backlot hook pi` instead.
+pub(crate) fn render_allow_commands(grants: &RoleGrants) -> Vec<String> {
+    if let Some(commands) = grants.hollywood {
+        return commands.iter().map(|c| (*c).to_string()).collect();
     }
-    let mut cmds = vec!["backlot".to_string()];
-    let is_actor = crate::permit::is_actor(role);
-    if is_actor && !readonly {
-        cmds.push("git add".to_string());
-        cmds.push("git commit".to_string());
+    let mut cmds: Vec<String> = Vec::new();
+    if grants.backlot {
+        cmds.push("backlot".to_string());
     }
-    if role == "director" {
-        cmds.push("git merge".to_string());
+    for cmd in &grants.actor_writes {
+        cmds.push(cmd.to_string());
     }
-    if (is_actor && !readonly) || role == "director" {
-        for c in checks {
-            if !c.run.trim().is_empty() && !c.run.contains(['\'', '"', '\n', '\r']) {
-                cmds.push(c.run.clone());
-            }
+    if let Some(merge) = grants.director_merge {
+        cmds.push(merge.to_string());
+    }
+    for check in &grants.checks {
+        if !check.trim().is_empty() && !check.contains(['\'', '"', '\n', '\r']) {
+            cmds.push(check.clone());
         }
     }
     cmds

@@ -1191,8 +1191,8 @@ fn person_facing_messages_carry_findings_and_a_recommendation() {
     }
     let director = template(RoleKind::Director);
     assert!(
-        director.contains("opens with what was found"),
-        "director.md reports without findings first"
+        director.contains("opens in plain language with what changed"),
+        "director.md reports without a plain-language opening"
     );
     assert!(
         director.contains("Check a delivery report's\n  claims against the diff"),
@@ -1589,18 +1589,22 @@ fn prompts_carry_binding_seq_rules_and_msg_show() {
         )
         .unwrap();
         let director_text = fs::read_to_string(&director_file).unwrap();
+        let director_flat = director_text
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ");
         assert!(
             director_text.contains("`backlot msg show <seq>`"),
             "director misses msg show ({gate:?})"
         );
         assert!(
-            director_text.contains("Binding: #<seq>")
-                && director_text.contains("instead of retelling")
-                && director_text.contains("person's answers")
-                && director_text.contains("producer's supplements")
-                && director_text.contains("signed design")
-                && director_text.contains("findings")
-                && director_text.contains("only one line"),
+            director_flat.contains("Binding: #<seq>")
+                && director_flat.contains("one sentence on what it decided")
+                && director_flat.contains("the person's answers")
+                && director_flat.contains("producer's supplements")
+                && director_flat.contains("signed design")
+                && director_flat.contains("findings")
+                && director_flat.contains("never as a bare number"),
             "director misses Binding seq rule ({gate:?}):\n{director_text}"
         );
 
@@ -1675,7 +1679,7 @@ fn state_with_gate(design_gate: backlot_model::event::DesignGate) -> StudioState
 #[test]
 fn actor_template_and_render_stay_byte_identical_across_design_gates() {
     let raw = template(RoleKind::Actor);
-    assert_eq!(raw.len(), 8337, "actor.md size drifted");
+    assert_eq!(raw.len(), 8962, "actor.md size drifted");
     assert!(raw.contains(
         "Before `backlot deliver --report <file>` — especially after your session compacted — re-read `{acceptance}` and open again every `Binding: #<seq>` whose exact rule you rely on."
     ));
@@ -1786,19 +1790,19 @@ fn design_gate_off_omits_design_section_byte_identically() {
         (
             RoleKind::Producer,
             "producer",
-            11494usize,
+            12155usize,
             "`--false-positive` when the stop was a false alarm).\n",
         ),
         (
             RoleKind::Writer,
             "writer",
-            5327usize,
+            5987usize,
             "(`backlot tell user --text <note> --note`).\n",
         ),
         (
             RoleKind::Director,
             "director",
-            14021usize,
+            14772usize,
             "`--false-positive` if the alarm was false).\n",
         ),
     ] {
@@ -2498,6 +2502,26 @@ fn director_prompt_advises_instead_of_approving_prompts() {
     assert!(section.contains("never open a free-form ask"), "{section}");
 }
 
+/// W0-S1: a passing audit report must be substantive, and readonly auditors
+/// learn that `--report -` stdin needs no file write so a refused write never
+/// becomes a placeholder.
+#[test]
+fn supervisor_audit_prompt_requires_a_substantive_pass_report() {
+    let audit = include_str!("../prompts/supervisor_audit.md");
+    for want in [
+        "A `pass` report must be substantive",
+        "the behavior you verified",
+        "hunks you read",
+        "tests/checks you inspected",
+        "one-word, empty or placeholder",
+        "`probe` is refused by `backlot verdict`",
+        "`--report -` reads the body from",
+        "A cancelled editor or a refused `touch` is not a reason to submit",
+    ] {
+        assert!(audit.contains(want), "supervisor_audit.md misses `{want}`");
+    }
+}
+
 /// S7-1b A+B prompt and skill rules: supervisor audit evidence/sampling,
 /// director `d >= 2` delta review & no polling, actor linear rework commits,
 /// matching SKILL.md summary, and no unshipped CLI flags.
@@ -2623,5 +2647,47 @@ fn s7_5b_prompts_and_skill_document_accept_with_follow_ups() {
     }
     for want in ["Accept with follow-ups", "final acceptance"] {
         assert!(skill.contains(want), "SKILL.md misses {want}");
+    }
+}
+
+/// AD-10 / W0-M1: all five role prompts carry the same plain-language
+/// reporting rule, and the two number-first rules are gone.
+#[test]
+fn plain_language_reports_rule_is_in_every_role_prompt() {
+    // `prompts.rs` includes these files through the five private role
+    // constants (`PRODUCER`, `DIRECTOR`, `WRITER`, `SUPERVISOR`, `ACTOR`);
+    // the constants are module-private, so read the same files here.
+    let prompts = [
+        ("producer.md", include_str!("../prompts/producer.md")),
+        ("director.md", include_str!("../prompts/director.md")),
+        ("writer.md", include_str!("../prompts/writer.md")),
+        ("supervisor.md", include_str!("../prompts/supervisor.md")),
+        ("actor.md", include_str!("../prompts/actor.md")),
+    ];
+    const RULE: &str = concat!(
+        "Every internal report — delivery report, review conclusion, wave or node ",
+        "report, tell, progress, stage notice — opens with one or two plain-language ",
+        "sentences saying what behavior changed, what now happens, and what the reader ",
+        "should do, before any ids, file paths or commit SHAs. Write a ledger citation ",
+        "as `Binding: #<seq> (one sentence on what it decided)`, never as a bare ",
+        "number, and explain every id or abbreviation the first time it appears."
+    );
+    for (name, prompt) in prompts {
+        let flat = prompt.split_whitespace().collect::<Vec<_>>().join(" ");
+        assert!(
+            flat.contains(RULE),
+            "{name} misses the shared plain-language report rule"
+        );
+        assert!(
+            !flat.contains("(<one-line what>)"),
+            "{name} still cites a ledger entry as a bare number"
+        );
+        for old in [
+            "`Binding: #<seq> (<one-line what>)` instead of retelling it",
+            "`Binding: #<seq> (<one-line what>)` instead of retelling them",
+            "A report or a blocked review opens with what was found (with its numbers)",
+        ] {
+            assert!(!flat.contains(old), "{name} still carries `{old}`");
+        }
     }
 }

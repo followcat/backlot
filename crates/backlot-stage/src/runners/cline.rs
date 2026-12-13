@@ -21,9 +21,10 @@ use std::path::{Path, PathBuf};
 
 use backlot_model::ActorIdentity;
 use backlot_model::event::CheckDecl;
-use backlot_model::state::actor_task;
 
 use super::cline_hook::{self, Spec};
+use super::policy::RoleGrants;
+use super::profile::Profile;
 use super::{Launch, LaunchCtx, PlanError, Prep, Session, predates_start};
 
 /// The attention reason a failed `prepare` raises.
@@ -225,36 +226,45 @@ pub fn allow_commands(role: &str, checks: &[CheckDecl]) -> Vec<String> {
 }
 
 pub(crate) fn allow_commands_for(role: &str, checks: &[CheckDecl], readonly: bool) -> Vec<String> {
+    let profile = if readonly {
+        Profile::Readonly
+    } else {
+        Profile::Standard
+    };
+    render_allow_commands(&RoleGrants::for_role(role, checks, profile))
+}
+
+/// Render the grants as the bare quoted shell strings cline's hook
+/// matches. A rule a single-quoted shell string cannot hold — one with
+/// a quote or a newline — is dropped rather than mangled.
+pub(crate) fn render_allow_commands(grants: &RoleGrants) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     let add = |out: &mut Vec<String>, c: &str| {
         if !c.is_empty() && !c.contains(['\'', '\n']) {
             out.push(c.to_string());
         }
     };
-    if role == "hollywood" {
+    if let Some(commands) = grants.hollywood {
         // D17a: exactly the overseer's set.
-        for cmd in super::claude::hollywood_commands() {
+        for cmd in commands {
             add(&mut out, cmd);
         }
         return out;
     }
-    add(&mut out, "backlot");
-    for cmd in super::native_read_only() {
+    if grants.backlot {
+        add(&mut out, "backlot");
+    }
+    for cmd in &grants.read_only {
         add(&mut out, cmd);
     }
-    let is_actor = actor_task(role).is_some();
-    if is_actor && !readonly {
-        for cmd in ["git add", "git commit"] {
-            add(&mut out, cmd);
-        }
+    for cmd in &grants.actor_writes {
+        add(&mut out, cmd);
     }
-    if role == "director" {
-        add(&mut out, "git merge");
+    if let Some(merge) = grants.director_merge {
+        add(&mut out, merge);
     }
-    if is_actor || role == "director" {
-        for check in checks {
-            add(&mut out, &check.run);
-        }
+    for check in &grants.checks {
+        add(&mut out, check);
     }
     out
 }
@@ -309,11 +319,8 @@ pub(crate) fn prepare_with(
 }
 
 pub fn plan(identity: &ActorIdentity, ctx: &LaunchCtx) -> Result<Launch, PlanError> {
-    let readonly = match identity.permission_profile.as_str() {
-        "standard" | "worktree" => false,
-        "readonly" => true,
-        other => return Err(PlanError::profile(other)),
-    };
+    let profile = Profile::parse(&identity.permission_profile)?;
+    let readonly = profile.is_readonly();
     let provider = provider(&identity.model).ok_or_else(|| PlanError {
         reason: MODEL_NOT_SUPPORTED,
         detail: format!(

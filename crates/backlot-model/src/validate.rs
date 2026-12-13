@@ -89,6 +89,74 @@ fn check_causes(findings: &[Finding]) -> Result<(), Refusal> {
     }
 }
 
+/// Minimum words in a passing supervision report. Real audit prose names
+/// several diff hunks, checks and behaviors and clears this comfortably;
+/// a token or one-line reply does not.
+pub const AUDIT_PASS_MIN_WORDS: usize = 16;
+
+/// Minimum bytes in a passing supervision report: a long run of punctuation
+/// can pass the word count without saying anything.
+pub const AUDIT_PASS_MIN_BYTES: usize = 96;
+
+/// Bodies a supervision actor has historically submitted in place of an
+/// audit. Matching is exact after trimming and lowercasing, so ordinary
+/// prose containing one of these words is not refused.
+const AUDIT_PLACEHOLDER_BODIES: &[&str] = &[
+    "probe",
+    "placeholder",
+    "todo",
+    "tbd",
+    "n/a",
+    "na",
+    "none",
+    "ok",
+    "okay",
+    "done",
+    "pass",
+    "lgtm",
+    "looks good",
+];
+
+const AUDIT_PASS_REPORT_GUIDANCE: &str =
+    "name the diffs you read, the tests/checks you inspected, and the behavior you verified";
+
+/// Refuse a `pass` audit body that cannot carry an audit: empty, a known
+/// placeholder, or below the word/byte floor. Pure so append-time validation
+/// and the `backlot verdict` subcommand share one predicate.
+pub fn audit_pass_report_refusal(body: &str) -> Option<Refusal> {
+    let trimmed = body.trim();
+    if trimmed.is_empty() {
+        return Some(Refusal::SupervisionRefused(format!(
+            "audit pass report is empty; {AUDIT_PASS_REPORT_GUIDANCE}"
+        )));
+    }
+    let lower = trimmed.to_lowercase();
+    if AUDIT_PLACEHOLDER_BODIES.contains(&lower.as_str()) {
+        return Some(Refusal::SupervisionRefused(format!(
+            "audit pass report is only the placeholder '{trimmed}'; {AUDIT_PASS_REPORT_GUIDANCE}"
+        )));
+    }
+    let words = trimmed.split_whitespace().count();
+    let bytes = trimmed.len();
+    if words < AUDIT_PASS_MIN_WORDS || bytes < AUDIT_PASS_MIN_BYTES {
+        return Some(Refusal::SupervisionRefused(format!(
+            "audit pass report is too short ({words} words, {bytes} bytes; minimum is \
+             {AUDIT_PASS_MIN_WORDS} words and {AUDIT_PASS_MIN_BYTES} bytes); \
+             {AUDIT_PASS_REPORT_GUIDANCE}"
+        )));
+    }
+    None
+}
+
+/// `supervision.verdict` records the archived path under `reports/`, not the
+/// prose itself: `backlot verdict` copies the body there and stores the
+/// reference. The body is guarded before it is appended; an inline report
+/// (a hand-built event or a test) is still checked here.
+fn audit_report_is_archive_reference(report: &str) -> bool {
+    let path = report.trim();
+    path.starts_with("reports/") && path.ends_with(".md") && !path.chars().any(char::is_whitespace)
+}
+
 /// Two role keys resolve to one terminal name when both are actors on
 /// the same task — a recast reuses `bl-<studio>-<task>`. Any other
 /// pairing produces different names.
@@ -1437,9 +1505,15 @@ pub fn validate(state: &StudioState, new: &NewEvent) -> Result<(), Refusal> {
                 });
             }
             if report.trim().is_empty() {
-                return Err(Refusal::SupervisionRefused(
-                    "audit verdict report is empty".into(),
-                ));
+                return Err(Refusal::SupervisionRefused(format!(
+                    "audit verdict report is empty; {AUDIT_PASS_REPORT_GUIDANCE}"
+                )));
+            }
+            if *verdict == crate::event::AuditVerdict::Pass
+                && !audit_report_is_archive_reference(report)
+                && let Some(refusal) = audit_pass_report_refusal(report)
+            {
+                return Err(refusal);
             }
             if *verdict == crate::event::AuditVerdict::ChangesRequested
                 && !findings.iter().any(|f| f.has_valid_evidence())

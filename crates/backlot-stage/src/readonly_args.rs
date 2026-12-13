@@ -317,17 +317,8 @@ fn check_shell_syntax_check(
     check_path(file, cwd, roots, home)
 }
 
-pub(crate) fn check_program(
-    words: &[String],
-    cwd: &Path,
-    roots: &[PathBuf],
-    home: Option<&Path>,
-) -> Result<(), &'static str> {
-    let prog = words[0].as_str();
-    if prog.is_empty() || prog.contains(['/', '\\']) {
-        return Err("the program word is not a bare name");
-    }
-    if !matches!(
+pub(crate) fn is_readonly_program(prog: &str) -> bool {
+    matches!(
         prog,
         "ls" | "cat"
             | "head"
@@ -365,7 +356,20 @@ pub(crate) fn check_program(
             | "ps"
             | "tar"
             | "git"
-    ) {
+    )
+}
+
+pub(crate) fn check_program(
+    words: &[String],
+    cwd: &Path,
+    roots: &[PathBuf],
+    home: Option<&Path>,
+) -> Result<(), &'static str> {
+    let prog = words[0].as_str();
+    if prog.is_empty() || prog.contains(['/', '\\']) {
+        return Err("the program word is not a bare name");
+    }
+    if !is_readonly_program(prog) {
         return Err("program is not in the read-only set");
     }
     let args = &words[1..];

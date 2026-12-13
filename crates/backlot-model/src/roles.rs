@@ -15,6 +15,8 @@
 //! - `task.delivered` from anyone who is not that task's current
 //!   actor is the user's alone — producer and director do not
 //!   deliver.
+//! - Answering a role's permission prompt (`role.approval`) is the
+//!   user's alone (C2B-05) — no producer or director answers it.
 
 use crate::design::DesignSlot;
 use crate::event::{EventKind, NewEvent, TaskStateChange};
@@ -95,6 +97,16 @@ pub fn check(state: &StudioState, new: &NewEvent) -> Result<(), Refusal> {
         };
     }
     if let EventKind::PermitGranted { .. } | EventKind::PermitRevoked { .. } = &new.kind {
+        return if role == "user" {
+            Ok(())
+        } else {
+            Err(cannot(role, "the user"))
+        };
+    }
+    // Answering any role's permission prompt is the person's alone
+    // (C2B-05): the once-only and scoped approve paths share this rule,
+    // so no producer or director records `role.approval`.
+    if let EventKind::RoleApproval { .. } = &new.kind {
         return if role == "user" {
             Ok(())
         } else {
@@ -447,11 +459,11 @@ fn who_can(kind: &EventKind) -> &'static str {
         | EventKind::SupervisionSkipped { .. } => "the stage",
         EventKind::AskAcknowledged { .. } => "the user",
         EventKind::PermitGranted { .. } | EventKind::PermitRevoked { .. } => "the user",
+        EventKind::RoleApproval { .. } => "the user",
         EventKind::PermitUsed { .. } => "the stage",
         EventKind::RoleReopen { .. }
         | EventKind::RoleRelease { .. }
         | EventKind::RoleRestart { .. }
-        | EventKind::RoleApproval { .. }
         | EventKind::TaskPriority { .. } => "the user or the director",
         EventKind::RoleRecast { .. } => "the user",
         EventKind::ReqVersion { .. } => "the producer or the user",

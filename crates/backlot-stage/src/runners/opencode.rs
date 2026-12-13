@@ -9,6 +9,7 @@ use std::collections::BTreeMap;
 
 use backlot_model::ActorIdentity;
 
+use super::profile::Profile;
 use super::{Launch, LaunchCtx, PlanError, Session, random_16};
 
 /// `ses_` plus 16 random bytes as hex.
@@ -49,11 +50,8 @@ pub const MODELS: &[&str] = &[
 ];
 
 pub fn plan(identity: &ActorIdentity, ctx: &LaunchCtx) -> Result<Launch, PlanError> {
-    let readonly = match identity.permission_profile.as_str() {
-        "standard" | "worktree" => false,
-        "readonly" => true,
-        other => return Err(PlanError::profile(other)),
-    };
+    let profile = Profile::parse(&identity.permission_profile)?;
+    let readonly = profile.is_readonly();
     let session = ctx
         .resume
         .map(str::to_string)

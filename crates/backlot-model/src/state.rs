@@ -439,6 +439,24 @@ impl Task {
         !self.status.is_terminal() && self.requirement_version < current
     }
 
+    /// Whether this task is work the design signed at `signed_seq`
+    /// (for `design_version`) still owes.
+    ///
+    /// A task created after the sign — or pinned to the signed version
+    /// — counts, except for automated work the sign itself did not
+    /// ask for: a stage-created supervision audit (`audit_for`, with
+    /// `task_kind == "audit"` and `created_by == "stage"` as the
+    /// fallback) and a cross-version auto follow-up (`follow_up_for`
+    /// pinned behind `design_version`). A formal audit the person or
+    /// director created and a follow-up pinned to the signed version
+    /// still count.
+    pub fn counts_as_post_sign_work(&self, signed_seq: u64, design_version: u32) -> bool {
+        (self.created_seq > signed_seq || self.requirement_version == design_version)
+            && self.audit_for.is_none()
+            && !(self.task_kind == "audit" && self.created_by == "stage")
+            && !(self.follow_up_for.is_some() && self.requirement_version < design_version)
+    }
+
     pub fn review_of(&self, delivery: u32) -> Option<&ReviewRecord> {
         self.reviews.iter().find(|r| r.delivery == delivery)
     }

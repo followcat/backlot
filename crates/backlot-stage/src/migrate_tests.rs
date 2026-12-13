@@ -9,6 +9,7 @@ use backlot_model::event::{EventBy, EventKind, NewEvent};
 use backlot_model::testkit::actor;
 
 use crate::cli_testkit::{ok, refused, scratch, usage};
+use crate::fsutil;
 use crate::store::{self, Pending};
 
 /// Append one `kind` event to `dir`'s ledger.
@@ -78,6 +79,87 @@ fn a_legacy_log_migrates_with_a_backup_and_equal_state() {
     assert_eq!(fs::read(&bak).unwrap(), original);
 }
 
+/// When only some lines need migration, the untouched lines keep
+/// their exact raw bytes — spacing and all.
+#[test]
+fn unchanged_lines_keep_their_raw_bytes() {
+    let (scratch, env) = scratch();
+    let dir = studio(&scratch.dir, "acme-shop", 2);
+    let path = dir.join("events.jsonl");
+    let text = fs::read_to_string(&path).unwrap();
+    let mut lines = text.lines();
+    let legacy = lines.next().unwrap().replacen("\"v\":1,", "", 1);
+    let current = lines.next().unwrap();
+    let spaced = format!("  {current}");
+    fs::write(&path, format!("{legacy}\n{spaced}\n")).unwrap();
+    let before = store::load_state(&dir).unwrap();
+
+    let out = ok(&env, "studio migrate acme-shop");
+    assert_eq!(out.trim(), "acme-shop: migrated 1/2 events to ledger v1");
+    let after = fs::read_to_string(&path).unwrap();
+    let lines: Vec<&str> = after.lines().collect();
+    assert_eq!(lines[1], spaced, "an unchanged line was rewritten");
+    assert_eq!(store::load_state(&dir).unwrap(), before);
+}
+
+/// An existing `.bak` that does not match the current log is never
+/// reused: the migration refuses and leaves the ledger unchanged.
+#[test]
+fn an_existing_backup_with_different_bytes_is_refused() {
+    let (scratch, env) = scratch();
+    let dir = studio(&scratch.dir, "acme-shop", 2);
+    unversion(&dir);
+    let original = fs::read(dir.join("events.jsonl")).unwrap();
+    fs::write(dir.join("events.jsonl.v0.bak"), b"half a copy").unwrap();
+
+    let msg = refused(&env, "studio migrate acme-shop");
+    assert!(msg.contains("backup"), "{msg}");
+    assert_eq!(fs::read(dir.join("events.jsonl")).unwrap(), original);
+}
+
+/// A failed backup write leaves the original ledger byte-identical,
+/// creates no `.bak`, and a later run refuses a partial legacy backup.
+#[test]
+fn a_failed_backup_copy_is_not_reused() {
+    let (scratch, env) = scratch();
+    let dir = studio(&scratch.dir, "acme-shop", 2);
+    unversion(&dir);
+    let original = fs::read(dir.join("events.jsonl")).unwrap();
+    let backup = dir.join("events.jsonl.v0.bak");
+    let hooks = fsutil::test_support::install();
+    fsutil::test_support::fail_write_at(&backup, 8);
+
+    let msg = refused(&env, "studio migrate acme-shop");
+    assert!(msg.contains("backup"), "{msg}");
+    assert_eq!(fs::read(dir.join("events.jsonl")).unwrap(), original);
+    assert!(!backup.exists());
+    drop(hooks);
+
+    // A partial backup left by an interrupted legacy copy must not be
+    // treated as a usable backup by the next run.
+    fs::write(&backup, b"half a copy").unwrap();
+    let msg = refused(&env, "studio migrate acme-shop");
+    assert!(msg.contains("backup"), "{msg}");
+    assert_eq!(fs::read(dir.join("events.jsonl")).unwrap(), original);
+}
+
+/// A directory sync failure surfaces as a refused command rather than
+/// a silent success; the ledger is not rewritten before the backup is
+/// durable.
+#[test]
+fn a_parent_sync_failure_fails_the_migration() {
+    let (scratch, env) = scratch();
+    let dir = studio(&scratch.dir, "acme-shop", 2);
+    unversion(&dir);
+    let original = fs::read(dir.join("events.jsonl")).unwrap();
+    let _hooks = fsutil::test_support::install();
+    fsutil::test_support::fail_parent_sync(std::io::ErrorKind::PermissionDenied);
+
+    let msg = refused(&env, "studio migrate acme-shop");
+    assert!(msg.contains("backup"), "{msg}");
+    assert_eq!(fs::read(dir.join("events.jsonl")).unwrap(), original);
+}
+
 /// `--dry-run` reports the same count but writes nothing — no
 /// backup, no rewrite.
 #[test]
@@ -133,6 +215,28 @@ fn all_migrates_every_ledger_including_hollywood() {
     assert!(out.contains("acme-shop: migrated 1/1"), "{out}");
     assert!(out.contains("beta-tools: migrated 1/1"), "{out}");
     assert!(out.contains("hollywood: migrated 1/1"), "{out}");
+}
+
+/// A non-UTF-8 byte in a line is a refusal with the line number; the
+/// migrate path never rewrites it lossily into different bytes.
+#[test]
+fn a_non_utf8_line_is_refused_without_rewriting() {
+    let (scratch, env) = scratch();
+    let dir = studio(&scratch.dir, "acme-shop", 2);
+    unversion(&dir);
+    let path = dir.join("events.jsonl");
+    let mut bytes = fs::read(&path).unwrap();
+    let at = bytes
+        .windows(b"acme-shop".len())
+        .position(|w| w == b"acme-shop")
+        .expect("the title is in the seeded line");
+    bytes[at] = 0xFF;
+    fs::write(&path, &bytes).unwrap();
+
+    let msg = refused(&env, "studio migrate acme-shop");
+    assert!(msg.contains("events.jsonl line 1"), "{msg}");
+    assert_eq!(fs::read(&path).unwrap(), bytes, "the log was rewritten");
+    assert!(!dir.join("events.jsonl.v0.bak").exists());
 }
 
 /// A line stamped by a newer backlot refuses with the upgrade

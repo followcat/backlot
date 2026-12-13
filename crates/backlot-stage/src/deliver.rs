@@ -483,7 +483,9 @@ pub fn send_outcome(answer: &serde_json::Value) -> Result<(), Option<String>> {
 /// `sent: false`, the core's `cancelled` kind (nothing was typed) and
 /// a client-side timeout (the core may still type it) all leave the
 /// message queued, so none may ever read as delivered. A dead wire is
-/// the one failure that still ends the tick.
+/// the one failure that still ends the tick. A failed
+/// `message.delivered` append is no exception: the settlement line
+/// names the failure and the seqs that stay queued.
 pub fn settle(
     dir: &Path,
     seqs: &[u64],
@@ -506,10 +508,21 @@ pub fn settle(
     };
     match send_outcome(&answer) {
         Ok(()) => {
+            let mut unrecorded = Vec::new();
+            let mut first_err: Option<Fail> = None;
             for seq in seqs {
-                let _ = record(dir, EventKind::MessageDelivered { target: *seq });
+                if let Err(e) = record(dir, EventKind::MessageDelivered { target: *seq }) {
+                    unrecorded.push(*seq);
+                    first_err.get_or_insert(e);
+                }
             }
-            Ok(format!("delivered {seqs:?}"))
+            match first_err {
+                None => Ok(format!("delivered {seqs:?}")),
+                Some(e) => Ok(format!(
+                    "sent but delivery record failed ({}), still queued: {unrecorded:?}",
+                    e.message()
+                )),
+            }
         }
         Err(None) => Ok("not sent (refused), still queued".to_owned()),
         Err(Some(reason)) => Ok(format!("not sent ({reason}), still queued")),

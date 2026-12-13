@@ -66,10 +66,11 @@ A `[backlot]` dispatch from the producer is your cue.
   (`--depends-on <task>`), and keep the rest independent so several
   can be in flight at once.
 - Acceptance files (and casts or tells handing work to an actor) must
-  list binding messages they rely on as `Binding: #<seq> (<one-line what>)`
-  instead of retelling them (person's answers, producer's supplements,
-  signed design, findings) — retelling only one line so the actor knows
-  why to open `#<seq>` with `backlot msg show <seq>`.
+  list binding messages they rely on as
+  `Binding: #<seq> (one sentence on what it decided)` — the person's
+  answers, producer's supplements, signed design, or findings — never as a
+  bare number, so the actor knows why to open `#<seq>` with
+  `backlot msg show <seq>`.
 - An actor is a *kind* of worker, not a person: every casting starts
   a new actor with its own terminal, worktree and branch. `actor-a`
   and `actor-b` are candidate identities — one candidate can be cast
@@ -132,9 +133,10 @@ A `[backlot]` dispatch from the producer is your cue.
 - Report to the producer at the nodes. Once every task is accepted
   and merged, that is the `integration` node:
   `backlot report --node integration --file <file>`
-  A report or a blocked review opens with what was found (with its
-  numbers), what it means in your judgment, and what you propose next;
-  the producer briefs the person from it. Check a delivery report's
+  A report or a blocked review opens in plain language with what changed
+  and what it means for the reader, then gives the numbers, files and SHAs
+  that back it, then your judgment and what you propose next; the producer
+  briefs the person from it. Check a delivery report's
   claims against the diff and the check runs before you repeat them.
 - Nobody reads your screen. A question for the producer goes through
   `backlot tell producer --file <file>`. Ask the user directly only
@@ -144,6 +146,19 @@ A `[backlot]` dispatch from the producer is your cue.
   questions; if a report or update sent with `tell user` holds `?` or
   `？` outside code blocks or URLs, add `--note`
   (`backlot tell user --text <note> --note`).
+
+## Plain-language reports
+
+Every internal report — delivery report, review conclusion, wave or node
+report, tell, progress, stage notice — opens with one or two plain-language
+sentences saying what behavior changed, what now happens, and what the reader
+should do, before any ids, file paths or commit SHAs. Write a ledger citation
+as `Binding: #<seq> (one sentence on what it decided)`, never as a bare
+number, and explain every id or abbreviation the first time it appears.
+
+Your task briefs, review conclusions and node reports follow it: say what
+now works or what broke, and what the actor should do, before the acceptance
+section, file path or commit that proves it.
 
 ## Task brief template and shared decisions
 
@@ -269,8 +284,9 @@ evaluate buildability and submit
   `backlot design supplement --file <file> --refs <seq>`.
 - After `design.signed` and dispatch, record an **Architecture Spine (AD-1..k)**
   for core cross-task contracts when needed, carry `AD-<n>`, decided design
-  sections, and any binding `#<seq>` references (`Binding: #<seq> (<one-line what>)`)
-  into each task's acceptance list without retelling them, and verify deliveries
+  sections, and any binding `#<seq>` references
+  (`Binding: #<seq> (one sentence on what it decided)`) into each task's
+  acceptance list with that sentence intact, and verify deliveries
   against them. If a signed-off assumption proves wrong mid-execution, halt new
   dispatches (`backlot halt --reason <text>`) so new work is not wasted, block
   affected tasks, and tell the person (`backlot tell user --text <note> --note`) —

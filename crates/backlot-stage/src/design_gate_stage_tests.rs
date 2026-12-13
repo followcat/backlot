@@ -110,6 +110,94 @@ fn wanted_set(state: &StudioState) -> BTreeSet<String> {
         .collect()
 }
 
+/// A v1 studio with a recorded v1 plan pair and an approved v2 sign at seq 14,
+/// followed by `extra`.
+fn signed_v2_with(extra: Vec<Event>) -> StudioState {
+    let mut events = vec![
+        ev(1, "user", studio_required()),
+        req(2, 1),
+        opened(3, "producer", 1, 1, false),
+        entry(4, "writer", 1, 1, DesignSlot::Proposal),
+        entry(5, "director", 1, 1, DesignSlot::Buildability),
+        entry(6, "producer", 1, 1, DesignSlot::Summary),
+        signed(7, 1, 1, SignMode::Approved),
+        publish(8, PlanKind::Plan, 1),
+        publish(9, PlanKind::Acceptance, 1),
+        ev(10, "director", task_created("t1", "feature", 1)),
+        ev(11, "director", cast("t1", "actor-a", "a")),
+        req(12, 2),
+        opened(13, "producer", 2, 0, true),
+        signed(14, 2, 0, SignMode::Approved),
+    ];
+    events.extend(extra);
+    replay(&events)
+}
+
+/// A stage-created v1 supervision audit cast and started after the v2 sign.
+fn stage_audit_after_sign(seq: u64) -> Vec<Event> {
+    vec![
+        ev(
+            seq,
+            "stage",
+            EventKind::TaskCreated {
+                task: "t2".into(),
+                title: "Supervise t1 d1".into(),
+                task_kind: "audit".into(),
+                requirement_version: 1,
+                acceptance: "plan/acceptance.md".into(),
+                dependencies: Vec::new(),
+                follow_up_for: None,
+            },
+        ),
+        ev(seq + 1, "stage", cast("t2", "supervisor", "s")),
+        ev(
+            seq + 2,
+            "stage",
+            EventKind::SupervisionStarted {
+                task: "t1".into(),
+                delivery: 1,
+                review_seq: 9,
+                audit_task: "t2".into(),
+            },
+        ),
+    ]
+}
+
+fn design_signed_message(seq: u64, signed_seq: u64) -> Event {
+    ev(
+        seq,
+        "stage",
+        EventKind::MessageQueued {
+            to: "writer".into(),
+            file: Some(format!("messages/{signed_seq}-design-signed.md")),
+            purpose: None,
+            source_seq: Some(signed_seq),
+            about: None,
+            for_role: None,
+            prompt: None,
+        },
+    )
+}
+
+fn message_dropped(seq: u64, target: u64) -> Event {
+    ev(
+        seq,
+        "stage",
+        EventKind::MessageDropped {
+            target,
+            reason: "design moved on".into(),
+        },
+    )
+}
+
+/// The `design-signed` notices owed for the v2 sign at seq 14.
+fn design_signed_notices(state: &StudioState) -> Vec<notices::Notice> {
+    notices::owed(state, dir())
+        .into_iter()
+        .filter(|n| n.label == "design-signed" && n.source_seq == 14)
+        .collect()
+}
+
 #[test]
 fn waiting_user_and_suggest_skip_are_never_nudged_while_role_slots_nudge() {
     let moves_at = |s: &StudioState, ms: u64| {
@@ -336,4 +424,48 @@ fn gate_off_notices_and_nudges_are_byte_identical_to_baseline() {
         publish(9, PlanKind::Acceptance, 1),
     ]);
     check_stale(&signed_state, "writer", 7, "design-signed");
+}
+
+// A1-F1: the v1 supervision audit lands after the v2 sign and used to count
+// as post-sign work, suppressing the design-signed notice and then dropping it
+// as stale.
+#[test]
+fn design_notices_ignore_stage_audit_created_after_v2_sign() {
+    let state = signed_v2_with(stage_audit_after_sign(15));
+    let owed = design_signed_notices(&state);
+    assert_eq!(owed.len(), 1, "owed: {owed:?}");
+    assert_eq!(owed[0].to, "writer");
+
+    // A queued notice for the same sign stays owed instead of dropping.
+    let mut stale_events = stage_audit_after_sign(15);
+    stale_events.push(design_signed_message(18, 14));
+    let stale_state = signed_v2_with(stale_events);
+    let msg = stale_state
+        .messages
+        .iter()
+        .find(|m| m.seq == 18)
+        .expect("queued design-signed message");
+    assert_eq!(stale_reason(&stale_state, msg), None);
+}
+
+// A `design-signed` notice only ever dropped (never delivered) requeues exactly
+// once while no valid post-sign work or version plan exists.
+#[test]
+fn design_notices_requeue_dropped_design_signed_once() {
+    let mut healed_events = stage_audit_after_sign(15);
+    healed_events.push(design_signed_message(18, 14));
+    healed_events.push(message_dropped(19, 18));
+    let healed = signed_v2_with(healed_events);
+    let owed = design_signed_notices(&healed);
+    assert_eq!(owed.len(), 1, "exactly one requeue: {owed:?}");
+    assert_eq!(owed[0].to, "writer");
+
+    // Once the requeued notice is queued again (not dropped), nothing more is
+    // owed: the self-heal fires once, not every tick.
+    let mut steady_events = stage_audit_after_sign(15);
+    steady_events.push(design_signed_message(18, 14));
+    steady_events.push(message_dropped(19, 18));
+    steady_events.push(design_signed_message(20, 14));
+    let steady = signed_v2_with(steady_events);
+    assert!(design_signed_notices(&steady).is_empty());
 }

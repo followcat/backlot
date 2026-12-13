@@ -91,23 +91,29 @@ impl<E> From<HRefusal> for StoreError<E, HRefusal> {
     }
 }
 
+/// A nonempty environment value. An empty variable acts as unset for
+/// every state and config root, so no empty `XDG_STATE_HOME`, `HOME`
+/// or `BACKLOT_STATE_DIR` can collapse into a path beside the cwd.
+pub(crate) fn env_nonempty<'a>(env: &'a BTreeMap<String, String>, key: &str) -> Option<&'a str> {
+    env.get(key).map(String::as_str).filter(|v| !v.is_empty())
+}
+
 /// The parent every core's state lives under:
 /// `$XDG_STATE_HOME/backlot` or `~/.local/state/backlot`.
 pub fn root_dir(env: &BTreeMap<String, String>) -> PathBuf {
-    if let Some(x) = env.get("XDG_STATE_HOME") {
+    if let Some(x) = env_nonempty(env, "XDG_STATE_HOME") {
         return PathBuf::from(x).join("backlot");
     }
-    let home = env
-        .get("HOME")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("."));
+    // A missing or empty HOME falls back to `/`, keeping the path
+    // absolute; a relative fallback would put state in the cwd.
+    let home = PathBuf::from(env_nonempty(env, "HOME").unwrap_or("/"));
     home.join(".local/state/backlot")
 }
 
 /// The per-core base directory: `$BACKLOT_STATE_DIR` always wins;
 /// otherwise `root_dir/<core id>` so scratch sessions stay apart.
 pub fn base_dir(env: &BTreeMap<String, String>, core_id: &str) -> PathBuf {
-    if let Some(d) = env.get("BACKLOT_STATE_DIR") {
+    if let Some(d) = env_nonempty(env, "BACKLOT_STATE_DIR") {
         return PathBuf::from(d);
     }
     root_dir(env).join(sanitize(core_id))
@@ -172,6 +178,57 @@ pub fn studios(base: &Path) -> io::Result<Vec<String>> {
     Ok(out)
 }
 
+/// All known studio names under the base directory, tolerating bad
+/// entries: one entry that cannot be read — its `read_dir` item, or its
+/// `file_type()` as a concurrent delete gives — is skipped and its
+/// reason returned for the caller to log once, so no single bad entry
+/// can end a daemon tick. A missing `studios/` directory is an empty
+/// list; a directory that cannot be opened still fails, which the CLI's
+/// strict [`studios`] surfaces on demand.
+pub(crate) fn studios_tolerant(base: &Path) -> io::Result<(Vec<String>, Vec<String>)> {
+    let dir = base.join("studios");
+    match fs::read_dir(&dir) {
+        Ok(entries) => Ok(tolerant_names(entries, &dir, fs::DirEntry::file_type)),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok((Vec::new(), Vec::new())),
+        Err(e) => Err(e),
+    }
+}
+
+/// [`studios_tolerant`] over an arbitrary entry source: `file_type` is
+/// the seam a test uses to fail one entry deterministically. Names come
+/// back sorted; every bad entry comes back as a reason naming its path.
+pub(crate) fn tolerant_names<I, F>(
+    entries: I,
+    dir: &Path,
+    mut file_type: F,
+) -> (Vec<String>, Vec<String>)
+where
+    I: IntoIterator<Item = io::Result<fs::DirEntry>>,
+    F: FnMut(&fs::DirEntry) -> io::Result<fs::FileType>,
+{
+    let mut out = Vec::new();
+    let mut errors = Vec::new();
+    for entry in entries {
+        let entry = match entry {
+            Ok(e) => e,
+            Err(e) => {
+                errors.push(format!("cannot read an entry in {}: {e}", dir.display()));
+                continue;
+            }
+        };
+        let path = entry.path();
+        match file_type(&entry) {
+            Ok(t) if t.is_dir() && path.join("events.jsonl").exists() => {
+                out.push(entry.file_name().to_string_lossy().into_owned());
+            }
+            Ok(_) => {}
+            Err(e) => errors.push(format!("cannot read {}: {e}", path.display())),
+        }
+    }
+    out.sort();
+    (out, errors)
+}
+
 /// A sane file/dir name component: keep a small charset.
 pub fn sanitize(name: &str) -> String {
     let s: String = name
@@ -199,7 +256,8 @@ pub type MigrateFn = fn(
 
 /// Parse newline-terminated log lines, returning the events, whether
 /// an unterminated tail was ignored and the byte offset that tail
-/// starts at. Middle lines are never tolerated.
+/// starts at. Middle lines are never tolerated, and a line holding a
+/// non-UTF-8 byte is corrupt rather than silently read as lossy text.
 fn parse_log_parts<T: DeserializeOwned>(
     bytes: &[u8],
     migrate: MigrateFn,
@@ -218,12 +276,11 @@ fn parse_log_parts<T: DeserializeOwned>(
         if raw.is_empty() {
             continue;
         }
-        let line = String::from_utf8_lossy(raw);
         let corrupt = |e: &dyn std::fmt::Display| Corrupt {
             line: line_no,
             message: e.to_string(),
         };
-        let val = match serde_json::from_str::<serde_json::Value>(&line) {
+        let val = match serde_json::from_slice::<serde_json::Value>(raw) {
             Ok(v) => v,
             Err(err) => return Err(corrupt(&err)),
         };
@@ -788,12 +845,17 @@ struct AppendOps<R, St, C, A, Pre, W, Post> {
 }
 
 pub(crate) fn write_events_file(events_path: &Path, buf: &[u8]) -> io::Result<()> {
+    let existed = events_path.is_file();
     let mut f = OpenOptions::new()
         .create(true)
         .append(true)
         .open(events_path)?;
     f.write_all(buf)?;
-    f.sync_data()
+    f.sync_data()?;
+    if !existed {
+        crate::fsutil::sync_parent_dir(events_path)?;
+    }
+    Ok(())
 }
 
 pub(crate) fn now_ms() -> u64 {
@@ -821,7 +883,7 @@ where
     W: FnOnce(&Path, &[u8]) -> io::Result<()>,
     Post: FnOnce(&S, &[Ev]),
 {
-    fs::create_dir_all(dir)?;
+    crate::fsutil::create_dir_all_synced(dir)?;
     let _lock = take_lock(dir)?;
     let events_path = dir.join("events.jsonl");
     // Truncate a torn tail before anything else uses the log, inspecting

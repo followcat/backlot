@@ -132,3 +132,85 @@ fn restore_is_the_users() {
     let err = refused(&env, "studio restore whatever --as producer");
     assert!(err.contains("the user"), "{err}");
 }
+
+/// Whether no staged restore tree is left under `<base>/staging`.
+fn staging_is_empty(base: &std::path::Path) -> bool {
+    match fs::read_dir(base.join("staging")) {
+        Ok(mut entries) => entries.next().is_none(),
+        Err(e) => e.kind() == std::io::ErrorKind::NotFound,
+    }
+}
+
+/// The archive of the one studio `archived_studio` finished.
+fn only_archive(base: &std::path::Path) -> std::path::PathBuf {
+    store::archived_studios(base).unwrap()[0].1.clone()
+}
+
+/// A copy that fails on one unreadable entry leaves no half-populated
+/// `studios/<name>` and no staged tree, so fixing the entry and retrying
+/// succeeds.
+#[test]
+fn a_failed_restore_leaves_no_half_studio_and_a_retry_succeeds() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let (scratch, env) = scratch();
+    archived_studio(&scratch, &env, "repo-shop", "acme-shop");
+    let archived_name = store::archived_studios(&scratch.dir).unwrap()[0].0.clone();
+    let secret = only_archive(&scratch.dir).join("reports/secret.md");
+    fs::create_dir_all(secret.parent().unwrap()).unwrap();
+    fs::write(&secret, "private\n").unwrap();
+    fs::set_permissions(&secret, fs::Permissions::from_mode(0o000)).unwrap();
+
+    let err = refused(&env, &format!("studio restore {archived_name} --as user"));
+    assert!(
+        err.contains("secret.md"),
+        "the refusal names the unreadable entry: {err}"
+    );
+    let dest = store::studio_dir(&scratch.dir, "acme-shop");
+    assert!(
+        !dest.exists(),
+        "a failed restore left a half studio, so a retry is refused: {}",
+        dest.display()
+    );
+    assert!(
+        staging_is_empty(&scratch.dir),
+        "a failed restore left its staging tree behind"
+    );
+
+    fs::set_permissions(&secret, fs::Permissions::from_mode(0o644)).unwrap();
+    let out = ok(&env, &format!("studio restore {archived_name} --as user"));
+    assert!(out.contains("restored"), "{out}");
+    assert!(dest.join("events.jsonl").is_file());
+    assert!(
+        dest.join("reports/secret.md").is_file(),
+        "the retry copies every entry"
+    );
+}
+
+/// A symlink in the archive is refused by name — never silently skipped
+/// — and the failed attempt leaves neither a destination nor staging.
+#[test]
+fn a_symlink_in_the_archive_is_refused_not_skipped() {
+    let (scratch, env) = scratch();
+    archived_studio(&scratch, &env, "repo-shop", "acme-shop");
+    let archived_name = store::archived_studios(&scratch.dir).unwrap()[0].0.clone();
+    let archive = only_archive(&scratch.dir);
+    fs::create_dir_all(archive.join("reports")).unwrap();
+    std::os::unix::fs::symlink("/home/user/elsewhere", archive.join("reports/link.md")).unwrap();
+
+    let err = refused(&env, &format!("studio restore {archived_name} --as user"));
+    assert!(
+        err.contains("symlink") && err.contains("link.md"),
+        "the symlink refusal names it: {err}"
+    );
+    let dest = store::studio_dir(&scratch.dir, "acme-shop");
+    assert!(!dest.exists(), "a refused restore left a half studio");
+    assert!(
+        staging_is_empty(&scratch.dir),
+        "a refused restore left its staging tree behind"
+    );
+
+    fs::remove_file(archive.join("reports/link.md")).unwrap();
+    let out = ok(&env, &format!("studio restore {archived_name} --as user"));
+    assert!(out.contains("restored"), "{out}");
+}

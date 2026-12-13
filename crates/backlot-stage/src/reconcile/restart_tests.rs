@@ -159,6 +159,60 @@ fn a_fresh_restart_starts_without_a_resume() {
     assert!(start.resume.is_none(), "{start:?}");
 }
 
+fn plan_request(seq: u64) -> Event {
+    ev(
+        seq,
+        "producer",
+        EventKind::MessageQueued {
+            to: "writer".into(),
+            file: None,
+            purpose: Some("plan".into()),
+            source_seq: None,
+            about: None,
+            for_role: None,
+            prompt: None,
+        },
+    )
+}
+
+fn writer_started(seq: u64, sess: &str) -> Event {
+    ev(
+        seq,
+        "stage",
+        EventKind::RoleStarted {
+            role: "writer".into(),
+            terminal: Some("bl-acme-shop-writer".into()),
+            actor: Some(actor("wri")),
+            session_id: Some(sess.into()),
+            reason: None,
+            prompt_hash: None,
+        },
+    )
+}
+
+/// A `--fresh` restart's close leaves the request pending for the
+/// start it asked for. A wanted writer closed under the same identity
+/// must take that fresh start — its closed-and-same-identity fallback
+/// owns a plain replan only, never the session a restart abandons
+/// (#465).
+#[test]
+fn a_fresh_restart_starts_a_wanted_writer_without_its_old_session() {
+    let mut events = studio();
+    events.push(plan_request(3));
+    events.push(writer_started(4, "sess-w"));
+    events.push(restart(5, "writer", true));
+    events.push(closed(6, "writer", RESTARTED));
+    let state = log(events);
+    let start = desired::desired(STUDIO, &state)
+        .into_iter()
+        .find(|s| s.role == "writer")
+        .expect("the plan keeps the writer wanted");
+    assert!(
+        start.resume.is_none(),
+        "a fresh restart must not resume the abandoned session: {start:?}"
+    );
+}
+
 /// A lost role a restart names comes back at once — the loss guard
 /// does not hold it up, and it resumes its session.
 #[test]

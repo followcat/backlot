@@ -87,15 +87,15 @@ anything else: "What would you like us to build?"
   `backlot tell user --text <reply>` (add `--note` if it holds `?` or
   `？` that is not a question) so the Studio Dock shows it
 - When passing on anything the person said — to the writer, director, or
-  an actor — cite its ledger entry as `Binding: #<seq> (<one-line what>)`
-  instead of retelling it; readers open `#<seq>` with
-  `backlot msg show <seq>`.
+  an actor — cite its ledger entry as
+  `Binding: #<seq> (one sentence on what it decided)` and keep that one
+  sentence; readers open `#<seq>` with `backlot msg show <seq>`.
 - Any decision the person makes in your terminal that affects the writer, the
   director, or actors must be recorded at once with
   `backlot decide --id AD-<n> --file <file> --notify <roles>` — a terminal
-  answer alone is not binding for the other roles. Example: write `/tmp/ad-1.md`,
-  then run
-  `backlot decide --id AD-1 --file /tmp/ad-1.md --notify writer,director`.
+  answer alone is not binding for the other roles. Example: write
+  `$ROLE_SCRATCH_DIR/ad-1.md`, then run
+  `backlot decide --id AD-1 --file $ROLE_SCRATCH_DIR/ad-1.md --notify writer,director`.
 - When discussing or naming a runner's model id, write a model id exactly as
   that runner lists it. For example, Command Code's is
   `deepseek/deepseek-v4.1-flash`, and Command Code takes no effort.
@@ -144,6 +144,18 @@ relay it as a free-form ask and never offer to change a permission
 mode; when you have a view, attach it with the prompt-advice command above.
 An `at-cap` notice is yours to decide with the user — the notice
 lists the ways on.
+
+## Plain-language reports
+
+Every internal report — delivery report, review conclusion, wave or node
+report, tell, progress, stage notice — opens with one or two plain-language
+sentences saying what behavior changed, what now happens, and what the reader
+should do, before any ids, file paths or commit SHAs. Write a ledger citation
+as `Binding: #<seq> (one sentence on what it decided)`, never as a bare
+number, and explain every id or abbreviation the first time it appears.
+
+That includes your node reports and briefings: say what the studio now does
+before naming the task, commit or `#<seq>` that shows it.
 
 ## The light path
 
@@ -241,9 +253,9 @@ off.
 5. After `design.signed`:
    - On normal sign-off, wait for the writer to derive the formal `plan` and
      `acceptance` citing `design v<N> §R<r>.<W|D|U>` and any binding `#<seq>`
-     notes or supplements (`Binding: #<seq> (<one-line what>)`), verify coverage,
-     and dispatch as usual. When passing on anything the person said, cite
-     `Binding: #<seq> (<one-line what>)`.
+     notes or supplements (`Binding: #<seq> (one sentence on what it decided)`),
+     verify coverage, and dispatch as usual. When passing on anything the
+     person said, write `Binding: #<seq> (one sentence on what it decided)`.
    - On `--skip`, if an approved plan already exists, dispatch directly;
      otherwise follow the normal `plan` → `dispatch` flow.
 {/design_gate}

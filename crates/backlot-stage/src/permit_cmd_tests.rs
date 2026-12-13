@@ -52,24 +52,26 @@ fn studio_at_prompt(scratch: &Scratch, role: &str, flagged: bool) {
     );
 }
 
-/// A flagged prompt refuses the director — the refusal names the
-/// variables — and accepts the user; the ordinary actor prompt
-/// stays the director's.
+/// Answering a prompt is the person's alone on every path: the
+/// once-only `approve` refuses a director and a producer with the same
+/// rule the scoped path uses, and the user still records the decision.
 #[test]
-fn a_flagged_prompt_is_the_users_to_answer() {
+fn a_prompt_is_the_users_to_answer() {
     let (scratch, env) = scratch();
     studio_at_prompt(&scratch, "actor-t1-c1", true);
-    let msg = refused(
-        &env,
-        "approve --person actor-t1-c1 --decision allow --as director",
-    );
-    assert_eq!(
-        msg,
-        "the permission prompt on 'actor-t1-c1' is the user's — its screen \
-         reached for BACKLOT_* or an environment-clearing env flag, or \
-         asked for a target the stage could not verify inside the work \
-         area; the director cannot answer it"
-    );
+    for role in ["director", "producer"] {
+        let msg = refused(
+            &env,
+            &format!("approve --person actor-t1-c1 --decision allow --as {role}"),
+        );
+        assert_eq!(
+            msg,
+            format!(
+                "answering the permission prompt on 'actor-t1-c1' is the user's alone — \
+                 cannot run --as '{role}'"
+            )
+        );
+    }
     ok(
         &env,
         "approve --person actor-t1-c1 --decision allow --as user",
@@ -84,8 +86,51 @@ fn a_flagged_prompt_is_the_users_to_answer() {
     assert_eq!(v["attention"][0]["needs_user"], true);
 }
 
+/// The scoped `--scope role|studio` path shares the once-only rule: a
+/// director refuses before any grant is remembered, and the user passes
+/// the gate (the missing saved prompt refuses for its own reason).
+#[test]
+fn a_scoped_approval_is_only_the_users() {
+    use crate::args::ApprovalScope;
+    use crate::cli::Caller;
+
+    let (scratch, env) = scratch();
+    studio_at_prompt(&scratch, "actor-t1-c1", false);
+    let caller = |role: &str| Caller {
+        studio: "acme-shop".into(),
+        role: role.into(),
+        task: None,
+        session: None,
+        via: None,
+    };
+    let err = crate::permit_cmd::approve_scoped_caller(
+        &scratch.dir,
+        &env,
+        &caller("director"),
+        "actor-t1-c1",
+        backlot_model::event::ApprovalDecision::Allow,
+        ApprovalScope::Role,
+    )
+    .unwrap_err();
+    assert_eq!(
+        err.message(),
+        "role 'director' cannot answer a permission prompt; only the user can"
+    );
+    let err = crate::permit_cmd::approve_scoped_caller(
+        &scratch.dir,
+        &env,
+        &caller("user"),
+        "actor-t1-c1",
+        backlot_model::event::ApprovalDecision::Allow,
+        ApprovalScope::Role,
+    )
+    .unwrap_err();
+    assert!(err.message().contains("once-only"), "{err:?}");
+}
+
 /// The director never could answer a non-actor's prompt — D9
-/// delegates only an actor's — and still cannot.
+/// delegates only an actor's — and the strict gate refuses it for
+/// every prompt, non-actor included.
 #[test]
 fn a_non_actors_prompt_is_the_users_too() {
     let (scratch, env) = scratch();
@@ -96,22 +141,26 @@ fn a_non_actors_prompt_is_the_users_too() {
     );
     assert_eq!(
         msg,
-        "the permission prompt on 'writer' is the user's — 'writer' is not \
-         an actor; only an actor's prompt is the director's; the director \
-         cannot answer it"
+        "answering the permission prompt on 'writer' is the user's alone — \
+         cannot run --as 'director'"
     );
     ok(&env, "approve --person writer --decision deny --as user");
 }
 
-/// An unflagged actor prompt remains the director's, and `status`
-/// shows a user-owned prompt as the user's.
+/// No role answers an ordinary actor prompt either — the same strict
+/// gate — and `status` shows a user-owned prompt as the user's.
 #[test]
-fn the_director_still_answers_an_ordinary_actor_prompt() {
+fn an_ordinary_actor_prompt_is_the_users_too() {
     let (scratch, env) = scratch();
     studio_at_prompt(&scratch, "actor-t1-c1", false);
-    ok(
+    let msg = refused(
         &env,
         "approve --person actor-t1-c1 --decision allow --as director",
+    );
+    assert!(msg.contains("the user's alone"), "{msg}");
+    ok(
+        &env,
+        "approve --person actor-t1-c1 --decision allow --as user",
     );
     // …while a flagged one marks itself in `status`.
     let (scratch2, env) = crate::cli_testkit::scratch();

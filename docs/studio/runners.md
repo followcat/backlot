@@ -613,9 +613,13 @@ Measured on agy 1.5.16 (with session-discovery layout from 1.5.14–1.5.16; `tru
   `SessionStart` (`none`). On `PreToolUse`, empty stdout + exit 0 or `{"decision":"allow"}` allows,
   while `{"decision":"deny","reason":"refused by backlot: <command> is the person's to run; ask with backlot ask"}`
   blocks `run_command` before `.agy-settings.<role>.json` `permissions.deny` runs; nonzero exits, `{}`, or
-  exceeding the per-hook timeout kill/fail and deny the tool, so `backlot hook --runner agy` enforces
-  `guard_rules::refused_command_line` + `guard::record_refusal` inside a 1.5 s fail-open budget and
-  answers `{"decision":"allow"}` on allowed calls, parse errors, internal errors, or timeouts.
+  exceeding the per-hook timeout kill/fail and deny the tool. `backlot hook --runner agy` enforces
+  `guard_rules::refused_command_line` + `guard::record_refusal`: the verdict is decided
+  synchronously, and a recording timeout or error only skips its loop-stop trailer — the hook still
+  answers an explicit `{"decision":"deny","reason":...}` and logs the recording failure only to the
+  stage log. Allowed calls answer `{"decision":"allow"}`; an unreadable or malformed payload is
+  denied explicitly, and the generated `PreToolUse` command's shell fallback emits a deny (never an
+  allow) if `backlot` itself cannot run.
   New `.agents/hooks.json` files are added to `<git>/info/exclude` (following linked-worktree `commondir`);
   if tracked in git, `.agents/hooks.json` is left untouched (`hooks unavailable`), keeping `.agy-settings.<role>.json`
   `permissions.deny` as fallback. On an untrusted workspace's turn 1, `agy` only loads user global hooks at

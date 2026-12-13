@@ -28,9 +28,12 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use backlot_model::ActorIdentity;
-use backlot_model::event::{CheckDecl, EventKind};
-use backlot_model::state::actor_task;
+#[cfg(test)]
+use backlot_model::event::CheckDecl;
+use backlot_model::event::EventKind;
 
+use super::policy::RoleGrants;
+use super::profile::Profile;
 use super::splice::splice_permissions;
 use super::{Launch, LaunchCtx, PlanError, Prep, Session};
 
@@ -125,50 +128,51 @@ pub fn slug(path: &str) -> String {
 /// pre-allowed.
 #[cfg(test)]
 pub fn allow_rules(role: &str, checks: &[CheckDecl]) -> Vec<String> {
-    allow_rules_for(role, checks, false, false, "")
+    render_allow_rules(
+        &RoleGrants::for_role(role, checks, Profile::Standard),
+        role,
+        false,
+        "",
+    )
 }
 
-pub(crate) fn allow_rules_for(
+/// Render the grants as cursor's `Shell(...)` rules, dropping a rule the
+/// matcher would widen.
+pub(crate) fn render_allow_rules(
+    grants: &RoleGrants,
     role: &str,
-    checks: &[CheckDecl],
-    readonly: bool,
     worktree: bool,
     cwd: &str,
 ) -> Vec<String> {
-    if role == "hollywood" {
+    if let Some(commands) = grants.hollywood {
         // D17a: exactly the overseer's set — anything else stops at
         // the prompt, which is the user's to answer.
-        return super::claude::hollywood_commands()
-            .iter()
-            .map(|c| format!("Shell({c})"))
-            .collect();
+        return commands.iter().map(|c| format!("Shell({c})")).collect();
     }
-    let mut rules = vec!["Shell(backlot)".to_string()];
-    for cmd in super::native_read_only() {
+    let mut rules = Vec::new();
+    if grants.backlot {
+        rules.push("Shell(backlot)".to_string());
+    }
+    for cmd in &grants.read_only {
         rules.push(format!("Shell({cmd})"));
     }
     if worktree {
-        for cmd in super::WORKTREE_DIAGNOSTICS {
+        for cmd in grants.worktree_diagnostics {
             rules.push(format!("Shell({cmd})"));
         }
         for cmd in super::worktree_scoped_commands(role, cwd, expressible) {
             rules.push(format!("Shell({cmd})"));
         }
     }
-    let is_actor = actor_task(role).is_some();
-    if is_actor && !readonly {
-        for cmd in ["git add", "git commit"] {
-            rules.push(format!("Shell({cmd})"));
-        }
+    for cmd in &grants.actor_writes {
+        rules.push(format!("Shell({cmd})"));
     }
-    if role == "director" {
-        rules.push("Shell(git merge)".to_string());
+    if let Some(merge) = grants.director_merge {
+        rules.push(format!("Shell({merge})"));
     }
-    if is_actor || role == "director" {
-        for check in checks {
-            if expressible(&check.run) {
-                rules.push(format!("Shell({})", check.run));
-            }
+    for check in &grants.checks {
+        if expressible(check) {
+            rules.push(format!("Shell({check})"));
         }
     }
     rules
@@ -216,12 +220,10 @@ fn env(root: &Path) -> BTreeMap<String, String> {
 }
 
 pub fn plan(identity: &ActorIdentity, ctx: &LaunchCtx) -> Result<Launch, PlanError> {
-    let (readonly, worktree) = match identity.permission_profile.as_str() {
-        "standard" => (false, false),
-        "worktree" => (false, true),
-        "readonly" => (true, false),
-        other => return Err(PlanError::profile(other)),
-    };
+    let profile = Profile::parse(&identity.permission_profile)?;
+    let grants = RoleGrants::for_role(ctx.role, ctx.checks, profile);
+    let readonly = profile.is_readonly();
+    let worktree = profile.is_worktree();
     // An empty value is the XDG convention for unset — auth stays at
     // the default `~/.config`; only a real redirect moves it.
     if ctx
@@ -263,7 +265,7 @@ pub fn plan(identity: &ActorIdentity, ctx: &LaunchCtx) -> Result<Launch, PlanErr
         prep: Some(Prep::Cursor(CursorPrep {
             project: slug(ctx.cwd),
             root,
-            allow: allow_rules_for(ctx.role, ctx.checks, readonly, worktree, ctx.cwd),
+            allow: render_allow_rules(&grants, ctx.role, worktree, ctx.cwd),
             global_mcp,
             readonly,
             hooks: Path::new(ctx.cwd).join(".cursor").join("hooks.json"),

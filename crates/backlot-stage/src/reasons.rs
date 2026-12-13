@@ -47,6 +47,11 @@ pub const OVER_BUDGET: &str = "over budget";
 /// The machine's `backlot` binary is missing or disagrees with the hub's version (B4 slice 8).
 pub const MACHINE_BACKLOT_VERSION: &str = "machine backlot mismatch";
 pub const MACHINE_LINE_DOWN: &str = "machine line down";
+/// One role restarted [`crate::reconcile::recover::RESTART_MAX`] times
+/// inside [`crate::reconcile::recover::RESTART_WINDOW_MS`]: the stage
+/// holds the pending restart back until an older one leaves the
+/// window instead of closing and restarting it every tick (#465).
+pub const RESTART_CAPPED: &str = "restart capped";
 
 /// Whether `reason` is an unsuccessful launch, resume, or work-area setup
 /// refusal that stops once the role starts, resumes, or reconciles live.
@@ -83,6 +88,7 @@ pub const ALL: &[&str] = &[
     WORK_AREA_FAILED,
     MACHINE_BACKLOT_VERSION,
     MACHINE_LINE_DOWN,
+    RESTART_CAPPED,
     RUNNER_NOT_SUPPORTED,
     PROFILE_NOT_SUPPORTED,
     CONFIG_MALFORMED,

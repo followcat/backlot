@@ -245,6 +245,41 @@ fn a_write_outside_the_worktree_is_cancelled() {
     }
 }
 
+/// The role's own `roles/<role>/scratch` and `roles/<role>/tmp` take
+/// edits; another role's scratch, the stage's guard files, secrets and
+/// `..` escapes stay cancelled.
+#[test]
+fn the_roles_own_scratch_and_tmp_take_edits_only() {
+    let dir = tmp("write-private");
+    let scratch = dir.join("scratch");
+    let role_tmp = dir.join("tmp");
+    let other = dir.join("other-role/scratch");
+    for d in [&scratch, &role_tmp, &other] {
+        fs::create_dir_all(d).unwrap();
+    }
+    fs::write(scratch.join("pi-guard.js"), "").unwrap();
+    let edit = |path: &Path| {
+        serde_json::json!({"tool_call": {"name": "editor", "input": {
+            "path": path.to_string_lossy(), "new_text": "hello", "old_text": "hi"
+        }}})
+        .to_string()
+    };
+    for good in [scratch.join("ad-1.md"), role_tmp.join("x")] {
+        let (cancel, msg, signals) = run(&dir, &edit(&good));
+        assert!(!cancel, "{}: {msg} {signals}", good.display());
+    }
+    for bad in [
+        other.join("x"),
+        scratch.join("pi-guard.js"),
+        scratch.join(".env"),
+        scratch.join("nested/../../pi-guard.js"),
+        scratch.join("../pi-hook.sh"),
+    ] {
+        let (cancel, _, signals) = run(&dir, &edit(&bad));
+        assert!(cancel, "{}: {signals}", bad.display());
+    }
+}
+
 /// One line per decision, and never a byte of what an edit carries:
 /// the signals file holds the tool and one bounded target only.
 #[test]

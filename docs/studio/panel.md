@@ -308,6 +308,7 @@ escalation flag. The class decides what a person row shows; the raw reason never
 | `folder-trust` | needs you | `needs you · <what>` |
 | `folder trust refused` | needs you | `needs you · <what>` |
 | `cannot resume` | needs you | `needs you · <what>` |
+| `restart capped` | needs you | `needs you · <what>` |
 | `launch refused` | needs you | `needs you · <what>` |
 | `runner not supported` | needs you | `needs you · <what>` |
 | `permission profile not supported` | needs you | `needs you · <what>` |

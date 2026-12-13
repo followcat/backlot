@@ -9,6 +9,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use backlot_model::event::{ActorIdentity, PARKED, RESTARTED};
 use backlot_model::state::{RoleLifecycle, StudioState};
 
+use crate::reasons::RESTART_CAPPED;
+
 mod budget;
 pub(crate) mod desired;
 mod finish;
@@ -221,6 +223,17 @@ fn moved(state: &StudioState, role: &backlot_model::state::RoleState, want: &Sta
             .is_some_and(|actor| !backlot_model::recast::same_identity(actor, &want.actor))
 }
 
+/// The `restart capped` detail for a role whose pending restart is
+/// at the guard; `None` while an older restart is still outside the
+/// window. The count is `state.restarts`, so a stage restart keeps
+/// it.
+fn capped_restart(state: &StudioState, role: &str, now_ms: u64) -> Option<String> {
+    match recover::restart_step(&state.restarts, role, now_ms) {
+        recover::Restart::Go => None,
+        recover::Restart::Capped(detail) => Some(detail),
+    }
+}
+
 /// The role keys the ledger wants live right now — the nudge pass
 /// clears `owed` attention a role no longer desired still holds.
 pub(crate) fn wanted(studio: &str, state: &StudioState) -> BTreeSet<String> {
@@ -273,14 +286,38 @@ pub fn reconcile(
                             .iter()
                             .find(|w| w.role == *key)
                             .expect("a wanted key has a Start");
-                        if r.restart.is_some() {
-                            // A restart stops the old terminal on
-                            // purpose — `role.closed`, reason
-                            // `restarted`, never a loss — and the
-                            // start the request asks for lands next
-                            // tick, after the close makes the role
-                            // startable again.
-                            if let Some(address) = term {
+                        let capped = if r.restart.is_some() {
+                            capped_restart(state, key, now_ms)
+                        } else {
+                            None
+                        };
+                        let recast = moved(state, r, want);
+                        if r.restart.is_some() && !(capped.is_some() && recast) {
+                            if let Some(detail) = capped {
+                                // At the restart cap the stage leaves
+                                // the role live and keeps the request
+                                // owed: one `restart capped` instead
+                                // of a close-and-resume pair every
+                                // tick. It is never a silent drop —
+                                // the request lands once an older
+                                // restart leaves the window. A
+                                // terminal already gone is still a
+                                // loss, recorded as ever.
+                                records.push(Action::Attention {
+                                    role: key.clone(),
+                                    reason: RESTART_CAPPED.into(),
+                                    detail,
+                                });
+                                if term.is_none() {
+                                    recover::lost_records(state, key, &mut records, &mut cleared);
+                                }
+                            } else if let Some(address) = term {
+                                // A restart stops the old terminal on
+                                // purpose — `role.closed`, reason
+                                // `restarted`, never a loss — and the
+                                // start the request asks for lands next
+                                // tick, after the close makes the role
+                                // startable again.
                                 recover::closed_records(state, key, &mut records, &mut cleared);
                                 stops.push(Action::Stop {
                                     role: key.clone(),
@@ -292,12 +329,15 @@ pub fn reconcile(
                             } else {
                                 recover::lost_records(state, key, &mut records, &mut cleared);
                             }
-                        } else if moved(state, r, want) {
+                        } else if recast {
                             // A recast: close the old terminal on
                             // purpose so it is never counted as a
                             // loss; the fresh start lands next tick,
                             // after `role.closed` makes the role
-                            // startable again.
+                            // startable again. A recast to a new
+                            // identity is also the restart guard's way
+                            // out: it is never held back, even while a
+                            // restart is still owed.
                             if let Some(address) = term {
                                 recover::closed_records(state, key, &mut records, &mut cleared);
                                 stops.push(Action::Stop {
@@ -370,27 +410,48 @@ pub fn reconcile(
                             .iter()
                             .find(|w| w.role == *key)
                             .expect("a wanted key has a Start");
-                        if r.restart.is_some() {
-                            // A restart is the user's deliberate
-                            // intervention: free any stale terminal
-                            // on the name and start the role again —
-                            // resumed or fresh, as the request asked
-                            // — without the loss guard's delay.
-                            if let Some(address) = term {
-                                stops.push(Action::Stop {
+                        let capped = if r.restart.is_some() {
+                            capped_restart(state, key, now_ms)
+                        } else {
+                            None
+                        };
+                        let recast = moved(state, r, want);
+                        if r.restart.is_some() && !(capped.is_some() && recast) {
+                            if let Some(detail) = capped {
+                                // At the restart cap the role waits
+                                // with the request owed and one
+                                // `restart capped` attention instead of
+                                // a start every tick; the start lands
+                                // once an older restart leaves the
+                                // window.
+                                records.push(Action::Attention {
                                     role: key.clone(),
-                                    terminal: name,
-                                    address,
-                                    close: false,
-                                    reason: String::new(),
+                                    reason: RESTART_CAPPED.into(),
+                                    detail,
                                 });
+                            } else {
+                                // A restart is the user's deliberate
+                                // intervention: free any stale terminal
+                                // on the name and start the role again —
+                                // resumed or fresh, as the request asked
+                                // — without the loss guard's delay.
+                                if let Some(address) = term {
+                                    stops.push(Action::Stop {
+                                        role: key.clone(),
+                                        terminal: name,
+                                        address,
+                                        close: false,
+                                        reason: String::new(),
+                                    });
+                                }
+                                starts.push(Action::Start(want.clone()));
                             }
-                            starts.push(Action::Start(want.clone()));
-                        } else if moved(state, r, want) {
+                        } else if recast {
                             // A recast never resumes the old session:
                             // it belongs to the runner that left. Free
                             // a stale terminal on the name, then start
-                            // fresh under the new identity.
+                            // fresh under the new identity — the way
+                            // out of a capped role too.
                             if let Some(address) = term {
                                 stops.push(Action::Stop {
                                     role: key.clone(),
@@ -441,6 +502,16 @@ pub fn reconcile(
         // or no longer wanted — after any `role.lost` above took its
         // own clears, so a seq clears once per pass.
         recover::cannot_resume_clear(
+            key,
+            r,
+            state,
+            wanted_keys.contains(key.as_str()),
+            &mut records,
+            &mut cleared,
+        );
+        // An open `restart capped` clears once the request it held
+        // back is gone, or the role is no longer wanted.
+        recover::restart_capped_clear(
             key,
             r,
             state,
@@ -535,6 +606,8 @@ mod recast_tests;
 mod recover_tests;
 #[cfg(test)]
 mod reopen_tests;
+#[cfg(test)]
+mod restart_cap_tests;
 #[cfg(test)]
 mod restart_tests;
 #[cfg(test)]

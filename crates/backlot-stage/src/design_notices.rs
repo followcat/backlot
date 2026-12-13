@@ -9,6 +9,19 @@ use backlot_model::state::StudioState;
 
 use crate::notices::Notice;
 
+/// Whether a `design-signed` notice for `signed_seq` is already queued or
+/// delivered (not dropped). A notice that was only ever dropped does not
+/// suppress a re-emit: the corrected post-sign predicate requeues it exactly
+/// once, and the requeued notice then suppresses further emits.
+fn live_design_signed_notice(state: &StudioState, signed_seq: u64) -> bool {
+    state.messages.iter().any(|m| {
+        m.purpose.is_none()
+            && m.source_seq == Some(signed_seq)
+            && !m.dropped
+            && crate::notices::label(m) == Some("design-signed")
+    })
+}
+
 /// Append stage notices owed by `req.version` and `design.*` when `design_gate == required`.
 pub(crate) fn append(state: &StudioState, dir: &Path, sent: &BTreeSet<u64>, out: &mut Vec<Notice>) {
     let phase = state.design_phase();
@@ -186,12 +199,12 @@ pub(crate) fn append(state: &StudioState, dir: &Path, sent: &BTreeSet<u64>, out:
             let Some(signed_seq) = d.signed_seq else {
                 return;
             };
-            if sent.contains(&signed_seq)
+            if live_design_signed_notice(state, signed_seq)
                 || last_call_after(state, signed_seq).is_some()
                 || state
                     .tasks
                     .values()
-                    .any(|t| t.created_seq > signed_seq || t.requirement_version == d.version)
+                    .any(|t| t.counts_as_post_sign_work(signed_seq, d.version))
             {
                 return;
             }

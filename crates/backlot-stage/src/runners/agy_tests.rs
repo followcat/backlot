@@ -500,9 +500,12 @@ fn hooks_file_splices_byte_exact_excludes_worktree_and_skips_tracked() {
     assert!(pre_cmd.contains("hook --runner agy"), "{pre_cmd}");
     assert!(!pre_cmd.contains("--file"), "{pre_cmd}");
     assert!(
-        pre_cmd.ends_with(r#" || printf '{"decision":"allow"}\n'"#),
+        pre_cmd.ends_with(
+            r#" || printf '{"decision":"deny","reason":"refused by backlot: the guard hook did not run; ask the person"}\n'"#
+        ),
         "{pre_cmd}"
     );
+    assert!(!pre_cmd.contains("\"allow\""), "{pre_cmd}");
     for ev in ["SessionStart", "PreInvocation", "PostInvocation", "Stop"] {
         let ev_cmd = parsed["backlot"][ev][0]["command"].as_str().unwrap();
         assert!(!ev_cmd.contains("printf"), "{ev}: {ev_cmd}");
@@ -551,7 +554,7 @@ fn the_resumed_argv_names_its_session() {
 
 #[test]
 #[cfg(unix)]
-fn pre_tool_use_missing_binary_falls_back_to_allow_under_sh() {
+fn pre_tool_use_missing_binary_fails_closed_under_sh() {
     let bytes = super::hook_files::agy_hooks_content(None);
     let parsed: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
     let generated = parsed["backlot"]["PreToolUse"][0]["hooks"][0]["command"]
@@ -573,7 +576,12 @@ fn pre_tool_use_missing_binary_falls_back_to_allow_under_sh() {
         String::from_utf8_lossy(&out.stderr)
     );
     let stdout = String::from_utf8(out.stdout).unwrap();
-    assert_eq!(stdout, "{\"decision\":\"allow\"}\n");
+    let fallback: serde_json::Value = serde_json::from_str(stdout.trim()).unwrap();
+    assert_eq!(fallback["decision"], "deny", "{stdout}");
+    assert!(
+        !stdout.contains("\"allow\""),
+        "the PreToolUse failure path must never emit allow: {stdout}"
+    );
 }
 
 #[test]

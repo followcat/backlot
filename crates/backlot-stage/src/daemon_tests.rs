@@ -372,6 +372,100 @@ async fn a_failing_pass_does_not_end_the_tick() {
     assert!(reconciled(&good), "the tick stopped at the failing studio");
 }
 
+/// One listing failure under `studios/` — the directory itself
+/// unreadable, the shape a torn mount or a racing cleanup leaves —
+/// logs once and never ends the tick: the studios the daemon already
+/// knows stay cached and the loop retries next tick.
+#[tokio::test]
+async fn an_unreadable_studios_dir_does_not_end_the_tick() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let base = tmp();
+    let good = studio(&base, "good");
+    let mut stage = stage().await;
+    stage.base = base.to_path_buf();
+    let inv = Inventory {
+        terms: Vec::new(),
+        finished: Vec::new(),
+        doing: BTreeMap::new(),
+        machines: Vec::new(),
+    };
+    stage.tick(&inv).await.unwrap();
+    assert!(stage.cached.contains_key("good"));
+    assert!(reconciled(&good));
+
+    let studios = base.join("studios");
+    let open = fs::metadata(&studios).unwrap().permissions();
+    fs::set_permissions(&studios, fs::Permissions::from_mode(0o000)).unwrap();
+    let (res, logs) = crate::stagelog::capture_async(|| async { stage.tick(&inv).await }).await;
+    fs::set_permissions(&studios, open.clone()).unwrap();
+    assert!(res.is_ok(), "a listing failure ended the tick: {res:?}");
+    assert!(
+        stage.cached.contains_key("good"),
+        "a listing failure must not evict the known studios"
+    );
+    assert_eq!(
+        logs.iter().filter(|l| l.contains("cannot read")).count(),
+        1,
+        "the listing failure must log once: {logs:?}"
+    );
+
+    // The same failure on the next tick is one line, not one per tick.
+    fs::set_permissions(&studios, fs::Permissions::from_mode(0o000)).unwrap();
+    let (res, logs) = crate::stagelog::capture_async(|| async { stage.tick(&inv).await }).await;
+    fs::set_permissions(&studios, open).unwrap();
+    assert!(
+        res.is_ok(),
+        "a repeated listing failure ended the tick: {res:?}"
+    );
+    assert!(
+        logs.iter().all(|l| !l.contains("cannot read")),
+        "the same failure must not log again: {logs:?}"
+    );
+
+    // A readable directory resumes the ordinary pass.
+    stage.tick(&inv).await.unwrap();
+    assert!(reconciled(&good), "the good studio stopped ticking");
+}
+
+/// One bad `studios/` entry — an entry read or `file_type()` failure,
+/// as a concurrent delete gives — is logged once and skipped while
+/// every other studio still ticks.
+#[tokio::test]
+async fn a_bad_studio_entry_is_logged_once_and_the_other_studios_tick() {
+    let base = tmp();
+    let good = studio(&base, "good");
+    let mut stage = stage().await;
+    stage.base = base.to_path_buf();
+    stage
+        .listing_errors
+        .push("cannot read <base>/studios/bad: entry vanished".into());
+    let inv = Inventory {
+        terms: Vec::new(),
+        finished: Vec::new(),
+        doing: BTreeMap::new(),
+        machines: Vec::new(),
+    };
+
+    let (res, logs) = crate::stagelog::capture_async(|| async { stage.tick(&inv).await }).await;
+    assert!(res.is_ok(), "a bad entry ended the tick: {res:?}");
+    assert!(reconciled(&good), "the good studio stopped ticking");
+    assert_eq!(
+        logs.iter().filter(|l| l.contains("studios/bad")).count(),
+        1,
+        "the bad entry must log once: {logs:?}"
+    );
+
+    // The same bad entry on the next tick is not a second line.
+    let (res, logs) = crate::stagelog::capture_async(|| async { stage.tick(&inv).await }).await;
+    assert!(res.is_ok(), "a repeated bad entry ended the tick: {res:?}");
+    assert!(
+        logs.iter().all(|l| !l.contains("studios/bad")),
+        "the bad entry must log once, not every tick: {logs:?}"
+    );
+    assert!(reconciled(&good));
+}
+
 /// `Fail::call`: only a dead wire — `Closed` or `Protocol` — maps
 /// to `Core`; every other `CallError` is one studio's refused pass.
 #[test]

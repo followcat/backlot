@@ -70,7 +70,7 @@ fn approve_records_the_decision() {
 
     let out = ok(
         &env,
-        "approve --person actor-t1-c1 --decision allow --as director",
+        "approve --person actor-t1-c1 --decision allow --as user",
     );
     assert!(out.contains("role.approval"), "{out}");
     let out = ok(
@@ -113,7 +113,7 @@ fn approve_hollywood_records_in_its_own_ledger() {
         &env,
         "approve --person hollywood --decision allow --as hollywood",
     );
-    assert!(msg.contains("the user can"), "{msg}");
+    assert!(msg.contains("the user's alone"), "{msg}");
 }
 
 #[test]
@@ -142,15 +142,22 @@ fn approve_needs_an_open_permission_prompt() {
 }
 
 #[test]
-fn approve_is_for_user_and_director() {
+fn approve_is_only_the_users() {
     let (scratch, env) = scratch();
     studio(&scratch, &env);
     raise(&env, "actor-t1-c1", "permission prompt");
-    let msg = refused(
+    // No role answers a prompt any more — not even a director or producer.
+    for role in ["actor-t1-c1", "director", "producer"] {
+        let msg = refused(
+            &env,
+            &format!("approve --person actor-t1-c1 --decision allow --as {role}"),
+        );
+        assert!(msg.contains("the user's alone"), "{role}: {msg}");
+    }
+    ok(
         &env,
-        "approve --person actor-t1-c1 --decision allow --as actor-t1-c1",
+        "approve --person actor-t1-c1 --decision allow --as user",
     );
-    assert!(msg.contains("the user or the director"), "{msg}");
     assert!(usage(&env, "approve --as user").contains("missing --person"));
     assert!(usage(&env, "approve --person actor-t1-c1 --as user").contains("missing --decision"));
     assert!(

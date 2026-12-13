@@ -9,7 +9,7 @@ use crate::hook_pi_deny_cmds::{
 };
 use crate::hook_pi_deny_paths::{
     DenyCtx, check_inline_code, check_state_target, check_token_paths, has_server_indicator,
-    is_env_assign, quoted_deliver_heredoc, resolve_abs, seg_has_socket_hint,
+    is_env_assign, quoted_deliver_heredoc, resolve_abs, role_vars_stable, seg_has_socket_hint,
 };
 use crate::hook_pi_deny_redirs::{
     is_fd_dup_target, is_standalone_write_redir, preprocess_redirs, split_fd_op, split_redir,
@@ -94,6 +94,7 @@ fn check_hard_deny_inner(
         state_dir,
         canon_state: cs.as_deref(),
         home,
+        role_vars_stable: role_vars_stable(cmd),
     };
     check_cmd(cmd, 0, &ctx)
 }

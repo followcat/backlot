@@ -4,11 +4,12 @@
 //! fields the stage's signal read needs and nothing else — no
 //! `transcript_path`, no `last_assistant_message`, no prompt text.
 //!
-//! It must never get in the runner's way: nothing on stdout or
-//! stderr, exit 0 on every path — bad JSON, a missing directory, a
-//! full disk, a closed stdin — and no network or hc call. The
-//! append is one `write` of the line with `O_APPEND`, the parent
-//! directory created if needed.
+//! It must never get in the runner's way: nothing on stdout for events
+//! without a decision, exit 0 on every path — bad JSON, a missing
+//! directory, a full disk, a closed stdin — and no network or hc call.
+//! A best-effort recording failure is logged on stderr and never changes
+//! the verdict. The append is one `write` of the line with `O_APPEND`,
+//! the parent directory created if needed.
 
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -25,7 +26,9 @@ const STRING_CAP: usize = 2000;
 pub(crate) const LINE_CAP: usize = 4096;
 /// The most stdin is read — a hook payload is small.
 pub(crate) const STDIN_CAP: u64 = 1 << 20;
-/// Fail-open time budget for `agy` hook calls (under the 2 s limit).
+/// Recording budget for an `agy` refusal (under the 2 s limit). The
+/// verdict is decided synchronously; only the best-effort recording of
+/// it waits this long.
 const AGY_BUDGET: std::time::Duration = std::time::Duration::from_millis(1500);
 
 fn flag_value<'a>(args: &'a [String], flag: &str) -> Option<&'a str> {
@@ -315,6 +318,11 @@ fn pre_tool_decision_json(decision: &str, reason: &str) -> String {
     .unwrap_or_else(|_| r#"{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"refused by backlot"}}"#.into())
 }
 
+/// The deny an `agy` PreToolUse gets when the hook cannot read or parse
+/// its payload, so no verdict can be computed. It must be an explicit
+/// deny: an empty successful response allows the tool call in `agy`.
+const AGY_UNDECIDABLE_REASON: &str = "refused by backlot: the guard hook could not read its input, so this command is refused; ask the person";
+
 pub(crate) struct HookRefusal {
     pub(crate) command: String,
     pub(crate) argv: Vec<String>,
@@ -520,6 +528,11 @@ fn write_agy_allow(stdout: &mut impl Write) {
     let _ = stdout.flush();
 }
 
+fn write_agy_deny(stdout: &mut impl Write, reason: &str) {
+    let _ = writeln!(stdout, "{}", agy_deny_json(reason));
+    let _ = stdout.flush();
+}
+
 /// The command the settings file runs. Always `ExitCode::SUCCESS`,
 /// silent on non-PreToolUse events (stdout carries `{"decision":...}`
 /// only for `agy` `PreToolUse`).
@@ -627,13 +640,13 @@ fn run_io_inner(
     let mut buf = Vec::new();
     if stdin.take(STDIN_CAP).read_to_end(&mut buf).is_err() {
         if is_agy {
-            write_agy_allow(stdout);
+            write_agy_deny(stdout, AGY_UNDECIDABLE_REASON);
         }
         return ExitCode::SUCCESS;
     }
     let Ok(payload) = serde_json::from_slice::<serde_json::Value>(&buf) else {
         if is_agy {
-            write_agy_allow(stdout);
+            write_agy_deny(stdout, AGY_UNDECIDABLE_REASON);
         }
         return ExitCode::SUCCESS;
     };
@@ -802,20 +815,34 @@ fn run_io_inner(
         return ExitCode::SUCCESS;
     }
 
-    let machine_role = crate::guard_machine::is_machine_role(env);
-    match (refused_reason, rx.recv_timeout(budget)) {
-        (Some(reason), Ok(Ok(stop_rule))) => {
-            let full = crate::refusal_help::append_loop_stop(reason, stop_rule.as_deref());
-            let _ = writeln!(stdout, "{}", agy_deny_json(&full));
-            let _ = stdout.flush();
+    let recorded = rx.recv_timeout(budget);
+    match refused_reason {
+        Some(reason) => {
+            // The refusal is final. Recording is best effort: a timeout or
+            // an error only skips the loop-stop trailer and is logged; it
+            // can never turn the verdict into an allow. Machine roles take
+            // this same deny path, so their fail-closed behavior is kept.
+            let full = match recorded {
+                Ok(Ok(stop_rule)) => {
+                    crate::refusal_help::append_loop_stop(reason, stop_rule.as_deref())
+                }
+                Ok(Err(err)) => {
+                    crate::stagelog::stage_log!("agy refusal not recorded: {err}");
+                    reason
+                }
+                Err(_) => {
+                    crate::stagelog::stage_log!("agy refusal recording timed out");
+                    reason
+                }
+            };
+            write_agy_deny(stdout, &full);
         }
-        (Some(reason), _) if machine_role => {
-            // Machine guard refusals must fail closed locally even if the
-            // hub line or best-effort recording failed/timed out.
-            let _ = writeln!(stdout, "{}", agy_deny_json(&reason));
-            let _ = stdout.flush();
+        None => {
+            if let Ok(Err(err)) = recorded {
+                crate::stagelog::stage_log!("agy hook line not recorded: {err}");
+            }
+            write_agy_allow(stdout);
         }
-        _ => write_agy_allow(stdout),
     }
     ExitCode::SUCCESS
 }

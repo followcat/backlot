@@ -98,7 +98,7 @@ pub(crate) const ENTRIES: &[PersonOnlyEntry] = &[
     },
     PersonOnlyEntry {
         kind: GuardKind::Approve,
-        bullet: "Answer permission prompts (`backlot approve --person <role> --decision allow`, or `deny`); approvals are person-only, while roles may attach prompt-linked advice.",
+        bullet: "Answer permission prompts (`backlot approve --person <role> --decision allow`, or `deny`) — answering a prompt is the person's alone on every path (`--scope once|role|studio`); a role may only attach prompt-linked advice.",
     },
     PersonOnlyEntry {
         kind: GuardKind::ReviewMissingChecks,

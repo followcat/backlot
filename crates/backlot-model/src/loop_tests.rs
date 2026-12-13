@@ -29,7 +29,7 @@ fn approval_needs_an_open_permission_attention() {
     let state = base_state();
     let approve = |role: &str, decision: ApprovalDecision| {
         new_ev(
-            "director",
+            "user",
             EventKind::RoleApproval {
                 role: role.into(),
                 decision,
@@ -71,12 +71,11 @@ fn approval_needs_an_open_permission_attention() {
     );
 }
 
-/// A `needs_user` prompt — the stage flagged `BACKLOT_*` on the
-/// saved screen — or a prompt on a role that is not an actor is the
-/// user's alone (S9b): the director's approval refuses, the user's
-/// records. The refusal names what the screen reached for.
+/// Answering any role's permission prompt is the user's alone (C2B-05):
+/// a director or producer is refused for every prompt — flagged `needs_user`,
+/// non-actor and ordinary actor — while the user's approval records.
 #[test]
-fn a_user_owned_prompt_refuses_the_director() {
+fn approvals_are_the_users_alone() {
     let approve = |role: &str, by: &str| {
         new_ev(
             by,
@@ -91,31 +90,27 @@ fn a_user_owned_prompt_refuses_the_director() {
         &mut flagged,
         &ev(4, "stage", permission_flag("actor-t1-c1", true)),
     );
-    let refusal = validate(&flagged, &approve("actor-t1-c1", "director"));
-    assert!(
-        matches!(&refusal, Err(Refusal::PromptForUser { role, why })
-            if role == "actor-t1-c1" && why.contains("BACKLOT_*")),
-        "{refusal:?}"
-    );
-    assert_eq!(validate(&flagged, &approve("actor-t1-c1", "user")), Ok(()));
-    // An unflagged prompt on a non-actor is the user's too: the
-    // director answers only an actor's prompt (D9).
     let mut non_actor = base_state();
     apply(&mut non_actor, &ev(4, "stage", permission("writer")));
-    let refusal = validate(&non_actor, &approve("writer", "director"));
-    assert!(
-        matches!(&refusal, Err(Refusal::PromptForUser { role, why })
-            if role == "writer" && why.contains("not an actor")),
-        "{refusal:?}"
-    );
-    assert_eq!(validate(&non_actor, &approve("writer", "user")), Ok(()));
-    // An ordinary actor prompt stays the director's — unchanged.
     let mut plain = base_state();
     apply(&mut plain, &ev(4, "stage", permission("actor-t1-c1")));
-    assert_eq!(
-        validate(&plain, &approve("actor-t1-c1", "director")),
-        Ok(())
-    );
+    for (state, role) in [
+        (&flagged, "actor-t1-c1"),
+        (&non_actor, "writer"),
+        (&plain, "actor-t1-c1"),
+    ] {
+        for by in ["director", "producer", "actor-t1-c1"] {
+            assert_eq!(
+                validate(state, &approve(role, by)),
+                Err(Refusal::RoleBound {
+                    role: by.into(),
+                    who: "the user",
+                }),
+                "{by} answered {role}'s prompt"
+            );
+        }
+        assert_eq!(validate(state, &approve(role, "user")), Ok(()));
+    }
 }
 
 /// The folded record keeps role, who recorded it, decision and

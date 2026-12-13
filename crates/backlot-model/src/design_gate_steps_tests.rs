@@ -124,6 +124,73 @@ fn wanted_names(state: &StudioState) -> Vec<String> {
     wanted_roles(state).into_iter().map(|w| w.role).collect()
 }
 
+/// A task recorded after the v2 sign, pinned to `version`; `stage` creates it
+/// unless `by` says otherwise.
+fn task_after_sign(
+    seq: u64,
+    by: &str,
+    id: &str,
+    kind: &str,
+    version: u32,
+    follow_up_for: Option<&str>,
+) -> Event {
+    ev(
+        seq,
+        by,
+        EventKind::TaskCreated {
+            task: id.into(),
+            title: format!("task {id}"),
+            task_kind: kind.into(),
+            requirement_version: version,
+            acceptance: "plan/acceptance.md".into(),
+            dependencies: Vec::new(),
+            follow_up_for: follow_up_for.map(Into::into),
+        },
+    )
+}
+
+/// A v1 studio with a recorded v1 plan pair and an approved v2 sign at seq 14,
+/// followed by `extra`.
+fn signed_v2_with(extra: Vec<Event>) -> StudioState {
+    let mut events = vec![
+        ev(1, "user", studio_required()),
+        req(2, 1),
+        opened(3, "producer", 1, 1, false),
+        entry(4, "writer", 1, 1, DesignSlot::Proposal, None),
+        entry(5, "director", 1, 1, DesignSlot::Buildability, None),
+        entry(6, "producer", 1, 1, DesignSlot::Summary, None),
+        signed(7, 1, 1, SignMode::Approved),
+        publish(8, PlanKind::Plan, 1),
+        publish(9, PlanKind::Acceptance, 1),
+        ev(10, "director", task_created("t1", "feature", 1)),
+        ev(11, "director", cast("t1", "actor-a", "a")),
+        req(12, 2),
+        opened(13, "producer", 2, 0, true),
+        signed(14, 2, 0, SignMode::Approved),
+    ];
+    events.extend(extra);
+    replay(&events)
+}
+
+/// A stage-created supervision audit for `t1`, cast and started after the v2
+/// sign.
+fn stage_audit_after_sign(seq: u64) -> Vec<Event> {
+    vec![
+        task_after_sign(seq, "stage", "t2", "audit", 1, None),
+        ev(seq + 1, "stage", cast("t2", "supervisor", "s")),
+        ev(
+            seq + 2,
+            "stage",
+            EventKind::SupervisionStarted {
+                task: "t1".into(),
+                delivery: 1,
+                review_seq: 9,
+                audit_task: "t2".into(),
+            },
+        ),
+    ]
+}
+
 #[test]
 fn next_steps_tracks_every_design_phase_and_post_sign_mode() {
     let mut events = vec![ev(1, "user", studio_required())];
@@ -368,4 +435,78 @@ fn gate_off_steps_and_wanted_are_byte_identical_to_baseline() {
     let mut cast_map = BTreeMap::new();
     cast_map.insert("off", s3.studio.as_ref().unwrap().design_gate);
     assert_eq!(cast_map["off"], DesignGate::Off);
+}
+
+#[test]
+fn design_steps_post_sign_work_ignores_stage_audit_and_cross_version_follow_up() {
+    // A1-F1: a stage supervision audit for the old v1 task lands after the v2
+    // sign; it must not count as post-sign work, so the writer is still owed
+    // the v2 plan and stays wanted.
+    let healed = signed_v2_with(stage_audit_after_sign(15));
+    assert!(!healed.tasks["t2"].counts_as_post_sign_work(14, 2));
+    assert!(
+        next_steps(&healed)
+            .iter()
+            .any(|s| s.label == "derive plan & acceptance" && s.key == 14),
+        "healed: {:?}",
+        next_steps(&healed)
+    );
+    assert!(
+        wanted_names(&healed).contains(&"writer".to_string()),
+        "{:?}",
+        wanted_names(&healed)
+    );
+
+    // #455: a cross-version auto follow-up (`-fu`) is not post-sign work either.
+    let cross = signed_v2_with(vec![
+        task_after_sign(15, "stage", "t1-fu1", "feature", 1, Some("t1")),
+        ev(16, "stage", cast("t1-fu1", "actor-b", "b")),
+    ]);
+    assert!(
+        next_steps(&cross)
+            .iter()
+            .any(|s| s.label == "derive plan & acceptance" && s.key == 14),
+        "cross: {:?}",
+        next_steps(&cross)
+    );
+    assert!(wanted_names(&cross).contains(&"writer".to_string()));
+    assert!(!cross.tasks["t1-fu1"].counts_as_post_sign_work(14, 2));
+
+    // A follow-up pinned to the signed version is valid post-sign work.
+    let current = signed_v2_with(vec![
+        task_after_sign(15, "stage", "t1-fu1", "feature", 2, Some("t1")),
+        ev(16, "stage", cast("t1-fu1", "actor-b", "b")),
+    ]);
+    assert!(
+        !next_steps(&current)
+            .iter()
+            .any(|s| s.label == "derive plan & acceptance"),
+        "current: {:?}",
+        next_steps(&current)
+    );
+    assert!(!wanted_names(&current).contains(&"writer".to_string()));
+    assert!(current.tasks["t1-fu1"].counts_as_post_sign_work(14, 2));
+
+    // A stage-created audit without `supervision.started` falls back to the
+    // kind + creator pair.
+    let bare_audit = signed_v2_with(vec![
+        task_after_sign(15, "stage", "t3", "audit", 1, None),
+        ev(16, "stage", cast("t3", "supervisor", "s")),
+    ]);
+    assert!(!bare_audit.tasks["t3"].counts_as_post_sign_work(14, 2));
+
+    // A formal audit a person/director created is real work, not stage noise.
+    let manual = signed_v2_with(vec![
+        task_after_sign(15, "director", "t-audit", "audit", 1, None),
+        ev(16, "director", cast("t-audit", "reviewer", "r")),
+    ]);
+    assert!(
+        !next_steps(&manual)
+            .iter()
+            .any(|s| s.label == "derive plan & acceptance"),
+        "manual: {:?}",
+        next_steps(&manual)
+    );
+    assert!(!wanted_names(&manual).contains(&"writer".to_string()));
+    assert!(manual.tasks["t-audit"].counts_as_post_sign_work(14, 2));
 }

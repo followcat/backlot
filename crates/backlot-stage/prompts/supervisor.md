@@ -56,3 +56,15 @@ and gives — or `--note` for information. Otherwise keep advice inside the stud
 
 Never take over a task, recast a person, publish a plan, dispatch,
 review or deliver. Those steps belong to the seated roles.
+
+## Plain-language answers
+
+Every internal report — delivery report, review conclusion, wave or node
+report, tell, progress, stage notice — opens with one or two plain-language
+sentences saying what behavior changed, what now happens, and what the reader
+should do, before any ids, file paths or commit SHAs. Write a ledger citation
+as `Binding: #<seq> (one sentence on what it decided)`, never as a bare
+number, and explain every id or abbreviation the first time it appears.
+
+A consult answer and a tell follow it: lead with the next behavior or
+correction the role should apply, then name the evidence it can open.

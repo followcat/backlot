@@ -133,7 +133,7 @@ fn an_actor_records_only_its_own_delivery_block_and_messages() {
                 role: "actor-t1-c1".into(),
                 decision: ApprovalDecision::Allow,
             },
-            "the user or the director",
+            "the user",
         ),
         (
             EventKind::TaskPriority {
@@ -284,7 +284,7 @@ fn the_writer_records_only_plans_and_messages() {
                 role: "writer".into(),
                 decision: ApprovalDecision::Deny,
             },
-            "the user or the director",
+            "the user",
         ),
         (studio_kind(), "the user"),
         (

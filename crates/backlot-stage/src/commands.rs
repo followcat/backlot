@@ -51,6 +51,20 @@ pub(crate) fn person_gate(caller: &Caller) -> Result<(), Fail> {
     }
 }
 
+/// Answering any role's permission prompt is the person's alone (C2B-05):
+/// the once-only `approve` path and the scoped `--scope role|studio` path
+/// share this strict `user` gate, so no producer or director answers.
+pub(crate) fn approval_gate(caller: &Caller) -> Result<(), Fail> {
+    if caller.role == "user" {
+        Ok(())
+    } else {
+        Err(Fail::refused(format!(
+            "role '{}' cannot answer a permission prompt; only the user can",
+            caller.role
+        )))
+    }
+}
+
 /// `seq`-prefixed copy name under a content dir.
 pub(crate) fn copy_to(subdir: &str, seq: u64, src: &Path, label: Option<&str>) -> PendingFile {
     let base = src
@@ -986,6 +1000,13 @@ pub(crate) fn append_verdict(
     usage: Option<backlot_model::event::Usage>,
 ) -> Result<Vec<backlot_model::event::Event>, Fail> {
     must_exist(report, "--report")?;
+    if verdict == backlot_model::supervise::AuditVerdict::Pass {
+        let body =
+            fs::read_to_string(report).map_err(|e| Fail::refused(format!("--report: {e}")))?;
+        if let Some(refusal) = backlot_model::validate::audit_pass_report_refusal(&body) {
+            return Err(Fail::refused(refusal.to_string()));
+        }
+    }
     let findings_data: Vec<Finding> = match findings {
         Some(f) => read_findings(f, "--findings")?,
         None => Vec::new(),
@@ -1466,9 +1487,10 @@ pub fn build(caller: &Caller, cmd: Cmd, env: &Env, base: &Path) -> Result<Pendin
         }
         // `approve` answers an open `permission prompt` attention on
         // the person — the model refuses when none is open (D9: no
-        // prompt answered without a recorded decision).
+        // prompt answered without a recorded decision). The person
+        // answers; no role does.
         Cmd::Approve { person, decision, .. } => {
-            person_gate(caller)?;
+            approval_gate(caller)?;
             Ok(Box::new(move |_, _| {
                 Ok(pending(
                     EventKind::RoleApproval {
