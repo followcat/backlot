@@ -13,15 +13,10 @@ fn is_help(arg: &str) -> bool {
     matches!(arg, "-h" | "--help")
 }
 
-/// `--help`/-h only answers when it is the last token: the CLI would ignore
-/// anything after it, so the proof refuses a help token that hides trailing
-/// arguments instead of blessing them.
-fn help_only(p: &Parser<'_>) -> Result<(), &'static str> {
-    if p.at_end() {
-        Ok(())
-    } else {
-        Err("backlot help must be the last argument")
-    }
+/// A help token is only provable as the whole argument list at its level:
+/// the CLI stops at it, so it must not hide any other token.
+fn is_standalone_help(args: &[String]) -> bool {
+    args.len() == 1 && is_help(&args[0])
 }
 
 fn attached<'a>(arg: &'a str, flag: &str) -> Option<&'a str> {
@@ -36,6 +31,32 @@ fn check_value(value: &str) -> Result<(), &'static str> {
         return Err("backlot read-only flags need a non-option value");
     }
     Ok(())
+}
+
+/// Words reach this layer after quote removal but before parameter, brace or
+/// glob expansion. `$name`, `${name}`, `{a,b}`, `*` and `[` therefore change
+/// the argv the shell runs after the proof, so they are refused here.
+fn check_literal(args: &[String]) -> Result<(), &'static str> {
+    if args
+        .iter()
+        .any(|arg| arg.contains(['$', '`', '*', '?', '[', ']', '{', '}']))
+    {
+        return Err("backlot arguments cannot use shell expansion or globs");
+    }
+    Ok(())
+}
+
+/// `--repo` names a filesystem path, so it goes through the shared read-root
+/// proof; [`check_literal`] has already refused syntax the shell would expand
+/// into a different path after this check.
+fn check_repo_path(
+    value: &str,
+    cwd: &Path,
+    roots: &[PathBuf],
+    home: Option<&Path>,
+) -> Result<(), &'static str> {
+    check_value(value)?;
+    crate::readonly_path::check_path(value, cwd, roots, home)
 }
 
 struct Parser<'a> {
@@ -54,10 +75,6 @@ impl<'a> Parser<'a> {
         arg
     }
 
-    fn at_end(&self) -> bool {
-        self.i >= self.args.len()
-    }
-
     fn value(&mut self, _flag: &str) -> Result<&'a str, &'static str> {
         let Some(value) = self.args.get(self.i).map(String::as_str) else {
             return Err("backlot read-only flag needs a value");
@@ -74,14 +91,22 @@ pub(super) fn check_backlot(
     roots: &[PathBuf],
     home: Option<&Path>,
 ) -> Result<(), &'static str> {
+    check_literal(args)?;
     let Some(first) = args.first().map(String::as_str) else {
         return Err("bare backlot opens the interactive client");
     };
-    if is_help(first) || matches!(first, "-V" | "--version") {
+    if is_help(first) {
+        return if is_standalone_help(args) {
+            Ok(())
+        } else {
+            Err("backlot help takes no other arguments")
+        };
+    }
+    if matches!(first, "-V" | "--version") {
         return if args.len() == 1 {
             Ok(())
         } else {
-            Err("global help/version takes no arguments")
+            Err("global version takes no arguments")
         };
     }
     match first {
@@ -97,12 +122,12 @@ pub(super) fn check_backlot(
 
 /// `guide [<topic>] [--grep <word>] [--full]`
 fn check_guide(args: &[String]) -> Result<(), &'static str> {
+    if is_standalone_help(args) {
+        return Ok(());
+    }
     let mut p = Parser::new(args);
     let mut topic = false;
     while let Some(arg) = p.next() {
-        if is_help(arg) {
-            return help_only(&p);
-        }
         if arg == "--full" {
             continue;
         }
@@ -124,11 +149,11 @@ fn check_guide(args: &[String]) -> Result<(), &'static str> {
 
 /// `status [--all] [--json] [--full]`
 fn check_status(args: &[String]) -> Result<(), &'static str> {
+    if is_standalone_help(args) {
+        return Ok(());
+    }
     let mut p = Parser::new(args);
     while let Some(arg) = p.next() {
-        if is_help(arg) {
-            return help_only(&p);
-        }
         if !matches!(arg, "--all" | "--json" | "--full") {
             return Err("status accepts --all/--json/--full only");
         }
@@ -138,11 +163,11 @@ fn check_status(args: &[String]) -> Result<(), &'static str> {
 
 /// `records [--all] [--kind <task_kind>] [--json]`
 fn check_records(args: &[String]) -> Result<(), &'static str> {
+    if is_standalone_help(args) {
+        return Ok(());
+    }
     let mut p = Parser::new(args);
     while let Some(arg) = p.next() {
-        if is_help(arg) {
-            return help_only(&p);
-        }
         if matches!(arg, "--all" | "--json") {
             continue;
         }
@@ -161,21 +186,22 @@ fn check_records(args: &[String]) -> Result<(), &'static str> {
 
 /// `msg show <seq> [--json]`
 fn check_msg(args: &[String]) -> Result<(), &'static str> {
-    let mut p = Parser::new(args);
-    let Some(sub) = p.next() else {
+    if is_standalone_help(args) {
+        return Ok(());
+    }
+    let Some(sub) = args.first().map(String::as_str) else {
         return Err("missing msg subcommand");
     };
-    if is_help(sub) {
-        return help_only(&p);
-    }
     if sub != "show" {
         return Err("msg subcommand is not read-only");
     }
+    let rest = &args[1..];
+    if is_standalone_help(rest) {
+        return Ok(());
+    }
+    let mut p = Parser::new(rest);
     let mut seq = false;
     while let Some(arg) = p.next() {
-        if is_help(arg) {
-            return help_only(&p);
-        }
         if arg == "--json" {
             continue;
         }
@@ -195,36 +221,40 @@ fn check_msg(args: &[String]) -> Result<(), &'static str> {
 
 /// `house-rule list|show <id> [--json]`
 fn check_house_rule(args: &[String]) -> Result<(), &'static str> {
-    let mut p = Parser::new(args);
-    let Some(sub) = p.next() else {
+    if is_standalone_help(args) {
+        return Ok(());
+    }
+    let Some(sub) = args.first().map(String::as_str) else {
         return Err("missing house-rule subcommand");
     };
-    if is_help(sub) {
-        return help_only(&p);
-    }
+    let rest = &args[1..];
     match sub {
         "list" => {
+            if is_standalone_help(rest) {
+                return Ok(());
+            }
+            let mut p = Parser::new(rest);
             while let Some(arg) = p.next() {
-                if is_help(arg) {
-                    return help_only(&p);
-                }
                 if arg != "--json" {
                     return Err("house-rule list accepts --json only");
                 }
             }
             Ok(())
         }
-        "show" => check_house_rule_show(&mut p),
+        "show" => {
+            if is_standalone_help(rest) {
+                return Ok(());
+            }
+            check_house_rule_show(rest)
+        }
         _ => Err("house-rule subcommand is not read-only"),
     }
 }
 
-fn check_house_rule_show(p: &mut Parser<'_>) -> Result<(), &'static str> {
+fn check_house_rule_show(args: &[String]) -> Result<(), &'static str> {
+    let mut p = Parser::new(args);
     let mut id = false;
     while let Some(arg) = p.next() {
-        if is_help(arg) {
-            return help_only(p);
-        }
         if arg == "--json" {
             continue;
         }
@@ -253,8 +283,8 @@ fn check_house_rule_show(p: &mut Parser<'_>) -> Result<(), &'static str> {
 
 /// `repo-note show [--member <name> | --repo <path>]`
 ///
-/// `--repo` is a filesystem path argument, so it goes through the shared
-/// read-root proof rather than being trusted as an opaque selector.
+/// `--member` is an opaque member name, but `--repo` is a filesystem path and
+/// must stay inside the read roots (including after an actor `cd`).
 ///
 /// The task text also names `repo-note list`; the CLI has no `list` verb, so
 /// that form exits with its own usage error and can never write. `show` is the
@@ -265,36 +295,35 @@ fn check_repo_note(
     roots: &[PathBuf],
     home: Option<&Path>,
 ) -> Result<(), &'static str> {
-    let mut p = Parser::new(args);
-    let Some(sub) = p.next() else {
+    if is_standalone_help(args) {
+        return Ok(());
+    }
+    let Some(sub) = args.first().map(String::as_str) else {
         return Err("missing repo-note subcommand");
     };
-    if is_help(sub) {
-        return help_only(&p);
-    }
     if !matches!(sub, "show" | "list") {
         return Err("repo-note subcommand is not read-only");
     }
+    let rest = &args[1..];
+    if is_standalone_help(rest) {
+        return Ok(());
+    }
+    let mut p = Parser::new(rest);
     while let Some(arg) = p.next() {
-        if is_help(arg) {
-            return help_only(&p);
-        }
         if arg == "--member" {
             p.value("--member")?;
-            continue;
-        }
-        if arg == "--repo" {
-            let value = p.value("--repo")?;
-            crate::readonly_path::check_path(value, cwd, roots, home)?;
             continue;
         }
         if let Some(value) = attached(arg, "--member") {
             check_value(value)?;
             continue;
         }
+        if arg == "--repo" {
+            check_repo_path(p.value("--repo")?, cwd, roots, home)?;
+            continue;
+        }
         if let Some(value) = attached(arg, "--repo") {
-            check_value(value)?;
-            crate::readonly_path::check_path(value, cwd, roots, home)?;
+            check_repo_path(value, cwd, roots, home)?;
             continue;
         }
         return Err("repo-note show accepts --member/--repo only");

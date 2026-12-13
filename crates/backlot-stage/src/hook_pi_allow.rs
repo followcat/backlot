@@ -235,6 +235,7 @@ fn should_auto_allow_tiered(
 fn check_segment(
     seg: &[String],
     raw: &[bool],
+    subst: &[bool],
     heredocs: &[CodeBody<'_>],
     piped_stdin: bool,
     depth: usize,
@@ -293,10 +294,7 @@ fn check_segment(
         active = rest;
     }
     let prog = active[0].rsplit('/').next().unwrap_or(active[0].as_str());
-    if prog == "backlot" && (first != "backlot" || idx != 0 || active[0].as_str() != "backlot") {
-        // `backlot` takes its state directory and caller identity from the
-        // environment; a wrapper or assignment prefix could silently retarget
-        // the read, so only the plain bare program is provable.
+    if prog == "backlot" && !backlot_read::plain_invocation(first, idx, active, subst) {
         return false;
     }
     let args = &active[1..];
@@ -382,8 +380,8 @@ fn cmd_safe(cmd: &str, depth: usize, initial_cwd: &Path, ctx: &AllowCtx<'_>) -> 
     }
     let mut cur_cwd = initial_cwd.to_path_buf();
     let cd_with_other_sep = ctx.tier != RoleTier::Actor && parsed.seps.contains(&SegSep::Other);
-    let backlot_chain = ctx.tier == RoleTier::Actor
-        && backlot_read::is_read_chain(&parsed, initial_cwd, &ctx.read_roots, ctx.home);
+    let backlot_chain =
+        ctx.tier == RoleTier::Actor && backlot_read::is_read_chain(&parsed, initial_cwd, ctx);
     for (idx, seg) in parsed.segments.iter().enumerate() {
         let seg_heredocs: Vec<CodeBody<'_>> = parsed
             .heredocs
@@ -399,6 +397,7 @@ fn cmd_safe(cmd: &str, depth: usize, initial_cwd: &Path, ctx: &AllowCtx<'_>) -> 
         if !check_segment(
             seg,
             parsed.raw.get(idx).map(Vec::as_slice).unwrap_or(&[]),
+            parsed.subst.get(idx).map(Vec::as_slice).unwrap_or(&[]),
             &seg_heredocs,
             piped_stdin,
             depth,
