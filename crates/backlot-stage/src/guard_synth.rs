@@ -6,7 +6,9 @@
 //! the whole unwrapped command prefix, not only the final program word.
 
 use crate::guard_shell_lex::split_shell_segments_checked;
-use crate::hook_pi_deny_redirs::{is_standalone_write_redir, split_fd_op, split_redir};
+use crate::hook_pi_deny_redirs::{
+    is_standalone_write_redir, preprocess_redirs, split_fd_op, split_redir,
+};
 
 /// Rule reported when a prefix word can become a different command.
 pub(crate) const SYNTHESIZED_RULE: &str = "synthesized command name";
@@ -60,7 +62,7 @@ pub(crate) fn prefix_rule(
             }
             continue;
         }
-        if tok.contains(['*', '?', '[', ']', '{', '}']) {
+        if tok.contains(['*', '?', '[', ']', '{', '}', '~']) {
             return Some(SYNTHESIZED_RULE);
         }
     }
@@ -86,7 +88,10 @@ fn home_stable_depth(cmd: &str, depth: usize) -> bool {
     if depth > 4 {
         return false;
     }
-    let Ok(parsed) = split_shell_segments_checked(cmd) else {
+    let Ok(preprocessed) = preprocess_redirs(cmd) else {
+        return false;
+    };
+    let Ok(parsed) = split_shell_segments_checked(&preprocessed) else {
         return false;
     };
     if !parsed
@@ -217,7 +222,7 @@ fn is_env_name(name: &str) -> bool {
 /// Index of the first program word after leading keywords and redirections.
 /// The `pi` layer already strips these; `agy` needs the same program word so
 /// `</dev/null tmux …`, `! tmux …` and `{ tmux …; }` cannot evade the rules.
-pub(crate) fn skip_prefix_noise(seg: &[String], subst: &[bool]) -> usize {
+pub(crate) fn skip_prefix_noise(seg: &[String], subst: &[bool], raw: &[bool]) -> usize {
     let mut i = 0usize;
     while i < seg.len() {
         if subst.get(i).copied().unwrap_or(false) {
@@ -241,7 +246,7 @@ pub(crate) fn skip_prefix_noise(seg: &[String], subst: &[bool]) -> usize {
         }
         if tok == "function" {
             i += 1;
-            if named_compound(seg, i) {
+            if function_compound(seg, i) {
                 i += 1;
             }
             continue;
@@ -250,7 +255,7 @@ pub(crate) fn skip_prefix_noise(seg: &[String], subst: &[bool]) -> usize {
             i += 1;
             continue;
         }
-        let redir = leading_redir_len(seg, i);
+        let redir = leading_redir_len(seg, raw, i);
         if redir > 0 {
             i += redir;
             continue;
@@ -262,13 +267,22 @@ pub(crate) fn skip_prefix_noise(seg: &[String], subst: &[bool]) -> usize {
 
 /// True when `seg[i]` names a compound command and `seg[i + 1]` starts its body.
 fn named_compound(seg: &[String], i: usize) -> bool {
-    seg.get(i).is_some_and(|name| is_shell_ident(name))
-        && seg.get(i + 1).is_some_and(|next| {
-            matches!(
-                next.as_str(),
-                "{" | "if" | "while" | "until" | "for" | "case" | "select" | "[[" | "("
-            )
-        })
+    seg.get(i).is_some_and(|name| is_shell_ident(name)) && compound_follows(seg, i)
+}
+
+/// Bash accepts names outside the identifier set in `function NAME`, so any
+/// non-empty word followed by a compound body is unwrapped.
+fn function_compound(seg: &[String], i: usize) -> bool {
+    seg.get(i).is_some_and(|name| !name.is_empty()) && compound_follows(seg, i)
+}
+
+fn compound_follows(seg: &[String], i: usize) -> bool {
+    seg.get(i + 1).is_some_and(|next| {
+        matches!(
+            next.as_str(),
+            "{" | "if" | "while" | "until" | "for" | "case" | "select" | "[[" | "("
+        )
+    })
 }
 
 fn is_shell_ident(s: &str) -> bool {
@@ -282,7 +296,11 @@ fn is_shell_ident(s: &str) -> bool {
 
 /// Words consumed by a leading redirection: the operator and its target when
 /// they are separate, or the one word that already carries both.
-fn leading_redir_len(seg: &[String], i: usize) -> usize {
+fn leading_redir_len(seg: &[String], raw: &[bool], i: usize) -> usize {
+    if !raw.get(i).copied().unwrap_or(true) {
+        // A quoted or escaped `'<'` is an argument, not an operator.
+        return 0;
+    }
     let tok = seg[i].as_str();
     let (_, op) = split_fd_op(tok);
     if op.is_empty() {

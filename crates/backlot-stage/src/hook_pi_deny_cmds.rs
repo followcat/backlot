@@ -335,18 +335,14 @@ pub(super) fn unwrap_cmd_index_with_subst(
             continue;
         }
         if tok == "function" {
+            i += 1;
+            let Some(name) = cmd.get(i) else {
+                return Ok(None);
+            };
             if synthesized(i) {
                 return Ok(Some(i));
             }
-            i += 1;
-            if cmd.get(i).is_some_and(|name| is_shell_ident(name))
-                && cmd.get(i + 1).is_some_and(|next| {
-                    matches!(
-                        next.as_str(),
-                        "{" | "if" | "while" | "until" | "for" | "case" | "select" | "[["
-                    )
-                })
-            {
+            if !name.is_empty() && compound_after(cmd, i) {
                 i += 1;
             }
             continue;
@@ -364,6 +360,17 @@ pub(super) fn unwrap_cmd_index_with_subst(
         return Ok(Some(i));
     }
     Ok(None)
+}
+
+/// Bash accepts names outside the identifier set in `function NAME`; any
+/// non-empty word followed by a compound body is unwrapped.
+fn compound_after(cmd: &[String], i: usize) -> bool {
+    cmd.get(i + 1).is_some_and(|next| {
+        matches!(
+            next.as_str(),
+            "{" | "if" | "while" | "until" | "for" | "case" | "select" | "[["
+        )
+    })
 }
 
 pub(super) fn seg_program_base(seg: &[String]) -> Option<String> {

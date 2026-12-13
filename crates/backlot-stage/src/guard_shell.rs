@@ -155,8 +155,9 @@ fn classify_line_depth_state(
         }
         let subst = parsed.subst.get(idx).map_or(&[][..], Vec::as_slice);
         let plain = parsed.plain_assign.get(idx).map_or(&[][..], Vec::as_slice);
-        let (cmd, here_strings, cmd_subst, cmd_plain) =
-            match strip_segment_redirs_with_subst(seg, subst, plain) {
+        let raw = parsed.raw.get(idx).map_or(&[][..], Vec::as_slice);
+        let (cmd, here_strings, cmd_subst, cmd_plain, cmd_raw) =
+            match strip_segment_redirs_with_subst(seg, subst, plain, raw) {
                 Ok(layout) => layout,
                 Err(rule) => return refuse_seg(seg, rule, &eff_cwd),
             };
@@ -168,10 +169,16 @@ fn classify_line_depth_state(
         if interpreter_here_strings_name_server(&cmd, &here_strings) {
             return refuse_seg(seg, "server socket or queue write", &eff_cwd);
         }
+        if let Some(m) = shell_here_string_guard(&cmd, &here_strings, depth, &eff_cwd, ctx, state)
+            && let Some(refused) = consider(m)
+        {
+            return refused;
+        }
         let m = eval_segment(
             &cmd,
             &cmd_subst,
             &cmd_plain,
+            &cmd_raw,
             depth,
             &mut eff_cwd,
             ctx,
@@ -811,10 +818,12 @@ fn expand_git_path_args(
     out
 }
 
+#[allow(clippy::too_many_arguments)]
 fn eval_segment(
     seg: &[String],
     subst: &[bool],
     plain: &[bool],
+    raw: &[bool],
     depth: usize,
     eff_cwd: &mut PathBuf,
     ctx: &GitContext<'_>,
@@ -822,13 +831,13 @@ fn eval_segment(
 ) -> GuardMatch {
     let mut start = 0usize;
     let i = loop {
-        start += skip_prefix_noise(&seg[start..], &subst[start..]);
+        start += skip_prefix_noise(&seg[start..], &subst[start..], &raw[start..]);
         match unwrap_command(&seg[start..], false, false) {
             Ok(Unwrapped::Program(idx)) => {
                 let abs = start + idx;
                 update_line_state_prefix(&seg[..abs], state);
                 if !subst.get(abs).copied().unwrap_or(false) && is_unwrap_noise_word(&seg[abs]) {
-                    start = abs + 1;
+                    start = abs + skip_prefix_noise(&seg[abs..], &subst[abs..], &raw[abs..]).max(1);
                     continue;
                 }
                 break abs;
@@ -948,6 +957,16 @@ fn eval_nested_shell(
         }
         if arg == "-o" || arg == "+o" {
             j += 2;
+            continue;
+        }
+        if matches!(arg, "--rcfile" | "--init-file") {
+            // These long options consume the next file operand, which may be
+            // an innocuous quoted token before the real `-c` script.
+            j += 2;
+            continue;
+        }
+        if arg.starts_with("--rcfile=") || arg.starts_with("--init-file=") {
+            j += 1;
             continue;
         }
         if !arg.starts_with("--")
@@ -1094,6 +1113,34 @@ fn interpreter_code(seg: &[String]) -> Option<String> {
             } else {
                 code.to_owned()
             });
+        }
+    }
+    None
+}
+
+/// A here-string fed to a shell or `eval` is an inline script; classify it as
+/// a command line instead of trusting the stripped program tokens.
+fn shell_here_string_guard(
+    cmd: &[String],
+    here_strings: &[String],
+    depth: usize,
+    eff_cwd: &Path,
+    ctx: &GitContext<'_>,
+    state: &LineEvalState,
+) -> Option<GuardMatch> {
+    let idx = program_index(cmd)?;
+    let base = cmd[idx].rsplit('/').next().unwrap_or(&cmd[idx]);
+    if !matches!(base, "sh" | "bash" | "zsh" | "dash" | "ash" | "eval") {
+        return None;
+    }
+    if depth >= 4 {
+        return Some(refuse_seg(cmd, "command nesting too deep", eff_cwd));
+    }
+    for hs in here_strings {
+        let mut child = state.clone();
+        let m = classify_line_depth_state(hs, depth + 1, eff_cwd, ctx, &mut child);
+        if !matches!(m.verdict, GuardVerdict::Allow) {
+            return Some(m);
         }
     }
     None

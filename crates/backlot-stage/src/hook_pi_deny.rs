@@ -133,7 +133,8 @@ fn check_cmd(
     for (idx, seg) in parsed.segments.iter().enumerate() {
         let subst = parsed.subst.get(idx).map_or(&[][..], Vec::as_slice);
         let plain = parsed.plain_assign.get(idx).map_or(&[][..], Vec::as_slice);
-        check_segment(seg, subst, plain, depth, ctx, home_stable)?;
+        let raw = parsed.raw.get(idx).map_or(&[][..], Vec::as_slice);
+        check_segment(seg, subst, plain, raw, depth, ctx, home_stable)?;
     }
     for h in &parsed.heredocs {
         check_heredoc(
@@ -186,6 +187,7 @@ fn check_segment(
     seg: &[String],
     subst: &[bool],
     plain: &[bool],
+    raw: &[bool],
     depth: usize,
     ctx: &DenyCtx<'_>,
     home_stable: bool,
@@ -206,13 +208,18 @@ fn check_segment(
             check_state_target(tok, ctx)?;
             prev_write_redir = false;
         }
-        let non_dup_gt_amp = split_fd_op(tok).1 == ">&"
+        let raw_tok = raw.get(i).copied().unwrap_or(true);
+        let non_dup_gt_amp = raw_tok
+            && split_fd_op(tok).1 == ">&"
             && seg.get(i + 1).is_some_and(|next| !is_fd_dup_target(next));
-        if is_standalone_write_redir(tok) || non_dup_gt_amp {
+        if raw_tok && (is_standalone_write_redir(tok) || non_dup_gt_amp) {
             prev_write_redir = true;
             continue;
         }
-        if let Some((write, target)) = split_redir(tok) {
+        if !raw_tok {
+            // Quoted or escaped text is an argument, not an operator.
+            check_token_paths(tok, ctx)?;
+        } else if let Some((write, target)) = split_redir(tok) {
             if write {
                 check_state_target(target, ctx)?;
             }
@@ -221,8 +228,8 @@ fn check_segment(
             check_token_paths(tok, ctx)?;
         }
     }
-    let (cmd, here_strings, cmd_subst, cmd_plain) =
-        strip_segment_redirs_with_subst(seg, subst, plain)?;
+    let (cmd, here_strings, cmd_subst, cmd_plain, _) =
+        strip_segment_redirs_with_subst(seg, subst, plain, raw)?;
     for hs in &here_strings {
         if hs.contains("BACKLOT_") {
             return Err("touches BACKLOT_* environment");

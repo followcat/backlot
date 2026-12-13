@@ -64,27 +64,45 @@ pub(super) fn split_redir(t: &str) -> Option<(bool, &str)> {
 pub(super) fn strip_segment_redirs(
     seg: &[String],
 ) -> Result<(Vec<String>, Vec<String>), &'static str> {
-    strip_segment_redirs_with_subst(seg, &[], &[])
-        .map(|(cmd, here_strings, _, _)| (cmd, here_strings))
+    strip_segment_redirs_with_subst(seg, &[], &[], &[])
+        .map(|(cmd, here_strings, _, _, _)| (cmd, here_strings))
 }
 
-/// `(cmd_tokens, here_strings, cmd_subst, cmd_plain_assign)` as returned by
-/// `strip_segment_redirs_with_subst`.
-pub(super) type StrippedWithSubst = (Vec<String>, Vec<String>, Vec<bool>, Vec<bool>);
+/// `(cmd_tokens, here_strings, cmd_subst, cmd_plain_assign, cmd_raw)` as
+/// returned by `strip_segment_redirs_with_subst`.
+pub(super) type StrippedWithSubst = (Vec<String>, Vec<String>, Vec<bool>, Vec<bool>, Vec<bool>);
 
 /// Like `strip_segment_redirs`, but also maps the segment's per-token
-/// substitution flags onto the remaining command tokens, so callers can
-/// refuse a program name the shell synthesized.
+/// substitution, assignment and quote/escape flags onto the remaining
+/// command tokens, so callers can refuse a program name the shell
+/// synthesized and never mistake a quoted `'<'` for a redirection operator.
 pub(super) fn strip_segment_redirs_with_subst(
     seg: &[String],
     subst: &[bool],
     plain_assign: &[bool],
+    raw: &[bool],
 ) -> Result<StrippedWithSubst, &'static str> {
-    let (mut cmd, mut here_strings, mut cmd_subst, mut cmd_plain) =
-        (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    let (mut cmd, mut here_strings, mut cmd_subst, mut cmd_plain, mut cmd_raw) =
+        (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
     let mut i = 0usize;
     while i < seg.len() {
         let t = seg[i].as_str();
+        if !raw.get(i).copied().unwrap_or(true) {
+            // Quoted or escaped text is an ordinary argument, never an operator.
+            push_token(
+                t,
+                subst,
+                plain_assign,
+                raw,
+                &mut cmd,
+                &mut cmd_subst,
+                &mut cmd_plain,
+                &mut cmd_raw,
+                i,
+            );
+            i += 1;
+            continue;
+        }
         let (_, op) = split_fd_op(t);
         if op == "<<<" {
             if let Some(hs) = seg.get(i + 1) {
@@ -127,12 +145,38 @@ pub(super) fn strip_segment_redirs_with_subst(
         if op.starts_with("<&") || op.starts_with(">&") {
             return Err("unrecognized fd redirection");
         }
-        cmd.push(seg[i].clone());
-        cmd_subst.push(subst.get(i).copied().unwrap_or(false));
-        cmd_plain.push(plain_assign.get(i).copied().unwrap_or(false));
+        push_token(
+            t,
+            subst,
+            plain_assign,
+            raw,
+            &mut cmd,
+            &mut cmd_subst,
+            &mut cmd_plain,
+            &mut cmd_raw,
+            i,
+        );
         i += 1;
     }
-    Ok((cmd, here_strings, cmd_subst, cmd_plain))
+    Ok((cmd, here_strings, cmd_subst, cmd_plain, cmd_raw))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn push_token(
+    token: &str,
+    subst: &[bool],
+    plain_assign: &[bool],
+    raw: &[bool],
+    cmd: &mut Vec<String>,
+    cmd_subst: &mut Vec<bool>,
+    cmd_plain: &mut Vec<bool>,
+    cmd_raw: &mut Vec<bool>,
+    i: usize,
+) {
+    cmd.push(token.to_string());
+    cmd_subst.push(subst.get(i).copied().unwrap_or(false));
+    cmd_plain.push(plain_assign.get(i).copied().unwrap_or(false));
+    cmd_raw.push(raw.get(i).copied().unwrap_or(true));
 }
 
 struct RedirScan {
