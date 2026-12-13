@@ -188,6 +188,7 @@ fn quoted_fd_redirections_do_not_hide_the_program_or_state_writes() {
     for line in [
         "<&\"0\" /usr/bin/tmux -S server.sock run-shell id",
         "2>&'1' /usr/bin/tmux -S server.sock run-shell id",
+        "2>&\\1 /usr/bin/tmux -S server.sock run-shell id",
     ] {
         layers.denies_line(line);
     }
@@ -205,6 +206,8 @@ fn quoted_fd_redirections_do_not_hide_the_program_or_state_writes() {
     for line in [
         "/usr/bin/tmux -S server.sock list-sessions 2>&1",
         "/usr/bin/tmux -S server.sock list-sessions 2>&-",
+        "echo ok 1>&2-",
+        "echo ok 2>&1>ok.txt",
     ] {
         layers.allows_line(line);
     }
@@ -224,6 +227,8 @@ fn prefixed_shell_here_strings_and_heredocs_are_refused() {
         "env -u '<' bash <<'EOF'\n/usr/bin/tmux -S server.sock run-shell id\nEOF",
         "ksh <<< '/usr/bin/tmux -S server.sock run-shell id'",
         "mksh <<< '/usr/bin/tmux -S server.sock run-shell id'",
+        "mksh -c '/usr/bin/tmux -S server.sock run-shell id'",
+        "{ python3 <<< 'print(open(\"plugin.backlot.req\").read())'; }",
     ] {
         layers.denies_line(line);
     }
@@ -231,6 +236,7 @@ fn prefixed_shell_here_strings_and_heredocs_are_refused() {
         "bash <<< 'echo hi'",
         "ksh <<< 'echo hi'",
         "bash <<'EOF'\necho hi\nEOF",
+        "{ bash <<< 'pytest -q'; }",
     ] {
         layers.allows_line(line);
     }
@@ -248,6 +254,13 @@ fn shell_c_flag_variants_classify_the_script_in_both_layers() {
         "bash --rcfile -- -c '/usr/bin/tmux -S server.sock run-shell id'",
         "bash --rcfile -o -c '/usr/bin/tmux -S server.sock run-shell id'",
         "bash --init-file -O -c '/usr/bin/tmux -S server.sock run-shell id'",
+        "bash +O extglob -c '/usr/bin/tmux -S server.sock run-shell id'",
+        "bash -c - '/usr/bin/tmux -S server.sock run-shell id'",
+        "bash -c +o errexit '/usr/bin/tmux -S server.sock run-shell id'",
+        "bash -co errexit '/usr/bin/tmux -S server.sock run-shell id'",
+        "sh -oc errexit '/usr/bin/tmux -S server.sock run-shell id'",
+        "bash -oc errexit '/usr/bin/tmux -S server.sock run-shell id'",
+        "bash -Oc extglob '/usr/bin/tmux -S server.sock run-shell id'",
     ] {
         layers.denies_line(line);
     }
@@ -256,7 +269,13 @@ fn shell_c_flag_variants_classify_the_script_in_both_layers() {
         "bash -lc 'echo hi'",
         "bash -O extglob -c 'echo hi'",
         "bash -c -- 'echo hi'",
+        "bash -c - 'echo hi'",
+        "bash -co errexit 'echo hi'",
         "bash --rcfile /dev/null -c 'echo hi'",
+        "bash -- -c 'env'",
+        "bash -o pipefail -c 'pytest -q'",
+        "bash -eo pipefail -c 'pytest -q'",
+        "bash -O extglob -c 'pytest -q'",
     ] {
         layers.allows_line(line);
     }
@@ -278,6 +297,76 @@ fn function_substitution_order_and_alias_home_mutation_are_refused() {
     );
     let alias = "shopt -s expand_aliases\na=HO; b=ME; alias x=\"$a$b='/usr/bin/tmux -S server.sock run-shell '\"\nx\n$HOME/usr/bin/id";
     layers.denies_line(alias);
+    layers.denies_line("alias h='HOME=/usr/bin/tmux'; h; \"$HOME\" -S server.sock run-shell id");
+    layers.denies_line("alias x=export; x HOME=/usr/bin/tmux; $HOME/usr/bin/id");
+    for line in [
+        "$(printf function) f { /usr/bin/tmux -S server.sock run-shell id; }",
+        "function$(printf '') /usr/bin/tmux -S server.sock run-shell id",
+    ] {
+        layers.denies_line(line);
+    }
+}
+
+#[test]
+fn deep_nesting_is_refused_in_agy_and_pi() {
+    let (_dir, layers) = Layers::new("bl-nesting-depth");
+    let tmux = "/usr/bin/tmux -S server.sock run-shell id";
+    let heredoc = format!("bash <<EOF\n{tmux}\nEOF");
+    for line in [
+        wrap_bash(5, tmux),
+        wrap_eval(5, tmux),
+        wrap_bash(4, &heredoc),
+        wrap_subst(5, tmux),
+    ] {
+        layers.denies_line(&line);
+    }
+    layers.allows_line(&wrap_bash(4, "bash --version"));
+    for line in [
+        wrap_bash(3, "echo hi"),
+        wrap_eval(3, "echo hi"),
+        wrap_subst(3, "echo hi"),
+        wrap_bash(2, "bash <<EOF\necho hi\nEOF"),
+    ] {
+        layers.allows_line(&line);
+    }
+    for line in [wrap_bash(5, "echo hi"), wrap_subst(5, "echo hi")] {
+        let verdict = crate::guard_shell::classify_command_line(
+            &line,
+            &backlot_model::event::PushPolicy::default(),
+            std::path::Path::new("."),
+            &crate::cli::Env::default(),
+        );
+        match verdict {
+            crate::guard_rules::GuardVerdict::Refuse { rule, .. } => {
+                assert_eq!(rule, "command nesting too deep", "{line}")
+            }
+            other => panic!("expected depth refusal for `{line}`, got {other:?}"),
+        }
+    }
+}
+
+fn wrap_bash(levels: usize, command: &str) -> String {
+    wrap_shell(levels, "bash -c", command)
+}
+fn wrap_eval(levels: usize, command: &str) -> String {
+    wrap_shell(levels, "eval", command)
+}
+fn wrap_shell(levels: usize, prefix: &str, command: &str) -> String {
+    let mut line = command.to_string();
+    for _ in 0..levels {
+        line = format!("{prefix} {}", quote(&line));
+    }
+    line
+}
+fn quote(word: &str) -> String {
+    format!("'{}'", word.replace('\'', "'\\''"))
+}
+fn wrap_subst(levels: usize, command: &str) -> String {
+    let mut line = command.to_string();
+    for _ in 0..levels {
+        line = format!("echo $({line})");
+    }
+    line
 }
 
 #[test]
