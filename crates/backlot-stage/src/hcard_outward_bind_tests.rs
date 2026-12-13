@@ -122,7 +122,9 @@ fn push_cards_stale_when_the_remote_url_or_pushurl_moves() {
     assert_eq!(execution_drift(&by_url, &a_url, &repo, &ctx), Ok(()));
     let err = execution_drift(&by_url, &b_url, &repo, &ctx).unwrap_err();
     assert!(err.contains("remote moved"), "{err}");
-    let by_repo_flag = sv(&["git", "push", "--repo", &a_url, "HEAD:main"]);
+    // `--repo` alone names the target; a positional <repository> word
+    // takes precedence over it (see the precedence test below).
+    let by_repo_flag = sv(&["git", "push", "--repo", &a_url]);
     assert_eq!(execution_drift(&by_repo_flag, &a_url, &repo, &ctx), Ok(()));
     let err = execution_drift(&by_repo_flag, &b_url, &repo, &ctx).unwrap_err();
     assert!(err.contains("remote moved"), "{err}");
@@ -130,6 +132,39 @@ fn push_cards_stale_when_the_remote_url_or_pushurl_moves() {
     // An empty explicit target cannot name the approved repository.
     let empty = sv(&["git", "push", "", "HEAD:main"]);
     assert!(execution_drift(&empty, &a_url, &repo, &ctx).is_err());
+    let empty_repo_flag = sv(&["git", "push", "--repo=", "HEAD:main"]);
+    assert!(execution_drift(&empty_repo_flag, &a_url, &repo, &ctx).is_err());
+}
+
+#[test]
+fn push_cards_bind_the_positional_repository_before_the_repo_flag() {
+    let dir = TestDir::new("backlot-bind-push-precedence");
+    let a = bare(dir.path(), "a.git");
+    let b = bare(dir.path(), "b.git");
+    let repo = repo_with_remote(dir.path(), &a);
+    let a_url = a.to_string_lossy().into_owned();
+    let b_url = b.to_string_lossy().into_owned();
+    let env = Env::default();
+    let policy = policy(&a_url);
+    let ctx = GitContext::bare(&policy, &repo, &env);
+
+    // `git push --repo=<approved> <repository>` pushes to <repository>: the
+    // positional word wins, so a repointed origin stales the card instead of
+    // hiding behind the still-approved `--repo` value.
+    git(&repo, &["remote", "set-url", "origin", &b_url]);
+    let over_flag = sv(&["git", "push", "--repo", &a_url, "origin", "HEAD:main"]);
+    let err = execution_drift(&over_flag, &a_url, &repo, &ctx).unwrap_err();
+    assert!(err.contains("b.git"), "{err}");
+
+    // Two explicit targets: the positional URL is the one git pushes to.
+    let approved_positional = sv(&["git", "push", "--repo", &b_url, &a_url, "HEAD:main"]);
+    assert_eq!(
+        execution_drift(&approved_positional, &a_url, &repo, &ctx),
+        Ok(())
+    );
+    let moved_positional = sv(&["git", "push", "--repo", &a_url, &b_url, "HEAD:main"]);
+    let err = execution_drift(&moved_positional, &a_url, &repo, &ctx).unwrap_err();
+    assert!(err.contains("b.git"), "{err}");
 }
 
 #[test]
@@ -256,6 +291,58 @@ fn gh_cards_stale_when_the_repo_flag_is_not_the_approved_repo() {
             argv.join(" ")
         );
     }
+}
+
+#[test]
+fn gh_cards_without_a_repo_flag_bind_every_live_remote_url() {
+    let dir = TestDir::new("backlot-bind-gh-urls");
+    let a = bare(dir.path(), "a.git");
+    let b = bare(dir.path(), "b.git");
+    let repo = repo_with_remote(dir.path(), &a);
+    let a_url = a.to_string_lossy().into_owned();
+    let b_url = b.to_string_lossy().into_owned();
+    let env = Env::default();
+    let policy = policy(&a_url);
+    let ctx = GitContext::bare(&policy, &repo, &env);
+    let argv = sv(&["gh", "pr", "create", "--title", "x"]);
+
+    // A pushurl pins the push URL; the fetch URL is still a live target of
+    // `gh pr create` without `-R`, so moving it stales the card.
+    git(&repo, &["config", "remote.origin.pushurl", &a_url]);
+    assert_eq!(execution_drift(&argv, &a_url, &repo, &ctx), Ok(()));
+    git(&repo, &["remote", "set-url", "origin", &b_url]);
+    let err = execution_drift(&argv, &a_url, &repo, &ctx).unwrap_err();
+    assert!(err.contains("b.git"), "{err}");
+
+    // Every push URL counts, not only the first one.
+    git(&repo, &["remote", "set-url", "origin", &a_url]);
+    git(&repo, &["config", "--add", "remote.origin.pushurl", &b_url]);
+    let err = execution_drift(&argv, &a_url, &repo, &ctx).unwrap_err();
+    assert!(err.contains("b.git"), "{err}");
+}
+
+#[test]
+fn gh_repo_flags_against_a_non_network_approved_url_stale() {
+    let dir = TestDir::new("backlot-bind-gh-local-target");
+    let a = bare(dir.path(), "a.git");
+    let repo = repo_with_remote(dir.path(), &a);
+    let a_url = a.to_string_lossy().into_owned();
+    // The studio records the repository the flag names, but the card's
+    // approved target is a local path: there is no host/path to compare with.
+    let mut policy = policy(&a_url);
+    policy
+        .remotes
+        .push(recorded("https://github.com/acme/shop.git"));
+    let env = Env::default();
+    let ctx = GitContext::bare(&policy, &repo, &env);
+
+    let err = verify_gh_repo_flag("acme/shop", &a_url, &policy).unwrap_err();
+    assert!(err.contains("cannot be verified"), "{err}");
+
+    let argv = sv(&["gh", "pr", "create", "-R", "acme/shop", "-t", "x"]);
+    let err = execution_drift(&argv, &a_url, &repo, &ctx).unwrap_err();
+    assert!(err.contains("acme/shop"), "{err}");
+    assert!(err.contains("cannot be verified"), "{err}");
 }
 
 #[test]

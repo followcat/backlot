@@ -39,6 +39,14 @@ fn gh_repo_flags_read_every_pflag_spelling() {
         );
         assert!(is_gh_pr_create(&argv), "{}", argv.join(" "));
     }
+    // Repeated leading `--` separators still reach the repo flag.
+    for argv in [
+        sv(&["gh", "--", "--", "pr", "create", "-R", "evil/repo"]),
+        sv(&["gh", "--", "--", "-R", "evil/repo", "pr", "create"]),
+    ] {
+        assert_eq!(gh_repo_flag(&argv).unwrap(), Some("evil/repo".into()));
+        assert!(is_gh_pr_create(&argv), "{}", argv.join(" "));
+    }
 }
 
 #[test]

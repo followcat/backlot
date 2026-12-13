@@ -97,16 +97,23 @@ fn gh_token(token: &str) -> GhToken {
     GhToken::Plain
 }
 
-/// Indexes of `gh`'s positional words, skipping flags and their values. The
-/// guard's `gh` reading treats one leading `--` as a sub-command separator
-/// (`gh -- pr create`), and any later `--` ends flag parsing.
+/// Index after any leading `--` separator tokens: the guard's `gh` reading
+/// treats them as separators (`gh -- -- pr create` still names the
+/// sub-command), while a later `--` inside the scan ends flag parsing.
+fn gh_scan_start(argv: &[String]) -> usize {
+    let mut i = 1;
+    while argv.get(i).map(String::as_str) == Some("--") {
+        i += 1;
+    }
+    i
+}
+
+/// Indexes of `gh`'s positional words, skipping flags and their values. A
+/// leading `--` is a separator; any later `--` ends flag parsing.
 fn gh_positionals(argv: &[String]) -> Vec<usize> {
     let mut out = Vec::new();
     let mut flags = true;
-    let mut i = 1;
-    if argv.get(i).map(String::as_str) == Some("--") {
-        i += 1;
-    }
+    let mut i = gh_scan_start(argv);
     while i < argv.len() {
         let token = argv[i].as_str();
         if flags && token == "--" {
@@ -155,10 +162,7 @@ pub(crate) fn gh_repo_flag(argv: &[String]) -> Result<Option<String>, String> {
     }
     let mut found: Option<String> = None;
     let mut flags = true;
-    let mut i = 1;
-    if argv.get(i).map(String::as_str) == Some("--") {
-        i += 1;
-    }
+    let mut i = gh_scan_start(argv);
     while i < argv.len() {
         let token = argv[i].as_str();
         if flags && token == "--" {
@@ -235,9 +239,13 @@ pub(crate) fn verify_gh_repo_flag(
             "`-R {raw}` is not a recorded remote of this studio's repository"
         ));
     }
-    if let Some(approved) = remote_repo_key(approved_url)
-        && approved != key
-    {
+    let approved = remote_repo_key(approved_url).ok_or_else(|| {
+        format!(
+            "`-R {raw}` cannot be verified against {}, which is not a network repository",
+            backlot_model::redact::redact_command(approved_url)
+        )
+    })?;
+    if approved != key {
         return Err(format!(
             "`-R {raw}` does not name the repository the head branch is pushed to ({})",
             backlot_model::redact::redact_command(approved_url)

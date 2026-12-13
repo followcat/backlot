@@ -92,6 +92,20 @@ fn push_instead_of_beats_a_longer_instead_of_and_wins_longest_prefix() {
         operand_target(raw, &repo, &ctx),
         "https://deep.example/shop.git"
     );
+
+    // A rewrite whose base contains a space survives the `--null` parsing.
+    git(
+        &repo,
+        &[
+            "config",
+            "url.file:///tmp/my repo/.pushInsteadOf",
+            "file:///raw/",
+        ],
+    );
+    assert_eq!(
+        operand_target("file:///raw/shop.git", &repo, &ctx),
+        "file:///tmp/my repo/shop.git"
+    );
 }
 
 #[test]

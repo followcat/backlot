@@ -154,9 +154,13 @@ fn ref_exists(dir: &Path, name: &str) -> bool {
 }
 
 /// `gh pr create -R`/`--repo` names the PR's repository at either `gh`
-/// level; a repo the studio does not record never becomes a card.
+/// level. A repo the studio does not record never becomes a card, and
+/// neither does a target the card cannot verify: a head remote that resolves
+/// to a local path has no `(host, path)` repository key to compare a
+/// `-R <owner/repo>` with, so the target fails closed instead of being
+/// accepted on "a recorded remote exists" alone.
 #[test]
-fn gh_pr_create_repo_flag_is_checked_for_root_and_sub_forms() {
+fn gh_pr_create_repo_flag_shapes_are_refused_without_a_verifiable_target() {
     let (scratch, env, _bare, work, sdir) =
         setup_git_studio_with(Some("https://github.com/acme/shop.git"));
     let hdir = store::hollywood_dir(&scratch.dir);
@@ -167,46 +171,31 @@ fn gh_pr_create_repo_flag_is_checked_for_root_and_sub_forms() {
     let rt = _tokio.block_on(dummy_stage(&scratch.dir));
     git(&work, &["push", "-u", "origin", "feat/login"]);
 
-    ok(
-        &env,
-        "ask --run --why open_pr -- gh pr create -R acme/shop --title Add --body x",
-    );
-    ok(
-        &env,
-        "ask --run --why open_pr -- gh -R acme/shop pr create --title Add --body x",
-    );
+    let shapes = [
+        // Recorded repo, but the head remote is a local path: unverifiable.
+        "gh pr create -R acme/shop --title Add --body x",
+        "gh -R acme/shop pr create --title Add --body x",
+        "gh pr create -R=acme/shop --title Add --body x",
+        "gh pr create -dR=acme/shop --title Add --body x",
+        // Repos the studio does not record.
+        "gh -R acme/other pr create --title Other --body x",
+        "gh pr create -Revil/repo --title Evil --body x",
+        "gh pr create -dRacme/evil --title Evil --body x",
+        "gh pr create -dR=acme/evil --title Evil --body x",
+        // Malformed or repeated repo flags.
+        "gh pr create -R acme/shop -R acme/shop --title Dup --body x",
+        "gh pr create -R= --title Empty --body x",
+        "gh pr create -dR= --title Empty --body x",
+        "gh pr create --repo= --title Empty --body x",
+    ];
+    for shape in shapes {
+        ok(&env, &format!("ask --run --why open_pr -- {shape}"));
+    }
     rt.propose_outward(&hdir).unwrap();
     assert_eq!(
         store::load_hstate(&hdir).unwrap().cards.len(),
-        2,
-        "both recorded-repo shapes propose cards"
-    );
-
-    ok(
-        &env,
-        "ask --run --why open_pr -- gh -R acme/other pr create --title Other --body x",
-    );
-    ok(
-        &env,
-        "ask --run --why open_pr -- gh pr create -Revil/repo --title Evil --body x",
-    );
-    ok(
-        &env,
-        "ask --run --why open_pr -- gh pr create -dRacme/evil --title Evil --body x",
-    );
-    ok(
-        &env,
-        "ask --run --why open_pr -- gh pr create -R acme/shop -R acme/shop --title Dup --body x",
-    );
-    ok(
-        &env,
-        "ask --run --why open_pr -- gh pr create -R= --title Empty --body x",
-    );
-    rt.propose_outward(&hdir).unwrap();
-    assert_eq!(
-        store::load_hstate(&hdir).unwrap().cards.len(),
-        2,
-        "unrecorded, malformed or repeated repo flags are never carded"
+        0,
+        "no `-R` shape becomes a card here, because none of them can be verified"
     );
     let (events, _) = store::load_events(&sdir).unwrap();
     let failures: Vec<String> = events
@@ -220,18 +209,27 @@ fn gh_pr_create_repo_flag_is_checked_for_root_and_sub_forms() {
             _ => None,
         })
         .collect();
+    assert_eq!(failures.len(), shapes.len(), "{failures:?}");
+    // Every attached spelling is read as a repo flag: the recorded repo is
+    // refused because the target cannot be checked, not passed over as
+    // "no flag" and carded against the live remote.
+    let unverifiable: Vec<&String> = failures
+        .iter()
+        .filter(|f| f.contains("cannot be verified"))
+        .collect();
+    assert_eq!(unverifiable.len(), 4, "{failures:?}");
     assert!(
-        failures
-            .iter()
-            .any(|f| f.contains("acme/other") && f.contains("not a recorded remote")),
+        unverifiable.iter().all(|f| f.contains("acme/shop")),
         "{failures:?}"
     );
-    assert!(
-        failures
-            .iter()
-            .any(|f| f.contains("evil/repo") && f.contains("not a recorded remote")),
-        "{failures:?}"
-    );
+    let unrecorded: Vec<&String> = failures
+        .iter()
+        .filter(|f| f.contains("not a recorded remote"))
+        .collect();
+    assert_eq!(unrecorded.len(), 4, "{failures:?}");
+    for repo in ["acme/other", "evil/repo", "acme/evil"] {
+        assert!(unrecorded.iter().any(|f| f.contains(repo)), "{failures:?}");
+    }
     assert!(
         failures.iter().any(|f| f.contains("more than one")),
         "{failures:?}"

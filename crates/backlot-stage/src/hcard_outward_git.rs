@@ -221,15 +221,14 @@ pub(crate) fn inspect_git_push(
     let repo_flag = pushed.repo_flag;
     let pos = pushed.positional;
     let cur = current_branch(cwd, ctx);
-    // `--repo <repository>` replaces the repository word, so the positionals
-    // are refspecs; without it the first positional names the remote.
-    let (remote, spec_from) = match repo_flag {
-        Some(repo) => (repo, 0),
+    // A positional <repository> word takes precedence over `--repo` exactly
+    // as `git push` does, so the remaining positionals are refspecs. A
+    // `--repo` only names the target when no positional repository is given.
+    let (remote, spec_from) = match pos.first() {
+        Some(first) => (first.clone(), 1),
         None => (
-            pos.first()
-                .cloned()
-                .unwrap_or_else(|| resolve_default_remote(cwd, cur.as_deref(), ctx)),
-            1,
+            repo_flag.unwrap_or_else(|| resolve_default_remote(cwd, cur.as_deref(), ctx)),
+            0,
         ),
     };
     let remote_url = crate::hcard_outward_bind::push_target_url(Some(&remote), cwd, ctx)

@@ -4,8 +4,19 @@
 
 use std::path::Path;
 
+use backlot_model::push_policy::remote_repo_key;
+
 use crate::guard_git::GitContext;
 use crate::guard_git_env::run_real_git;
+
+/// Two URLs name one repository (same text or same `(host, path)` key).
+pub(crate) fn same_repo(a: &str, b: &str) -> bool {
+    a == b
+        || matches!(
+            (remote_repo_key(a), remote_repo_key(b)),
+            (Some(left), Some(right)) if left == right
+        )
+}
 
 /// One rewrite rule: `(push_only, base, prefix)`.
 type UrlRewrite = (bool, String, String);
