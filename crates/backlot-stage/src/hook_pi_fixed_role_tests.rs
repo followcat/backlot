@@ -56,6 +56,7 @@ fn fixed_roles_auto_allow_private_writes_and_read_only_analysis() {
             r#"python3 -c 'import re; print(re.findall("n", "banana"))'"#.to_string(),
             r#"python3 -c 'import sys; print(sys.stdin.read())'"#.to_string(),
             r#"python3 -c 'from sys import stdin, stdout; print(stdin.read())'"#.to_string(),
+            r#"python3 -c 'from sys import stdin, version_info; print(stdin.read(), version_info[0])'"#.to_string(),
             "python3 - <<'EOF'\nimport json\nprint(json.dumps({\"ok\": True}))\nEOF".to_string(),
             format!(
                 "cat {}/data.json | python3 -c 'import json,sys; print(json.load(sys.stdin))'",
@@ -100,6 +101,8 @@ fn director_auto_allows_integration_work_and_keeps_git_gates() {
         "git commit -m fixture".to_string(),
         "python3 -V".to_string(),
         "python3 -c 'print(1)'".to_string(),
+        r#"python3 -c 'from sys import stdin, version_info; print(stdin.read(), version_info[0])'"#
+            .to_string(),
         format!("cat {}/README.md", repo.display()),
         format!("cd {} && cat README.md", repo.display()),
     ] {

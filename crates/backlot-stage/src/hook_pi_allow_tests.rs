@@ -327,6 +327,7 @@ fn fixed_role_tiers_keep_private_writes_and_read_roots() {
             r#"python3 -c 'import json,sys; print(json.dumps({"ok": True}))'"#.to_string(),
             r#"python3 -c 'import re; print(re.findall("n", "banana"))'"#.to_string(),
             r#"python3 -c 'from sys import stdin, stdout; print(stdin.read())'"#.to_string(),
+            r#"python3 -c 'from sys import stdin, version_info; print(stdin.read(), version_info[0])'"#.to_string(),
             "python3 - <<'EOF'\nprint(1)\nEOF".to_string(),
             "touch \"$ROLE_SCRATCH_DIR/x\"".to_string(),
             "cd \"$ROLE_SCRATCH_DIR\" && touch x".to_string(),

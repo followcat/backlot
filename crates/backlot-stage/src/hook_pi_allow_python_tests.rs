@@ -13,6 +13,8 @@ fn safe_json_and_text_analysis_is_readonly() {
         "import re; print(re.findall('n', 'banana'))",
         "import sys; print(sys.stdin.read())",
         "from sys import stdin, stdout; print(stdin.read())",
+        "from sys import stdin, version_info; print(stdin.read(), version_info[0])",
+        "import sys; print(sys.version_info)",
         "print(1)",
     ] {
         assert!(readonly_snippet(code, cwd), "{code}");

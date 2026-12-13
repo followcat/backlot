@@ -28,7 +28,15 @@ const SAFE_MODULES: &[&str] = &[
 ];
 
 /// The only `sys` attributes fixed-role code may name.
-const SAFE_SYS_ATTRS: &[&str] = &["argv", "exit", "stderr", "stdin", "stdout", "version"];
+const SAFE_SYS_ATTRS: &[&str] = &[
+    "argv",
+    "exit",
+    "stderr",
+    "stdin",
+    "stdout",
+    "version",
+    "version_info",
+];
 
 /// Names that are dangerous as builtins, module objects, frame internals or
 /// dynamic attribute escapes. Non-imported modules cannot be referenced here,
