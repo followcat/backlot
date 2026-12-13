@@ -7,8 +7,8 @@ use backlot_model::event::{PushPolicy, RecordedRemote};
 
 use crate::cli::Env;
 use crate::guard_git_env::{
-    check_git_config_env, effective_cwd, normalize_resolve, path_inside, run_real_git,
-    split_plain_alias,
+    check_git_config_env, effective_cwd, is_blocked_config_key, normalize_resolve, path_inside,
+    run_real_git, split_plain_alias,
 };
 use crate::guard_git_parse::{
     GitParsed, is_builtin_git_cmd, parse_git_invocation, rebuild_global_prefix,
@@ -1113,6 +1113,26 @@ fn has_git_path_redirect(parsed: &GitParsed) -> bool {
         || !parsed.git_dir_flags.is_empty()
 }
 
+/// The first blocked `-c key[=value]` override on a git invocation, if any.
+/// `core.hooksPath` counts for every command, while push keeps its broader
+/// full `-c` refusal in `guard_git_push::classify_push`. `alias.*` stays
+/// allowed: `lookup_alias` reads it and the expanded command is classified
+/// on the next loop pass.
+fn blocked_config_override(parsed: &GitParsed) -> Option<String> {
+    let is_push = parsed.subcmd.as_deref() == Some("push");
+    parsed
+        .c_configs
+        .iter()
+        .find(|(k, _)| {
+            let lower = k.trim().to_ascii_lowercase();
+            if lower == "core.hookspath" {
+                return true;
+            }
+            !is_push && !lower.starts_with("alias.") && is_blocked_config_key(k)
+        })
+        .map(|(k, _)| k.clone())
+}
+
 /// Fast path check for non-push `git` invocations: no ledger I/O when `true`.
 pub(crate) fn is_fast_path(args: &[String], ctx: &GitContext<'_>) -> bool {
     let parsed = parse_git_invocation(args);
@@ -1123,10 +1143,7 @@ pub(crate) fn is_fast_path(args: &[String], ctx: &GitContext<'_>) -> bool {
     }
     if parsed.exec_path_override
         || parsed.unknown_global_opt.is_some()
-        || parsed
-            .c_configs
-            .iter()
-            .any(|(k, _)| k.eq_ignore_ascii_case("core.hooksPath"))
+        || blocked_config_override(&parsed).is_some()
     {
         return false;
     }
@@ -1213,11 +1230,13 @@ pub(crate) fn classify_git(
                     .map(|opt| format!("unknown git global option ({opt})"))
             })
             .or_else(|| {
-                parsed
-                    .c_configs
-                    .iter()
-                    .any(|(k, _)| k.eq_ignore_ascii_case("core.hooksPath"))
-                    .then(|| "git hooksPath tampered".into())
+                blocked_config_override(&parsed).map(|key| {
+                    if key.trim().eq_ignore_ascii_case("core.hooksPath") {
+                        "git hooksPath tampered".to_string()
+                    } else {
+                        format!("git config override ({key})")
+                    }
+                })
             })
             .or_else(|| snapshot_error_blocks_redirect(ctx, &parsed, &eff));
         if let Some(rule) = pre_err {

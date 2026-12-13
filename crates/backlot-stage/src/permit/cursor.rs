@@ -5,7 +5,7 @@
 //! this file reads the picker's question and bounds `y` to paths
 //! the stage can vouch for.
 
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 use crate::runners::work;
 
@@ -121,12 +121,12 @@ pub fn cursor_needs_user(runner: &str, screen: &str, area: &Path) -> bool {
 }
 
 /// `target` strictly inside `area`: the displayed path must be
-/// absolute and resolve — symlink-aware — to a descendant of the
-/// resolved area naming no protected component (`.git`,
-/// `.commandcode`, `.cursor`, `cursor`).
+/// absolute, name no `..` component, and resolve — symlink-aware —
+/// to a descendant of the resolved area naming no protected
+/// component (`.git`, `.commandcode`, `.cursor`, `cursor`).
 fn inside_area(target: &str, area: &Path) -> bool {
     let path = Path::new(target);
-    if !path.is_absolute() {
+    if !path.is_absolute() || path.components().any(|c| matches!(c, Component::ParentDir)) {
         return false;
     }
     let resolved = resolve(path);
@@ -136,10 +136,11 @@ fn inside_area(target: &str, area: &Path) -> bool {
     };
     !rel.as_os_str().is_empty()
         && rel.components().all(|c| {
-            !matches!(
-                c.as_os_str().to_str(),
-                Some(".git" | ".commandcode" | ".cursor" | "cursor")
-            )
+            !matches!(c, Component::ParentDir)
+                && !matches!(
+                    c.as_os_str().to_str(),
+                    Some(".git" | ".commandcode" | ".cursor" | "cursor")
+                )
         })
 }
 
@@ -161,7 +162,10 @@ fn resolve(path: &Path) -> PathBuf {
             }
             Err(_) => {
                 let Some(name) = p.file_name().map(|n| n.to_os_string()) else {
-                    return p;
+                    // A root or a path ending in `..` cannot be walked down
+                    // further: answer with the path as given instead of
+                    // dropping the tail already collected.
+                    return path.to_path_buf();
                 };
                 p.pop();
                 tail.push(name);

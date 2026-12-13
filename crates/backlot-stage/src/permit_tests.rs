@@ -708,6 +708,39 @@ fn cursor_file_picker_needs_user_only_outside_the_area() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// C2B-10: every `..` component in a file picker's target is the
+/// user's outright, including an absolute path whose tail does not
+/// exist yet — `resolve` must not drop that tail.
+#[test]
+fn cursor_file_picker_dotdot_targets_are_the_users() {
+    let dir = TestDir::new("bl-permit-dotdot");
+    let area = dir.join("work/t1");
+    std::fs::create_dir_all(&area).unwrap();
+    for path in [
+        area.join("../outside/new"),
+        area.join("missing/../outside/new"),
+        area.join("missing/.."),
+        area.join(".."),
+    ] {
+        let screen = cursor_file_picker("Write to this file?", &path.display().to_string());
+        assert!(
+            cursor_needs_user("cursor", &screen, &area),
+            "{} must be the user's",
+            path.display()
+        );
+    }
+    // A normal path in the area, existing or not, stays the director's.
+    for path in [area.join("plan.md"), area.join("src/lib.rs")] {
+        let screen = cursor_file_picker("Write to this file?", &path.display().to_string());
+        assert!(
+            !cursor_needs_user("cursor", &screen, &area),
+            "{} is inside the area",
+            path.display()
+        );
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// A symlink inside the area pointing out still leaves the target
 /// outside: the check resolves what the filesystem can.
 #[test]
