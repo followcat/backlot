@@ -261,3 +261,6 @@ fn role_focus_latches_when_document_seats_an_already_focused_terminal() {
         ))
     );
 }
+
+#[path = "restart_churn_tests.rs"]
+mod restart_churn_tests;
