@@ -3,7 +3,7 @@
 use crate::guard_shell::{Unwrapped, unwrap_command};
 use crate::guard_shell_lex::split_shell_segments_checked;
 use crate::hook_pi_deny_paths::{has_server_indicator, is_env_assign};
-use crate::hook_pi_deny_redirs::strip_segment_redirs;
+use crate::hook_pi_deny_redirs::strip_segment_redirs_with_subst;
 
 pub(super) fn is_shell_ident(s: &str) -> bool {
     let mut b = s.bytes();
@@ -221,25 +221,7 @@ pub(super) fn check_compgen(args: &[String]) -> Result<(), &'static str> {
 }
 
 pub(super) fn check_tmux(args: &[String]) -> Result<(), &'static str> {
-    let (mut i, mut sub) = (0, None);
-    while i < args.len() && args[i] != "--" {
-        let a = args[i].as_str();
-        if sub.is_none() && matches!(a, "-f" | "-L" | "-S" | "-c" | "-T") {
-            i += 2;
-            continue;
-        }
-        if sub.is_none() && !a.starts_with('-') {
-            sub = Some(a);
-        } else if matches!(sub, Some("new" | "new-session"))
-            && a.starts_with('-')
-            && !a.starts_with("--")
-            && a[1..].contains('d')
-        {
-            return Err("detached tmux session denied");
-        }
-        i += 1;
-    }
-    Ok(())
+    crate::guard_tmux::refusal(args).map_or(Ok(()), Err)
 }
 
 pub(super) fn check_backlot(args: &[String], role: &str) -> Result<(), &'static str> {
@@ -295,6 +277,17 @@ fn has_disallowed_prefix(prefix: &[String]) -> bool {
 /// Unwrap assignments, wrapper programs (`guard_shell::unwrap_command`), and
 /// `builtin [--]`, failing closed if any unwrapped prefix is disallowed.
 pub(super) fn unwrap_cmd_index(cmd: &[String]) -> Result<Option<usize>, &'static str> {
+    unwrap_cmd_index_with_subst(cmd, &[])
+}
+
+/// Like `unwrap_cmd_index`, but a token with a substitution is live argv even
+/// when it looks like `builtin` or a prefix keyword, so it is returned as the
+/// program for `prefix_rule` to refuse instead of being skipped.
+pub(super) fn unwrap_cmd_index_with_subst(
+    cmd: &[String],
+    subst: &[bool],
+) -> Result<Option<usize>, &'static str> {
+    let synthesized = |i: usize| subst.get(i).copied().unwrap_or(false);
     let mut i = 0usize;
     while i < cmd.len() {
         let rest = &cmd[i..];
@@ -318,10 +311,16 @@ pub(super) fn unwrap_cmd_index(cmd: &[String]) -> Result<Option<usize>, &'static
             tok.as_str(),
             "{" | "!" | "if" | "then" | "elif" | "else" | "do" | "while" | "until"
         ) {
+            if synthesized(i) {
+                return Ok(Some(i));
+            }
             i += 1;
             continue;
         }
         if tok == "coproc" {
+            if synthesized(i) {
+                return Ok(Some(i));
+            }
             i += 1;
             if cmd.get(i).is_some_and(|name| is_shell_ident(name))
                 && cmd.get(i + 1).is_some_and(|next| {
@@ -335,7 +334,28 @@ pub(super) fn unwrap_cmd_index(cmd: &[String]) -> Result<Option<usize>, &'static
             }
             continue;
         }
+        if tok == "function" {
+            // The keyword itself may be synthesized; check it before moving on
+            // so a live substitution cannot hide the word the shell runs.
+            if synthesized(i) {
+                return Ok(Some(i));
+            }
+            i += 1;
+            let Some(name) = cmd.get(i) else {
+                return Ok(None);
+            };
+            if synthesized(i) {
+                return Ok(Some(i));
+            }
+            if !name.is_empty() && compound_after(cmd, i) {
+                i += 1;
+            }
+            continue;
+        }
         if tok.rsplit('/').next().unwrap_or(tok) == "builtin" {
+            if synthesized(i) {
+                return Ok(Some(i));
+            }
             i += 1;
             if cmd.get(i).map(String::as_str) == Some("--") {
                 i += 1;
@@ -347,15 +367,31 @@ pub(super) fn unwrap_cmd_index(cmd: &[String]) -> Result<Option<usize>, &'static
     Ok(None)
 }
 
-pub(super) fn seg_program_base(seg: &[String]) -> Option<String> {
-    let (cmd, _) = strip_segment_redirs(seg).ok()?;
-    let idx = unwrap_cmd_index(&cmd).ok()??;
+/// Bash accepts names outside the identifier set in `function NAME`; any
+/// non-empty word followed by a compound body is unwrapped.
+fn compound_after(cmd: &[String], i: usize) -> bool {
+    cmd.get(i + 1).is_some_and(|next| {
+        matches!(
+            next.as_str(),
+            "{" | "if" | "while" | "until" | "for" | "case" | "select" | "[["
+        )
+    })
+}
+
+pub(super) fn seg_program_base(
+    seg: &[String],
+    subst: &[bool],
+    plain: &[bool],
+    raw: &[bool],
+) -> Option<String> {
+    let (cmd, _, cmd_subst, _, _) = strip_segment_redirs_with_subst(seg, subst, plain, raw).ok()?;
+    let idx = unwrap_cmd_index_with_subst(&cmd, &cmd_subst).ok()??;
     let tok = cmd.get(idx)?;
     Some(tok.rsplit('/').next().unwrap_or(tok).to_string())
 }
 
-pub(super) fn is_deliver_seg(seg: &[String]) -> bool {
-    let Ok((cmd, _)) = strip_segment_redirs(seg) else {
+pub(super) fn is_deliver_seg(seg: &[String], subst: &[bool], plain: &[bool], raw: &[bool]) -> bool {
+    let Ok((cmd, _, _, _, _)) = strip_segment_redirs_with_subst(seg, subst, plain, raw) else {
         return false;
     };
     let mut saw_backlot = false;

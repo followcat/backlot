@@ -64,10 +64,45 @@ pub(super) fn split_redir(t: &str) -> Option<(bool, &str)> {
 pub(super) fn strip_segment_redirs(
     seg: &[String],
 ) -> Result<(Vec<String>, Vec<String>), &'static str> {
-    let (mut cmd, mut here_strings) = (Vec::new(), Vec::new());
+    strip_segment_redirs_with_subst(seg, &[], &[], &[])
+        .map(|(cmd, here_strings, _, _, _)| (cmd, here_strings))
+}
+
+/// `(cmd_tokens, here_strings, cmd_subst, cmd_plain_assign, cmd_raw)` as
+/// returned by `strip_segment_redirs_with_subst`.
+pub(super) type StrippedWithSubst = (Vec<String>, Vec<String>, Vec<bool>, Vec<bool>, Vec<bool>);
+
+/// Like `strip_segment_redirs`, but also maps the segment's per-token
+/// substitution, assignment and quote/escape flags onto the remaining
+/// command tokens, so callers can refuse a program name the shell
+/// synthesized and never mistake a quoted `'<'` for a redirection operator.
+pub(super) fn strip_segment_redirs_with_subst(
+    seg: &[String],
+    subst: &[bool],
+    plain_assign: &[bool],
+    raw: &[bool],
+) -> Result<StrippedWithSubst, &'static str> {
+    let (mut cmd, mut here_strings, mut cmd_subst, mut cmd_plain, mut cmd_raw) =
+        (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
     let mut i = 0usize;
     while i < seg.len() {
         let t = seg[i].as_str();
+        if !raw.get(i).copied().unwrap_or(true) {
+            // Quoted or escaped text is an ordinary argument, never an operator.
+            push_token(
+                t,
+                subst,
+                plain_assign,
+                raw,
+                &mut cmd,
+                &mut cmd_subst,
+                &mut cmd_plain,
+                &mut cmd_raw,
+                i,
+            );
+            i += 1;
+            continue;
+        }
         let (_, op) = split_fd_op(t);
         if op == "<<<" {
             if let Some(hs) = seg.get(i + 1) {
@@ -99,7 +134,21 @@ pub(super) fn strip_segment_redirs(
             i += 1;
             continue;
         }
-        if is_standalone_write_redir(t) || op == "<" || matches!(op, ">&" | "<&") {
+        if matches!(op, ">&" | "<&") {
+            let (fd, _) = split_fd_op(t);
+            // `>&file` (no fd prefix) redirects both streams to a file; every
+            // other non-fd target is an invalid duplication and stays refused.
+            if seg.get(i + 1).is_some() {
+                if !(op == ">&" && fd.is_empty()) {
+                    return Err("unrecognized fd redirection");
+                }
+                i += 2;
+            } else {
+                i += 1;
+            }
+            continue;
+        }
+        if is_standalone_write_redir(t) || op == "<" {
             i += if seg.get(i + 1).is_some() { 2 } else { 1 };
             continue;
         }
@@ -110,10 +159,38 @@ pub(super) fn strip_segment_redirs(
         if op.starts_with("<&") || op.starts_with(">&") {
             return Err("unrecognized fd redirection");
         }
-        cmd.push(seg[i].clone());
+        push_token(
+            t,
+            subst,
+            plain_assign,
+            raw,
+            &mut cmd,
+            &mut cmd_subst,
+            &mut cmd_plain,
+            &mut cmd_raw,
+            i,
+        );
         i += 1;
     }
-    Ok((cmd, here_strings))
+    Ok((cmd, here_strings, cmd_subst, cmd_plain, cmd_raw))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn push_token(
+    token: &str,
+    subst: &[bool],
+    plain_assign: &[bool],
+    raw: &[bool],
+    cmd: &mut Vec<String>,
+    cmd_subst: &mut Vec<bool>,
+    cmd_plain: &mut Vec<bool>,
+    cmd_raw: &mut Vec<bool>,
+    i: usize,
+) {
+    cmd.push(token.to_string());
+    cmd_subst.push(subst.get(i).copied().unwrap_or(false));
+    cmd_plain.push(plain_assign.get(i).copied().unwrap_or(false));
+    cmd_raw.push(raw.get(i).copied().unwrap_or(true));
 }
 
 struct RedirScan {
@@ -159,8 +236,10 @@ impl RedirScan {
 /// Split unquoted glued redirections (e.g. `echo x>.git/config`, `cat</etc/shadow`,
 /// `bash<<<'env'`, `2>&1>out`, `>12>out`) before invoking
 /// `split_shell_segments_checked`, while keeping quoted strings, escapes,
-/// command/process substitutions, POSIX fd `io_number` prefixes (`2>out`),
-/// `2>&1`, and heredoc bodies intact.
+/// command/process substitutions, POSIX fd `io_number` prefixes (`2>out`)
+/// and heredoc bodies intact. `>&`/`<&` are always separated from their target
+/// (`2>&1` becomes `2>& 1`, `>&"file"` becomes `>& "file"`), so a quoted or
+/// escaped target never turns the operator into a quoted argument.
 pub(super) fn preprocess_redirs(cmd: &str) -> Result<String, &'static str> {
     let mut st = RedirScan {
         out: String::with_capacity(cmd.len() + 16),
@@ -386,6 +465,10 @@ fn handle_redir_chars(
     } else if next == Some('&') {
         chars.next();
         st.out.push('&');
+        // Keep the target a separate token even when quoted or glued:
+        // otherwise the whole `>&"0"` token looks quoted and is not a
+        // redirection to either guard layer any more.
+        sep_after(&mut st.out, chars.peek());
     } else {
         sep_after(&mut st.out, chars.peek());
     }

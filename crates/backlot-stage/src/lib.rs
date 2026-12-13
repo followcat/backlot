@@ -79,6 +79,8 @@ mod guard_rules;
 mod guard_shell;
 mod guard_shell_lex;
 mod guard_snapshot_sync;
+mod guard_synth;
+mod guard_tmux;
 mod guide;
 mod handoff;
 mod handoff_commit;
@@ -235,6 +237,7 @@ pub mod server_lock;
 mod server_mode;
 mod server_service;
 mod service;
+mod shell_cli;
 mod shutdown_signal;
 pub mod signals;
 mod signin;
@@ -461,6 +464,14 @@ mod guard_remote_tests;
 #[cfg(test)]
 mod guard_tests;
 #[cfg(test)]
+mod guard_tmux_expansion_tests;
+#[cfg(test)]
+mod guard_tmux_probe_tests;
+#[cfg(test)]
+mod guard_tmux_shell_bypass_tests;
+#[cfg(test)]
+mod guard_tmux_tests;
+#[cfg(test)]
 mod guide_tests;
 #[cfg(test)]
 mod machine_backlot_tests;
@@ -669,6 +680,8 @@ mod server_mode_tests;
 #[cfg(test)]
 mod server_service_tests;
 
+#[cfg(test)]
+mod shell_cli_tests;
 #[cfg(test)]
 mod signals_tests;
 #[cfg(test)]
