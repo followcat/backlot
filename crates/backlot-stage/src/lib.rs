@@ -678,6 +678,8 @@ mod server_mode_tests;
 mod server_service_tests;
 
 #[cfg(test)]
+mod shell_cli_tests;
+#[cfg(test)]
 mod signals_tests;
 #[cfg(test)]
 mod skill_stage_tests;
