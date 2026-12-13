@@ -237,7 +237,7 @@ fn check_segment(
     depth: usize,
     cwd: &mut PathBuf,
     allow_cd_advance: bool,
-    cd_other: bool,
+    cd_with_other_sep: bool,
     ctx: &AllowCtx<'_>,
 ) -> bool {
     let mut seg_cwd = cwd.clone();
@@ -297,9 +297,9 @@ fn check_segment(
         if args.len() != 1 || target.starts_with('-') {
             return false;
         }
-        if ctx.tier != RoleTier::Actor && cd_other {
-            // `;`/`||` may leave the shell in the old cwd after a failed cd;
-            // only `&&` proves the next command runs in the new root.
+        if ctx.tier != RoleTier::Actor && cd_with_other_sep {
+            // A `;`/`||` anywhere in the line may run after a failed `cd`,
+            // so fixed tiers cannot keep a proven cwd across it.
             return false;
         }
         let Some(next) = paths::resolve_under(target, &seg_cwd, ctx) else {
@@ -348,13 +348,19 @@ fn cmd_safe(cmd: &str, depth: usize, initial_cwd: &Path, ctx: &AllowCtx<'_>) -> 
         // tiers fail closed instead of tracking subshell state.
         return false;
     }
+    if ctx.tier != RoleTier::Actor && !parsed.nested.is_empty() {
+        // A substitution is proven against the initial cwd, but fixed tiers
+        // cannot prove the cwd the shell expands it in, so any command
+        // substitution, process substitution or backtick asks.
+        return false;
+    }
     for nest in &parsed.nested {
         if !cmd_safe(nest, depth + 1, initial_cwd, ctx) {
             return false;
         }
     }
     let mut cur_cwd = initial_cwd.to_path_buf();
-    let mut cwd_moved = false;
+    let cd_with_other_sep = ctx.tier != RoleTier::Actor && parsed.seps.contains(&SegSep::Other);
     for (idx, seg) in parsed.segments.iter().enumerate() {
         let seg_heredocs: Vec<CodeBody<'_>> = parsed
             .heredocs
@@ -367,8 +373,6 @@ fn cmd_safe(cmd: &str, depth: usize, initial_cwd: &Path, ctx: &AllowCtx<'_>) -> 
             .collect();
         let piped_stdin = idx > 0 && parsed.seps.get(idx - 1) == Some(&SegSep::Pipe);
         let allow_cd_advance = parsed.seps.get(idx) == Some(&SegSep::And);
-        let cd_other = parsed.seps.get(idx) == Some(&SegSep::Other);
-        let prev_cwd = cur_cwd.clone();
         if !check_segment(
             seg,
             &seg_heredocs,
@@ -376,20 +380,11 @@ fn cmd_safe(cmd: &str, depth: usize, initial_cwd: &Path, ctx: &AllowCtx<'_>) -> 
             depth,
             &mut cur_cwd,
             allow_cd_advance,
-            cd_other,
+            cd_with_other_sep,
             ctx,
         ) {
             return false;
         }
-        if cur_cwd != prev_cwd {
-            cwd_moved = true;
-        }
-    }
-    if ctx.tier != RoleTier::Actor && !parsed.nested.is_empty() && cwd_moved {
-        // Substitutions were checked against the initial cwd, but any proven
-        // `cd` in the line moves them, including a round trip back to the
-        // starting directory; fail closed on the mix.
-        return false;
     }
     true
 }

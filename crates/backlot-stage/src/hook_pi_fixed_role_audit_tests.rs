@@ -124,9 +124,11 @@ fn t47_d5_subshell_and_nested_cwd_writes_are_not_allowed() {
             let out = invoke_pi(&["pi"], &role_env, &scratch, &bash_payload(&scratch, &cmd));
             assert_not_allowed(&out, &format!("{role} from scratch: {cmd}"));
         }
+        // Fixed tiers now ask on any substitution, even one proven inside
+        // the roots.
         let safe = "echo $(cat README.md)";
         let out = invoke_pi(&["pi"], &role_env, &repo, &bash_payload(&repo, safe));
-        assert_verdict(&out, "allow", false, &format!("{role}: {safe}"));
+        assert_not_allowed(&out, &format!("{role}: {safe}"));
     }
     prepare_role(&sdir, "director");
     let work = sdir.join("work/integration");
@@ -189,12 +191,14 @@ fn t47_d5_attached_flags_dash_targets_and_archive_dirs_are_not_allowed() {
         }
         for cmd in [
             "tar -C \"$ROLE_SCRATCH_DIR\" -xf \"$ROLE_SCRATCH_DIR/a.tar\"".to_string(),
-            "mktemp -p \"$ROLE_SCRATCH_DIR\"".to_string(),
             "unzip -l README.md".to_string(),
         ] {
             let out = invoke_pi(&["pi"], &role_env, &repo, &bash_payload(&repo, &cmd));
-            assert_verdict(&out, "allow", false, &format!("{role}: {cmd}"));
+            assert_not_allowed(&out, &format!("{role}: {cmd}"));
         }
+        let cmd = "mktemp -p \"$ROLE_SCRATCH_DIR\"";
+        let out = invoke_pi(&["pi"], &role_env, &repo, &bash_payload(&repo, cmd));
+        assert_verdict(&out, "allow", false, &format!("{role}: {cmd}"));
     }
     prepare_role(&sdir, "director");
     let work = sdir.join("work/integration");

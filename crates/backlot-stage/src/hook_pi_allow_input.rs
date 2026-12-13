@@ -135,7 +135,7 @@ fn fixed_shell_stdin(io: &SegmentIo<'_>, depth: usize, cwd: &Path, ctx: &AllowCt
     })
 }
 
-fn positionals(args: &[String]) -> Vec<&str> {
+fn positionals<'a>(prog: &str, args: &'a [String]) -> Vec<&'a str> {
     let mut after_dd = false;
     let mut skip_next = false;
     let mut out = Vec::new();
@@ -150,7 +150,11 @@ fn positionals(args: &[String]) -> Vec<&str> {
             continue;
         }
         if !after_dd && s.starts_with('-') && s != "-" {
-            if matches!(s, "-W" | "-X" | "-I" | "-r" | "--require" | "--import") {
+            // Python's `-I` is a boolean isolated-mode flag and consumes no
+            // value; Perl and Ruby `-I` take a library path.
+            if matches!(s, "-W" | "-X" | "-r" | "--require" | "--import")
+                || (s == "-I" && matches!(prog, "perl" | "ruby"))
+            {
                 skip_next = true;
             }
             continue;
@@ -203,7 +207,7 @@ pub(super) fn check_interpreter(
     if has_inline {
         return true;
     }
-    let mut pos = positionals(args);
+    let mut pos = positionals(prog, args);
     if matches!(prog, "deno" | "bun")
         && pos
             .first()
@@ -308,7 +312,7 @@ fn check_fixed_interpreter(
                 .iter()
                 .all(|snippet| super::pycheck::readonly_snippet(snippet, cwd));
     }
-    let pos = positionals(args);
+    let pos = positionals(prog, args);
     let code: Vec<&str> = io.code_bodies().collect();
     if !code.is_empty() {
         if io.stdin_file || io.piped_stdin {

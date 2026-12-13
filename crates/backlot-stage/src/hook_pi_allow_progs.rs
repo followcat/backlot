@@ -28,6 +28,15 @@ pub(super) const MUTATING_PROGS: &[&str] = &[
     "tee", "touch", "mkdir", "patch",
 ];
 
+/// Flag-heavy mutators and archivers whose proof needs option parsing that a
+/// fixed tier does not own. Fixed roles auto-allow only flat private writes
+/// (`mkdir`, `touch`, `rm`, `cp`, `mv`, `mktemp`, plain `sed`); everything here
+/// asks instead of relying on per-flag checks.
+const FIXED_TIER_ASK_PROGS: &[&str] = &[
+    "rmdir", "tee", "chmod", "chown", "chgrp", "ln", "install", "truncate", "shred", "patch",
+    "tar", "zip", "unzip",
+];
+
 /// Test/build runners that execute code the actor already owns. They stay
 /// auto-allowed, but path-shaped arguments must still stay inside the read
 /// roots, and package-install or tool-run subcommands ask.
@@ -143,10 +152,13 @@ fn short_has(arg: &str, needle: char) -> bool {
     arg.starts_with('-') && !arg.starts_with("--") && arg.len() > 1 && arg[1..].contains(needle)
 }
 
-fn hardlink_requested(prog: &str, args: &[String]) -> bool {
+pub(super) fn hardlink_requested(prog: &str, args: &[String]) -> bool {
+    // Options end at `--`; a later `-s`/`-l`-looking token is an operand, so
+    // it must not hide a hardlink request from the proof.
+    let mut options = args.iter().take_while(|a| a.as_str() != "--");
     match prog {
-        "ln" => !args.iter().any(|a| a == "--symbolic" || short_has(a, 's')),
-        "cp" => args.iter().any(|a| a == "--link" || short_has(a, 'l')),
+        "ln" => !options.any(|a| a == "--symbolic" || short_has(a, 's')),
+        "cp" => options.any(|a| a == "--link" || short_has(a, 'l')),
         _ => false,
     }
 }
@@ -331,6 +343,9 @@ pub(super) fn check_known_program(
     ctx: &AllowCtx<'_>,
 ) -> bool {
     if NET_TOOLS.contains(&prog) || matches!(prog, "printenv" | "env") {
+        return false;
+    }
+    if ctx.tier != RoleTier::Actor && FIXED_TIER_ASK_PROGS.contains(&prog) {
         return false;
     }
     if prog == "read" {

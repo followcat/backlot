@@ -322,7 +322,6 @@ fn fixed_role_tiers_keep_private_writes_and_read_roots() {
             "read -r line".to_string(),
             "python3 -V".to_string(),
             "python3 -I -c 'print(1)'".to_string(),
-            "unzip -l main.rs".to_string(),
             r#"python3 -I -c 'import json,sys; print(json.dumps({"ok": True}))'"#.to_string(),
             r#"python3 -I -c 'import re; print(re.findall("n", "banana"))'"#.to_string(),
             r#"python3 -I -c 'from sys import stdin, stdout; print(stdin.read())'"#.to_string(),
@@ -331,7 +330,6 @@ fn fixed_role_tiers_keep_private_writes_and_read_roots() {
             "touch \"$ROLE_SCRATCH_DIR/x\"".to_string(),
             "cd \"$ROLE_SCRATCH_DIR\" && touch x".to_string(),
             "cp main.rs \"$ROLE_SCRATCH_DIR/main.rs\"".to_string(),
-            "ln -s main.rs \"$ROLE_SCRATCH_DIR/link\"".to_string(),
             format!("cd {work} && cat main.rs"),
             format!("cat {ext}/baseline.rs"),
             "echo \"$ROLE_SCRATCH_DIR\"".to_string(),
@@ -387,6 +385,7 @@ fn fixed_role_tiers_keep_private_writes_and_read_roots() {
             "sh -c 'cat' _ main.rs".to_string(),
             "read -r fpath".to_string(),
             "unzip main.rs".to_string(),
+            "ln -s main.rs \"$ROLE_SCRATCH_DIR/link\"".to_string(),
             "patch main.rs".to_string(),
             r#"python3 -I -c 'import hashlib; hashlib.logging.basicConfig(filename="/host/repo/pwn", force=True)'"#.to_string(),
             r#"python3 -I -c 'import hashlib; hashlib.logging.os.unlink("/host/repo/Cargo.toml")'"#.to_string(),
@@ -479,6 +478,28 @@ fn fixed_role_tiers_keep_private_writes_and_read_roots() {
         );
     }
     f.assert_fixed_ask("supervisor", "cat main.rs");
+}
+
+#[test]
+fn hardlink_proof_ignores_operands_after_the_option_terminator() {
+    let args = |words: &[&str]| words.iter().map(|w| (*w).to_string()).collect::<Vec<_>>();
+    // `-s` after `--` is a destination name, so this is still a hardlink.
+    assert!(super::progs::hardlink_requested(
+        "ln",
+        &args(&["--", "/outside/file", "-s"])
+    ));
+    assert!(super::progs::hardlink_requested(
+        "ln",
+        &args(&["--", "/outside/file"])
+    ));
+    assert!(!super::progs::hardlink_requested(
+        "ln",
+        &args(&["-s", "file", "link"])
+    ));
+    assert!(!super::progs::hardlink_requested(
+        "ln",
+        &args(&["--symbolic", "file", "link"])
+    ));
 }
 
 #[test]

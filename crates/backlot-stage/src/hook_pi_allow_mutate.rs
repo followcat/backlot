@@ -54,6 +54,22 @@ fn long_value_kind(prog: &str, flag: &str) -> Option<ValKind> {
     }
 }
 
+/// `chmod`/`chown`/`chgrp` take their mode or owner as the first positional
+/// and accept a leading `-`, so `chmod -w file` is a mode, not an option.
+/// Anything that is not one of their boolean option letters is that operand
+/// and must stay visible to the path proof.
+fn dash_operand(prog: &str, token: &str) -> bool {
+    if !matches!(prog, "chmod" | "chown" | "chgrp")
+        || !token.starts_with('-')
+        || token.starts_with("--")
+    {
+        return false;
+    }
+    !token[1..]
+        .chars()
+        .all(|c| matches!(c, 'c' | 'f' | 'v' | 'R' | 'h'))
+}
+
 fn value_inside(kind: ValKind, value: &str, cwd: &Path, ctx: &AllowCtx<'_>) -> bool {
     match kind {
         ValKind::Skip => true,
@@ -96,6 +112,11 @@ pub(super) fn check_mutating_operands(
                 continue;
             }
         } else if !after_dd && s.starts_with('-') && s != "-" {
+            if dash_operand(prog, s) {
+                positionals.push(s);
+                i += 1;
+                continue;
+            }
             let cluster = &s[1..];
             let mut step = 1usize;
             for (off, c) in cluster.char_indices() {
