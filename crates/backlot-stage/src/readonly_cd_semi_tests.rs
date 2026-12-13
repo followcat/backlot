@@ -32,15 +32,19 @@ fn fixture() -> Fx {
         fs::create_dir_all(d).unwrap();
     }
     fs::write(work.join("f.txt"), "x\n").unwrap();
+    fs::write(work.join("a"), "inside\n").unwrap();
     fs::write(work.join(".env"), "SECRET=1\n").unwrap();
     fs::write(work.join("archive.tar"), b"").unwrap();
     fs::write(repo.join("repo.txt"), "x\n").unwrap();
     fs::write(sub.join("s.txt"), "s\n").unwrap();
     fs::write(deep.join("d.txt"), "d\n").unwrap();
+    fs::write(deep.join("a"), "inside\n").unwrap();
     fs::write(outside.join("secret.txt"), "x\n").unwrap();
     fs::write(other_role.join("note.txt"), "x\n").unwrap();
     #[cfg(unix)]
     std::os::unix::fs::symlink(&outside, work.join("esc")).unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(outside.join("secret.txt"), sub.join("a")).unwrap();
     Fx {
         roots: roots(&studio, &repo, &role, &work),
         studio,
@@ -111,9 +115,24 @@ fn semicolon_after_proven_cd_keeps_deny_side_matrix() {
         format!("cd sub; cat {other}"),
         "cd sub; $(echo ls)".to_string(),
         "cd sub\nls".to_string(),
+        "cd sub".to_string(),
+        "cd sub;".to_string(),
+        "cd sub; ls; cd deep; ls".to_string(),
     ] {
         no(&fx, &bad);
     }
+}
+
+#[cfg(unix)]
+#[test]
+fn semicolon_after_and_chain_keeps_intermediate_cd_reachable() {
+    let fx = fixture();
+    // `work/a` and `work/sub/deep/a` are benign, but `work/sub/a` is a
+    // symlink out of the roots. Once a `;` follows the `&&` list, a
+    // successful `cd sub` (or a failed `cd deep`) makes `work/sub` a live
+    // cwd for the tail, so it must stay in the checked set.
+    no(&fx, "cd sub && ls; cat a");
+    no(&fx, "cd sub && cd deep; cat a");
 }
 
 #[test]

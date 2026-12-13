@@ -218,8 +218,11 @@ pub(crate) fn check_command(
                 }
                 chain = list_start.clone();
             } else {
-                // `&&` runs the tail only when the `cd` succeeded.
+                // `&&` runs the tail only when the `cd` succeeded, but the
+                // target must still be recorded: a later `;` revives every
+                // cwd a successful `&&` prefix could have reached.
                 effective = next.clone();
+                push_unique(&mut list_cds, next.clone());
                 chain = vec![next];
             }
             continue;
