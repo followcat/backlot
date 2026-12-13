@@ -218,17 +218,20 @@ fn a_hub_resume_records_its_agy_conversation_db_bytes() {
         session: "sess-1".into(),
         reason: "recovered",
     });
-    let counts = launch_counts(&held, Some(512), 160_000, false, Some(home.path()));
+    let counts = launch_counts(&held, Some(512), Some(160_000), false, Some(home.path()));
     assert_eq!(counts.prompt_bytes, Some(512));
     assert_eq!(counts.compact_tokens, Some(160_000));
     assert_eq!(counts.conversation_db_bytes, Some(4_096));
 
-    let on_machine = launch_counts(&held, Some(512), 160_000, true, Some(home.path()));
+    let on_machine = launch_counts(&held, Some(512), Some(160_000), true, Some(home.path()));
     assert_eq!(on_machine.conversation_db_bytes, None);
 
     held.resume = None;
-    let fresh = launch_counts(&held, Some(512), 160_000, false, Some(home.path()));
+    let fresh = launch_counts(&held, Some(512), Some(160_000), false, Some(home.path()));
     assert_eq!(fresh.conversation_db_bytes, None);
+    // A runner with no compaction control records no threshold.
+    let no_control = launch_counts(&held, Some(512), None, false, Some(home.path()));
+    assert_eq!(no_control.compact_tokens, None);
 }
 
 /// The counts are event-only telemetry: they never change the role a

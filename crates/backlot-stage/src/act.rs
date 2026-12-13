@@ -360,15 +360,16 @@ pub(crate) fn start_event(
 }
 
 /// The counts a launch records (AD-73): the rendered prompt's byte
-/// length and the effective compaction threshold it already computed,
-/// plus — on a hub resume — the resumed agy conversation database's
-/// size under `home`. Every value is a count; a missing or unsupported
-/// one stays `None` and never blocks the launch. A machine role's
-/// database lives on its machine, so its resume records none.
+/// length, the effective compaction threshold the launch's final
+/// environment applies (`None` for a runner without compaction
+/// control), plus — on a hub resume — the resumed agy conversation
+/// database's size under `home`. Every value is a count; a missing or
+/// unsupported one stays `None` and never blocks the launch. A machine
+/// role's database lives on its machine, so its resume records none.
 pub(crate) fn launch_counts(
     start: &Start,
     prompt_bytes: Option<u64>,
-    compact_tokens: u32,
+    compact_tokens: Option<u32>,
     machine: bool,
     home: Option<&Path>,
 ) -> LaunchTelemetry {
@@ -385,7 +386,7 @@ pub(crate) fn launch_counts(
     };
     LaunchTelemetry {
         prompt_bytes,
-        compact_tokens: Some(compact_tokens),
+        compact_tokens,
         conversation_db_bytes,
     }
 }
@@ -659,8 +660,9 @@ struct LaunchCall<'a> {
     prompt_hash: Option<String>,
     /// The rendered prompt's byte length, for `prompt_bytes`.
     prompt_bytes: Option<u64>,
-    /// The effective compaction threshold this launch applies, for
-    /// `compact_tokens`.
+    /// The threshold `compact_tokens_for` resolves for this launch; the
+    /// final environment may still override it, so `launch` re-reads the
+    /// effective value for `compact_tokens`.
     compact_tokens: u32,
     /// The work area `ensure` just produced — a hub path for a hub
     /// studio, the machine base's role dir for a machine studio.
@@ -1159,6 +1161,11 @@ impl Stage {
                 explicit_compact,
             ),
         };
+        // The threshold this launch actually applies, read from the final
+        // environment: `[runner_env.<runner>]` may have overwritten the
+        // default, and an explicit `[compaction]` value wins over both.
+        let compact_tokens =
+            runners::effective_compact_tokens(&start.actor, compact_tokens, &term_env);
         let run = driver
             .run(
                 &self.client,
