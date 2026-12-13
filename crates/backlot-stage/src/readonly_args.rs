@@ -356,6 +356,7 @@ pub(crate) fn is_readonly_program(prog: &str) -> bool {
             | "ps"
             | "tar"
             | "git"
+            | "backlot"
     )
 }
 
@@ -373,6 +374,9 @@ pub(crate) fn check_program(
         return Err("program is not in the read-only set");
     }
     let args = &words[1..];
+    if prog == "backlot" {
+        return crate::readonly_args_backlot::check_backlot(args);
+    }
     if crate::permit_rules::exec_action(prog, args) {
         return Err("an argument can execute or write");
     }
