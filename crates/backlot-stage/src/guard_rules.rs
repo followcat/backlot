@@ -401,7 +401,28 @@ fn is_package_publish_refused(args: &[String]) -> bool {
         "--network-timeout",
         "--mutex",
     ];
-    next_positional(args, VALUE_FLAGS).is_some_and(|(_, sub)| sub == "publish")
+    // The first two positional words, skipping option words and their
+    // values: `npm|pnpm|bun publish` and Yarn Berry's `yarn npm publish`
+    // are both publish forms.
+    let mut positionals: Vec<&str> = Vec::new();
+    let mut i = 0;
+    while i < args.len() && positionals.len() < 2 {
+        let a = args[i].as_str();
+        if a == "--" {
+            return false;
+        }
+        if VALUE_FLAGS.contains(&a) {
+            i += 2;
+            continue;
+        }
+        if a.starts_with('-') {
+            i += 1;
+            continue;
+        }
+        positionals.push(a);
+        i += 1;
+    }
+    matches!(positionals.as_slice(), ["publish"] | ["npm", "publish"])
 }
 
 fn is_cargo_refused(args: &[String]) -> bool {

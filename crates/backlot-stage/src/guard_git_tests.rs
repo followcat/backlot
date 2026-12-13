@@ -762,6 +762,58 @@ fn blocked_c_config_and_git_ssh_env_are_refused_on_non_push() {
         );
     }
 
+    // `--config-env` carries the same blocked keys (and cannot be read for
+    // alias expansion, so alias/malformed entries fail closed too).
+    for (args, expected) in [
+        (
+            &[
+                "--config-env=core.sshCommand=MY_SSH",
+                "fetch",
+                "git@host-b:repo",
+            ][..],
+            "config override",
+        ),
+        (
+            &["--config-env", "core.fsmonitor=MY_FSM", "status"][..],
+            "config override",
+        ),
+        (
+            &["--config-env=core.hooksPath=MY_HP", "status"][..],
+            "hooksPath",
+        ),
+        (
+            &["--config-env=alias.st=MY_ST", "status"][..],
+            "config override",
+        ),
+        (
+            &["--config-env=core.sshCommand", "fetch"][..],
+            "--config-env",
+        ),
+    ] {
+        let v = classify_command("git", &argv(args), &policy, &gs.work, &gs.env);
+        assert!(
+            matches!(&v, GuardVerdict::Refuse { rule, .. } if rule.contains(expected)),
+            "expected a --config-env Refuse for {args:?}, got {v:?}"
+        );
+    }
+    // Push keeps its own broad `--config-env` refusal.
+    let v = classify_command(
+        "git",
+        &argv(&[
+            "--config-env=core.sshCommand=MY_SSH",
+            "push",
+            "origin",
+            "feat/login",
+        ]),
+        &policy,
+        &gs.work,
+        &gs.env,
+    );
+    assert!(
+        matches!(&v, GuardVerdict::Refuse { rule, .. } if rule.contains("push (--config-env)")),
+        "got {v:?}"
+    );
+
     for (var, args) in [
         ("GIT_SSH_COMMAND", &["fetch", "git@host-b:repo"][..]),
         ("GIT_SSH", &["ls-remote", "git@host-b:repo"][..]),

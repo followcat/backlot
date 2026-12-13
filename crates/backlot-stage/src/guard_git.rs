@@ -1113,24 +1113,42 @@ fn has_git_path_redirect(parsed: &GitParsed) -> bool {
         || !parsed.git_dir_flags.is_empty()
 }
 
-/// The first blocked `-c key[=value]` override on a git invocation, if any.
-/// `core.hooksPath` counts for every command, while push keeps its broader
-/// full `-c` refusal in `guard_git_push::classify_push`. `alias.*` stays
-/// allowed: `lookup_alias` reads it and the expanded command is classified
-/// on the next loop pass.
+/// The refusal rule for a blocked `-c` or `--config-env` override on a git
+/// invocation, if any. `core.hooksPath` counts for every command, while push
+/// keeps its broader full `-c`/`--config-env` refusal in
+/// `guard_git_push::classify_push`. `-c alias.*` stays allowed: `lookup_alias`
+/// reads it and the expanded command is classified on the next loop pass;
+/// `--config-env` cannot be read that way, so an `alias.*` key or a malformed
+/// entry fails closed outside push.
 fn blocked_config_override(parsed: &GitParsed) -> Option<String> {
     let is_push = parsed.subcmd.as_deref() == Some("push");
-    parsed
-        .c_configs
-        .iter()
-        .find(|(k, _)| {
-            let lower = k.trim().to_ascii_lowercase();
-            if lower == "core.hookspath" {
-                return true;
+    if let Some((key, _)) = parsed.c_configs.iter().find(|(k, _)| {
+        let lower = k.trim().to_ascii_lowercase();
+        lower == "core.hookspath"
+            || (!is_push && !lower.starts_with("alias.") && is_blocked_config_key(k))
+    }) {
+        return Some(if key.trim().eq_ignore_ascii_case("core.hooksPath") {
+            "git hooksPath tampered".into()
+        } else {
+            format!("git config override ({key})")
+        });
+    }
+    for raw in &parsed.config_envs {
+        let Some((key, _)) = raw.split_once('=') else {
+            if !is_push {
+                return Some("malformed git --config-env override".into());
             }
-            !is_push && !lower.starts_with("alias.") && is_blocked_config_key(k)
-        })
-        .map(|(k, _)| k.clone())
+            continue;
+        };
+        let lower = key.trim().to_ascii_lowercase();
+        if lower == "core.hookspath" {
+            return Some("git hooksPath tampered".into());
+        }
+        if !is_push && (lower.starts_with("alias.") || is_blocked_config_key(key)) {
+            return Some(format!("git config override (--config-env {key})"));
+        }
+    }
+    None
 }
 
 /// Fast path check for non-push `git` invocations: no ledger I/O when `true`.
@@ -1229,15 +1247,7 @@ pub(crate) fn classify_git(
                     .as_ref()
                     .map(|opt| format!("unknown git global option ({opt})"))
             })
-            .or_else(|| {
-                blocked_config_override(&parsed).map(|key| {
-                    if key.trim().eq_ignore_ascii_case("core.hooksPath") {
-                        "git hooksPath tampered".to_string()
-                    } else {
-                        format!("git config override ({key})")
-                    }
-                })
-            })
+            .or_else(|| blocked_config_override(&parsed))
             .or_else(|| snapshot_error_blocks_redirect(ctx, &parsed, &eff));
         if let Some(rule) = pre_err {
             return (
