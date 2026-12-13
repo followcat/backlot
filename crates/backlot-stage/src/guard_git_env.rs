@@ -221,6 +221,11 @@ pub(crate) fn check_git_config_env(
     role_dir: Option<&Path>,
     allowed_work: &[PathBuf],
 ) -> Result<(), String> {
+    for var in ["GIT_SSH_COMMAND", "GIT_SSH", "GIT_SSH_VARIANT"] {
+        if env.get(var).is_some_and(|v| !v.trim().is_empty()) {
+            return Err(format!("git transport override ({var})"));
+        }
+    }
     if let Some(params) = env.get("GIT_CONFIG_PARAMETERS")
         && !params.trim().is_empty()
     {

@@ -253,7 +253,9 @@ fn classify_non_git(name: &str, args: &[String]) -> GuardVerdict {
         "systemd-run" => Some(("detaching from the role's tree", false)),
         "tmux" => crate::guard_tmux::refusal(args).map(|rule| (rule, false)),
         "backlot" => backlot_person_only_rule(args).map(|r| (r, false)),
-        "npm" => is_npm_refused(args).then_some(("publish", false)),
+        "npm" | "pnpm" | "yarn" | "bun" => {
+            is_package_publish_refused(name, args).then_some(("publish", false))
+        }
         "cargo" => is_cargo_refused(args).then_some(("publish", false)),
         _ => None,
     };
@@ -378,20 +380,38 @@ fn backlot_person_only_rule(args: &[String]) -> Option<&'static str> {
     }
 }
 
-fn is_npm_refused(args: &[String]) -> bool {
+fn is_package_publish_refused(name: &str, args: &[String]) -> bool {
     const VALUE_FLAGS: &[&str] = &[
         "-C",
         "--prefix",
+        "--cwd",
+        "--dir",
+        "--filter",
+        "-F",
         "--userconfig",
         "--cache",
+        "--cache-folder",
         "--registry",
         "--access",
         "--workspace",
         "-w",
         "--tag",
         "--otp",
+        "--config",
+        "--network-timeout",
+        "--mutex",
     ];
-    next_positional(args, VALUE_FLAGS).is_some_and(|(_, sub)| sub == "publish")
+    let Some((idx, sub)) = next_positional(args, VALUE_FLAGS) else {
+        return false;
+    };
+    if sub == "publish" {
+        return true;
+    }
+    // Yarn Berry publishes through `yarn npm publish`; the two-level form is
+    // Yarn's alone, so flags before `npm` or `publish` are still skipped.
+    name == "yarn"
+        && sub == "npm"
+        && next_positional(&args[idx + 1..], VALUE_FLAGS).is_some_and(|(_, word)| word == "publish")
 }
 
 fn is_cargo_refused(args: &[String]) -> bool {

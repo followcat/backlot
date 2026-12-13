@@ -228,10 +228,20 @@ fn check_branch_protection(
     if let Some(pat) = ctx.policy.matched_protected_branch(branch) {
         return card(format!("protected branch '{pat}'"));
     }
-    if ctx.policy.protect_default_branch
-        && remote_default_branch(remote, eff_cwd, ctx).as_deref() == Some(branch)
-    {
-        return card(format!("remote default branch '{branch}'"));
+    if ctx.policy.protect_default_branch {
+        // An unknown remote default branch cannot clear the branch, so it fails
+        // closed: a newly added remote without `refs/remotes/<remote>/HEAD`, or
+        // one whose `remote set-head -d` deleted it, would otherwise let a push
+        // to the remote's real default branch through.
+        match remote_default_branch(remote, eff_cwd, ctx).as_deref() {
+            Some(default) if default == branch => {
+                return card(format!("remote default branch '{branch}'"));
+            }
+            Some(_) => {}
+            None => {
+                return card(format!("remote default branch unknown ('{remote}')"));
+            }
+        }
     }
     GuardVerdict::Allow
 }

@@ -732,3 +732,267 @@ fn custom_push_in_cast_toml_and_agy_hook_classification() {
         EventKind::AttentionRaised { reason, .. } if reason == OUTWARD_ACTION
     )));
 }
+
+/// C2B-04: a blocked `-c` config override is refused on every git
+/// command, not only push, while push keeps its full `-c` refusal and
+/// `-c alias.*` still expands into a classified command.
+#[test]
+fn blocked_c_config_and_git_ssh_env_are_refused_on_non_push() {
+    let gs = setup_git_studio(CAST_TOML);
+    let policy = studio_policy(&gs.sdir);
+
+    for args in [
+        &[
+            "-c",
+            "core.sshCommand=/usr/bin/ssh",
+            "fetch",
+            "git@host-b:repo",
+        ][..],
+        &["-c", "core.fsmonitor=evil", "status"][..],
+        &["-c", "gpg.program=evil", "log"][..],
+        &[
+            "-c",
+            "remote.origin.pushurl=https://host-b/repo.git",
+            "fetch",
+        ][..],
+    ] {
+        let v = classify_command("git", &argv(args), &policy, &gs.work, &gs.env);
+        assert!(
+            matches!(&v, GuardVerdict::Refuse { rule, .. } if rule.contains("config override")),
+            "expected a config override Refuse for {args:?}, got {v:?}"
+        );
+    }
+
+    // `--config-env` carries the same blocked keys (and cannot be read for
+    // alias expansion, so alias/malformed entries fail closed too).
+    for (args, expected) in [
+        (
+            &[
+                "--config-env=core.sshCommand=MY_SSH",
+                "fetch",
+                "git@host-b:repo",
+            ][..],
+            "config override",
+        ),
+        (
+            &["--config-env", "core.fsmonitor=MY_FSM", "status"][..],
+            "config override",
+        ),
+        (
+            &["--config-env=core.hooksPath=MY_HP", "status"][..],
+            "hooksPath",
+        ),
+        (
+            &["--config-env=alias.st=MY_ST", "st"][..],
+            "config override",
+        ),
+        (
+            &["--config-env=core.sshCommand", "fetch"][..],
+            "--config-env",
+        ),
+        (&["--config-env==MY_EMPTY", "status"][..], "--config-env"),
+        (&["--config-env=user.name=", "status"][..], "--config-env"),
+    ] {
+        let v = classify_command("git", &argv(args), &policy, &gs.work, &gs.env);
+        assert!(
+            matches!(&v, GuardVerdict::Refuse { rule, .. } if rule.contains(expected)),
+            "expected a --config-env Refuse for {args:?}, got {v:?}"
+        );
+    }
+    // A benign `--config-env` key and readonly status stay allowed.
+    let v = classify_command(
+        "git",
+        &argv(&["--config-env=user.name=MY_NAME", "status"]),
+        &policy,
+        &gs.work,
+        &gs.env,
+    );
+    assert!(matches!(v, GuardVerdict::Allow), "got {v:?}");
+    // Push keeps its own broad `--config-env` refusal.
+    let v = classify_command(
+        "git",
+        &argv(&[
+            "--config-env=core.sshCommand=MY_SSH",
+            "push",
+            "origin",
+            "feat/login",
+        ]),
+        &policy,
+        &gs.work,
+        &gs.env,
+    );
+    assert!(
+        matches!(&v, GuardVerdict::Refuse { rule, .. } if rule.contains("push (--config-env)")),
+        "got {v:?}"
+    );
+
+    for (var, args) in [
+        ("GIT_SSH_COMMAND", &["fetch", "git@host-b:repo"][..]),
+        ("GIT_SSH", &["ls-remote", "git@host-b:repo"][..]),
+        ("GIT_SSH_VARIANT", &["fetch", "git@host-b:repo"][..]),
+    ] {
+        let mut env = Env {
+            vars: gs.env.vars.clone(),
+        };
+        env.vars.insert(var.into(), "evil-ssh".into());
+        let v = classify_command("git", &argv(args), &policy, &gs.work, &env);
+        assert!(
+            matches!(&v, GuardVerdict::Refuse { rule, .. } if rule.contains(var)),
+            "expected a {var} Refuse for {args:?}, got {v:?}"
+        );
+    }
+
+    // Push keeps refusing every `-c`, not only blocked keys.
+    let v = classify_command(
+        "git",
+        &argv(&["-c", "user.name=alice", "push", "origin", "feat/login"]),
+        &policy,
+        &gs.work,
+        &gs.env,
+    );
+    assert!(
+        matches!(&v, GuardVerdict::Refuse { rule, .. } if rule.contains("push (-c)")),
+        "got {v:?}"
+    );
+
+    // `-c alias.*` still expands, and the expanded command is classified.
+    let v = classify_command(
+        "git",
+        &argv(&["-c", "alias.st=status", "st"]),
+        &policy,
+        &gs.work,
+        &gs.env,
+    );
+    assert!(matches!(v, GuardVerdict::Allow), "got {v:?}");
+    let (code, msg) = run_in(
+        &argv(&["git", "--", "-c", "alias.st=status", "st"]),
+        &gs.env,
+        &gs.work,
+        false,
+    );
+    assert_eq!(code, ExitCode::SUCCESS, "alias expansion broke: {msg:?}");
+
+    // The fast path must not wave a blocked `-c` through on a read-only command.
+    let (code, msg) = run_in(
+        &argv(&["git", "--", "-c", "core.fsmonitor=evil", "status"]),
+        &gs.env,
+        &gs.work,
+        false,
+    );
+    assert_eq!(code, ExitCode::from(126), "msg={msg:?}");
+}
+
+/// C2B-04: git splits `--config-env=<name>=<envvar>` on the last `=`
+/// (`strrchr`), so a subsection name that itself contains `=` must not
+/// hide a blocked key from the non-push refusal (and the fast path).
+#[test]
+fn config_env_with_equals_in_subsection_still_refuses_blocked_key() {
+    let gs = setup_git_studio(CAST_TOML);
+    let policy = studio_policy(&gs.sdir);
+
+    for args in [
+        &[
+            "--config-env=url.https://host-b/?a=b.insteadOf=MY_URL",
+            "fetch",
+            "git@host-b:repo",
+        ][..],
+        &[
+            "--config-env=remote.a=b.pushurl=MY_PUSH",
+            "fetch",
+            "git@host-b:repo",
+        ][..],
+        &["--config-env=remote.a=b.receivepack=MY_RP", "status"][..],
+    ] {
+        let v = classify_command("git", &argv(args), &policy, &gs.work, &gs.env);
+        assert!(
+            matches!(&v, GuardVerdict::Refuse { rule, .. } if rule.contains("config override")),
+            "expected a config override Refuse for {args:?}, got {v:?}"
+        );
+    }
+
+    // The fast path must not wave a `=`-bearing subsection through either.
+    let (code, msg) = run_in(
+        &argv(&[
+            "git",
+            "--",
+            "--config-env=url.https://host-b/?a=b.insteadOf=MY_URL",
+            "status",
+        ]),
+        &gs.env,
+        &gs.work,
+        false,
+    );
+    assert_eq!(code, ExitCode::from(126), "msg={msg:?}");
+}
+
+/// C2B-08: with `protect_default_branch`, a push whose remote default
+/// branch cannot be resolved is a card rather than an allow; a resolved
+/// default and `protect_default_branch = false` keep their behavior.
+#[test]
+fn push_default_branch_unknown_is_a_card_but_resolved_default_is_unchanged() {
+    let gs = setup_git_studio(CAST_TOML);
+    let policy = studio_policy(&gs.sdir);
+    assert!(policy.protect_default_branch);
+
+    // The fixture resolves origin/HEAD -> main: feature pushes stay allowed.
+    let feature = classify_command(
+        "git",
+        &argv(&["push", "origin", "feat/login"]),
+        &policy,
+        &gs.work,
+        &gs.env,
+    );
+    assert!(matches!(feature, GuardVerdict::Allow), "got {feature:?}");
+
+    // A bare default branch other than main is protected once origin/HEAD names it.
+    git(&gs.bare, &["branch", "prod", "main"]);
+    git(&gs.bare, &["symbolic-ref", "HEAD", "refs/heads/prod"]);
+    git(&gs.work, &["fetch", "origin"]);
+    git(&gs.work, &["remote", "set-head", "origin", "prod"]);
+    let v = classify_command(
+        "git",
+        &argv(&["push", "origin", "HEAD:prod"]),
+        &policy,
+        &gs.work,
+        &gs.env,
+    );
+    assert!(
+        matches!(&v, GuardVerdict::Card { rule, .. } if rule.contains("remote default branch 'prod'")),
+        "got {v:?}"
+    );
+
+    // Dropping the local remote HEAD makes the default unknown: the non-pattern
+    // `prod` and a feature branch both fail closed.
+    git(&gs.work, &["remote", "set-head", "origin", "-d"]);
+    for args in [
+        &["push", "origin", "HEAD:prod"][..],
+        &["push", "origin", "feat/login"][..],
+    ] {
+        let v = classify_command("git", &argv(args), &policy, &gs.work, &gs.env);
+        assert!(
+            matches!(&v, GuardVerdict::Card { rule, .. } if rule.contains("remote default branch unknown")),
+            "expected an unknown-default Card for {args:?}, got {v:?}"
+        );
+    }
+
+    // Turning the policy off keeps the old allow, and a resolvable default restores it.
+    let mut lenient = policy.clone();
+    lenient.protect_default_branch = false;
+    let v = classify_command(
+        "git",
+        &argv(&["push", "origin", "HEAD:prod"]),
+        &lenient,
+        &gs.work,
+        &gs.env,
+    );
+    assert!(matches!(v, GuardVerdict::Allow), "got {v:?}");
+    git(&gs.work, &["remote", "set-head", "origin", "main"]);
+    let v = classify_command(
+        "git",
+        &argv(&["push", "origin", "feat/login"]),
+        &policy,
+        &gs.work,
+        &gs.env,
+    );
+    assert!(matches!(v, GuardVerdict::Allow), "got {v:?}");
+}

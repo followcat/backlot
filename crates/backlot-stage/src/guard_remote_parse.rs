@@ -66,6 +66,9 @@ fn scan_ssh_args(
         while let Some(c) = chars.next() {
             if matches!(c, 'L' | 'R' | 'D' | 'W' | 'w') && out.refusal.is_none() {
                 out.refusal = Some("ssh tunnel/port forwarding");
+            } else if matches!(c, 'M' | 'S') && out.refusal.is_none() {
+                // `-M` enables a control master, `-S` picks its socket.
+                out.refusal = Some("detaching from the role's tree");
             } else if c == 'f' && out.refusal.is_none() {
                 out.refusal = Some("detaching from the role's tree");
             } else if c == 'F' && out.refusal.is_none() {
@@ -144,6 +147,16 @@ fn check_ssh_option(raw: &str, out: &mut ParsedRemote) {
                 out.refusal = Some("detaching from the role's tree");
             }
         }
+        "controlpath" => {
+            if out.refusal.is_none() {
+                out.refusal = Some("detaching from the role's tree");
+            }
+        }
+        "forkafterauthentication" => {
+            if !val.eq_ignore_ascii_case("no") && out.refusal.is_none() {
+                out.refusal = Some("detaching from the role's tree");
+            }
+        }
         "controlpersist" => {
             if !val.eq_ignore_ascii_case("no") && out.refusal.is_none() {
                 out.refusal = Some("detaching from the role's tree");
@@ -194,6 +207,9 @@ pub(super) fn parse_scp(args: &[String]) -> ParsedRemote {
             while let Some(c) = chars.next() {
                 if c == 'F' && out.refusal.is_none() {
                     out.refusal = Some("ssh alternate config");
+                }
+                if c == 'S' && out.refusal.is_none() {
+                    out.refusal = Some("transport program override");
                 }
                 if VAL_OPTS.contains(c) {
                     let tail = chars.as_str();
