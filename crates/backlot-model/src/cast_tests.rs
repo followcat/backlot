@@ -392,11 +392,17 @@ fn compaction_parses_validates_renders_diffs_and_never_recasts() {
     assert_eq!(compaction::role_kind("director"), "director");
     assert_eq!(compaction::role_kind("producer"), "producer");
     assert_eq!(compaction::role_kind("hollywood"), "hollywood");
+    assert_eq!(compaction::DEFAULT_ACTOR_TOKENS, 160_000);
+    assert_eq!(compaction::DEFAULT_WRITER_TOKENS, 120_000);
+    assert_eq!(compaction::DEFAULT_SUPERVISOR_TOKENS, 120_000);
+    assert_eq!(compaction::DEFAULT_DIRECTOR_TOKENS, 150_000);
+    assert_eq!(compaction::DEFAULT_PRODUCER_TOKENS, 150_000);
+    assert_eq!(compaction::DEFAULT_HOLLYWOOD_TOKENS, 220_000);
     assert_eq!(compaction::default_for_role("actor-t9-c2"), 160_000);
-    assert_eq!(compaction::default_for_role("writer"), 180_000);
-    assert_eq!(compaction::default_for_role("supervisor"), 180_000);
-    assert_eq!(compaction::default_for_role("director"), 220_000);
-    assert_eq!(compaction::default_for_role("producer"), 220_000);
+    assert_eq!(compaction::default_for_role("writer"), 120_000);
+    assert_eq!(compaction::default_for_role("supervisor"), 120_000);
+    assert_eq!(compaction::default_for_role("director"), 150_000);
+    assert_eq!(compaction::default_for_role("producer"), 150_000);
     assert_eq!(compaction::default_for_role("hollywood"), 220_000);
 
     // Explicit entries resolve cleanly, round-trip into StudioConfig, and emit TOML.
@@ -427,9 +433,18 @@ fn compaction_parses_validates_renders_diffs_and_never_recasts() {
         compaction::explicit_for_role(&stored.compaction, "director"),
         None
     );
+    // Explicit entries beat the lowered defaults; absent entries fall back.
+    assert_eq!(
+        compaction::resolve_for_role(&stored.compaction, "actor-t1-c1"),
+        140_000
+    );
+    assert_eq!(
+        compaction::resolve_for_role(&stored.compaction, "producer"),
+        260_000
+    );
     assert_eq!(
         compaction::resolve_for_role(&stored.compaction, "director"),
-        220_000
+        150_000
     );
 
     // Unsupported-runner comment appears when a `[compaction]` key targets an

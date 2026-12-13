@@ -529,7 +529,7 @@ fn codex_argv() {
                 "-c",
                 "model_reasoning_effort=high",
                 "-c",
-                "model_auto_compact_token_limit=220000",
+                "model_auto_compact_token_limit=150000",
                 trust,
                 trust_val,
                 "-s",
@@ -553,7 +553,7 @@ fn codex_argv() {
                 "-c",
                 "model_reasoning_effort=high",
                 "-c",
-                "model_auto_compact_token_limit=220000",
+                "model_auto_compact_token_limit=150000",
                 trust,
                 trust_val,
                 "-s",
@@ -1122,10 +1122,10 @@ fn compaction_thresholds_reach_codex_claude_and_ignore_unsupported() {
     // Codex: built-in defaults per role + explicit override on LaunchCtx.
     for (role, expected) in [
         ("actor-t1-c1", "model_auto_compact_token_limit=160000"),
-        ("writer", "model_auto_compact_token_limit=180000"),
-        ("supervisor", "model_auto_compact_token_limit=180000"),
-        ("director", "model_auto_compact_token_limit=220000"),
-        ("producer", "model_auto_compact_token_limit=220000"),
+        ("writer", "model_auto_compact_token_limit=120000"),
+        ("supervisor", "model_auto_compact_token_limit=120000"),
+        ("director", "model_auto_compact_token_limit=150000"),
+        ("producer", "model_auto_compact_token_limit=150000"),
         ("hollywood", "model_auto_compact_token_limit=220000"),
     ] {
         let l = plan(
@@ -1168,12 +1168,12 @@ fn compaction_thresholds_reach_codex_claude_and_ignore_unsupported() {
     };
     for (role, explicit, model_id, expected_pct) in [
         ("actor-t1-c1", None, &claude_200k, "80"),
-        ("writer", None, &claude_200k, "90"),
-        ("director", None, &claude_200k, "95"), // 220k / 200k = 110% -> clamped 95
+        ("writer", None, &claude_200k, "60"),
+        ("director", None, &claude_200k, "75"),
         ("actor-t1-c1", Some(64_000), &claude_200k, "50"), // 32% -> clamped 50
         ("actor-t1-c1", Some(150_000), &claude_200k, "75"),
         ("actor-t1-c1", None, &claude_1m, "16"), // the 160k actor default holds on a 1M model
-        ("director", None, &claude_1m, "22"),    // 220k / 1M = 22% (floor is 100k = 10%)
+        ("director", None, &claude_1m, "15"),    // 150k / 1M = 15% (floor is 100k = 10%)
         ("actor-t1-c1", Some(600_000), &claude_1m, "60"),
         ("actor-t1-c1", Some(980_000), &claude_1m, "95"), // 98% -> clamped 95
         ("actor-t1-c1", Some(80_000), &claude_1m, "10"),  // 8% -> 100k floor = 10%
