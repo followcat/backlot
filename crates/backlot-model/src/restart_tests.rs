@@ -2,7 +2,7 @@
 //! refusals, and the `restarted` word the reduced state keeps.
 
 use crate::event::*;
-use crate::state::{RoleLifecycle, apply};
+use crate::state::{RoleLifecycle, RoleState, apply};
 use crate::testkit::*;
 use crate::validate::{Refusal, validate};
 
@@ -221,4 +221,89 @@ fn restart_is_the_user_or_the_directors() {
             who: "the user or the director",
         })
     );
+}
+
+/// Only the explicit `restarted` close feeds the restart budget
+/// history. A later start keeps it — the gate's window filter decides
+/// relevance, exactly as the loss guard treats `losses` — and any
+/// other close reason never adds one.
+#[test]
+fn only_restarted_closes_feed_the_budget_history() {
+    let mut state = state_with(
+        &base_events(),
+        vec![(
+            "stage",
+            started("producer", "bl-acme-shop-producer", "sess-p"),
+        )],
+    );
+    for (seq, reason) in [(10, "restarted"), (11, "replan"), (12, "no longer desired")] {
+        apply(
+            &mut state,
+            &ev(
+                seq,
+                "stage",
+                EventKind::RoleClosed {
+                    role: "producer".into(),
+                    reason: Some(reason.into()),
+                },
+            ),
+        );
+        assert_eq!(state.roles["producer"].restarts, [10_000], "after {reason}");
+    }
+    // The start that follows a restart does not clear the history.
+    apply(
+        &mut state,
+        &ev(
+            13,
+            "stage",
+            started("producer", "bl-acme-shop-producer", "sess-p"),
+        ),
+    );
+    assert_eq!(state.roles["producer"].restarts, [10_000]);
+}
+
+/// The history keeps a bounded tail: a very long-lived role cannot
+/// grow it without limit, and the newest restarts stay.
+#[test]
+fn the_restart_history_keeps_a_bounded_tail() {
+    let mut state = state_with(
+        &base_events(),
+        vec![(
+            "stage",
+            started("producer", "bl-acme-shop-producer", "sess-p"),
+        )],
+    );
+    for seq in 10..50 {
+        apply(
+            &mut state,
+            &ev(
+                seq,
+                "stage",
+                EventKind::RoleClosed {
+                    role: "producer".into(),
+                    reason: Some("restarted".into()),
+                },
+            ),
+        );
+    }
+    let restarts = &state.roles["producer"].restarts;
+    assert_eq!(restarts.len(), 32);
+    assert_eq!(restarts.first(), Some(&18_000));
+    assert_eq!(restarts.last(), Some(&49_000));
+}
+
+/// `restarts` is derived state an older serialized state lacks: it
+/// defaults empty and is not written while empty.
+#[test]
+fn the_budget_history_is_optional_on_the_wire() {
+    let old: RoleState = serde_json::from_str(r#"{"live":true}"#).unwrap();
+    assert!(old.restarts.is_empty());
+    let with_one = RoleState {
+        restarts: vec![7_000],
+        ..RoleState::default()
+    };
+    let json = serde_json::to_value(&with_one).unwrap();
+    assert_eq!(json["restarts"], serde_json::json!([7_000]));
+    let empty = serde_json::to_value(RoleState::default()).unwrap();
+    assert!(empty.get("restarts").is_none(), "{empty}");
 }

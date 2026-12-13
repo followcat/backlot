@@ -7,6 +7,13 @@ use crate::correct::{self, SeqTarget};
 use crate::event::*;
 use crate::state::*;
 
+/// The newest `RoleState.restarts` timestamps kept. The restart
+/// budget gate only reads the ten-minute window, and three restarts
+/// inside it already trip the gate, so a bounded tail keeps the vec
+/// from growing over a very long-lived role without dropping any
+/// timestamp the gate can act on.
+const RESTART_HISTORY_MAX: usize = 32;
+
 fn bump_stage_touch(state: &mut StudioState, role: &str, seq: u64) {
     let entry = state
         .role_stage_touch_seq
@@ -390,7 +397,16 @@ pub fn apply(state: &mut StudioState, event: &Event) {
             entry.since_ms = ts;
             // The stop a restart asked for carries the request on: the
             // start that follows it clears it. Any other close ends it.
-            if reason.as_deref() != Some(RESTARTED) {
+            if reason.as_deref() == Some(RESTARTED) {
+                // The restart budget gate's history: only the explicit
+                // `restarted` close counts, and the reducer bounds the
+                // vec so a long-lived role cannot grow it without limit.
+                entry.restarts.push(ts);
+                if entry.restarts.len() > RESTART_HISTORY_MAX {
+                    let excess = entry.restarts.len() - RESTART_HISTORY_MAX;
+                    entry.restarts.drain(..excess);
+                }
+            } else {
                 entry.restart = None;
             }
             state.targets.insert(seq, SeqTarget::Role(role.clone()));
