@@ -201,9 +201,9 @@ async fn run(
             fresh
         }
     };
-    let state_dir = match env.get("BACKLOT_STATE_DIR") {
+    let state_dir = match crate::store::env_nonempty(&env.vars, "BACKLOT_STATE_DIR") {
         Some(dir) => PathBuf::from(dir),
-        None => crate::server_lock::effective_base(&env.vars, &link.core_id),
+        None => crate::server_lock::effective_base(&env.vars, &link.core_id)?,
     };
     let only = env.get("BACKLOT_STUDIO").map(String::from);
     let mut prev = View {

@@ -82,11 +82,11 @@ pub async fn state_dir(
     session: Option<&OsStr>,
     remote: Option<&str>,
 ) -> Result<PathBuf, Fail> {
-    if let Some(d) = env.get("BACKLOT_STATE_DIR") {
+    if let Some(d) = crate::store::env_nonempty(&env.vars, "BACKLOT_STATE_DIR") {
         return Ok(PathBuf::from(d));
     }
     let link = connect(env, session, remote).await?;
-    Ok(crate::server_lock::effective_base(&env.vars, &link.core_id))
+    crate::server_lock::effective_base(&env.vars, &link.core_id)
 }
 
 /// Build a current-thread runtime; a failure is a refusal, not a panic.

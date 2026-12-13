@@ -166,9 +166,7 @@ pub(crate) fn server_dir(vars: &BTreeMap<String, String>) -> PathBuf {
 }
 
 fn pinned_base(vars: &BTreeMap<String, String>) -> Option<PathBuf> {
-    vars.get("BACKLOT_STATE_DIR")
-        .filter(|s| !s.is_empty())
-        .map(PathBuf::from)
+    store::env_nonempty(vars, "BACKLOT_STATE_DIR").map(PathBuf::from)
 }
 
 /// `true` when `dir` holds a retired `server-pointer.json` tombstone.
@@ -224,41 +222,73 @@ pub fn check_retired_core(
     None
 }
 
+/// What probing one directory's `server.lock` concluded. `Unknown` is
+/// not "no server": the probe itself failed, so callers fail closed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum ServerLockState {
+    Running(RunningServer),
+    NotRunning,
+    Unknown(String),
+}
+
 /// Return `true` iff a live `backlot-server` holds `server.lock` on this machine for `session`.
 pub fn running_server_session_matches(vars: &BTreeMap<String, String>, session: &str) -> bool {
     if let Some(pinned) = pinned_base(vars)
-        && let Some(srv) = probe_running_in_dir(&pinned)
+        && let ServerLockState::Running(srv) = probe_running_in_dir(&pinned)
     {
         return srv.session == session;
     }
-    probe_running_in_dir(&store::root_dir(vars).join("server"))
-        .is_some_and(|srv| srv.session == session)
+    matches!(
+        probe_running_in_dir(&store::root_dir(vars).join("server")),
+        ServerLockState::Running(srv) if srv.session == session
+    )
 }
 
 /// Probe whether a live `backlot-server` holds `server.lock` on this machine.
-pub(crate) fn running_server(vars: &BTreeMap<String, String>) -> Option<RunningServer> {
+pub(crate) fn running_server(
+    vars: &BTreeMap<String, String>,
+) -> Result<Option<RunningServer>, Fail> {
     let mut candidates = vec![store::root_dir(vars).join("server")];
     if let Some(pinned) = pinned_base(vars)
         && !candidates.contains(&pinned)
     {
         candidates.push(pinned);
     }
-    candidates
-        .into_iter()
-        .find_map(|dir| probe_running_in_dir(&dir))
+    for dir in candidates {
+        match probe_running_in_dir(&dir) {
+            ServerLockState::Running(srv) => return Ok(Some(srv)),
+            ServerLockState::NotRunning => {}
+            ServerLockState::Unknown(cause) => {
+                return Err(Fail::refused(format!(
+                    "cannot probe {} in {}: {cause}",
+                    LOCK_FILE,
+                    dir.display()
+                )));
+            }
+        }
+    }
+    Ok(None)
 }
 
-fn probe_running_in_dir(dir: &Path) -> Option<RunningServer> {
+fn probe_running_in_dir(dir: &Path) -> ServerLockState {
     let lock_path = dir.join(LOCK_FILE);
-    let file = File::open(&lock_path).ok()?;
+    let file = match File::open(&lock_path) {
+        Ok(file) => file,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            return ServerLockState::NotRunning;
+        }
+        Err(e) => {
+            return ServerLockState::Unknown(format!("{}: {e}", lock_path.display()));
+        }
+    };
     match try_flock(&file, false) {
         Ok(true) => {
             // Lock is unheld: previous server exited or was killed; stale lease is ignored.
             let _ = unlock_file(&file);
-            None
+            ServerLockState::NotRunning
         }
-        Ok(false) => Some(read_running_from_dir(dir)),
-        Err(_) => None,
+        Ok(false) => ServerLockState::Running(read_running_from_dir(dir)),
+        Err(e) => ServerLockState::Unknown(e.message().to_string()),
     }
 }
 
@@ -288,7 +318,7 @@ pub(crate) fn refuse_if_server_or_retired(
             ptr.session
         )));
     }
-    if let Some(srv) = running_server(vars) {
+    if let Some(srv) = running_server(vars)? {
         return Err(Fail::refused(format!(
             "backlot-server is already running (--session {}); cannot start backlot-stage",
             srv.session
@@ -299,24 +329,28 @@ pub(crate) fn refuse_if_server_or_retired(
 
 /// Resolve the base directory for local commands/daemons when `BACKLOT_STATE_DIR` is unset:
 /// route to `server/` when this core was retired or `backlot-server` is active; otherwise keep `<root>/<core_id>`.
-pub(crate) fn effective_base(vars: &BTreeMap<String, String>, core_id: &str) -> PathBuf {
+/// An `Unknown` lock probe refuses instead of guessing.
+pub(crate) fn effective_base(
+    vars: &BTreeMap<String, String>,
+    core_id: &str,
+) -> Result<PathBuf, Fail> {
     if let Some(pinned) = pinned_base(vars) {
-        return pinned;
+        return Ok(pinned);
     }
     let root = store::root_dir(vars);
     let core = root.join(store::sanitize(core_id));
     let server = root.join("server");
-    if is_pointer_dir(&core) || running_server(vars).is_some() {
-        return server;
+    if is_pointer_dir(&core) || running_server(vars)?.is_some() {
+        return Ok(server);
     }
     if !core.exists()
         && (server.join("studios").exists()
             || server.join("hollywood").exists()
             || server.join("config.toml").exists())
     {
-        return server;
+        return Ok(server);
     }
-    core
+    Ok(core)
 }
 
 pub(crate) fn now_ms() -> u64 {
@@ -373,6 +407,10 @@ fn atomic_write(path: &Path, bytes: &[u8]) -> Result<(), Fail> {
 #[cfg(unix)]
 fn try_flock(file: &File, exclusive: bool) -> Result<bool, Fail> {
     use std::os::unix::io::AsRawFd;
+    #[cfg(test)]
+    if let Some(cause) = self::test_support::flock_error() {
+        return Err(Fail::refused(cause));
+    }
     let op = if exclusive {
         libc::LOCK_EX | libc::LOCK_NB
     } else {
@@ -414,4 +452,33 @@ fn unlock_file(file: &File) -> std::io::Result<()> {
 #[cfg(not(unix))]
 fn unlock_file(_file: &File) -> std::io::Result<()> {
     Ok(())
+}
+
+#[cfg(test)]
+pub(crate) mod test_support {
+    use std::cell::Cell;
+
+    thread_local! {
+        static FLOCK_ERROR: Cell<Option<&'static str>> = const { Cell::new(None) };
+    }
+
+    /// Clears the injected flock error when dropped.
+    pub(crate) struct Hook;
+
+    impl Drop for Hook {
+        fn drop(&mut self) {
+            FLOCK_ERROR.with(|e| e.set(None));
+        }
+    }
+
+    /// Force `try_flock` to fail with `cause` on this thread until the
+    /// returned hook drops.
+    pub(crate) fn fail_flock(cause: &'static str) -> Hook {
+        FLOCK_ERROR.with(|e| e.set(Some(cause)));
+        Hook
+    }
+
+    pub(crate) fn flock_error() -> Option<&'static str> {
+        FLOCK_ERROR.with(Cell::get)
+    }
 }

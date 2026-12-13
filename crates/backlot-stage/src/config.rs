@@ -267,12 +267,15 @@ impl Default for DesignCfg {
 
 /// The user config's path: `$XDG_CONFIG_HOME/backlot/config.toml`,
 /// `~/.config/backlot/config.toml` without it — the file the panel
-/// already reads; `[hollywood]` sits beside its sections.
+/// already reads; `[hollywood]` sits beside its sections. Empty
+/// values are unset, like every other state/config root.
 pub fn config_path(env: &BTreeMap<String, String>) -> PathBuf {
-    let get = |name: &str| env.get(name).filter(|v| !v.is_empty());
-    let root = match get("XDG_CONFIG_HOME") {
+    let root = match crate::store::env_nonempty(env, "XDG_CONFIG_HOME") {
         Some(x) => PathBuf::from(x),
-        None => PathBuf::from(get("HOME").map_or("/", String::as_str)).join(".config"),
+        None => {
+            let home = crate::store::env_nonempty(env, "HOME").unwrap_or("/");
+            PathBuf::from(home).join(".config")
+        }
     };
     root.join("backlot").join("config.toml")
 }

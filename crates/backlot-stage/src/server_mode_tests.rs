@@ -13,6 +13,75 @@ fn args(xs: &[&str]) -> Vec<String> {
     xs.iter().map(|s| (*s).to_string()).collect()
 }
 
+/// A `server.lock` the probe cannot open is not "no server": the
+/// guard must refuse with the cause instead of letting a second
+/// reconciler start beside the existing one.
+#[cfg(unix)]
+#[test]
+fn an_unreadable_server_lock_fails_closed() {
+    use std::os::unix::fs::PermissionsExt;
+
+    // Opening a permission-000 file succeeds for root, so this probe
+    // only reports Unknown when the test runs as an ordinary user.
+    if unsafe { libc::geteuid() } == 0 {
+        return;
+    }
+    let dir = TestDir::new("bls-lock-open");
+    let state = dir.join("state");
+    fs::create_dir_all(&state).unwrap();
+    let lock = state.join("server.lock");
+    fs::write(&lock, b"{}").unwrap();
+    fs::set_permissions(&lock, fs::Permissions::from_mode(0o000)).unwrap();
+    let mut vars = base_env(&dir);
+    vars.insert(
+        "BACKLOT_STATE_DIR".into(),
+        state.to_string_lossy().into_owned(),
+    );
+
+    let err = crate::server_lock::refuse_if_server_or_retired(&vars, None)
+        .expect_err("an unreadable lock must fail closed");
+    assert!(err.message().contains("server.lock"), "{}", err.message());
+    assert!(
+        err.message().contains("Permission denied"),
+        "{}",
+        err.message()
+    );
+}
+
+/// A `flock` error is likewise Unknown: no caller may guess "not
+/// running" when the probe itself failed.
+#[test]
+fn a_flock_error_fails_closed_with_the_cause() {
+    let dir = TestDir::new("bls-lock-flock");
+    let state = dir.join("xdg-state/backlot/server");
+    fs::create_dir_all(&state).unwrap();
+    fs::write(state.join("server.lock"), b"{}").unwrap();
+    let vars = base_env(&dir);
+
+    let hook = crate::server_lock::test_support::fail_flock("flock server.lock: injected EIO");
+    let err = crate::server_lock::refuse_if_server_or_retired(&vars, None)
+        .expect_err("a flock error must fail closed");
+    assert!(err.message().contains("injected EIO"), "{}", err.message());
+    let err = crate::server_lock::effective_base(&vars, "core-a")
+        .expect_err("a flock error must fail closed");
+    assert!(err.message().contains("injected EIO"), "{}", err.message());
+    drop(hook);
+    assert!(crate::server_lock::effective_base(&vars, "core-a").is_ok());
+}
+
+/// An empty `BACKLOT_STATE_DIR` is unset for the server's own
+/// directory, never a path beside the cwd.
+#[test]
+fn an_empty_backlot_state_dir_is_unset_for_the_server_dir() {
+    let dir = TestDir::new("bls-empty-state");
+    let mut vars = base_env(&dir);
+    vars.insert("BACKLOT_STATE_DIR".into(), String::new());
+    assert_eq!(
+        crate::server_lock::server_dir(&vars),
+        dir.join("xdg-state/backlot/server")
+    );
+}
+
 #[test]
 fn studio_new_with_remote_refuses_cleanly_naming_phase_2() {
     let dir = TestDir::new("bls-rem");

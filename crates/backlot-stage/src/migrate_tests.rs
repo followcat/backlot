@@ -79,6 +79,29 @@ fn a_legacy_log_migrates_with_a_backup_and_equal_state() {
     assert_eq!(fs::read(&bak).unwrap(), original);
 }
 
+/// When only some lines need migration, the untouched lines keep
+/// their exact raw bytes — spacing and all.
+#[test]
+fn unchanged_lines_keep_their_raw_bytes() {
+    let (scratch, env) = scratch();
+    let dir = studio(&scratch.dir, "acme-shop", 2);
+    let path = dir.join("events.jsonl");
+    let text = fs::read_to_string(&path).unwrap();
+    let mut lines = text.lines();
+    let legacy = lines.next().unwrap().replacen("\"v\":1,", "", 1);
+    let current = lines.next().unwrap();
+    let spaced = format!("  {current}");
+    fs::write(&path, format!("{legacy}\n{spaced}\n")).unwrap();
+    let before = store::load_state(&dir).unwrap();
+
+    let out = ok(&env, "studio migrate acme-shop");
+    assert_eq!(out.trim(), "acme-shop: migrated 1/2 events to ledger v1");
+    let after = fs::read_to_string(&path).unwrap();
+    let lines: Vec<&str> = after.lines().collect();
+    assert_eq!(lines[1], spaced, "an unchanged line was rewritten");
+    assert_eq!(store::load_state(&dir).unwrap(), before);
+}
+
 /// An existing `.bak` that does not match the current log is never
 /// reused: the migration refuses and leaves the ledger unchanged.
 #[test]
@@ -192,6 +215,28 @@ fn all_migrates_every_ledger_including_hollywood() {
     assert!(out.contains("acme-shop: migrated 1/1"), "{out}");
     assert!(out.contains("beta-tools: migrated 1/1"), "{out}");
     assert!(out.contains("hollywood: migrated 1/1"), "{out}");
+}
+
+/// A non-UTF-8 byte in a line is a refusal with the line number; the
+/// migrate path never rewrites it lossily into different bytes.
+#[test]
+fn a_non_utf8_line_is_refused_without_rewriting() {
+    let (scratch, env) = scratch();
+    let dir = studio(&scratch.dir, "acme-shop", 2);
+    unversion(&dir);
+    let path = dir.join("events.jsonl");
+    let mut bytes = fs::read(&path).unwrap();
+    let at = bytes
+        .windows(b"acme-shop".len())
+        .position(|w| w == b"acme-shop")
+        .expect("the title is in the seeded line");
+    bytes[at] = 0xFF;
+    fs::write(&path, &bytes).unwrap();
+
+    let msg = refused(&env, "studio migrate acme-shop");
+    assert!(msg.contains("events.jsonl line 1"), "{msg}");
+    assert_eq!(fs::read(&path).unwrap(), bytes, "the log was rewritten");
+    assert!(!dir.join("events.jsonl.v0.bak").exists());
 }
 
 /// A line stamped by a newer backlot refuses with the upgrade

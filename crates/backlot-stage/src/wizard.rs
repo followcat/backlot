@@ -94,9 +94,9 @@ pub(crate) fn in_use(env: &Env, common: &Common) -> Vec<PathBuf> {
         // The state base exactly as the stage resolves it: the
         // environment when set, else this core's directory, made real
         // so a terminal's cwd compares against the same path.
-        let base = match env.get("BACKLOT_STATE_DIR") {
+        let base = match crate::store::env_nonempty(&env.vars, "BACKLOT_STATE_DIR") {
             Some(dir) => PathBuf::from(dir),
-            None => crate::server_lock::effective_base(&env.vars, &link.core_id),
+            None => crate::server_lock::effective_base(&env.vars, &link.core_id).ok()?,
         };
         Some((list, crate::daemon::resolved_base(base)))
     };
