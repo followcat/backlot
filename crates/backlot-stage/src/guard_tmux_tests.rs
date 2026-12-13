@@ -139,7 +139,7 @@ fn both_layers_keep_the_read_only_query_family() {
     for line in [
         "ls",
         "list-sessions",
-        "ls -F '#{session_name}'",
+        "ls -F plain",
         "list-windows",
         "lsw",
         "list-panes",
@@ -154,8 +154,8 @@ fn both_layers_keep_the_read_only_query_family() {
         "lsb",
         "has-session",
         "has -t 1",
-        "display-message",
-        "display-message -p '#{session_name}'",
+        "display-message -p",
+        "display-message -p ok",
         "display -p ok",
         "show-options -g",
         "show -g status-left",
@@ -164,6 +164,72 @@ fn both_layers_keep_the_read_only_query_family() {
         "show-messages",
         "showmsgs",
         "show-hooks",
+    ] {
+        layers.allows(line);
+    }
+}
+
+#[test]
+fn recursive_format_expansion_is_refused_by_both_layers() {
+    let (_dir, layers) = Layers::new("bl-tmux-format");
+    for line in [
+        // `#{E:...}` expands a second time, so `#{a:35}` can synthesize
+        // `#(`, and the command runs as a child of the server. No literal
+        // `#(` or separator is needed.
+        "display-message -p '#{E:#{R:#{a:35}#{a:40}id#{a:41},10000}}'",
+        "display -p '#{E:#{R:#{a:35}#{a:40}id#{a:41},10000}}'",
+        "ls -F '#{E:#{R:#{a:35}#{a:40}id#{a:41},10000}}'",
+        // Every role-controlled format string is out, including plain
+        // variable reads.
+        "display-message -p '#{session_name}'",
+        "list-panes -F '#{session_name}'",
+        "list-sessions -F '#{session_name}'",
+    ] {
+        layers.denies(line);
+    }
+}
+
+#[test]
+fn the_classifier_refuses_the_recursive_format_argv() {
+    let args: Vec<String> = [
+        "-S",
+        "server.sock",
+        "display-message",
+        "-p",
+        "#{E:#{R:#{a:35}#{a:40}id#{a:41},10000}}",
+    ]
+    .into_iter()
+    .map(str::to_owned)
+    .collect();
+    assert!(
+        refused_command("tmux", &args).is_some(),
+        "the exact supervisor reproduction argv must be refused"
+    );
+}
+
+#[test]
+fn non_printing_display_is_refused_by_both_layers() {
+    let (_dir, layers) = Layers::new("bl-tmux-display");
+    for line in [
+        // Without `-p`, display-message writes into the person's status
+        // area instead of only printing a query result.
+        "display-message",
+        "display-message ok",
+        "display-message -t 1 ok",
+        "display-message ok -p",
+        "display-message -t -p",
+        "display-message -- -p",
+        "display",
+        "display ok",
+    ] {
+        layers.denies(line);
+    }
+    for line in [
+        "display-message -p",
+        "display-message -p ok",
+        "display-message -t 1 -p ok",
+        "display-message -p -- ok",
+        "display -p ok",
     ] {
         layers.allows(line);
     }
@@ -208,7 +274,7 @@ fn socket_flag_separator_and_smuggling_variants_are_refused() {
     for line in [
         "-L sock ls",
         "-S /tmp/backlot-test.sock list-sessions",
-        "-L sock display-message -p '#{session_name}'",
+        "-L sock display-message -p ok",
         "-2 ls",
         "-N list-sessions",
         "-V",
@@ -254,7 +320,7 @@ fn the_agy_shell_line_guard_refuses_control_subcommands() {
     for line in [
         "tmux ls",
         "tmux list-sessions",
-        "tmux display-message -p '#{session_name}'",
+        "tmux display-message -p ok",
     ] {
         assert_eq!(refused_command_line(line), None, "must allow `{line}`");
     }

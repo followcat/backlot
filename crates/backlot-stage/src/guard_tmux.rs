@@ -6,7 +6,9 @@
 //! `run-shell`/`send-keys`/`source-file` spawn work outside the role's
 //! process tree, where the process gate cannot see it. A guarded role
 //! therefore gets the read-only query family and nothing else: everything
-//! unknown, abbreviated or content-bearing is refused fail-closed.
+//! unknown, abbreviated or content-bearing is refused fail-closed. Roles
+//! control no part of the format language, because tmux expands formats
+//! recursively and `#{E:...}` can synthesize `#(command)` from it.
 
 /// Global flags that scope which server or terminal a query reads; they
 /// start no server and run no command.
@@ -51,7 +53,7 @@ const READ_ONLY_QUERIES: &[&str] = &[
 ];
 
 const CONTROL_RULE: &str = "tmux control surface";
-const FORMAT_RULE: &str = "tmux format command execution";
+const FORMAT_RULE: &str = "tmux format string";
 const SEQUENCE_RULE: &str = "tmux command sequence";
 
 /// Why this `tmux` invocation must be refused, or `None` when it is one of
@@ -100,24 +102,49 @@ pub(crate) fn refusal(args: &[String]) -> Option<&'static str> {
     }
     let rest = &args[i + 1..];
     if matches!(sub.as_str(), "display" | "display-message")
-        && rest.iter().any(|a| short_flag_with_i(a))
+        && let Some(rule) = display_query_refusal(rest)
     {
-        // `-I` forwards stdin into a pane instead of only printing.
-        return Some(CONTROL_RULE);
+        return Some(rule);
     }
     for a in rest {
         if a.contains(';') {
             // tmux splits a command sequence on `;` tokens.
             return Some(SEQUENCE_RULE);
         }
-        if a.contains("#(") {
-            // A format string expands `#(command)` by executing it.
+        if a.contains('#') {
+            // Formats expand `#(command)` and `#{E:...}` expands a second
+            // time, so even a string without a literal `#(` can execute.
+            // Roles control no format content at all.
             return Some(FORMAT_RULE);
         }
     }
     None
 }
 
-fn short_flag_with_i(arg: &str) -> bool {
-    arg.starts_with('-') && !arg.starts_with("--") && arg[1..].contains('I')
+/// `display`/`display-message` only count as a query in print mode; without
+/// `-p` they write into the person's status area. Unknown flags are refused
+/// rather than guessed at, and `-I` forwards stdin into a pane.
+fn display_query_refusal(rest: &[String]) -> Option<&'static str> {
+    let mut printed = false;
+    let mut i = 0;
+    while i < rest.len() {
+        let a = rest[i].as_str();
+        if a == "--" || !a.starts_with('-') {
+            break;
+        }
+        match a {
+            "-p" => printed = true,
+            "-a" | "-v" => {}
+            "-I" => return Some(CONTROL_RULE),
+            "-c" | "-d" | "-t" => {
+                if i + 1 == rest.len() {
+                    return Some(CONTROL_RULE);
+                }
+                i += 1;
+            }
+            _ => return Some(CONTROL_RULE),
+        }
+        i += 1;
+    }
+    (!printed).then_some(CONTROL_RULE)
 }
