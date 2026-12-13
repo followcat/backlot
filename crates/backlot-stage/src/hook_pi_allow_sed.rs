@@ -19,7 +19,6 @@ const SAFE_SED_LONG_OPTIONS: &[&str] = &[
     "--debug",
     "--help",
     "--version",
-    "--line-length",
 ];
 
 /// GNU sed replaces `*` in an in-place backup suffix with the input file name,
@@ -84,6 +83,15 @@ pub(super) fn check_sed_inplace(args: &[String], cwd: &Path, ctx: &AllowCtx<'_>)
                 }
                 if cluster.contains('e') {
                     // A clustered `-e` cannot be separated from other flags.
+                    return false;
+                }
+                if cluster
+                    .chars()
+                    .any(|c| !matches!(c, 'n' | 'r' | 'E' | 's' | 'u' | 'z' | 'i'))
+                {
+                    // `-l`/`--line-length` take a numeric operand that would
+                    // shift the real script into the file operands, and an
+                    // unlisted flag may hide another such value.
                     return false;
                 }
             }

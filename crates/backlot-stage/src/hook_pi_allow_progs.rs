@@ -158,7 +158,11 @@ pub(super) fn hardlink_requested(prog: &str, args: &[String]) -> bool {
     let mut options = args.iter().take_while(|a| a.as_str() != "--");
     match prog {
         "ln" => !options.any(|a| a == "--symbolic" || short_has(a, 's')),
-        "cp" => options.any(|a| a == "--link" || short_has(a, 'l')),
+        "cp" => options.any(|a| {
+            matches!(a.as_str(), "--link" | "--symbolic-link")
+                || short_has(a, 'l')
+                || short_has(a, 's')
+        }),
         _ => false,
     }
 }

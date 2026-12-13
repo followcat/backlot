@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 use crate::guard_shell_lex::{SegSep, split_shell_segments_checked};
 use crate::hook_pi_deny_cmds::unwrap_cmd_index;
 use crate::hook_pi_deny_paths::is_env_assign;
-use crate::hook_pi_deny_redirs::strip_segment_redirs;
+use crate::hook_pi_deny_redirs::strip_segment_redirs_raw;
 use crate::permit_cmd::deepest_canonical;
 
 #[path = "hook_pi_allow_git.rs"]
@@ -232,6 +232,7 @@ fn should_auto_allow_tiered(
 #[allow(clippy::too_many_arguments)]
 fn check_segment(
     seg: &[String],
+    raw: &[bool],
     heredocs: &[CodeBody<'_>],
     piped_stdin: bool,
     depth: usize,
@@ -244,13 +245,13 @@ fn check_segment(
     if ctx.tier != RoleTier::Actor && !paths::only_role_expansions(seg) {
         return false;
     }
-    if !paths::check_write_redirs(seg, &seg_cwd, ctx) {
+    if !paths::check_write_redirs(seg, raw, &seg_cwd, ctx) {
         return false;
     }
-    let Ok(stdin_file) = paths::check_read_redirs(seg, &seg_cwd, ctx) else {
+    let Ok(stdin_file) = paths::check_read_redirs(seg, raw, &seg_cwd, ctx) else {
         return false;
     };
-    let Ok((cmd_toks, here_strings)) = strip_segment_redirs(seg) else {
+    let Ok((cmd_toks, here_strings)) = strip_segment_redirs_raw(seg, raw) else {
         return false;
     };
     if cmd_toks.is_empty() {
@@ -295,6 +296,12 @@ fn check_segment(
             return false;
         };
         if args.len() != 1 || target.starts_with('-') {
+            return false;
+        }
+        if ctx.tier != RoleTier::Actor && idx != 0 {
+            // A prefix (`!`, `command`, `builtin`) can invert or bypass the
+            // `cd` status the `&&` advance relies on, so fixed tiers accept
+            // only a plain `cd` as the segment's command.
             return false;
         }
         if ctx.tier != RoleTier::Actor && cd_with_other_sep {
@@ -375,6 +382,7 @@ fn cmd_safe(cmd: &str, depth: usize, initial_cwd: &Path, ctx: &AllowCtx<'_>) -> 
         let allow_cd_advance = parsed.seps.get(idx) == Some(&SegSep::And);
         if !check_segment(
             seg,
+            parsed.raw.get(idx).map(Vec::as_slice).unwrap_or(&[]),
             &seg_heredocs,
             piped_stdin,
             depth,

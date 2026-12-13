@@ -64,10 +64,25 @@ pub(super) fn split_redir(t: &str) -> Option<(bool, &str)> {
 pub(super) fn strip_segment_redirs(
     seg: &[String],
 ) -> Result<(Vec<String>, Vec<String>), &'static str> {
+    strip_segment_redirs_raw(seg, &[])
+}
+
+/// Like `strip_segment_redirs`, but `raw` marks which tokens were written
+/// without any quote or escape: a quoted `'<'` is an argument, not an
+/// operator, so it stays in `cmd_tokens` for the operand proof.
+pub(super) fn strip_segment_redirs_raw(
+    seg: &[String],
+    raw: &[bool],
+) -> Result<(Vec<String>, Vec<String>), &'static str> {
     let (mut cmd, mut here_strings) = (Vec::new(), Vec::new());
     let mut i = 0usize;
     while i < seg.len() {
         let t = seg[i].as_str();
+        if !raw.get(i).copied().unwrap_or(true) {
+            cmd.push(t.to_string());
+            i += 1;
+            continue;
+        }
         let (_, op) = split_fd_op(t);
         if op == "<<<" {
             if let Some(hs) = seg.get(i + 1) {

@@ -48,7 +48,7 @@ pub(super) fn expand_words(args: &[String], ctx: &AllowCtx<'_>) -> Vec<String> {
 pub(super) fn resolve_under(raw: &str, cwd: &Path, ctx: &AllowCtx<'_>) -> Option<PathBuf> {
     let expanded = expand_role_vars(raw, ctx);
     let s = expanded.as_ref();
-    if s.is_empty() || s.contains(['$', '`', '\0']) {
+    if s.is_empty() || s.contains(['$', '`', '\0', '{', '}']) {
         return None;
     }
     let glob_pos = s.find(['*', '?', '[']);
@@ -132,10 +132,20 @@ pub(super) fn only_role_expansions(tokens: &[String]) -> bool {
     true
 }
 
-pub(super) fn check_write_redirs(seg: &[String], cwd: &Path, ctx: &AllowCtx<'_>) -> bool {
+pub(super) fn check_write_redirs(
+    seg: &[String],
+    raw: &[bool],
+    cwd: &Path,
+    ctx: &AllowCtx<'_>,
+) -> bool {
     let mut i = 0usize;
     while i < seg.len() {
         let tok = seg[i].as_str();
+        if !raw.get(i).copied().unwrap_or(true) {
+            // A quoted `<`/`>` is a literal argument, not a redirection.
+            i += 1;
+            continue;
+        }
         let (_, op) = split_fd_op(tok);
         if is_standalone_write_redir(tok) {
             let Some(target) = seg.get(i + 1) else {
@@ -172,6 +182,7 @@ pub(super) fn check_write_redirs(seg: &[String], cwd: &Path, ctx: &AllowCtx<'_>)
 /// bodies are carried separately and never set this flag.
 pub(super) fn check_read_redirs(
     seg: &[String],
+    raw: &[bool],
     cwd: &Path,
     ctx: &AllowCtx<'_>,
 ) -> Result<bool, ()> {
@@ -179,6 +190,10 @@ pub(super) fn check_read_redirs(
     let mut i = 0usize;
     while i < seg.len() {
         let tok = seg[i].as_str();
+        if !raw.get(i).copied().unwrap_or(true) {
+            i += 1;
+            continue;
+        }
         let (_, op) = split_fd_op(tok);
         if op.starts_with("<<<") {
             i += if op == "<<<" { 2 } else { 1 };

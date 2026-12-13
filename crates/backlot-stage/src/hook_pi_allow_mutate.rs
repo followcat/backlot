@@ -44,12 +44,15 @@ fn short_value_kind(prog: &str, c: char) -> Option<ValKind> {
 }
 
 fn long_value_kind(prog: &str, flag: &str) -> Option<ValKind> {
-    use ValKind::{Read, Write};
+    use ValKind::{Read, Skip, Write};
     match flag {
         "--target-directory" | "--output" | "--tmpdir" => Some(Write),
         "--directory" if matches!(prog, "unzip" | "patch") => Some(Write),
         "--reject-file" if prog == "patch" => Some(Write),
         "--input" if prog == "patch" => Some(Read),
+        "--mode" if prog == "mkdir" => Some(Skip),
+        "--date" | "--reference" | "--time" if prog == "touch" => Some(Skip),
+        "--suffix" if prog == "mktemp" => Some(Skip),
         _ => None,
     }
 }
@@ -70,6 +73,82 @@ fn dash_operand(prog: &str, token: &str) -> bool {
         .all(|c| matches!(c, 'c' | 'f' | 'v' | 'R' | 'h'))
 }
 
+/// Options a fixed tier may use on its flat private writers. Anything else
+/// (including GNU long-option abbreviations) asks: an unlisted option can
+/// name another write target that the operand proof never sees.
+fn fixed_short_flag(prog: &str, c: char) -> bool {
+    match prog {
+        "mkdir" => matches!(c, 'p' | 'm' | 'v'),
+        "touch" => matches!(c, 'a' | 'c' | 'm' | 'h' | 'd' | 't' | 'r'),
+        "rm" => matches!(c, 'f' | 'i' | 'r' | 'R' | 'v' | 'd' | 'I'),
+        "cp" => matches!(
+            c,
+            'a' | 'f' | 'i' | 'n' | 'p' | 'R' | 'r' | 'u' | 'v' | 'L' | 'P' | 'd' | 't' | 'S'
+        ),
+        "mv" => matches!(c, 'f' | 'i' | 'n' | 'u' | 'v' | 't' | 'S'),
+        "mktemp" => matches!(c, 'd' | 'u' | 'q' | 't' | 'p'),
+        _ => false,
+    }
+}
+
+fn fixed_long_flag(prog: &str, flag: &str) -> bool {
+    match prog {
+        "mkdir" => matches!(flag, "--parents" | "--mode" | "--verbose"),
+        "touch" => matches!(
+            flag,
+            "--no-create" | "--no-dereference" | "--date" | "--reference" | "--time"
+        ),
+        "rm" => matches!(
+            flag,
+            "--force"
+                | "--interactive"
+                | "--recursive"
+                | "--verbose"
+                | "--dir"
+                | "--one-file-system"
+                | "--preserve-root"
+                | "--no-preserve-root"
+        ),
+        "cp" => matches!(
+            flag,
+            "--archive"
+                | "--force"
+                | "--interactive"
+                | "--no-clobber"
+                | "--preserve"
+                | "--recursive"
+                | "--verbose"
+                | "--update"
+                | "--dereference"
+                | "--no-dereference"
+                | "--target-directory"
+                | "--no-target-directory"
+                | "--strip-trailing-slashes"
+        ),
+        "mv" => matches!(
+            flag,
+            "--force"
+                | "--interactive"
+                | "--no-clobber"
+                | "--verbose"
+                | "--update"
+                | "--target-directory"
+                | "--no-target-directory"
+                | "--strip-trailing-slashes"
+        ),
+        "mktemp" => matches!(
+            flag,
+            "--directory" | "--dry-run" | "--quiet" | "--suffix" | "--tmpdir"
+        ),
+        _ => false,
+    }
+}
+
+fn fixed_tier_strict(prog: &str, ctx: &AllowCtx<'_>) -> bool {
+    ctx.tier != super::RoleTier::Actor
+        && matches!(prog, "mkdir" | "touch" | "rm" | "cp" | "mv" | "mktemp")
+}
+
 fn value_inside(kind: ValKind, value: &str, cwd: &Path, ctx: &AllowCtx<'_>) -> bool {
     match kind {
         ValKind::Skip => true,
@@ -84,6 +163,7 @@ pub(super) fn check_mutating_operands(
     cwd: &Path,
     ctx: &AllowCtx<'_>,
 ) -> bool {
+    let strict = fixed_tier_strict(prog, ctx);
     let mut after_dd = false;
     let mut patch_dir = false;
     let mut positionals: Vec<&str> = Vec::new();
@@ -94,6 +174,9 @@ pub(super) fn check_mutating_operands(
             after_dd = true;
         } else if !after_dd && s.starts_with("--") {
             let (flag, attached) = s.split_once('=').map_or((s, None), |(f, v)| (f, Some(v)));
+            if strict && !fixed_long_flag(prog, flag) {
+                return false;
+            }
             if let Some(kind) = long_value_kind(prog, flag) {
                 let (value, step) = match attached {
                     Some(value) => (value, 1usize),
@@ -118,6 +201,17 @@ pub(super) fn check_mutating_operands(
                 continue;
             }
             let cluster = &s[1..];
+            if strict {
+                for c in cluster.chars() {
+                    if !fixed_short_flag(prog, c) {
+                        return false;
+                    }
+                    if short_value_kind(prog, c).is_some() {
+                        // The rest of the token is this option's value.
+                        break;
+                    }
+                }
+            }
             let mut step = 1usize;
             for (off, c) in cluster.char_indices() {
                 let Some(kind) = short_value_kind(prog, c) else {
