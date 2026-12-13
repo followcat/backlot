@@ -134,7 +134,21 @@ pub(super) fn strip_segment_redirs_with_subst(
             i += 1;
             continue;
         }
-        if is_standalone_write_redir(t) || op == "<" || matches!(op, ">&" | "<&") {
+        if matches!(op, ">&" | "<&") {
+            let (fd, _) = split_fd_op(t);
+            // `>&file` (no fd prefix) redirects both streams to a file; every
+            // other non-fd target is an invalid duplication and stays refused.
+            if seg.get(i + 1).is_some() {
+                if !(op == ">&" && fd.is_empty()) {
+                    return Err("unrecognized fd redirection");
+                }
+                i += 2;
+            } else {
+                i += 1;
+            }
+            continue;
+        }
+        if is_standalone_write_redir(t) || op == "<" {
             i += if seg.get(i + 1).is_some() { 2 } else { 1 };
             continue;
         }
@@ -449,6 +463,10 @@ fn handle_redir_chars(
     } else if next == Some('&') {
         chars.next();
         st.out.push('&');
+        // Keep the target a separate token even when quoted or glued:
+        // otherwise the whole `>&"0"` token looks quoted and is not a
+        // redirection to either guard layer any more.
+        sep_after(&mut st.out, chars.peek());
     } else {
         sep_after(&mut st.out, chars.peek());
     }

@@ -236,6 +236,7 @@ pub mod server_lock;
 mod server_mode;
 mod server_service;
 mod service;
+mod shell_cli;
 mod shutdown_signal;
 pub mod signals;
 mod signin;

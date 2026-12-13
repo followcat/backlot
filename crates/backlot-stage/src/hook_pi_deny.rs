@@ -16,6 +16,7 @@ use crate::hook_pi_deny_redirs::{
     strip_segment_redirs_with_subst,
 };
 use crate::permit::is_actor;
+use crate::shell_cli::{ShellScript, inline_script};
 
 const MAX_DEPTH: usize = 6;
 const SHELLS: &[&str] = &["sh", "bash", "zsh", "dash", "ash", "ksh", "mksh"];
@@ -139,6 +140,8 @@ fn check_cmd(
     for h in &parsed.heredocs {
         check_heredoc(
             &parsed.segments,
+            &parsed.subst,
+            &parsed.raw,
             &parsed.pipe_ids,
             cmd,
             h,
@@ -150,8 +153,11 @@ fn check_cmd(
     Ok(())
 }
 
+#[allow(clippy::too_many_arguments)]
 fn check_heredoc(
     segs: &[Vec<String>],
+    substs: &[Vec<bool>],
+    raws: &[Vec<bool>],
     pipe_ids: &[usize],
     raw_cmd: &str,
     h: &Heredoc,
@@ -164,7 +170,9 @@ fn check_heredoc(
         if pipe_ids[idx] != h.pipe_id {
             break;
         }
-        let Some(prog) = seg_program_base(&segs[idx]) else {
+        let subst = substs.get(idx).map_or(&[][..], Vec::as_slice);
+        let raw = raws.get(idx).map_or(&[][..], Vec::as_slice);
+        let Some(prog) = seg_program_base(&segs[idx], subst, raw) else {
             continue;
         };
         let prog = prog.as_str();
@@ -327,42 +335,11 @@ fn check_shell_args(
     ctx: &DenyCtx<'_>,
     home_stable: bool,
 ) -> Result<(), &'static str> {
-    let (mut i, mut saw_c, mut end_flags) = (0usize, false, false);
-    while i < args.len() {
-        let a = args[i].as_str();
-        if !end_flags && a == "--" {
-            if !saw_c {
-                break;
-            }
-            end_flags = true;
-            i += 1;
-            continue;
-        }
-        if !end_flags
-            && !a.starts_with("--")
-            && (a.starts_with('-') || a.starts_with('+'))
-            && a.len() > 1
-        {
-            let mut consume_opt = false;
-            for (idx, ch) in a[1..].char_indices() {
-                if matches!(ch, 'o' | 'O') {
-                    consume_opt = a[1 + idx + 1..].is_empty();
-                    break;
-                }
-                if a.starts_with('-') && ch == 'c' {
-                    saw_c = true;
-                }
-            }
-            i += if consume_opt { 2 } else { 1 };
-            continue;
-        }
-        if saw_c && (end_flags || (!a.starts_with('-') && !a.starts_with('+'))) {
-            check_cmd(a, depth + 1, ctx, home_stable)?;
-            break;
-        }
-        i += 1;
+    match inline_script(args) {
+        ShellScript::Inline(script) => check_cmd(script, depth + 1, ctx, home_stable),
+        ShellScript::None => Ok(()),
+        ShellScript::Unsupported => Err("unparseable shell options"),
     }
-    Ok(())
 }
 
 fn read_balanced_brace_subst(

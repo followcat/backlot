@@ -145,6 +145,7 @@ fn is_mutating_builtin(base: &str) -> bool {
             | "read"
             | "printf"
             | "eval"
+            | "alias"
             | "source"
             | "."
             | "mapfile"

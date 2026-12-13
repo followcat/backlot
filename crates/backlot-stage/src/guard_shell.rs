@@ -9,9 +9,8 @@ use crate::guard_git::{GitContext, classify_git};
 use crate::guard_rules::{GuardMatch, GuardVerdict, cap_command, classify_with_context};
 use crate::guard_shell_lex::split_shell_segments_checked;
 use crate::guard_synth::{prefix_rule, skip_prefix_noise};
-use crate::hook_pi_deny_redirs::{
-    preprocess_redirs, strip_segment_redirs, strip_segment_redirs_with_subst,
-};
+use crate::hook_pi_deny_redirs::{preprocess_redirs, strip_segment_redirs_with_subst};
+use crate::shell_cli::{ShellScript, inline_script};
 
 /// Inspect a shell command line and return the formatted command if refused or carded.
 #[cfg(test)]
@@ -128,8 +127,10 @@ fn classify_line_depth_state(
     };
 
     let mut nested_base = state.clone();
-    for seg in &parsed.segments {
-        if let Ok((cmd, _)) = strip_segment_redirs(seg) {
+    for (idx, seg) in parsed.segments.iter().enumerate() {
+        let subst = parsed.subst.get(idx).map_or(&[][..], Vec::as_slice);
+        let raw = parsed.raw.get(idx).map_or(&[][..], Vec::as_slice);
+        if let Ok((cmd, _, _, _, _)) = strip_segment_redirs_with_subst(seg, subst, &[], raw) {
             apply_segment_env_mutations(&cmd, &mut nested_base);
         }
     }
@@ -161,16 +162,24 @@ fn classify_line_depth_state(
                 Ok(layout) => layout,
                 Err(rule) => return refuse_seg(seg, rule, &eff_cwd),
             };
-        if let Some(code) = interpreter_code(&cmd)
+        if let Some(code) = interpreter_code(&cmd, &cmd_subst, &cmd_raw)
             && interpreter_code_names_server(&code)
         {
             return refuse_seg(seg, "server socket or queue write", &eff_cwd);
         }
-        if interpreter_here_strings_name_server(&cmd, &here_strings) {
+        if interpreter_here_strings_name_server(&cmd, &cmd_subst, &cmd_raw, &here_strings) {
             return refuse_seg(seg, "server socket or queue write", &eff_cwd);
         }
-        if let Some(m) = shell_here_string_guard(&cmd, &here_strings, depth, &eff_cwd, ctx, state)
-            && let Some(refused) = consider(m)
+        if let Some(m) = shell_here_string_guard(
+            &cmd,
+            &cmd_subst,
+            &cmd_raw,
+            &here_strings,
+            depth,
+            &eff_cwd,
+            ctx,
+            state,
+        ) && let Some(refused) = consider(m)
         {
             return refused;
         }
@@ -194,9 +203,18 @@ fn classify_line_depth_state(
             if parsed.pipe_ids[idx] != h.pipe_id {
                 break;
             }
-            if let Some(m) =
-                check_heredoc_target(&parsed.segments[idx], h, depth, &eff_cwd, ctx, state)
-                && let Some(refused) = consider(m)
+            let subst = parsed.subst.get(idx).map_or(&[][..], Vec::as_slice);
+            let raw = parsed.raw.get(idx).map_or(&[][..], Vec::as_slice);
+            if let Some(m) = check_heredoc_target(
+                &parsed.segments[idx],
+                subst,
+                raw,
+                h,
+                depth,
+                &eff_cwd,
+                ctx,
+                state,
+            ) && let Some(refused) = consider(m)
             {
                 return refused;
             }
@@ -907,7 +925,7 @@ fn eval_segment(
         };
     }
     match base {
-        "sh" | "bash" | "zsh" | "dash" | "ash" if depth < 4 => {
+        "sh" | "bash" | "zsh" | "dash" | "ash" | "ksh" | "mksh" if depth < 4 => {
             eval_nested_shell(rest, depth + 1, eff_cwd, ctx, state)
         }
         "eval" if depth < 4 => {
@@ -949,42 +967,17 @@ fn eval_nested_shell(
     ctx: &GitContext<'_>,
     state: &LineEvalState,
 ) -> GuardMatch {
-    let mut j = 0;
-    while j < rest.len() {
-        let arg = rest[j].as_str();
-        if arg == "--" || !arg.starts_with('-') {
-            break;
+    match inline_script(rest) {
+        ShellScript::Inline(script) => {
+            let mut child = state.clone();
+            classify_line_depth_state(script, next_depth, eff_cwd, ctx, &mut child)
         }
-        if arg == "-o" || arg == "+o" {
-            j += 2;
-            continue;
-        }
-        if matches!(arg, "--rcfile" | "--init-file") {
-            // These long options consume the next file operand, which may be
-            // an innocuous quoted token before the real `-c` script.
-            j += 2;
-            continue;
-        }
-        if arg.starts_with("--rcfile=") || arg.starts_with("--init-file=") {
-            j += 1;
-            continue;
-        }
-        if !arg.starts_with("--")
-            && arg[1..].chars().all(|c| c.is_ascii_alphabetic())
-            && arg.contains('c')
-        {
-            if let Some(script) = rest.get(j + 1) {
-                let mut child = state.clone();
-                return classify_line_depth_state(script, next_depth, eff_cwd, ctx, &mut child);
-            }
-            break;
-        }
-        j += 1;
-    }
-    GuardMatch {
-        verdict: GuardVerdict::Allow,
-        argv: Vec::new(),
-        cwd: eff_cwd.to_path_buf(),
+        ShellScript::None => GuardMatch {
+            verdict: GuardVerdict::Allow,
+            argv: Vec::new(),
+            cwd: eff_cwd.to_path_buf(),
+        },
+        ShellScript::Unsupported => refuse_seg(rest, "unparseable shell options", eff_cwd),
     }
 }
 
@@ -1049,6 +1042,31 @@ fn program_index(seg: &[String]) -> Option<usize> {
     }
 }
 
+/// Like `program_index`, but skips keywords, redirections and wrapper words
+/// (`{`, `!`, `coproc`, `function`) before unwrapping, exactly as
+/// `eval_segment` does. Here-string, heredoc and interpreter checks need the
+/// same program word or a ``{ bash <<< '…'; }`` prefix hides it.
+fn program_index_after_noise(seg: &[String], subst: &[bool], raw: &[bool]) -> Option<usize> {
+    let mut start = 0usize;
+    loop {
+        start += skip_prefix_noise(&seg[start..], &subst[start..], &raw[start..]);
+        if start >= seg.len() {
+            return None;
+        }
+        match unwrap_command(&seg[start..], false, false) {
+            Ok(Unwrapped::Program(idx)) => {
+                let abs = start + idx;
+                if !subst.get(abs).copied().unwrap_or(false) && is_unwrap_noise_word(&seg[abs]) {
+                    start = abs + skip_prefix_noise(&seg[abs..], &subst[abs..], &raw[abs..]).max(1);
+                    continue;
+                }
+                return (abs < seg.len()).then_some(abs);
+            }
+            Ok(Unwrapped::NonExecuting) | Err(_) => return None,
+        }
+    }
+}
+
 fn refuse_seg(seg: &[String], rule: &str, cwd: &Path) -> GuardMatch {
     GuardMatch {
         verdict: GuardVerdict::Refuse {
@@ -1060,16 +1078,20 @@ fn refuse_seg(seg: &[String], rule: &str, cwd: &Path) -> GuardMatch {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn check_heredoc_target(
     seg: &[String],
+    subst: &[bool],
+    raw: &[bool],
     heredoc: &crate::guard_shell_lex::Heredoc,
     depth: usize,
     eff_cwd: &Path,
     ctx: &GitContext<'_>,
     state: &LineEvalState,
 ) -> Option<GuardMatch> {
-    let (cmd, _) = strip_segment_redirs(seg).ok()?;
-    let idx = program_index(&cmd)?;
+    let (cmd, _, cmd_subst, _, cmd_raw) =
+        strip_segment_redirs_with_subst(seg, subst, &[], raw).ok()?;
+    let idx = program_index_after_noise(&cmd, &cmd_subst, &cmd_raw)?;
     let base = cmd[idx].rsplit('/').next().unwrap_or(&cmd[idx]);
     if INTERPRETERS.contains(&base) {
         if heredoc.body.contains("BACKLOT_") {
@@ -1078,7 +1100,11 @@ fn check_heredoc_target(
         if interpreter_code_names_server(&heredoc.body) {
             return Some(refuse_seg(seg, "server socket or queue write", eff_cwd));
         }
-    } else if matches!(base, "sh" | "bash" | "zsh" | "dash" | "ash" | "eval") && depth < 4 {
+    } else if matches!(
+        base,
+        "sh" | "bash" | "zsh" | "dash" | "ash" | "ksh" | "mksh" | "eval"
+    ) && depth < 4
+    {
         let mut child = state.clone();
         let m = classify_line_depth_state(&heredoc.body, depth + 1, eff_cwd, ctx, &mut child);
         if !matches!(m.verdict, GuardVerdict::Allow) {
@@ -1090,8 +1116,8 @@ fn check_heredoc_target(
 
 /// The code an interpreter segment runs inline (`-c`/`-e`/`--eval` or a here-string).
 /// Heredocs are scanned directly via `parsed.heredocs`.
-fn interpreter_code(seg: &[String]) -> Option<String> {
-    let idx = program_index(seg)?;
+fn interpreter_code(seg: &[String], subst: &[bool], raw: &[bool]) -> Option<String> {
+    let idx = program_index_after_noise(seg, subst, raw)?;
     let base = seg[idx].rsplit('/').next().unwrap_or(&seg[idx]);
     if !INTERPRETERS.contains(&base) {
         return None;
@@ -1120,17 +1146,23 @@ fn interpreter_code(seg: &[String]) -> Option<String> {
 
 /// A here-string fed to a shell or `eval` is an inline script; classify it as
 /// a command line instead of trusting the stripped program tokens.
+#[allow(clippy::too_many_arguments)]
 fn shell_here_string_guard(
     cmd: &[String],
+    subst: &[bool],
+    raw: &[bool],
     here_strings: &[String],
     depth: usize,
     eff_cwd: &Path,
     ctx: &GitContext<'_>,
     state: &LineEvalState,
 ) -> Option<GuardMatch> {
-    let idx = program_index(cmd)?;
+    let idx = program_index_after_noise(cmd, subst, raw)?;
     let base = cmd[idx].rsplit('/').next().unwrap_or(&cmd[idx]);
-    if !matches!(base, "sh" | "bash" | "zsh" | "dash" | "ash" | "eval") {
+    if !matches!(
+        base,
+        "sh" | "bash" | "zsh" | "dash" | "ash" | "ksh" | "mksh" | "eval"
+    ) {
         return None;
     }
     if depth >= 4 {
@@ -1148,8 +1180,13 @@ fn shell_here_string_guard(
 
 /// A here-string feeding interpreter code is an inline script the stripped
 /// command tokens no longer show.
-fn interpreter_here_strings_name_server(cmd: &[String], here_strings: &[String]) -> bool {
-    let Some(idx) = program_index(cmd) else {
+fn interpreter_here_strings_name_server(
+    cmd: &[String],
+    subst: &[bool],
+    raw: &[bool],
+    here_strings: &[String],
+) -> bool {
+    let Some(idx) = program_index_after_noise(cmd, subst, raw) else {
         return false;
     };
     let base = cmd[idx].rsplit('/').next().unwrap_or(&cmd[idx]);
