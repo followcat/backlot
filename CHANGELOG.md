@@ -10,6 +10,26 @@ records backlot's own releases; for the hc-tui releases selectively merged in
 
 ## Unreleased
 
+## 0.6.59 — 2026-12-13
+
+### Added
+
+- Require a substantive supervisor audit body before a pass verdict is archived, and refuse vacuous supervision pass reports in the model.
+- Unify runner `Profile` parsing and `RoleGrants` policy in one place, and keep a design-signed obligation owed across automatic audits.
+
+### Fixed
+
+- Make the writable-actor auto-allow proof fail closed and track `env` shadowing; end `sed` label, branch and script-reading arguments at whitespace and prove read commands stay inside the read roots.
+- Fail closed when agy pre-tool recording fails, gate stage auto-answer on user-owned prompts only, and make permission approvals strictly user-only.
+- Cap a role's restarts inside the restart window and raise the `restart capped` attention instead of a close-and-resume pair every tick.
+- Let fixed pi roles write their own scratch and read their role roots, and keep role scratch expansion fail-closed on assignments.
+- Keep a fresh restart from resuming a closed writer, and fail closed on ledger, delivery, environment, daemon-listing and remote fast-path edge cases.
+- Make staged studio restores, atomic writes and migration backups crash-durable.
+
+### Changed
+
+- Prompt roles to lead internal reports with plain language before ids.
+
 ## 0.6.58 — 2026-12-11
 
 ### Fixed
