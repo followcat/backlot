@@ -16,6 +16,8 @@ use crate::hook_pi_deny_paths::is_env_assign;
 use crate::hook_pi_deny_redirs::strip_segment_redirs_raw;
 use crate::permit_cmd::deepest_canonical;
 
+#[path = "hook_pi_allow_backlot_read.rs"]
+mod backlot_read;
 #[path = "hook_pi_allow_git.rs"]
 mod gitcheck;
 #[path = "hook_pi_allow_input.rs"]
@@ -233,12 +235,15 @@ fn should_auto_allow_tiered(
 fn check_segment(
     seg: &[String],
     raw: &[bool],
+    subst: &[bool],
+    nested: bool,
     heredocs: &[CodeBody<'_>],
     piped_stdin: bool,
     depth: usize,
     cwd: &mut PathBuf,
     allow_cd_advance: bool,
     cd_with_other_sep: bool,
+    allow_read_cd: bool,
     ctx: &AllowCtx<'_>,
 ) -> bool {
     let mut seg_cwd = cwd.clone();
@@ -290,6 +295,17 @@ fn check_segment(
         active = rest;
     }
     let prog = active[0].rsplit('/').next().unwrap_or(active[0].as_str());
+    if prog == "backlot"
+        && (!backlot_read::plain_invocation(first, idx, active, subst)
+            || !heredocs.is_empty()
+            || !here_strings.is_empty()
+            || nested)
+    {
+        // The shell expands substitutions and stdin bodies after the guard
+        // lexes the line, so a `backlot` segment is provable only as plain
+        // words with no substituted word, nested command or stdin body.
+        return false;
+    }
     let args = &active[1..];
     if prog == "cd" {
         let Some(target) = args.first().map(String::as_str) else {
@@ -312,9 +328,10 @@ fn check_segment(
         let Some(next) = paths::resolve_under(target, &seg_cwd, ctx) else {
             return false;
         };
-        let cd_roots = match ctx.tier {
-            RoleTier::Actor => &ctx.write_roots,
-            RoleTier::Director | RoleTier::ProducerWriter => &ctx.read_roots,
+        let cd_roots = match (ctx.tier, allow_read_cd) {
+            (RoleTier::Actor, true) => &ctx.read_roots,
+            (RoleTier::Actor, false) => &ctx.write_roots,
+            (RoleTier::Director | RoleTier::ProducerWriter, _) => &ctx.read_roots,
         };
         if !cd_roots.iter().any(|r| next.starts_with(r)) {
             return false;
@@ -336,6 +353,10 @@ fn check_segment(
 #[cfg(test)]
 #[path = "hook_pi_allow_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "hook_pi_allow_backlot_tests.rs"]
+mod backlot_tests;
 
 fn cmd_safe(cmd: &str, depth: usize, initial_cwd: &Path, ctx: &AllowCtx<'_>) -> bool {
     if depth > MAX_DEPTH || cmd.contains('\0') {
@@ -368,6 +389,8 @@ fn cmd_safe(cmd: &str, depth: usize, initial_cwd: &Path, ctx: &AllowCtx<'_>) -> 
     }
     let mut cur_cwd = initial_cwd.to_path_buf();
     let cd_with_other_sep = ctx.tier != RoleTier::Actor && parsed.seps.contains(&SegSep::Other);
+    let backlot_chain =
+        ctx.tier == RoleTier::Actor && backlot_read::is_read_chain(&parsed, initial_cwd, ctx);
     for (idx, seg) in parsed.segments.iter().enumerate() {
         let seg_heredocs: Vec<CodeBody<'_>> = parsed
             .heredocs
@@ -383,12 +406,15 @@ fn cmd_safe(cmd: &str, depth: usize, initial_cwd: &Path, ctx: &AllowCtx<'_>) -> 
         if !check_segment(
             seg,
             parsed.raw.get(idx).map(Vec::as_slice).unwrap_or(&[]),
+            parsed.subst.get(idx).map(Vec::as_slice).unwrap_or(&[]),
+            !parsed.nested.is_empty(),
             &seg_heredocs,
             piped_stdin,
             depth,
             &mut cur_cwd,
             allow_cd_advance,
             cd_with_other_sep,
+            backlot_chain,
             ctx,
         ) {
             return false;
