@@ -75,7 +75,9 @@ pub(super) fn script_reads_outside(script: &str, cwd: &Path, ctx: &AllowCtx<'_>)
 /// sed's `r`/`R`/`a`/`i`/`c`/`w`/`W` arguments run to the end of the line, and
 /// `s`/`y` fields hide text behind their own delimiter, so a plain character
 /// scan would confuse both ways: it misses alternate-delimiter addresses and
-/// it flags `r` inside a replacement.
+/// it flags `r` inside a replacement. Label, branch and version arguments are
+/// ended by whitespace, so `: x r file`, `b x r file`, `t x r file` and
+/// `v 4.0 r file` all reach a following read command.
 fn read_targets(script: &str) -> Option<Vec<String>> {
     let chars: Vec<char> = script.chars().collect();
     let mut i = 0usize;
@@ -112,7 +114,7 @@ fn read_targets(script: &str) -> Option<Vec<String>> {
                         parse_field(&chars, &mut i, delim)?;
                         parse_field(&chars, &mut i, delim)?;
                     }
-                    'b' | 't' | 'T' | ':' | 'v' => skip_to_separator(&chars, &mut i),
+                    'b' | 't' | 'T' | ':' | 'v' => skip_argument(&chars, &mut i),
                     'q' | 'Q' | 'l' => skip_optional_number(&chars, &mut i),
                     '=' | 'd' | 'D' | 'g' | 'G' | 'h' | 'H' | 'n' | 'N' | 'p' | 'P' | 'x' | 'z'
                     | '{' => {}
@@ -137,8 +139,15 @@ fn skip_line(chars: &[char], i: &mut usize) {
     }
 }
 
-fn skip_to_separator(chars: &[char], i: &mut usize) {
-    while chars.get(*i).is_some_and(|c| !matches!(*c, ';' | '\n')) {
+/// A label, branch or version argument ends at whitespace, `;` or a newline.
+/// GNU sed does not extend it to the end of the line, so consuming separators
+/// only would hide the `r`/`R` command that follows in the same line.
+fn skip_argument(chars: &[char], i: &mut usize) {
+    skip_blanks(chars, i);
+    while chars
+        .get(*i)
+        .is_some_and(|c| !c.is_whitespace() && *c != ';')
+    {
         *i += 1;
     }
 }

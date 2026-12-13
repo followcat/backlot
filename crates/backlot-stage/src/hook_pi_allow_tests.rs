@@ -143,6 +143,36 @@ fn every_input_channel_is_checked_before_auto_allow() {
 }
 
 #[test]
+fn sed_whitespace_terminated_arguments_still_expose_reads() {
+    let f = fixture();
+    // GNU sed ends a label, branch or version argument at whitespace, so a
+    // following `r`/`R` command still runs; the scanner must see it instead of
+    // consuming the read target as part of the argument.
+    for cmd in [
+        "sed -n ': x r /home/user/outside.txt' config.json".to_string(),
+        "sed -n 'v 4.0 r /home/user/outside.txt' config.json".to_string(),
+        "sed -n 'b x r /home/user/outside.txt' config.json".to_string(),
+        "sed -n 't x r /home/user/outside.txt' config.json".to_string(),
+        "sed -n 'T x r /home/user/outside.txt' config.json".to_string(),
+        "sed -n ': x R /home/user/outside.txt' config.json".to_string(),
+        "sed -n ':\tx r /home/user/outside.txt' config.json".to_string(),
+    ] {
+        f.assert_ask(&cmd);
+    }
+    // The whitespace boundary is a separator, not a blanket refusal: scripts
+    // whose reads stay inside the roots keep auto-allowing.
+    for cmd in [
+        "sed -n ':x p' main.rs".to_string(),
+        "sed -n ': x r config.json' main.rs".to_string(),
+        "sed -n 'v 4.0 r config.json' main.rs".to_string(),
+        "sed -n 'b end; :end' main.rs".to_string(),
+        "sed -n 't x p; :x' main.rs".to_string(),
+    ] {
+        f.assert_allow(&cmd);
+    }
+}
+
+#[test]
 fn role_variable_shadowing_forces_ask_for_the_whole_line() {
     let f = fixture();
     let sibling = f.sibling.to_string_lossy().into_owned();
