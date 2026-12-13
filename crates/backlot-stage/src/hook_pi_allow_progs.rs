@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 use super::input::{INTERPRETERS, SHELLS};
 use super::paths::{expand_words, inside_roots, resolve_under};
-use super::{AllowCtx, SegmentIo};
+use super::{AllowCtx, RoleTier, SegmentIo};
 use super::{mutate, sed, tar};
 
 pub(super) const ENV_SNIPPET_MARKERS: &[&str] = &[
@@ -106,7 +106,75 @@ fn check_git(args: &[String], cwd: &Path, ctx: &AllowCtx<'_>) -> bool {
     if crate::permit_rules::exec_action("git", args) {
         return false;
     }
+    match ctx.tier {
+        RoleTier::ProducerWriter => read_program("git", args, cwd, ctx),
+        RoleTier::Director => check_director_git(args, cwd, ctx),
+        RoleTier::Actor => explicit_read_paths(args, cwd, ctx),
+    }
+}
+
+/// The director may run mutating git only inside its own worktree. Read-only
+/// subcommands keep the ordinary read-root proof; `push`/`reset`/`clean`,
+/// config overrides and repository locations outside the write roots stay on
+/// the interactive prompt.
+fn check_director_git(args: &[String], cwd: &Path, ctx: &AllowCtx<'_>) -> bool {
+    let parsed = crate::guard_git_parse::parse_git_invocation(args);
+    if parsed.unknown_global_opt.is_some()
+        || !parsed.c_configs.is_empty()
+        || !parsed.config_envs.is_empty()
+        || parsed.exec_path_override
+        || parsed.bare_c_dirs.is_some()
+    {
+        return false;
+    }
+    let Some(sub) = parsed.subcmd.as_deref() else {
+        return false;
+    };
+    if matches!(sub, "push" | "reset" | "clean") {
+        return false;
+    }
+    if read_program("git", args, cwd, ctx) {
+        return true;
+    }
+    let mut effective = cwd.to_path_buf();
+    for dir in &parsed.c_dirs {
+        let Some(next) = resolve_under(dir, &effective, ctx) else {
+            return false;
+        };
+        if !ctx.write_roots.iter().any(|root| next.starts_with(root)) {
+            return false;
+        }
+        effective = next;
+    }
+    if !ctx
+        .write_roots
+        .iter()
+        .any(|root| effective.starts_with(root))
+    {
+        return false;
+    }
+    for dir in parsed
+        .git_dir_flags
+        .iter()
+        .chain(parsed.work_tree_flags.iter())
+    {
+        if !inside_roots(dir, &effective, &ctx.write_roots, ctx) {
+            return false;
+        }
+    }
     explicit_read_paths(args, cwd, ctx)
+}
+
+/// Shell builtins a fixed read/write tier may run without a prompt. `read`
+/// only takes identifiers and `-r`, so it can read stdin but never execute or
+/// mutate anything.
+fn check_read_builtin(args: &[String]) -> bool {
+    args.iter()
+        .all(|arg| arg == "-r" || crate::hook_pi_deny_cmds::is_shell_ident(arg))
+}
+
+pub(super) fn runner_blocked_for_tier(prog: &str, tier: RoleTier) -> bool {
+    tier == RoleTier::ProducerWriter && RUNNERS.contains(&prog)
 }
 
 fn check_runner(prog: &str, args: &[String], cwd: &Path, ctx: &AllowCtx<'_>) -> bool {
@@ -261,6 +329,9 @@ pub(super) fn check_known_program(
     if NET_TOOLS.contains(&prog) || matches!(prog, "printenv" | "env") {
         return false;
     }
+    if prog == "read" {
+        return ctx.tier != RoleTier::Actor && check_read_builtin(args);
+    }
     if prog == "eval" {
         return super::cmd_safe(&args.join(" "), depth + 1, cwd, ctx)
             && io
@@ -310,6 +381,9 @@ pub(super) fn check_known_program(
         return read_program(prog, args, cwd, ctx);
     }
     if RUNNERS.contains(&prog) {
+        if runner_blocked_for_tier(prog, ctx.tier) {
+            return false;
+        }
         return check_runner(prog, args, cwd, ctx);
     }
     false

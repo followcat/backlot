@@ -4,7 +4,7 @@
 use std::path::Path;
 
 use super::paths::inside_roots;
-use super::{AllowCtx, SegmentIo};
+use super::{AllowCtx, RoleTier, SegmentIo};
 
 pub(super) const SHELLS: &[&str] = &["sh", "bash", "zsh", "dash", "ash", "ksh", "mksh"];
 pub(super) const INTERPRETERS: &[&str] = &[
@@ -60,6 +60,28 @@ pub(super) fn check_shell_invocation(
             continue;
         }
         break;
+    }
+    if ctx.tier == RoleTier::ProducerWriter {
+        // Only inline `-c` code or a static stdin heredoc/here-string is
+        // proven; a script file and an interactive shell are not.
+        if dash_c {
+            let Some(script) = args.get(i) else {
+                return false;
+            };
+            return super::cmd_safe(script, depth + 1, cwd, ctx);
+        }
+        if args.get(i).is_some() {
+            return false;
+        }
+        if io.here_strings.is_empty() && io.heredocs.is_empty() {
+            return false;
+        }
+        return io
+            .here_strings
+            .iter()
+            .map(String::as_str)
+            .chain(io.heredocs.iter().copied())
+            .all(|body| super::cmd_safe(body, depth + 1, cwd, ctx));
     }
     if dash_c {
         let Some(script) = args.get(i) else {
@@ -126,6 +148,9 @@ pub(super) fn check_interpreter(
             return false;
         }
     }
+    if ctx.tier == RoleTier::ProducerWriter {
+        return check_fixed_interpreter(prog, args, io);
+    }
     // Inline here-doc/here-string code is not proven by an argv scan.
     if !io.here_strings.is_empty() || !io.heredocs.is_empty() {
         return false;
@@ -169,4 +194,134 @@ pub(super) fn check_interpreter(
         // No script argument and no stdin source: nothing to execute yet.
         None => true,
     }
+}
+
+/// Markers that prove a Python snippet can write, execute, reach the network,
+/// probe the environment or shell-expand into something else. Plain text and
+/// JSON reads (`sys.stdin`, `json`, `re`, `str.replace`) stay clear.
+const PYTHON_UNSAFE_MARKERS: &[&str] = &[
+    "open(",
+    ".write(",
+    ".writelines(",
+    ".write_text(",
+    ".write_bytes(",
+    ".read_text(",
+    ".read_bytes(",
+    ".truncate(",
+    ".unlink(",
+    ".mkdir(",
+    ".rmdir(",
+    ".rename(",
+    ".chmod(",
+    ".touch(",
+    "os.remove(",
+    "os.unlink(",
+    "os.rename(",
+    "os.replace(",
+    "os.mkdir(",
+    "os.makedirs(",
+    "os.rmdir(",
+    "os.chmod(",
+    "os.chown(",
+    "os.chflags(",
+    "os.symlink(",
+    "os.link(",
+    "os.truncate(",
+    "os.write(",
+    "os.read(",
+    "os.listdir(",
+    "os.scandir(",
+    "os.walk(",
+    "tempfile",
+    "mkstemp",
+    "mkdtemp",
+    "NamedTemporaryFile",
+    "shutil",
+    "subprocess",
+    "os.system",
+    "os.popen",
+    "popen(",
+    "os.exec",
+    "os.spawn",
+    "os.fork",
+    "pty.",
+    "pathlib",
+    "glob(",
+    "ctypes",
+    "cffi",
+    "socket",
+    "urllib",
+    "requests.",
+    "httpx",
+    "aiohttp",
+    "http.client",
+    "ftplib",
+    "smtplib",
+    "telnetlib",
+    "paramiko",
+    "websocket",
+    "eval(",
+    "exec(",
+    "breakpoint(",
+    "runpy",
+    "pdb",
+    "code.interact",
+    "FileHandler",
+    "__builtins__",
+    "__import__",
+    "importlib",
+    "pickle",
+    "dill",
+    "marshal",
+    "yaml",
+    "sqlite3",
+    "zipfile",
+    "tarfile",
+    "putenv(",
+    "os.environ",
+    "os.getenv",
+    "getenv(",
+    "$",
+    "`",
+    "\0",
+];
+
+fn readonly_python_snippet(snippet: &str) -> bool {
+    !PYTHON_UNSAFE_MARKERS
+        .iter()
+        .any(|marker| snippet.contains(marker))
+}
+
+fn python_dash_c_shape(args: &[String]) -> bool {
+    args.first().is_some_and(|arg| {
+        arg.starts_with('-') && !arg.starts_with("--") && arg.len() > 1 && arg[1..].contains('c')
+    })
+}
+
+fn check_fixed_interpreter(prog: &str, args: &[String], io: &SegmentIo<'_>) -> bool {
+    if !matches!(prog, "python" | "python3") {
+        return false;
+    }
+    if has_short_flag(args, 'm') {
+        return false;
+    }
+    let snippets = crate::hook_pi_deny_cmds::inline_interp_snippets(args, prog);
+    if !snippets.is_empty() {
+        return python_dash_c_shape(args)
+            && snippets
+                .iter()
+                .all(|snippet| readonly_python_snippet(snippet));
+    }
+    let pos = positionals(args);
+    if !(pos.is_empty() || pos.first().copied() == Some("-")) {
+        return false;
+    }
+    let mut code: Vec<&str> = io.here_strings.iter().map(String::as_str).collect();
+    code.extend(io.heredocs.iter().copied());
+    if code.is_empty() {
+        return args
+            .iter()
+            .all(|arg| matches!(arg.as_str(), "-V" | "--version"));
+    }
+    code.iter().all(|snippet| readonly_python_snippet(snippet))
 }

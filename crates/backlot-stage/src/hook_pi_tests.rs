@@ -17,7 +17,7 @@ use crate::hook::run_io_env;
 use crate::store::{load_events, studio_dir};
 use crate::test_support::TestDir;
 
-fn invoke_pi(args: &[&str], env: &Env, cwd: &Path, payload: &[u8]) -> Value {
+pub(crate) fn invoke_pi(args: &[&str], env: &Env, cwd: &Path, payload: &[u8]) -> Value {
     let argv: Vec<String> = args.iter().map(|s| (*s).to_string()).collect();
     let mut inp = payload;
     let mut out = Vec::new();
@@ -35,7 +35,7 @@ fn invoke_pi(args: &[&str], env: &Env, cwd: &Path, payload: &[u8]) -> Value {
         .unwrap_or_else(|e| panic!("pi hook must emit valid JSON: {e}: `{text}`"))
 }
 
-fn bash_payload(cwd: &Path, cmd: &str) -> Vec<u8> {
+pub(crate) fn bash_payload(cwd: &Path, cmd: &str) -> Vec<u8> {
     json!({
         "cwd": cwd,
         "tool_call": { "name": "run_commands", "input": { "commands": [cmd] } },
@@ -330,7 +330,9 @@ fn role_and_standalone_fail_closed_on_snapshot_error_bad_payload_and_worktree_bo
     }
 }
 
-fn setup_v2_hub(checks: &[(&str, &str)]) -> (crate::cli_testkit::Scratch, Env, PathBuf, PathBuf) {
+pub(crate) fn setup_v2_hub(
+    checks: &[(&str, &str)],
+) -> (crate::cli_testkit::Scratch, Env, PathBuf, PathBuf) {
     use backlot_model::event::{ActorIdentity, CheckDecl};
     use backlot_model::testkit::{ev, studio_kind, task_created};
 
@@ -426,7 +428,7 @@ fn setup_v2_hub(checks: &[(&str, &str)]) -> (crate::cli_testkit::Scratch, Env, P
     (s, env, sdir, work_t1)
 }
 
-fn assert_verdict(out: &Value, decision: &str, cancel: bool, ctx: &str) {
+pub(crate) fn assert_verdict(out: &Value, decision: &str, cancel: bool, ctx: &str) {
     assert_eq!(out["decision"], decision, "{ctx}: {out}");
     assert_eq!(out["cancel"], cancel, "{ctx}: {out}");
     match decision {

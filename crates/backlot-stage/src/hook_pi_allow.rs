@@ -33,11 +33,32 @@ mod tar;
 
 const MAX_DEPTH: usize = 6;
 
+/// Which auto-allow tier a verified studio role belongs to. Read-only, audit
+/// and Hollywood roles never reach the classifier.
+#[derive(Copy, Clone, PartialEq, Eq)]
+pub(super) enum RoleTier {
+    Actor,
+    Director,
+    ProducerWriter,
+}
+
+fn role_tier(role: &str) -> Option<RoleTier> {
+    if crate::permit::is_actor(role) {
+        return Some(RoleTier::Actor);
+    }
+    match role {
+        "director" => Some(RoleTier::Director),
+        "producer" | "writer" => Some(RoleTier::ProducerWriter),
+        _ => None,
+    }
+}
+
 pub(super) struct AllowCtx<'a> {
     pub(super) write_roots: Vec<PathBuf>,
     pub(super) read_roots: Vec<PathBuf>,
     pub(super) role_dir: Option<&'a Path>,
     pub(super) home: Option<&'a Path>,
+    pub(super) tier: RoleTier,
     /// The command line never reassigns or unsets `ROLE_SCRATCH_DIR` /
     /// `TMPDIR`, so their expansion names the same paths the shell will use.
     pub(super) role_vars_stable: bool,
@@ -53,6 +74,7 @@ pub(super) struct SegmentIo<'a> {
 /// Return `true` when `cmd` may proceed without an interactive confirmation
 /// prompt for a verified, writable `actor-*` role (hub or machine) running
 /// inside `work_area`.
+#[cfg(test)]
 pub(super) fn should_auto_allow_actor_cmd(
     cmd: &str,
     eff_cwd: &Path,
@@ -61,32 +83,114 @@ pub(super) fn should_auto_allow_actor_cmd(
     read_roots_raw: &[PathBuf],
     home: Option<&Path>,
 ) -> bool {
+    should_auto_allow_tiered(
+        cmd,
+        eff_cwd,
+        work_area,
+        None,
+        RoleTier::Actor,
+        role_dir,
+        read_roots_raw,
+        home,
+    )
+}
+
+/// Production gate for a verified, non-readonly, non-audit studio role.
+/// `producer`/`writer` keep the host main repo read-only and may write only
+/// their own `roles/<role>/{scratch,tmp}`; `director` may also write its
+/// isolated worktree; `actor-*` keep the original worktree rule.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn should_auto_allow_role_cmd(
+    cmd: &str,
+    eff_cwd: &Path,
+    work_area: &Path,
+    repo_root: Option<&Path>,
+    role: &str,
+    role_dir: Option<&Path>,
+    read_roots_raw: &[PathBuf],
+    home: Option<&Path>,
+) -> bool {
+    let Some(tier) = role_tier(role) else {
+        return false;
+    };
+    should_auto_allow_tiered(
+        cmd,
+        eff_cwd,
+        work_area,
+        repo_root,
+        tier,
+        role_dir,
+        read_roots_raw,
+        home,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn should_auto_allow_tiered(
+    cmd: &str,
+    eff_cwd: &Path,
+    work_area: &Path,
+    repo_root: Option<&Path>,
+    tier: RoleTier,
+    role_dir: Option<&Path>,
+    read_roots_raw: &[PathBuf],
+    home: Option<&Path>,
+) -> bool {
     let canon_work = deepest_canonical(work_area);
     let canon_cwd = deepest_canonical(eff_cwd);
-    if canon_work.parent().is_none() || !canon_cwd.starts_with(&canon_work) {
+    if canon_work.parent().is_none() {
         return false;
     }
-    let mut write_roots = vec![canon_work];
+    let canon_repo = repo_root.map(deepest_canonical);
+    let mut write_roots = Vec::new();
+    let mut read_roots = Vec::new();
+    match tier {
+        RoleTier::Actor => {
+            if !canon_cwd.starts_with(&canon_work) {
+                return false;
+            }
+            write_roots.push(canon_work.clone());
+            read_roots.push(canon_work.clone());
+        }
+        RoleTier::Director => {
+            if canon_repo.as_deref() != Some(canon_work.as_path()) {
+                write_roots.push(canon_work.clone());
+            }
+            read_roots.push(canon_work.clone());
+        }
+        RoleTier::ProducerWriter => {}
+    }
     if let Some(rd) = role_dir {
         for sub in ["tmp", "scratch"] {
             let root = deepest_canonical(&rd.join(sub));
-            if root.parent().is_some() && !write_roots.contains(&root) {
-                write_roots.push(root);
+            if root.parent().is_none() {
+                continue;
+            }
+            for roots in [&mut write_roots, &mut read_roots] {
+                if !roots.contains(&root) {
+                    roots.push(root.clone());
+                }
             }
         }
     }
-    let mut read_roots = write_roots.clone();
     for raw in read_roots_raw {
         let root = deepest_canonical(raw);
         if root.parent().is_some() && !read_roots.contains(&root) {
             read_roots.push(root);
         }
     }
+    if read_roots.is_empty() {
+        return false;
+    }
+    if tier != RoleTier::Actor && !read_roots.iter().any(|root| canon_cwd.starts_with(root)) {
+        return false;
+    }
     let ctx = AllowCtx {
         write_roots,
         read_roots,
         role_dir,
         home,
+        tier,
         role_vars_stable: crate::hook_pi_deny_paths::role_vars_stable(cmd),
     };
     cmd_safe(cmd, 0, &canon_cwd, &ctx)
@@ -124,11 +228,11 @@ fn check_segment(
         return false;
     }
     let mut active = &cmd_toks[idx..];
-    if active
-        .first()
-        .map(|t| t.rsplit('/').next().unwrap_or(t.as_str()))
-        == Some("uv")
-    {
+    let first = active[0].rsplit('/').next().unwrap_or(active[0].as_str());
+    if progs::runner_blocked_for_tier(first, ctx.tier) {
+        return false;
+    }
+    if first == "uv" {
         let Some(rest) = progs::unwrap_uv_run(active, &mut seg_cwd, ctx) else {
             return false;
         };
@@ -149,7 +253,11 @@ fn check_segment(
         let Some(next) = paths::resolve_under(target, &seg_cwd, ctx) else {
             return false;
         };
-        if !ctx.write_roots.iter().any(|r| next.starts_with(r)) {
+        let cd_roots = match ctx.tier {
+            RoleTier::Actor => &ctx.write_roots,
+            RoleTier::Director | RoleTier::ProducerWriter => &ctx.read_roots,
+        };
+        if !cd_roots.iter().any(|r| next.starts_with(r)) {
             return false;
         }
         if allow_cd_advance {

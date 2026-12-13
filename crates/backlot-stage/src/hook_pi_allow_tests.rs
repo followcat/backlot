@@ -5,7 +5,7 @@ use std::path::PathBuf;
 
 use crate::test_support::TestDir;
 
-use super::should_auto_allow_actor_cmd;
+use super::{should_auto_allow_actor_cmd, should_auto_allow_role_cmd};
 
 struct Fixture {
     dir: TestDir,
@@ -73,6 +73,43 @@ impl Fixture {
 
     fn outside(&self, name: &str) -> String {
         self.dir.join(name).to_string_lossy().into_owned()
+    }
+
+    /// The fixed-role tier shares one host repo (`work`), an ext read root
+    /// and the role's own scratch/tmp. The director runs in its isolated
+    /// `work/integration` worktree.
+    fn fixed(&self, role: &str, cmd: &str) -> bool {
+        let role_dir = self.dir.join("roles").join(role);
+        for sub in ["scratch", "tmp"] {
+            fs::create_dir_all(role_dir.join(sub)).unwrap();
+        }
+        let cwd = if role == "director" {
+            let integration = self.dir.join("work/integration");
+            fs::create_dir_all(&integration).unwrap();
+            fs::write(integration.join("main.rs"), "fn main() {}\n").unwrap();
+            integration
+        } else {
+            self.work.clone()
+        };
+        let roots = vec![self.work.clone(), self.ext.clone()];
+        should_auto_allow_role_cmd(
+            cmd,
+            &cwd,
+            &cwd,
+            Some(&self.work),
+            role,
+            Some(&role_dir),
+            &roots,
+            Some(&self.home),
+        )
+    }
+
+    fn assert_fixed_allow(&self, role: &str, cmd: &str) {
+        assert!(self.fixed(role, cmd), "expected allow for {role}: `{cmd}`");
+    }
+
+    fn assert_fixed_ask(&self, role: &str, cmd: &str) {
+        assert!(!self.fixed(role, cmd), "expected ask for {role}: `{cmd}`");
     }
 }
 
@@ -245,4 +282,64 @@ fn routine_allow_shapes_stay_allowed() {
     f.assert_allow("cat *.rs");
     // A read root outside the write roots stays readable but not writable.
     f.assert_ask(&format!("touch {ext}/new.txt"));
+}
+
+#[test]
+fn fixed_role_tiers_keep_private_writes_and_read_roots() {
+    let f = fixture();
+    let work = f.work.to_string_lossy().into_owned();
+    let ext = f.ext.to_string_lossy().into_owned();
+    for role in ["producer", "writer"] {
+        for cmd in [
+            "cat main.rs".to_string(),
+            "git status".to_string(),
+            "read -r line".to_string(),
+            "python3 -c 'print(1)'".to_string(),
+            "python3 - <<'EOF'\nprint(1)\nEOF".to_string(),
+            "touch \"$ROLE_SCRATCH_DIR/x\"".to_string(),
+            "cd \"$ROLE_SCRATCH_DIR\" && touch x".to_string(),
+            "cp main.rs \"$ROLE_SCRATCH_DIR/main.rs\"".to_string(),
+            format!("cd {work} && cat main.rs"),
+            format!("cat {ext}/baseline.rs"),
+        ] {
+            f.assert_fixed_allow(role, &cmd);
+        }
+        for cmd in [
+            "touch new.txt".to_string(),
+            "echo x > new.txt".to_string(),
+            "git add main.rs".to_string(),
+            "cargo test".to_string(),
+            "uv run python -c 'print(1)'".to_string(),
+            r#"python3 -c 'open("x", "w").write("x")'"#.to_string(),
+            r#"python3 -c 'from pathlib import Path; print(Path("/home/alice/.ssh/id_rsa").read_text())'"#.to_string(),
+            "node -e 'console.log(1)'".to_string(),
+            "sh -c 'touch x'".to_string(),
+            "sh main.rs".to_string(),
+            "python3 -m json.tool config.json".to_string(),
+            format!("touch {ext}/new.txt"),
+        ] {
+            f.assert_fixed_ask(role, &cmd);
+        }
+    }
+
+    for cmd in [
+        "touch build.log".to_string(),
+        "mkdir -p out".to_string(),
+        "cargo test".to_string(),
+        "git add main.rs".to_string(),
+        format!("cat {work}/main.rs"),
+        format!("cd {work} && cat main.rs"),
+    ] {
+        f.assert_fixed_allow("director", &cmd);
+    }
+    for cmd in [
+        "git push origin main".to_string(),
+        "git reset --hard HEAD".to_string(),
+        "git clean -fd".to_string(),
+        format!("touch {work}/new.txt"),
+        format!("git -C {work} commit -m fixture"),
+    ] {
+        f.assert_fixed_ask("director", &cmd);
+    }
+    f.assert_fixed_ask("supervisor", "cat main.rs");
 }
