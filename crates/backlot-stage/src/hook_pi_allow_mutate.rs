@@ -81,11 +81,8 @@ fn fixed_short_flag(prog: &str, c: char) -> bool {
         "mkdir" => matches!(c, 'p' | 'm' | 'v'),
         "touch" => matches!(c, 'a' | 'c' | 'm' | 'h' | 'd' | 't' | 'r'),
         "rm" => matches!(c, 'f' | 'i' | 'r' | 'R' | 'v' | 'd' | 'I'),
-        "cp" => matches!(
-            c,
-            'a' | 'f' | 'i' | 'n' | 'p' | 'R' | 'r' | 'u' | 'v' | 'L' | 'P' | 'd' | 't' | 'S'
-        ),
-        "mv" => matches!(c, 'f' | 'i' | 'n' | 'u' | 'v' | 't' | 'S'),
+        "cp" => matches!(c, 'f' | 'i' | 'n' | 'p' | 'R' | 'r' | 'u' | 'v' | 'L' | 't'),
+        "mv" => matches!(c, 'f' | 'i' | 'n' | 'u' | 'v' | 't'),
         "mktemp" => matches!(c, 'd' | 'u' | 'q' | 't' | 'p'),
         _ => false,
     }
@@ -111,8 +108,7 @@ fn fixed_long_flag(prog: &str, flag: &str) -> bool {
         ),
         "cp" => matches!(
             flag,
-            "--archive"
-                | "--force"
+            "--force"
                 | "--interactive"
                 | "--no-clobber"
                 | "--preserve"
@@ -120,7 +116,6 @@ fn fixed_long_flag(prog: &str, flag: &str) -> bool {
                 | "--verbose"
                 | "--update"
                 | "--dereference"
-                | "--no-dereference"
                 | "--target-directory"
                 | "--no-target-directory"
                 | "--strip-trailing-slashes"

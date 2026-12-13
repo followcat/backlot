@@ -90,6 +90,13 @@ fn t47_d8_fixed_mutators_reject_unlisted_options_and_cp_symlinks() {
         for cmd in [
             "cp -s README.md \"$ROLE_SCRATCH_DIR/l\"".to_string(),
             "cp --symbolic-link README.md \"$ROLE_SCRATCH_DIR/l\"".to_string(),
+            "cp -a README.md \"$ROLE_SCRATCH_DIR/a\"".to_string(),
+            "cp -d README.md \"$ROLE_SCRATCH_DIR/a\"".to_string(),
+            "cp -P README.md \"$ROLE_SCRATCH_DIR/a\"".to_string(),
+            "cp --archive README.md \"$ROLE_SCRATCH_DIR/a\"".to_string(),
+            "cp --no-dereference README.md \"$ROLE_SCRATCH_DIR/a\"".to_string(),
+            "cp -S .bak README.md \"$ROLE_SCRATCH_DIR/a\"".to_string(),
+            "mv -S .bak \"$ROLE_SCRATCH_DIR/x\" \"$ROLE_SCRATCH_DIR/y\"".to_string(),
             format!("cp --target={} \"$ROLE_SCRATCH_DIR/x\"", repo.display()),
             format!("mv --target={} \"$ROLE_SCRATCH_DIR/x\"", repo.display()),
             format!("mktemp --tmp={}", repo.display()),
@@ -100,8 +107,8 @@ fn t47_d8_fixed_mutators_reject_unlisted_options_and_cp_symlinks() {
             assert_not_allowed(&out, &format!("{role}: {cmd}"));
         }
         for cmd in [
-            "cp -a README.md \"$ROLE_SCRATCH_DIR/a\"".to_string(),
             "cp -r README.md \"$ROLE_SCRATCH_DIR/b\"".to_string(),
+            "cp -p README.md \"$ROLE_SCRATCH_DIR/p\"".to_string(),
             "rm -rf \"$ROLE_SCRATCH_DIR/a\"".to_string(),
             "mkdir -p \"$ROLE_SCRATCH_DIR/c/d\"".to_string(),
             "mkdir --mode 755 \"$ROLE_SCRATCH_DIR/m\"".to_string(),
@@ -119,6 +126,9 @@ fn t47_d8_fixed_mutators_reject_unlisted_options_and_cp_symlinks() {
         format!("cp --target={} README.md", repo.display()),
         format!("mv --target={} README.md", repo.display()),
         "cp -s README.md link".to_string(),
+        "cp -a README.md copy.md".to_string(),
+        "cp -P README.md copy.md".to_string(),
+        "mv -S .bak README.md moved.md".to_string(),
     ] {
         let out = invoke_pi(&["pi"], &director_env, &work, &bash_payload(&work, &cmd));
         assert_not_allowed(&out, &format!("director: {cmd}"));
@@ -215,18 +225,27 @@ fn t47_d8_quoted_redirection_tokens_stay_mutator_operands() {
             "rm -f \"$ROLE_SCRATCH_DIR/a\" '<' README.md".to_string(),
             "touch \"$ROLE_SCRATCH_DIR/a\" '<' README.md".to_string(),
             "mv \"$ROLE_SCRATCH_DIR/pwn\" '<' .".to_string(),
+            "echo pwn >&'README.md'".to_string(),
+            "echo pwn >&\"README.md\"".to_string(),
         ] {
             let out = invoke_pi(&["pi"], &role_env, &repo, &bash_payload(&repo, &cmd));
             assert_not_allowed(&out, &format!("{role}: {cmd}"));
         }
-        let safe = "rm -f \"$ROLE_SCRATCH_DIR/a\" > \"$ROLE_SCRATCH_DIR/log\"";
-        let out = invoke_pi(&["pi"], &role_env, &repo, &bash_payload(&repo, safe));
-        assert_verdict(&out, "allow", false, &format!("{role}: {safe}"));
+        for safe in [
+            "rm -f \"$ROLE_SCRATCH_DIR/a\" > \"$ROLE_SCRATCH_DIR/log\"",
+            "echo pwn 2>&1",
+            "echo pwn 2<&1",
+        ] {
+            let out = invoke_pi(&["pi"], &role_env, &repo, &bash_payload(&repo, safe));
+            assert_verdict(&out, "allow", false, &format!("{role}: {safe}"));
+        }
     }
 
     for cmd in [
         "rm -f \"$ROLE_SCRATCH_DIR/a\" '<' README.md".to_string(),
         "mv \"$ROLE_SCRATCH_DIR/pwn\" '<' .".to_string(),
+        "echo pwn >&'README.md'".to_string(),
+        "echo pwn >&\"README.md\"".to_string(),
     ] {
         let out = invoke_pi(&["pi"], &director_env, &repo, &bash_payload(&repo, &cmd));
         assert_not_allowed(&out, &format!("director from repo: {cmd}"));
@@ -240,6 +259,7 @@ fn t47_d8_quoted_redirection_tokens_stay_mutator_operands() {
             "touch \"$ROLE_SCRATCH_DIR/a\" '<' {}/pwn.txt",
             repo.display()
         ),
+        "echo pwn >&'../../repo/README.md'".to_string(),
     ] {
         let out = invoke_pi(&["pi"], &env, &work_t1, &bash_payload(&work_t1, &cmd));
         assert_not_allowed(&out, &format!("actor: {cmd}"));
@@ -247,4 +267,11 @@ fn t47_d8_quoted_redirection_tokens_stay_mutator_operands() {
     let safe = "cat main.rs > \"$ROLE_SCRATCH_DIR/out\"";
     let out = invoke_pi(&["pi"], &env, &work_t1, &bash_payload(&work_t1, safe));
     assert_verdict(&out, "allow", false, &format!("actor: {safe}"));
+    let out = invoke_pi(
+        &["pi"],
+        &env,
+        &work_t1,
+        &bash_payload(&work_t1, "echo pwn 2>&1"),
+    );
+    assert_verdict(&out, "allow", false, "actor: echo pwn 2>&1");
 }
