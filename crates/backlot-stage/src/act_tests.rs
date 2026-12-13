@@ -9,6 +9,7 @@ use backlot_model::state::{Attention, StudioState};
 use crate::act::{
     attention_open, labels, launch_cleared_events, role_env, start_event, work_area_cleared_events,
 };
+use crate::launch_telemetry::LaunchTelemetry;
 use crate::reconcile::{RoleKind, Start};
 use crate::runners::{Launch, Session};
 
@@ -246,6 +247,8 @@ fn attention_is_deduped_per_role_and_reason() {
 /// the adapter chose.
 #[test]
 fn a_resume_launch_records_role_resumed_with_the_asked_session() {
+    // Nothing to record: the same telemetry the adopt arms default to.
+    let no_counts = LaunchTelemetry::default();
     let mut held = start();
     held.resume = Some(crate::reconcile::Resume {
         session: "sess-1".into(),
@@ -259,7 +262,7 @@ fn a_resume_launch_records_role_resumed_with_the_asked_session() {
         hooks: None,
         prep: None,
     };
-    match start_event(&held, &launch, "t7", None, None) {
+    match start_event(&held, &launch, "t7", None, None, no_counts) {
         backlot_model::EventKind::RoleResumed {
             role,
             terminal,
@@ -267,6 +270,9 @@ fn a_resume_launch_records_role_resumed_with_the_asked_session() {
             session_id,
             reason,
             prompt_hash,
+            prompt_bytes,
+            compact_tokens,
+            conversation_db_bytes,
             ..
         } => {
             assert_eq!(role, "producer");
@@ -275,6 +281,10 @@ fn a_resume_launch_records_role_resumed_with_the_asked_session() {
             assert_eq!(session_id.as_deref(), Some("sess-1"));
             assert_eq!(reason.as_deref(), Some("reopened"));
             assert_eq!(prompt_hash, None);
+            // Default telemetry records nothing, as the adopt arms do.
+            assert_eq!(prompt_bytes, None);
+            assert_eq!(compact_tokens, None);
+            assert_eq!(conversation_db_bytes, None);
         }
         other => panic!("a resume must record role.resumed, got {other:?}"),
     }
@@ -287,22 +297,33 @@ fn a_resume_launch_records_role_resumed_with_the_asked_session() {
         hooks: None,
         prep: None,
     };
-    match start_event(&fresh, &launch, "t7", None, Some("deadbeef".into())) {
+    match start_event(
+        &fresh,
+        &launch,
+        "t7",
+        None,
+        Some("deadbeef".into()),
+        no_counts,
+    ) {
         backlot_model::EventKind::RoleStarted {
             session_id,
             reason,
             prompt_hash,
+            prompt_bytes,
+            compact_tokens,
             ..
         } => {
             assert_eq!(session_id.as_deref(), Some("chosen-1"));
             assert_eq!(reason, None);
             assert_eq!(prompt_hash.as_deref(), Some("deadbeef"));
+            assert_eq!(prompt_bytes, None);
+            assert_eq!(compact_tokens, None);
         }
         other => panic!("a fresh start must record role.started, got {other:?}"),
     }
 
     // A fresh restart's start carries its own word.
-    match start_event(&fresh, &launch, "t7", Some("restarted"), None) {
+    match start_event(&fresh, &launch, "t7", Some("restarted"), None, no_counts) {
         backlot_model::EventKind::RoleStarted { reason, .. } => {
             assert_eq!(reason.as_deref(), Some("restarted"));
         }

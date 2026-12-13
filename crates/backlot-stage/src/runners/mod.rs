@@ -147,6 +147,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
 use backlot_model::ActorIdentity;
+use backlot_model::caps::CompactionControl;
 
 /// How far before a role's `started_ms` a session file's birth time
 /// may fall and still count. The kernel's file clock is coarse and
@@ -383,6 +384,32 @@ pub(crate) fn compaction_env(
             claude::compact_pct(&identity.model, tokens).to_string(),
         )),
         _ => None,
+    }
+}
+
+/// The compaction threshold a launch actually applies, as recorded in
+/// `compact_tokens` telemetry: `None` when the runner has no compaction
+/// control or is unknown, `ctx_tokens` for a runner whose flag carries
+/// it, the parsed environment value for a runner that takes tokens via
+/// environment, and the stage's resolved count for a percentage runner
+/// only while its environment still carries the matching percentage.
+/// The environment is the launch's final one, so an explicit `[compaction]`
+/// value wins over `[runner_env.<runner>]`, which wins over the default
+/// exactly as `apply_compaction_override` ordered them.
+pub(crate) fn effective_compact_tokens(
+    actor: &ActorIdentity,
+    ctx_tokens: u32,
+    env: &BTreeMap<String, String>,
+) -> Option<u32> {
+    let caps = backlot_model::caps::get(&actor.runner)?;
+    match caps.compaction {
+        CompactionControl::None => None,
+        CompactionControl::EnvTokens(key) => env.get(key)?.parse().ok(),
+        CompactionControl::FlagTokens(_) => Some(ctx_tokens),
+        CompactionControl::EnvPct(key) => {
+            let pct = claude::compact_pct(&actor.model, ctx_tokens).to_string();
+            (env.get(key) == Some(&pct)).then_some(ctx_tokens)
+        }
     }
 }
 
@@ -796,6 +823,8 @@ mod cline_session_tests;
 mod cline_tests;
 #[cfg(test)]
 mod cmd_tests;
+#[cfg(test)]
+mod compact_effective_tests;
 #[cfg(test)]
 mod cursor_tests;
 #[cfg(test)]
