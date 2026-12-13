@@ -4,10 +4,17 @@
 //! segments, all joined with `&&`, unlocks a read-root `cd` for actors.
 //! Anything else keeps the actor's older write-root-only `cd` proof.
 
+use std::path::{Path, PathBuf};
+
 use crate::guard_shell_lex::{ParsedLine, SegSep};
 use crate::hook_pi_deny_redirs::strip_segment_redirs_raw;
 
-pub(super) fn is_read_chain(parsed: &ParsedLine) -> bool {
+pub(super) fn is_read_chain(
+    parsed: &ParsedLine,
+    cwd: &Path,
+    roots: &[PathBuf],
+    home: Option<&Path>,
+) -> bool {
     if parsed.backgrounded
         || parsed.has_group
         || !parsed.nested.is_empty()
@@ -33,7 +40,8 @@ pub(super) fn is_read_chain(parsed: &ParsedLine) -> bool {
             continue;
         }
         if first != "backlot"
-            || crate::readonly_args_backlot::check_backlot(&cmd_toks[1..]).is_err()
+            || crate::readonly_args_backlot::check_backlot(&cmd_toks[1..], cwd, roots, home)
+                .is_err()
         {
             return false;
         }

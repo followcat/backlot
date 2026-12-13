@@ -382,7 +382,8 @@ fn cmd_safe(cmd: &str, depth: usize, initial_cwd: &Path, ctx: &AllowCtx<'_>) -> 
     }
     let mut cur_cwd = initial_cwd.to_path_buf();
     let cd_with_other_sep = ctx.tier != RoleTier::Actor && parsed.seps.contains(&SegSep::Other);
-    let backlot_chain = ctx.tier == RoleTier::Actor && backlot_read::is_read_chain(&parsed);
+    let backlot_chain = ctx.tier == RoleTier::Actor
+        && backlot_read::is_read_chain(&parsed, initial_cwd, &ctx.read_roots, ctx.home);
     for (idx, seg) in parsed.segments.iter().enumerate() {
         let seg_heredocs: Vec<CodeBody<'_>> = parsed
             .heredocs

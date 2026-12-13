@@ -6,9 +6,22 @@
 //! positional fails closed and falls back to the interactive prompt; the
 //! hard-deny layer still runs first, unchanged.
 
+use std::path::{Path, PathBuf};
+
 /// Flags the CLI answers before doing any work.
 fn is_help(arg: &str) -> bool {
     matches!(arg, "-h" | "--help")
+}
+
+/// `--help`/-h only answers when it is the last token: the CLI would ignore
+/// anything after it, so the proof refuses a help token that hides trailing
+/// arguments instead of blessing them.
+fn help_only(p: &Parser<'_>) -> Result<(), &'static str> {
+    if p.at_end() {
+        Ok(())
+    } else {
+        Err("backlot help must be the last argument")
+    }
 }
 
 fn attached<'a>(arg: &'a str, flag: &str) -> Option<&'a str> {
@@ -41,6 +54,10 @@ impl<'a> Parser<'a> {
         arg
     }
 
+    fn at_end(&self) -> bool {
+        self.i >= self.args.len()
+    }
+
     fn value(&mut self, _flag: &str) -> Result<&'a str, &'static str> {
         let Some(value) = self.args.get(self.i).map(String::as_str) else {
             return Err("backlot read-only flag needs a value");
@@ -51,7 +68,12 @@ impl<'a> Parser<'a> {
     }
 }
 
-pub(super) fn check_backlot(args: &[String]) -> Result<(), &'static str> {
+pub(super) fn check_backlot(
+    args: &[String],
+    cwd: &Path,
+    roots: &[PathBuf],
+    home: Option<&Path>,
+) -> Result<(), &'static str> {
     let Some(first) = args.first().map(String::as_str) else {
         return Err("bare backlot opens the interactive client");
     };
@@ -68,7 +90,7 @@ pub(super) fn check_backlot(args: &[String]) -> Result<(), &'static str> {
         "records" => check_records(&args[1..]),
         "msg" => check_msg(&args[1..]),
         "house-rule" => check_house_rule(&args[1..]),
-        "repo-note" => check_repo_note(&args[1..]),
+        "repo-note" => check_repo_note(&args[1..], cwd, roots, home),
         _ => Err("backlot subcommand is not read-only"),
     }
 }
@@ -79,7 +101,7 @@ fn check_guide(args: &[String]) -> Result<(), &'static str> {
     let mut topic = false;
     while let Some(arg) = p.next() {
         if is_help(arg) {
-            return Ok(());
+            return help_only(&p);
         }
         if arg == "--full" {
             continue;
@@ -105,7 +127,7 @@ fn check_status(args: &[String]) -> Result<(), &'static str> {
     let mut p = Parser::new(args);
     while let Some(arg) = p.next() {
         if is_help(arg) {
-            return Ok(());
+            return help_only(&p);
         }
         if !matches!(arg, "--all" | "--json" | "--full") {
             return Err("status accepts --all/--json/--full only");
@@ -119,7 +141,7 @@ fn check_records(args: &[String]) -> Result<(), &'static str> {
     let mut p = Parser::new(args);
     while let Some(arg) = p.next() {
         if is_help(arg) {
-            return Ok(());
+            return help_only(&p);
         }
         if matches!(arg, "--all" | "--json") {
             continue;
@@ -144,7 +166,7 @@ fn check_msg(args: &[String]) -> Result<(), &'static str> {
         return Err("missing msg subcommand");
     };
     if is_help(sub) {
-        return Ok(());
+        return help_only(&p);
     }
     if sub != "show" {
         return Err("msg subcommand is not read-only");
@@ -152,7 +174,7 @@ fn check_msg(args: &[String]) -> Result<(), &'static str> {
     let mut seq = false;
     while let Some(arg) = p.next() {
         if is_help(arg) {
-            return Ok(());
+            return help_only(&p);
         }
         if arg == "--json" {
             continue;
@@ -178,13 +200,13 @@ fn check_house_rule(args: &[String]) -> Result<(), &'static str> {
         return Err("missing house-rule subcommand");
     };
     if is_help(sub) {
-        return Ok(());
+        return help_only(&p);
     }
     match sub {
         "list" => {
             while let Some(arg) = p.next() {
                 if is_help(arg) {
-                    return Ok(());
+                    return help_only(&p);
                 }
                 if arg != "--json" {
                     return Err("house-rule list accepts --json only");
@@ -201,7 +223,7 @@ fn check_house_rule_show(p: &mut Parser<'_>) -> Result<(), &'static str> {
     let mut id = false;
     while let Some(arg) = p.next() {
         if is_help(arg) {
-            return Ok(());
+            return help_only(p);
         }
         if arg == "--json" {
             continue;
@@ -231,34 +253,48 @@ fn check_house_rule_show(p: &mut Parser<'_>) -> Result<(), &'static str> {
 
 /// `repo-note show [--member <name> | --repo <path>]`
 ///
+/// `--repo` is a filesystem path argument, so it goes through the shared
+/// read-root proof rather than being trusted as an opaque selector.
+///
 /// The task text also names `repo-note list`; the CLI has no `list` verb, so
 /// that form exits with its own usage error and can never write. `show` is the
 /// actual read-only verb.
-fn check_repo_note(args: &[String]) -> Result<(), &'static str> {
+fn check_repo_note(
+    args: &[String],
+    cwd: &Path,
+    roots: &[PathBuf],
+    home: Option<&Path>,
+) -> Result<(), &'static str> {
     let mut p = Parser::new(args);
     let Some(sub) = p.next() else {
         return Err("missing repo-note subcommand");
     };
     if is_help(sub) {
-        return Ok(());
+        return help_only(&p);
     }
     if !matches!(sub, "show" | "list") {
         return Err("repo-note subcommand is not read-only");
     }
     while let Some(arg) = p.next() {
         if is_help(arg) {
-            return Ok(());
+            return help_only(&p);
         }
         if arg == "--member" {
             p.value("--member")?;
             continue;
         }
         if arg == "--repo" {
-            p.value("--repo")?;
+            let value = p.value("--repo")?;
+            crate::readonly_path::check_path(value, cwd, roots, home)?;
             continue;
         }
-        if let Some(value) = attached(arg, "--member").or_else(|| attached(arg, "--repo")) {
+        if let Some(value) = attached(arg, "--member") {
             check_value(value)?;
+            continue;
+        }
+        if let Some(value) = attached(arg, "--repo") {
+            check_value(value)?;
+            crate::readonly_path::check_path(value, cwd, roots, home)?;
             continue;
         }
         return Err("repo-note show accepts --member/--repo only");

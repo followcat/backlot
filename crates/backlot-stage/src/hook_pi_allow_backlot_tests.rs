@@ -96,6 +96,7 @@ impl Fixture {
 #[test]
 fn readonly_backlot_forms_auto_allow_for_every_writable_tier() {
     let f = fixture();
+    let ext = f.ext();
     for role in ["actor-t1-c1", "producer", "writer", "director"] {
         for cmd in [
             "backlot guide",
@@ -112,6 +113,7 @@ fn readonly_backlot_forms_auto_allow_for_every_writable_tier() {
             "backlot --version",
         ] {
             f.assert_allow(role, cmd);
+            f.assert_allow(role, &format!("backlot repo-note show --repo {ext}"));
         }
     }
 }
@@ -127,6 +129,10 @@ fn actor_cd_into_a_read_root_allows_only_a_readonly_backlot_chain() {
         "actor-t1-c1",
         &format!("cd {ext} && backlot msg show 1 && backlot status"),
     );
+    f.assert_allow(
+        "actor-t1-c1",
+        &format!("cd {ext} && backlot repo-note show --repo {ext}"),
+    );
     // Fixed tiers already proved a read-root cwd and keep that allowance.
     for role in ["producer", "writer", "director"] {
         f.assert_allow(role, &format!("cd {ext} && backlot status"));
@@ -136,6 +142,7 @@ fn actor_cd_into_a_read_root_allows_only_a_readonly_backlot_chain() {
         format!("cd {outside}; backlot status"),
         format!("cd {ext}; backlot status"),
         format!("cd {ext} && backlot tell producer hi"),
+        format!("cd {ext} && backlot repo-note show --repo {outside}"),
         format!("cd {ext} && backlot status > {outside}"),
         format!("cd {ext} && backlot status && touch {outside}/x"),
         format!("cd {ext} && backlot status | touch {outside}/x"),
@@ -165,6 +172,14 @@ fn mutating_and_smuggled_backlot_forms_ask_for_every_tier() {
         "backlot house-rule show --json".to_string(),
         "backlot repo-note remove --id x".to_string(),
         "backlot msg send producer hi".to_string(),
+        "backlot msg --help send producer hi".to_string(),
+        "backlot house-rule --help remove AD-10".to_string(),
+        "backlot status --help --studio other".to_string(),
+        "backlot repo-note show --repo".to_string(),
+        format!("backlot repo-note show --repo {outside}"),
+        "./backlot status".to_string(),
+        "/tmp/backlot status".to_string(),
+        format!("{}/backlot status", f.outside.display()),
         "backlot status --studio other".to_string(),
         "backlot status --remote host-a".to_string(),
         "backlot status --bogus".to_string(),
@@ -174,7 +189,6 @@ fn mutating_and_smuggled_backlot_forms_ask_for_every_tier() {
         "env backlot status".to_string(),
         "uv run backlot status".to_string(),
         "command backlot status".to_string(),
-        "./backlot status".to_string(),
         "nice backlot status".to_string(),
         "echo $(backlot tell producer hi)".to_string(),
         format!("cd {ext} && cargo test"),

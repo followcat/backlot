@@ -375,7 +375,10 @@ pub(crate) fn check_program(
     }
     let args = &words[1..];
     if prog == "backlot" {
-        return crate::readonly_args_backlot::check_backlot(args);
+        if words[0] != "backlot" {
+            return Err("backlot must be invoked by its bare name");
+        }
+        return crate::readonly_args_backlot::check_backlot(args, cwd, roots, home);
     }
     if crate::permit_rules::exec_action(prog, args) {
         return Err("an argument can execute or write");

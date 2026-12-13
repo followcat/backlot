@@ -87,6 +87,7 @@ impl Fixture {
 fn readonly_backlot_forms_are_allowed() {
     let f = fixture();
     let studio = f.studio_path().to_string_lossy().into_owned();
+    let work = f.work.to_string_lossy().into_owned();
     for cmd in lines![
         "backlot guide",
         "backlot guide server",
@@ -109,8 +110,9 @@ fn readonly_backlot_forms_are_allowed() {
         "backlot repo-note show",
         "backlot repo-note show --member api",
         "backlot repo-note show --member=api",
-        "backlot repo-note show --repo /home/user/shop",
-        "backlot repo-note show --repo=/home/user/shop",
+        format!("backlot repo-note show --repo {work}"),
+        format!("backlot repo-note show --repo={work}"),
+        format!("backlot repo-note show --repo {studio}"),
         "backlot repo-note list",
         "backlot --help",
         "backlot -h",
@@ -184,6 +186,19 @@ fn mutating_and_redirecting_backlot_forms_are_refused() {
         "backlot repo-note show --repo=",
         "backlot repo-note show --member=",
         "backlot repo-note show --repo --member api",
+        format!("backlot repo-note show --repo {outside}"),
+        format!("backlot repo-note show --repo={outside}"),
+        "backlot repo-note show --repo /home/user/shop",
+        "./backlot status",
+        "/tmp/backlot status",
+        format!("{outside}/backlot status"),
+        "backlot msg --help send producer hi",
+        "backlot house-rule --help remove AD-10",
+        "backlot status --help --studio other",
+        "backlot status -h extra",
+        "backlot guide --help --full",
+        "backlot house-rule show --help AD-10",
+        "backlot repo-note --help show",
         "backlot",
         "backlot --help extra",
         "backlot --version extra",
