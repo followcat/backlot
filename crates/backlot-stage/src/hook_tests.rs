@@ -503,6 +503,14 @@ fn a_readonly_hook_needs_the_payload_cwd_inside_the_roots() {
         assert!(!text.contains("PermitAutoAllow"), "{runner}: {text}");
     }
 
+    // A relative tool-call cwd with no session cwd cannot be resolved either.
+    let (_dir, _signals, out) = hook_roundtrip(
+        "claude",
+        json!({"hook_event_name":"PreToolUse","tool_input":{"cwd":"sub","command":"ls"}}),
+    );
+    assert!(out.contains("permissionDecision\":\"deny"), "{out}");
+    assert!(out.contains("does not prove a working directory"), "{out}");
+
     // A proven cwd outside the roots gets no hook allow either.
     let (_dir, signals, out) = hook_roundtrip(
         "claude",

@@ -497,6 +497,15 @@ fn hook_cwd_prefers_tool_call_and_resolves_relative_against_session() {
         "outside cwd must not auto-allow"
     );
 
+    // A relative tool-call cwd without a session cwd is unproven.
+    let mut payload = claude_payload(&work, "ls");
+    payload["tool_input"]["cwd"] = serde_json::json!("pkg");
+    payload.as_object_mut().unwrap().remove("cwd");
+    assert!(
+        crate::readonly_hook::decision("claude", &payload, &env, 1).is_none(),
+        "a relative cwd alone must not auto-allow"
+    );
+
     // An unproven cwd can never become a read-only allow.
     assert!(
         crate::readonly_hook::decision_at(
