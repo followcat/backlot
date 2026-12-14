@@ -332,10 +332,12 @@ fn per_runner_plan_configures_readonly_native_settings() {
         pi_edit.contains(r#""cancel":true"#),
         "pi readonly hook allowed editor: {pi_edit}"
     );
+    // H-01: pi readonly hook never short-circuits `backlot deliver` in sh; it
+    // delegates to `backlot hook pi --readonly` and fails closed.
     let pi_deliver = run_hook(&pi_hook, deliver_call.as_bytes());
     assert!(
-        pi_deliver.contains(r#""cancel":false"#),
-        "pi readonly hook must allow backlot deliver --report - and progress: {pi_deliver}"
+        pi_deliver.contains(r#""cancel":true"#),
+        "pi readonly hook must not short-circuit backlot deliver: {pi_deliver}"
     );
 
     // fake -> accepts readonly

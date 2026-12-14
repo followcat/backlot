@@ -219,16 +219,23 @@ fn handle_role_mode(
         })
         .unwrap_or("");
     let state_dir = role_state_dir(env, &info);
-    if let Err(reason) = crate::hook_pi_deny::check_hard_deny(
+    if let Err(reason) = crate::hook_pi_deny::check_hard_deny_in_cwd(
         cmd,
         role_str,
+        Some(eff_cwd),
         info.work_area.as_deref(),
         state_dir.as_deref(),
     ) {
         return deny(stdout, reason);
     }
+    let effective_ro = has_readonly_flag(args) || info.readonly;
+    let role_verified = info.role_verified && info.runner.is_some();
     let ts_ms = now_ms();
-    if crate::guard_shell::line_is_remote_only(cmd) {
+    if !effective_ro
+        && !info.is_audit
+        && role_verified
+        && crate::guard_shell::line_is_remote_only(cmd)
+    {
         return allow_with_log(args, cmd, eff_cwd, ts_ms, stdout);
     }
     let bare_gt_amp_write = crate::hook_pi_deny_redirs::has_bare_gt_amp_file_target(cmd);
@@ -241,8 +248,6 @@ fn handle_role_mode(
         }
         return write_json(stdout, PI_ALLOW_JSON);
     }
-    let effective_ro = has_readonly_flag(args) || info.readonly;
-    let role_verified = info.role_verified && info.runner.is_some();
     if role_verified
         && crate::hook_pi_deny::declared_check_allows(
             cmd,
@@ -356,8 +361,11 @@ pub(crate) fn handle_pi_pre_tool(
     stdout: &mut impl Write,
 ) -> ExitCode {
     let mut buf = Vec::new();
-    if stdin.take(STDIN_CAP).read_to_end(&mut buf).is_err() {
+    if stdin.take(STDIN_CAP + 1).read_to_end(&mut buf).is_err() {
         return deny(stdout, "failed to read pi hook payload");
+    }
+    if buf.len() as u64 > STDIN_CAP {
+        return deny(stdout, "pi hook payload exceeds size limit");
     }
     let Ok(payload) = serde_json::from_slice::<serde_json::Value>(&buf) else {
         return deny(stdout, "invalid pi hook JSON payload");

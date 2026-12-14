@@ -1,11 +1,11 @@
 //! Unit matrix for the inline Python proof.
 
 use super::readonly_snippet;
-use std::path::Path;
 
 #[test]
 fn safe_json_and_text_analysis_is_readonly() {
-    let cwd = Path::new("/home/user/checkout");
+    let dir = crate::test_support::TestDir::new("bl-py-safe");
+    let cwd = dir.path();
     for code in [
         "import json,sys; print(json.dumps(json.load(sys.stdin)))",
         "import json as j; print(j.dumps({\"ok\": True}))",
@@ -23,7 +23,8 @@ fn safe_json_and_text_analysis_is_readonly() {
 
 #[test]
 fn dynamic_file_exec_env_and_dynamic_escapes_are_refused() {
-    let cwd = Path::new("/home/user/checkout");
+    let dir = crate::test_support::TestDir::new("bl-py-deny");
+    let cwd = dir.path();
     for code in [
         "from os import system; system('touch pwn')",
         "open ('pwn', 'w')",
@@ -71,4 +72,53 @@ fn local_modules_shadowing_the_stdlib_are_refused() {
     std::fs::remove_file(cwd.join("json.py")).unwrap();
     std::fs::remove_dir(cwd.join("json")).unwrap();
     assert!(readonly_snippet("import json; print(1)", &cwd));
+}
+
+#[test]
+fn c08_triple_quotes_comment_confusion_forbidden_words_and_unreadable_cwd() {
+    let dir = crate::test_support::TestDir::new("bl-py-c08");
+    let cwd = dir.path();
+    for bad in [
+        "if \"\"\"\n#\"\"\": import posix\nposix.execv(\"/bin/sh\", [\"sh\", \"-c\", \"id\"])",
+        "if '''\n#''': import json\nprint(1)",
+        "if \"\\\n#\": import json\nprint(1)",
+        "if True:\n    import json\n    print(1)",
+        "if True: import json",
+        "import posix",
+        "import nt",
+        "import runpy",
+        "import gc",
+        "import pdb",
+        "import code",
+        "import codeop",
+        "import glob",
+        "import ssl",
+        "import webbrowser",
+        "import mmap",
+        "import signal",
+        "import fcntl",
+        "import tty",
+        "import termios",
+        "import readline",
+        "import rlcompleter",
+        "import antigravity",
+        "import turtle",
+        "import tkinter",
+        "print(execv)",
+        "print(execl)",
+        "print(execvp)",
+        "print(execvpe)",
+        "print(execlp)",
+        "print(execlpe)",
+        "print(execle)",
+        "print(posix_spawn)",
+        "print(posix_spawnp)",
+        "print(spawnl)",
+        "print(spawnv)",
+    ] {
+        assert!(!readonly_snippet(bad, cwd), "must refuse: {bad}");
+    }
+    // Unreadable / non-existent cwd must fail closed on imports.
+    let missing = dir.join("does-not-exist");
+    assert!(!readonly_snippet("import json; print(1)", &missing));
 }

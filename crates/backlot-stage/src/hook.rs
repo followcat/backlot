@@ -63,6 +63,10 @@ fn runner_arg(args: &[String]) -> Option<&str> {
     })
 }
 
+fn event_arg(args: &[String]) -> Option<&str> {
+    flag_value(args, "--event")
+}
+
 /// `s` cut to at most `cap` bytes on a char boundary.
 pub(crate) fn cut(s: &str, cap: usize) -> &str {
     if s.len() <= cap {
@@ -263,6 +267,15 @@ fn pre_tool_decision_json(decision: &str, reason: &str) -> String {
 /// its payload, so no verdict can be computed. It must be an explicit
 /// deny: an empty successful response allows the tool call in `agy`.
 const AGY_UNDECIDABLE_REASON: &str = "refused by backlot: the guard hook could not read its input, so this command is refused; ask the person";
+
+/// The deny a `claude`/`cmd` `PreToolUse` hook emits when stdin cannot be read,
+/// exceeds `STDIN_CAP`, or is malformed JSON.
+const PRE_TOOL_UNDECIDABLE_REASON: &str = "refused by backlot: the PreToolUse guard hook could not read or parse its input, so this tool call is refused";
+
+fn write_pre_tool_deny(stdout: &mut impl Write, reason: &str) {
+    let _ = writeln!(stdout, "{}", pre_tool_decision_json("deny", reason));
+    let _ = stdout.flush();
+}
 
 pub(crate) struct HookRefusal {
     pub(crate) command: String,
@@ -573,6 +586,8 @@ fn run_io_inner(
     }
     let is_agy = runner == Some("agy");
     let is_cline = runner == Some("cline");
+    let is_pre_event = event_arg(args) == Some("PreToolUse");
+    let fail_closed_pre_tool = is_pre_event && matches!(runner, Some("claude" | "cmd"));
     let file = if is_agy {
         env.get("BACKLOT_SIGNALS_FILE")
             .filter(|s| !s.is_empty())
@@ -581,19 +596,28 @@ fn run_io_inner(
     } else {
         file_arg(args)
     };
-    if !is_agy && !is_cline && file.is_none() && env.get("BACKLOT_ROLE") != Some("producer") {
+    if !is_agy
+        && !is_cline
+        && !fail_closed_pre_tool
+        && file.is_none()
+        && env.get("BACKLOT_ROLE") != Some("producer")
+    {
         return ExitCode::SUCCESS;
     }
     let mut buf = Vec::new();
-    if stdin.take(STDIN_CAP).read_to_end(&mut buf).is_err() {
+    if stdin.take(STDIN_CAP + 1).read_to_end(&mut buf).is_err() || buf.len() as u64 > STDIN_CAP {
         if is_agy {
             write_agy_deny(stdout, AGY_UNDECIDABLE_REASON);
+        } else if fail_closed_pre_tool {
+            write_pre_tool_deny(stdout, PRE_TOOL_UNDECIDABLE_REASON);
         }
         return ExitCode::SUCCESS;
     }
     let Ok(payload) = serde_json::from_slice::<serde_json::Value>(&buf) else {
         if is_agy {
             write_agy_deny(stdout, AGY_UNDECIDABLE_REASON);
+        } else if fail_closed_pre_tool {
+            write_pre_tool_deny(stdout, PRE_TOOL_UNDECIDABLE_REASON);
         }
         return ExitCode::SUCCESS;
     };
@@ -619,7 +643,7 @@ fn run_io_inner(
     };
 
     if !is_agy {
-        let is_pre = field(&payload, "hook_event_name") == Some("PreToolUse");
+        let is_pre = is_pre_event || field(&payload, "hook_event_name") == Some("PreToolUse");
         if is_pre
             && matches!(runner, Some("cmd" | "claude"))
             && in_role_env(env)
@@ -680,7 +704,12 @@ fn run_io_inner(
                 let _ = stdout.flush();
                 return ExitCode::SUCCESS;
             }
-            if crate::guard_shell::line_is_remote_only(cmd_line) {
+            if !info.readonly
+                && !info.is_audit
+                && info.role_verified
+                && info.runner.is_some()
+                && crate::guard_shell::line_is_remote_only(cmd_line)
+            {
                 if let (Some(f), Some(l)) = (file, line) {
                     append(&f, &l);
                 }
@@ -712,7 +741,7 @@ fn run_io_inner(
         return ExitCode::SUCCESS;
     }
 
-    let is_pre_tool = field(&payload, "hookEventName") == Some("PreToolUse");
+    let is_pre_tool = field(&normalized, "hook_event_name") == Some("PreToolUse");
     let refused = if is_pre_tool && in_role_env(env) {
         let Some(eff_cwd) = hook_cwd.as_proven() else {
             write_agy_deny(stdout, CWD_UNPROVEN_REASON);
@@ -811,4 +840,121 @@ fn run_io_inner(
         }
     }
     ExitCode::SUCCESS
+}
+
+#[cfg(test)]
+mod batch5_tests {
+    use std::io::Read;
+    use std::path::Path;
+    use std::process::ExitCode;
+    use std::time::Duration;
+
+    use super::{STDIN_CAP, run_io_env};
+    use crate::cli::Env;
+    use crate::test_support::TestDir;
+
+    struct FailingStdin;
+    impl Read for FailingStdin {
+        fn read(&mut self, _: &mut [u8]) -> std::io::Result<usize> {
+            Err(std::io::Error::other("read failed"))
+        }
+    }
+
+    #[test]
+    fn h14_claude_and_cmd_pre_tool_event_fails_closed_on_read_err_oversize_and_bad_json() {
+        let dir = TestDir::new("backlot-hook-h14");
+        let sig = dir.join("signals.jsonl");
+        let sig_s = sig.to_string_lossy().into_owned();
+        let env = Env::default();
+
+        for runner in ["claude", "cmd"] {
+            let args: Vec<String> = vec![
+                "--runner".into(),
+                runner.into(),
+                "--file".into(),
+                sig_s.clone(),
+                "--event".into(),
+                "PreToolUse".into(),
+            ];
+
+            // 1. Stdin read error -> explicit deny JSON.
+            let mut out = Vec::new();
+            let code = run_io_env(
+                &args,
+                &env,
+                dir.path(),
+                Duration::from_millis(500),
+                &mut FailingStdin,
+                &mut out,
+            );
+            assert_eq!(code, ExitCode::SUCCESS);
+            let parsed: serde_json::Value =
+                serde_json::from_slice(&out).unwrap_or_else(|e| panic!("{runner} err: {e}"));
+            assert_eq!(
+                parsed["hookSpecificOutput"]["permissionDecision"], "deny",
+                "{runner} read error: {parsed}"
+            );
+
+            // 2. Malformed JSON -> explicit deny JSON.
+            let mut bad: &[u8] = b"{not valid json";
+            let mut out = Vec::new();
+            let code = run_io_env(
+                &args,
+                &env,
+                dir.path(),
+                Duration::from_millis(500),
+                &mut bad,
+                &mut out,
+            );
+            assert_eq!(code, ExitCode::SUCCESS);
+            let parsed: serde_json::Value = serde_json::from_slice(&out).unwrap();
+            assert_eq!(
+                parsed["hookSpecificOutput"]["permissionDecision"], "deny",
+                "{runner} malformed json: {parsed}"
+            );
+
+            // 3. Oversized (> STDIN_CAP) payload -> explicit deny JSON even if
+            //    the first STDIN_CAP bytes happened to be valid JSON + trailing padding.
+            let pad = " ".repeat(STDIN_CAP as usize + 16);
+            let oversized = format!(
+                "{{\"hook_event_name\":\"PreToolUse\",\"tool_input\":{{\"command\":\"git push --force\",\"description\":\"{pad}\"}}}}"
+            );
+            let mut rdr = oversized.as_bytes();
+            let mut out = Vec::new();
+            let code = run_io_env(
+                &args,
+                &env,
+                dir.path(),
+                Duration::from_millis(500),
+                &mut rdr,
+                &mut out,
+            );
+            assert_eq!(code, ExitCode::SUCCESS);
+            let parsed: serde_json::Value = serde_json::from_slice(&out).unwrap();
+            assert_eq!(
+                parsed["hookSpecificOutput"]["permissionDecision"], "deny",
+                "{runner} oversized payload: {parsed}"
+            );
+        }
+
+        // Non-PreToolUse invocation without `--event PreToolUse` remains silent on bad JSON.
+        let non_pre_args: Vec<String> = vec![
+            "--runner".into(),
+            "claude".into(),
+            "--file".into(),
+            sig_s,
+        ];
+        let mut bad: &[u8] = b"{not valid";
+        let mut out = Vec::new();
+        let code = run_io_env(
+            &non_pre_args,
+            &env,
+            Path::new("/tmp"),
+            Duration::from_millis(500),
+            &mut bad,
+            &mut out,
+        );
+        assert_eq!(code, ExitCode::SUCCESS);
+        assert!(out.is_empty(), "non-PreToolUse bad json must stay silent");
+    }
 }

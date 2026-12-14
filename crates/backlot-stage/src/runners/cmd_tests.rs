@@ -744,11 +744,17 @@ fn cmd_hooks_splice_preserves_auth_info_and_user_hooks() {
     let pre = parsed["hooks"]["PreToolUse"].as_array().unwrap();
     assert_eq!(pre.len(), 2);
     assert_eq!(pre[0]["hooks"][0]["command"], "echo user-pre");
+    let pre_cmd = pre[1]["hooks"][0]["command"].as_str().unwrap();
     assert!(
-        pre[1]["hooks"][0]["command"]
-            .as_str()
-            .unwrap()
-            .contains("hook --runner cmd --file")
+        pre_cmd.contains("hook --runner cmd --file") && pre_cmd.ends_with(" --event PreToolUse"),
+        "{pre_cmd}"
+    );
+    let stop_cmd = parsed["hooks"]["Stop"][0]["hooks"][0]["command"]
+        .as_str()
+        .unwrap();
+    assert!(
+        stop_cmd.contains("hook --runner cmd --file") && !stop_cmd.contains("--event"),
+        "{stop_cmd}"
     );
     // Re-running prepare replaces backlot's entry instead of duplicating it.
     assert_eq!(prepare(&prep).unwrap(), None);

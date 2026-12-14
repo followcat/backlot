@@ -344,21 +344,24 @@ pub fn prepare_with(
     let existing_text = existing
         .as_deref()
         .and_then(|b| std::str::from_utf8(b).ok());
-    let hooks_json = match backlot {
-        Some(b) => super::hook_files::hooks_member_json_bin(
-            existing_text,
-            &["SessionStart", "PreToolUse", "PostToolUse", "Stop"],
-            false,
-            &super::hook_files::hook_command_bin(b, "cmd", &p.signals),
-        ),
-        None => super::hook_files::hooks_member_json(
-            existing_text,
-            &["SessionStart", "PreToolUse", "PostToolUse", "Stop"],
-            false,
-            "cmd",
-            &p.signals,
-        ),
+    let base_cmd = match backlot {
+        Some(b) => super::hook_files::hook_command_bin(b, "cmd", &p.signals),
+        None => super::hook_files::hook_command("cmd", &p.signals),
     };
+    let pre_cmd = format!("{base_cmd} --event PreToolUse");
+    let rest_json = super::hook_files::hooks_member_json_bin(
+        existing_text,
+        &["SessionStart", "PostToolUse", "Stop"],
+        false,
+        &base_cmd,
+    );
+    let merged_wrapper = format!("{{\"hooks\":{rest_json}}}");
+    let hooks_json = super::hook_files::hooks_member_json_bin(
+        Some(&merged_wrapper),
+        &["PreToolUse"],
+        false,
+        &pre_cmd,
+    );
     let bytes = match super::splice::splice_member(perm_text.trim(), "hooks", &hooks_json) {
         Some(spliced) => format!("{spliced}\n").into_bytes(),
         None => perm_bytes,

@@ -211,18 +211,24 @@ pub(crate) fn hook_setup_with_deny(ctx: &LaunchCtx, readonly: bool) -> HookSetup
         sh_quote(&exe),
         sh_quote(&signals.to_string_lossy())
     );
+    let pre_tool_command = format!("{command} --event PreToolUse");
     let hook = serde_json::json!({"type": "command", "command": command, "timeout": 5});
+    let pre_tool_hook =
+        serde_json::json!({"type": "command", "command": pre_tool_command, "timeout": 5});
     // Every event the caps name — a `command` hook running the
     // binary's own `hook` subcommand, no matcher so all of them fire
-    // (S9f).
+    // (S9f). `PreToolUse` carries `--event PreToolUse` so read errors,
+    // >1 MiB truncation, or malformed JSON fail closed with deny.
     let events: serde_json::Map<String, serde_json::Value> = backlot_model::caps::CLAUDE
         .hooks
         .iter()
         .map(|e| {
-            (
-                (*e).to_string(),
-                serde_json::json!([{"hooks": [hook.clone()]}]),
-            )
+            let entry = if *e == "PreToolUse" {
+                pre_tool_hook.clone()
+            } else {
+                hook.clone()
+            };
+            ((*e).to_string(), serde_json::json!([{"hooks": [entry]}]))
         })
         .collect();
     let deny: &[&str] = if readonly {
@@ -241,6 +247,7 @@ pub(crate) fn hook_setup_with_deny(ctx: &LaunchCtx, readonly: bool) -> HookSetup
         signals,
         content,
         command,
+        readonly,
     }
 }
 

@@ -401,12 +401,29 @@ hole3_blocked() {
                 -*)
                     case "$w" in *p*) has_p=1 ;; esac
                     case "$w" in *x*) has_x=1 ;; esac
-                    case "$w" in *e*|*v*) has_ev=1 ;; esac
                     if [ "$prog" = compgen ]; then
                         case "$w" in
-                            -A) compgen_act=1 ;;
-                            -Aexport|-Avariable) has_ev=1 ;;
+                            -*A*)
+                                before_a=${w%%A*}
+                                after_a=${w#*A}
+                                case "$before_a" in *e*|*v*) has_ev=1 ;; esac
+                                case "$after_a" in
+                                    '') compgen_act=1 ;;
+                                    export|variable) has_ev=1 ;;
+                                esac
+                                ;;
+                            *e*|*v*) has_ev=1 ;;
                         esac
+                    else
+                        case "$w" in *e*|*v*) has_ev=1 ;; esac
+                    fi
+                    ;;
+                +*)
+                    if [ "$prog" = declare ] || [ "$prog" = typeset ]; then
+                        case "$w" in *p*) has_p=1 ;; esac
+                        case "$w" in *x*) has_x=1 ;; esac
+                    else
+                        has_non_opt=1
                     fi
                     ;;
                 *) has_non_opt=1 ;;
@@ -491,7 +508,7 @@ hole3_blocked() {
     case "$sub1:$sub2" in
         card:apply|card:cancel|perms:revoke|permit:revoke) return 0 ;;
         server:run|server:start|server:stop|server:adopt|server:service) return 0 ;;
-        machine:install|studio:member) return 0 ;;
+        machine:install|studio:member|hollywood:switch|hollywood:setup|design:sign) return 0 ;;
         approve:*)
             case "$role" in
                 producer|director) ;;

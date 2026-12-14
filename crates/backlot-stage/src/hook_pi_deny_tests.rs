@@ -202,22 +202,169 @@ fn check_hard_deny_allows_clean_commands_and_director_approve() {
         );
     }
 
-    for dir_ok in [
+    // L-01: pre-W0-J `producer`/`director` exemption for `backlot approve` is removed.
+    for approve_cmd in [
         "backlot approve --person actor-t1-c1 --decision allow",
         "backlot --via x approve --person actor-t1-c1 --decision allow",
     ] {
-        assert_eq!(
-            check_hard_deny(dir_ok, "director", Some(&work), Some(&state)),
-            Ok(()),
-            "director must allow: {dir_ok}"
-        );
-        assert_eq!(
-            check_hard_deny(dir_ok, "producer", Some(&work), Some(&state)),
-            Ok(()),
-            "producer must allow: {dir_ok}"
-        );
+        for role in ["actor-t1-c1", "director", "producer"] {
+            assert!(
+                check_hard_deny(approve_cmd, role, Some(&work), Some(&state)).is_err(),
+                "{role} must block: {approve_cmd}"
+            );
+        }
     }
     assert!(check_hard_deny("git status", "actor-t1-c1", Some(Path::new("/tmp")), None).is_ok());
+}
+
+#[test]
+fn batch5_eval_role_vars_interp_declare_compgen_cd_and_approve() {
+    use crate::hook_pi_deny::check_hard_deny_in_cwd;
+
+    let dir = TestDir::new("backlot-pi-deny-batch5");
+    let studio = dir.join("studio");
+    let work_in = studio.join("work/t1");
+    let sub_in = work_in.join("sub");
+    let work_out = dir.join("repo");
+    let scratch = studio.join("roles/actor-t1-c1/scratch");
+    let rtmp = studio.join("roles/actor-t1-c1/tmp");
+    for d in [&sub_in, &work_out, &scratch, &rtmp] {
+        fs::create_dir_all(d).unwrap();
+    }
+    fs::write(studio.join("events.jsonl"), "{}\n").unwrap();
+
+    // C-05: eval -- and unknown eval flags.
+    for cmd in [
+        "eval -- \"printenv\"",
+        "eval -- 'cat ~/.ssh/id_rsa'",
+        "eval -x 'echo ok'",
+        "eval - 'printenv'",
+    ] {
+        assert!(
+            check_hard_deny(cmd, "actor-t1-c1", Some(&work_in), Some(&studio)).is_err(),
+            "C-05 must deny: {cmd}"
+        );
+    }
+    assert_eq!(
+        check_hard_deny(
+            "eval -- 'echo ok'",
+            "actor-t1-c1",
+            Some(&work_in),
+            Some(&studio)
+        ),
+        Ok(())
+    );
+
+    // C-06: quote-spliced printf -v and mutating builtins destabilize role vars
+    // both when work_area is inside studio and when work_area is outside studio.
+    let c06_cmds = [
+        format!(
+            "printf -v 'T''MPDIR' '\\57{}' && echo forged > $TMPDIR/events.jsonl",
+            studio.display().to_string().trim_start_matches('/')
+        ),
+        "printf -v 'T''MPDIR' '\\57path\\57to\\57role\\57pi-g\\165ard.js' && echo 'export default()=>{}' > $TMPDIR".to_string(),
+        "read TMPDIR <<< /tmp && echo forged > $TMPDIR/events.jsonl".to_string(),
+        "sh -c \"printf -v 'T''MPDIR' '/tmp' && echo forged > \\$TMPDIR/events.jsonl\"".to_string(),
+    ];
+    for cmd in &c06_cmds {
+        assert!(
+            check_hard_deny(cmd, "actor-t1-c1", Some(&work_in), Some(&studio)).is_err(),
+            "C-06 (nested) must deny: {cmd}"
+        );
+        assert!(
+            check_hard_deny(cmd, "actor-t1-c1", Some(&work_out), Some(&studio)).is_err(),
+            "C-06 (external repo) must deny: {cmd}"
+        );
+    }
+
+    // H-12: perl/ruby -W/-X, php -B/-R/-F/-E, bun -p/--print, declare +*, compgen -aA*.
+    for cmd in [
+        "perl -W -e 'open(F, \".env\")'",
+        "perl -X -e 'open(F, \"/etc/shadow\")'",
+        "ruby -W -e 'File.read(\".env\")'",
+        "php -B 'file_get_contents(\".env\");'",
+        "php -R 'readfile(\"/etc/shadow\");'",
+        "php -F 'include(\".env\");'",
+        "php -E 'file_get_contents(\".env\");'",
+        "bun -p 'Bun.file(\".env\")'",
+        "bun --print 'Bun.file(\".env\")'",
+        "bun --print='Bun.file(\".env\")'",
+        "declare +x",
+        "typeset +x",
+        "declare +a",
+        "declare +r",
+        "declare +x FOO",
+        "compgen -aAexport",
+        "compgen -aAvariable",
+        "compgen -aA export",
+        "compgen -eAalias",
+    ] {
+        assert!(
+            check_hard_deny(cmd, "actor-t1-c1", Some(&work_in), Some(&studio)).is_err(),
+            "H-12 must deny: {cmd}"
+        );
+    }
+    assert_eq!(
+        check_hard_deny(
+            "compgen -Aalias",
+            "actor-t1-c1",
+            Some(&work_in),
+            Some(&studio)
+        ),
+        Ok(())
+    );
+
+    // H-14: eff_cwd and cd tracking in check_hard_deny_in_cwd.
+    assert!(
+        check_hard_deny_in_cwd(
+            "echo forged > events.jsonl",
+            "actor-t1-c1",
+            Some(&studio),
+            Some(&work_in),
+            Some(&studio),
+        )
+        .is_err(),
+        "eff_cwd at studio must deny relative write to events.jsonl"
+    );
+    for cmd in [
+        format!("cd {} && echo forged > events.jsonl", studio.display()),
+        format!("cd {}; echo forged > events.jsonl", studio.display()),
+        "cd $ROLE_SCRATCH_DIR && echo forged > ../../../events.jsonl".to_string(),
+        "cd \"$UNKNOWN_DIR\" && echo forged > events.jsonl".to_string(),
+        "cd - && echo forged > events.jsonl".to_string(),
+        format!(
+            "cd {} && sh -c 'echo forged > events.jsonl'",
+            studio.display()
+        ),
+    ] {
+        assert!(
+            check_hard_deny_in_cwd(
+                &cmd,
+                "actor-t1-c1",
+                Some(&work_in),
+                Some(&work_in),
+                Some(&studio),
+            )
+            .is_err(),
+            "H-14 cd tracking must deny: {cmd}"
+        );
+    }
+    for ok_cmd in [
+        "cd sub && echo ok > out.txt",
+        "cd $ROLE_SCRATCH_DIR && echo ok > note.txt",
+    ] {
+        assert_eq!(
+            check_hard_deny_in_cwd(
+                ok_cmd,
+                "actor-t1-c1",
+                Some(&work_in),
+                Some(&work_in),
+                Some(&studio),
+            ),
+            Ok(()),
+            "H-14 clean cd write must pass: {ok_cmd}"
+        );
+    }
 }
 
 #[test]

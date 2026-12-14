@@ -410,6 +410,7 @@ enum Skip {
 /// a deduplicated `looping` attention on the N=3 matching refusal (returning
 /// `Some(rule)` for the `STOP:` trailer), and record `outward action` for
 /// true outward refusals.
+#[cfg(test)]
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn record_verdict_to_dir(
     sdir: &Path,

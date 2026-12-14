@@ -34,7 +34,10 @@ impl HookCwd {
 }
 
 fn field<'a>(v: &'a serde_json::Value, key: &str) -> Option<&'a str> {
-    v.get(key).and_then(|x| x.as_str())
+    v.get(key)
+        .and_then(|x| x.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
 }
 
 fn tool_payload_cwd(payload: &serde_json::Value) -> Option<&str> {
@@ -129,7 +132,67 @@ pub(crate) fn effective_hook_cwd(payload: &serde_json::Value, fallback: &Path) -
         (Some(tool), _) => proven(PathBuf::from(tool)),
         (None, Some(session)) => proven(PathBuf::from(session)),
         (None, None) => agents_hooks_parent(fallback)
-            .map(HookCwd::Proven)
+            .map(proven)
             .unwrap_or(HookCwd::Unproven),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+    use std::path::{Path, PathBuf};
+
+    use serde_json::json;
+
+    use super::{HookCwd, effective_hook_cwd};
+    use crate::test_support::TestDir;
+
+    #[test]
+    fn m07_empty_cwd_does_not_shadow_working_directory() {
+        let top = json!({"cwd": "", "workingDirectory": "/outside"});
+        assert_eq!(
+            effective_hook_cwd(&top, Path::new("/fallback")),
+            HookCwd::Proven(PathBuf::from("/outside"))
+        );
+        let whitespace = json!({"cwd": "   ", "workingDirectory": "/outside"});
+        assert_eq!(
+            effective_hook_cwd(&whitespace, Path::new("/fallback")),
+            HookCwd::Proven(PathBuf::from("/outside"))
+        );
+        let tool_input = json!({
+            "cwd": "/session",
+            "tool_input": {"cwd": "", "workingDirectory": "/outside"}
+        });
+        assert_eq!(
+            effective_hook_cwd(&tool_input, Path::new("/fallback")),
+            HookCwd::Proven(PathBuf::from("/outside"))
+        );
+        let tool_call = json!({
+            "toolCall": {"args": {"Cwd": "  ", "workingDirectory": "/outside"}}
+        });
+        assert_eq!(
+            effective_hook_cwd(&tool_call, Path::new("/fallback")),
+            HookCwd::Proven(PathBuf::from("/outside"))
+        );
+    }
+
+    #[test]
+    fn m07_relative_agents_hooks_fallback_stays_unproven() {
+        let dir = TestDir::new("backlot-hook-cwd-m07");
+        let abs_agents = dir.join("ws/.agents");
+        fs::create_dir_all(&abs_agents).unwrap();
+        fs::write(abs_agents.join("hooks.json"), "{}").unwrap();
+        assert_eq!(
+            effective_hook_cwd(&json!({}), &abs_agents),
+            HookCwd::Proven(dir.join("ws"))
+        );
+
+        // Relative path whose parent is non-empty (`rel/.agents` -> parent `rel`)
+        // must never be wrapped as `HookCwd::Proven` even if `hooks.json` existed.
+        let rel_agents = Path::new("rel/.agents");
+        assert_eq!(
+            effective_hook_cwd(&json!({}), rel_agents),
+            HookCwd::Unproven
+        );
     }
 }

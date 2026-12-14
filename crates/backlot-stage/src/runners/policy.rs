@@ -77,7 +77,7 @@ impl RoleGrants {
             } else {
                 Vec::new()
             },
-            director_merge: director.then_some("git merge"),
+            director_merge: (director && !readonly).then_some("git merge"),
             checks: if checks_allowed {
                 checks.iter().map(|c| c.run.clone()).collect()
             } else {
@@ -128,6 +128,15 @@ mod tests {
         assert_eq!(grants.director_merge, Some("git merge"));
         assert!(grants.actor_writes.is_empty());
         assert_eq!(grants.checks, vec![String::from("cargo test --lib")]);
+    }
+
+    #[test]
+    fn a_readonly_director_gets_no_merge_or_checks() {
+        let grants = RoleGrants::for_role("director", &[check()], Profile::Readonly);
+        assert_eq!(grants.director_merge, None);
+        assert!(grants.actor_writes.is_empty());
+        assert!(grants.checks.is_empty());
+        assert!(!grants.read_only.is_empty());
     }
 
     #[test]

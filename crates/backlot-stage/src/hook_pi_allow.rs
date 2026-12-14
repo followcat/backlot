@@ -228,7 +228,7 @@ fn should_auto_allow_tiered(
         tier,
         role_vars_stable: crate::hook_pi_deny_paths::role_vars_stable(cmd),
     };
-    cmd_safe(cmd, 0, &canon_cwd, &ctx)
+    cmd_safe(cmd, 0, &canon_cwd, false, &ctx)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -237,6 +237,7 @@ fn check_segment(
     raw: &[bool],
     subst: &[bool],
     nested: bool,
+    compound: bool,
     heredocs: &[CodeBody<'_>],
     piped_stdin: bool,
     depth: usize,
@@ -268,6 +269,10 @@ fn check_segment(
     let Some(idx) = idx_opt else {
         return ctx.tier == RoleTier::Actor && cmd_toks.iter().all(|t| is_env_assign(t));
     };
+    let has_tmpdir_assign = cmd_toks[..idx].iter().any(|t| {
+        t.split_once('=')
+            .is_some_and(|(k, _)| k.strip_suffix('+').unwrap_or(k) == "TMPDIR")
+    });
     if ctx.tier != RoleTier::Actor && cmd_toks[..idx].iter().any(|t| is_env_assign(t)) {
         return false;
     }
@@ -290,7 +295,7 @@ fn check_segment(
             return false;
         };
         if rest.is_empty() {
-            return true;
+            return false;
         }
         active = rest;
     }
@@ -347,7 +352,16 @@ fn check_segment(
         piped_stdin,
         stdin_file,
     };
-    progs::check_known_program(prog, args, &io, depth, &seg_cwd, ctx)
+    progs::check_known_program(
+        prog,
+        args,
+        &io,
+        depth,
+        &seg_cwd,
+        compound,
+        has_tmpdir_assign,
+        ctx,
+    )
 }
 
 #[cfg(test)]
@@ -358,13 +372,33 @@ mod tests;
 #[path = "hook_pi_allow_backlot_tests.rs"]
 mod backlot_tests;
 
-fn cmd_safe(cmd: &str, depth: usize, initial_cwd: &Path, ctx: &AllowCtx<'_>) -> bool {
+fn cmd_safe(
+    cmd: &str,
+    depth: usize,
+    initial_cwd: &Path,
+    parent_compound: bool,
+    ctx: &AllowCtx<'_>,
+) -> bool {
     if depth > MAX_DEPTH || cmd.contains('\0') {
         return false;
     }
     if cmd.trim().is_empty() {
         return true;
     }
+    let downgraded;
+    let ctx = if ctx.role_vars_stable && !crate::hook_pi_deny_paths::role_vars_stable(cmd) {
+        downgraded = AllowCtx {
+            write_roots: ctx.write_roots.clone(),
+            read_roots: ctx.read_roots.clone(),
+            role_dir: ctx.role_dir,
+            home: ctx.home,
+            tier: ctx.tier,
+            role_vars_stable: false,
+        };
+        &downgraded
+    } else {
+        ctx
+    };
     let Ok(preprocessed) = crate::hook_pi_deny_redirs::preprocess_redirs(cmd) else {
         return false;
     };
@@ -382,8 +416,9 @@ fn cmd_safe(cmd: &str, depth: usize, initial_cwd: &Path, ctx: &AllowCtx<'_>) -> 
         // substitution, process substitution or backtick asks.
         return false;
     }
+    let compound = parent_compound || parsed.segments.len() > 1 || !parsed.nested.is_empty();
     for nest in &parsed.nested {
-        if !cmd_safe(nest, depth + 1, initial_cwd, ctx) {
+        if !cmd_safe(nest, depth + 1, initial_cwd, compound, ctx) {
             return false;
         }
     }
@@ -408,6 +443,7 @@ fn cmd_safe(cmd: &str, depth: usize, initial_cwd: &Path, ctx: &AllowCtx<'_>) -> 
             parsed.raw.get(idx).map(Vec::as_slice).unwrap_or(&[]),
             parsed.subst.get(idx).map(Vec::as_slice).unwrap_or(&[]),
             !parsed.nested.is_empty(),
+            compound,
             &seg_heredocs,
             piped_stdin,
             depth,

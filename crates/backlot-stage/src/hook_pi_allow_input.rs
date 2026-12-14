@@ -27,47 +27,89 @@ fn snippet_probes_env(snippet: &str) -> bool {
     super::progs::ENV_SNIPPET_MARKERS
         .iter()
         .any(|m| snippet.contains(m))
+        || snippet
+            .split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+            .any(|tok| tok == "ENV")
 }
 
-pub(super) fn check_shell_invocation(
-    args: &[String],
-    io: &SegmentIo<'_>,
-    depth: usize,
-    cwd: &Path,
-    ctx: &AllowCtx<'_>,
-) -> bool {
+fn shell_has_rcfile_opt(prog: &str, args: &[String]) -> bool {
     let mut i = 0usize;
-    let mut dash_c = false;
-    while i < args.len() {
-        let a = args[i].as_str();
-        if a == "--" {
-            i += 1;
+    while let Some(a) = args.get(i).map(String::as_str) {
+        if a == "--" || a == "-" {
             break;
         }
-        if a.starts_with('-') && !a.starts_with("--") && a.len() > 1 {
-            if a[1..].contains('c') {
-                dash_c = true;
-            }
-            if a == "-o" || a == "+o" {
+        if matches!(a, "--rcfile" | "--init-file")
+            || a.starts_with("--rcfile=")
+            || a.starts_with("--init-file=")
+        {
+            return true;
+        }
+        if a.starts_with("--") {
+            i += 1;
+            continue;
+        }
+        if a.starts_with('-') || a.starts_with('+') {
+            if a == "-o" || a == "+o" || (prog == "bash" && (a == "-O" || a == "+O")) {
                 i += 2;
                 continue;
             }
             i += 1;
             continue;
         }
+        break;
+    }
+    false
+}
+
+/// Extract `(reads_stdin_via_dash_s, script_path)` for a non-`-c` shell
+/// invocation whose options have already been accepted by `shell_cli::inline_script`
+/// and `shell_has_rcfile_opt`.
+fn shell_script_positional<'a>(prog: &str, args: &'a [String]) -> (bool, Option<&'a str>) {
+    let mut i = 0usize;
+    let mut dash_s = false;
+    while let Some(a) = args.get(i).map(String::as_str) {
+        if a == "--" {
+            return (dash_s, args.get(i + 1).map(String::as_str));
+        }
+        if a == "-" {
+            return (true, None);
+        }
         if a.starts_with("--") {
             i += 1;
             continue;
         }
-        break;
+        if a.starts_with('-') || a.starts_with('+') {
+            if a == "-o" || a == "+o" || (prog == "bash" && (a == "-O" || a == "+O")) {
+                i += 2;
+                continue;
+            }
+            if a.starts_with('-') && a[1..].contains('s') {
+                dash_s = true;
+            }
+            i += 1;
+            continue;
+        }
+        return (dash_s, Some(a));
     }
+    (dash_s, None)
+}
+
+pub(super) fn check_shell_invocation(
+    prog: &str,
+    args: &[String],
+    io: &SegmentIo<'_>,
+    depth: usize,
+    cwd: &Path,
+    compound: bool,
+    ctx: &AllowCtx<'_>,
+) -> bool {
     if ctx.tier != RoleTier::Actor {
         // Fixed shells accept only `-c <script>`, `-s`/bare static stdin,
         // or a director script file inside its write roots. Any other flag,
         // attached value or extra argument asks.
         return match args {
-            [] => fixed_shell_stdin(io, depth, cwd, ctx),
-            [only] if only == "-s" => fixed_shell_stdin(io, depth, cwd, ctx),
+            [] => fixed_shell_stdin(io, depth, cwd, compound, ctx),
+            [only] if only == "-s" => fixed_shell_stdin(io, depth, cwd, compound, ctx),
             [flag, script] if flag == "-c" => {
                 if !io.here_strings.is_empty() || !io.heredocs.is_empty() {
                     return false;
@@ -78,7 +120,7 @@ pub(super) fn check_shell_invocation(
                 if script.contains('$') && !ctx.role_vars_stable {
                     return false;
                 }
-                super::cmd_safe(script, depth + 1, cwd, ctx)
+                super::cmd_safe(script, depth + 1, cwd, compound, ctx)
             }
             [script] if !script.starts_with('-') => {
                 ctx.tier == RoleTier::Director
@@ -88,26 +130,33 @@ pub(super) fn check_shell_invocation(
             _ => false,
         };
     }
-    if dash_c {
-        let Some(script) = args.get(i) else {
-            return false;
-        };
-        if !super::cmd_safe(script, depth + 1, cwd, ctx) {
-            return false;
-        }
-    } else if let Some(script_path) = args.get(i) {
-        if !inside_roots(script_path, cwd, &ctx.read_roots, ctx) {
-            return false;
-        }
-    } else if io.here_strings.is_empty()
-        && io.heredocs.is_empty()
-        && io.piped_stdin
-        && !io.stdin_file
-    {
-        // A shell with no script reads its code from stdin; a pipe is
-        // not a proven source, while a checked heredoc or an in-root
-        // redirect is.
+    if shell_has_rcfile_opt(prog, args) {
         return false;
+    }
+    match crate::shell_cli::inline_script(prog, args) {
+        crate::shell_cli::ShellScript::Unsupported => return false,
+        crate::shell_cli::ShellScript::Inline(script) => {
+            if !super::cmd_safe(script, depth + 1, cwd, compound, ctx) {
+                return false;
+            }
+        }
+        crate::shell_cli::ShellScript::None => {
+            let (dash_s, script_path) = shell_script_positional(prog, args);
+            if !dash_s && let Some(script_path) = script_path {
+                if !inside_roots(script_path, cwd, &ctx.read_roots, ctx) {
+                    return false;
+                }
+            } else if io.here_strings.is_empty()
+                && io.heredocs.is_empty()
+                && io.piped_stdin
+                && !io.stdin_file
+            {
+                // A shell with no script reads its code from stdin; a pipe is
+                // not a proven source, while a checked heredoc or an in-root
+                // redirect is.
+                return false;
+            }
+        }
     }
     if !io.heredocs_are_quoted() {
         // An unquoted delimiter expands `\` and variables before the shell
@@ -115,10 +164,16 @@ pub(super) fn check_shell_invocation(
         return false;
     }
     io.code_bodies()
-        .all(|body| super::cmd_safe(body, depth + 1, cwd, ctx))
+        .all(|body| super::cmd_safe(body, depth + 1, cwd, compound, ctx))
 }
 
-fn fixed_shell_stdin(io: &SegmentIo<'_>, depth: usize, cwd: &Path, ctx: &AllowCtx<'_>) -> bool {
+fn fixed_shell_stdin(
+    io: &SegmentIo<'_>,
+    depth: usize,
+    cwd: &Path,
+    compound: bool,
+    ctx: &AllowCtx<'_>,
+) -> bool {
     if io.stdin_file || io.piped_stdin {
         return false;
     }
@@ -131,7 +186,7 @@ fn fixed_shell_stdin(io: &SegmentIo<'_>, depth: usize, cwd: &Path, ctx: &AllowCt
     io.code_bodies().all(|body| {
         (!body.contains('$') || ctx.role_vars_stable)
             && super::paths::only_role_expansions(&[body.to_string()])
-            && super::cmd_safe(body, depth + 1, cwd, ctx)
+            && super::cmd_safe(body, depth + 1, cwd, compound, ctx)
     })
 }
 
@@ -151,8 +206,10 @@ fn positionals<'a>(prog: &str, args: &'a [String]) -> Vec<&'a str> {
         }
         if !after_dd && s.starts_with('-') && s != "-" {
             // Python's `-I` is a boolean isolated-mode flag and consumes no
-            // value; Perl and Ruby `-I` take a library path.
-            if matches!(s, "-W" | "-X" | "-r" | "--require" | "--import")
+            // value; Perl and Ruby `-I` take a library path, and `-W`/`-X`
+            // take an operand only in Python.
+            if (matches!(s, "-W" | "-X") && matches!(prog, "python" | "python3"))
+                || matches!(s, "-r" | "--require" | "--import")
                 || (s == "-I" && matches!(prog, "perl" | "ruby"))
             {
                 skip_next = true;
@@ -188,7 +245,19 @@ pub(super) fn check_interpreter(
         || (!matches!(prog, "python" | "python3")
             && (has_short_flag(args, 'e')
                 || has_short_flag(args, 'E')
-                || args.iter().any(|a| matches!(a.as_str(), "--eval" | "eval"))));
+                || (matches!(prog, "node" | "bun")
+                    && (has_short_flag(args, 'p')
+                        || args
+                            .iter()
+                            .any(|a| a == "--print" || a.starts_with("--print="))))
+                || (prog == "php"
+                    && (has_short_flag(args, 'r')
+                        || has_short_flag(args, 'B')
+                        || has_short_flag(args, 'R')
+                        || has_short_flag(args, 'F')))
+                || args
+                    .iter()
+                    .any(|a| matches!(a.as_str(), "--eval" | "eval") || a.starts_with("--eval="))));
     if matches!(prog, "perl" | "ruby") && has_short_flag(args, 'i') {
         let start = if has_inline { 1 } else { 0 };
         let positionals: Vec<&str> = args

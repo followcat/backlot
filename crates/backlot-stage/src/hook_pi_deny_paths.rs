@@ -19,20 +19,99 @@ pub(super) struct DenyCtx<'a> {
     pub role_vars_stable: bool,
 }
 
+#[derive(Clone, Debug)]
+pub(super) enum TrackedCwd {
+    /// One or more possible resolved working directories.
+    Known(Vec<PathBuf>),
+    /// No initial cwd or work area was provided; fall back to ambient `current_dir`.
+    Ambient,
+    /// A `cd`/`pushd`/`popd` had a dynamic or unresolvable target, so relative
+    /// write redirections cannot be verified outside studio state.
+    Unknown,
+}
+
+impl TrackedCwd {
+    pub(super) fn from_initial(initial: Option<&Path>) -> Self {
+        match initial {
+            Some(p) => match resolve_abs(p) {
+                Ok(resolved) => Self::Known(vec![resolved]),
+                Err(_) => Self::Unknown,
+            },
+            None => Self::Ambient,
+        }
+    }
+}
+
 /// Whether every occurrence of `ROLE_SCRATCH_DIR` / `TMPDIR` in `cmd` is
-/// the `$VAR` or `${VAR}` expansion form. Anything else — an assignment,
-/// `export`/`unset`, an inline `NAME=value`, or a bare mention — means the
-/// shell could resolve the name to another path, so the variable forms
-/// must not be trusted.
-pub(super) fn role_vars_stable(cmd: &str) -> bool {
-    if cmd
-        .split(|c: char| c.is_whitespace() || matches!(c, ';' | '|' | '&' | '(' | ')' | '<' | '>'))
-        .any(|word| is_env_assign(word.trim_matches(['"', '\''])))
+/// the `$VAR` or `${VAR}` expansion form and no mutating shell builtin
+/// (`printf`, `read`, `unset`, `export`, `declare`, `typeset`, `local`,
+/// `readonly`, `eval`, `mapfile`, `readarray`, `getopts`, `source`, `.`)
+/// or assignment can rewrite either name (matching `guard_synth::home_stable`).
+pub(crate) fn role_vars_stable(cmd: &str) -> bool {
+    role_vars_stable_depth(cmd, 0)
+}
+
+fn role_vars_stable_depth(cmd: &str, depth: usize) -> bool {
+    if depth > 4 {
+        return false;
+    }
+    let Ok(preprocessed) = crate::hook_pi_deny_redirs::preprocess_redirs(cmd) else {
+        return false;
+    };
+    let Ok(parsed) = crate::guard_shell_lex::split_shell_segments_checked(&preprocessed) else {
+        return false;
+    };
+    if !parsed
+        .segments
+        .iter()
+        .flatten()
+        .all(|tok| role_var_token_stable(tok))
     {
         return false;
     }
+    parsed
+        .nested
+        .iter()
+        .all(|nest| role_vars_stable_depth(nest, depth + 1))
+}
+
+fn is_mutating_builtin(base: &str) -> bool {
+    matches!(
+        base,
+        "export"
+            | "declare"
+            | "typeset"
+            | "local"
+            | "readonly"
+            | "unset"
+            | "read"
+            | "printf"
+            | "eval"
+            | "alias"
+            | "source"
+            | "."
+            | "mapfile"
+            | "readarray"
+            | "getopts"
+    )
+}
+
+fn role_var_token_stable(tok: &str) -> bool {
+    let base = tok.rsplit('/').next().unwrap_or(tok);
+    if is_mutating_builtin(base) {
+        return false;
+    }
+    if let Some((name, _)) = tok.split_once('=') {
+        let lhs = name.strip_suffix('+').unwrap_or(name);
+        if !lhs.is_empty()
+            && !lhs.starts_with('-')
+            && lhs.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+        {
+            return false;
+        }
+    }
     ["ROLE_SCRATCH_DIR", "TMPDIR"].iter().all(|var| {
-        let mut rest = cmd;
+        let mut rest = tok;
         while let Some(pos) = rest.find(var) {
             let head = &rest[..pos];
             if !(head.ends_with('$') || head.ends_with("${")) {
@@ -42,6 +121,10 @@ pub(super) fn role_vars_stable(cmd: &str) -> bool {
         }
         true
     })
+}
+
+fn mentions_role_var(target: &str) -> bool {
+    target.contains('$') && (target.contains("ROLE_SCRATCH_DIR") || target.contains("TMPDIR"))
 }
 
 /// The current role's private write directories, canonicalized
@@ -65,7 +148,7 @@ fn role_private_roots(ctx: &DenyCtx<'_>) -> Option<(PathBuf, PathBuf)> {
 /// Expand `$ROLE_SCRATCH_DIR/x`, `${ROLE_SCRATCH_DIR}/x`, `$TMPDIR/x`
 /// and `${TMPDIR}/x` (and the bare forms) to the role's own directories.
 /// `None` leaves the target unexpanded, which keeps it fail-closed.
-fn role_var_target(target: &str, ctx: &DenyCtx<'_>) -> Option<PathBuf> {
+pub(super) fn role_var_target(target: &str, ctx: &DenyCtx<'_>) -> Option<PathBuf> {
     if !ctx.role_vars_stable {
         return None;
     }
@@ -107,7 +190,11 @@ pub(super) fn quoted_deliver_heredoc(raw: &str, body: &str) -> bool {
     saw
 }
 
-pub(super) fn check_token_paths(tok: &str, ctx: &DenyCtx<'_>) -> Result<(), &'static str> {
+pub(super) fn check_token_paths(
+    tok: &str,
+    ctx: &DenyCtx<'_>,
+    cwds: &TrackedCwd,
+) -> Result<(), &'static str> {
     let mut parts = vec![tok];
     if let Some((_, rhs)) = tok.split_once('=') {
         parts.push(rhs);
@@ -130,14 +217,20 @@ pub(super) fn check_token_paths(tok: &str, ctx: &DenyCtx<'_>) -> Result<(), &'st
     }
     for cand in parts {
         let clean = cand.trim_start_matches('@');
-        if !clean.is_empty() && is_forbidden_path(clean, ctx) {
+        if !clean.is_empty() && is_forbidden_path(clean, ctx, cwds) {
             return Err("restricted secret or config path");
         }
     }
     Ok(())
 }
 
-fn is_forbidden_norm(clean: &str, raw_cand: &str, has_slash: bool, ctx: &DenyCtx<'_>) -> bool {
+fn is_forbidden_norm(
+    clean: &str,
+    raw_cand: &str,
+    has_slash: bool,
+    ctx: &DenyCtx<'_>,
+    cwds: &TrackedCwd,
+) -> bool {
     if clean.is_empty() {
         return false;
     }
@@ -159,7 +252,7 @@ fn is_forbidden_norm(clean: &str, raw_cand: &str, has_slash: bool, ctx: &DenyCtx
     {
         return true;
     }
-    if leaf == "models.json" && models_json_outside_work_area(raw_cand, ctx) {
+    if leaf == "models.json" && models_json_outside_work_area(raw_cand, ctx, cwds) {
         return true;
     }
     if rooted == "/etc/shadow"
@@ -187,7 +280,7 @@ fn is_forbidden_norm(clean: &str, raw_cand: &str, has_slash: bool, ctx: &DenyCtx
         || (!flag_only && leaf.contains("credentials"))
 }
 
-pub(super) fn is_forbidden_path(cand: &str, ctx: &DenyCtx<'_>) -> bool {
+pub(super) fn is_forbidden_path(cand: &str, ctx: &DenyCtx<'_>, cwds: &TrackedCwd) -> bool {
     if secret_path(Path::new(cand)) {
         return true;
     }
@@ -218,11 +311,11 @@ pub(super) fn is_forbidden_path(cand: &str, ctx: &DenyCtx<'_>) -> bool {
     };
     let has_slash = norm.contains('/');
     let collapsed_str = fmt(&collapsed);
-    if is_forbidden_norm(&collapsed_str, cand, has_slash, ctx) {
+    if is_forbidden_norm(&collapsed_str, cand, has_slash, ctx, cwds) {
         return true;
     }
     let folded_str = fmt(&folded);
-    folded_str != collapsed_str && is_forbidden_norm(&folded_str, cand, has_slash, ctx)
+    folded_str != collapsed_str && is_forbidden_norm(&folded_str, cand, has_slash, ctx, cwds)
 }
 
 pub(super) fn resolve_abs(p: &Path) -> Result<PathBuf, &'static str> {
@@ -239,60 +332,58 @@ pub(super) fn resolve_abs(p: &Path) -> Result<PathBuf, &'static str> {
     crate::readonly_path::resolve_path(&abs)
 }
 
-fn models_json_outside_work_area(cand: &str, ctx: &DenyCtx<'_>) -> bool {
+pub(super) fn fold_lexical(p: &Path) -> PathBuf {
+    use std::path::Component;
+    let mut out = PathBuf::new();
+    for c in p.components() {
+        match c {
+            Component::Prefix(pre) => out.push(pre.as_os_str()),
+            Component::RootDir => out.push(c.as_os_str()),
+            Component::CurDir => {}
+            Component::ParentDir => {
+                out.pop();
+            }
+            Component::Normal(seg) => out.push(seg),
+        }
+    }
+    out
+}
+
+fn models_json_outside_work_area(cand: &str, ctx: &DenyCtx<'_>, cwds: &TrackedCwd) -> bool {
     if cand.starts_with('~') {
         return true;
     }
-    let (Some(wa), Some(cw)) = (ctx.work_area, ctx.canon_work) else {
+    let Some(cw) = ctx.canon_work else {
         return true;
     };
     let p = Path::new(cand);
-    let joined = if p.is_absolute() {
-        p.to_path_buf()
-    } else {
-        wa.join(p)
+    if p.is_absolute() {
+        return match resolve_abs(p) {
+            Ok(canon) => !canon.starts_with(cw),
+            Err(_) => true,
+        };
+    }
+    let bases: Vec<PathBuf> = match cwds {
+        TrackedCwd::Known(dirs) if !dirs.is_empty() => dirs.clone(),
+        TrackedCwd::Known(_) | TrackedCwd::Unknown => return true,
+        TrackedCwd::Ambient => match ctx.work_area {
+            Some(wa) => vec![wa.to_path_buf()],
+            None => return true,
+        },
     };
-    match resolve_abs(&joined) {
+    bases.iter().any(|base| match resolve_abs(&base.join(p)) {
         Ok(canon) => !canon.starts_with(cw),
         Err(_) => true,
-    }
+    })
 }
 
-pub(super) fn check_state_target(target: &str, ctx: &DenyCtx<'_>) -> Result<(), &'static str> {
-    if ctx.state_dir.is_none() {
-        return Ok(());
-    }
-    let Some(cs) = ctx.canon_state else {
-        return Err("write redirection cannot verify studio state target");
-    };
-    let joined = if let Some(private) = role_var_target(target, ctx) {
-        private
-    } else if target == "~" || target.starts_with("~/") {
-        let Some(home) = ctx
-            .home
-            .filter(|h| !h.as_os_str().is_empty() && h.is_absolute())
-        else {
-            return Err("write redirection cannot expand HOME for tilde target");
-        };
-        match target.strip_prefix("~/").map(|r| r.trim_start_matches('/')) {
-            Some(rest) if !rest.is_empty() => home.join(rest),
-            _ => home.to_path_buf(),
-        }
-    } else if target.starts_with('~') {
-        return Err("write redirection cannot resolve tilde-user target");
-    } else {
-        let p = Path::new(target);
-        if p.is_absolute() {
-            p.to_path_buf()
-        } else if let Some(wa) = ctx.work_area {
-            wa.join(p)
-        } else {
-            std::env::current_dir()
-                .map_err(|_| "write redirection target cannot be resolved")?
-                .join(p)
-        }
-    };
-    let resolved = resolve_abs(&joined)?;
+fn check_single_state_target(
+    target: &str,
+    joined: &Path,
+    cs: &Path,
+    ctx: &DenyCtx<'_>,
+) -> Result<(), &'static str> {
+    let resolved = resolve_abs(joined)?;
     if !target.contains(['$', '`', '*', '?', '['])
         && let Some(cw) = ctx.canon_work
         && cw.starts_with(cs)
@@ -318,6 +409,64 @@ pub(super) fn check_state_target(target: &str, ctx: &DenyCtx<'_>) -> Result<(), 
     Ok(())
 }
 
+pub(super) fn check_state_target(
+    target: &str,
+    ctx: &DenyCtx<'_>,
+    cwds: &TrackedCwd,
+) -> Result<(), &'static str> {
+    if ctx.state_dir.is_none() {
+        return Ok(());
+    }
+    let Some(cs) = ctx.canon_state else {
+        return Err("write redirection cannot verify studio state target");
+    };
+    if !ctx.role_vars_stable && mentions_role_var(target) {
+        return Err("write redirection uses reassigned role variable");
+    }
+    if let Some(private) = role_var_target(target, ctx) {
+        return check_single_state_target(target, &private, cs, ctx);
+    }
+    if target == "~" || target.starts_with("~/") {
+        let Some(home) = ctx
+            .home
+            .filter(|h| !h.as_os_str().is_empty() && h.is_absolute())
+        else {
+            return Err("write redirection cannot expand HOME for tilde target");
+        };
+        let joined = match target.strip_prefix("~/").map(|r| r.trim_start_matches('/')) {
+            Some(rest) if !rest.is_empty() => home.join(rest),
+            _ => home.to_path_buf(),
+        };
+        return check_single_state_target(target, &joined, cs, ctx);
+    }
+    if target.starts_with('~') {
+        return Err("write redirection cannot resolve tilde-user target");
+    }
+    let p = Path::new(target);
+    if p.is_absolute() {
+        return check_single_state_target(target, p, cs, ctx);
+    }
+    match cwds {
+        TrackedCwd::Known(dirs) if !dirs.is_empty() => {
+            for dir in dirs {
+                check_single_state_target(target, &dir.join(p), cs, ctx)?;
+            }
+            Ok(())
+        }
+        TrackedCwd::Known(_) | TrackedCwd::Unknown => {
+            Err("write redirection target cannot be verified after dynamic cd")
+        }
+        TrackedCwd::Ambient => {
+            let base = match ctx.work_area {
+                Some(wa) => wa.to_path_buf(),
+                None => std::env::current_dir()
+                    .map_err(|_| "write redirection target cannot be resolved")?,
+            };
+            check_single_state_target(target, &base.join(p), cs, ctx)
+        }
+    }
+}
+
 pub(super) fn has_server_indicator(text: &str) -> bool {
     text.contains("plugin.backlot.req")
         || text.contains("doc.set")
@@ -341,7 +490,11 @@ pub(super) fn seg_has_socket_hint(seg: &[String]) -> bool {
     seg.iter().any(|t| text_has_socket_hint(t))
 }
 
-pub(super) fn check_inline_code(code: &str, ctx: &DenyCtx<'_>) -> Result<(), &'static str> {
+pub(super) fn check_inline_code(
+    code: &str,
+    ctx: &DenyCtx<'_>,
+    cwds: &TrackedCwd,
+) -> Result<(), &'static str> {
     if code.contains("BACKLOT_") {
         return Err("touches BACKLOT_* environment");
     }
@@ -351,7 +504,7 @@ pub(super) fn check_inline_code(code: &str, ctx: &DenyCtx<'_>) -> Result<(), &'s
     for frag in code.split([' ', '\t', '\n', '\r', '\'', '"', '(', ')', ',', ';', '=']) {
         let f = frag.trim();
         if !f.is_empty() {
-            check_token_paths(f, ctx)?;
+            check_token_paths(f, ctx, cwds)?;
         }
     }
     Ok(())

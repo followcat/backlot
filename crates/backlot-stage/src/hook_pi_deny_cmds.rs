@@ -101,7 +101,7 @@ pub(super) fn inline_interp_snippets(args: &[String], base: &str) -> Vec<String>
             i += 1;
             continue;
         }
-        if a == "--eval" || (base == "node" && a == "--print") {
+        if a == "--eval" || (matches!(base, "node" | "bun") && a == "--print") {
             let tail = args[i + 1..].join(" ");
             if !tail.is_empty() {
                 out.push(tail);
@@ -109,7 +109,7 @@ pub(super) fn inline_interp_snippets(args: &[String], base: &str) -> Vec<String>
             break;
         }
         if let Some(code) = a.strip_prefix("--eval=").or_else(|| {
-            (base == "node")
+            matches!(base, "node" | "bun")
                 .then(|| a.strip_prefix("--print="))
                 .flatten()
         }) {
@@ -119,13 +119,15 @@ pub(super) fn inline_interp_snippets(args: &[String], base: &str) -> Vec<String>
             i += 1;
             continue;
         }
-        if a == "-W" || a == "-X" {
-            i += 2;
-            continue;
-        }
-        if a.starts_with("-W") || a.starts_with("-X") {
-            i += 1;
-            continue;
+        if matches!(base, "python" | "python3") {
+            if a == "-W" || a == "-X" {
+                i += 2;
+                continue;
+            }
+            if a.starts_with("-W") || a.starts_with("-X") {
+                i += 1;
+                continue;
+            }
         }
         if a.starts_with('-')
             && !a.starts_with("--")
@@ -133,8 +135,8 @@ pub(super) fn inline_interp_snippets(args: &[String], base: &str) -> Vec<String>
                 ch == 'c'
                     || ch == 'e'
                     || (base == "perl" && ch == 'E')
-                    || (base == "node" && ch == 'p')
-                    || (base == "php" && ch == 'r')
+                    || (matches!(base, "node" | "bun") && ch == 'p')
+                    || (base == "php" && matches!(ch, 'r' | 'B' | 'R' | 'F' | 'E'))
             })
         {
             let inline = &a[1 + idx + 1..];
@@ -175,7 +177,8 @@ pub(super) fn check_declare(args: &[String]) -> Result<(), &'static str> {
     for a in args {
         if !end_flags && a == "--" {
             end_flags = true;
-        } else if !end_flags && a.starts_with('-') && !a.starts_with("--") {
+        } else if !end_flags && ((a.starts_with('-') && !a.starts_with("--")) || a.starts_with('+'))
+        {
             has_p |= a[1..].contains('p');
             has_x |= a[1..].contains('x');
         } else {
@@ -199,17 +202,15 @@ pub(super) fn check_compgen(args: &[String]) -> Result<(), &'static str> {
         if a == "--" {
             break;
         }
-        if a == "-Aexport" || a == "-Avariable" {
-            return Err("compgen exposes environment");
-        }
         if a.starts_with('-') && !a.starts_with("--") {
             let f = &a[1..];
-            if f.contains('A') {
-                next_action = true;
-                if f.split('A')
-                    .next()
-                    .is_some_and(|p| p.contains('e') || p.contains('v'))
-                {
+            if let Some((before, after)) = f.split_once('A') {
+                if before.contains('e') || before.contains('v') {
+                    return Err("compgen exposes environment");
+                }
+                if after.is_empty() {
+                    next_action = true;
+                } else if matches!(after, "export" | "variable") {
                     return Err("compgen exposes environment");
                 }
             } else if f.contains('e') || f.contains('v') {
@@ -224,20 +225,13 @@ pub(super) fn check_tmux(args: &[String]) -> Result<(), &'static str> {
     crate::guard_tmux::refusal(args).map_or(Ok(()), Err)
 }
 
-pub(super) fn check_backlot(args: &[String], role: &str) -> Result<(), &'static str> {
-    let (mut pos, mut has_as, mut person, mut i) = (Vec::new(), false, None, 0);
+pub(super) fn check_backlot(args: &[String]) -> Result<(), &'static str> {
+    let (mut pos, mut i) = (Vec::new(), 0);
     while i < args.len() && args[i] != "--" {
         let a = args[i].as_str();
-        if let Some((f, v)) = a.split_once('=') {
-            has_as |= f == "--as";
-            if f == "--person" {
-                person = Some(v);
-            }
+        if a.contains('=') {
+            // `--flag=value` carries its own value inline.
         } else if BACKLOT_VALUE_FLAGS.contains(&a) {
-            has_as |= a == "--as";
-            if a == "--person" {
-                person = args.get(i + 1).map(String::as_str);
-            }
             i += 2;
             continue;
         } else if !a.starts_with('-') {
@@ -257,8 +251,8 @@ pub(super) fn check_backlot(args: &[String], role: &str) -> Result<(), &'static 
             | (Some("studio"), Some("member"))
             | (Some("hollywood"), Some("switch" | "setup"))
             | (Some("design"), Some("sign"))
-    ) || (pos.first().copied() == Some("approve")
-        && !(matches!(role, "producer" | "director") && !has_as && person != Some(role)));
+            | (Some("approve"), _)
+    );
     (!blocked)
         .then_some(())
         .ok_or("restricted backlot control command")

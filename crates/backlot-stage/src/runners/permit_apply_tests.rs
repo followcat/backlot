@@ -414,3 +414,103 @@ fn apply_permits_rejects_injection_and_runs_in_sh() {
         assert!(run_editor(deny), "expected sh hook to deny {deny}");
     }
 }
+
+#[test]
+fn m06_apply_permits_skips_readonly_for_all_runners() {
+    let permits = vec![
+        permit(PermitKind::Shell, "cargo test"),
+        permit(PermitKind::Edit, "/home/user/repo/src/a.rs"),
+        permit(PermitKind::Path, "/home/user/extra-checkout"),
+    ];
+
+    // devin readonly
+    let mut devin = launch(Prep::Devin(super::devin::DevinPrep {
+        config: PathBuf::from("/tmp/config.json"),
+        signals: PathBuf::from("/tmp/signals.jsonl"),
+        allow: Vec::new(),
+        readonly: true,
+    }));
+    apply_permits(&mut devin, "devin", &permits);
+    let Prep::Devin(p) = devin.prep.unwrap() else {
+        panic!()
+    };
+    assert!(p.allow.is_empty(), "readonly devin widened: {:?}", p.allow);
+
+    // cmd readonly (no Shell rules, no additional_dirs, no --add-dir)
+    let mut cmd = launch(Prep::Cmd(super::cmd::CmdPrep {
+        settings: PathBuf::from("/tmp/settings.json"),
+        allow: Vec::new(),
+        additional_dirs: Vec::new(),
+        global_mcp: PathBuf::from("/tmp/mcp.json"),
+        signals: PathBuf::from("/tmp/signals.jsonl"),
+        readonly: true,
+        default_mode: None,
+    }));
+    apply_permits(&mut cmd, "cmd", &permits);
+    let Prep::Cmd(p) = cmd.prep.unwrap() else {
+        panic!()
+    };
+    assert!(p.allow.is_empty(), "readonly cmd widened allow: {:?}", p.allow);
+    assert!(
+        p.additional_dirs.is_empty(),
+        "readonly cmd widened additional_dirs: {:?}",
+        p.additional_dirs
+    );
+    assert!(
+        !cmd.argv.iter().any(|a| a == "--add-dir"),
+        "readonly cmd added --add-dir: {:?}",
+        cmd.argv
+    );
+
+    // cursor readonly
+    let mut cursor = launch(Prep::Cursor(super::cursor::CursorPrep {
+        root: PathBuf::from("/tmp/cursor"),
+        project: "p".into(),
+        allow: Vec::new(),
+        global_mcp: PathBuf::from("/tmp/mcp.json"),
+        readonly: true,
+        hooks: PathBuf::from("/tmp/work/.cursor/hooks.json"),
+        signals: PathBuf::from("/tmp/signals.jsonl"),
+    }));
+    apply_permits(&mut cursor, "cursor", &permits);
+    let Prep::Cursor(p) = cursor.prep.unwrap() else {
+        panic!()
+    };
+    assert!(p.allow.is_empty(), "readonly cursor widened: {:?}", p.allow);
+
+    // agy readonly
+    let mut agy = launch(Prep::Agy(super::agy::AgyPrep {
+        settings: PathBuf::from("/tmp/a.json"),
+        hooks: PathBuf::from("/tmp/hooks.json"),
+        signals: PathBuf::from("/tmp/signals.jsonl"),
+        trusted_workspaces: Vec::new(),
+        allow: Vec::new(),
+        readonly: true,
+    }));
+    apply_permits(&mut agy, "agy", &permits);
+    let Prep::Agy(p) = agy.prep.unwrap() else {
+        panic!()
+    };
+    assert!(p.allow.is_empty(), "readonly agy widened: {:?}", p.allow);
+
+    // claude readonly
+    let mut claude = Launch {
+        argv: vec!["claude".into(), "--allowedTools".into(), "Bash(ls)".into()],
+        env: BTreeMap::new(),
+        session: Session::PostLaunch,
+        hooks: Some(super::HookSetup {
+            settings: PathBuf::from("/tmp/claude-settings.json"),
+            signals: PathBuf::from("/tmp/signals.jsonl"),
+            content: "{}".into(),
+            command: "backlot hook".into(),
+            readonly: true,
+        }),
+        prep: None,
+    };
+    apply_permits(&mut claude, "claude", &permits);
+    assert_eq!(
+        claude.argv[2], "Bash(ls)",
+        "readonly claude widened --allowedTools: {}",
+        claude.argv[2]
+    );
+}

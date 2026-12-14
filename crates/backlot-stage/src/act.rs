@@ -1721,8 +1721,12 @@ impl Stage {
                     .into_iter()
                     .cloned()
                     .collect();
+                let readonly_profile =
+                    runners::is_readonly_profile(&start.actor.permission_profile);
                 let planned = runners::plan(&start.actor, &ctx).map(|mut launch| {
-                    runners::apply_permits(&mut launch, &start.actor.runner, &grants);
+                    if !readonly_profile {
+                        runners::apply_permits(&mut launch, &start.actor.runner, &grants);
+                    }
                     launch
                 });
                 let launch_runner_env = if machine.is_some() {

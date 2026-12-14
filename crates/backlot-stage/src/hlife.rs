@@ -407,6 +407,7 @@ impl Stage {
         );
         let grants: Vec<backlot_model::event::PermitRecord> =
             self.hstate.borrow().permits.values().cloned().collect();
+        let readonly_profile = runners::is_readonly_profile(&actor.permission_profile);
         let planned = runners::plan(
             actor,
             &runners::LaunchCtx {
@@ -424,7 +425,9 @@ impl Stage {
             },
         )
         .map(|mut launch| {
-            runners::apply_permits(&mut launch, &actor.runner, &grants);
+            if !readonly_profile {
+                runners::apply_permits(&mut launch, &actor.runner, &grants);
+            }
             launch
         });
         match runners::decide_start(

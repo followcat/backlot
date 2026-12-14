@@ -305,6 +305,14 @@ pub struct HookSetup {
     /// The hook command inside `content` — the fake runner gets it
     /// as `BACKLOT_HOOK_CMD`.
     pub command: String,
+    /// When true, this launch runs under `Profile::Readonly` so `apply_permits`
+    /// never widens `--allowedTools` with studio-scoped Shell/Edit/Path grants.
+    pub readonly: bool,
+}
+
+/// Whether `raw` names the read-only permission profile.
+pub(crate) fn is_readonly_profile(raw: &str) -> bool {
+    profile::Profile::parse(raw).is_ok_and(profile::Profile::is_readonly)
 }
 
 /// Where the session id a start records comes from.
@@ -586,14 +594,18 @@ pub fn apply_permits(
     let native_shell = |r: &&str| clean(r) && !ledger_only_shell(r);
     match runner {
         "devin" => {
-            if let Some(Prep::Devin(prep)) = launch.prep.as_mut() {
+            if let Some(Prep::Devin(prep)) = launch.prep.as_mut()
+                && !prep.readonly
+            {
                 for rule in rules.into_iter().filter(native_shell) {
                     prep.allow.push(format!("Exec({rule})"));
                 }
             }
         }
         "cmd" => {
-            if let Some(Prep::Cmd(prep)) = launch.prep.as_mut() {
+            if let Some(Prep::Cmd(prep)) = launch.prep.as_mut()
+                && !prep.readonly
+            {
                 for rule in rules
                     .into_iter()
                     .filter(|r| native_shell(r) && !r.contains(':'))
@@ -610,7 +622,9 @@ pub fn apply_permits(
             }
         }
         "cursor" => {
-            if let Some(Prep::Cursor(prep)) = launch.prep.as_mut() {
+            if let Some(Prep::Cursor(prep)) = launch.prep.as_mut()
+                && !prep.readonly
+            {
                 for rule in rules
                     .into_iter()
                     .filter(|r| native_shell(r) && !r.contains(':'))
@@ -625,7 +639,9 @@ pub fn apply_permits(
             }
         }
         "agy" => {
-            if let Some(Prep::Agy(prep)) = launch.prep.as_mut() {
+            if let Some(Prep::Agy(prep)) = launch.prep.as_mut()
+                && !prep.readonly
+            {
                 for rule in rules.iter().copied().filter(native_shell) {
                     if !prep.allow.iter().any(|existing| existing == rule) {
                         prep.allow.push(rule.to_string());
@@ -634,6 +650,9 @@ pub fn apply_permits(
             }
         }
         "claude" => {
+            if launch.hooks.as_ref().is_some_and(|h| h.readonly) {
+                return;
+            }
             let Some(at) = launch.argv.iter().position(|a| a == "--allowedTools") else {
                 return;
             };

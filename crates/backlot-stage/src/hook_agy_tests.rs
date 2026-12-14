@@ -1225,3 +1225,34 @@ fn agy_pre_tool_uses_payload_cwd_agents_fallback_and_refuses_missing_card_cwd() 
         "an unproven cwd must not record a refusal under the ambient directory"
     );
 }
+
+#[test]
+fn m07_agy_snake_case_pre_tool_use_is_handled_identically_to_camel_case() {
+    let (s, mut env) = scratch();
+    let cast = fixture(&s, "cast.toml", CAST_TOML);
+    ok(
+        &env,
+        &format!("studio new --title Shop --repo /home/user/acme-shop --cast {cast}"),
+    );
+    env.vars.insert("BACKLOT_ROLE".into(), "director".into());
+    let sig = s.files.join("signals.jsonl");
+    let args = vec![
+        "--runner".into(),
+        "agy".into(),
+        "--file".into(),
+        sig.to_string_lossy().into_owned(),
+    ];
+    let payload = serde_json::json!({
+        "session_id": "conv-snake",
+        "hook_event_name": "PreToolUse",
+        "cwd": s.files,
+        "toolCall": {
+            "name": "run_command",
+            "args": {"CommandLine": "git push origin HEAD"}
+        }
+    })
+    .to_string();
+    let out = run_agy(&args, &env, &s.files, &payload);
+    let parsed: serde_json::Value = serde_json::from_str(out.trim()).unwrap();
+    assert_eq!(parsed["decision"], "deny", "snake_case PreToolUse: {out}");
+}
