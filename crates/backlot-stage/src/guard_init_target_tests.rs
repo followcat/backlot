@@ -389,4 +389,31 @@ fn init_target_dir_throwaway_and_relative_flag_hardening() {
         &format!("git -C '{w_deep}' init '{wsub_s}'"),
         None,
     );
+
+    // H-07: dangling symlink inside work_area pointing outside must refuse in both
+    // `git diff --no-index --output=` and `git init`.
+    let work_dangling = h.gs.work.join("dangling-out");
+    let outside_new = h.gs.scratch.files.join("outside-new-target");
+    symlink(&outside_new, &work_dangling).unwrap();
+    fs::write(h.gs.work.join("a.txt"), "a\n").unwrap();
+    let wd_s = sref(&work_dangling);
+    h.refuse(
+        "h07-work-area-dangling-init",
+        s,
+        &format!("init {wd_s}"),
+        &format!("git init '{wd_s}'"),
+    );
+    let diff_args: Vec<String> = vec![
+        "diff".into(),
+        "--no-index".into(),
+        format!("--output={wd_s}"),
+        "a.txt".into(),
+        "/dev/null".into(),
+    ];
+    let info = load_studio_guard_info(s);
+    let ctx = GitContext::from_info(&info, &h.policy, &h.gs.work, s);
+    assert!(
+        matches!(classify_git(&diff_args, &ctx).0, GuardVerdict::Refuse { .. }),
+        "H-07 must refuse git diff --no-index --output=<dangling_link>"
+    );
 }

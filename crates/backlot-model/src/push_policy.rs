@@ -102,7 +102,7 @@ impl PushPolicy {
 /// other scheme.
 pub fn remote_repo_key(url: &str) -> Option<(String, String)> {
     let url = url.trim();
-    let (authority, path) = match url.split_once("://") {
+    let (authority, path, had_scheme) = match url.split_once("://") {
         Some((scheme, rest)) => {
             let scheme = scheme.to_ascii_lowercase();
             if !matches!(
@@ -111,18 +111,62 @@ pub fn remote_repo_key(url: &str) -> Option<(String, String)> {
             ) {
                 return None;
             }
-            rest.split_once('/')?
+            let term = rest.find(['/', '?', '#', '\\'])?;
+            if rest.as_bytes()[term] != b'/' {
+                return None;
+            }
+            (&rest[..term], &rest[term + 1..], true)
         }
         None => {
             let (authority, path) = url.split_once(':')?;
-            if authority.contains('/') || authority.contains('[') {
+            if authority.contains('/') || authority.contains('[') || authority.contains(']') {
                 return None;
             }
-            (authority, path)
+            (authority, path, false)
         }
     };
-    let host = authority.rsplit_once('@').map_or(authority, |(_, h)| h);
-    let host = host.split(':').next().unwrap_or_default();
+    if authority.is_empty()
+        || authority
+            .chars()
+            .any(|c| c.is_whitespace() || c.is_control() || matches!(c, '?' | '#' | '\\'))
+    {
+        return None;
+    }
+    let host_port = authority.rsplit_once('@').map_or(authority, |(_, h)| h);
+    let host = if let Some(after_open) = host_port.strip_prefix('[') {
+        if !had_scheme {
+            return None;
+        }
+        let end = after_open.find(']')?;
+        let inner = &after_open[..end];
+        let tail = &after_open[end + 1..];
+        if inner.is_empty() || inner.contains('[') || inner.contains(']') {
+            return None;
+        }
+        if !tail.is_empty() {
+            let port = tail.strip_prefix(':')?;
+            if port.is_empty() || !port.bytes().all(|b| b.is_ascii_digit()) {
+                return None;
+            }
+        }
+        inner
+    } else {
+        if host_port.contains('[') || host_port.contains(']') {
+            return None;
+        }
+        match host_port.split_once(':') {
+            Some((h, port)) => {
+                if !had_scheme || port.is_empty() || !port.bytes().all(|b| b.is_ascii_digit()) {
+                    return None;
+                }
+                h
+            }
+            None => host_port,
+        }
+    };
+    if host.is_empty() || host.contains('@') {
+        return None;
+    }
     repo_key(host, path)
 }
 
@@ -242,5 +286,62 @@ mod tests {
         let p: PushPolicy = serde_json::from_str("{}").unwrap();
         assert_eq!(p, PushPolicy::default());
         assert!(p.remotes.is_empty());
+    }
+
+    #[test]
+    fn c13_authority_confusion_and_ipv6_hosts() {
+        // Authority confusion (`?@`, `#@`, `\@`, whitespace, malformed brackets/ports) must fail closed.
+        for bad in [
+            "https://attacker.invalid?@github.com/acme/repo.git",
+            "https://attacker.invalid#@github.com/acme/repo.git",
+            "https://attacker.invalid\\@github.com/acme/repo.git",
+            "https://attacker.invalid ?@github.com/acme/repo.git",
+            "https://user@host :80/acme/repo.git",
+            "https://[::1/acme/repo.git",
+            "https://[]/acme/repo.git",
+            "https://[::1]extra/acme/repo.git",
+            "https://[::1]:bad/acme/repo.git",
+            "https://github.com:bad/acme/repo.git",
+            "https://github.com:/acme/repo.git",
+            "git@attacker.invalid?@github.com:acme/repo.git",
+            "git@attacker.invalid#@github.com:acme/repo.git",
+        ] {
+            assert_eq!(remote_repo_key(bad), None, "must reject {bad}");
+        }
+
+        // Valid IPv6 bracketed hosts keep distinct canonical hostnames and match across schemes.
+        assert_eq!(
+            remote_repo_key("https://[::1]:8080/acme/repo.git"),
+            Some(("::1".to_string(), "acme/repo".to_string()))
+        );
+        assert_eq!(
+            remote_repo_key("ssh://git@[::1]:22/acme/repo.git"),
+            Some(("::1".to_string(), "acme/repo".to_string()))
+        );
+        assert_eq!(
+            remote_repo_key("https://[2001:DB8::1]:8080/acme/repo.git"),
+            Some(("2001:db8::1".to_string(), "acme/repo".to_string()))
+        );
+        assert_ne!(
+            remote_repo_key("https://[::1]:8080/acme/repo.git"),
+            remote_repo_key("https://[2001:db8::1]:8080/acme/repo.git")
+        );
+
+        let p = PushPolicy {
+            remotes: vec![RecordedRemote {
+                repo: None,
+                name: "origin".into(),
+                url: "https://github.com/acme/repo.git".into(),
+            }],
+            ..PushPolicy::default()
+        };
+        assert!(!p.has_recorded_url(
+            "https://attacker.invalid?@github.com/acme/repo.git",
+            |_| true
+        ));
+        assert!(!p.has_recorded_url(
+            "https://attacker.invalid#@github.com/acme/repo.git",
+            |_| true
+        ));
     }
 }

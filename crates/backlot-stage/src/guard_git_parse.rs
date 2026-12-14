@@ -178,6 +178,24 @@ pub(crate) fn is_builtin_git_cmd(sub: &str) -> bool {
     CMDS.split_ascii_whitespace().any(|c| c == sub)
 }
 
+/// Low-level git transport / push / receive plumbing helpers that can bypass
+/// `git push` classification and `pre-push` hooks.
+pub(crate) fn is_blocked_git_transport_cmd(sub: &str) -> bool {
+    matches!(
+        sub,
+        "send-pack"
+            | "http-push"
+            | "http-fetch"
+            | "http-backend"
+            | "receive-pack"
+            | "upload-pack"
+            | "upload-archive"
+            | "daemon"
+            | "shell"
+            | "send-email"
+    ) || sub.starts_with("remote-")
+}
+
 /// Re-encode global `-C`/`--bare`/`-c`/`--git-dir`/`--work-tree`/`--config-env` flags ahead of an expanded alias.
 pub(crate) fn rebuild_global_prefix(parsed: &GitParsed) -> Vec<String> {
     let mut out = Vec::new();

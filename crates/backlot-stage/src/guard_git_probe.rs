@@ -153,67 +153,104 @@ pub(crate) fn is_safe_push_recurse_submodules(val: &str) -> bool {
     )
 }
 
-/// Check local repo config for `remote.*.mirror`, `remote.*.receivepack`, and
-/// `push.recurseSubmodules` overrides that redirect or expand pushes.
+const LOCAL_PUSH_CONFIG_REGEX: &str = "^(include\\.path|includeif\\..*\\.path|extensions\\.worktreeconfig|core\\.hookspath|core\\.sshcommand|core\\.fsmonitor|core\\.gitproxy|core\\.askpass|credential\\.helper|credential\\..*\\.helper|gpg\\.program|protocol\\..*\\.allow|ssh\\.variant|remote\\..*\\.receivepack|remote\\..*\\.uploadpack|remote\\..*\\.mirror|push\\.recursesubmodules)$";
+
+fn is_git_false_bool(val: &str) -> bool {
+    matches!(
+        val.trim().to_ascii_lowercase().as_str(),
+        "false" | "no" | "off" | "0"
+    )
+}
+
+/// Check repo/worktree/command git config (with `--show-scope --includes`) for
+/// includes, `worktreeConfig`, executable/credential overrides, `remote.*.mirror`,
+/// `remote.*.receivepack`/`uploadpack`, and `push.recurseSubmodules`.
+///
+/// Legitimate user `global` / `system` config entries stay allowed; only `local`,
+/// `worktree`, `command` (except the role's own `core.hooksPath`), and other
+/// repo-level scopes are rejected.
 pub(crate) fn check_local_push_config(
     cwd: &Path,
     env: &Env,
     role_dir: Option<&Path>,
     label: &str,
 ) -> Result<(), String> {
-    if let Some((0, raw_mirrors, _)) = run_real_git(
-        &["config", "--local", "--get-regexp", r"^remote\..*\.mirror$"],
-        cwd,
-        env,
-        role_dir,
-    ) && !raw_mirrors.trim().is_empty()
-    {
-        let Some((0, bool_mirrors, _)) = run_real_git(
-            &[
-                "config",
-                "--local",
-                "--bool",
-                "--get-regexp",
-                r"^remote\..*\.mirror$",
-            ],
-            cwd,
-            env,
-            role_dir,
-        ) else {
-            return Err(format!("{label} (remote.*.mirror)"));
-        };
-        for line in bool_mirrors
-            .lines()
-            .map(str::trim)
-            .filter(|l| !l.is_empty())
-        {
-            if !matches!(line.rsplit_once(' '), Some((_, "false"))) {
-                return Err(format!("{label} (remote.*.mirror)"));
-            }
-        }
-    }
-    if let Some((0, val, _)) = run_real_git(
-        &["config", "--local", "--get", "push.recurseSubmodules"],
-        cwd,
-        env,
-        role_dir,
-    ) && !is_safe_push_recurse_submodules(&val)
-    {
-        return Err(format!("{label} (push.recurseSubmodules)"));
-    }
-    if let Some((0, val, _)) = run_real_git(
+    let res = run_real_git(
         &[
             "config",
-            "--local",
+            "--show-scope",
+            "--includes",
+            "-z",
             "--get-regexp",
-            r"^remote\..*\.receivepack$",
+            LOCAL_PUSH_CONFIG_REGEX,
         ],
         cwd,
         env,
         role_dir,
-    ) && !val.trim().is_empty()
-    {
-        return Err(format!("{label} (remote.*.receivepack)"));
+    );
+    let out = match res {
+        Some((0, out, _)) => out,
+        Some((1, _, _)) => return Ok(()),
+        Some((_, _, _)) => return Err(format!("{label} (git config check failed)")),
+        None => {
+            if crate::guard_git_env::has_git_override() {
+                return Err(format!("{label} (git config check failed)"));
+            }
+            return Ok(());
+        }
+    };
+    let expected_hooks = role_dir.map(|rd| normalize_resolve(cwd, &rd.join("git-hooks")));
+    let mut parts = out.split('\0');
+    while let Some(scope) = parts.next() {
+        if scope.is_empty() {
+            if parts.next().is_none() {
+                break;
+            }
+            return Err(format!("{label} (malformed git config output)"));
+        }
+        let Some(kv) = parts.next() else {
+            return Err(format!("{label} (malformed git config output)"));
+        };
+        if matches!(scope, "system" | "global") {
+            continue;
+        }
+        let (key_raw, val) = match kv.split_once('\n') {
+            Some((k, v)) => (k, Some(v)),
+            None => (kv, None),
+        };
+        let key = key_raw.trim().to_ascii_lowercase();
+        if key == "include.path"
+            || (key.starts_with("includeif.") && key.ends_with(".path"))
+            || key == "extensions.worktreeconfig"
+        {
+            return Err(format!("{label} ({key_raw})"));
+        }
+        if key == "core.hookspath" {
+            if scope == "command"
+                && let Some(want) = expected_hooks.as_ref()
+                && val.is_some_and(|v| {
+                    !v.trim().is_empty() && normalize_resolve(cwd, Path::new(v.trim())) == *want
+                })
+            {
+                continue;
+            }
+            return Err(format!("{label} (core.hooksPath)"));
+        }
+        if key.starts_with("remote.") && key.ends_with(".mirror") {
+            if !val.is_some_and(is_git_false_bool) {
+                return Err(format!("{label} (remote.*.mirror)"));
+            }
+            continue;
+        }
+        if key == "push.recursesubmodules" {
+            if !val.is_some_and(is_safe_push_recurse_submodules) {
+                return Err(format!("{label} (push.recurseSubmodules)"));
+            }
+            continue;
+        }
+        if val.is_none() || val.is_some_and(|v| !v.trim().is_empty()) {
+            return Err(format!("{label} ({key_raw})"));
+        }
     }
     Ok(())
 }
