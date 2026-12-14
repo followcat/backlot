@@ -134,6 +134,164 @@ impl ProcessAncestry {
     ) -> Result<(), Fail> {
         check_cli_gate_with(verb, common, env, self.read.as_ref(), self.start_ppid)
     }
+
+    /// Enforce a user-only gate (rejects `BACKLOT_ROLE`, any role terminal
+    /// ancestor, and any non-user `--as <role>`).
+    pub(crate) fn check_user_only(
+        &self,
+        headline: &str,
+        common: &Common,
+        env: &Env,
+    ) -> Result<(), Fail> {
+        let anc = find_role_ancestor(self.start_ppid, self.read.as_ref());
+        let env_role = env.get("BACKLOT_ROLE").filter(|s| !s.is_empty());
+        enforce_user_only_gate(env_role, anc.as_ref(), common, headline)
+    }
+
+    /// Reject `BACKLOT_ROLE` or any role terminal ancestor while allowing a
+    /// user shell's explicit `--as <role>` to reach downstream role checks.
+    pub(crate) fn check_role_gate(&self, headline: &str, env: &Env) -> Result<(), Fail> {
+        let anc = find_role_ancestor(self.start_ppid, self.read.as_ref());
+        let env_role = env.get("BACKLOT_ROLE").filter(|s| !s.is_empty());
+        refuse_role_gate(env_role, anc.as_ref(), headline, "")
+    }
+
+    /// Enforce that only `user` or `hollywood` may hold/unhold/park/unpark a studio.
+    pub(crate) fn check_hold_park(&self, common: &Common, env: &Env) -> Result<(), Fail> {
+        let anc = find_role_ancestor(self.start_ppid, self.read.as_ref());
+        let env_role = env.get("BACKLOT_ROLE").filter(|s| !s.is_empty());
+        if let Some(a) = anc.as_ref() {
+            let eff = a.effective_role();
+            if eff != Some(backlot_model::hollywood::HOLLYWOOD) {
+                return Err(Fail::refused(format!(
+                    "the user or hollywood can hold or park a studio — role terminal ancestor (pid {}, BACKLOT_ROLE={})",
+                    a.pid,
+                    eff.unwrap_or("unknown")
+                )));
+            }
+            if common.role.as_deref() == Some("user") {
+                return Err(Fail::refused(
+                    "hollywood terminal cannot spoof --as user; the user or hollywood can hold or park a studio",
+                ));
+            }
+        }
+        if let Some(r) = env_role
+            && r != backlot_model::hollywood::HOLLYWOOD
+        {
+            return Err(Fail::refused(format!(
+                "role '{r}' cannot do this; the user or hollywood can (BACKLOT_ROLE is set)"
+            )));
+        }
+        if let Some(flag_role) = common.role.as_deref()
+            && flag_role != "user"
+            && flag_role != backlot_model::hollywood::HOLLYWOOD
+        {
+            if flag_role == "actor" {
+                return Err(Fail::refused(
+                    "bare '--as actor' is not a role — use actor-<task>-c<n> (only the user or hollywood can hold or park a studio)",
+                ));
+            }
+            return Err(Fail::refused(format!(
+                "role '{flag_role}' cannot do this; the user or hollywood can"
+            )));
+        }
+        Ok(())
+    }
+
+    /// Prevent role terminals from stripping `BACKLOT_ROLE` or spoofing `--as`
+    /// on `backlot halt`, and refuse `hollywood`/`supervisor`/`actor` ancestors.
+    pub(crate) fn check_halt(&self, common: &Common, env: &Env) -> Result<(), Fail> {
+        let anc = find_role_ancestor(self.start_ppid, self.read.as_ref());
+        let env_role = env.get("BACKLOT_ROLE").filter(|s| !s.is_empty());
+        if let Some(a) = anc.as_ref() {
+            let eff = a.effective_role();
+            if matches!(
+                eff,
+                None | Some(backlot_model::hollywood::HOLLYWOOD)
+                    | Some("supervisor")
+                    | Some("actor")
+            ) {
+                return Err(Fail::refused(format!(
+                    "halting a studio is not allowed from role terminal ancestor (pid {}, BACKLOT_ROLE={})",
+                    a.pid,
+                    eff.unwrap_or("unknown")
+                )));
+            }
+            if env_role.is_none() {
+                return Err(Fail::refused(format!(
+                    "role terminal ancestor (pid {}, BACKLOT_ROLE={}) cannot run halt with BACKLOT_ROLE unset",
+                    a.pid,
+                    eff.unwrap_or("unknown")
+                )));
+            }
+            if let Some(flag_role) = common.role.as_deref()
+                && Some(flag_role) != eff
+            {
+                return Err(Fail::refused(format!(
+                    "role terminal ancestor (pid {}, BACKLOT_ROLE={}) cannot run halt --as '{flag_role}'",
+                    a.pid,
+                    eff.unwrap_or("unknown")
+                )));
+            }
+        }
+        Ok(())
+    }
+
+    /// Prevent unauthorized role terminals (or `BACKLOT_ROLE`-stripped children)
+    /// from running `backlot resume` (only `user`, `producer`, `director` may resume).
+    pub(crate) fn check_resume(&self, common: &Common, env: &Env) -> Result<(), Fail> {
+        self.check_lead_role_ancestry("resuming a halted studio", "resume", common, env)
+    }
+
+    /// Prevent unauthorized role terminals (or `BACKLOT_ROLE`-stripped children)
+    /// from running stage-caller commands (`studio migrate`: only `user`,
+    /// `producer`, `director` may run it; working roles are rejected downstream
+    /// with `"cannot do this"`).
+    pub(crate) fn check_stage_caller_ancestry(
+        &self,
+        common: &Common,
+        env: &Env,
+    ) -> Result<(), Fail> {
+        self.check_lead_role_ancestry("migrating a studio", "studio migrate", common, env)
+    }
+
+    fn check_lead_role_ancestry(
+        &self,
+        action_desc: &str,
+        verb: &str,
+        common: &Common,
+        env: &Env,
+    ) -> Result<(), Fail> {
+        let anc = find_role_ancestor(self.start_ppid, self.read.as_ref());
+        let env_role = env.get("BACKLOT_ROLE").filter(|s| !s.is_empty());
+        if let Some(a) = anc.as_ref() {
+            let eff = a.effective_role();
+            if !matches!(eff, Some("producer" | "director")) {
+                return Err(Fail::refused(format!(
+                    "{action_desc} is the user, producer or director's call — role terminal ancestor (pid {}, BACKLOT_ROLE={})",
+                    a.pid,
+                    eff.unwrap_or("unknown")
+                )));
+            }
+            if env_role.is_none() {
+                return Err(Fail::refused(format!(
+                    "role terminal ancestor (pid {}, BACKLOT_ROLE={}) cannot run {verb} with BACKLOT_ROLE unset",
+                    a.pid,
+                    eff.unwrap_or("unknown")
+                )));
+            }
+            if let Some(flag_role) = common.role.as_deref()
+                && Some(flag_role) != eff
+            {
+                return Err(Fail::refused(format!(
+                    "role terminal ancestor (pid {}, BACKLOT_ROLE={}) cannot run {verb} --as '{flag_role}'",
+                    a.pid,
+                    eff.unwrap_or("unknown")
+                )));
+            }
+        }
+        Ok(())
+    }
 }
 
 impl std::fmt::Debug for ProcessAncestry {

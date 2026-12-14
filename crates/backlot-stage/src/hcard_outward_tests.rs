@@ -333,9 +333,25 @@ fn pre_allowed_rules_distinguish_pi_prompting_and_default_deny_runners() {
         }
     }
 
+    // H-01: non-hollywood `pi` roles no longer statically prefix-allow `backlot`
+    // in `pi-hook.sh`; read-only `backlot status` is pre-allowed via the
+    // read-only hook, mutating `backlot progress` prompts on `pi`, while
+    // `claude` keeps static `Bash(backlot *)` pre-allow.
     fx.rebuild("pi", Vec::new());
-    let d_err = ask_err(&fx, "director", None, &["backlot", "progress"]);
-    assert!(d_err.contains("already allowed without a card"), "{d_err}");
+    let d_status = ask_err(&fx, "director", None, &["backlot", "status"]);
+    assert!(
+        d_status.contains("already allowed without a card"),
+        "{d_status}"
+    );
+    let d_progress = ask_err(&fx, "director", None, &["backlot", "progress"]);
+    assert_prompt(&d_progress, "pi");
+
+    fx.rebuild("claude", Vec::new());
+    let c_progress = ask_err(&fx, "director", None, &["backlot", "progress"]);
+    assert!(
+        c_progress.contains("already allowed without a card"),
+        "{c_progress}"
+    );
 }
 
 #[test]

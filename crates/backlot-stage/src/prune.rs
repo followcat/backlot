@@ -293,8 +293,13 @@ pub(crate) fn prune_studio_tree(
     Ok(steps)
 }
 
-/// `backlot studio prune [<studio> | --all-finished] [--dry-run] [--force]`.
-pub(crate) fn run(
+/// `backlot studio prune [<studio> | --all-finished] [--dry-run] [--force]`,
+/// enforcing the person-only env + process-ancestry gate before touching disk.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn run_checked(
+    common: &crate::args::Common,
+    env: &crate::cli::Env,
+    ancestry: &crate::proc_guard::ProcessAncestry,
     base: &Path,
     studio: Option<String>,
     all_finished: bool,
@@ -302,6 +307,7 @@ pub(crate) fn run(
     force: bool,
     json: bool,
 ) -> Result<String, Fail> {
+    ancestry.check_user_only("pruning a studio is the user's call", common, env)?;
     report(base, studio, all_finished, dry_run, force)
         .and_then(|r| crate::prune_render::format_report(&r, json))
 }

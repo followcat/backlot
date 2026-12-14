@@ -62,18 +62,7 @@ pub(crate) fn run_stdin_with_host_ancestry(
         return res;
     }
     check_identity(&common, env)?;
-    if matches!(cmd, Cmd::Design(crate::args::DesignCmd::Sign { .. })) {
-        ancestry.check_cli_gate(crate::proc_guard::CliVerb::DesignSign, &common, env)?;
-    }
-    if matches!(cmd, Cmd::StudioCheck(_)) {
-        ancestry.check_cli_gate(crate::proc_guard::CliVerb::StudioCheck, &common, env)?;
-    }
-    if matches!(cmd, Cmd::StudioMemberAdd { .. }) {
-        ancestry.check_cli_gate(crate::proc_guard::CliVerb::StudioMember, &common, env)?;
-    }
-    if matches!(cmd, Cmd::StudioCoach { .. }) {
-        ancestry.check_cli_gate(crate::proc_guard::CliVerb::StudioCoach, &common, env)?;
-    }
+    check_cli_gates(&cmd, &common, env, ancestry)?;
     // `-` and `--stdin` are one stream: stage them before the server
     // route, the reads, the wizard or the write can ask for them again.
     let _staged = crate::stdin_stage::materialize(&mut cmd, stdin)?;
@@ -83,7 +72,6 @@ pub(crate) fn run_stdin_with_host_ancestry(
             crate::args::RepoNoteCmd::Show { .. } | crate::args::RepoNoteCmd::Remove { .. }
         )
     ) {
-        ancestry.check_cli_gate(crate::proc_guard::CliVerb::RepoNoteAdmin, &common, env)?;
         return crate::repo_note::admin(
             &common,
             match cmd {
@@ -93,9 +81,15 @@ pub(crate) fn run_stdin_with_host_ancestry(
             env,
         );
     }
-    if let Some(res) =
-        crate::remote_doc_cli::route(&mut common, &cmd, env, stdin, local_hostname, current_user)
-    {
+    if let Some(res) = crate::remote_doc_cli::route(
+        &mut common,
+        &cmd,
+        env,
+        stdin,
+        local_hostname,
+        current_user,
+        ancestry,
+    ) {
         return res;
     }
     if matches!(cmd, Cmd::StudioNew { .. }) && common.remote.is_some() {
@@ -292,6 +286,7 @@ pub(crate) fn run_stdin_with_host_ancestry(
             force,
             json,
         } => {
+            ancestry.check_user_only("pruning a studio is the user's call", &common, env)?;
             // A positional studio wins; otherwise the pinned
             // `BACKLOT_STUDIO`/`--studio` names it. `--all-finished`
             // deliberately ignores a pinned studio.
@@ -310,7 +305,17 @@ pub(crate) fn run_stdin_with_host_ancestry(
                 )?,
                 None => base,
             };
-            return crate::prune::run(&base, named, all_finished, dry_run, force, json);
+            return crate::prune::run_checked(
+                &common,
+                env,
+                ancestry,
+                &base,
+                named,
+                all_finished,
+                dry_run,
+                force,
+                json,
+            );
         }
         // `studio delete` closes terminals, prunes worktrees/branches,
         // records `studio.deleted` and archives the ledger.
@@ -403,6 +408,105 @@ pub(crate) fn run_stdin_with_host_ancestry(
         return crate::check_cmd::run(&common, env, &base, name.as_deref(), &subset, verbose);
     }
     exec_event(common, cmd, env, &base)
+}
+
+/// Enforce process-ancestry and caller-role gates BEFORE `remote_doc_cli::route`
+/// so `--server`/`BACKLOT_SERVER` routing cannot bypass person-only or role
+/// ancestry restrictions.
+fn check_cli_gates(
+    cmd: &Cmd,
+    common: &crate::args::Common,
+    env: &Env,
+    ancestry: &ProcessAncestry,
+) -> Result<(), Fail> {
+    use crate::args::{CardCmd, CastCmd, DesignCmd, HollywoodCmd, HouseRuleCmd, RepoNoteCmd};
+    use crate::proc_guard::CliVerb;
+
+    match cmd {
+        Cmd::Approve { person, .. } => {
+            ancestry.check_cli_gate(CliVerb::Approve { person }, common, env)?;
+        }
+        Cmd::Permit(_) | Cmd::PermsRevoke { .. } => {
+            ancestry.check_cli_gate(CliVerb::PermsRevoke, common, env)?;
+        }
+        Cmd::Card(CardCmd::Apply { .. } | CardCmd::Cancel { .. }) => {
+            ancestry.check_cli_gate(CliVerb::CardMutate, common, env)?;
+        }
+        Cmd::Hollywood(
+            HollywoodCmd::Setup { .. }
+            | HollywoodCmd::Switch { .. }
+            | HollywoodCmd::SwitchCancel { .. }
+            | HollywoodCmd::SwitchStatus { .. },
+        ) => {
+            ancestry.check_cli_gate(CliVerb::HollywoodControl, common, env)?;
+        }
+        Cmd::Restart { person, .. } if person == backlot_model::hollywood::HOLLYWOOD => {
+            ancestry.check_cli_gate(CliVerb::HollywoodControl, common, env)?;
+        }
+        Cmd::HouseRule(
+            HouseRuleCmd::Disable { .. }
+            | HouseRuleCmd::Enable { .. }
+            | HouseRuleCmd::Remove { .. },
+        ) => {
+            ancestry.check_cli_gate(CliVerb::HouseRuleAdmin, common, env)?;
+        }
+        Cmd::MachineInstall { .. } => {
+            ancestry.check_cli_gate(CliVerb::MachineInstall, common, env)?;
+        }
+        Cmd::Server(_) => {
+            ancestry.check_cli_gate(CliVerb::ServerControl, common, env)?;
+        }
+        Cmd::Design(DesignCmd::Sign { .. }) => {
+            ancestry.check_cli_gate(CliVerb::DesignSign, common, env)?;
+        }
+        Cmd::StudioCheck(_) => {
+            ancestry.check_cli_gate(CliVerb::StudioCheck, common, env)?;
+        }
+        Cmd::StudioMemberAdd { .. } => {
+            ancestry.check_cli_gate(CliVerb::StudioMember, common, env)?;
+        }
+        Cmd::StudioCoach { .. } => {
+            ancestry.check_cli_gate(CliVerb::StudioCoach, common, env)?;
+        }
+        Cmd::RepoNote(RepoNoteCmd::Show { .. } | RepoNoteCmd::Remove { .. }) => {
+            ancestry.check_cli_gate(CliVerb::RepoNoteAdmin, common, env)?;
+        }
+        Cmd::StudioDelete { .. } => {
+            ancestry.check_user_only("deleting a studio is the user's call", common, env)?;
+        }
+        Cmd::StudioPrune { .. } => {
+            ancestry.check_user_only("pruning a studio is the user's call", common, env)?;
+        }
+        Cmd::StudioRestore { .. } => {
+            ancestry.check_user_only("restoring a studio is the user's call", common, env)?;
+        }
+        Cmd::StudioMigrate { .. } => {
+            ancestry.check_stage_caller_ancestry(common, env)?;
+        }
+        Cmd::Recast { .. } => {
+            ancestry.check_user_only("a recast is the user's", common, env)?;
+        }
+        Cmd::StudioCast(CastCmd::Set { dry_run: false, .. }) => {
+            ancestry.check_user_only("changing the studio cast is the user's call", common, env)?;
+        }
+        Cmd::StudioFinish { .. } | Cmd::StudioReopen { .. } => {
+            ancestry.check_role_gate("finishing or reopening a studio is the user's call", env)?;
+        }
+        Cmd::StudioHold { .. }
+        | Cmd::StudioUnhold
+        | Cmd::StudioPark { .. }
+        | Cmd::StudioUnpark { .. } => {
+            ancestry.check_hold_park(common, env)?;
+        }
+        Cmd::Halt { .. } => {
+            ancestry.check_halt(common, env)?;
+        }
+        Cmd::Resume { .. } => {
+            ancestry.check_resume(common, env)?;
+        }
+        _ => {}
+    }
+    Ok(())
 }
 
 #[cfg(test)]

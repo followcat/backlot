@@ -132,6 +132,13 @@ impl Stage {
             Ok(c) => c,
             Err(e) => return Step::Fail(e.message().to_string()),
         };
+        if let Err(e) = crate::guard::validate_cast_readonly_roots(
+            &cast_data.readonly_roots,
+            Some(&self.base),
+            &env,
+        ) {
+            return Step::Fail(e);
+        }
         let kind = match studio_created_kind(&cast_data, title, &effective_repo, &binding) {
             Ok(k) => k,
             Err(e) => return Step::Fail(e),
@@ -330,4 +337,96 @@ fn queue_brief(sdir: &Path, brief: &Path, card_seq: u64) -> Result<(), String> {
         store::StoreError::Refused(r) => r.to_string(),
         store::StoreError::Build(_) => "unexpected error".into(),
     })
+}
+
+#[cfg(test)]
+mod review_tests {
+    use std::fs;
+
+    use backlot_model::hollywood::{Card, CardAction, CardBase, CardState};
+
+    use crate::hcard::Step;
+    use crate::outward_exec_tests::dummy_stage;
+    use crate::store;
+    use crate::test_support::TestDir;
+
+    #[test]
+    fn m13_studio_new_step_refuses_forbidden_readonly_roots() {
+        let dir = TestDir::new("m13-hcard-new-readonly");
+        let state = dir.join("state");
+        let home = dir.join("home");
+        let repo = dir.join("repo");
+        let hdir = store::hollywood_dir(&state);
+        let sdir = store::studio_dir(&state, "shop");
+        fs::create_dir_all(&hdir).unwrap();
+        fs::create_dir_all(home.join(".ssh")).unwrap();
+        fs::create_dir_all(&repo).unwrap();
+
+        let cast_path = hdir.join("draft-cast.toml");
+        let brief_path = hdir.join("brief.md");
+        fs::write(&brief_path, "build the shop\n").unwrap();
+
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let mut stage = rt.block_on(dummy_stage(&state));
+        stage
+            .env_vars
+            .insert("HOME".into(), home.to_string_lossy().into_owned());
+        stage.env_vars.insert(
+            "BACKLOT_STATE_DIR".into(),
+            state.to_string_lossy().into_owned(),
+        );
+
+        for bad_root in [home.clone(), home.join(".ssh"), state.clone()] {
+            let cast_text = format!(
+                "readonly_roots = [\"{}\"]\n{}",
+                bad_root.display(),
+                crate::draft_tests::FAKE_CAST
+            );
+            fs::write(&cast_path, cast_text).unwrap();
+            let card = Card {
+                seq: 1,
+                action: CardAction::StudioNew {
+                    studio: "shop".into(),
+                    title: "Shop".into(),
+                    repo: repo.to_string_lossy().into_owned(),
+                    cast: "draft-cast.toml".into(),
+                    brief: "brief.md".into(),
+                    no_git: true,
+                    members: Vec::new(),
+                    new_repos: Vec::new(),
+                    snapshot: None,
+                },
+                why: "new studio".into(),
+                base: CardBase::StudioAbsent,
+                by: "hollywood".into(),
+                ts_ms: 1,
+                state: CardState::Applied,
+                detail: String::new(),
+                closed_seq: None,
+                applied_seq: Some(2),
+            };
+            match stage.studio_new_step(&hdir, &sdir, &card, None) {
+                Step::Fail(msg) => {
+                    assert!(
+                        msg.contains("readonly_roots")
+                            || msg.contains("forbidden")
+                            || msg.contains("state"),
+                        "unexpected failure for {}: {msg}",
+                        bad_root.display()
+                    );
+                }
+                _ => panic!(
+                    "studio_new_step must fail for forbidden readonly_root {}",
+                    bad_root.display()
+                ),
+            }
+            assert!(
+                !sdir.join("events.jsonl").exists(),
+                "forbidden studio-new must not write studio ledger"
+            );
+        }
+    }
 }

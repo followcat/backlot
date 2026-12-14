@@ -300,3 +300,138 @@ fn a_same_tick_completion_wins_over_a_legacy_cancellation() {
     );
     assert!(!*killed.lock().unwrap(), "the completed run was kept");
 }
+
+/// H-17: when multiple outward cards complete in the same `poll_outward_running`
+/// tick and Hollywood's ledger append fails, EVERY finished card still writes
+/// its log and studio `outward.completed` record, and once Hollywood's ledger
+/// recovers, the next tick closes every card via `preflight_outward_done`
+/// without re-spawning any command.
+#[test]
+fn h17_multi_card_completion_survives_hollywood_append_failure_without_double_spawn() {
+    let (scratch, role_env, user_env, _bare, _work, sdir, _role_dir) = setup_studio();
+    let hdir = store::hollywood_dir(&scratch.dir);
+    let rt = runtime();
+    let mut stage = rt.block_on(dummy_stage(&scratch.dir));
+    stage.env_vars = BTreeMap::from([(
+        "PATH".into(),
+        std::env::var("PATH").unwrap_or_else(|_| "/usr/bin:/bin".into()),
+    )]);
+
+    let res1 = Arc::new(Mutex::new(None));
+    let res2 = Arc::new(Mutex::new(None));
+    let spawns = Arc::new(Mutex::new(Vec::<Vec<String>>::new()));
+    let r1 = Arc::clone(&res1);
+    let r2 = Arc::clone(&res2);
+    let sp = Arc::clone(&spawns);
+    stage.spawn_outward = Box::new(move |_, args, _, _| {
+        let mut list = sp.lock().unwrap();
+        let idx = list.len();
+        list.push(args.to_vec());
+        let slot = if idx == 0 {
+            Arc::clone(&r1)
+        } else {
+            Arc::clone(&r2)
+        };
+        Ok(Box::new(DelayedChild {
+            result: slot,
+            killed: Arc::new(Mutex::new(false)),
+        }))
+    });
+
+    // Propose and apply two distinct outward cards in the same studio.
+    ok(
+        &role_env,
+        "ask --run --why push_one -- git push origin HEAD:main",
+    );
+    ok(
+        &role_env,
+        "ask --run --why push_two -- git push origin HEAD:release",
+    );
+    stage.propose_outward(&hdir).unwrap();
+    ok(&user_env, "card apply c1");
+    ok(&user_env, "card apply c2");
+
+    // Start both children.
+    stage.hcards_at(&hdir, 1_000).unwrap();
+    assert_eq!(spawns.lock().unwrap().len(), 2, "both cards spawned once");
+
+    // Both children finish in the same tick, while Hollywood's lockfile is blocked.
+    *res1.lock().unwrap() = Some(PollOut {
+        code: Some(0),
+        output: b"first ok\n".to_vec(),
+    });
+    *res2.lock().unwrap() = Some(PollOut {
+        code: Some(0),
+        output: b"second ok\n".to_vec(),
+    });
+    let hlock = hdir.join("events.lock");
+    let _ = fs::remove_file(&hlock);
+    fs::create_dir(&hlock).unwrap();
+
+    let poll_res = stage.poll_outward_running(&hdir, 1_100);
+    assert!(
+        poll_res.is_err(),
+        "hollywood append failure should surface as Err"
+    );
+
+    // Pass 1 must have persisted logs and studio `outward.completed` for BOTH cards!
+    assert_eq!(completions(&sdir, 1), vec![OutwardOutcome::Succeeded]);
+    assert_eq!(completions(&sdir, 2), vec![OutwardOutcome::Succeeded]);
+    assert!(sdir.join("outward/c1.log").is_file());
+    assert!(sdir.join("outward/c2.log").is_file());
+
+    // Restore Hollywood lockfile; the next `hcards_at` closes BOTH cards via
+    // `preflight_outward_done` with ZERO additional spawns.
+    fs::remove_dir(&hlock).unwrap();
+    stage.hcards_at(&hdir, 1_200).unwrap();
+    let hstate = store::load_hstate(&hdir).unwrap();
+    assert_eq!(hstate.cards[&1].state, CardState::Done);
+    assert_eq!(hstate.cards[&2].state, CardState::Done);
+    assert_eq!(
+        spawns.lock().unwrap().len(),
+        2,
+        "neither card may be re-spawned after outward.completed was recorded"
+    );
+}
+
+/// M-09: a child that exits with code 0 during the post-SIGTERM grace window
+/// must be recorded as `Succeeded` / `CardState::Done`, never `TimedOut`.
+#[test]
+fn m09_exit_zero_during_sigterm_grace_window_records_succeeded_not_timed_out() {
+    let (scratch, role_env, user_env, _bare, _work, sdir, _role_dir) = setup_studio();
+    let hdir = store::hollywood_dir(&scratch.dir);
+    let rt = runtime();
+    let mut stage = rt.block_on(dummy_stage(&scratch.dir));
+    stage.env_vars = BTreeMap::from([(
+        "PATH".into(),
+        std::env::var("PATH").unwrap_or_else(|_| "/usr/bin:/bin".into()),
+    )]);
+    let (result, killed) = delayed_child();
+    spawn_delayed(&mut stage, &result, &killed);
+
+    ok(
+        &role_env,
+        "ask --run --why slow_ok -- git push origin HEAD:main",
+    );
+    stage.propose_outward(&hdir).unwrap();
+    ok(&user_env, "card apply c1");
+
+    // Start at t=1_000 -> timeout_ms = 121_000.
+    stage.hcards_at(&hdir, 1_000).unwrap();
+    // Cross timeout deadline so stage sends SIGTERM and sets `term_ms = Some(121_000)`.
+    stage.hcards_at(&hdir, 121_000).unwrap();
+    assert!(completions(&sdir, 1).is_empty(), "still in grace window");
+
+    // Child finishes cleanly with exit code 0 within the 5s grace window.
+    *result.lock().unwrap() = Some(PollOut {
+        code: Some(0),
+        output: b"completed right on time\n".to_vec(),
+    });
+    stage.hcards_at(&hdir, 122_000).unwrap();
+    assert_eq!(completions(&sdir, 1), vec![OutwardOutcome::Succeeded]);
+    assert_eq!(
+        store::load_hstate(&hdir).unwrap().cards[&1].state,
+        CardState::Done
+    );
+    assert!(!*killed.lock().unwrap());
+}

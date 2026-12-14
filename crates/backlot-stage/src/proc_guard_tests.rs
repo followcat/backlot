@@ -412,3 +412,119 @@ fn design_sign_is_refused_from_role_terminal_and_allowed_for_user() {
         );
     }
 }
+
+#[test]
+fn h03_role_terminal_ancestry_gates_run_before_remote_doc_routing_and_block_prune() {
+    use crate::cli::Fail;
+    use crate::cli_run::run_stdin_with_ancestry;
+    use crate::proc_guard::ProcessAncestry;
+    use crate::test_support::TestDir;
+
+    let dir = TestDir::new("h03-ancestry-gate");
+    // Simulate `env -u BACKLOT_ROLE` inside an actor role terminal: empty env role,
+    // role identity lives ONLY in the parent process tree.
+    let mut env = Env::default();
+    env.vars.insert(
+        "BACKLOT_STATE_DIR".into(),
+        dir.path().to_string_lossy().into_owned(),
+    );
+    env.vars.insert("BACKLOT_STUDIO".into(), "acme-shop".into());
+    let actor_anc = ProcessAncestry::role_terminal("actor-t1-c1");
+
+    let person_only_cmds: &[&[&str]] = &[
+        &["approve", "--person", "actor-t1-c1", "--decision", "allow"],
+        &["permit", "list"],
+        &["permit", "revoke", "--id", "p1"],
+        &["card", "apply", "c1"],
+        &["card", "cancel", "c1"],
+        &["hollywood", "setup", "--runner", "fake", "--model", "m"],
+        &["hollywood", "switch", "--runner", "fake", "--model", "m"],
+        &["hollywood", "switch", "--cancel"],
+        &["house-rule", "disable", "r1"],
+        &["perms", "revoke", "p1"],
+        &["machine", "install", "worker-a"],
+        &["server", "stop"],
+        &["studio", "delete", "acme-shop"],
+        &["studio", "prune", "acme-shop"],
+        &["studio", "restore", "acme-shop-1"],
+        &["studio", "migrate", "acme-shop"],
+        &[
+            "recast",
+            "--person",
+            "director",
+            "--runner",
+            "fake",
+            "--model",
+            "m",
+            "--reason",
+            "r",
+        ],
+        &["studio", "cast", "set", "--file", "/tmp/cast.toml"],
+        &["restart", "--person", "hollywood", "--reason", "r"],
+        &["studio", "hold", "--reason", "r"],
+        &["studio", "park", "--reason", "r"],
+        &["resume", "--note", "r"],
+        &["halt", "--reason", "r"],
+    ];
+
+    for cmd in person_only_cmds {
+        // Test both local dispatch AND `--server remote.example` routing:
+        // ancestry gate MUST refuse BEFORE `remote_doc_cli::route`.
+        for extra in [&[][..], &["--server", "remote.example"][..]] {
+            let mut argv: Vec<String> = cmd.iter().map(|s| (*s).to_string()).collect();
+            argv.extend(extra.iter().map(|s| (*s).to_string()));
+            let err = run_stdin_with_ancestry(&argv, &env, None, &actor_anc)
+                .expect_err(&format!("expected ancestry refusal for {argv:?}"));
+            match err {
+                Fail::Refused(msg) => {
+                    assert!(
+                        msg.contains("role terminal"),
+                        "expected role-ancestry refusal before remote routing for {argv:?}, got: {msg}"
+                    );
+                }
+                other => panic!("expected Fail::Refused for {argv:?}, got {other:?}"),
+            }
+        }
+    }
+
+    // `studio prune` refuses EVERY non-user shape (actor env, readonly env,
+    // `--as director`, and role ancestor with unset BACKLOT_ROLE), locally and
+    // with `--server`.
+    let no_role = ProcessAncestry::no_role();
+    for role in ["actor-t1-c1", "readonly", "director", "hollywood"] {
+        let mut role_env = Env {
+            vars: env.vars.clone(),
+        };
+        role_env.vars.insert("BACKLOT_ROLE".into(), role.into());
+        for argv in [
+            vec!["studio".into(), "prune".into(), "acme-shop".into()],
+            vec![
+                "studio".into(),
+                "prune".into(),
+                "acme-shop".into(),
+                "--server".into(),
+                "remote.example".into(),
+            ],
+        ] {
+            let err = run_stdin_with_ancestry(&argv, &role_env, None, &no_role)
+                .expect_err(&format!("prune must refuse BACKLOT_ROLE={role}: {argv:?}"));
+            assert!(
+                matches!(err, Fail::Refused(ref m) if m.contains("BACKLOT_ROLE is set")),
+                "prune with BACKLOT_ROLE={role} got unexpected error: {err:?}"
+            );
+        }
+    }
+    let as_director = vec![
+        "studio".into(),
+        "prune".into(),
+        "acme-shop".into(),
+        "--as".into(),
+        "director".into(),
+    ];
+    let err = run_stdin_with_ancestry(&as_director, &env, None, &no_role)
+        .expect_err("prune --as director must refuse");
+    assert!(
+        matches!(err, Fail::Refused(ref m) if m.contains("user")),
+        "unexpected error: {err:?}"
+    );
+}

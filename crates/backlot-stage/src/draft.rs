@@ -48,6 +48,8 @@ fn check_cast_and_runners(
     // one repository (D10) — a workspace or a no-git studio has none
     // to detach a check worktree from.
     crate::checks::declarations(&cast.check_env, &cast.checks, cast.check_timeout_s)?;
+    crate::guard::validate_cast_readonly_roots(&cast.readonly_roots, Some(base), env)
+        .map_err(Fail::refused)?;
     if !cast.checks.is_empty() && disallow_checks {
         return Err(Fail::refused(
             "[[checks]] need a single git repository — a workspace or no-git studio cannot run them",
@@ -237,4 +239,64 @@ pub(crate) fn dry_run_notes(cast_path: &Path) -> Result<Vec<String>, Fail> {
         ));
     }
     Ok(notes)
+}
+
+#[cfg(test)]
+mod review_tests {
+    use std::fs;
+
+    use crate::cli::Env;
+    use crate::test_support::TestDir;
+
+    use super::check;
+
+    #[test]
+    fn m13_draft_check_refuses_forbidden_readonly_roots() {
+        let dir = TestDir::new("m13-draft-readonly");
+        let state = dir.join("state");
+        let home = dir.join("home");
+        let repo = dir.join("repo");
+        fs::create_dir_all(&state).unwrap();
+        fs::create_dir_all(home.join(".ssh")).unwrap();
+        fs::create_dir_all(&repo).unwrap();
+
+        let mut env = Env::default();
+        env.vars
+            .insert("HOME".into(), home.to_string_lossy().into_owned());
+        env.vars.insert(
+            "BACKLOT_STATE_DIR".into(),
+            state.to_string_lossy().into_owned(),
+        );
+
+        for bad_root in [home.clone(), home.join(".ssh"), state.clone()] {
+            let cast_path = dir.join("cast.toml");
+            let cast_text = format!(
+                "readonly_roots = [\"{}\"]\n{}",
+                bad_root.display(),
+                crate::draft_tests::FAKE_CAST
+            );
+            fs::write(&cast_path, cast_text).unwrap();
+            let err = check(
+                &state,
+                "shop",
+                repo.to_str().unwrap(),
+                &cast_path,
+                &env,
+                false,
+                true,
+            )
+            .expect_err(&format!(
+                "draft::check must refuse forbidden readonly_root {}",
+                bad_root.display()
+            ));
+            assert!(
+                err.message().contains("readonly_roots")
+                    || err.message().contains("forbidden")
+                    || err.message().contains("state"),
+                "unexpected error for {}: {}",
+                bad_root.display(),
+                err.message()
+            );
+        }
+    }
 }
