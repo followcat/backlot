@@ -227,8 +227,8 @@ async fn the_idle_producer_is_nudged_once() {
     assert!(body.contains("backlot dispatch"), "{body}");
     assert!(body.contains("backlot tell"), "{body}");
     assert!(
-        body.contains(crate::wake_digest::HEADER_PREFIX),
-        "the queued nudge file carries the delta: {body}"
+        !body.contains(crate::wake_digest::HEADER_PREFIX),
+        "the queued nudge file stays free of stale queue-time deltas: {body}"
     );
 
     // The queued nudge keeps it off the idle list — and the dedup
@@ -833,8 +833,8 @@ fn a_progress_only_reply_earns_the_second_nudge_and_no_delay() {
     assert!(body.contains("backlot progress"), "{body}");
     assert!(body.contains("backlot tell director --file"), "{body}");
     assert!(
-        body.contains(crate::wake_digest::HEADER_PREFIX),
-        "the nudge carries the studio delta: {body}"
+        !body.contains(crate::wake_digest::HEADER_PREFIX),
+        "the nudge body omits queue-time delta so deliver attaches a fresh one: {body}"
     );
 
     // The nudge is delivered, then the actor answers with one progress
@@ -887,8 +887,8 @@ fn a_progress_only_reply_earns_the_second_nudge_and_no_delay() {
     assert!(body.contains("do not end the turn"), "{body}");
     assert!(!body.contains("<role>"), "names who to tell: {body}");
     assert!(
-        body.contains(crate::wake_digest::HEADER_PREFIX),
-        "the second nudge carries the studio delta: {body}"
+        !body.contains(crate::wake_digest::HEADER_PREFIX),
+        "the second nudge body omits queue-time delta: {body}"
     );
 
     // Deliver the second nudge. Never a third: the idle stretch is

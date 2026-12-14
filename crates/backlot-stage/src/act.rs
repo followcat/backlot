@@ -317,6 +317,18 @@ pub(crate) fn launch_token_refusal(e: &Fail) -> String {
     format!("role token: {}", e.message())
 }
 
+/// The `reason` a fresh `RoleStarted` carries: `Some("restarted")` whenever
+/// the role still owes a `role.restart` (whether `--fresh` or a non-fresh
+/// restart whose role had no `session_id` to resume), so `reduce` clears
+/// `entry.restart` instead of looping.
+pub(crate) fn start_reason_for(state: &StudioState, role: &str) -> Option<&'static str> {
+    state
+        .roles
+        .get(role)
+        .and_then(|r| r.restart.as_ref())
+        .map(|_| RESTARTED)
+}
+
 /// The lifecycle event a successful `terminal.run` appends:
 /// `role.resumed` with the start's reason — `reopened` for a held
 /// person's reopen, `recovered` for a lost role, `restarted` for a
@@ -1211,11 +1223,7 @@ impl Stage {
         if let Some(rid) = &rid {
             crate::role_docs::RoleDocs::load(dir).set_address(rid, &address);
         }
-        let start_reason = state
-            .roles
-            .get(&start.role)
-            .and_then(|r| r.restart.as_ref())
-            .and_then(|r| r.fresh.then_some(RESTARTED));
+        let start_reason = start_reason_for(state, &start.role);
         let telemetry = launch_counts(
             start,
             prompt_bytes,

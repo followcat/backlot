@@ -401,3 +401,73 @@ fn gate_off_allows_task_cast_dispatch_and_plan_unchanged() {
     );
     assert_eq!(doc.studios[0].design, None);
 }
+
+/// S-03 regression: when `design_gate = required` and req v2 is unsigned,
+/// a stage-spawned auto follow-up pinned to its already-signed v1 parent task
+/// is exempt from v2's `DesignNotSigned` gate, while ordinary task creation
+/// (or a follow-up by a non-stage caller / for unsigned v2) is still refused.
+#[test]
+fn stage_auto_followup_for_signed_parent_bypasses_unsigned_newer_req_gate() {
+    use crate::design::DesignPhase;
+    use crate::{EventBy, NewEvent};
+
+    let mut events = vec![
+        ev(1, "user", studio_required()),
+        req(2, 1),
+        opened(3, "producer", 1, 1, true),
+        ev(
+            4,
+            "user",
+            EventKind::DesignSigned {
+                version: 1,
+                round: 0,
+                mode: SignMode::Skipped,
+                doc_file: "design/v1.md".into(),
+                note: None,
+            },
+        ),
+        ev(5, "director", task_created("t1", "feature", 1)),
+        req(6, 2),
+    ];
+    let state = replay(&events);
+    assert_eq!(state.requirement_version, 2);
+    assert_eq!(state.design_phase(), DesignPhase::Idle);
+
+    let stage_fu_v1 = NewEvent::new(
+        EventBy::role("stage"),
+        EventKind::TaskCreated {
+            task: "t1-fu1".into(),
+            title: "Polish docs".into(),
+            task_kind: "feature".into(),
+            requirement_version: 1,
+            acceptance: "plan/7-t1-followup.md".into(),
+            dependencies: Vec::new(),
+            follow_up_for: Some("t1".into()),
+        },
+    );
+    assert_eq!(validate(&state, &stage_fu_v1), Ok(()));
+
+    // A non-follow-up task by stage or a director task is still refused.
+    let plain_director = new_ev("director", task_created("t2", "feature", 1));
+    assert_eq!(
+        validate(&state, &plain_director),
+        Err(Refusal::DesignNotSigned(2))
+    );
+    let stage_fu_unsigned_v2 = NewEvent::new(
+        EventBy::role("stage"),
+        EventKind::TaskCreated {
+            task: "t1-fu2".into(),
+            title: "Wrong version".into(),
+            task_kind: "feature".into(),
+            requirement_version: 2,
+            acceptance: "plan/8-t1-followup.md".into(),
+            dependencies: Vec::new(),
+            follow_up_for: Some("t1".into()),
+        },
+    );
+    assert_eq!(
+        validate(&state, &stage_fu_unsigned_v2),
+        Err(Refusal::DesignNotSigned(2))
+    );
+    events.clear();
+}

@@ -429,3 +429,79 @@ fn launch_cleared_events_clears_launch_and_prep_refusals_and_keeps_others() {
         vec![(3, Some("role started")), (4, Some("role started"))]
     );
 }
+
+/// S-02 regression: a non-fresh `role.restart` on a role with `session_id: None`
+/// (e.g. a `PostLaunch` runner before session discovery) must stamp
+/// `RoleStarted { reason: Some("restarted") }` so reducing it clears
+/// `entry.restart` instead of entering an infinite close/start loop.
+#[test]
+fn non_fresh_restart_without_session_id_stamps_restarted_and_clears_request() {
+    use backlot_model::event::{EventKind, RESTARTED};
+    use backlot_model::state::{apply, replay};
+    use backlot_model::testkit::{actor, ev, studio_kind};
+
+    let mut state = replay(&[
+        ev(1, "user", studio_kind()),
+        ev(
+            2,
+            "stage",
+            EventKind::RoleStarted {
+                role: "producer".into(),
+                terminal: Some("bl-acme-producer".into()),
+                actor: Some(actor("a")),
+                session_id: None,
+                reason: None,
+                prompt_hash: None,
+                prompt_bytes: None,
+                compact_tokens: None,
+            },
+        ),
+        ev(
+            3,
+            "user",
+            EventKind::RoleRestart {
+                role: "producer".into(),
+                fresh: false,
+                reason: Some("stuck".into()),
+            },
+        ),
+        ev(
+            4,
+            "stage",
+            EventKind::RoleClosed {
+                role: "producer".into(),
+                reason: Some(RESTARTED.into()),
+            },
+        ),
+    ]);
+    assert!(state.roles["producer"].restart.is_some());
+    assert!(state.roles["producer"].session_id.is_none());
+
+    let reason = crate::act::start_reason_for(&state, "producer");
+    assert_eq!(reason, Some(RESTARTED));
+
+    let launch = Launch {
+        argv: vec!["codex".into()],
+        env: BTreeMap::new(),
+        session: Session::PostLaunch,
+        prep: None,
+        hooks: None,
+    };
+    let kind = start_event(
+        &start(),
+        &launch,
+        "t2",
+        reason,
+        None,
+        LaunchTelemetry::default(),
+    );
+    assert!(
+        matches!(&kind, EventKind::RoleStarted { reason: Some(r), .. } if r == RESTARTED),
+        "{kind:?}"
+    );
+    apply(&mut state, &ev(5, "stage", kind));
+    assert!(
+        state.roles["producer"].restart.is_none(),
+        "RoleStarted(restarted) must clear entry.restart"
+    );
+}

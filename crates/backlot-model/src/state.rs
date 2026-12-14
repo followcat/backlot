@@ -997,6 +997,11 @@ pub struct StudioState {
     /// Every known event `seq` seen in this ledger, rebuilt on replay.
     #[serde(skip)]
     pub event_seqs: std::collections::BTreeSet<u64>,
+    /// Highest `seq` that woke each role (`role.started`, `role.resumed`, or
+    /// `message.delivered` for a message/report addressed to it), rebuilt on
+    /// replay so wake-delta rendering avoids re-reading `events.jsonl`.
+    #[serde(skip)]
+    pub role_last_wake_seq: BTreeMap<String, u64>,
     pub last_seq: u64,
     /// The final ledger event's timestamp in log order, rebuilt on replay.
     #[serde(skip)]

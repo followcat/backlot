@@ -86,31 +86,53 @@ pub fn reduce_task(task: &mut Task, cap: u32) {
             },
             Step::Supervision(step) => match step {
                 SupervisionStep::Passed | SupervisionStep::Skipped => {
-                    let v = pending_verdict.take().unwrap_or(Verdict::Accepted);
-                    accept_status(v)
-                }
-                SupervisionStep::ChangesRequested => {
-                    rounds += 1;
-                    cap_rounds += 1;
-                    if cap_rounds > cap {
-                        TaskStatus::AtCap
+                    if status == TaskStatus::PendingSupervision {
+                        let v = pending_verdict.take().unwrap_or(Verdict::Accepted);
+                        accept_status(v)
                     } else {
-                        TaskStatus::Running
+                        status
                     }
                 }
-                SupervisionStep::Disputed => TaskStatus::PendingSupervision,
-                SupervisionStep::DisputeUphold => {
-                    if cap_rounds > cap {
-                        TaskStatus::AtCap
+                SupervisionStep::ChangesRequested => {
+                    if status == TaskStatus::PendingSupervision {
+                        rounds += 1;
+                        cap_rounds += 1;
+                        if cap_rounds > cap {
+                            TaskStatus::AtCap
+                        } else {
+                            TaskStatus::Running
+                        }
                     } else {
-                        TaskStatus::Running
+                        status
+                    }
+                }
+                SupervisionStep::Disputed => {
+                    if status.is_terminal() {
+                        status
+                    } else {
+                        TaskStatus::PendingSupervision
+                    }
+                }
+                SupervisionStep::DisputeUphold => {
+                    if status == TaskStatus::PendingSupervision {
+                        if cap_rounds > cap {
+                            TaskStatus::AtCap
+                        } else {
+                            TaskStatus::Running
+                        }
+                    } else {
+                        status
                     }
                 }
                 SupervisionStep::DisputeOverrule => {
-                    rounds = rounds.saturating_sub(1);
-                    cap_rounds = cap_rounds.saturating_sub(1);
-                    let v = pending_verdict.take().unwrap_or(Verdict::Accepted);
-                    accept_status(v)
+                    if status == TaskStatus::PendingSupervision {
+                        rounds = rounds.saturating_sub(1);
+                        cap_rounds = cap_rounds.saturating_sub(1);
+                        let v = pending_verdict.take().unwrap_or(Verdict::Accepted);
+                        accept_status(v)
+                    } else {
+                        status
+                    }
                 }
             },
             Step::AuditVerdict => TaskStatus::Accepted,

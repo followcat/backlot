@@ -200,3 +200,21 @@ fn write_atomic_mode_applies_the_requested_mode() {
     let mode = fs::metadata(&file).unwrap().permissions().mode();
     assert_eq!(mode & 0o777, 0o600);
 }
+
+/// L-04 regression: pre-existing `.tmp-<pid>-<n>` leftovers (e.g. after a
+/// SIGKILL + PID reuse) are skipped on `AlreadyExists` instead of failing.
+#[test]
+fn write_atomic_mode_retries_past_existing_tmp_names() {
+    let dir = scratch();
+    let pid = std::process::id();
+    // Pre-populate a small range of temp names around the current counter.
+    let file = dir.join("target.json");
+    // Probe one write to learn roughly where TMP_SEQ is, then collide the next few.
+    fsutil::write_atomic(&file, b"seed").unwrap();
+    let probe = fsutil::TMP_SEQ.load(std::sync::atomic::Ordering::Relaxed);
+    for n in probe..probe + 8 {
+        fs::write(dir.join(format!(".tmp-{pid}-{n}")), b"leftover").unwrap();
+    }
+    fsutil::write_atomic(&file, b"fresh").unwrap();
+    assert_eq!(fs::read(&file).unwrap(), b"fresh");
+}

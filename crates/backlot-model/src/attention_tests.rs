@@ -46,3 +46,31 @@ fn escalation_and_unknown_reasons_are_the_users() {
         AttentionClass::NeedsYou
     );
 }
+
+/// M-21 regression: `is_prompt_reason` recognises summary attention labels
+/// carrying the `" — needs the user"` suffix.
+#[test]
+fn is_prompt_reason_strips_needs_the_user_suffix() {
+    use super::is_prompt_reason;
+
+    for reason in [
+        "permission prompt",
+        "permission prompt — needs the user",
+        "question",
+        "question — needs the user",
+        "folder-trust",
+        "folder-trust — needs the user",
+        "folder trust refused — needs the user",
+        "confirm dialog — needs the user",
+    ] {
+        assert!(is_prompt_reason(reason), "expected prompt reason: {reason}");
+    }
+    for reason in [
+        "stalled",
+        "stalled — needs the user",
+        "owed — needs the user",
+        "cannot resume — needs the user",
+    ] {
+        assert!(!is_prompt_reason(reason), "unexpected prompt reason: {reason}");
+    }
+}

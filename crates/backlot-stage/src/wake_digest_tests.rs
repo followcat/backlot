@@ -456,3 +456,54 @@ fn changed_since_includes_task_with_new_audit_verdict_only() {
     let digest = wake_digest::render(&state, None, "director");
     assert!(digest.contains("task t2"), "{digest}");
 }
+
+/// L-04 regression: `prev_seq` reads `StudioState.role_last_wake_seq` from the
+/// replayed state without re-reading `events.jsonl` on disk.
+#[test]
+fn prev_seq_uses_replayed_state_without_rereading_events_jsonl() {
+    let dir = tmp();
+    store::append(&dir, |_, _| {
+        Ok::<_, std::convert::Infallible>(store::Pending {
+            event: backlot_model::NewEvent::new(
+                backlot_model::EventBy::role("user"),
+                testkit::studio_kind(),
+            ),
+            files: Vec::new(),
+        })
+    })
+    .unwrap();
+    let append = |kind: EventKind| {
+        store::append(&dir, move |_, _| {
+            Ok::<_, std::convert::Infallible>(store::Pending {
+                event: backlot_model::NewEvent::new(backlot_model::EventBy::role("stage"), kind),
+                files: Vec::new(),
+            })
+        })
+        .unwrap()
+    };
+    append(testkit::role_started("director"));
+    let msg = append(EventKind::MessageQueued {
+        to: "director".into(),
+        file: None,
+        purpose: None,
+        source_seq: None,
+        about: None,
+        for_role: None,
+        prompt: None,
+    });
+    let deliv = append(EventKind::MessageDelivered { target: msg.seq });
+    // An unrelated approval bumps `role_stage_touch_seq` but is not a wake.
+    append(EventKind::StageAnswered {
+        role: "director".into(),
+        dialog: "folder-trust".into(),
+        key: "Enter".into(),
+        cwd: "/tmp".into(),
+    });
+    let state = store::load_state(&dir).unwrap();
+    // Remove `events.jsonl` to prove `prev_seq` never touches the disk log.
+    std::fs::remove_file(dir.join("events.jsonl")).unwrap();
+    assert_eq!(
+        wake_digest::prev_seq(&state, Some(&dir), "director"),
+        deliv.seq
+    );
+}

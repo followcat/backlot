@@ -22,6 +22,19 @@ fn bump_stage_touch(state: &mut StudioState, role: &str, seq: u64) {
     *entry = (*entry).max(seq);
 }
 
+fn bump_role_wake(state: &mut StudioState, role: &str, seq: u64) {
+    let entry = state.role_last_wake_seq.entry(role.to_string()).or_insert(0);
+    *entry = (*entry).max(seq);
+}
+
+fn record_executed_restart(entry: &mut RoleState, ts: u64) {
+    entry.restarts.push(ts);
+    if entry.restarts.len() > RESTART_HISTORY_MAX {
+        let excess = entry.restarts.len() - RESTART_HISTORY_MAX;
+        entry.restarts.drain(..excess);
+    }
+}
+
 fn close_prompt_advice(
     state: &mut StudioState,
     seq: u64,
@@ -310,6 +323,10 @@ pub fn apply(state: &mut StudioState, event: &Event) {
             prompt_hash,
             ..
         } => {
+            let was_lost = state
+                .roles
+                .get(role)
+                .is_some_and(|r| r.lifecycle() == RoleLifecycle::Lost);
             let entry = state.roles.entry(role.clone()).or_default();
             entry.live = true;
             entry.closed = false;
@@ -330,6 +347,11 @@ pub fn apply(state: &mut StudioState, event: &Event) {
             entry.restarted_ms = restarted.then_some(ts);
             if restarted {
                 entry.restart = None;
+                // A restart from `Lost` skips `role.closed(restarted)`, so
+                // record its execution timestamp here as well.
+                if was_lost {
+                    record_executed_restart(entry, ts);
+                }
                 // A fresh restart begins a new conversation: the id
                 // the launch minted (or none, for a post-launch
                 // runner) is the whole truth. A resumed one carries
@@ -353,6 +375,7 @@ pub fn apply(state: &mut StudioState, event: &Event) {
                     .is_some_and(|old| !crate::recast::same_identity(old, actor))
                 {
                     entry.session_id = None;
+                    entry.restart = None;
                 }
                 entry.actor = Some(actor.clone());
             }
@@ -377,6 +400,7 @@ pub fn apply(state: &mut StudioState, event: &Event) {
             }
             state.targets.insert(seq, SeqTarget::Role(role.clone()));
             bump_stage_touch(state, role, seq);
+            bump_role_wake(state, role, seq);
         }
         EventKind::RoleLost { role, .. } => {
             if let Some(entry) = state.roles.get_mut(role) {
@@ -401,11 +425,7 @@ pub fn apply(state: &mut StudioState, event: &Event) {
                 // The restart budget gate's history: only the explicit
                 // `restarted` close counts, and the reducer bounds the
                 // vec so a long-lived role cannot grow it without limit.
-                entry.restarts.push(ts);
-                if entry.restarts.len() > RESTART_HISTORY_MAX {
-                    let excess = entry.restarts.len() - RESTART_HISTORY_MAX;
-                    entry.restarts.drain(..excess);
-                }
+                record_executed_restart(entry, ts);
             } else {
                 entry.restart = None;
             }
@@ -440,6 +460,11 @@ pub fn apply(state: &mut StudioState, event: &Event) {
             {
                 cast.actor = actor.clone();
                 t.cast = t.casts.last().cloned();
+            }
+            // A recast replaces the role's identity: any pending restart
+            // request for the previous identity is superseded.
+            if let Some(entry) = state.roles.get_mut(role) {
+                entry.restart = None;
             }
             // A recast starts the role's next turn: the progress trail
             // describes the identity that left, so it goes with it.
@@ -780,6 +805,9 @@ pub fn apply(state: &mut StudioState, event: &Event) {
                     seq,
                     ts_ms: ts,
                 });
+                if matches!(s, TaskStateChange::Abandoned | TaskStateChange::TakenOver) {
+                    t.pending_supervision = None;
+                }
                 t.last_ts_ms = ts;
                 state.targets.insert(
                     seq,
@@ -830,6 +858,7 @@ pub fn apply(state: &mut StudioState, event: &Event) {
                 }
                 if let Some(role) = touched_role {
                     bump_stage_touch(state, &role, seq);
+                    bump_role_wake(state, &role, seq);
                 }
             }
             Some(SeqTarget::Report(idx)) => {
@@ -841,6 +870,7 @@ pub fn apply(state: &mut StudioState, event: &Event) {
                 }
                 if let Some(role) = touched_role {
                     bump_stage_touch(state, &role, seq);
+                    bump_role_wake(state, &role, seq);
                 }
             }
             _ => {}

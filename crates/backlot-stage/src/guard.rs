@@ -628,6 +628,60 @@ pub(crate) fn record_verdict_with_hosts(
     record_verdict_with_hosts_counted(env, cwd, command, argv, rule, disposition, hosts).map(|_| ())
 }
 
+fn machine_turn_key(env: &Env, base: &Path, role: &str) -> u64 {
+    let sig_path = crate::signals::signals_path(base, role);
+    if sig_path.is_file() {
+        let tail = crate::signals::tail(&sig_path);
+        if let Some(ts) = tail
+            .lines()
+            .rev()
+            .filter_map(|line| serde_json::from_str::<crate::signals::Signal>(line).ok())
+            .find(|s| s.event == "UserPromptSubmit")
+            .map(|s| s.ts_ms)
+            .filter(|&ts| ts > 0)
+        {
+            return ts;
+        }
+    }
+    let Some(term) = env.get("HC_TERMINAL_ID").filter(|s| !s.is_empty()) else {
+        return 0;
+    };
+    let mut hash = 0xcbf29ce484222325u64;
+    for b in term.bytes() {
+        hash ^= u64::from(b);
+        hash = hash.wrapping_mul(0x100000001b3);
+    }
+    hash
+}
+
+fn record_machine_turn_stop(
+    env: &Env,
+    command: &str,
+    argv: &[String],
+    rule: Option<&str>,
+    disposition: RefusalDisposition,
+) -> Option<String> {
+    if disposition != RefusalDisposition::Refused
+        || crate::guard_probes::is_suppressed_probe_refusal(env, argv, rule)
+    {
+        return None;
+    }
+    let role_dir = crate::guard_machine::role_dir_from_path(env);
+    let (base, role) = crate::guard_machine::machine_base_and_role(env, role_dir.as_deref())?;
+    if !base.is_dir() {
+        return None;
+    }
+    let turn_key = machine_turn_key(env, &base, &role);
+    let cmd_s = cap_command(command);
+    let count =
+        crate::guard_probes::record_turn_refusal(&base, &role, turn_key, rule, &cmd_s).ok()?;
+    if count >= crate::liveness_progress::LOOPING_THRESHOLD {
+        rule.map(String::from)
+    } else {
+        None
+    }
+}
+
 pub(crate) fn record_verdict_with_hosts_counted(
     env: &Env,
     cwd: &Path,
@@ -638,7 +692,8 @@ pub(crate) fn record_verdict_with_hosts_counted(
     hosts: &[String],
 ) -> Result<Option<String>, String> {
     if crate::guard_machine::is_machine_role(env) {
-        return crate::guard_machine::record_verdict_machine_with_hosts(
+        let local_stop = record_machine_turn_stop(env, command, argv, rule, disposition);
+        let post = crate::guard_machine::record_verdict_machine_with_hosts(
             env,
             cwd,
             command,
@@ -646,8 +701,12 @@ pub(crate) fn record_verdict_with_hosts_counted(
             rule,
             disposition,
             hosts,
-        )
-        .map(|()| None);
+        );
+        return match (post, local_stop) {
+            (Ok(()), stop) => Ok(stop),
+            (Err(_), Some(stop)) => Ok(Some(stop)),
+            (Err(e), None) => Err(e),
+        };
     }
     let Some((sdir, role_s)) = studio_role_from_env(env) else {
         return Ok(None);

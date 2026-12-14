@@ -278,6 +278,7 @@ impl Stage {
             | CardAction::Setup { .. } => unreachable!(),
             CardAction::Cast { .. } => self.cast_step(hdir, sdir, card, sstate),
             CardAction::RemoteAccess { .. } => self.remote_access_step(sdir, card, sstate),
+            CardAction::Dispute { .. } => self.dispute_step(sdir, card, sstate),
             _ => match &sstate {
                 None => Step::Fail(format!("no studio '{}'", card.action.studio())),
                 Some(s) if already_done(card, s) => Step::Done,
@@ -641,19 +642,83 @@ fn action_kind(card: &Card) -> Result<EventKind, String> {
         CardAction::RemoteAccess { .. } => Err("remote-access is handled apart".into()),
         CardAction::RepoNote { .. } => Err("repo-note is handled apart".into()),
         CardAction::HouseRule { .. } => Err("house-rule is handled apart".into()),
-        CardAction::Dispute {
-            task,
-            audit_task,
-            delivery,
-            ..
-        } => Ok(EventKind::DisputeDecided {
-            task: task.clone(),
-            audit_task: audit_task.clone(),
-            delivery: *delivery,
-            decision: backlot_model::supervise::DisputeDecision::Overrule,
-            reason: Some(format!("c{} overruled by user", card.seq)),
-        }),
+        CardAction::Dispute { .. } => Err("dispute is handled apart".into()),
     }
+}
+
+impl Stage {
+    /// Apply a `Dispute` card (`Overrule`): record `dispute.decided` and,
+    /// atomically in the same append, spawn any follow-ups the director
+    /// recorded on the accepted review being restored.
+    fn dispute_step(
+        &self,
+        sdir: &Path,
+        card: &Card,
+        sstate: Option<StudioState>,
+    ) -> Step {
+        let Some(s) = sstate else {
+            return Step::Fail(format!("no studio '{}'", card.action.studio()));
+        };
+        if already_done(card, &s) {
+            return Step::Done;
+        }
+        if let Some(reason) = hollywood::stale(&card.action, &card.base, Some(&s)) {
+            return Step::Stale(reason);
+        }
+        match append_dispute_overrule(sdir, card) {
+            Ok(()) => Step::Done,
+            Err(e) => Step::Fail(e),
+        }
+    }
+}
+
+fn append_dispute_overrule(dir: &Path, card: &Card) -> Result<(), String> {
+    let CardAction::Dispute {
+        task,
+        audit_task,
+        delivery,
+        ..
+    } = &card.action
+    else {
+        return Err("not a dispute card".into());
+    };
+    let task = task.clone();
+    let audit_task = audit_task.clone();
+    let delivery = *delivery;
+    let reason = Some(format!("c{} overruled by user", card.seq));
+    let mut keep = None;
+    store::append_many(dir, |state, seq| {
+        let mut out = vec![store::Pending {
+            event: backlot_model::NewEvent::new(
+                backlot_model::EventBy::role("user"),
+                EventKind::DisputeDecided {
+                    task: task.clone(),
+                    audit_task: audit_task.clone(),
+                    delivery,
+                    decision: backlot_model::supervise::DisputeDecision::Overrule,
+                    reason: reason.clone(),
+                },
+            ),
+            files: Vec::new(),
+        }];
+        if let Some(bt) = state.tasks.get(&task)
+            && let Some(outcome) = bt.latest_supervision.as_ref()
+            && outcome.audit_task == audit_task
+            && outcome.delivery == delivery
+        {
+            let items = crate::follow_up_spawn::director_items(bt, outcome.review_seq);
+            let create_seq = seq + out.len() as u64;
+            crate::follow_up_spawn::spawn(&mut keep, &mut out, state, bt, items, create_seq)?;
+        }
+        Ok::<_, Fail>(out)
+    })
+    .map(|_| ())
+    .map_err(|e| match e {
+        store::StoreError::Io(e) => format!("append: {e}"),
+        store::StoreError::Corrupt(c) => c.to_string(),
+        store::StoreError::Refused(r) => r.to_string(),
+        store::StoreError::Build(f) => f.message().to_string(),
+    })
 }
 
 /// Append a `by: user` event to the studio — the same validation a

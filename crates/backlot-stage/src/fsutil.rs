@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Once;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-static TMP_SEQ: AtomicU64 = AtomicU64::new(0);
+pub(crate) static TMP_SEQ: AtomicU64 = AtomicU64::new(0);
 static DIR_SYNC_UNSUPPORTED_WARNED: Once = Once::new();
 
 struct TempCleanup(Option<PathBuf>);
@@ -43,20 +43,39 @@ pub(crate) fn write_atomic_mode(dest: &Path, bytes: &[u8], mode: u32) -> io::Res
         parent
     };
     create_dir_all_synced(parent)?;
-    let n = TMP_SEQ.fetch_add(1, Ordering::Relaxed);
-    let tmp = parent.join(format!(".tmp-{}-{n}", std::process::id()));
+    let mut opts = OpenOptions::new();
+    opts.create_new(true).write(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(mode);
+    }
+    #[cfg(not(unix))]
+    let _ = mode;
+    let pid = std::process::id();
+    let (tmp, mut file) = {
+        let mut opened = None;
+        for _ in 0..64 {
+            let n = TMP_SEQ.fetch_add(1, Ordering::Relaxed);
+            let candidate = parent.join(format!(".tmp-{pid}-{n}"));
+            match opts.open(&candidate) {
+                Ok(file) => {
+                    opened = Some((candidate, file));
+                    break;
+                }
+                Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
+                Err(e) => return Err(e),
+            }
+        }
+        opened.ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::AlreadyExists,
+                "could not allocate a unique temporary file",
+            )
+        })?
+    };
     let mut guard = TempCleanup(Some(tmp.clone()));
     {
-        let mut opts = OpenOptions::new();
-        opts.create_new(true).write(true);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt;
-            opts.mode(mode);
-        }
-        #[cfg(not(unix))]
-        let _ = mode;
-        let mut file = opts.open(&tmp)?;
         #[cfg(test)]
         let partial = test_support::take_write_failure(dest);
         #[cfg(not(test))]
@@ -68,6 +87,7 @@ pub(crate) fn write_atomic_mode(dest: &Path, bytes: &[u8], mode: u32) -> io::Res
         }
         file.write_all(bytes)?;
         file.sync_all()?;
+        drop(file);
     }
     fs::rename(&tmp, dest)?;
     guard.0 = None;

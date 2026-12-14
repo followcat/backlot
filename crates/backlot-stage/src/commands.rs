@@ -1068,6 +1068,7 @@ pub(crate) fn append_verdict(
         if verdict == backlot_model::supervise::AuditVerdict::Pass
             && let Some(target) = t.audit_for.as_ref()
             && let Some(bt) = state.tasks.get(&target.task)
+            && bt.status == backlot_model::state::TaskStatus::PendingSupervision
             && bt
                 .pending_supervision
                 .as_ref()

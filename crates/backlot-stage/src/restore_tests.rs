@@ -214,3 +214,21 @@ fn a_symlink_in_the_archive_is_refused_not_skipped() {
     let out = ok(&env, &format!("studio restore {archived_name} --as user"));
     assert!(out.contains("restored"), "{out}");
 }
+
+/// M-18 regression: restoring into a base where `<base>/studios/` does not yet
+/// exist creates the parent directory before renaming the staged copy.
+#[test]
+fn restore_succeeds_when_studios_parent_directory_does_not_exist() {
+    let (scratch, env) = scratch();
+    archived_studio(&scratch, &env, "repo-shop", "acme-shop");
+    let archived_name = store::archived_studios(&scratch.dir).unwrap()[0].0.clone();
+    let studios_dir = scratch.dir.join("studios");
+    if studios_dir.exists() {
+        fs::remove_dir_all(&studios_dir).unwrap();
+    }
+    assert!(!studios_dir.exists());
+
+    let out = ok(&env, &format!("studio restore {archived_name} --as user"));
+    assert!(out.contains("restored"), "{out}");
+    assert!(store::studio_dir(&scratch.dir, "acme-shop").join("events.jsonl").is_file());
+}

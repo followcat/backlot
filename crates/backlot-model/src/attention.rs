@@ -96,14 +96,15 @@ impl AttentionClass {
 /// Interactive prompt/dialog attention reasons that may only be answered in
 /// the agent's own conversation or terminal, never cleared over `plugin.backlot.req`.
 pub fn is_prompt_reason(reason: &str) -> bool {
+    let base = reason.strip_suffix(" — needs the user").unwrap_or(reason);
     matches!(
-        reason,
+        base,
         crate::event::PERMISSION_PROMPT
             | crate::event::QUESTION
             | crate::event::FOLDER_TRUST
             | "folder trust refused"
-    ) || reason.ends_with(" prompt")
-        || reason.contains("dialog")
+    ) || base.ends_with(" prompt")
+        || base.contains("dialog")
 }
 
 #[cfg(test)]

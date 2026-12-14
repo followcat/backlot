@@ -57,7 +57,7 @@ const DROPPED_TASK: &[&str] = &[
 /// role's current shape — `progress` (its latest note), `live`,
 /// `closed`, `actor`, `session_id` — stays. The trail returns under
 /// `--full`.
-const DROPPED_ROLE: &[&str] = &["recent_progress", "losses"];
+const DROPPED_ROLE: &[&str] = &["recent_progress", "losses", "restarts"];
 
 /// The default `status --json` value for one studio: the state with
 /// bookkeeping history removed, `attention` narrowed to the open

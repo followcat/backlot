@@ -99,8 +99,19 @@ pub(crate) fn execute(
     if let Err(e) = copy_tree(&src, &staged) {
         return Err(clean_staging(e, &staged));
     }
+    if let Some(parent) = dest.parent()
+        && let Err(e) = crate::fsutil::create_dir_all_synced(parent)
+    {
+        return Err(clean_staging(
+            Fail::refused(format!("create studios directory: {e}")),
+            &staged,
+        ));
+    }
     if let Err(e) = delete_ops::rename_noreplace(&staged, &dest) {
         return Err(clean_staging(e, &staged));
+    }
+    if let Err(e) = crate::fsutil::sync_parent_dir(&dest) {
+        return Err(Fail::refused(format!("sync studios directory: {e}")));
     }
     Ok(report)
 }

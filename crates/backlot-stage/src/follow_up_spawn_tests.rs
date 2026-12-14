@@ -337,3 +337,215 @@ fn empty_unknown_and_non_low_items_are_refused_with_zero_events() {
         assert_eq!((h.len(), h.plan().is_some()), (before, false));
     }
 }
+
+/// S-03 regression: when `design_gate = required`, req v1 was signed, and a
+/// newer unsigned req v2 arrives while a v1 task with `--follow-ups` awaits
+/// supervision, abandoning its audit (or removing `[supervisor]`) completes
+/// `supervision.skipped` and spawns `t1-fu1` instead of deadlocking the pass.
+#[test]
+fn supervision_skip_spawns_v1_followups_under_unsigned_v2_design_gate() {
+    use backlot_model::design::{DesignGate, SignMode};
+    use backlot_model::event::TaskStateChange;
+
+    let (scratch, env) = cli_testkit::scratch();
+    let dir = store::studio_dir(&scratch.dir, "acme-shop");
+    fs::create_dir_all(&dir).unwrap();
+    let mut created = backlot_model::testkit::studio_kind();
+    if let EventKind::StudioCreated {
+        roles, design_gate, ..
+    } = &mut created
+    {
+        *design_gate = DesignGate::Required;
+        roles.supervisor = Some(SupervisorConfig {
+            actor: backlot_model::testkit::actor("sup"),
+            consult_cap: 2,
+            review: ReviewMode::All,
+        });
+    }
+    append(&dir, "user", created);
+    append(
+        &dir,
+        "producer",
+        EventKind::ReqVersion {
+            version: 1,
+            file: "req/v1.md".into(),
+            summary: "v1".into(),
+        },
+    );
+    append(
+        &dir,
+        "producer",
+        EventKind::DesignOpened {
+            version: 1,
+            round: 1,
+            suggest_skip: true,
+            doc_file: "design/v1.md".into(),
+            reason: None,
+        },
+    );
+    append(
+        &dir,
+        "user",
+        EventKind::DesignSigned {
+            version: 1,
+            round: 1,
+            mode: SignMode::Skipped,
+            doc_file: "design/v1.md".into(),
+            note: None,
+        },
+    );
+    append(
+        &dir,
+        "director",
+        backlot_model::testkit::task_created("t1", "feature", 1),
+    );
+    append(
+        &dir,
+        "director",
+        backlot_model::testkit::cast("t1", "actor-a", "a"),
+    );
+    append(
+        &dir,
+        "actor-t1-c1",
+        backlot_model::testkit::delivered("t1", 1, "a", 1),
+    );
+    let fu_file = cli_testkit::fixture(
+        &scratch,
+        "fu.json",
+        &serde_json::to_string(&[low("fu-1", "Polish v1 docs", "crates/a.rs")]).unwrap(),
+    );
+    cli_testkit::ok(
+        &env,
+        &format!(
+            "review --task t1 --delivery 1 --verdict accepted --conclusion good --follow-ups {fu_file} --as director"
+        ),
+    );
+    assert!(crate::supervisor_review::pass(&dir, 10_000).unwrap());
+
+    // Publish unsigned req v2 and abandon the audit task `t2`.
+    append(
+        &dir,
+        "producer",
+        EventKind::ReqVersion {
+            version: 2,
+            file: "req/v2.md".into(),
+            summary: "v2".into(),
+        },
+    );
+    append(
+        &dir,
+        "user",
+        EventKind::TaskState {
+            task: "t2".into(),
+            state: TaskStateChange::Abandoned,
+            reason: "stop audit".into(),
+        },
+    );
+
+    assert!(
+        crate::supervisor_review::pass(&dir, 20_000).unwrap(),
+        "skip_abandoned_audit must succeed under unsigned req v2"
+    );
+    let st = store::load_state(&dir).unwrap();
+    assert_eq!(st.tasks["t1"].status, TaskStatus::Accepted);
+    let fu = st.tasks.get("t1-fu1").expect("v1 follow-up must spawn");
+    assert_eq!(fu.requirement_version, 1);
+    assert_eq!(fu.priority, Priority::Low);
+}
+
+/// M-14 regression: overruling a supervision dispute via `CardAction::Dispute`
+/// atomically appends `DisputeDecided { decision: Overrule }` AND spawns any
+/// follow-ups recorded on the director's accepted review.
+#[test]
+fn dispute_overrule_card_spawns_director_follow_ups_atomically() {
+    use backlot_model::hollywood::{CardAction, CardBase, HollywoodKind};
+
+    let h = H::new(true);
+    let director_fu = h.file(
+        "d-fu.json",
+        &[low("fu-d", "Polish error message", "crates/a.rs")],
+    );
+    h.review_with("solid", Some(&director_fu));
+    h.pass();
+
+    let report = cli_testkit::fixture(&h.scratch, "cr.md", "# verdict\nFound a defect.\n");
+    let findings = cli_testkit::fixture(
+        &h.scratch,
+        "cr-findings.json",
+        "[{\"id\":\"f1\",\"summary\":\"defect\",\"severity\":\"high\",\"cause\":\"delivery_defect\",\"evidence\":{\"acceptance\":\"x\",\"code\":\"y\"}}]",
+    );
+    cli_testkit::ok(
+        &h.env,
+        &format!(
+            "verdict --task t2 --verdict changes-requested --report {report} --findings {findings} --as actor-t2-c1"
+        ),
+    );
+    cli_testkit::ok(
+        &h.env,
+        "dispute --task t1 --reason false-positive --as director",
+    );
+
+    let hdir = store::hollywood_dir(&h.scratch.dir);
+    fs::create_dir_all(&hdir).unwrap();
+    let append_hw = |role: &str, kind: HollywoodKind| {
+        store::append_hollywood(&hdir, move |_, _| {
+            Ok::<_, std::convert::Infallible>(store::HPending {
+                event: backlot_model::hollywood::NewHollywoodEvent::new(
+                    EventBy::role(role),
+                    kind,
+                ),
+                files: Vec::new(),
+            })
+        })
+        .unwrap();
+    };
+    let dispute_seq = h
+        .state()
+        .tasks["t1"]
+        .latest_supervision
+        .as_ref()
+        .and_then(|o| o.dispute_seq)
+        .unwrap();
+    append_hw(
+        "stage",
+        HollywoodKind::CardProposed {
+            action: CardAction::Dispute {
+                studio: "acme-shop".into(),
+                task: "t1".into(),
+                delivery: 1,
+                audit_task: "t2".into(),
+                range: "a..b".into(),
+                reason: "false-positive".into(),
+                findings: Vec::new(),
+                source_seq: dispute_seq,
+            },
+            why: "false-positive".into(),
+            base: CardBase::DisputePending {
+                studio: "acme-shop".into(),
+                task: "t1".into(),
+                delivery: 1,
+                audit_task: "t2".into(),
+            },
+        },
+    );
+    append_hw("user", HollywoodKind::CardApplied { card: 1 });
+
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap()
+        .block_on(async {
+            let mut stage = crate::daemon_tests::stage().await;
+            stage.base = h.scratch.dir.to_path_buf();
+            stage.hcards(&hdir).unwrap();
+        });
+
+    let st = h.state();
+    assert_eq!(st.tasks["t1"].status, TaskStatus::Accepted);
+    let fu = st
+        .tasks
+        .get("t1-fu1")
+        .expect("Overrule dispute card must spawn director follow-up t1-fu1");
+    assert_eq!(fu.priority, Priority::Low);
+    assert_eq!(fu.follow_up_for.as_deref(), Some("t1"));
+}

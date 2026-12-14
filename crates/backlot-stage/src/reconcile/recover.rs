@@ -3,15 +3,15 @@
 //! guard caps a crash loop — losses inside the window count, and
 //! the third one stops the resume and raises the attention instead.
 //! The loss times live in `RoleState`, so a stage restart keeps
-//! the count. The restart guard mirrors it: the restarts in
-//! `state.restarts` count, and the third one holds the pending
-//! restart back with one `restart capped` until an older restart
-//! leaves the window (#465).
+//! the count. The restart guard mirrors it: executed restarts in
+//! `RoleState.restarts` count, and once `RESTART_MAX` have run in the
+//! window the next pending restart is held back with one
+//! `restart capped` until an older restart leaves the window (#465).
 
 use std::collections::BTreeSet;
 
 use backlot_model::event::{CANNOT_RESUME, RECOVERED};
-use backlot_model::state::{RestartRecord, RoleLifecycle, RoleState, StudioState};
+use backlot_model::state::{RoleLifecycle, RoleState, StudioState};
 
 use crate::reasons::RESTART_CAPPED;
 
@@ -53,9 +53,10 @@ pub fn lost_step(role: &RoleState, now_ms: u64) -> Lost {
 /// restart guard — the loss guard's ten-minute shape.
 pub const RESTART_WINDOW_MS: u64 = LOSS_WINDOW_MS;
 
-/// A role with this many restart requests inside the window is
-/// held back with one `restart capped` attention; the request stays
-/// owed and lands once an older restart leaves the window.
+/// A role with this many executed restarts inside the window holds
+/// the next pending restart back with one `restart capped` attention;
+/// the request stays owed and lands once an older restart leaves the
+/// window.
 pub const RESTART_MAX: usize = LOSS_MAX;
 
 /// What a pending `role.restart` gets this pass.
@@ -67,13 +68,16 @@ pub enum Restart {
     Capped(String),
 }
 
-/// The restart guard: restarts of `role` inside
-/// [`RESTART_WINDOW_MS`] count, and [`RESTART_MAX`] or more hold the
-/// next restart back with a detail mirroring the loss guard's.
-pub fn restart_step(restarts: &[RestartRecord], role: &str, now_ms: u64) -> Restart {
-    let recent = restarts
+/// The restart guard: executed restarts of `role` (`RoleState.restarts`)
+/// inside [`RESTART_WINDOW_MS`] count, and [`RESTART_MAX`] or more hold
+/// the next pending restart back with a detail mirroring the loss
+/// guard's. Retrying while capped adds no executed restart and never
+/// extends the lockout window.
+pub fn restart_step(role: &RoleState, now_ms: u64) -> Restart {
+    let recent = role
+        .restarts
         .iter()
-        .filter(|r| r.role == role && now_ms.saturating_sub(r.ts_ms) <= RESTART_WINDOW_MS)
+        .filter(|ts| now_ms.saturating_sub(**ts) <= RESTART_WINDOW_MS)
         .count();
     if recent < RESTART_MAX {
         Restart::Go
@@ -153,11 +157,14 @@ pub fn closed_records(
 
 /// `role.lost` plus a `role lost` clear for every open attention of
 /// the role — the prompt or stall it named is gone with the
-/// terminal, in the same pass. `cleared` keeps a seq from clearing
-/// twice in one pass.
+/// terminal, in the same pass. `keep` names one reason to preserve
+/// across `Live -> Lost` (such as an open `restart capped` attention,
+/// which stays owed while the role is lost). `cleared` keeps a seq
+/// from clearing twice in one pass.
 pub fn lost_records(
     state: &StudioState,
     key: &str,
+    keep: Option<&str>,
     records: &mut Vec<Action>,
     cleared: &mut BTreeSet<u64>,
 ) {
@@ -165,7 +172,10 @@ pub fn lost_records(
         role: key.into(),
         reason: "terminal gone".into(),
     });
-    for a in state.open_attention().filter(|a| a.role == key) {
+    for a in state
+        .open_attention()
+        .filter(|a| a.role == key && Some(a.reason.as_str()) != keep)
+    {
         if cleared.insert(a.seq) {
             records.push(Action::ClearAttention {
                 target: a.seq,
@@ -219,8 +229,8 @@ pub fn lost_actions(
 
 /// The clear an open launch, resume, or prep refusal owes this pass: once a
 /// role is live again any open launch-refusal attention clears with `role live`;
-/// while it is lost/unwanted an open `cannot resume` clears with `no longer
-/// wanted`. `cleared` keeps a seq from clearing twice in one pass.
+/// while it is lost/unwanted any open launch-refusal attention clears with
+/// `no longer wanted`. `cleared` keeps a seq from clearing twice in one pass.
 pub fn cannot_resume_clear(
     key: &str,
     role: &RoleState,
@@ -232,19 +242,37 @@ pub fn cannot_resume_clear(
     let Some(reason) = cannot_resume_done(role, wanted) else {
         return;
     };
-    let is_live = role.lifecycle() == RoleLifecycle::Live;
-    for a in state.open_attention().filter(|a| {
-        a.role == key
-            && if is_live {
-                crate::reasons::is_launch_refusal(&a.reason)
-            } else {
-                a.reason == CANNOT_RESUME
-            }
-    }) {
+    for a in state
+        .open_attention()
+        .filter(|a| a.role == key && crate::reasons::is_launch_refusal(&a.reason))
+    {
         if cleared.insert(a.seq) {
             records.push(Action::ClearAttention {
                 target: a.seq,
                 reason: reason.into(),
+            });
+        }
+    }
+}
+
+/// Clear any open launch-refusal attention for a role that never entered
+/// `state.roles` (its very first launch was refused) once it is no longer
+/// wanted.
+pub fn unwanted_launch_refusal_clear(
+    state: &StudioState,
+    wanted_keys: &BTreeSet<&str>,
+    records: &mut Vec<Action>,
+    cleared: &mut BTreeSet<u64>,
+) {
+    for a in state.open_attention().filter(|a| {
+        crate::reasons::is_launch_refusal(&a.reason)
+            && !state.roles.contains_key(&a.role)
+            && !wanted_keys.contains(a.role.as_str())
+    }) {
+        if cleared.insert(a.seq) {
+            records.push(Action::ClearAttention {
+                target: a.seq,
+                reason: "no longer wanted".into(),
             });
         }
     }

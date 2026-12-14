@@ -559,7 +559,7 @@ pub async fn execute_action(
             hosts,
         } => {
             let task = request_task(role, task, env);
-            crate::guard::record_verdict_to_dir(
+            let stop_rule = crate::guard::record_verdict_to_dir_counted(
                 dir,
                 role.to_string(),
                 task,
@@ -573,7 +573,10 @@ pub async fn execute_action(
                 &hosts,
             )
             .map_err(Fail::refused)?;
-            Ok("recorded".into())
+            Ok(match stop_rule {
+                Some(rule) => format!("stop:{rule}"),
+                None => "recorded".into(),
+            })
         }
         RoleAction::AskRun {
             argv,

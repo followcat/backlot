@@ -6,7 +6,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use backlot_model::event::{ActorIdentity, CANNOT_RESUME, PARKED, RESTARTED};
+use backlot_model::event::{ActorIdentity, PARKED, RESTARTED};
 use backlot_model::state::{RoleLifecycle, StudioState};
 
 use crate::reasons::RESTART_CAPPED;
@@ -225,11 +225,11 @@ fn moved(state: &StudioState, role: &backlot_model::state::RoleState, want: &Sta
 }
 
 /// The `restart capped` detail for a role whose pending restart is
-/// at the guard; `None` while an older restart is still outside the
-/// window. The count is `state.restarts`, so a stage restart keeps
-/// it.
-fn capped_restart(state: &StudioState, role: &str, now_ms: u64) -> Option<String> {
-    match recover::restart_step(&state.restarts, role, now_ms) {
+/// at the guard; `None` while fewer than `RESTART_MAX` executed restarts
+/// sit inside the window. The count is `RoleState.restarts`, so a stage
+/// restart keeps it and retrying while capped cannot extend the window.
+fn capped_restart(role: &backlot_model::state::RoleState, now_ms: u64) -> Option<String> {
+    match recover::restart_step(role, now_ms) {
         recover::Restart::Go => None,
         recover::Restart::Capped(detail) => Some(detail),
     }
@@ -288,12 +288,12 @@ pub fn reconcile(
                             .find(|w| w.role == *key)
                             .expect("a wanted key has a Start");
                         let capped = if r.restart.is_some() {
-                            capped_restart(state, key, now_ms)
+                            capped_restart(r, now_ms)
                         } else {
                             None
                         };
                         let recast = moved(state, r, want);
-                        if r.restart.is_some() && !(capped.is_some() && recast) {
+                        if r.restart.is_some() && !recast {
                             if let Some(detail) = capped {
                                 // At the restart cap the stage leaves
                                 // the role live and keeps the request
@@ -303,14 +303,22 @@ pub fn reconcile(
                                 // the request lands once an older
                                 // restart leaves the window. A
                                 // terminal already gone is still a
-                                // loss, recorded as ever.
+                                // loss, recorded as ever, while keeping
+                                // any open `restart capped` attention so
+                                // it does not flicker across `Live -> Lost`.
                                 records.push(Action::Attention {
                                     role: key.clone(),
                                     reason: RESTART_CAPPED.into(),
                                     detail,
                                 });
                                 if term.is_none() {
-                                    recover::lost_records(state, key, &mut records, &mut cleared);
+                                    recover::lost_records(
+                                        state,
+                                        key,
+                                        Some(RESTART_CAPPED),
+                                        &mut records,
+                                        &mut cleared,
+                                    );
                                 }
                             } else if let Some(address) = term {
                                 // A restart stops the old terminal on
@@ -334,7 +342,7 @@ pub fn reconcile(
                                     reason: RESTARTED.into(),
                                 });
                             } else {
-                                recover::lost_records(state, key, &mut records, &mut cleared);
+                                recover::lost_records(state, key, None, &mut records, &mut cleared);
                             }
                         } else if recast {
                             // A recast: close the old terminal on
@@ -361,10 +369,10 @@ pub fn reconcile(
                                     reason: "recast".into(),
                                 });
                             } else {
-                                recover::lost_records(state, key, &mut records, &mut cleared);
+                                recover::lost_records(state, key, None, &mut records, &mut cleared);
                             }
                         } else if term.is_none() {
-                            recover::lost_records(state, key, &mut records, &mut cleared);
+                            recover::lost_records(state, key, None, &mut records, &mut cleared);
                         }
                     } else if let Some(address) = term {
                         // The prompt or stall an open attention
@@ -387,7 +395,7 @@ pub fn reconcile(
                     } else {
                         // Undesired but recorded live with the terminal
                         // already gone — a loss, not a stop.
-                        recover::lost_records(state, key, &mut records, &mut cleared);
+                        recover::lost_records(state, key, None, &mut records, &mut cleared);
                     }
                 }
                 RoleLifecycle::Closed => {
@@ -407,13 +415,10 @@ pub fn reconcile(
                     // An open attention left on an already-closed
                     // role — an older ledger's orphan, or a raise
                     // that raced the close — is dead weight the
-                    // same way (S12f). A pending restart is the
-                    // exception: the gate's `cannot resume` names
-                    // the restart budget, not the terminal that
-                    // closed, so it stays open until the relaunch
-                    // clears it `role live`.
-                    let keep = r.restart.is_some().then_some(CANNOT_RESUME);
-                    recover::closed_records(state, key, keep, &mut records, &mut cleared);
+                    // same way (S12f). The restart cap gates `Live`
+                    // and `Lost` transitions, so a `Closed` role
+                    // never keeps a stale attention open.
+                    recover::closed_records(state, key, None, &mut records, &mut cleared);
                 }
                 // A wanted lost role comes back into its recorded
                 // session; without one — or once the loss guard trips —
@@ -429,12 +434,12 @@ pub fn reconcile(
                             .find(|w| w.role == *key)
                             .expect("a wanted key has a Start");
                         let capped = if r.restart.is_some() {
-                            capped_restart(state, key, now_ms)
+                            capped_restart(r, now_ms)
                         } else {
                             None
                         };
                         let recast = moved(state, r, want);
-                        if r.restart.is_some() && !(capped.is_some() && recast) {
+                        if r.restart.is_some() && !recast {
                             if let Some(detail) = capped {
                                 // At the restart cap the role waits
                                 // with the request owed and one
@@ -538,6 +543,11 @@ pub fn reconcile(
             &mut cleared,
         );
     }
+
+    // A role whose very first launch was refused never entered
+    // `state.roles`; once it is no longer wanted, clear its open
+    // launch-refusal attention.
+    recover::unwanted_launch_refusal_clear(state, &wanted_keys, &mut records, &mut cleared);
 
     // Desired roles.
     for want in wanted {

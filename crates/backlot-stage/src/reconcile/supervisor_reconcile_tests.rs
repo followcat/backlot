@@ -98,6 +98,21 @@ fn started_with(seq: u64, session: Option<&str>) -> Event {
     )
 }
 
+fn delivered(seq: u64, target: u64) -> Event {
+    ev(seq, "stage", EventKind::MessageDelivered { target })
+}
+
+fn dropped(seq: u64, target: u64) -> Event {
+    ev(
+        seq,
+        "stage",
+        EventKind::MessageDropped {
+            target,
+            reason: "stale".into(),
+        },
+    )
+}
+
 fn closed(seq: u64) -> Event {
     ev(
         seq,
@@ -105,6 +120,17 @@ fn closed(seq: u64) -> Event {
         EventKind::RoleClosed {
             role: "supervisor".into(),
             reason: Some("no longer desired".into()),
+        },
+    )
+}
+
+fn closed_restarted(seq: u64) -> Event {
+    ev(
+        seq,
+        "stage",
+        EventKind::RoleClosed {
+            role: "supervisor".into(),
+            reason: Some(RESTARTED.into()),
         },
     )
 }
@@ -142,13 +168,14 @@ fn the_first_consult_of_a_thread_starts_fresh() {
 fn a_same_task_consult_inside_the_window_resumes() {
     let events = [
         ev(1, "user", studio_with_supervisor()),
-        started(2),
-        closed(3),
-        consult(4, "actor-t1-c1"),
-        answer(5, 4, "actor-t1-c1"),
-        consult(6, "actor-t1-c1"),
+        consult(2, "actor-t1-c1"),
+        started(3),
+        delivered(4, 2),
+        answer(5, 2, "actor-t1-c1"),
+        closed(6),
+        consult(7, "actor-t1-c1"),
     ];
-    let at = 4_000 + CONSULT_RESUME_WINDOW_MS;
+    let at = 2_000 + CONSULT_RESUME_WINDOW_MS;
     let start = supervisor_start(&events, at);
     assert_eq!(
         start.resume.as_ref().map(|r| r.session.as_str()),
@@ -160,23 +187,24 @@ fn a_same_task_consult_inside_the_window_resumes() {
 
 /// The current consult is the newest one still owed, not a newer
 /// consult that was already answered: the owed one resumes on its
-/// own thread's clock.
+/// own thread's clock when the closed session last handled that task.
 #[test]
 fn the_current_consult_is_the_newest_owed_one() {
     let events = [
         ev(1, "user", studio_with_supervisor()),
-        started(2),
-        closed(3),
-        consult(4, "actor-t1-c1"),
-        answer(5, 4, "actor-t1-c1"),
-        consult(6, "actor-t1-c1"),
+        consult(2, "actor-t1-c1"),
+        started(3),
+        delivered(4, 2),
+        answer(5, 2, "actor-t1-c1"),
+        closed(6),
+        consult(7, "actor-t1-c1"),
         consult(8, "actor-t2-c1"),
-        answer(9, 8, "actor-t2-c1"),
+        dropped(9, 8),
     ];
-    // #8 is answered but #6 (t1) is still owed; #4 is the same task's
-    // previous consult, well inside the window.
+    // #8 is dropped, #7 (t1) is still owed; #2 (delivered before close) is the
+    // same task's previous consult, well inside the window.
     assert_eq!(
-        resumed_session(&events, 4_000 + 60_000).as_deref(),
+        resumed_session(&events, 2_000 + 60_000).as_deref(),
         Some("ses-sup")
     );
 }
@@ -186,13 +214,17 @@ fn the_current_consult_is_the_newest_owed_one() {
 fn a_stage_consult_on_the_same_task_inside_the_window_resumes() {
     let events = [
         ev(1, "user", studio_with_supervisor()),
-        started(2),
-        closed(3),
-        stage_consult(4, "actor-t1-c1"),
+        stage_consult(2, "actor-t1-c1"),
+        started(3),
+        delivered(4, 2),
+        answer(5, 2, "actor-t1-c1"),
         stage_consult(6, "actor-t2-c1"),
-        stage_consult(8, "actor-t2-c1"),
+        delivered(7, 6),
+        answer(8, 6, "actor-t2-c1"),
+        closed(9),
+        stage_consult(10, "actor-t2-c1"),
     ];
-    // The newest earlier consult is #6 (t2), so #8 continues t2.
+    // The newest delivered consult before close is #6 (t2), so #10 continues t2.
     assert_eq!(
         resumed_session(&events, 6_000 + 60_000).as_deref(),
         Some("ses-sup")
@@ -205,14 +237,15 @@ fn a_stage_consult_on_the_same_task_inside_the_window_resumes() {
 fn a_same_task_consult_past_the_window_starts_fresh() {
     let events = [
         ev(1, "user", studio_with_supervisor()),
-        started(2),
-        closed(3),
-        consult(4, "actor-t1-c1"),
-        answer(5, 4, "actor-t1-c1"),
-        consult(6, "actor-t1-c1"),
+        consult(2, "actor-t1-c1"),
+        started(3),
+        delivered(4, 2),
+        answer(5, 2, "actor-t1-c1"),
+        closed(6),
+        consult(7, "actor-t1-c1"),
     ];
     assert_eq!(
-        resumed_session(&events, 4_000 + CONSULT_RESUME_WINDOW_MS + 1),
+        resumed_session(&events, 2_000 + CONSULT_RESUME_WINDOW_MS + 1),
         None
     );
 }
@@ -223,13 +256,14 @@ fn a_same_task_consult_past_the_window_starts_fresh() {
 fn a_consult_for_another_task_starts_fresh() {
     let events = [
         ev(1, "user", studio_with_supervisor()),
-        started(2),
-        closed(3),
-        consult(4, "actor-t1-c1"),
-        answer(5, 4, "actor-t1-c1"),
-        consult(6, "actor-t2-c1"),
+        consult(2, "actor-t1-c1"),
+        started(3),
+        delivered(4, 2),
+        answer(5, 2, "actor-t1-c1"),
+        closed(6),
+        consult(7, "actor-t2-c1"),
     ];
-    assert_eq!(resumed_session(&events, 6_000), None);
+    assert_eq!(resumed_session(&events, 7_000), None);
 }
 
 /// A task-less consult never chains: a director consult starts fresh
@@ -238,13 +272,14 @@ fn a_consult_for_another_task_starts_fresh() {
 fn a_task_less_consult_starts_fresh() {
     let events = [
         ev(1, "user", studio_with_supervisor()),
-        started(2),
-        closed(3),
-        consult(4, "director"),
-        answer(5, 4, "director"),
-        consult(6, "director"),
+        consult(2, "director"),
+        started(3),
+        delivered(4, 2),
+        answer(5, 2, "director"),
+        closed(6),
+        consult(7, "director"),
     ];
-    assert_eq!(resumed_session(&events, 6_000), None);
+    assert_eq!(resumed_session(&events, 7_000), None);
 }
 
 /// A task-less consult never chains into an actor's thread: one `None`
@@ -253,13 +288,14 @@ fn a_task_less_consult_starts_fresh() {
 fn an_actor_consult_after_a_director_consult_starts_fresh() {
     let events = [
         ev(1, "user", studio_with_supervisor()),
-        started(2),
-        closed(3),
-        consult(4, "director"),
-        answer(5, 4, "director"),
-        consult(6, "actor-t1-c1"),
+        consult(2, "director"),
+        started(3),
+        delivered(4, 2),
+        answer(5, 2, "director"),
+        closed(6),
+        consult(7, "actor-t1-c1"),
     ];
-    assert_eq!(resumed_session(&events, 6_000), None);
+    assert_eq!(resumed_session(&events, 7_000), None);
 }
 
 /// A recast changes the wanted identity, so the same-task consult
@@ -269,11 +305,13 @@ fn an_actor_consult_after_a_director_consult_starts_fresh() {
 fn a_recast_supervisor_starts_fresh_instead_of_inheriting_context() {
     let events = [
         ev(1, "user", studio_with_supervisor()),
-        started(2),
-        closed(3),
-        consult(4, "actor-t1-c1"),
+        consult(2, "actor-t1-c1"),
+        started(3),
+        delivered(4, 2),
+        answer(5, 2, "actor-t1-c1"),
+        closed(6),
         ev(
-            5,
+            7,
             "user",
             EventKind::RoleRecast {
                 role: "supervisor".into(),
@@ -282,9 +320,9 @@ fn a_recast_supervisor_starts_fresh_instead_of_inheriting_context() {
                 card: None,
             },
         ),
-        consult(6, "actor-t1-c1"),
+        consult(8, "actor-t1-c1"),
     ];
-    assert_eq!(resumed_session(&events, 4_000 + 60_000), None);
+    assert_eq!(resumed_session(&events, 2_000 + 60_000), None);
 }
 
 /// No recorded session leaves nothing to resume, even inside the same
@@ -293,11 +331,95 @@ fn a_recast_supervisor_starts_fresh_instead_of_inheriting_context() {
 fn a_supervisor_with_no_recorded_session_starts_fresh() {
     let events = [
         ev(1, "user", studio_with_supervisor()),
-        started_with(2, None),
-        closed(3),
-        consult(4, "actor-t1-c1"),
-        answer(5, 4, "actor-t1-c1"),
-        consult(6, "actor-t1-c1"),
+        consult(2, "actor-t1-c1"),
+        started_with(3, None),
+        delivered(4, 2),
+        answer(5, 2, "actor-t1-c1"),
+        closed(6),
+        consult(7, "actor-t1-c1"),
     ];
-    assert_eq!(resumed_session(&events, 4_000 + 60_000), None);
+    assert_eq!(resumed_session(&events, 2_000 + 60_000), None);
+}
+
+/// S-01 regression: a `--fresh` restart on the supervisor must never fall
+/// through to `consult::resume` and resume the abandoned consult session.
+#[test]
+fn fresh_restart_on_supervisor_never_resumes_consult_session() {
+    let events = [
+        ev(1, "user", studio_with_supervisor()),
+        consult(2, "actor-t1-c1"),
+        started(3),
+        delivered(4, 2),
+        answer(5, 2, "actor-t1-c1"),
+        consult(6, "actor-t1-c1"),
+        ev(
+            7,
+            "user",
+            EventKind::RoleRestart {
+                role: "supervisor".into(),
+                fresh: true,
+                reason: Some("stuck".into()),
+            },
+        ),
+        closed_restarted(8),
+    ];
+    assert_eq!(
+        resumed_session(&events, 8_000 + 1_000),
+        None,
+        "a fresh restart must start a new session instead of looping on consult::resume"
+    );
+}
+
+/// H-22 regression: a burst of two undelivered consults for t1 after the
+/// supervisor closed from t2 must start fresh, never chain t2's session.
+#[test]
+fn undelivered_burst_for_another_task_never_chains_closed_session() {
+    let events = [
+        ev(1, "user", studio_with_supervisor()),
+        consult(2, "actor-t2-c1"),
+        started(3),
+        delivered(4, 2),
+        answer(5, 2, "actor-t2-c1"),
+        closed(6),
+        consult(7, "actor-t1-c1"),
+        consult(8, "actor-t1-c1"),
+    ];
+    assert_eq!(resumed_session(&events, 9_000), None);
+}
+
+/// H-22 regression: a dropped consult for t1 followed by a new consult for t1
+/// after the supervisor closed from t2 must start fresh.
+#[test]
+fn dropped_consult_never_chains_closed_session() {
+    let events = [
+        ev(1, "user", studio_with_supervisor()),
+        consult(2, "actor-t2-c1"),
+        started(3),
+        delivered(4, 2),
+        answer(5, 2, "actor-t2-c1"),
+        closed(6),
+        consult(7, "actor-t1-c1"),
+        dropped(8, 7),
+        consult(9, "actor-t1-c1"),
+    ];
+    assert_eq!(resumed_session(&events, 10_000), None);
+}
+
+/// H-22 regression: an intervening delivered consult for another task breaks
+/// the thread even when an older owed consult for t1 remains unanswered.
+#[test]
+fn intervening_delivered_consult_for_another_task_breaks_thread() {
+    let events = [
+        ev(1, "user", studio_with_supervisor()),
+        consult(2, "actor-t1-c1"),
+        started(3),
+        delivered(4, 2),
+        answer(5, 2, "actor-t1-c1"),
+        consult(6, "actor-t1-c1"), // still owed, never delivered
+        consult(7, "actor-t2-c1"),
+        delivered(8, 7),
+        answer(9, 7, "actor-t2-c1"),
+        closed(10),
+    ];
+    assert_eq!(resumed_session(&events, 11_000), None);
 }

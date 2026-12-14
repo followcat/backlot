@@ -2888,3 +2888,88 @@ fn audit_brief_caps_the_builder_report_and_keeps_director_prose_out() {
         "director conclusion leaked: {brief}"
     );
 }
+
+/// M-16 regression: when task IDs have gaps (e.g. `t1` and `t3`, skipping `t2`),
+/// `start_audit` allocates the next unused `t<n>` (`t4`, `t5`, ...) without
+/// colliding on `TaskExists`, and each audit's acceptance brief header matches
+/// its actual allocated audit task ID even when multiple audits spawn in one pass.
+#[test]
+fn start_audit_avoids_task_id_collision_and_matches_brief_header() {
+    use backlot_model::event::{SupervisorConfig, Verdict};
+    use backlot_model::state::TaskStatus;
+    use backlot_model::supervise::ReviewMode;
+    use backlot_model::testkit::{actor, cast, delivered, studio_kind, task_created};
+
+    let (sc, env) = scratch();
+    let sdir = store::studio_dir(&sc.dir, "acme-shop");
+    fs::create_dir_all(&sdir).unwrap();
+
+    let mut created = studio_kind();
+    if let EventKind::StudioCreated { roles, .. } = &mut created {
+        roles.supervisor = Some(SupervisorConfig {
+            actor: actor("sup"),
+            consult_cap: 2,
+            review: ReviewMode::All,
+        });
+    }
+    let add = |role: &str, kind: EventKind| {
+        store::append(&sdir, move |_, _| {
+            Ok::<_, std::convert::Infallible>(store::Pending {
+                event: backlot_model::NewEvent::new(backlot_model::EventBy::role(role), kind),
+                files: Vec::new(),
+            })
+        })
+        .unwrap();
+    };
+    add("user", created);
+    add(
+        "producer",
+        EventKind::ReqVersion {
+            version: 1,
+            file: "req/v1.md".into(),
+            summary: "v1".into(),
+        },
+    );
+    // Deliberately create `t1` and `t3` (gap at `t2`), so `tasks.len() + 1 == 3`
+    // would collide with existing `t3` without a collision loop.
+    for id in ["t1", "t3"] {
+        add("director", task_created(id, "feature", 1));
+        add("director", cast(id, "actor-a", "a"));
+        add(
+            &format!("actor-{id}-c1"),
+            delivered(id, 1, "a", 1),
+        );
+        ok(
+            &env,
+            &format!("review --task {id} --delivery 1 --verdict accepted --conclusion ok --as director"),
+        );
+    }
+
+    assert!(crate::supervisor_review::pass(&sdir, 10_000).unwrap());
+    let st = store::load_state(&sdir).unwrap();
+    assert_eq!(st.tasks["t1"].status, TaskStatus::PendingSupervision);
+    assert_eq!(st.tasks["t3"].status, TaskStatus::PendingSupervision);
+    let a1 = st.tasks["t1"]
+        .pending_supervision
+        .as_ref()
+        .and_then(|p| p.audit_task.as_deref())
+        .expect("t1 audit spawned");
+    let a3 = st.tasks["t3"]
+        .pending_supervision
+        .as_ref()
+        .and_then(|p| p.audit_task.as_deref())
+        .expect("t3 audit spawned");
+    assert_ne!(a1, a3);
+    assert_ne!(a1, "t3");
+    assert_ne!(a3, "t3");
+    assert!(matches!(a1, "t4" | "t5"), "got {a1}");
+    assert!(matches!(a3, "t4" | "t5"), "got {a3}");
+    for audit_id in [a1, a3] {
+        let brief = fs::read_to_string(sdir.join(&st.tasks[audit_id].acceptance)).unwrap();
+        assert!(
+            brief.starts_with(&format!("# Supervision audit {audit_id}:")),
+            "brief header must match allocated id {audit_id}: {brief}"
+        );
+    }
+    let _ = Verdict::Accepted;
+}

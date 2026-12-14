@@ -96,11 +96,25 @@ impl Stage {
                 session
             }
         };
+        let sig = signals::last_non_notification(&tail, &session);
         let cwd = self
             .role_cwd
             .borrow()
             .get(&pair)
+            .filter(|s| !s.is_empty())
             .cloned()
+            .or_else(|| {
+                sig.as_ref()
+                    .and_then(|s| s.cwd.clone())
+                    .filter(|s| !s.is_empty())
+            })
+            .or_else(|| {
+                state.studio.as_ref().map(|cfg| {
+                    crate::workareas::role_dir(dir, &cfg.repo, role, cfg.no_git)
+                        .to_string_lossy()
+                        .into_owned()
+                })
+            })
             .unwrap_or_default();
         let model = actor.model.as_str();
         if actor.runner == "agy" {
@@ -116,17 +130,56 @@ impl Stage {
             );
         }
         let path = usage_readers::usage_path(dir, role);
-        let Some(sig) = signals::last_non_notification(&tail, &session) else {
+        let Some(sig) = sig else {
             // No signal at all for this session: a hookless or lost role.
-            // Live roles anchor to their start (a stage restart must not
-            // re-count a turn captured before it); a finished role skips any
-            // record already flushed for this session.
+            // When the transcript carries its own turn timestamp (`turn_ts_ms`),
+            // `append_turn_usage` is already turn-stable and idempotent across
+            // idle resumes and subsequent turns (matching `agy`).
+            let cur = usage_readers::read_turn_usage(&actor.runner, home, &cwd, &session, model);
+            if let Some(ref cur) = cur {
+                if cur.turn_ts_ms.is_some() {
+                    return usage_readers::append_turn_usage(
+                        dir,
+                        role,
+                        &actor.runner,
+                        home,
+                        &cwd,
+                        &session,
+                        model,
+                        now_ms,
+                    );
+                }
+            } else {
+                return false;
+            }
+            // Timestamp-less transcript: live roles anchor to their start (a
+            // stage restart must not re-count a turn captured before it); a
+            // finished role skips any record already flushed for this session.
             let cutoff = match entry.lifecycle() {
                 RoleLifecycle::Live => Some(entry.since_ms),
                 RoleLifecycle::Lost | RoleLifecycle::Closed => None,
             };
             if usage_readers::has_record_since(&path, &session, cutoff) {
                 return true;
+            }
+            // Idle resume guard (M-15): on a timestamp-less transcript, if this
+            // session already flushed a turn before `entry.since_ms` with
+            // identical counts, do not double-count it on a second close.
+            if entry.lifecycle() == RoleLifecycle::Live
+                && let Some(prev) = usage_readers::stream_usage_file(&path, None)
+                    .and_then(|rows| rows.into_iter().rev().find(|r| r.session == session))
+                && let Some(cur) = cur
+            {
+                let cur_model = cur.model.as_deref().unwrap_or(model);
+                if prev.model == cur_model
+                    && prev.input_tokens == cur.input_tokens
+                    && prev.output_tokens == cur.output_tokens
+                    && prev.cache_read_tokens == cur.cache_read_tokens
+                    && prev.cache_write_tokens == cur.cache_write_tokens
+                    && prev.llm_calls == cur.llm_calls
+                {
+                    return true;
+                }
             }
             return usage_readers::append_turn_usage(
                 dir,

@@ -301,6 +301,10 @@ fn dropped_fields_are_absent_by_default_and_present_with_full() {
             role.get("losses").is_none(),
             "default role {key} kept losses"
         );
+        assert!(
+            role.get("restarts").is_none(),
+            "default role {key} kept restarts"
+        );
         assert!(role.get("live").is_some(), "default role {key} lost live");
         assert!(
             role.get("progress").is_some(),
