@@ -280,6 +280,17 @@ fn handle_role_mode(
     ) {
         return code;
     }
+    // A readonly or audit role must still be able to record its protocol
+    // calls: an audit that cannot submit its verdict cannot finish. The
+    // helper accepts exactly one `backlot <verb>` segment (a narrow verb
+    // allowlist, optional leading `cd`, optional `echo |`) and refuses any
+    // file write, second command or substitution.
+    if (effective_ro || info.is_audit)
+        && role_verified
+        && crate::readonly_cmd::backlot_protocol_verb(cmd).is_some()
+    {
+        return allow_with_log(runner, args, cmd, eff_cwd, ts_ms, stdout);
+    }
     if effective_ro
         || !role_verified
         || info.is_audit

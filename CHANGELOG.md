@@ -10,6 +10,12 @@ records backlot's own releases; for the hc-tui releases selectively merged in
 
 ## Unreleased
 
+## 0.6.65 — 2026-12-15
+
+### Fixed
+
+- Let a readonly or audit role record its own protocol calls: the pi pre-tool hook now allows exactly one `backlot verdict|block|progress|tell|report|msg|ask` segment (optional leading `cd`, optional `echo |`, heredoc stdin), while file writes, a second command, backgrounding and substitutions stay refused. Supervision audits cast with `permission_profile = readonly` could not submit a verdict at all before this.
+
 ## 0.6.64 — 2026-12-14
 
 ### Fixed
