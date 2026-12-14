@@ -10,6 +10,17 @@ records backlot's own releases; for the hc-tui releases selectively merged in
 
 ## Unreleased
 
+## 0.6.62 — 2026-12-14
+
+### Added
+
+- Add numeric per-turn usage capture for `pi` (`roles/<role>/pi-sessions/*.jsonl`) on turn settlement (`Work::Waiting`, fingerprint-throttled) and role close/exit, plus read-only historical fallback in `backlot metrics` deduplicated by `(ts_ms, session)`.
+
+### Fixed
+
+- Fix `metrics` coalesced wake accounting (`metrics_wakes`): fold same-role `MessageDelivered` settle bursts (adjacent gap <= 500 ms with messages queued before the batch started) into one `CoalescedDigest` wake reporting the true `coalesced_events` count, and ignore duplicate `MessageDelivered` crash-retry entries.
+- Fix `devin` close-time usage loss (`usage_devin_db`): fall back to indexed read-only SQLite `json_extract` queries on `~/.local/share/devin/cli/sessions.db` (following `sessions.main_chain_id`, with `sqlite3` -> `python3` fallback) whenever `transcripts/<session>.json` is missing or stale on mid-turn closes.
+
 ## 0.6.61 — 2026-12-14
 
 ### Security
