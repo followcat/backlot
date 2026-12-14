@@ -53,13 +53,18 @@ fn target(dir: &Path, runner: &str, seq: u64) -> Option<Target> {
     crate::runners::prompt_detail(runner, &screen).map(Target::Shell)
 }
 
-fn guard_allows(command: &str, state: &StudioState, env: &Env) -> bool {
-    let Some(studio) = state.studio.as_ref() else {
+fn guard_allows(command: &str, state: &StudioState, env: &Env, dir: &Path, person: &str) -> bool {
+    let Some(info) = crate::permit_auto::role_guard_info(state, person, Some(dir), env) else {
         return false;
     };
-    let cwd = Path::new(&studio.repo);
+    let cwd = info
+        .work_area
+        .as_deref()
+        .or(info.repo_root.as_deref())
+        .unwrap_or(dir);
+    let ctx = crate::guard_git::GitContext::from_info(&info, &info.policy, cwd, env);
     matches!(
-        crate::guard_shell::classify_command_line(command, &studio.push, cwd, env),
+        crate::guard_shell::classify_command_line_with_ctx(command, &ctx).verdict,
         crate::guard_rules::GuardVerdict::Allow
     )
 }
@@ -168,24 +173,14 @@ pub(crate) fn secret_path(path: &Path) -> bool {
 }
 
 pub(crate) fn deepest_canonical(path: &Path) -> PathBuf {
-    let mut missing = Vec::new();
-    let mut cur = path.to_path_buf();
-    loop {
-        if let Ok(real) = cur.canonicalize() {
-            let mut out = real;
-            for part in missing.iter().rev() {
-                out.push(part);
-            }
-            return out;
-        }
-        let Some(name) = cur.file_name().map(|n| n.to_os_string()) else {
-            return path.to_path_buf();
-        };
-        missing.push(name);
-        if !cur.pop() {
-            return path.to_path_buf();
-        }
-    }
+    let abs = if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        std::env::current_dir()
+            .map(|cwd| cwd.join(path))
+            .unwrap_or_else(|_| path.to_path_buf())
+    };
+    crate::readonly_path::resolve_path(&abs).unwrap_or_else(|_| path.to_path_buf())
 }
 
 /// The exact absolute edit rule a prompt may store: inside one of
@@ -213,12 +208,15 @@ pub(crate) fn edit_rule(path: &str, cwd: &Path, roots: &[PathBuf]) -> Result<Str
     if !joined.is_absolute() {
         return Err(Fail::refused("an edit grant needs an absolute path"));
     }
-    let resolved = deepest_canonical(&joined);
+    let resolved = crate::readonly_path::resolve_path(&joined)
+        .map_err(|_| Fail::refused("an edit grant target cannot be resolved"))?;
     if secret_path(&resolved) {
         return Err(Fail::refused("an edit grant cannot name a secret path"));
     }
     let inside = roots.iter().any(|root| {
-        let root = deepest_canonical(root);
+        let Ok(root) = crate::readonly_path::resolve_path(root) else {
+            return false;
+        };
         resolved == root || resolved.starts_with(root)
     });
     if !inside {
@@ -247,7 +245,7 @@ fn grantable_rules(
             Ok(vec![(PermitKind::Edit, rule, false)])
         }
         Target::Shell(command) => {
-            if !guard_allows(command, state, env) {
+            if !guard_allows(command, state, env, dir, person) {
                 return Err(Fail::refused(
                     "backlot's guard would stop this command, so it cannot be remembered",
                 ));
@@ -502,7 +500,8 @@ fn valid_path_grant(
             "a path permit must name an existing directory",
         ));
     }
-    let resolved = deepest_canonical(&path);
+    let resolved = crate::readonly_path::resolve_path(&path)
+        .map_err(|_| Fail::refused("a path permit target cannot be resolved"))?;
     if resolved == Path::new("/") {
         return Err(Fail::refused("a path permit cannot name `/`"));
     }

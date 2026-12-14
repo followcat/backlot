@@ -55,6 +55,8 @@ fn jq_filter_uses_env(filter: &str) -> bool {
     false
 }
 
+const MAX_JQ_FILTER_FILE_BYTES: u64 = 256 * 1024;
+
 fn check_jq(
     scan: ProgramScan,
     cwd: &Path,
@@ -70,7 +72,23 @@ fn check_jq(
     {
         return Err("jq -f/--from-file requires a filter file");
     }
-    if !script_file
+    if script_file && let Some(filter_file) = scan.positionals.first() {
+        if filter_file == "-" || crate::readonly_path::globbed(filter_file) {
+            return Err("jq -f/--from-file filter path cannot be verified");
+        }
+        check_path(filter_file, cwd, roots, home)?;
+        let resolved = crate::readonly_path::resolve_arg(filter_file, cwd, home)?;
+        let meta = std::fs::metadata(&resolved)
+            .map_err(|_| "jq -f/--from-file filter file cannot be read")?;
+        if !meta.is_file() || meta.len() > MAX_JQ_FILTER_FILE_BYTES {
+            return Err("jq -f/--from-file filter file cannot be verified");
+        }
+        let body = std::fs::read_to_string(&resolved)
+            .map_err(|_| "jq -f/--from-file filter file cannot be read")?;
+        if jq_filter_uses_env(&body) {
+            return Err("jq filters cannot read the environment");
+        }
+    } else if !script_file
         && let Some(filter) = scan.positionals.first()
         && jq_filter_uses_env(filter)
     {
@@ -303,6 +321,21 @@ fn check_python_version(args: &[String]) -> Result<(), &'static str> {
     }
 }
 
+fn check_printf(
+    args: &[String],
+    cwd: &Path,
+    roots: &[PathBuf],
+    home: Option<&Path>,
+) -> Result<(), &'static str> {
+    if let Some(first) = args.first()
+        && first.starts_with('-')
+        && first != "--"
+    {
+        return Err("printf options (such as -v) are not read-only");
+    }
+    check_obvious(args, cwd, roots, home)
+}
+
 fn check_shell_syntax_check(
     args: &[String],
     cwd: &Path,
@@ -391,7 +424,8 @@ pub(crate) fn check_program(
         "date" => return check_date(args),
         "python" | "python3" => return check_python_version(args),
         "sh" | "bash" => return check_shell_syntax_check(args, cwd, roots, home),
-        "which" | "echo" | "printf" | "nproc" | "free" | "tr" => {
+        "printf" => return check_printf(args, cwd, roots, home),
+        "which" | "echo" | "nproc" | "free" | "tr" => {
             return check_obvious(args, cwd, roots, home);
         }
         _ => {}

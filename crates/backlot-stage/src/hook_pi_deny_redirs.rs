@@ -313,6 +313,9 @@ pub(super) fn preprocess_redirs(cmd: &str) -> Result<String, &'static str> {
             escape = c == '\\';
             continue;
         }
+        if c == '$' && chars.peek() == Some(&'\'') {
+            return Err("unparseable shell syntax");
+        }
         if c == '#' && !st.has_word {
             st.out.push('#');
             while let Some(&n) = chars.peek() {

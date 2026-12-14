@@ -51,7 +51,16 @@ pub(crate) struct ParsedLine {
     pub backgrounded: bool,
     pub pipe_ids: Vec<usize>,
     pub nested: Vec<String>,
+    /// Index into `segments` of the segment that owns each `nested` entry.
+    pub nested_seg_idx: Vec<usize>,
     pub heredocs: Vec<Heredoc>,
+}
+
+fn is_redir_amp_prefix(word: &str) -> bool {
+    let Some(prefix) = word.strip_suffix('>').or_else(|| word.strip_suffix('<')) else {
+        return false;
+    };
+    prefix.bytes().all(|b| b.is_ascii_digit())
 }
 
 pub(crate) fn split_shell_segments_checked(line: &str) -> Result<ParsedLine, &'static str> {
@@ -62,6 +71,7 @@ pub(crate) fn split_shell_segments_checked(line: &str) -> Result<ParsedLine, &'s
     let mut has_group = false;
     let mut pipe_ids = Vec::new();
     let mut nested = Vec::new();
+    let mut nested_seg_idx = Vec::new();
     let mut backgrounded = false;
     let mut heredocs = Vec::new();
     let mut pending_heredocs = Vec::new();
@@ -159,17 +169,7 @@ pub(crate) fn split_shell_segments_checked(line: &str) -> Result<ParsedLine, &'s
             chars.next();
             let sub = read_cmd_subst(&mut chars)?;
             nested.push(sub);
-            word_subst = true;
-            if !word.contains('=') {
-                word_plain = false;
-            }
-            has_word = true;
-            continue;
-        }
-        if matches!(c, '<' | '>') && chars.peek() == Some(&'(') {
-            chars.next();
-            let sub = read_cmd_subst(&mut chars)?;
-            nested.push(sub);
+            nested_seg_idx.push(segs.len());
             word_subst = true;
             if !word.contains('=') {
                 word_plain = false;
@@ -180,6 +180,7 @@ pub(crate) fn split_shell_segments_checked(line: &str) -> Result<ParsedLine, &'s
         if c == '`' {
             let sub = read_backtick(&mut chars)?;
             nested.push(sub);
+            nested_seg_idx.push(segs.len());
             word_subst = true;
             if !word.contains('=') {
                 word_plain = false;
@@ -196,6 +197,21 @@ pub(crate) fn split_shell_segments_checked(line: &str) -> Result<ParsedLine, &'s
                     has_word = true;
                 }
             }
+            continue;
+        }
+        if c == '$' && chars.peek() == Some(&'\'') {
+            return Err("unparseable shell syntax");
+        }
+        if matches!(c, '<' | '>') && chars.peek() == Some(&'(') {
+            chars.next();
+            let sub = read_cmd_subst(&mut chars)?;
+            nested.push(sub);
+            nested_seg_idx.push(segs.len());
+            word_subst = true;
+            if !word.contains('=') {
+                word_plain = false;
+            }
+            has_word = true;
             continue;
         }
         if c == '<' && chars.peek() == Some(&'<') {
@@ -289,6 +305,7 @@ pub(crate) fn split_shell_segments_checked(line: &str) -> Result<ParsedLine, &'s
                         &mut pending_heredocs,
                         &mut heredocs,
                         &mut nested,
+                        &mut nested_seg_idx,
                     )?;
                 }
             }
@@ -350,7 +367,7 @@ pub(crate) fn split_shell_segments_checked(line: &str) -> Result<ParsedLine, &'s
                 );
                 note_sep(&mut pending_sep, SegSep::Other);
             }
-            '&' if word.ends_with('>') || word.ends_with('<') => {
+            '&' if word_raw && is_redir_amp_prefix(&word) => {
                 word.push(c);
                 has_word = true;
             }
@@ -453,6 +470,7 @@ pub(crate) fn split_shell_segments_checked(line: &str) -> Result<ParsedLine, &'s
         backgrounded,
         pipe_ids,
         nested,
+        nested_seg_idx,
         heredocs,
     })
 }
@@ -537,6 +555,7 @@ fn consume_heredocs(
     pending: &mut Vec<PendingHeredoc>,
     heredocs: &mut Vec<Heredoc>,
     nested: &mut Vec<String>,
+    nested_seg_idx: &mut Vec<usize>,
 ) -> Result<(), &'static str> {
     for p in pending.drain(..) {
         let mut body = String::new();
@@ -563,7 +582,7 @@ fn consume_heredocs(
             return Err("unparseable shell syntax");
         }
         if !p.quoted {
-            extract_unquoted_substitutions(&body, nested)?;
+            extract_unquoted_substitutions(&body, p.seg_idx, nested, nested_seg_idx)?;
         }
         heredocs.push(Heredoc {
             seg_idx: p.seg_idx,
@@ -577,7 +596,9 @@ fn consume_heredocs(
 
 fn extract_unquoted_substitutions(
     body: &str,
+    seg_idx: usize,
     nested: &mut Vec<String>,
+    nested_seg_idx: &mut Vec<usize>,
 ) -> Result<(), &'static str> {
     let mut chars = body.chars().peekable();
     while let Some(c) = chars.next() {
@@ -586,8 +607,10 @@ fn extract_unquoted_substitutions(
         } else if c == '$' && chars.peek() == Some(&'(') {
             chars.next();
             nested.push(read_cmd_subst(&mut chars)?);
+            nested_seg_idx.push(seg_idx);
         } else if c == '`' {
             nested.push(read_backtick(&mut chars)?);
+            nested_seg_idx.push(seg_idx);
         }
     }
     Ok(())
@@ -601,7 +624,7 @@ fn read_cmd_subst(
     let mut in_single = false;
     let mut in_double = false;
     let mut escape = false;
-    for c in chars.by_ref() {
+    while let Some(c) = chars.next() {
         if escape {
             escape = false;
             out.push(c);
@@ -622,6 +645,9 @@ fn read_cmd_subst(
             }
             out.push(c);
             continue;
+        }
+        if c == '$' && chars.peek() == Some(&'\'') {
+            return Err("unparseable shell syntax");
         }
         match c {
             '\'' => in_single = true,

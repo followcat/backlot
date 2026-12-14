@@ -416,18 +416,31 @@ pub(crate) fn check_segment_self_approval(words: &[String], role: Option<&str>) 
     if words.iter().any(|w| w == "--ignore-environment") {
         return Some("environment clearing (--ignore-environment)".into());
     }
-    match crate::guard_shell::unwrap_command(words, true, true) {
-        Err(reason) => Some(reason),
-        Ok(crate::guard_shell::Unwrapped::NonExecuting) => None,
-        Ok(crate::guard_shell::Unwrapped::Program(i)) => {
-            let prog = words.get(i)?;
-            if prog.rsplit('/').next().unwrap_or(prog.as_str()) == "backlot" {
-                check_backlot_args(&words[i + 1..], role)
-            } else {
-                None
+    let mut start = 0usize;
+    while start < words.len() {
+        start += crate::guard_synth::skip_prefix_noise(&words[start..], &[], &[]);
+        if start >= words.len() {
+            return None;
+        }
+        match crate::guard_shell::unwrap_command(&words[start..], true, true) {
+            Err(reason) => return Some(reason),
+            Ok(crate::guard_shell::Unwrapped::NonExecuting) => return None,
+            Ok(crate::guard_shell::Unwrapped::Program(idx)) => {
+                let abs = start + idx;
+                let prog = words.get(abs)?;
+                if crate::guard_shell::is_unwrap_noise_word(prog) {
+                    start = abs
+                        + crate::guard_synth::skip_prefix_noise(&words[abs..], &[], &[]).max(1);
+                    continue;
+                }
+                if prog.rsplit('/').next().unwrap_or(prog.as_str()) == "backlot" {
+                    return check_backlot_args(&words[abs + 1..], role);
+                }
+                return None;
             }
         }
     }
+    None
 }
 
 fn check_backlot_args(args: &[String], role: Option<&str>) -> Option<String> {

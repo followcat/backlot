@@ -398,4 +398,17 @@ fn design_sign_is_refused_from_role_terminal_and_allowed_for_user() {
         )
         .is_none()
     );
+    // H-08: leading redirections, brace grouping, wrapper noise, and env -i stay blocked.
+    for seg in [
+        vec!["{", "backlot", "card", "apply", "c1"],
+        vec!["<", "/dev/null", "backlot", "card", "apply", "c1"],
+        vec!["<", "/dev/null", "env", "-i", "backlot", "card", "apply", "c1"],
+        vec!["time", "-p", "{", "backlot", "approve", "--person", "actor-t1-c1", "--decision", "allow"],
+    ] {
+        let owned: Vec<String> = seg.into_iter().map(String::from).collect();
+        assert!(
+            crate::proc_guard::check_segment_self_approval(&owned, Some("actor-t1-c1")).is_some(),
+            "H-08 must block {owned:?}"
+        );
+    }
 }

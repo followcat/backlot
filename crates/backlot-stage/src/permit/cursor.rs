@@ -5,7 +5,7 @@
 //! this file reads the picker's question and bounds `y` to paths
 //! the stage can vouch for.
 
-use std::path::{Component, Path, PathBuf};
+use std::path::{Component, Path};
 
 use crate::runners::work;
 
@@ -37,6 +37,8 @@ const CURSOR_FILE_QUESTIONS: &[&str] = &[
     "Proceed with this edit?",
 ];
 
+const CURSOR_ALLOWLIST_VERBS: &[&str] = &["Write", "Read", "Delete", "Edit", "File"];
+
 /// The picker region's lines — everything below the last
 /// full-width `─` divider, or the whole screen when none is on it.
 /// An answered picker's scrollback sits above that divider: the
@@ -50,11 +52,56 @@ fn picker_region(screen: &str) -> Vec<&str> {
     lines[start..].to_vec()
 }
 
+fn is_truncated_path(p: &str) -> bool {
+    p.is_empty() || p.contains("...") || p.contains('…')
+}
+
+/// Whether `lines[q..cur]` matches Cursor's real layout between the shell
+/// question and the option cursor (blank lines or `Not in allowlist:` only),
+/// excluding diff preview bodies and other picker types (`→ Proceed`).
+fn valid_shell_question_gap(lines: &[&str], q: usize, cur: usize) -> bool {
+    if cur <= q || cur - q > 5 {
+        return false;
+    }
+    if lines[cur].trim_start().starts_with("→ Proceed") {
+        return false;
+    }
+    lines[q + 1..cur].iter().all(|l| {
+        let t = l.trim();
+        t.is_empty() || t.starts_with("Not in allowlist:")
+    })
+}
+
+/// Whether `lines[q..cur]` matches Cursor's real layout between a file
+/// question and the option cursor (blank lines and at most one `in <path>`),
+/// preventing diff preview lines higher up from spoofing the picker.
+fn valid_file_question_gap(lines: &[&str], q: usize, cur: usize) -> bool {
+    if cur <= q || cur - q > 4 {
+        return false;
+    }
+    let mut in_lines = 0usize;
+    for l in &lines[q + 1..cur] {
+        let t = l.trim();
+        if t.is_empty() {
+            continue;
+        }
+        if t.starts_with("in ") {
+            in_lines += 1;
+            if in_lines > 1 {
+                return false;
+            }
+            continue;
+        }
+        return false;
+    }
+    true
+}
+
 /// The question a cursor picker asks, when the screen shows one —
-/// `None` off a picker screen. The live picker's question is the
-/// recognised one nearest its `→` cursor inside the picker region,
-/// so an earlier prompt's line still scrolling above cannot
-/// misclassify it.
+/// `None` off a picker screen. Only exact question lines immediately
+/// preceding the live `→` option cursor (with no diff preview lines
+/// between them) qualify, so diff preview bodies containing
+/// `Run this command?` or `Write to this file?` cannot spoof the ask.
 pub fn cursor_ask(screen: &str) -> Option<CursorAsk<'_>> {
     if !work::cursor_approval_picker(screen) {
         return None;
@@ -63,50 +110,102 @@ pub fn cursor_ask(screen: &str) -> Option<CursorAsk<'_>> {
     let Some(cur) = lines.iter().rposition(|l| l.trim_start().starts_with("→ ")) else {
         return Some(CursorAsk::Unknown);
     };
-    match lines[..cur].iter().rposition(|l| {
-        l.contains("Run this command?") || CURSOR_FILE_QUESTIONS.iter().any(|f| l.contains(f))
-    }) {
+    let question = lines[..cur].iter().rposition(|l| {
+        let t = l.trim();
+        t == "Run this command?" || CURSOR_FILE_QUESTIONS.contains(&t)
+    });
+    match question {
         None => Some(CursorAsk::Unknown),
-        Some(i) if lines[i].contains("Run this command?") => Some(CursorAsk::Shell),
-        Some(i) => Some(CursorAsk::File(cursor_file_target(&lines, i))),
+        Some(q) if lines[q].trim() == "Run this command?" => {
+            if valid_shell_question_gap(&lines, q, cur) {
+                Some(CursorAsk::Shell)
+            } else {
+                Some(CursorAsk::Unknown)
+            }
+        }
+        Some(q) => {
+            if valid_file_question_gap(&lines, q, cur) {
+                Some(CursorAsk::File(cursor_file_target(&lines, q, cur)))
+            } else {
+                Some(CursorAsk::Unknown)
+            }
+        }
     }
 }
 
-/// The path a file picker names, as displayed: `Add
-/// <Verb>(<path>) to allowlist?` first — cursor's own rule text —
-/// else the ` in <path>` line under the question. A truncated
-/// `...` path counts as unread.
-fn cursor_file_target<'a>(lines: &[&'a str], question: usize) -> Option<&'a str> {
-    // The `Add` line belongs to this picker only below its
-    // question — an earlier picker's option can still sit in the
-    // scrollback above.
-    let add = lines[question..].iter().find_map(|l| {
-        let rest = l.trim().strip_prefix("Add ")?;
-        let open = rest.find('(')?;
-        let close = rest[open + 1..].find(") to allowlist")? + open + 1;
-        Some(&rest[open + 1..close])
-    });
-    // The ` in <path>` line sits between the question and the `→`
-    // option cursor — `in .` on a shell line never reaches here.
-    let end = lines
+/// Extract an `Add <Verb>(<path>) to allowlist` option target strictly from
+/// the picker option list below the `→` cursor (never from diff preview lines
+/// above `→`).
+fn parse_allowlist_target<'a>(lines: &[&'a str], cur: usize) -> Option<&'a str> {
+    let mut found: Option<&'a str> = None;
+    for l in &lines[cur + 1..] {
+        let trimmed = l.trim();
+        if trimmed.is_empty() || work::is_full_width_rule(l) || trimmed.starts_with("←/→") {
+            break;
+        }
+        let Some(rest) = trimmed.strip_prefix("Add ") else {
+            continue;
+        };
+        let Some(open) = rest.find('(') else {
+            continue;
+        };
+        let verb = &rest[..open];
+        if !CURSOR_ALLOWLIST_VERBS.contains(&verb) {
+            continue;
+        }
+        let after_open = &rest[open + 1..];
+        let Some(close) = after_open.rfind(") to allowlist") else {
+            continue;
+        };
+        let tail = &after_open[close + ") to allowlist".len()..];
+        if !matches!(tail, "" | "?" | "? (tab)" | " (tab)") {
+            continue;
+        }
+        let path = &after_open[..close];
+        if found.is_some() {
+            // Ambiguous multiple Add lines: fail closed.
+            return None;
+        }
+        found = Some(path);
+    }
+    found
+}
+
+/// The path a file picker names, as displayed: `Add <Verb>(<path>) to
+/// allowlist?` strictly from the options below `→`, and/or the ` in <path>`
+/// line strictly between the question and `→`. When both appear, they must
+/// agree (or the full allowlist path must match the truncated `in` suffix);
+/// any truncation without a complete agreeing path counts as unread.
+fn cursor_file_target<'a>(lines: &[&'a str], question: usize, cur: usize) -> Option<&'a str> {
+    let add = parse_allowlist_target(lines, cur);
+    let in_path = lines[question + 1..cur]
         .iter()
-        .skip(question + 1)
-        .position(|l| l.trim_start().starts_with("→ "))
-        .map(|i| question + 1 + i)
-        .unwrap_or(lines.len());
-    let target = add.or_else(|| {
-        lines[question + 1..end]
-            .iter()
-            .find_map(|l| l.trim().strip_prefix("in "))
-    })?;
-    (!target.is_empty() && !target.contains("...") && !target.contains('…')).then_some(target)
+        .find_map(|l| l.trim().strip_prefix("in "));
+    match (add, in_path) {
+        (Some(a), Some(i)) => {
+            if is_truncated_path(a) {
+                return None;
+            }
+            if is_truncated_path(i) {
+                let suffix = i
+                    .trim_start_matches("...")
+                    .trim_start_matches('…');
+                (!suffix.is_empty() && a.ends_with(suffix)).then_some(a)
+            } else {
+                (a == i).then_some(a)
+            }
+        }
+        (Some(a), None) => (!is_truncated_path(a)).then_some(a),
+        (None, Some(i)) => (!is_truncated_path(i)).then_some(i),
+        (None, None) => None,
+    }
 }
 
 /// A cursor file picker's reach is checked against the role's own
 /// work area (S12f): `y` may go out only for a target that resolves
-/// strictly inside it — never `.git`, `.commandcode` or `cursor`
-/// state — while a target the screen cannot be read, or a picker
-/// whose question names nothing measured, is the user's outright.
+/// strictly inside it — never `.git`, `.commandcode`, `cursor` state
+/// or secret paths — while a target the screen cannot be read, or a
+/// picker whose question names nothing measured, is the user's outright.
 /// Any other runner, or the shell picker, answers `false` — the
 /// block's own env check already reads those.
 pub fn cursor_needs_user(runner: &str, screen: &str, area: &Path) -> bool {
@@ -121,16 +220,27 @@ pub fn cursor_needs_user(runner: &str, screen: &str, area: &Path) -> bool {
 }
 
 /// `target` strictly inside `area`: the displayed path must be
-/// absolute, name no `..` component, and resolve — symlink-aware —
-/// to a descendant of the resolved area naming no protected
-/// component (`.git`, `.commandcode`, `.cursor`, `cursor`).
+/// absolute, name no `..` component, and resolve — symlink-aware,
+/// including dangling symlinks — to a descendant of the resolved area
+/// naming no secret path or protected component (`.git`, `.commandcode`,
+/// `.cursor`, `cursor`).
 fn inside_area(target: &str, area: &Path) -> bool {
     let path = Path::new(target);
-    if !path.is_absolute() || path.components().any(|c| matches!(c, Component::ParentDir)) {
+    if !path.is_absolute()
+        || !area.is_absolute()
+        || path.components().any(|c| matches!(c, Component::ParentDir))
+    {
         return false;
     }
-    let resolved = resolve(path);
-    let base = resolve(area);
+    let Ok(resolved) = crate::readonly_path::resolve_path(path) else {
+        return false;
+    };
+    let Ok(base) = crate::readonly_path::resolve_path(area) else {
+        return false;
+    };
+    if crate::permit_cmd::secret_path(&resolved) {
+        return false;
+    }
     let Ok(rel) = resolved.strip_prefix(&base) else {
         return false;
     };
@@ -142,34 +252,4 @@ fn inside_area(target: &str, area: &Path) -> bool {
                     Some(".git" | ".commandcode" | ".cursor" | "cursor")
                 )
         })
-}
-
-/// The path with what the filesystem can answer resolved: the
-/// deepest existing ancestor is canonicalised — symlinks and `..`
-/// it holds are real — and the not-yet-written tail re-appended. A
-/// path that cannot be resolved this way comes back unresolved and
-/// fails the prefix check.
-fn resolve(path: &Path) -> PathBuf {
-    let mut p = path.to_path_buf();
-    let mut tail = Vec::new();
-    loop {
-        match p.canonicalize() {
-            Ok(mut c) => {
-                for part in tail.iter().rev() {
-                    c.push(part);
-                }
-                return c;
-            }
-            Err(_) => {
-                let Some(name) = p.file_name().map(|n| n.to_os_string()) else {
-                    // A root or a path ending in `..` cannot be walked down
-                    // further: answer with the path as given instead of
-                    // dropping the tail already collected.
-                    return path.to_path_buf();
-                };
-                p.pop();
-                tail.push(name);
-            }
-        }
-    }
 }

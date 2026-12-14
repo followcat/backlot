@@ -395,3 +395,20 @@ fn t39_d3_crlf_linecont_and_dq_brace_single_quote_fail_closed() {
         }
     });
 }
+
+#[test]
+fn batch3_top_level_ansi_c_dq_proc_subst_and_quoted_amp_fail_closed() {
+    with_t39_deny("backlot-pi-deny-batch3-lex", |deny| {
+        for bad in [
+            r#"echo $'\'' ; printenv # '"#,
+            r#"echo $'\'' ; git push --force origin main # '"#,
+            r#"echo "<(" ; printenv # ")""#,
+            "echo '>'&printenv",
+            r#"echo ">"&printenv"#,
+            r"echo \>&printenv",
+        ] {
+            assert!(deny(bad).is_err(), "must block: {bad}");
+        }
+        assert!(deny(r#"echo "<(""#).is_ok());
+    });
+}

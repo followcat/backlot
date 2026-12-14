@@ -62,7 +62,6 @@ fn plain_read_only_programs_pass() {
         "grep needle f.txt",
         "fd needle",
         "find . -type f",
-        "find -L . -type f",
         "du .",
         "df .",
         "which ls",
@@ -115,6 +114,14 @@ fn exec_and_write_capable_flags_refuse() {
         "find . -delete",
         "find . -fprint out",
         "find . -fls out",
+        "find -L . -type f",
+        "find . -follow",
+        "rg -L needle",
+        "fd -L needle",
+        "grep -R needle .",
+        "grep --dereference-recursive needle .",
+        "printf -v CDPATH /",
+        "printf -vPATH subdir",
         "sort -o out f.txt",
         "sort --compress-program gzip f.txt",
         "sort -T . f.txt",
@@ -1314,5 +1321,133 @@ fn sanitize_and_validate_readonly_roots_rejects_unsafe_paths() {
             .is_err(),
             "must reject {bad}"
         );
+    }
+}
+
+#[test]
+fn batch3_readonly_printf_cd_symlink_jq_and_find_hardening() {
+    let fx = fixture();
+    let deep = fx.cwd.join("a/b/c/d");
+    fs::create_dir_all(&deep).unwrap();
+    fs::write(fx.cwd.join("safe.jq"), ".\n").unwrap();
+    fs::write(fx.cwd.join("evil.jq"), "env\n").unwrap();
+    fs::write(fx.cwd.join("evil2.jq"), "$ENV.SECRET\n").unwrap();
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(&deep, fx.cwd.join("lnk")).unwrap();
+        std::os::unix::fs::symlink("/etc", fx.cwd.join("-link")).unwrap();
+    }
+
+    // C-06: printf -v and leading options refused; plain printf and `--` allowed.
+    ok(&fx, "printf hello");
+    ok(&fx, "printf '%s\\n' hi");
+    ok(&fx, "printf -- -v");
+    for bad in [
+        r"printf -v CDPATH '\x2f' && cd etc && cat passwd",
+        "printf -v PATH subdir && ls",
+        "printf -vFOO bar",
+    ] {
+        no(&fx, bad);
+    }
+
+    // C-07: POSIX logical cd -L vs physical symlink divergence refused.
+    ok(&fx, "cd a/b/c/d && ls");
+    ok(&fx, "cd a/b/.. && ls");
+    #[cfg(unix)]
+    for bad in [
+        "cd lnk/../../../.. && cat etc/passwd",
+        "cd lnk/.. && ls",
+        "cd lnk && ls",
+        "cd lnk && cd .. && ls",
+        &format!("cd {} && ls", fx.cwd.join("lnk").display()),
+        &format!("cd {}/../../../.. && ls", fx.cwd.join("lnk").display()),
+    ] {
+        no(&fx, bad);
+    }
+
+    // M-04: jq -f validates filter file contents and fails closed on missing/env/-.
+    ok(&fx, "jq -n -f safe.jq");
+    ok(&fx, "jq -n --from-file safe.jq");
+    for bad in [
+        "jq -n -f evil.jq",
+        "jq -n --from-file evil2.jq",
+        "jq -n -f nonexistent.jq",
+        "jq -n -f -",
+    ] {
+        no(&fx, bad);
+    }
+
+    // M-04: symlink-following flags and `find -- -link`.
+    for bad in [
+        "find -L . -type f",
+        "find . -follow -type f",
+        "rg -L needle",
+        "rg -iL needle",
+        "fd -L needle",
+        "fd -HL needle",
+        "grep -R needle .",
+        "grep -iR needle .",
+        "grep --dereference-recursive needle .",
+        "find -- -link",
+        "find -- -link -print",
+    ] {
+        no(&fx, bad);
+    }
+}
+
+#[test]
+fn batch3_verify_allow_h10_hardening() {
+    let fx = fixture();
+    let allow = |cmd: &str, ro: bool| {
+        crate::readonly_hook::verify_allow::is_allowed(cmd, &fx.cwd, &fx.cwd, ro)
+    };
+
+    // Case-insensitive --noEmit positive forms stay allowed.
+    assert!(allow("tsc --noEmit", false));
+    assert!(allow("tsc --noemit", false));
+    assert!(allow("tsc --noEmit=true", false));
+    assert!(allow("pytest -q -ra", false));
+
+    // Exec/plugin/short-cluster/case-insensitive/output-file bypasses rejected.
+    for bad in [
+        "go vet -vettool=/bin/sh ./...",
+        "go vet --vettool=/bin/sh ./...",
+        "go vet -vettool /bin/sh ./...",
+        "go test -ldflags=-extld=/bin/sh ./...",
+        "go test --ldflags=-extld=/bin/sh ./...",
+        "eslint --parser ./evil.js .",
+        "eslint --formatter ./evil.js .",
+        "eslint --format ./evil.js .",
+        "eslint -f ./evil.js .",
+        "vitest run --setupFiles ./evil.js",
+        "vitest run --globalSetup ./evil.js",
+        "vitest run --reporter ./evil.js",
+        "pytest -vo cache_dir=/tmp",
+        "pytest -vc /tmp/x",
+        "pytest -vp evil",
+        "cargo test -qZ unstable-options",
+        "ruff check -qc /tmp/x",
+        "tsc --noEmit --noemit false",
+        "tsc --noEmit --noemit=false",
+        "tsc --NOEMIT false",
+        "ruff check --output-file out.txt",
+        "eslint --output-file out.txt .",
+        "vitest run --outputFile out.json",
+        "pytest --junitxml out.xml",
+        "pytest --log-file out.log",
+        "go test -coverprofile=c.out ./...",
+        "go test -cpuprofile=c.prof ./...",
+        "go test -memprofile=m.prof ./...",
+        "go test -trace=t.out ./...",
+        "go test -blockprofile=b.out ./...",
+        "go test -mutexprofile=m.out ./...",
+        "mypy --html-report out",
+        "mypy --junit-xml out.xml",
+        "mypy --txt-report out",
+        "mypy --linecount-report out",
+        "mypy --cobertura-xml-report out",
+    ] {
+        assert!(!allow(bad, false), "H-10 rw must reject `{bad}`");
+        assert!(!allow(bad, true), "H-10 ro must reject `{bad}`");
     }
 }

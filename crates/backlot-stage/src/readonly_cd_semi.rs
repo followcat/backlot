@@ -28,10 +28,23 @@ pub(crate) fn boundary(seps: &[SegSep], raw: Option<&[String]>, idx: usize) -> O
     })
 }
 
-fn flush_word(word: &mut String, has_word: &mut bool, seg_has_words: &mut bool) {
+fn is_redir_amp_prefix(word: &str) -> bool {
+    let Some(prefix) = word.strip_suffix('>').or_else(|| word.strip_suffix('<')) else {
+        return false;
+    };
+    prefix.bytes().all(|b| b.is_ascii_digit())
+}
+
+fn flush_word(
+    word: &mut String,
+    has_word: &mut bool,
+    word_raw: &mut bool,
+    seg_has_words: &mut bool,
+) {
     if *has_word {
         word.clear();
         *has_word = false;
+        *word_raw = true;
         *seg_has_words = true;
     }
 }
@@ -77,6 +90,7 @@ pub(crate) fn raw_separators(line: &str) -> Option<Vec<String>> {
     let mut pending: Option<String> = None;
     let mut word = String::new();
     let mut has_word = false;
+    let mut word_raw = true;
     let mut seg_has_words = false;
     let mut segments = 0usize;
     let mut in_single = false;
@@ -89,6 +103,7 @@ pub(crate) fn raw_separators(line: &str) -> Option<Vec<String>> {
             if c != '\n' {
                 word.push(c);
                 has_word = true;
+                word_raw = false;
             }
             continue;
         }
@@ -101,10 +116,7 @@ pub(crate) fn raw_separators(line: &str) -> Option<Vec<String>> {
             }
             continue;
         }
-        if (c == '$' && chars.peek() == Some(&'('))
-            || (matches!(c, '<' | '>') && chars.peek() == Some(&'('))
-            || c == '`'
-        {
+        if (c == '$' && chars.peek() == Some(&'(')) || c == '`' {
             return None;
         }
         if in_double {
@@ -118,6 +130,11 @@ pub(crate) fn raw_separators(line: &str) -> Option<Vec<String>> {
             }
             continue;
         }
+        if (c == '$' && chars.peek() == Some(&'\''))
+            || (matches!(c, '<' | '>') && chars.peek() == Some(&'('))
+        {
+            return None;
+        }
         if c == '<' && chars.peek() == Some(&'<') {
             return None;
         }
@@ -130,24 +147,26 @@ pub(crate) fn raw_separators(line: &str) -> Option<Vec<String>> {
             '\'' => {
                 in_single = true;
                 has_word = true;
+                word_raw = false;
             }
             '"' => {
                 in_double = true;
                 has_word = true;
+                word_raw = false;
             }
             '\\' => escape = true,
             '\n' => {
-                flush_word(&mut word, &mut has_word, &mut seg_has_words);
+                flush_word(&mut word, &mut has_word, &mut word_raw, &mut seg_has_words);
                 flush_segment(&mut out, &mut pending, &mut seg_has_words, &mut segments);
                 note_sep(&mut pending, "newline");
             }
             ';' => {
-                flush_word(&mut word, &mut has_word, &mut seg_has_words);
+                flush_word(&mut word, &mut has_word, &mut word_raw, &mut seg_has_words);
                 flush_segment(&mut out, &mut pending, &mut seg_has_words, &mut segments);
                 note_sep(&mut pending, ";");
             }
             '(' | ')' => return None,
-            '&' if word.ends_with('>') || word.ends_with('<') => {
+            '&' if word_raw && is_redir_amp_prefix(&word) => {
                 word.push(c);
                 has_word = true;
             }
@@ -156,11 +175,13 @@ pub(crate) fn raw_separators(line: &str) -> Option<Vec<String>> {
                 if doubled {
                     chars.next();
                 }
-                flush_word(&mut word, &mut has_word, &mut seg_has_words);
+                flush_word(&mut word, &mut has_word, &mut word_raw, &mut seg_has_words);
                 flush_segment(&mut out, &mut pending, &mut seg_has_words, &mut segments);
                 note_sep(&mut pending, separator(c, doubled));
             }
-            _ if c.is_whitespace() => flush_word(&mut word, &mut has_word, &mut seg_has_words),
+            _ if c.is_whitespace() => {
+                flush_word(&mut word, &mut has_word, &mut word_raw, &mut seg_has_words)
+            }
             _ => {
                 word.push(c);
                 has_word = true;
@@ -170,7 +191,7 @@ pub(crate) fn raw_separators(line: &str) -> Option<Vec<String>> {
     if escape || in_single || in_double {
         return None;
     }
-    flush_word(&mut word, &mut has_word, &mut seg_has_words);
+    flush_word(&mut word, &mut has_word, &mut word_raw, &mut seg_has_words);
     flush_segment(&mut out, &mut pending, &mut seg_has_words, &mut segments);
     Some(out)
 }
