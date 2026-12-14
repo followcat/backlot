@@ -292,6 +292,8 @@ mod trouble;
 mod trouble_body;
 mod usage_agy;
 mod usage_capture;
+mod usage_devin_db;
+mod usage_pi;
 mod usage_readers;
 mod usage_runner_readers;
 mod verbs;
@@ -797,6 +799,8 @@ mod unknown_tests;
 mod usage_agy_tests;
 #[cfg(test)]
 mod usage_close_tests;
+#[cfg(test)]
+mod usage_pi_tests;
 #[cfg(test)]
 mod usage_readers_tests;
 #[cfg(test)]

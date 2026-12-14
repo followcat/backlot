@@ -1,6 +1,6 @@
 //! Read-only CLI execution for `backlot metrics` and `backlot digest`.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io::{BufRead, BufReader, ErrorKind};
 use std::path::{Component, Path, PathBuf};
@@ -272,8 +272,31 @@ fn load_studio_signals(
     }))
 }
 
+fn role_fallback_models(events: &[Event]) -> BTreeMap<String, String> {
+    let mut out = BTreeMap::new();
+    for ev in events {
+        match &ev.kind {
+            EventKind::RoleStarted {
+                role,
+                actor: Some(actor),
+                ..
+            }
+            | EventKind::RoleResumed {
+                role,
+                actor: Some(actor),
+                ..
+            } if !actor.model.is_empty() => {
+                out.insert(role.clone(), actor.model.clone());
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
 fn load_usage_lines(
     dir: &Path,
+    events: &[Event],
     since_ms: Option<u64>,
 ) -> Option<Vec<backlot_model::metrics::RoleUsageLine>> {
     let roles = dir.join("roles");
@@ -282,6 +305,7 @@ fn load_usage_lines(
         Err(e) if e.kind() == ErrorKind::NotFound => return Some(Vec::new()),
         Err(_) => return None,
     };
+    let fallback_models = role_fallback_models(events);
     let mut out = Vec::new();
     for entry in entries {
         let Ok(entry) = entry else { continue };
@@ -290,10 +314,20 @@ fn load_usage_lines(
             continue;
         }
         let role = entry.file_name().to_string_lossy().into_owned();
-        let records = crate::usage_readers::stream_usage_file(
+        let mut records = crate::usage_readers::stream_usage_file(
             &crate::usage_readers::usage_path(dir, &role),
             since_ms,
         )?;
+        let mut seen: BTreeSet<(u64, String)> = records
+            .iter()
+            .map(|r| (r.ts_ms, r.session.clone()))
+            .collect();
+        let fallback_model = fallback_models.get(&role).map_or("", String::as_str);
+        for rec in crate::usage_pi::read_role_pi_records(dir, &role, since_ms, fallback_model) {
+            if seen.insert((rec.ts_ms, rec.session.clone())) {
+                records.push(rec);
+            }
+        }
         out.extend(
             records
                 .into_iter()
@@ -325,7 +359,7 @@ fn load_studio_usage(
         return Ok(None);
     }
     let dir = store::studio_dir(base, name);
-    load_usage_lines(&dir, since_ms)
+    load_usage_lines(&dir, events, since_ms)
         .map(Some)
         .ok_or_else(|| Fail::refused(format!("read {}", dir.join("roles").display())))
 }

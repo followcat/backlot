@@ -18,7 +18,7 @@ fn req_num(v: &Value, key: &str) -> Option<u64> {
     v.get(key).and_then(|n| n.as_u64())
 }
 
-fn parse_iso_utc_ms(s: &str) -> Option<u64> {
+pub(crate) fn parse_iso_utc_ms(s: &str) -> Option<u64> {
     if let Some(ms) = crate::usage_agy::iso_to_ms(s) {
         return Some(ms);
     }
@@ -33,7 +33,11 @@ fn parse_iso_utc_ms(s: &str) -> Option<u64> {
 /// the usage read.
 fn row_ts_ms(v: &Value) -> Option<u64> {
     for key in ["timestamp", "created_at", "createdAt"] {
-        if let Some(ts) = v.get(key).and_then(Value::as_str).and_then(parse_iso_utc_ms) {
+        if let Some(ts) = v
+            .get(key)
+            .and_then(Value::as_str)
+            .and_then(parse_iso_utc_ms)
+        {
             return Some(ts);
         }
     }
@@ -51,7 +55,7 @@ fn bump_earliest(slot: &mut Option<u64>, ts: Option<u64>) {
     }
 }
 
-fn safe_id(s: &str) -> bool {
+pub(crate) fn safe_id(s: &str) -> bool {
     !s.is_empty()
         && s.bytes()
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
@@ -87,13 +91,58 @@ pub(crate) fn read_turn_usage(
     Some(usage)
 }
 
-/// Devin writes `<home>/.local/share/devin/cli/transcripts/<session>.json`.
+/// Read the current turn's usage for a `devin` session, falling back to
+/// `sessions.db` when `transcripts/<session>.json` is missing or stale (older
+/// than `min_turn_ts_ms`, e.g. when closed mid-turn before `Stop` exports the
+/// updated JSON).
+pub(crate) fn read_devin_since(
+    home: &Path,
+    session: &str,
+    min_turn_ts_ms: Option<u64>,
+    fallback_model: &str,
+) -> Option<TurnUsage> {
+    if !safe_id(session) {
+        return None;
+    }
+    let transcript = read_devin_transcript(home, session);
+    let fresh_transcript = transcript
+        .filter(|u| !min_turn_ts_ms.is_some_and(|min| u.turn_ts_ms.is_some_and(|ts| ts < min)));
+    let mut usage = match fresh_transcript {
+        Some(u) => u,
+        None => {
+            let db_usage = crate::usage_devin_db::read_devin_sessions_db(home, session)?;
+            if min_turn_ts_ms.is_some_and(|min| db_usage.turn_ts_ms.is_some_and(|ts| ts < min)) {
+                return None;
+            }
+            db_usage
+        }
+    };
+    if usage.model.is_none() {
+        if fallback_model.is_empty() {
+            return None;
+        }
+        usage.model = Some(fallback_model.to_string());
+    }
+    Some(usage)
+}
+
+/// Devin writes `<home>/.local/share/devin/cli/transcripts/<session>.json` once
+/// a turn completes, and commits every LLM step immediately into
+/// `<home>/.local/share/devin/cli/sessions.db`. Read the JSON transcript first
+/// and fall back to `sessions.db` when the transcript file has not been written
+/// yet (e.g. a one-shot audit/build role closed on `PostToolUse` before `Stop`).
+fn read_devin(home: &Path, session: &str) -> Option<TurnUsage> {
+    read_devin_transcript(home, session)
+        .or_else(|| crate::usage_devin_db::read_devin_sessions_db(home, session))
+}
+
+/// Read `<home>/.local/share/devin/cli/transcripts/<session>.json`.
 /// Its steps carry numeric `metrics`; the current turn is the run of
 /// `agent` steps after the last `user` step. A first turn launched from
 /// `--prompt-file` has a `system` step instead, so when no user step exists
 /// yet the turn starts at the beginning. Once a user step lands later turns
 /// slice after it, so older turns are not counted again.
-fn read_devin(home: &Path, session: &str) -> Option<TurnUsage> {
+fn read_devin_transcript(home: &Path, session: &str) -> Option<TurnUsage> {
     let path = home
         .join(".local/share/devin/cli/transcripts")
         .join(format!("{session}.json"));

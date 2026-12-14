@@ -75,6 +75,17 @@ impl Stage {
         let Some(actor) = entry.actor.as_ref() else {
             return false;
         };
+        if actor.runner == "pi" {
+            let Some(session) = entry.session_id.as_deref() else {
+                return false;
+            };
+            return crate::usage_pi::sync_pi_session_usage(
+                dir,
+                role,
+                session,
+                actor.model.as_str(),
+            );
+        }
         let Some(home) = self.env_vars.get("HOME").map(Path::new) else {
             return false;
         };
@@ -213,10 +224,35 @@ impl Stage {
         }
         // A mid-turn signal (a frozen or interrupted turn): anchor the turn
         // at its newest prompt so every retry maps to the same record.
-        let turn_start =
-            signals::last_prompt_submit(&tail, &session).map_or(sig.ts_ms, |prompt| prompt.ts_ms);
+        let prompt = signals::last_prompt_submit(&tail, &session);
+        let turn_start = prompt.as_ref().map_or(sig.ts_ms, |p| p.ts_ms);
         if usage_readers::has_record_since(&path, &session, Some(turn_start)) {
             return true;
+        }
+        if actor.runner == "devin"
+            && let Some(prompt) = prompt
+        {
+            // When `devin` is closed mid-turn on a multi-turn session, its
+            // `transcripts/<session>.json` may still reflect the previous turn.
+            // Require a turn timestamp at or after the current prompt so stale
+            // JSON falls back to `sessions.db`.
+            let min_ts = Some(prompt.ts_ms.saturating_sub(2_000));
+            let Some(usage) =
+                crate::usage_runner_readers::read_devin_since(home, &session, min_ts, model)
+            else {
+                return false;
+            };
+            let record = usage_readers::UsageRecord {
+                ts_ms: usage.turn_ts_ms.unwrap_or(sig.ts_ms),
+                session,
+                model: usage.model.unwrap_or_else(|| model.to_string()),
+                input_tokens: usage.input_tokens,
+                output_tokens: usage.output_tokens,
+                cache_read_tokens: usage.cache_read_tokens,
+                cache_write_tokens: usage.cache_write_tokens,
+                llm_calls: usage.llm_calls,
+            };
+            return usage_readers::write_record(&path, record);
         }
         usage_readers::append_turn_usage(
             dir,

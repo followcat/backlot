@@ -653,3 +653,58 @@ fn accepted_tasks_economy_stages_window_pooling_remote_and_schema_v2() {
     );
     assert_eq!(del.schema_version, 2);
 }
+
+#[test]
+fn coalesced_settle_burst_folds_into_single_digest_wake_and_ignores_dup_delivery() {
+    use WakeReason::*;
+    let events = vec![
+        e(1, 1_000, "user", studio_kind()),
+        e(2, 1_100, "director", task_created("t1", "code", 1)),
+        e(3, 1_150, "director", task_created("t2", "other", 1)),
+        st(4, 1_200, "director", "agy", "m"),
+        // Three queued messages settled back-to-back in one coalesced digest.
+        q(
+            5,
+            10_000,
+            "actor-t1-c1",
+            "director",
+            "messages/1-a.md",
+            None,
+        ),
+        q(
+            6,
+            10_400,
+            "actor-t2-c1",
+            "director",
+            "messages/2-b.md",
+            None,
+        ),
+        q(7, 10_900, "writer", "director", "messages/3-c.md", None),
+        md(8, 12_000, 5),
+        md(9, 12_015, 6),
+        md(10, 12_030, 7),
+        // Distinct message queued AFTER the digest settled must remain separate.
+        q(11, 12_100, "writer", "director", "messages/4-d.md", None),
+        md(12, 12_200, 11),
+        // Duplicate delivery of seq 11 (crash-retry repeat) must not turn it
+        // into a coalesced digest or double-count wakes.
+        md(13, 12_210, 11),
+    ];
+    let sigs = sm(vec![(
+        "acme-shop",
+        vec![("director", vec![tu(12_050), tu(12_250)])],
+    )]);
+    let r = run_w(
+        vec![stu("acme-shop", events, true, None)],
+        sigs,
+        BTreeMap::new(),
+        None,
+    );
+    let w = r.studios[0].wakes.as_ref().unwrap();
+    let coal = &w.by_reason[&CoalescedDigest];
+    assert_eq!((coal.wakes, coal.coalesced_events, coal.turns), (1, 3, 1));
+    let mail = &w.by_reason[&RoleMail];
+    assert_eq!((mail.wakes, mail.coalesced_events, mail.turns), (1, 0, 1));
+    assert_eq!(w.total.wakes, 3); // RoleStart + 1 CoalescedDigest + 1 RoleMail
+    assert_eq!(w.total.coalesced_events, 3);
+}

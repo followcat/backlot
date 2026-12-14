@@ -162,7 +162,7 @@ pub(crate) fn append_turn_usage(
 /// Write `record` unless an identical `(ts_ms, session)` record is already
 /// present. A differing record for the same turn is replaced atomically, so
 /// a partial read cannot stick once the runner finishes flushing.
-fn write_record(path: &Path, record: UsageRecord) -> bool {
+pub(crate) fn write_record(path: &Path, record: UsageRecord) -> bool {
     let existing = match fs::read_to_string(path) {
         Ok(text) => text,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),

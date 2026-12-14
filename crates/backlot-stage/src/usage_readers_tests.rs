@@ -480,3 +480,72 @@ fn malformed_runner_jsonl_waits_for_complete_rewrite() {
     assert_eq!(usage.cache_read_tokens, Some(1));
     assert_eq!(usage.cache_write_tokens, Some(3));
 }
+
+fn build_devin_sessions_db(home: &std::path::Path, script_args: &[&str], py_body: &str) {
+    let db = home.join(".local/share/devin/cli/sessions.db");
+    fs::create_dir_all(db.parent().unwrap()).unwrap();
+    let status = std::process::Command::new("python3")
+        .arg("-c")
+        .arg(py_body)
+        .arg(&db)
+        .args(script_args)
+        .status()
+        .expect("python3 available for sqlite fixture");
+    assert!(status.success(), "python3 sqlite fixture failed");
+}
+
+#[test]
+fn devin_falls_back_to_sessions_db_and_follows_main_chain_id() {
+    let tmp = TestDir::new("usage-devin-db");
+    let home = tmp.path().join("home");
+    let studio = tmp.path().join("studio");
+    build_devin_sessions_db(
+        &home,
+        &["sess-db"],
+        r#"
+import json, sqlite3, sys
+con = sqlite3.connect(sys.argv[1])
+con.execute("CREATE TABLE sessions (id TEXT PRIMARY KEY, model TEXT, main_chain_id INTEGER)")
+con.execute("CREATE TABLE message_nodes (row_id INTEGER PRIMARY KEY AUTOINCREMENT, session_id TEXT, node_id INTEGER, parent_node_id INTEGER, chat_message TEXT)")
+sid = sys.argv[2]
+con.execute("INSERT INTO sessions VALUES (?, ?, ?)", (sid, "swe-2-1-max", 5))
+nodes = [
+    (0, None, {"role": "system", "content": "private system"}),
+    (1, 0, {"role": "user", "content": "old private prompt"}),
+    (2, 1, {"role": "assistant", "content": "old private", "metadata": {"created_at": "2026-12-14T01:00:00Z", "generation_model": "swe-2-1-max", "metrics": {"input_tokens": 900, "output_tokens": 90, "cache_read_tokens": 9, "cache_creation_tokens": None}}}),
+    (3, 2, {"role": "user", "content": "current private prompt"}),
+    (4, 3, {"role": "assistant", "content": "step1 private", "metadata": {"created_at": "2026-12-14T02:32:55.123456Z", "generation_model": "swe-2-1-max", "metrics": {"input_tokens": 100, "output_tokens": 10, "cache_read_tokens": 7, "cache_creation_tokens": None}}}),
+    (5, 4, {"role": "assistant", "content": "step2 private", "metadata": {"created_at": "2026-12-14T02:33:01.000000Z", "generation_model": "swe-2-1-max", "metrics": {"input_tokens": 20, "output_tokens": 3, "cache_read_tokens": 2, "cache_creation_tokens": 4}}}),
+    # Compaction side-branch at higher node_ids must be ignored because main_chain_id == 5.
+    (6, 5, {"role": "user", "content": "Now summarize the conversation above"}),
+    (7, 6, {"role": "assistant", "content": "summary", "metadata": {"created_at": "2026-12-14T02:34:00Z", "generation_model": "swe-2-1-max", "metrics": {"input_tokens": 99999, "output_tokens": 9999, "cache_read_tokens": 0, "cache_creation_tokens": None}}}),
+]
+for nid, pid, msg in nodes:
+    con.execute("INSERT INTO message_nodes (session_id, node_id, parent_node_id, chat_message) VALUES (?, ?, ?, ?)", (sid, nid, pid, json.dumps(msg)))
+con.commit()
+"#,
+    );
+
+    let usage = read_turn_usage("devin", &home, "/tmp", "sess-db", "fallback").unwrap();
+    assert_eq!(usage.input_tokens, 120);
+    assert_eq!(usage.output_tokens, 13);
+    assert_eq!(usage.cache_read_tokens, Some(9));
+    assert_eq!(usage.cache_write_tokens, Some(4));
+    assert_eq!(usage.llm_calls, Some(2));
+    assert_eq!(usage.model.as_deref(), Some("swe-2-1-max"));
+    assert!(usage.turn_ts_ms.is_some());
+
+    assert!(append_turn_usage(
+        &studio,
+        "actor-t1-c1",
+        "devin",
+        &home,
+        "/tmp",
+        "sess-db",
+        "fallback",
+        99_999,
+    ));
+    let raw = fs::read_to_string(usage_path(&studio, "actor-t1-c1")).unwrap();
+    assert!(!raw.contains("private"), "must never copy transcript text");
+    assert!(!raw.contains("summarize"));
+}

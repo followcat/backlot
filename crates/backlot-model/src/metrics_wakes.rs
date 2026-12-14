@@ -1,6 +1,6 @@
 //! Wake-reason attribution and accepted-task economy helpers (Direction H, AD-59).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::Serialize;
 
@@ -84,9 +84,9 @@ impl WakeReasonBucket {
         opt_add(&mut self.cost_micros_usd, o.cost_micros_usd);
         self.set_ctx();
     }
-    fn finish(mut self, sig: u64, wakes: u64, r: WakeReason) -> Self {
+    fn finish(mut self, sig: u64, wakes: u64, r: WakeReason, batch_msgs: u64) -> Self {
         self.wakes = wakes;
-        self.coalesced_events = wakes * u64::from(r == WakeReason::CoalescedDigest);
+        self.coalesced_events = wakes * batch_msgs * u64::from(r == WakeReason::CoalescedDigest);
         if sig > 0 {
             self.llm_calls = Some(sig);
         }
@@ -98,8 +98,20 @@ impl WakeReasonBucket {
 pub(super) type TaskLifecycleEconomy = (u64, [WakeReasonBucket; 5]);
 #[derive(Default)]
 struct Acc(bool, [WakeReasonBucket; 2], [u64; 2]);
-struct Slot(u64, WakeReason, Option<String>, Acc);
+struct Slot {
+    ts: u64,
+    last_ts: u64,
+    reason: WakeReason,
+    tid: Option<String>,
+    from_delivery: bool,
+    batch_msgs: u64,
+    acc: Acc,
+}
 struct Tl(BTreeMap<String, Vec<Slot>>, Option<u64>, u64);
+/// Maximum adjacent gap between `MessageDelivered` events from one coalesced
+/// `deliver::settle` loop (which appends one event per covered message right
+/// after a single digest send).
+const COALESCE_SETTLE_GAP_MS: u64 = 500;
 const TRB: &str =
     "attention|stalled|looping|no progress|lost|owed|over budget|denied|recovered|guard|trouble";
 
@@ -222,14 +234,14 @@ impl Tl {
     fn attr(&mut self, role: &str, ts: u64, mut f: impl FnMut(&mut WakeReasonBucket, &mut u64)) {
         let iw = in_window(ts, self.1);
         let ws = self.0.get_mut(role).map_or(&mut [][..], Vec::as_mut_slice);
-        let Some(i) = ws.partition_point(|w| w.0 <= ts).checked_sub(1) else {
+        let Some(i) = ws.partition_point(|w| w.ts <= ts).checked_sub(1) else {
             self.2 += u64::from(iw);
             return;
         };
-        ws[i].3.0 |= iw;
-        f(&mut ws[i].3.1[1], &mut ws[i].3.2[1]);
+        ws[i].acc.0 |= iw;
+        f(&mut ws[i].acc.1[1], &mut ws[i].acc.2[1]);
         if iw {
-            f(&mut ws[i].3.1[0], &mut ws[i].3.2[0]);
+            f(&mut ws[i].acc.1[0], &mut ws[i].acc.2[0]);
         }
     }
 }
@@ -241,18 +253,67 @@ fn build_timeline(events: &[Event], st: &StudioState, since: Option<u64>) -> Tl 
     ord.sort_by_key(|e| (e.ts_ms, e.seq));
     let by: BTreeMap<u64, &Event> = ord.iter().map(|e| (e.seq, *e)).collect();
     let mut m: BTreeMap<String, Vec<Slot>> = BTreeMap::new();
+    let mut seen_delivered: BTreeSet<u64> = BTreeSet::new();
     for (i, ev) in ord.iter().enumerate() {
-        let item = match &ev.kind {
+        match &ev.kind {
             RoleStarted { role, .. } | RoleResumed { role, .. } => {
                 let tid = actor_task(role).map(str::to_string);
-                let r = match tid.as_deref() {
+                let reason = match tid.as_deref() {
                     Some(t) if is_audit(st, t) => DispatchAudit,
                     Some(_) => DispatchBuild,
                     None => RoleStart,
                 };
-                Some((role.clone(), r, tid))
+                m.entry(role.clone()).or_default().push(Slot {
+                    ts: ev.ts_ms,
+                    last_ts: ev.ts_ms,
+                    reason,
+                    tid,
+                    from_delivery: false,
+                    batch_msgs: 1,
+                    acc: Acc::default(),
+                });
             }
-            MessageDelivered { target: t } => by.get(t).and_then(|q| classify(q, &by, st)),
+            MessageDelivered { target: t } => {
+                if !seen_delivered.insert(*t) {
+                    continue;
+                }
+                let Some(q) = by.get(t).copied() else {
+                    continue;
+                };
+                let Some((role, reason, tid)) = classify(q, &by, st) else {
+                    continue;
+                };
+                // `deliver::settle` records one `MessageDelivered` per item in a
+                // coalesced digest back-to-back. Fold adjacent settle events for
+                // the same role into a single `CoalescedDigest` wake when the
+                // covered message was already queued before the batch started.
+                if let Some(v) = m.get_mut(&role)
+                    && let Some(prev) = v.last_mut()
+                    && prev.from_delivery
+                    && ev.ts_ms.saturating_sub(prev.last_ts) <= COALESCE_SETTLE_GAP_MS
+                    && q.ts_ms <= prev.ts
+                {
+                    prev.last_ts = ev.ts_ms;
+                    prev.reason = CoalescedDigest;
+                    prev.batch_msgs += 1;
+                    prev.tid = match (prev.tid.take(), tid) {
+                        (Some(a), Some(b)) if a == b => Some(a),
+                        (Some(a), None) => Some(a),
+                        (None, Some(b)) => Some(b),
+                        _ => None,
+                    };
+                    continue;
+                }
+                m.entry(role).or_default().push(Slot {
+                    ts: ev.ts_ms,
+                    last_ts: ev.ts_ms,
+                    reason,
+                    tid,
+                    from_delivery: true,
+                    batch_msgs: 1,
+                    acc: Acc::default(),
+                });
+            }
             AttentionRaised { role, reason, .. } => {
                 let r = if has_perm(reason) {
                     PermissionPrompt
@@ -263,16 +324,22 @@ fn build_timeline(events: &[Event], st: &StudioState, since: Option<u64>) -> Tl 
                 let dup = m.get(role).is_some_and(|v| {
                     v.iter()
                         .rev()
-                        .take_while(|w| w.0 == ev.ts_ms)
-                        .any(|w| w.1 == r)
+                        .take_while(|w| w.ts == ev.ts_ms)
+                        .any(|w| w.reason == r)
                 });
-                (!sup && !dup).then(|| (role.clone(), r, actor_task(role).map(str::to_string)))
+                if !sup && !dup {
+                    m.entry(role.clone()).or_default().push(Slot {
+                        ts: ev.ts_ms,
+                        last_ts: ev.ts_ms,
+                        reason: r,
+                        tid: actor_task(role).map(str::to_string),
+                        from_delivery: false,
+                        batch_msgs: 1,
+                        acc: Acc::default(),
+                    });
+                }
             }
-            _ => None,
-        };
-        if let Some((role, r, tid)) = item {
-            let slot = Slot(ev.ts_ms, r, tid, Acc::default());
-            m.entry(role).or_default().push(slot);
+            _ => {}
         }
     }
     Tl(m, since, 0)
@@ -313,7 +380,15 @@ pub(super) fn compute_studio_wakes(
     }
     let af = |t: &str| st.tasks.get(t)?.audit_for.as_ref().map(|a| &*a.task);
     for (role, wakes) in tl.0 {
-        for Slot(ts, r, tid, Acc(win, [b0, b1], sig)) in wakes {
+        for Slot {
+            ts,
+            reason: r,
+            tid,
+            batch_msgs,
+            acc: Acc(win, [b0, b1], sig),
+            ..
+        } in wakes
+        {
             let iw = in_window(ts, since);
             let tp = tid.as_deref().map(|t| af(t).unwrap_or(t));
             let tgt = match (actor_task(&role), role.as_str(), r) {
@@ -325,14 +400,14 @@ pub(super) fn compute_studio_wakes(
                 _ => None,
             };
             if iw || win {
-                let wb = b0.finish(sig[0], u64::from(iw), r);
+                let wb = b0.finish(sig[0], u64::from(iw), r, batch_msgs);
                 by_reason.entry(r).or_default().merge(&wb);
                 total.merge(&wb);
             }
             if let Some((p, st_i)) = tgt
                 && let Some(&idx) = acc_idx.get(p)
             {
-                let wb = b1.finish(sig[1], 1, r);
+                let wb = b1.finish(sig[1], 1, r, batch_msgs);
                 tasks_out[idx].1[0].merge(&wb);
                 tasks_out[idx].1[st_i].merge(&wb);
             }

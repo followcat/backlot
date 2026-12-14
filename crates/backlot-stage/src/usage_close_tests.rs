@@ -542,3 +542,102 @@ async fn idle_resume_does_not_double_count_and_cwd_falls_back() {
     assert!(stage.flush_role_usage("acme", &dir, &cmd_state, "director", 5_000));
     assert_eq!(records(&dir, "director").len(), 1);
 }
+
+#[tokio::test]
+async fn devin_mid_turn_close_uses_sessions_db_when_transcript_missing_or_stale() {
+    let tmp = TestDir::new("usage-close-devin-db");
+    let (dir, home) = (tmp.path().join("studio"), tmp.path().join("home"));
+    let db = home.join(".local/share/devin/cli/sessions.db");
+    fs::create_dir_all(db.parent().unwrap()).unwrap();
+    let status = std::process::Command::new("python3")
+        .arg("-c")
+        .arg(
+            r#"
+import json, sqlite3, sys
+con = sqlite3.connect(sys.argv[1])
+con.execute("CREATE TABLE sessions (id TEXT PRIMARY KEY, model TEXT, main_chain_id INTEGER)")
+con.execute("CREATE TABLE message_nodes (row_id INTEGER PRIMARY KEY AUTOINCREMENT, session_id TEXT, node_id INTEGER, parent_node_id INTEGER, chat_message TEXT)")
+# Session 1: one-shot audit closed on PostToolUse with NO transcript JSON on disk.
+con.execute("INSERT INTO sessions VALUES ('s-oneshot', 'swe-2-1-max', 2)")
+for nid, pid, msg in [
+    (1, None, {"role": "user", "content": "audit prompt"}),
+    (2, 1, {"role": "assistant", "content": "", "metadata": {"created_at": "2026-12-14T02:32:55.000Z", "generation_model": "swe-2-1-max", "metrics": {"input_tokens": 500, "output_tokens": 80, "cache_read_tokens": 4000, "cache_creation_tokens": None}}}),
+]:
+    con.execute("INSERT INTO message_nodes (session_id, node_id, parent_node_id, chat_message) VALUES ('s-oneshot', ?, ?, ?)", (nid, pid, json.dumps(msg)))
+# Session 2: multi-turn session where transcript JSON only has Turn 1, while DB has Turn 2.
+con.execute("INSERT INTO sessions VALUES ('s-multi', 'swe-2-1-max', 4)")
+for nid, pid, msg in [
+    (1, None, {"role": "user", "content": "turn 1"}),
+    (2, 1, {"role": "assistant", "content": "", "metadata": {"created_at": "2026-12-14T01:00:05.000Z", "generation_model": "swe-2-1-max", "metrics": {"input_tokens": 300, "output_tokens": 40, "cache_read_tokens": 1000, "cache_creation_tokens": None}}}),
+    (3, 2, {"role": "user", "content": "continue"}),
+    (4, 3, {"role": "assistant", "content": "", "metadata": {"created_at": "2026-12-14T02:00:05.000Z", "generation_model": "swe-2-1-max", "metrics": {"input_tokens": 700, "output_tokens": 90, "cache_read_tokens": 2000, "cache_creation_tokens": None}}}),
+]:
+    con.execute("INSERT INTO message_nodes (session_id, node_id, parent_node_id, chat_message) VALUES ('s-multi', ?, ?, ?)", (nid, pid, json.dumps(msg)))
+con.commit()
+"#,
+        )
+        .arg(&db)
+        .status()
+        .expect("python3 available");
+    assert!(status.success());
+
+    let stage = local_stage(&home).await;
+
+    // 1. One-shot audit closed after PostToolUse with no transcript JSON.
+    let t1_post = crate::usage_agy::iso_to_ms("2026-12-14T02:33:10.000Z").unwrap();
+    write_signals(
+        &dir,
+        "actor-t1-c1",
+        &sig(t1_post, "s-oneshot", "PostToolUse"),
+    );
+    let st1 = state_of(&[
+        evt(1, 1_000, "user", testkit::studio_kind()),
+        started(2, 2_000, "actor-t1-c1", "devin", Some("s-oneshot")),
+    ]);
+    assert!(stage.flush_role_usage("acme", &dir, &st1, "actor-t1-c1", t1_post + 500));
+    assert!(stage.flush_role_usage("acme", &dir, &st1, "actor-t1-c1", t1_post + 900));
+    let recs1 = records(&dir, "actor-t1-c1");
+    assert_eq!(recs1.len(), 1, "retry must stay idempotent via turn_ts_ms");
+    assert_eq!(recs1[0].input_tokens, 500);
+    assert_eq!(recs1[0].output_tokens, 80);
+    assert_eq!(recs1[0].cache_read_tokens, Some(4000));
+
+    // 2. Multi-turn devin session: Turn 1 captured from transcript JSON on Stop;
+    // Turn 2 closed on PostToolUse while transcript JSON is still stale at Turn 1.
+    write(
+        &home.join(".local/share/devin/cli/transcripts/s-multi.json"),
+        r#"{"session_id":"s-multi","steps":[{"source":"user","timestamp":"2026-12-14T01:00:00Z"},{"source":"agent","timestamp":"2026-12-14T01:00:05Z","model_name":"swe-2-1-max","metrics":{"prompt_tokens":1300,"completion_tokens":40,"cached_tokens":1000}}]}"#,
+    );
+    let t1_stop = crate::usage_agy::iso_to_ms("2026-12-14T01:00:10.000Z").unwrap();
+    let t2_prompt = crate::usage_agy::iso_to_ms("2026-12-14T02:00:00.000Z").unwrap();
+    let t2_post = crate::usage_agy::iso_to_ms("2026-12-14T02:00:10.000Z").unwrap();
+    let st2 = state_of(&[
+        evt(1, 1_000, "user", testkit::studio_kind()),
+        started(2, 2_000, "actor-t2-c1", "devin", Some("s-multi")),
+    ]);
+    write_signals(&dir, "actor-t2-c1", &sig(t1_stop, "s-multi", "Stop"));
+    assert!(stage.flush_role_usage("acme", &dir, &st2, "actor-t2-c1", t1_stop + 100));
+    assert_eq!(records(&dir, "actor-t2-c1").len(), 1);
+
+    write_signals(
+        &dir,
+        "actor-t2-c1",
+        &format!(
+            "{}{}{}",
+            sig(t1_stop, "s-multi", "Stop"),
+            sig(t2_prompt, "s-multi", "UserPromptSubmit"),
+            sig(t2_post, "s-multi", "PostToolUse"),
+        ),
+    );
+    assert!(stage.flush_role_usage("acme", &dir, &st2, "actor-t2-c1", t2_post + 500));
+    let recs2 = records(&dir, "actor-t2-c1");
+    assert_eq!(
+        recs2.len(),
+        2,
+        "stale transcript JSON must fall back to sessions.db for turn 2"
+    );
+    assert_eq!(recs2[0].input_tokens, 300);
+    assert_eq!(recs2[1].input_tokens, 700);
+    assert_eq!(recs2[1].output_tokens, 90);
+    assert_eq!(recs2[1].cache_read_tokens, Some(2000));
+}

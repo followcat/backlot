@@ -238,6 +238,26 @@ impl Stage {
             || work == backlot_model::summary::Work::Working;
         self.observe_progress(studio, w.state, w.role, was_working);
         self.work.borrow_mut().insert(pair.clone(), work);
+        // `pi` uses `pi-signals.jsonl` instead of `signals.jsonl`, so it has no
+        // `Stop` hook above. Sync its per-role `pi-sessions/*.jsonl` whenever
+        // the role reaches `Waiting` and the session file changed on disk.
+        if machine.is_none()
+            && w.runner == "pi"
+            && work == backlot_model::summary::Work::Waiting
+            && let Some(sid) = session
+            && let Some(stamp) = crate::usage_pi::session_stamp(w.dir, w.role, sid)
+            && self.usage_stop.borrow().get(&pair).copied() != Some(stamp)
+        {
+            let fallback_model = w
+                .state
+                .roles
+                .get(w.role)
+                .and_then(|r| r.actor.as_ref())
+                .map_or("", |a| a.model.as_str());
+            if crate::usage_pi::sync_pi_session_usage(w.dir, w.role, sid, fallback_model) {
+                self.usage_stop.borrow_mut().insert(pair.clone(), stamp);
+            }
+        }
         // The send gate's screen-stability track — same screen, same
         // `same_since`; a new screen resets the window.
         let prev = self.screens.borrow().get(&pair).cloned();
