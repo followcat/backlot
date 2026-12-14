@@ -122,7 +122,7 @@ pub(super) fn execs(recorded: &mut mpsc::Receiver<Value>) -> Vec<Value> {
         .collect();
     for exec in &execs {
         let argv = exec["argv"].as_array().expect("argv");
-        let cwd = argv[2].as_str().expect("cwd");
+        let cwd = argv[4].as_str().expect("cwd");
         assert_eq!(
             exec["argv"],
             json!(crate::workspace_branch::argv(cwd)),
@@ -179,7 +179,7 @@ async fn a_local_repo_shows_its_branch_without_repository_facts() {
     assert_eq!(
         execs(&mut recorded),
         vec![json!({
-            "argv": ["git", "-C", "/home/user/proj", "rev-parse",
+            "argv": ["env", "LC_ALL=C", "git", "-C", "/home/user/proj", "rev-parse",
                      "--show-toplevel", "--abbrev-ref", "HEAD"],
             "on": null,
             "timeout": 5.0,

@@ -140,12 +140,9 @@ impl App {
 
     /// The sheet's studio summary — the instant detail the tabs show
     /// while the ledger reads are out.
-    pub(super) fn sheet_summary(&self) -> Option<backlot_model::summary::StudioSummary> {
+    pub(in crate::app) fn sheet_summary(&self) -> Option<backlot_model::summary::StudioSummary> {
         let sheet = self.sheet.as_ref()?;
-        self.panel_summaries_shared()
-            .iter()
-            .flat_map(|m| m.summary.studios.iter())
-            .find(|s| s.id == sheet.studio.id)
-            .cloned()
+        let machines = self.panel_summaries_shared();
+        crate::panel::data::studio(&machines, &sheet.studio).map(|s| s.studio.clone())
     }
 }

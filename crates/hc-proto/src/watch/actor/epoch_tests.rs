@@ -5,13 +5,12 @@ use serde_json::{Value, json};
 
 fn actor() -> Actor {
     let (version, _) = watch::channel(0);
-    let (_, commands) = mpsc::channel(1);
     let (_, stop) = watch::channel(false);
     Actor::new(
         WatchParams::default(),
         Arc::new(Mutex::new(View::default())),
         version,
-        commands,
+        Arc::new(RefreshSignal::new()),
         stop,
         Arc::new(|| Box::pin(async { panic!("no RPC transport is opened") })),
         Arc::new(|_| Box::pin(async { panic!("no subscription transport is opened") })),

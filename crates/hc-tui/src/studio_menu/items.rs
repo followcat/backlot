@@ -232,6 +232,7 @@ impl StudioMenu {
             ));
         }
         out.extend(role_lifecycle_items(item, role, true));
+        out.extend(self.attention_items(item, role));
         out
     }
 
@@ -296,16 +297,18 @@ impl StudioMenu {
                 StudioAct::TaskSheet,
             ));
         }
-        out.push(item(
-            "Answer prompt myself: Allow…".to_owned(),
-            Some('y'),
-            StudioAct::DirOverride(true),
-        ));
-        out.push(item(
-            "Answer prompt myself: Deny…".to_owned(),
-            Some('d'),
-            StudioAct::DirOverride(false),
-        ));
+        if role.can_answer_prompt {
+            out.push(item(
+                "Answer prompt myself: Allow…".to_owned(),
+                Some('y'),
+                StudioAct::DirOverride(true),
+            ));
+            out.push(item(
+                "Answer prompt myself: Deny…".to_owned(),
+                Some('d'),
+                StudioAct::DirOverride(false),
+            ));
+        }
         out.extend(role_lifecycle_items(item, role, false));
         out.extend(self.attention_items(item, role));
         out

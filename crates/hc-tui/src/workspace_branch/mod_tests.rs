@@ -29,6 +29,8 @@ fn the_probe_runs_exactly_the_read_only_rev_parse() {
     assert_eq!(
         argv("/home/user/proj"),
         [
+            "env",
+            "LC_ALL=C",
             "git",
             "-C",
             "/home/user/proj",
@@ -59,6 +61,10 @@ fn the_home_folder_matches_with_or_without_a_trailing_slash() {
     assert!(!at_home("/home/user/proj", "/home/user"));
     assert!(!at_home("/home/username", "/home/user"));
     assert!(!at_home("/home", "/home/user"));
+    assert!(!at_home("/", ""));
+    assert!(!at_home("", ""));
+    assert!(!at_home("", "/"));
+    assert!(at_home("/", "/"));
 }
 
 #[test]

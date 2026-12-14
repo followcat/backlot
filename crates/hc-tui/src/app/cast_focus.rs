@@ -345,6 +345,25 @@ impl App {
         self.sched.mark_dirty(Instant::now());
     }
 
+    /// Verify `role.terminal` is a live, focusable terminal belonging to
+    /// `(studio, role)` in `self.view.inventory`. Rejects vanished, finished,
+    /// layout-closed, popup, own-host, stage/server, and (for non-`"live"`
+    /// role states) reused/mismatched terminals.
+    pub(crate) fn live_role_terminal(
+        &self,
+        studio: &StudioKey,
+        role: &backlot_model::summary::RoleSummary,
+    ) -> Option<String> {
+        let own = self.project_cache.own_document_ref(&self.view);
+        crate::cast::live_role_terminal_in_view(
+            &self.view,
+            studio,
+            role,
+            &own.closed,
+            self.own_pane_id.as_deref(),
+        )
+    }
+
     fn cast_activate(&mut self) {
         let Some(cur) = self.cast_focus.clone() else {
             return;
@@ -367,13 +386,16 @@ impl App {
                         "Terminal unavailable",
                         &crate::studio::standby_unavailable(&r),
                     );
-                } else if let Some(term) = r.terminal {
+                } else if let Some(term) = self.live_role_terminal(&studio, &r) {
                     // A `live` row focuses its terminal; so does a `lost`
-                    // or `parked` row whose terminal is still up — the
-                    // person needs that screen to see what the role left
-                    // behind, and Enter used to do nothing there.
+                    // or `parked` row whose verified terminal is still up.
                     self.cast_focus_leave();
                     self.focus_pane(term);
+                } else {
+                    self.show_notice(
+                        "Terminal unavailable",
+                        &format!("{} has no live terminal to focus", r.name),
+                    );
                 }
             }
             CastTarget::ClosedRoles { studio } => self.open_cast_reopen_picker(&studio),
@@ -474,7 +496,7 @@ impl App {
         if !r.can_answer_prompt {
             return;
         }
-        if r.attention_user {
+        if r.state == "live" && r.attention_user {
             self.approval_open_studio(
                 &studio,
                 &r.role,
@@ -484,7 +506,7 @@ impl App {
                     .or(r.attention_detail.as_deref()),
                 !allow,
             );
-        } else if r.attention_seq.is_some() {
+        } else if crate::studio::is_dir_prompt(&r) {
             self.studio_dialog = Some(crate::studio_dialog::StudioDialog::dir_override(
                 &studio, &r.role, allow,
             ));

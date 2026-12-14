@@ -7,8 +7,8 @@
 
 use super::refresh::{self, Backoff};
 use super::{
-    ActivityReceipts, Command, DocDone, DocKey, Document, Link, OpenRpc, OpenSub, SubAttempt, View,
-    WatchParams,
+    ActivityReceipts, DocDone, DocKey, Document, Link, OpenRpc, OpenSub, REFRESH_ALL,
+    REFRESH_MACHINES, RefreshSignal, SubAttempt, View, WatchParams,
 };
 use crate::client::{CallError, Client};
 use crate::hello::CoreInfo;
@@ -18,7 +18,7 @@ use crate::subscribe::Subscription;
 use crate::terminal::ListResult;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex};
-use tokio::sync::{mpsc, watch};
+use tokio::sync::watch;
 use tokio::task::{JoinHandle, JoinSet};
 use tokio::time::Instant;
 
@@ -36,7 +36,7 @@ pub(crate) struct Actor {
     pub(super) params: WatchParams,
     pub(super) view: Arc<Mutex<View>>,
     pub(super) version_tx: watch::Sender<u64>,
-    pub(super) commands: mpsc::Receiver<Command>,
+    pub(super) refresh: Arc<RefreshSignal>,
     pub(super) stop: watch::Receiver<bool>,
     pub(super) rpc: OpenRpc,
     pub(super) sub: OpenSub,
@@ -94,7 +94,7 @@ impl Actor {
         params: WatchParams,
         view: Arc<Mutex<View>>,
         version_tx: watch::Sender<u64>,
-        commands: mpsc::Receiver<Command>,
+        refresh: Arc<RefreshSignal>,
         stop: watch::Receiver<bool>,
         rpc: OpenRpc,
         sub: OpenSub,
@@ -105,7 +105,7 @@ impl Actor {
             params,
             view,
             version_tx,
-            commands,
+            refresh,
             stop,
             rpc,
             sub,
@@ -145,15 +145,20 @@ impl Actor {
         self.sub_backoff.arm_now();
         self.rpc_backoff.arm_now();
         loop {
+            if *self.stop.borrow() {
+                break;
+            }
             self.pump();
             let wake = self.next_wake();
             tokio::select! {
                 biased;
                 _ = self.stop.changed() => break,
-                command = self.commands.recv() => match command {
-                    Some(Command::Refresh) => self.refresh_all(),
-                    Some(Command::RefreshMachines) => self.machines_pending = true,
-                    None => break, // the handle is gone
+                bits = self.refresh.wait() => {
+                    if bits & REFRESH_ALL != 0 {
+                        self.refresh_all();
+                    } else if bits & REFRESH_MACHINES != 0 {
+                        self.machines_pending = true;
+                    }
                 },
                 note = async {
                     match self.sub_conn.as_mut() {

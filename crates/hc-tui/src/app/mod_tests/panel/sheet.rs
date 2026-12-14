@@ -577,3 +577,58 @@ async fn stepping_walks_sheet_deliverable_and_check_files_syncing_sel() {
     assert!(sheet.view.is_none());
     assert_eq!(sheet.sel, check_idx);
 }
+
+/// M-23: `sheet_summary` respects `StudioKey.machine` when local and remote
+/// machines both have a studio with the same `id`.
+#[tokio::test]
+async fn sheet_summary_respects_studio_key_machine_on_same_studio_id() {
+    let mut app = app_with_two_machines();
+    // Put a studio with the exact same id `"acme-shop"` on `host-b`, with a distinct title.
+    let remote_same_id = serde_json::json!({
+        "schema": "backlot/1",
+        "updated_ms": 3,
+        "studios": [{
+            "id": "acme-shop",
+            "title": "Remote Acme on host-b",
+            "state": "live",
+            "requirement_version": 2,
+            "mode": "standard",
+            "open_reviews": 0,
+            "waiting": 0,
+            "roles": [
+                { "role": "producer", "name": "producer", "terminal": "t1", "state": "live" }
+            ]
+        }]
+    });
+    app.view.documents_mut().insert(
+        DocKey {
+            machine: Some("host-b".into()),
+            name: "backlot".into(),
+        },
+        Document {
+            value: remote_same_id,
+            version: 2,
+            ..Document::default()
+        }
+        .into(),
+    );
+    app.reconcile_published_view();
+    app.set_ns_run(recorded_run(Default::default(), vec![]));
+
+    app.sheet_open(
+        StudioKey {
+            machine: Some("host-b".into()),
+            id: "acme-shop".into(),
+        },
+        None,
+    );
+    let summary = app.sheet_summary().expect("remote sheet summary");
+    assert_eq!(summary.title, "Remote Acme on host-b");
+    assert_eq!(summary.requirement_version, 2);
+
+    // Local studio with the same id resolves to the local summary.
+    app.sheet_open(StudioKey::local("acme-shop"), None);
+    let local_summary = app.sheet_summary().expect("local sheet summary");
+    assert_eq!(local_summary.title, "Acme shop");
+    assert_eq!(local_summary.requirement_version, 1);
+}

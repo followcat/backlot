@@ -194,7 +194,7 @@ impl App {
         if !role.can_answer_prompt {
             return;
         }
-        if role.attention_user {
+        if role.state == "live" && role.attention_user {
             self.approval_open_studio(
                 &key,
                 &role.role,
@@ -204,7 +204,7 @@ impl App {
                     .or(role.attention_detail.as_deref()),
                 !allow,
             );
-        } else if role.attention_seq.is_some() {
+        } else if crate::studio::is_dir_prompt(&role) {
             // D9: the prompt is routed to the director — answering it
             // myself takes the §2.2 override confirm.
             self.studio_dialog = Some(crate::studio_dialog::StudioDialog::dir_override(

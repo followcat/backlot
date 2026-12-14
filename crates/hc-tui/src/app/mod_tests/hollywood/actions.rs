@@ -1171,3 +1171,77 @@ async fn pressing_x_on_needs_you_role_confirms_and_clears_attention() {
         recorded.lock().unwrap()
     );
 }
+
+/// H-26: when a prompt disappears before `y`/`d` is pressed (e.g. from an open
+/// Peek window or stale target), or when the role holds a non-prompt attention,
+/// `hollywood_prompt_decision` shows `"Prompt already cleared"` instead of
+/// falling through into `StudioDialog::DirOverride`.
+#[tokio::test]
+async fn hollywood_prompt_decision_shows_notice_instead_of_dir_override_when_prompt_gone() {
+    let mut app = app_with_prompt();
+    let (recorded, runner) = recorder();
+    app.set_hollywood_runner(runner);
+    app.area = (120, 24);
+    alt_y(&mut app);
+    app.hollywood_select(Target::Prompt("acme-shop".into(), "producer".into()));
+    key(&mut app, hc_vt::Key::Char('p'));
+    assert!(app.peek.is_some(), "peek opened while prompt was live");
+
+    // Prompt clears elsewhere before user presses `y` in the peek window.
+    let cleared = summary_json();
+    app.view.documents_mut().insert(
+        doc_key(),
+        Document {
+            value: cleared,
+            version: 2,
+            ..Document::default()
+        }
+        .into(),
+    );
+    app.reconcile_published_view();
+
+    key(&mut app, hc_vt::Key::Char('y'));
+    assert!(app.peek.is_none(), "peek closes after y");
+    assert!(
+        app.studio_dialog.is_none(),
+        "cleared prompt must never open DirOverride"
+    );
+    assert!(recorded.lock().unwrap().is_empty());
+    assert_eq!(
+        app.notice.as_ref().map(|n| n.title.as_str()),
+        Some("Prompt already cleared")
+    );
+
+    // Missing role (`found == None`) also shows "Prompt already cleared".
+    app.notice = None;
+    app.hollywood_prompt_decision(&StudioKey::local("acme-shop"), "no-such-role", true);
+    assert!(app.studio_dialog.is_none());
+    assert_eq!(
+        app.notice.as_ref().map(|n| n.title.as_str()),
+        Some("Prompt already cleared")
+    );
+
+    // Non-prompt attention (`launch refused`) also shows "Prompt already cleared".
+    let mut non_prompt = summary_json();
+    non_prompt["studios"][0]["roles"][0]["attention"] = "launch refused".into();
+    non_prompt["studios"][0]["roles"][0]["attention_class"] = "needs_you".into();
+    non_prompt["studios"][0]["roles"][0]["attention_seq"] = 19.into();
+    non_prompt["studios"][0]["roles"][0]["attention_user"] = false.into();
+    app.view.documents_mut().insert(
+        doc_key(),
+        Document {
+            value: non_prompt,
+            version: 3,
+            ..Document::default()
+        }
+        .into(),
+    );
+    app.reconcile_published_view();
+    app.notice = None;
+    app.hollywood_prompt_decision(&StudioKey::local("acme-shop"), "producer", false);
+    assert!(app.studio_dialog.is_none());
+    assert_eq!(
+        app.notice.as_ref().map(|n| n.title.as_str()),
+        Some("Prompt already cleared")
+    );
+}

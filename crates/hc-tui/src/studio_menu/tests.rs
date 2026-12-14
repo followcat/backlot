@@ -145,6 +145,7 @@ fn a_director_prompt_rows_items() {
     // D9: the user cannot answer directly — the override items name
     // the confirm the press opens.
     let mut r = role("live");
+    r.attention = Some(backlot_model::event::PERMISSION_PROMPT.into());
     r.attention_seq = Some(7);
     r.attention_user = false;
     let menu = StudioMenu::role(&key(None), &r, false);
@@ -162,6 +163,61 @@ fn a_director_prompt_rows_items() {
             "Recast…",
             "Clear stale attention #7…"
         ]
+    );
+}
+
+#[test]
+fn non_prompt_attentions_stay_role_menu_and_keep_clear_attention() {
+    for reason in [
+        "launch refused",
+        "owed",
+        "stalled",
+        "over budget",
+        "outward action",
+    ] {
+        let mut r = role("live");
+        r.attention = Some(reason.into());
+        r.attention_seq = Some(19);
+        r.attention_user = false;
+        let menu = StudioMenu::role(&key(None), &r, false);
+        assert_eq!(
+            menu.kind,
+            MenuKind::Role,
+            "reason `{reason}` must not become DirPrompt"
+        );
+        let items = labels(&menu);
+        assert!(
+            items.iter().any(|l| l == "Tell alice…"),
+            "reason `{reason}` keeps Tell: {items:?}"
+        );
+        assert!(
+            items.iter().any(|l| l == "Clear stale attention #19…"),
+            "reason `{reason}` keeps Clear stale attention: {items:?}"
+        );
+        assert!(
+            !items.iter().any(|l| l.contains("Answer prompt myself")),
+            "reason `{reason}` must not offer DirOverride: {items:?}"
+        );
+    }
+
+    // A director prompt on a runner that cannot answer prompts remotely stays Role
+    // (never offering Allow/Deny) while keeping Clear stale attention.
+    let mut unanswerable = role("live");
+    unanswerable.attention = Some(backlot_model::event::PERMISSION_PROMPT.into());
+    unanswerable.attention_seq = Some(21);
+    unanswerable.attention_user = false;
+    unanswerable.can_answer_prompt = false;
+    let menu = StudioMenu::role(&key(None), &unanswerable, false);
+    assert_eq!(menu.kind, MenuKind::Role);
+    assert!(
+        labels(&menu)
+            .iter()
+            .any(|l| l == "Clear stale attention #21…")
+    );
+    assert!(
+        !labels(&menu)
+            .iter()
+            .any(|l| l.contains("Answer prompt myself"))
     );
 }
 

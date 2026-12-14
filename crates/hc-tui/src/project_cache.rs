@@ -229,6 +229,27 @@ impl ProjectCache {
         document
     }
 
+    /// Read-only view of the decoded `hc-tui` document: reuses the cached
+    /// parse whenever its source `Document` matches, else decodes on demand.
+    pub(crate) fn own_document_ref(&self, view: &View) -> Arc<structure::Document> {
+        let key = DocKey {
+            machine: None,
+            name: "hc-tui".into(),
+        };
+        let source = view.documents.get(&key);
+        if let Some(cache) = &self.own {
+            let same = match (&cache.source, source) {
+                (None, None) => true,
+                (Some(a), Some(b)) => Arc::ptr_eq(a, b) || a.value == b.value,
+                _ => false,
+            };
+            if same {
+                return Arc::clone(&cache.document);
+            }
+        }
+        Arc::new(super::layout_document(view).unwrap_or_default())
+    }
+
     /// Build `Projection` with per-endpoint reuse without recording `last`
     /// — provisional focus-fallback reads warm endpoint entries without
     /// marking the publish already installed when `fallback == focused`.

@@ -116,6 +116,14 @@ impl Studio {
         self.last_focused_terminal = None;
     }
 
+    /// The studio currently tracking `focused` via `focused_role`, if any.
+    pub(crate) fn focused_role_studio(&self, focused: &str) -> Option<&StudioKey> {
+        self.focused_role
+            .as_ref()
+            .filter(|(_, _, term)| term == focused)
+            .map(|(key, _, _)| key)
+    }
+
     /// Studio currently owning `StudioFocus::Studio(key)` (not `Role`).
     pub(crate) fn focused_studio(&self) -> Option<&StudioKey> {
         match &self.focus {
@@ -331,6 +339,28 @@ pub(crate) fn live_terminal(role: &RoleSummary) -> Option<&str> {
         "live" => role.terminal.as_deref(),
         _ => None,
     }
+}
+
+/// Whether `role` has a live, answerable director-routed permission prompt.
+/// Distinguishes real director prompts from non-prompt attentions (`launch
+/// refused`, `owed`, `stalled`, `over budget`, `outward action`, …) and
+/// runners whose prompts cannot be answered remotely (`can_answer_prompt == false`).
+pub(crate) fn is_dir_prompt(role: &RoleSummary) -> bool {
+    if role.state != "live"
+        || role.attention_user
+        || role.attention_seq.is_none()
+        || !role.can_answer_prompt
+    {
+        return false;
+    }
+    if crate::studio::glyphs::Person::of(role) == crate::studio::glyphs::Person::DirPrompt {
+        return true;
+    }
+    let is_actor = role.task.is_some() || role.role.starts_with("actor-");
+    is_actor
+        && crate::studio::glyphs::Person::attention_class(role)
+            != Some(backlot_model::attention::AttentionClass::Info)
+        && role.attention.as_deref() == Some(backlot_model::event::PERMISSION_PROMPT)
 }
 
 /// A studio's people in cast order: the open ones in the summary's

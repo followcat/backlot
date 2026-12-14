@@ -25,28 +25,82 @@ fn hash_editor(state: &mut impl Hasher, editor: &crate::chrome::text_editor::Tex
     hash_debug(state, editor);
 }
 
-/// Narrow fingerprint covering only inputs read by `panel::data::summaries`:
-/// each `backlot` summary document's `Arc` pointer/version/status and the
-/// ordered machine names. Keeps unrelated terminal activity ticks (`view.version`
-/// and `activity_receipts`) from discarding the parsed summary `Arc`.
-pub(super) fn summary_doc_inputs(app: &App) -> u64 {
-    let mut h = hasher();
-    app.view.generation.hash(&mut h);
-    for machine in app.view.machines.iter().flatten() {
-        machine.name.hash(&mut h);
-    }
-    0u8.hash(&mut h);
-    for (key, document) in app.view.documents.iter() {
-        if key.name != crate::panel::data::DOCUMENT {
-            continue;
+/// Owning key covering only inputs read by `panel::data::summaries`:
+/// generation, ordered machine names, and owning `Arc<Document>` clones plus
+/// `(version, fetching, error)` for every `backlot` summary document. Holding
+/// the `Arc<Document>` clones prevents allocator ABA reuse from colliding after
+/// an old document is dropped and replaced at the same `version`.
+pub(super) struct SummaryDocInputs {
+    generation: u64,
+    machine_names: Vec<String>,
+    docs: Vec<(
+        hc_proto::watch::DocKey,
+        Arc<hc_proto::watch::Document>,
+        u64,
+        bool,
+        Option<String>,
+    )>,
+}
+
+impl SummaryDocInputs {
+    pub(super) fn matches(&self, app: &App) -> bool {
+        if self.generation != app.view.generation {
+            return false;
         }
-        key.machine.hash(&mut h);
-        (Arc::as_ptr(document) as usize).hash(&mut h);
-        document.version.hash(&mut h);
-        document.fetching.hash(&mut h);
-        document.error.hash(&mut h);
+        let names = app.view.machines.iter().flatten().map(|m| m.name.as_str());
+        if !self.machine_names.iter().map(String::as_str).eq(names) {
+            return false;
+        }
+        let mut docs = app
+            .view
+            .documents
+            .iter()
+            .filter(|(k, _)| k.name == crate::panel::data::DOCUMENT);
+        for (key, doc, version, fetching, error) in &self.docs {
+            let Some((cur_key, cur_doc)) = docs.next() else {
+                return false;
+            };
+            if key != cur_key
+                || !Arc::ptr_eq(doc, cur_doc)
+                || *version != cur_doc.version
+                || *fetching != cur_doc.fetching
+                || error != &cur_doc.error
+            {
+                return false;
+            }
+        }
+        docs.next().is_none()
     }
-    finish(h)
+
+    pub(super) fn capture(app: &App) -> Self {
+        let machine_names = app
+            .view
+            .machines
+            .iter()
+            .flatten()
+            .map(|m| m.name.clone())
+            .collect();
+        let docs = app
+            .view
+            .documents
+            .iter()
+            .filter(|(k, _)| k.name == crate::panel::data::DOCUMENT)
+            .map(|(k, d)| {
+                (
+                    k.clone(),
+                    Arc::clone(d),
+                    d.version,
+                    d.fetching,
+                    d.error.clone(),
+                )
+            })
+            .collect();
+        Self {
+            generation: app.view.generation,
+            machine_names,
+            docs,
+        }
+    }
 }
 
 /// The published watcher state both chrome renderers read. Document

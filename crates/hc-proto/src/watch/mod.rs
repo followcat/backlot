@@ -47,9 +47,10 @@ use std::collections::BTreeMap;
 use std::ffi::OsStr;
 use std::future::Future;
 use std::pin::Pin;
+use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
-use tokio::sync::{mpsc, watch};
+use tokio::sync::{Notify, watch};
 
 /// A boxed future for the connection openers.
 pub type BoxFuture<T> = Pin<Box<dyn Future<Output = T> + Send + 'static>>;
@@ -264,8 +265,8 @@ pub struct Watcher {
     view: Arc<Mutex<View>>,
     /// Publish counter the `changed` subscribers observe.
     version_tx: watch::Sender<u64>,
-    /// Coalesced refresh requests; full means one is already pending.
-    commands: mpsc::Sender<Command>,
+    /// Lossless coalescing refresh trigger (`REFRESH_MACHINES | REFRESH_ALL`).
+    refresh: Arc<RefreshSignal>,
     /// The stop latch the actor selects on.
     stop: watch::Sender<bool>,
     /// The actor's handle for `close` to await; kept inside a lock so a
@@ -276,15 +277,51 @@ pub struct Watcher {
     abort: tokio::task::AbortHandle,
 }
 
-/// Requests the UI can send; coalesced when the queue fills.
-/// Every variant marks `machines_pending`, so dropping a full queue send
-/// remains lossless for machine-list refreshes.
-#[derive(Debug)]
-pub(crate) enum Command {
-    /// Refetch watched documents, machines and the static list.
-    Refresh,
-    /// Refetch only the machine list without re-reading watched documents.
-    RefreshMachines,
+/// Pending-refresh bit: refetch only `machine.list`.
+pub(crate) const REFRESH_MACHINES: u8 = 1 << 0;
+/// Pending-refresh bit: refetch watched documents, machines and the static list.
+pub(crate) const REFRESH_ALL: u8 = 1 << 1;
+
+/// Lossless coalescing refresh trigger shared between [`Watcher`] and
+/// [`actor::Actor`]. Bursting `refresh_machines()` can never drop a
+/// `refresh()` behind a full queue because both OR into `pending`.
+pub(crate) struct RefreshSignal {
+    pending: AtomicU8,
+    notify: Notify,
+}
+
+impl RefreshSignal {
+    pub(crate) fn new() -> Self {
+        Self {
+            pending: AtomicU8::new(0),
+            notify: Notify::new(),
+        }
+    }
+
+    pub(crate) fn request(&self, bits: u8) {
+        self.pending.fetch_or(bits, Ordering::SeqCst);
+        self.notify.notify_one();
+    }
+
+    pub(crate) fn take(&self) -> u8 {
+        self.pending.swap(0, Ordering::SeqCst)
+    }
+
+    pub(crate) async fn wait(&self) -> u8 {
+        loop {
+            // Register the waiter before draining `pending` so a concurrent
+            // `request()` cannot race between load and await. Cancel-safe:
+            // `pending` is only consumed when ready to return synchronously.
+            let notified = self.notify.notified();
+            tokio::pin!(notified);
+            notified.as_mut().enable();
+            let bits = self.take();
+            if bits != 0 {
+                return bits;
+            }
+            notified.await;
+        }
+    }
 }
 
 impl Watcher {
@@ -322,14 +359,14 @@ impl Watcher {
     pub fn with_openers(rpc: OpenRpc, sub: OpenSub, params: WatchParams) -> Watcher {
         let view = Arc::new(Mutex::new(View::default()));
         let (version_tx, _) = watch::channel(0u64);
-        let (commands, command_rx) = mpsc::channel(4);
+        let refresh = Arc::new(RefreshSignal::new());
         let (stop, stop_rx) = watch::channel(false);
         let task = tokio::spawn(
             actor::Actor::new(
                 params,
                 Arc::clone(&view),
                 version_tx.clone(),
-                command_rx,
+                Arc::clone(&refresh),
                 stop_rx,
                 rpc,
                 sub,
@@ -340,7 +377,7 @@ impl Watcher {
         Watcher {
             view,
             version_tx,
-            commands,
+            refresh,
             stop,
             task: Mutex::new(Some(task)),
             abort,
@@ -369,15 +406,15 @@ impl Watcher {
     }
 
     /// Asks for a full refresh (documents, machines, static list).
-    /// Coalesced: a pending request makes this a no-op.
+    /// Coalesced losslessly into the pending refresh bitmask.
     pub fn refresh(&self) {
-        let _ = self.commands.try_send(Command::Refresh);
+        self.refresh.request(REFRESH_ALL);
     }
 
     /// Asks for an immediate machine-list refresh without re-reading
-    /// watched documents. Coalesced via the bounded command queue.
+    /// watched documents. Coalesced losslessly into the pending bitmask.
     pub fn refresh_machines(&self) {
-        let _ = self.commands.try_send(Command::RefreshMachines);
+        self.refresh.request(REFRESH_MACHINES);
     }
 
     /// Stops reconnects, drops both connections and ends the actor.

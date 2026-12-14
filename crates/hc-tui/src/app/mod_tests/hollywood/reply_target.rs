@@ -219,3 +219,195 @@ async fn a_sent_reply_gets_a_call_sheet_history_row() {
         "reply history row: {text}"
     );
 }
+
+/// M-20: pressing `r` on a `NEEDS YOU` `Target::Role` row must be a no-op
+/// (never entering Compose or misrouting to `backlot tell hollywood`), and
+/// pressing `Enter` on a `NEEDS YOU` row with an old answered ask must open the
+/// role's terminal instead of the historical ask.
+#[tokio::test]
+async fn needs_you_role_ignores_r_and_enter_focuses_terminal_over_historical_ask() {
+    let mut value = summary_json();
+    // Producer has a non-prompt NEEDS YOU attention plus a stale historical ask in `exchange`,
+    // while `asks` is absent (already answered earlier).
+    value["studios"][0]["roles"][0]["attention"] = serde_json::json!("launch refused");
+    value["studios"][0]["roles"][0]["attention_class"] = serde_json::json!("needs_you");
+    value["studios"][0]["roles"][0]["attention_seq"] = serde_json::json!(19);
+    value["studios"][0]["roles"][0]["attention_user"] = serde_json::json!(false);
+    value["studios"][0]["exchange"] = serde_json::json!([
+        {
+            "seq": 5,
+            "who": "producer",
+            "to": "user",
+            "kind": "tell",
+            "ask": true,
+            "text": "old answered question"
+        }
+    ]);
+    let mut app = app_with_doc();
+    app.focused = Some("t4".into());
+    app.view.documents_mut().insert(
+        doc_key(),
+        Document {
+            value,
+            version: 2,
+            ..Document::default()
+        }
+        .into(),
+    );
+    app.reconcile_published_view();
+    app.hollywood.mode = LayerMode::Collapsed;
+    app.set_hollywood(Ok(Some(cfg(None))), std::path::Path::new("config.toml"));
+    let (recorded, runner) = recorder();
+    app.set_hollywood_runner(runner);
+    app.area = (120, 24);
+    alt_y(&mut app);
+    app.hollywood_select(Target::Role(
+        StudioKey::local("acme-shop"),
+        "producer".into(),
+    ));
+
+    // `r` must NOT match or enter Compose on a NEEDS YOU row.
+    assert!(
+        !app.hollywood_row_key(crossterm::event::KeyCode::Char('r')),
+        "r must be rejected when role has no active ask"
+    );
+    assert!(app.hollywood.reply_to.is_none());
+    assert!(!app.hollywood.editing);
+    assert!(recorded.lock().unwrap().is_empty());
+
+    // `Enter` (`hollywood_activate`) must focus producer's terminal (`t1`),
+    // NOT open the stale historical ask (`seq: 5`).
+    key(&mut app, hc_vt::Key::Enter);
+    assert!(
+        app.hollywood.view.is_none(),
+        "must not open historical ask on a NEEDS YOU row"
+    );
+    assert_eq!(app.focused.as_deref(), Some("t1"));
+}
+
+/// M-20: `hollywood_activate` on an `ASKS` row resolves via `panel::data::studio`,
+/// working for both remote studios (`StudioKey.machine = Some("host-b")`) and
+/// `--machine` worker studios (`StudioKey.machine = None`, `StudioSummary.machine = Some("worker-a")`).
+#[tokio::test]
+async fn hollywood_activate_opens_ask_for_remote_and_machine_worker_studios() {
+    // 1. Remote studio on `host-b` (`StudioKey.machine = Some("host-b")`, `StudioSummary.machine = None`).
+    let mut app = app_with_doc();
+    app.view.machines = Some(vec![hc_proto::machine::MachineView {
+        name: "host-b".into(),
+        target: "host-b".into(),
+        id: "id-host-b".into(),
+        host: "host-b".into(),
+        hostname: None,
+        version: "0".into(),
+        state: "connected".into(),
+        session: None,
+        since_ms: None,
+        temporary: false,
+        via: false,
+        why: None,
+    }]);
+    let remote_doc = serde_json::json!({
+        "schema": "backlot/1",
+        "updated_ms": 2,
+        "studios": [{
+            "id": "remote-shop",
+            "title": "Remote shop",
+            "state": "live",
+            "requirement_version": 1,
+            "mode": "standard",
+            "open_reviews": 0,
+            "waiting": 0,
+            "roles": [{
+                "role": "producer",
+                "name": "producer",
+                "terminal": "t1",
+                "state": "live",
+                "work": "waiting",
+                "asks": "remote question?"
+            }],
+            "exchange": [{
+                "seq": 31,
+                "who": "producer",
+                "to": "user",
+                "kind": "tell",
+                "ask": true,
+                "text": "remote question?"
+            }]
+        }]
+    });
+    app.view.documents_mut().insert(
+        DocKey {
+            machine: Some("host-b".into()),
+            name: "backlot".into(),
+        },
+        Document {
+            value: remote_doc,
+            version: 1,
+            ..Document::default()
+        }
+        .into(),
+    );
+    // 2. Local `--machine worker-a` studio (`StudioKey.machine = None`, `StudioSummary.machine = Some("worker-a")`).
+    let mut local_worker_doc = summary_json();
+    local_worker_doc["studios"][0]["machine"] = serde_json::json!("worker-a");
+    local_worker_doc["studios"][0]["roles"][0]["work"] = serde_json::json!("waiting");
+    local_worker_doc["studios"][0]["roles"][0]["asks"] = serde_json::json!("worker question?");
+    local_worker_doc["studios"][0]["exchange"] = serde_json::json!([{
+        "seq": 41,
+        "who": "producer",
+        "to": "user",
+        "kind": "tell",
+        "ask": true,
+        "text": "worker question?"
+    }]);
+    app.view.documents_mut().insert(
+        doc_key(),
+        Document {
+            value: local_worker_doc,
+            version: 2,
+            ..Document::default()
+        }
+        .into(),
+    );
+    app.reconcile_published_view();
+    app.hollywood.mode = LayerMode::Expanded;
+    app.area = (120, 24);
+
+    // Activate remote studio's ASKS row.
+    app.hollywood_select(Target::Role(
+        StudioKey {
+            machine: Some("host-b".into()),
+            id: "remote-shop".into(),
+        },
+        "producer".into(),
+    ));
+    app.hollywood_activate();
+    let remote_view = app
+        .hollywood
+        .view
+        .as_ref()
+        .expect("remote studio ask entry opened");
+    assert!(
+        remote_view.raw_body.contains("remote question?"),
+        "{}",
+        remote_view.raw_body
+    );
+
+    // Activate local `--machine worker-a` studio's ASKS row.
+    app.hollywood.view = None;
+    app.hollywood_select(Target::Role(
+        StudioKey::local("acme-shop"),
+        "producer".into(),
+    ));
+    app.hollywood_activate();
+    let worker_view = app
+        .hollywood
+        .view
+        .as_ref()
+        .expect("--machine worker studio ask entry opened");
+    assert!(
+        worker_view.raw_body.contains("worker question?"),
+        "{}",
+        worker_view.raw_body
+    );
+}

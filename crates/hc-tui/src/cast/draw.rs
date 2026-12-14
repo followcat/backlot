@@ -175,10 +175,14 @@ pub(crate) fn render_cast(
                 focused,
                 meta,
             } => {
-                if role.state != "closed"
-                    && let Some(terminal) = &role.terminal
-                {
-                    hits.agents.push((rect, terminal.clone()));
+                let hit_terminal = match &view.live_role_terminals {
+                    Some(live) => live.get(&role.role).cloned(),
+                    None => (role.state != "closed")
+                        .then(|| role.terminal.clone())
+                        .flatten(),
+                };
+                if let Some(terminal) = hit_terminal {
+                    hits.agents.push((rect, terminal));
                 }
                 draw_person(buffer, rect, role, *focused, meta.as_deref(), view, palette);
                 let is_cursor = view.region_focused
