@@ -1495,6 +1495,11 @@ fn audit_integration_refusal(
     }
     let prefix = format!("backlot/{studio}/");
     let mut rev_parts: Vec<&str> = Vec::new();
+    // Revs that name a deliverable task's own branch. A readonly audit
+    // branch starts at the delivery end and often carries no commit of
+    // its own, so its tip equals the delivery's commit; naming the
+    // delivery branch must still merge it.
+    let mut delivery_revs: Vec<&str> = Vec::new();
     for arg in sub_args {
         if arg.starts_with('-') {
             continue;
@@ -1526,6 +1531,7 @@ fn audit_integration_refusal(
                 {
                     return Some(format_integration_refusal(task, false));
                 }
+                delivery_revs.push(norm);
             }
         }
     }
@@ -1572,6 +1578,14 @@ fn audit_integration_refusal(
             continue;
         };
         if let Some((_, task, is_audit)) = blocked_tips.iter().find(|(tip, _, _)| *tip == oid) {
+            // The named rev is a deliverable task branch and the tip it
+            // shares belongs to a readonly audit that starts at that
+            // delivery: merging the delivery is not merging the audit.
+            // A pending-supervision tip still refuses — that delivery
+            // is not supervised yet, whoever aliases it.
+            if *is_audit && delivery_revs.contains(&part) {
+                continue;
+            }
             return Some(format_integration_refusal(task, *is_audit));
         }
     }

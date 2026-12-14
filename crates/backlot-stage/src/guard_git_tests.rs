@@ -1273,7 +1273,10 @@ fn c11_m01_git_config_keys_env_includes_worktree_and_count_dos() {
         &gs.work,
         &["config", "--worktree", "--unset", "core.sshCommand"],
     );
-    git(&gs.repo, &["config", "--unset", "extensions.worktreeConfig"]);
+    git(
+        &gs.repo,
+        &["config", "--unset", "extensions.worktreeConfig"],
+    );
 
     // Clean state restores Allow.
     assert_eq!(
@@ -1383,7 +1386,13 @@ fn c12_c15_m03_push_overrides_transport_plumbing_and_refspec_edges() {
         ("tags/v1.0", "tag push"),
         ("HEAD:remotes/origin/main", "non-branch ref"),
     ] {
-        let v = classify_command("git", &argv(&["push", "origin", rs]), &policy, &gs.work, &gs.env);
+        let v = classify_command(
+            "git",
+            &argv(&["push", "origin", rs]),
+            &policy,
+            &gs.work,
+            &gs.env,
+        );
         assert!(
             matches!(&v, GuardVerdict::Card { rule, .. } if rule.contains(want_rule)),
             "M-03 expected Card({want_rule}) for {rs}, got {v:?}"
@@ -1509,5 +1518,48 @@ fn m04_audit_and_pending_supervision_integration_blocks_rev_suffixes_and_sha() {
     assert_eq!(
         crate::guard_git::classify_git(&argv(&["merge", "main"]), &ctx).0,
         GuardVerdict::Allow
+    );
+}
+/// A readonly audit branch starts at the delivery end and carries no
+/// commit of its own, so its tip equals the delivery's commit. Merging
+/// that delivery branch by name must work; an alias that is not the
+/// task's own branch, and the audit branch itself, must still refuse.
+#[test]
+fn m05_readonly_audit_sharing_the_delivery_tip_does_not_block_the_delivery_merge() {
+    use std::collections::BTreeSet;
+
+    let gs = setup_git_studio(CAST_TOML);
+    let policy = studio_policy(&gs.sdir);
+
+    git(&gs.repo, &["branch", "backlot/acme-shop/t7", "feat/login"]);
+    git(&gs.repo, &["branch", "backlot/acme-shop/t8", "feat/login"]);
+    git(&gs.repo, &["branch", "alias-of-t7", "feat/login"]);
+    git(&gs.work, &["checkout", "-q", "--detach", "main"]);
+
+    let audit = BTreeSet::from(["t8".to_string()]);
+    let pending = BTreeSet::new();
+    let mut ctx = crate::guard_git::GitContext::bare(&policy, &gs.work, &gs.env);
+    ctx.role_dir = Some(&gs.role_dir);
+    ctx.work_area = Some(&gs.work);
+    ctx.repo_root = Some(&gs.repo);
+    ctx.studio = Some("acme-shop");
+    ctx.audit_tasks = Some(&audit);
+    ctx.pending_supervision_tasks = Some(&pending);
+
+    assert_eq!(
+        crate::guard_git::classify_git(&argv(&["merge", "backlot/acme-shop/t7"]), &ctx).0,
+        GuardVerdict::Allow,
+        "a supervised delivery branch must merge even when its audit twin shares the tip"
+    );
+    assert!(matches!(
+        crate::guard_git::classify_git(&argv(&["merge", "backlot/acme-shop/t8"]), &ctx).0,
+        GuardVerdict::Refuse { rule, .. } if rule.contains("audit/readonly task 't8'")
+    ));
+    assert!(
+        matches!(
+            crate::guard_git::classify_git(&argv(&["merge", "alias-of-t7"]), &ctx).0,
+            GuardVerdict::Refuse { .. }
+        ),
+        "a non-task alias at the audited tip is still refused"
     );
 }
