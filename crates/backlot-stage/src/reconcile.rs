@@ -6,12 +6,13 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use backlot_model::event::{ActorIdentity, PARKED, RESTARTED};
+use backlot_model::event::{ActorIdentity, CANNOT_RESUME, PARKED, RESTARTED};
 use backlot_model::state::{RoleLifecycle, StudioState};
 
 use crate::reasons::RESTART_CAPPED;
 
 mod budget;
+mod consult;
 pub(crate) mod desired;
 mod finish;
 pub(crate) mod park;
@@ -236,8 +237,8 @@ fn capped_restart(state: &StudioState, role: &str, now_ms: u64) -> Option<String
 
 /// The role keys the ledger wants live right now — the nudge pass
 /// clears `owed` attention a role no longer desired still holds.
-pub(crate) fn wanted(studio: &str, state: &StudioState) -> BTreeSet<String> {
-    desired::desired(studio, state)
+pub(crate) fn wanted(studio: &str, state: &StudioState, now_ms: u64) -> BTreeSet<String> {
+    desired::desired(studio, state, now_ms)
         .into_iter()
         .map(|s| s.role)
         .collect()
@@ -254,7 +255,7 @@ pub fn reconcile(
     live: &BTreeMap<String, String>,
     now_ms: u64,
 ) -> Vec<Action> {
-    let wanted = desired::desired(studio, state);
+    let wanted = desired::desired(studio, state, now_ms);
     let wanted_keys: BTreeSet<&str> = wanted.iter().map(|w| w.role.as_str()).collect();
     // Whether any recorded role's key resolves to this terminal name.
     let owned = |name: &str, except: &str| {
@@ -318,7 +319,13 @@ pub fn reconcile(
                                 // start the request asks for lands next
                                 // tick, after the close makes the role
                                 // startable again.
-                                recover::closed_records(state, key, &mut records, &mut cleared);
+                                recover::closed_records(
+                                    state,
+                                    key,
+                                    None,
+                                    &mut records,
+                                    &mut cleared,
+                                );
                                 stops.push(Action::Stop {
                                     role: key.clone(),
                                     terminal: name,
@@ -339,7 +346,13 @@ pub fn reconcile(
                             // out: it is never held back, even while a
                             // restart is still owed.
                             if let Some(address) = term {
-                                recover::closed_records(state, key, &mut records, &mut cleared);
+                                recover::closed_records(
+                                    state,
+                                    key,
+                                    None,
+                                    &mut records,
+                                    &mut cleared,
+                                );
                                 stops.push(Action::Stop {
                                     role: key.clone(),
                                     terminal: name,
@@ -357,7 +370,7 @@ pub fn reconcile(
                         // The prompt or stall an open attention
                         // named is gone with the terminal — clear
                         // it alongside the close (S12f).
-                        recover::closed_records(state, key, &mut records, &mut cleared);
+                        recover::closed_records(state, key, None, &mut records, &mut cleared);
                         stops.push(Action::Stop {
                             role: key.clone(),
                             terminal: name,
@@ -394,8 +407,13 @@ pub fn reconcile(
                     // An open attention left on an already-closed
                     // role — an older ledger's orphan, or a raise
                     // that raced the close — is dead weight the
-                    // same way (S12f).
-                    recover::closed_records(state, key, &mut records, &mut cleared);
+                    // same way (S12f). A pending restart is the
+                    // exception: the gate's `cannot resume` names
+                    // the restart budget, not the terminal that
+                    // closed, so it stays open until the relaunch
+                    // clears it `role live`.
+                    let keep = r.restart.is_some().then_some(CANNOT_RESUME);
+                    recover::closed_records(state, key, keep, &mut records, &mut cleared);
                 }
                 // A wanted lost role comes back into its recorded
                 // session; without one — or once the loss guard trips —
@@ -610,5 +628,7 @@ mod reopen_tests;
 mod restart_cap_tests;
 #[cfg(test)]
 mod restart_tests;
+#[cfg(test)]
+mod supervisor_reconcile_tests;
 #[cfg(test)]
 mod tests;

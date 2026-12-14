@@ -51,6 +51,8 @@ fn started(seq: u64) -> Event {
             session_id: Some("ses-writer".into()),
             reason: None,
             prompt_hash: None,
+            prompt_bytes: None,
+            compact_tokens: None,
         },
     )
 }
@@ -84,7 +86,7 @@ fn a_replanned_writer_resumes_only_while_its_identity_is_unchanged() {
     let mut events = released();
     events.push(plan_request(6));
     let state = replay(&events);
-    let start = desired("acme-shop", &state)
+    let start = desired("acme-shop", &state, 0)
         .into_iter()
         .find(|s| s.role == "writer")
         .expect("the replan wants the writer");
@@ -108,7 +110,7 @@ fn a_replanned_writer_resumes_only_while_its_identity_is_unchanged() {
     ));
     events.push(plan_request(7));
     let state = replay(&events);
-    let start = desired("acme-shop", &state)
+    let start = desired("acme-shop", &state, 0)
         .into_iter()
         .find(|s| s.role == "writer")
         .expect("the replan wants the writer");

@@ -64,6 +64,8 @@ fn close_with_session(dir: &Path, role: &str, session: &str) {
             session_id: Some(session.into()),
             reason: Some("test start".into()),
             prompt_hash: Some(format!("hash-{role}")),
+            prompt_bytes: None,
+            compact_tokens: None,
         },
     );
     append_raw(

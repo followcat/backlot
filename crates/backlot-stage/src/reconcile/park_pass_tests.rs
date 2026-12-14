@@ -48,6 +48,8 @@ fn seed_live_seats(dir: &Path) {
                 session_id: Some(format!("sess-{role}")),
                 reason: None,
                 prompt_hash: None,
+                prompt_bytes: None,
+                compact_tokens: None,
             },
             seq,
         );

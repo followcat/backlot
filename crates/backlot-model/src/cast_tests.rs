@@ -392,6 +392,12 @@ fn compaction_parses_validates_renders_diffs_and_never_recasts() {
     assert_eq!(compaction::role_kind("director"), "director");
     assert_eq!(compaction::role_kind("producer"), "producer");
     assert_eq!(compaction::role_kind("hollywood"), "hollywood");
+    assert_eq!(compaction::DEFAULT_ACTOR_TOKENS, 160_000);
+    assert_eq!(compaction::DEFAULT_WRITER_TOKENS, 180_000);
+    assert_eq!(compaction::DEFAULT_SUPERVISOR_TOKENS, 180_000);
+    assert_eq!(compaction::DEFAULT_DIRECTOR_TOKENS, 220_000);
+    assert_eq!(compaction::DEFAULT_PRODUCER_TOKENS, 220_000);
+    assert_eq!(compaction::DEFAULT_HOLLYWOOD_TOKENS, 220_000);
     assert_eq!(compaction::default_for_role("actor-t9-c2"), 160_000);
     assert_eq!(compaction::default_for_role("writer"), 180_000);
     assert_eq!(compaction::default_for_role("supervisor"), 180_000);
@@ -426,6 +432,15 @@ fn compaction_parses_validates_renders_diffs_and_never_recasts() {
     assert_eq!(
         compaction::explicit_for_role(&stored.compaction, "director"),
         None
+    );
+    // Explicit entries beat the built-in defaults; absent entries fall back.
+    assert_eq!(
+        compaction::resolve_for_role(&stored.compaction, "actor-t1-c1"),
+        140_000
+    );
+    assert_eq!(
+        compaction::resolve_for_role(&stored.compaction, "producer"),
+        260_000
     );
     assert_eq!(
         compaction::resolve_for_role(&stored.compaction, "director"),

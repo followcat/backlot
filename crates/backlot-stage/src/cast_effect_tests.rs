@@ -64,6 +64,8 @@ fn a_removed_candidate_does_not_touch_a_live_actor() {
             session_id: Some("s-a".into()),
             reason: None,
             prompt_hash: None,
+            prompt_bytes: None,
+            compact_tokens: None,
         },
     ));
     events.push(drop_candidates());
@@ -117,6 +119,8 @@ fn a_new_limit_applies_only_to_the_next_start() {
             session_id: Some("s-a".into()),
             reason: None,
             prompt_hash: None,
+            prompt_bytes: None,
+            compact_tokens: None,
         },
     ));
     events.push(ev(
@@ -129,6 +133,8 @@ fn a_new_limit_applies_only_to_the_next_start() {
             session_id: Some("s-b".into()),
             reason: None,
             prompt_hash: None,
+            prompt_bytes: None,
+            compact_tokens: None,
         },
     ));
     let state = replay(&events);
@@ -218,6 +224,8 @@ fn an_actor_recast_keeps_the_key_and_worktree_and_starts_fresh() {
             session_id: Some("s-a".into()),
             reason: None,
             prompt_hash: None,
+            prompt_bytes: None,
+            compact_tokens: None,
         },
     ));
     let new = ActorIdentity {
@@ -326,6 +334,8 @@ fn compaction_change_leaves_live_roles_running_and_applies_to_next_start() {
                 session_id: None,
                 reason: None,
                 prompt_hash: None,
+                prompt_bytes: None,
+                compact_tokens: None,
             },
         ));
     }
@@ -340,6 +350,8 @@ fn compaction_change_leaves_live_roles_running_and_applies_to_next_start() {
             session_id: None,
             reason: None,
             prompt_hash: None,
+            prompt_bytes: None,
+            compact_tokens: None,
         },
     ));
 

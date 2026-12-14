@@ -197,6 +197,8 @@ async fn setup_ask(runner: &str) -> (TestDir, Stage, Arc<Mutex<FakeCore>>, LiveT
             session_id: Some("s-prod".into()),
             reason: None,
             prompt_hash: None,
+            prompt_bytes: None,
+            compact_tokens: None,
         },
     );
     let ask_seq = queue_ask(&dir, "producer", "what should we build?");
@@ -414,6 +416,8 @@ async fn agy_pre_invocation_and_hooks_unavailable_fallback() {
             session_id: Some("s-dir".into()),
             reason: None,
             prompt_hash: None,
+            prompt_bytes: None,
+            compact_tokens: None,
         },
     );
     append(
@@ -730,6 +734,8 @@ async fn agy_mid_turn_continuation_keeps_ask_open_until_real_stop_and_human_repl
             session_id: Some("s-dir".into()),
             reason: None,
             prompt_hash: None,
+            prompt_bytes: None,
+            compact_tokens: None,
         },
     );
     append(
@@ -810,6 +816,8 @@ async fn agy_mid_turn_continuation_keeps_ask_open_until_real_stop_and_human_repl
             session_id: Some("s-wri".into()),
             reason: None,
             prompt_hash: None,
+            prompt_bytes: None,
+            compact_tokens: None,
         },
     );
     append(

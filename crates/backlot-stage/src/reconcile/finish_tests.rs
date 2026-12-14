@@ -30,6 +30,8 @@ fn started(role: &str, terminal: &str, session: &str) -> EventKind {
         session_id: Some(session.into()),
         reason: None,
         prompt_hash: None,
+        prompt_bytes: None,
+        compact_tokens: None,
     }
 }
 
@@ -140,7 +142,7 @@ fn sweep(
     live: &[LiveTerminal],
     finished: &[LiveTerminal],
 ) -> Vec<Action> {
-    finish_sweep(studio, state, live, finished)
+    finish_sweep(studio, state, live, finished, NOW)
 }
 
 fn removed(actions: &[Action]) -> Vec<(&str, &str)> {

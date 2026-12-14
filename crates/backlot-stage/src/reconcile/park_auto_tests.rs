@@ -79,6 +79,8 @@ fn started(seq: u64, role: &str, session: &str) -> Event {
             session_id: Some(session.into()),
             reason: None,
             prompt_hash: None,
+            prompt_bytes: None,
+            compact_tokens: None,
         },
     )
 }

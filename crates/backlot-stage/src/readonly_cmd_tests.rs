@@ -454,6 +454,8 @@ fn setup_verify_studio(
                         session_id: Some("s1".into()),
                         reason: None,
                         prompt_hash: None,
+                        prompt_bytes: None,
+                        compact_tokens: None,
                     },
                 ),
                 files: Vec::new(),

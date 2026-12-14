@@ -45,6 +45,8 @@ fn started(seq: u64, role: &str, term: &str, sess: &str) -> Event {
             session_id: Some(sess.into()),
             reason: None,
             prompt_hash: None,
+            prompt_bytes: None,
+            compact_tokens: None,
         },
     )
 }
@@ -56,6 +58,33 @@ fn closed(seq: u64, role: &str, reason: &str) -> Event {
         EventKind::RoleClosed {
             role: role.into(),
             reason: Some(reason.into()),
+        },
+    )
+}
+
+/// A `restarted` close at an exact time — the restart budget gate
+/// reads `ts_ms`, so a restart's place in its window is a test input.
+fn restarted_at(seq: u64, role: &str, ts_ms: u64) -> Event {
+    let mut e = closed(seq, role, RESTARTED);
+    e.ts_ms = ts_ms;
+    e
+}
+
+/// The resume a `restarted` close asks for: it clears the request.
+fn resumed(seq: u64, role: &str, term: &str, sess: &str) -> Event {
+    ev(
+        seq,
+        "stage",
+        EventKind::RoleResumed {
+            role: role.into(),
+            terminal: Some(term.into()),
+            actor: Some(actor("a")),
+            session_id: Some(sess.into()),
+            reason: Some(RESTARTED.into()),
+            prompt_hash: None,
+            prompt_bytes: None,
+            compact_tokens: None,
+            conversation_db_bytes: None,
         },
     )
 }
@@ -186,6 +215,8 @@ fn writer_started(seq: u64, sess: &str) -> Event {
             session_id: Some(sess.into()),
             reason: None,
             prompt_hash: None,
+            prompt_bytes: None,
+            compact_tokens: None,
         },
     )
 }
@@ -203,7 +234,7 @@ fn a_fresh_restart_starts_a_wanted_writer_without_its_old_session() {
     events.push(restart(5, "writer", true));
     events.push(closed(6, "writer", RESTARTED));
     let state = log(events);
-    let start = desired::desired(STUDIO, &state)
+    let start = desired::desired(STUDIO, &state, 0)
         .into_iter()
         .find(|s| s.role == "writer")
         .expect("the plan keeps the writer wanted");
@@ -244,5 +275,57 @@ fn a_lost_restart_starts_without_the_guard() {
             Action::Attention { reason, .. } if reason == CANNOT_RESUME
         )),
         "a restart is the user's deliberate way on: {actions:?}"
+    );
+}
+
+/// A lost role a restart names is held by a spent restart budget the
+/// same way a closed one is: one `restart capped` saying the count, no
+/// start. This arm closes with `close: false`, so it records no
+/// `restarted` close and its own restarts add nothing to the budget —
+/// the history here is the explicit restarts before it.
+#[test]
+fn a_lost_restart_with_a_spent_budget_is_held() {
+    let mut events = studio();
+    events.push(started(3, "producer", "bl-acme-shop-producer", "sess-p"));
+    for (close, restart_seq, ts_ms) in [(5, 4, 100_000), (8, 7, 200_000), (11, 10, 300_000)] {
+        events.push(restart(restart_seq, "producer", false));
+        events.push(restarted_at(close, "producer", ts_ms));
+        events.push(resumed(
+            close + 1,
+            "producer",
+            "bl-acme-shop-producer",
+            "sess-p",
+        ));
+    }
+    events.push(ev(
+        13,
+        "stage",
+        EventKind::RoleLost {
+            role: "producer".into(),
+            reason: None,
+        },
+    ));
+    events.push(restart(14, "producer", false));
+    let state = log(events);
+    assert_eq!(state.roles["producer"].lifecycle(), RoleLifecycle::Lost);
+    assert_eq!(
+        state.roles["producer"].restarts,
+        [100_000, 200_000, 300_000]
+    );
+
+    let actions = reconcile(STUDIO, &state, &live(&[]), 310_000);
+    assert!(
+        !starts(&actions).iter().any(|s| s.role == "producer"),
+        "a spent budget withholds the lost relaunch: {actions:?}"
+    );
+    assert!(
+        actions.iter().any(|a| matches!(a,
+            Action::Attention { role, reason, detail }
+            if role == "producer"
+                && reason == RESTART_CAPPED
+                // W0-R2 counts the pending request with the completed
+                // restarts, so three closes plus this one read as four.
+                && detail == "restarted 4 times in 10 minutes")),
+        "{actions:?}"
     );
 }

@@ -44,6 +44,8 @@ fn started(seq: u64, role: &str, term: &str, sess: &str) -> Event {
             session_id: Some(sess.into()),
             reason: None,
             prompt_hash: None,
+            prompt_bytes: None,
+            compact_tokens: None,
         },
     )
 }
@@ -154,6 +156,8 @@ fn a_held_role_without_an_actor_is_skipped() {
             session_id: Some("sess-9".into()),
             reason: None,
             prompt_hash: None,
+            prompt_bytes: None,
+            compact_tokens: None,
         },
     ));
     events.push(closed(5, "actor-t9-c1"));
@@ -193,6 +197,9 @@ fn release_returns_a_live_role_to_the_stop_path() {
             session_id: Some("sess-1".into()),
             reason: Some("reopened".into()),
             prompt_hash: None,
+            prompt_bytes: None,
+            compact_tokens: None,
+            conversation_db_bytes: None,
         },
     ));
     // Live and held: desired through the hold — nothing for it.

@@ -174,6 +174,8 @@ async fn a_delivery_send_issues_one_terminal_send() {
                     session_id: None,
                     reason: None,
                     prompt_hash: None,
+                    prompt_bytes: None,
+                    compact_tokens: None,
                 },
             ),
             files: Vec::new(),

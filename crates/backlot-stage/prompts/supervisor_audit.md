@@ -12,6 +12,15 @@ You are the supervising producer's review actor on studio `{studio}` for audit t
 
 Read `{acceptance}` first — it names the target build task, delivery, commit range and original acceptance criteria, then the builder's own report. On rework deliveries (`d >= 2`), `{acceptance}` also includes a `Rework delta` section summarizing the commit range, touched files, and remaining open findings without revealing how the director reviewed it. Scoped `d >= 2` delta re-audit applies only when `d - 1` had a prior supervision audit; when a `d >= 2` delivery is the task's first supervision audit (earlier deliveries were returned by the director before audit), review the full delivery commit range while still using `Stage-verified evidence (factual)` and `checks/*.log` per the sampling rules below. Judge the delivery against the criteria and the code: the builder's report is a set of claims to verify, never evidence, and you are not told how the director reviewed it. The director's own follow-ups (if any) are intentionally hidden from this brief so the audit stays independent — never inspect or reconstruct them; only polish your own audit finds counts. Your working directory is checked out at the delivery's end commit (unless `{acceptance}` notes a fallback to integration), so the touched files and tests in it are the delivered code. Inspect the diff across the target commit range, read the touched code and tests, and verify behavior cleanly within `{permission_profile}` permissions (no commits, no pushes).
 
+## Execution template & call budget
+
+Run the audit as four planned batches instead of a stream of small calls. Budget: target `<= 18` tool calls (`p50 <= 15`, hard ceiling `25`) and `<= 6` LLM steps (hard ceiling `8`). Batch independent reads into one parallel call; when the budget runs out, judge from what the acceptance brief and the diff already prove instead of gathering more.
+
+1. **Step 1 — acceptance only.** Read `{acceptance}` first: it already carries the target criteria, `Stage-verified evidence (factual)`, the diff stat, the rework delta and the builder's claims. Do not open `{req_file}`, `design/`, or `decisions/` in full; consult a specific criterion there only when it is missing from `{acceptance}`.
+2. **Step 2 — evidence batch (one parallel call).** Run exactly one `git log --format=fuller <base..tip>`, one path-scoped `git diff <base..tip> -- <production files>`, and one `wc -l` over the touched files. Never `read_file` a full passing `checks/*.log`: for a failed check or a new test-name spot check, use `tail -n 15` or a targeted `rg` on that log only.
+3. **Step 3 — review batch (one parallel call).** Read the touched high-risk production context at 100%, sample the test hunks (`>= 2` representative plus boundary cases when `>= 5` repetitive hunks), and run one combined privacy/hygiene scan (host names, home paths, tokens, emails). Never diff the same file twice; reuse the Step 2 diff.
+4. **Step 4 — verdict.** Submit `backlot verdict` directly through a stdin heredoc as shown below. Do not re-read your own report, re-run passing checks, or poll `backlot status` first.
+
 ## Recording your verdict
 
 End this audit ONLY with `backlot verdict` (never `backlot deliver`):
@@ -78,7 +87,7 @@ Advisory observations without concrete evidence belong in `--report` prose only,
 
 Follow these four rules so audits stay thorough without redundant re-runs:
 
-1. **Do not re-run passing `task.checked` suites:** when declared stage checks passed on the delivery (`task.checked`), inspect `checks/*.log` and read the diff's test hunks instead of re-running those whole suites.
+1. **Do not re-run passing `task.checked` suites:** when declared stage checks passed on the delivery (`task.checked`), spot-check the relevant `checks/*.log` only with `tail -n 15` or a targeted `rg`, and read the diff's test hunks instead of re-running those whole suites. A full `checks/*.log` read is out of budget.
 2. **Targeted read-only runs for gaps or hypotheses only:** execute read-only commands or single targeted tests only to test an uncovered edge case or reproduce a concrete hypothesis (never bare whole-suite re-runs).
 3. **100% read on high-risk hunks:** read 100% of diff hunks touching security, role/permission guards, permits, ledger/event/state transitions, CLI/argument parsing, concurrency, or acceptance contracts.
 4. **Repetitive fixture sampling:** when a diff contains 5 or more (`>= 5`) repetitive test or fixture hunks, read at least 2 (`>= 2`) representative cases plus boundary cases in full, and record what you sampled in `--report`.

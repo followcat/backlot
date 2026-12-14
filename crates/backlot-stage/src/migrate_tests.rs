@@ -39,6 +39,8 @@ fn studio(scratch_dir: &std::path::Path, name: &str, n: u64) -> std::path::PathB
                 session_id: None,
                 reason: None,
                 prompt_hash: None,
+                prompt_bytes: None,
+                compact_tokens: None,
             },
         );
     }

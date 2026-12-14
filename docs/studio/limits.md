@@ -140,7 +140,10 @@ By default the person starts the stage again with `backlot stage start` — the 
 the original commands. Anything a role was running at that moment is gone; the ledger replays and
 a role with a recorded session id resumes into it. A role with no recorded session cannot be
 resumed, and three losses inside ten minutes stops automatic recovery with a `cannot resume`
-attention.
+attention. A role explicitly restarted three times inside ten minutes is held the same way —
+one `cannot resume` naming `restarted N times in 10 minutes` instead of the relaunch — until
+the oldest restart leaves the window. Ordinary releases, replans, consults and recovered
+resumes never count against that budget.
 
 `backlot stage watch --restart` is the automated version: the watch also supervises the stage.
 When `backlot-stage` is not live it starts it again through the same idempotent path as
@@ -354,7 +357,8 @@ re-raise one `stall_limit_s` later.
   notes call out any `[compaction]` entry targeting an unsupported runner. Precedence is explicit
   cast / `[hollywood] compact_tokens`, then `[runner_env.<runner>]`, then built-in default. Changing
   `[compaction]` via `studio cast set` never emits `role.recast` and never stops or restarts any live
-  role; new starts and resumes pick up the new threshold.
+  role; new starts and resumes pick up the new threshold. These defaults are quality-first:
+  no task may lower them to save tokens — tighten tool and step mechanics instead.
 - **The summary document is written at most once every two seconds** and only when it changed —
   `backlot status` reads the ledger, but the panel can be a couple of seconds behind it.
 - **The summary document has a 1 MiB hard limit.** A live studio is written even past the 64 KiB

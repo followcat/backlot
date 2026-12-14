@@ -46,6 +46,8 @@ fn started(seq: u64, role: &str, sess: Option<&str>) -> Event {
             session_id: sess.map(String::from),
             reason: None,
             prompt_hash: None,
+            prompt_bytes: None,
+            compact_tokens: None,
         },
     )
 }
@@ -61,6 +63,9 @@ fn resumed(seq: u64, role: &str, sess: &str) -> Event {
             session_id: Some(sess.into()),
             reason: Some(RESTARTED.into()),
             prompt_hash: None,
+            prompt_bytes: None,
+            compact_tokens: None,
+            conversation_db_bytes: None,
         },
     )
 }

@@ -84,6 +84,21 @@ fn parse_record(line: &str) -> Option<UsageRecord> {
     serde_json::from_str(line).ok()
 }
 
+/// Whether `path` holds a record for `session` at or after `since_ms`
+/// (`None` means any record). Close-time flushes use this to anchor a
+/// non-`agy` turn that has no `Stop` signal, so a retry cannot append a
+/// second record for the same turn.
+pub(crate) fn has_record_since(path: &Path, session: &str, since_ms: Option<u64>) -> bool {
+    let Ok(file) = fs::File::open(path) else {
+        return false;
+    };
+    BufReader::new(file)
+        .lines()
+        .map_while(Result::ok)
+        .filter_map(|line| parse_record(&line))
+        .any(|r| r.session == session && since_ms.is_none_or(|cutoff| r.ts_ms >= cutoff))
+}
+
 /// Whether `path` already holds this turn. `ts_ms + session` is the
 /// idempotency key: hook tails are resampled every second and stages
 /// restart, while the runner file may flush after the Stop hook.

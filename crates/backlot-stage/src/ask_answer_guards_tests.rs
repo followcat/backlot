@@ -191,6 +191,8 @@ async fn setup_ask(runner: &str) -> (TestDir, Stage, Arc<Mutex<FakeCore>>, LiveT
             session_id: Some("s-prod".into()),
             reason: None,
             prompt_hash: None,
+            prompt_bytes: None,
+            compact_tokens: None,
         },
     );
     let msg_dir = dir.join("messages");
@@ -460,6 +462,8 @@ async fn lifecycle_events_after_ask_do_not_clear_it() {
                 session_id: Some("s-prod-new".into()),
                 reason: None,
                 prompt_hash: None,
+                prompt_bytes: None,
+                compact_tokens: None,
             },
         ),
         (
@@ -471,6 +475,9 @@ async fn lifecycle_events_after_ask_do_not_clear_it() {
                 actor: None,
                 reason: Some(RECOVERED.into()),
                 prompt_hash: None,
+                prompt_bytes: None,
+                compact_tokens: None,
+                conversation_db_bytes: None,
             },
         ),
     ] {

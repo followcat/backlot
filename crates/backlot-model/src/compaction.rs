@@ -12,6 +12,9 @@
 //! | `director` | 220000 |
 //! | `producer` | 220000 |
 //! | `hollywood` | 220000 |
+//!
+//! These defaults are quality-first: never lower them to save tokens. If
+//! consumption rises, tighten tool and step mechanics instead.
 
 use std::collections::BTreeMap;
 

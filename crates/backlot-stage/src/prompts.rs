@@ -723,10 +723,12 @@ pub(crate) fn prompt_hash_for_template(
     prompt_parts(studio, start, state, view).hash_with_template(raw_template)
 }
 
-/// A rendered prompt on disk and the identity hash recorded for it.
+/// A rendered prompt on disk, the identity hash recorded for it, and
+/// its byte length (the count launch telemetry records, AD-73).
 pub(crate) struct PreparedPrompt {
     pub file: PathBuf,
     pub hash: String,
+    pub bytes: u64,
 }
 
 /// Render the role's prompt to `<dir>/prompts/<role>.md`, write the text the
@@ -752,8 +754,12 @@ pub(crate) fn prepare_hashed(
     let text = parts.text();
     let hash = parts.hash_with_template(parts.raw_template);
     let file = prompts.join(format!("{}.md", start.role));
-    fs::write(&file, text)?;
-    Ok(PreparedPrompt { file, hash })
+    fs::write(&file, &text)?;
+    Ok(PreparedPrompt {
+        file,
+        hash,
+        bytes: text.len() as u64,
+    })
 }
 
 /// Render the role's prompt to `<dir>/prompts/<role>.md` and return
@@ -770,7 +776,8 @@ pub fn prepare(
 
 /// Render the role's prompt on the hub and write it to the **machine**
 /// role dir through `driver`, then return the machine path the first
-/// prompt line must name (B4 slice 4). The text is rendered exactly as a
+/// prompt line must name (B4 slice 4), the prompt hash, and its byte
+/// length. The text is rendered exactly as a
 /// hub prompt, but its `{work}`, `{req_file}`, `{design_file}`,
 /// `{acceptance}`, `{studio_dir}` and repo-notes paths are `view`'s —
 /// machine paths under the work base and studio mirror. Each studio file
@@ -783,7 +790,7 @@ pub(crate) fn prepare_machine(
     start: &Start,
     state: &StudioState,
     view: &PromptView,
-) -> io::Result<(String, String)> {
+) -> io::Result<(String, String, u64)> {
     // Copy the studio files the prompt names to the mirror first, so the
     // role finds each where the prompt says.
     let mut rels: Vec<&str> = Vec::new();
@@ -811,7 +818,7 @@ pub(crate) fn prepare_machine(
     driver.create_dir_all(role_dir)?;
     let path = role_dir.join("prompt.md");
     driver.write_file(&path, text.as_bytes())?;
-    Ok((path.to_string_lossy().into_owned(), hash))
+    Ok((path.to_string_lossy().into_owned(), hash, text.len() as u64))
 }
 
 /// Lowercase hex SHA-256 of the rendered prompt file's bytes. This is not
@@ -852,3 +859,7 @@ pub(crate) fn first_file_machine(
     driver.write_file(&file, format!("{line}\n").as_bytes())?;
     Ok(file.to_string_lossy().into_owned())
 }
+
+#[cfg(test)]
+#[path = "prompts_audit_tests.rs"]
+mod prompts_audit_tests;

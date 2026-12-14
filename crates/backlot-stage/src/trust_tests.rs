@@ -187,6 +187,8 @@ fn seeded(dir: &Path) {
                     session_id: None,
                     reason: None,
                     prompt_hash: None,
+                    prompt_bytes: None,
+                    compact_tokens: None,
                 },
             ),
             files: Vec::new(),

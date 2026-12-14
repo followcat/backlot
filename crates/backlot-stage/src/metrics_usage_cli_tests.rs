@@ -39,6 +39,8 @@ fn role_started(seq: u64, role: &str, runner: &str, model: &str, session: &str) 
             session_id: Some(session.into()),
             reason: None,
             prompt_hash: None,
+            prompt_bytes: None,
+            compact_tokens: None,
         },
     )
 }

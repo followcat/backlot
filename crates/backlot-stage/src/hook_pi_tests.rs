@@ -430,6 +430,8 @@ pub(crate) fn setup_v2_hub(
             session_id: None,
             reason: None,
             prompt_hash: None,
+            prompt_bytes: None,
+            compact_tokens: None,
         },
         task_created("t2", "audit", 1),
         EventKind::TaskCast {

@@ -38,6 +38,8 @@ fn role_started(n: u64) -> EventKind {
         session_id: None,
         reason: None,
         prompt_hash: None,
+        prompt_bytes: None,
+        compact_tokens: None,
     }
 }
 

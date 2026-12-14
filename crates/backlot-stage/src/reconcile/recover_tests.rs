@@ -44,6 +44,8 @@ fn started(seq: u64, role: &str, sess: Option<&str>) -> Event {
             session_id: sess.map(String::from),
             reason: None,
             prompt_hash: None,
+            prompt_bytes: None,
+            compact_tokens: None,
         },
     )
 }
@@ -266,6 +268,9 @@ fn an_open_cannot_resume_clears() {
             session_id: Some("sess-1".into()),
             reason: Some(RECOVERED.into()),
             prompt_hash: None,
+            prompt_bytes: None,
+            compact_tokens: None,
+            conversation_db_bytes: None,
         },
     ));
     let view = live(&[("bl-acme-shop-producer", "t6")]);

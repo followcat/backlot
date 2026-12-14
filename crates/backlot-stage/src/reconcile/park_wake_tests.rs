@@ -22,6 +22,9 @@ fn resumed(seq: u64, role: &str, session: &str) -> Event {
             session_id: Some(session.into()),
             reason: Some(PARKED.into()),
             prompt_hash: None,
+            prompt_bytes: None,
+            compact_tokens: None,
+            conversation_db_bytes: None,
         },
     )
 }

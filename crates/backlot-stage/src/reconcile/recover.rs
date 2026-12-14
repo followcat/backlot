@@ -127,14 +127,21 @@ pub fn restart_capped_done(role: &RoleState, wanted: bool) -> Option<&'static st
 /// with the terminal, just like a loss (S12f). The `Stop` records
 /// `role.closed` itself; an entry already `Closed` — a crashed
 /// stop, or an older ledger's orphan — gets only the clears.
-/// `cleared` keeps a seq from clearing twice in one pass.
+/// `keep` names one reason the clear leaves open — a restart the
+/// budget gate holds keeps its `cannot resume`, which names the
+/// budget, not the closed terminal. `cleared` keeps a seq from
+/// clearing twice in one pass.
 pub fn closed_records(
     state: &StudioState,
     key: &str,
+    keep: Option<&str>,
     records: &mut Vec<Action>,
     cleared: &mut BTreeSet<u64>,
 ) {
-    for a in state.open_attention().filter(|a| a.role == key) {
+    for a in state
+        .open_attention()
+        .filter(|a| a.role == key && Some(a.reason.as_str()) != keep)
+    {
         if cleared.insert(a.seq) {
             records.push(Action::ClearAttention {
                 target: a.seq,

@@ -303,6 +303,27 @@ pub fn has_session_signal(tail: &str, session_id: &str) -> bool {
     tail.lines().any(|line| parse(line, session_id).is_some())
 }
 
+/// The newest non-empty `session_id` written at or after `since_ms`.
+/// An ultra-short `PostLaunch` role can close before the watch recorded
+/// its `RoleSession`; the flush then reads the session from the role's
+/// own signals instead. The `since_ms` guard keeps a prior consult's
+/// session (`v8-3`) from bleeding into a freshly started one.
+pub(crate) fn newest_session_id(tail: &str, since_ms: u64) -> Option<String> {
+    tail.lines().rev().find_map(|line| {
+        let v: serde_json::Value = serde_json::from_str(line).ok()?;
+        if v.get("ts_ms")
+            .and_then(|t| t.as_u64())
+            .is_none_or(|t| t < since_ms)
+        {
+            return None;
+        }
+        v.get("session_id")
+            .and_then(|s| s.as_str())
+            .filter(|s| !s.is_empty())
+            .map(String::from)
+    })
+}
+
 /// The newest `UserPromptSubmit` hook signal (including `agy`'s
 /// `PreInvocation`, which [`crate::hook`] normalizes onto this name)
 /// for `session_id` in `tail`, if any. agy fires `PreInvocation` before

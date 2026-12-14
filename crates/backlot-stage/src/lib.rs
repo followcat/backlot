@@ -137,6 +137,7 @@ mod hwood_answers;
 mod hwood_base;
 mod hwood_read;
 mod hwood_show;
+mod launch_telemetry;
 mod lease_doc;
 mod limits;
 pub mod link;
@@ -290,6 +291,7 @@ mod transcript_runners;
 mod trouble;
 mod trouble_body;
 mod usage_agy;
+mod usage_capture;
 mod usage_readers;
 mod usage_runner_readers;
 mod verbs;
@@ -551,6 +553,8 @@ mod hwood_show_tests;
 #[cfg(test)]
 mod hwood_tests;
 #[cfg(test)]
+mod launch_telemetry_tests;
+#[cfg(test)]
 mod limits_cmd_tests;
 #[cfg(test)]
 mod live_tests;
@@ -735,8 +739,6 @@ mod studio_members_card_delete_tests;
 #[cfg(test)]
 mod studio_members_tests;
 #[cfg(test)]
-mod supervisor_reconcile_tests;
-#[cfg(test)]
 mod supervisor_review_halt_tests;
 #[cfg(test)]
 mod supervisor_review_machine_tests;
@@ -793,6 +795,8 @@ mod unknown_stage_tests;
 mod unknown_tests;
 #[cfg(test)]
 mod usage_agy_tests;
+#[cfg(test)]
+mod usage_close_tests;
 #[cfg(test)]
 mod usage_readers_tests;
 #[cfg(test)]
