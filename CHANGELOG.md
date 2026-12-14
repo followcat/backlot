@@ -10,6 +10,20 @@ records backlot's own releases; for the hc-tui releases selectively merged in
 
 ## Unreleased
 
+## 0.6.63 — 2026-12-14
+
+### Added
+
+- Upgrade `omp` (`oh-my-pi` v19.4.7+) to first-class parity with `pi`: native OSC 7501 (`terminal.programStatus: true`, `mid_turn_revision: false`), pre-assigned `--session-id` (`Discovery::Argv`), native token-threshold compaction (`compaction.thresholdTokens` in `omp-config.yml`), fail-closed `omp-guard.js` + `omp-hook.sh` + 3-verdict `backlot hook omp` with `ctx.ui.confirm` approval (`enter`/`esc`), `omp-signals.jsonl` + `omp-sessions/*.jsonl` live & historical usage capture, `~/.omp/agent/models.yml` fallback pricing, and structured `pi`/`omp` JSONL transcript extraction for `handoff`.
+- Add native `pi` compaction control via `pi-agent/settings.json` (`CompactionControl::SettingsFile("settings.json")`), deriving `reserveTokens` from `models.json` `contextWindow - target_tokens`.
+- Add stage-managed idle context rotation for non-compacting fixed roles (`director`/`producer`) and automatic fresh-session stop-loss reset for build actors entering repeated rework rounds (`delivery >= 3` at `>= 120k` context) in `reconcile/context_rotate.rs`.
+- Ingest `pi-signals.jsonl` and `omp-signals.jsonl` in `backlot metrics` alongside `signals.jsonl`, and load fallback per-model token prices from `~/.pi/agent/models.json` and `~/.omp/agent/models.yml` (overlaid beneath explicit `[prices]`).
+
+### Fixed
+
+- Disable unattended background LLM/daemon overhead in `omp` roles (`--no-skills --no-lsp --no-title --no-rules`, `composer.predictions: false`, `spelling.autocomplete: off`, `recap.enabled: false`, `ttsr.enabled: false`, `providers.cacheWarming: off`, `mcp.enableProjectConfig: false`, `dev.autoqa: false`, `update.auto: false`, `telemetry.otlpExportEnabled: false`) and isolate `PI_CODING_AGENT_DIR` (`omp-agent`) on both hub and remote machine roles to prevent concurrent SQLite lock errors.
+- Stop waking `producer` for quiet `consult-copy` notifications (piggyback them onto the next real wake) and suppress superseded `ChangesRequested` audit verdict copies when a newer delivery already exists.
+
 ## 0.6.62 — 2026-12-14
 
 ### Added
