@@ -10,6 +10,23 @@ records backlot's own releases; for the hc-tui releases selectively merged in
 
 ## Unreleased
 
+## 0.6.60 — 2026-12-14
+
+### Added
+
+- Fill launch telemetry on `role.started`/`role.resumed` (`prompt_bytes`, `compact_tokens`, `conversation_db_bytes`) and flush turn usage on the local `Stop`, `Close` and `Lost` exit paths, so audit and supervisor tokens reach the usage table instead of `+miss`.
+- Bake the four-step supervision audit template and its `<= 18` tools / `<= 6` LLM steps budget into `prompts/supervisor_audit.md`.
+- Start a fresh supervisor consult session by default within a configurable same-task window, and keep a design-signed obligation owed across automatic audits.
+- Remaining Wave 0 packages: outward cwd provenance and missing-target diagnostics, read-only `backlot` subcommands in the readonly profile, git/ssh override refusal, and the W0 closure set.
+
+### Changed
+
+- Restore the quality-first built-in compaction defaults (`producer`/`director` 220k, `writer`/`supervisor` 180k, `actor` 160k) and pin them with a policy lock: token pressure is answered by tightening tool and step budgets, never by lowering compaction.
+
+### Fixed
+
+- Unify the restart budget on the W0-R2 `restart capped` gate and drop the duplicate `cannot resume` variant, so one mechanism caps restarts across the live, lost and closed arms.
+
 ## 0.6.59 — 2026-12-13
 
 ### Added
