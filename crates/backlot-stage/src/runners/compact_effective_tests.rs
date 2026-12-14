@@ -84,7 +84,7 @@ fn claude_records_tokens_only_for_its_own_percentage() {
 /// nothing, since no threshold reaches it.
 #[test]
 fn runners_without_compaction_control_record_none() {
-    for runner in ["devin", "omp", "opencode", "cursor", "cmd", "cline"] {
+    for runner in ["devin", "opencode", "cursor", "cmd", "cline"] {
         assert_eq!(
             effective_compact_tokens(&actor(runner, "m"), 160_000, &BTreeMap::new()),
             None,
@@ -95,6 +95,15 @@ fn runners_without_compaction_control_record_none() {
         effective_compact_tokens(&actor("pi", "opendesign/m"), 160_000, &BTreeMap::new()),
         Some(160_000),
         "pi applies compaction through settings.json"
+    );
+    assert_eq!(
+        effective_compact_tokens(
+            &actor("omp", "cline-pass/cline-pass/deepseek-v4.1-flash-1017"),
+            160_000,
+            &BTreeMap::new()
+        ),
+        Some(160_000),
+        "omp applies compaction through omp-config.yml"
     );
     assert_eq!(
         effective_compact_tokens(&actor("unknown-runner", "m"), 160_000, &BTreeMap::new()),

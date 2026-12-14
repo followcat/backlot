@@ -50,6 +50,8 @@ fn latest_session_mean_ctx(dir: &Path, role: &str, session: &str, runner: &str) 
         usage_readers::stream_usage_file(&usage_readers::usage_path(dir, role), None)?;
     if runner == "pi" {
         records.extend(crate::usage_pi::read_role_pi_records(dir, role, None, ""));
+    } else if runner == "omp" {
+        records.extend(crate::usage_pi::read_role_omp_records(dir, role, None, ""));
     }
     records
         .into_iter()

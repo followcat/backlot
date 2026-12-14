@@ -27,8 +27,51 @@ pub(crate) fn read_other_turns(
         "cursor" => read_cursor(target.role_dir, sid),
         "devin" => read_devin(home, target.cwd, sid, exec, deadline),
         "opencode" => read_opencode(target.cwd, sid, exec, deadline),
+        "pi" | "omp" => read_pi_or_omp(target.role_dir, target.runner, sid),
         _ => None,
     }
+}
+
+pub(crate) fn read_pi_or_omp(
+    role_dir: &Path,
+    runner: &str,
+    sid: &str,
+) -> Option<(String, Vec<Turn>)> {
+    let sub = match runner {
+        "pi" => "pi-sessions",
+        "omp" => "omp-sessions",
+        _ => return None,
+    };
+    let path = crate::usage_pi::find_session_file(&role_dir.join(sub), sid)?;
+    let file = fs::File::open(&path).ok()?;
+    let mut turns = Vec::new();
+    for line in BufReader::new(file).lines().map_while(Result::ok) {
+        let Ok(v) = serde_json::from_str::<Value>(&line) else {
+            continue;
+        };
+        if v.get("type").and_then(Value::as_str) != Some("message") {
+            continue;
+        }
+        let Some(msg) = v.get("message") else {
+            continue;
+        };
+        let Some(who) = msg
+            .get("role")
+            .and_then(Value::as_str)
+            .filter(|r| matches!(*r, "user" | "assistant"))
+        else {
+            continue;
+        };
+        if let Some(text) = extract_content_blocks(msg.get("content")) {
+            push_turn(&mut turns, who, text);
+        }
+    }
+    (!turns.is_empty()).then(|| {
+        (
+            format!("{runner} session {sid} ({})", path.display()),
+            turns,
+        )
+    })
 }
 
 fn read_cmd(home: &Path, cwd: &str, sid: &str) -> Option<(String, Vec<Turn>)> {

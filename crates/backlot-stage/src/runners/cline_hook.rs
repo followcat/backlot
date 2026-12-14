@@ -111,7 +111,7 @@ const EDITOR_BRANCH: &str = r#"if [ "$name" = editor ]; then
         ep=${ep#./}
     done
     case "/$ep" in
-        */.git|*/.git/*|*/.cline|*/.cline/*|*/.pi|*/.pi/*|*/pi-agent|*/pi-agent/*|*/.omp|*/.omp/*|*/omp-agent|*/omp-agent/*|*/pi-guard.js|*/pi-hook.sh) deny "$name" path "$path" ;;
+        */.git|*/.git/*|*/.cline|*/.cline/*|*/.pi|*/.pi/*|*/pi-agent|*/pi-agent/*|*/.omp|*/.omp/*|*/omp-agent|*/omp-agent/*|*/pi-guard.js|*/pi-hook.sh|*/omp-guard.js|*/omp-hook.sh|*/omp-config.yml) deny "$name" path "$path" ;;
     esac
     secret_path "$path" && deny "$name" path "$path"
     allow "$name" path "$path"
@@ -308,7 +308,7 @@ secret_path() {
         */.env|*/.env.*|*/.config/gh/*|*/.config/backlot/*) return 0 ;;
         */.cline|*/.cline/*|*/.git/config) return 0 ;;
         */.pi|*/.pi/*|*/pi-agent|*/pi-agent/*|*/pi-guard.js|*/pi-hook.sh) return 0 ;;
-        */.omp|*/.omp/*|*/omp-agent|*/omp-agent/*) return 0 ;;
+        */.omp|*/.omp/*|*/omp-agent|*/omp-agent/*|*/omp-guard.js|*/omp-hook.sh|*/omp-config.yml) return 0 ;;
         */proc/*/environ|*/proc/self/environ|*/proc/thread-self/environ) return 0 ;;
         */.codex/auth.json|*/.claude/*) return 0 ;;
         */.config/cursor/*|*/.cursor/*|*/.config/devin/*|*/.commandcode/*) return 0 ;;
@@ -330,7 +330,7 @@ secret_arg() {
     esac
     case "${1##*/}" in
         .env|.env.*|.netrc|_netrc|.git-credentials|.npmrc|.pypirc) return 0 ;;
-        id_rsa|id_ed25519|id_ecdsa|.credentials.json|pi-guard.js|pi-hook.sh) return 0 ;;
+        id_rsa|id_ed25519|id_ecdsa|.credentials.json|pi-guard.js|pi-hook.sh|omp-guard.js|omp-hook.sh|omp-config.yml) return 0 ;;
     esac
     return 1
 }

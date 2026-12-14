@@ -581,8 +581,8 @@ fn run_io_inner(
     #[cfg(not(test))]
     let _ = test_done;
     let runner = runner_arg(args);
-    if runner == Some("pi") {
-        return crate::hook_pi::handle_pi_pre_tool(args, env, cwd, stdin, stdout);
+    if let Some(runner @ ("pi" | "omp")) = runner {
+        return crate::hook_pi::handle_pi_pre_tool(runner, args, env, cwd, stdin, stdout);
     }
     let is_agy = runner == Some("agy");
     let is_cline = runner == Some("cline");
@@ -938,12 +938,8 @@ mod batch5_tests {
         }
 
         // Non-PreToolUse invocation without `--event PreToolUse` remains silent on bad JSON.
-        let non_pre_args: Vec<String> = vec![
-            "--runner".into(),
-            "claude".into(),
-            "--file".into(),
-            sig_s,
-        ];
+        let non_pre_args: Vec<String> =
+            vec!["--runner".into(), "claude".into(), "--file".into(), sig_s];
         let mut bad: &[u8] = b"{not valid";
         let mut out = Vec::new();
         let code = run_io_env(

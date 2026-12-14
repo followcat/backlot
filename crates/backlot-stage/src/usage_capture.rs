@@ -75,13 +75,14 @@ impl Stage {
         let Some(actor) = entry.actor.as_ref() else {
             return false;
         };
-        if actor.runner == "pi" {
+        if matches!(actor.runner.as_str(), "pi" | "omp") {
             let Some(session) = entry.session_id.as_deref() else {
                 return false;
             };
-            return crate::usage_pi::sync_pi_session_usage(
+            return crate::usage_pi::sync_session_usage(
                 dir,
                 role,
+                &actor.runner,
                 session,
                 actor.model.as_str(),
             );

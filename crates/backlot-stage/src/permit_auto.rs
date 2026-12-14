@@ -19,7 +19,7 @@ fn is_dashed_rule(line: &str) -> bool {
 /// Extract the exact command text shown inside a runner's live prompt block.
 fn prompt_command(runner: &str, screen: &str) -> Option<String> {
     match runner {
-        "pi" | "cmd" => crate::runners::prompt_detail(runner, screen),
+        "pi" | "omp" | "cmd" => crate::runners::prompt_detail(runner, screen),
         "claude" => {
             let lines: Vec<&str> = screen.lines().collect();
             let ask = lines
@@ -124,8 +124,7 @@ fn prompt_command(runner: &str, screen: &str) -> Option<String> {
         }
         "agy" => {
             let lines: Vec<&str> = screen.lines().collect();
-            let start =
-                crate::runners::prompt::phrase_line(&lines, "Requesting permission for:")?;
+            let start = crate::runners::prompt::phrase_line(&lines, "Requesting permission for:")?;
             let end = lines[start + 1..]
                 .iter()
                 .position(|l| {
@@ -177,9 +176,11 @@ pub(crate) fn role_guard_info(
                 .get("BACKLOT_STUDIO")
                 .map(str::trim)
                 .filter(|s| !s.is_empty())?;
-            let candidate =
-                crate::store::studio_dir(&crate::store::root_dir(&env.vars), name);
-            candidate.join("events.jsonl").is_file().then_some(candidate)
+            let candidate = crate::store::studio_dir(&crate::store::root_dir(&env.vars), name);
+            candidate
+                .join("events.jsonl")
+                .is_file()
+                .then_some(candidate)
         });
     let repo_root = PathBuf::from(&studio.repo);
     let work_area = resolved_dir
@@ -202,8 +203,7 @@ pub(crate) fn role_guard_info(
         .map(|t| t.id.clone())
         .collect();
     let raw_actor = state.role_actor(role);
-    let is_audit = backlot_model::state::actor_task(role)
-        .is_some_and(|t| audit_tasks.contains(t));
+    let is_audit = backlot_model::state::actor_task(role).is_some_and(|t| audit_tasks.contains(t));
     let readonly = is_audit
         || raw_actor
             .as_ref()
@@ -374,7 +374,7 @@ fn active_edit_region(screen: &str) -> String {
     {
         lines[rule + 1..].to_vec()
     } else if let Some(block) = [
-        "claude", "cursor", "cmd", "codex", "devin", "cline", "agy", "pi", "fake",
+        "claude", "cursor", "cmd", "codex", "devin", "cline", "agy", "omp", "pi", "fake",
     ]
     .into_iter()
     .find_map(|r| crate::permit::prompt_block(r, screen))
@@ -434,10 +434,7 @@ fn cursor_live_file_target(screen: &str) -> Option<&str> {
     let mut add_path: Option<&str> = None;
     for l in &region[cur + 1..] {
         let t = l.trim();
-        if t.is_empty()
-            || crate::runners::work::is_full_width_rule(l)
-            || t.starts_with("←/→")
-        {
+        if t.is_empty() || crate::runners::work::is_full_width_rule(l) || t.starts_with("←/→") {
             break;
         }
         let Some(rest) = t.strip_prefix("Add ") else {
@@ -770,10 +767,7 @@ pub(crate) fn covering_shell_grants(
     env: &crate::cli::Env,
 ) -> Option<Vec<String>> {
     let info = role_guard_info(state, role, None, env)?;
-    let cwd = info
-        .work_area
-        .as_deref()
-        .or(info.repo_root.as_deref())?;
+    let cwd = info.work_area.as_deref().or(info.repo_root.as_deref())?;
     let ctx = crate::guard_git::GitContext::from_info(&info, &info.policy, cwd, env);
     let key = role_key(state, role);
     let grants = grants_for(state, &key);

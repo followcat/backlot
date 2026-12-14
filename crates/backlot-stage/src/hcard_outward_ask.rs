@@ -169,7 +169,7 @@ pub(crate) fn diagnose_allow(
         return Fail::refused(format!("'{redacted}' is already allowed without a card"));
     }
     let tip = match runner {
-        "cline" | "omp" => format!(
+        "cline" => format!(
             "runner '{runner}' blocks unruled shell commands without a permission prompt \
              — run a declared check via 'backlot check-run', request permission via \
              'backlot tell director', or edit files with 'backlot ask --file'"

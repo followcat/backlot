@@ -179,8 +179,8 @@ fn approval_note(runner: &str) -> &'static str {
         }
         "agy" => "Unmeasured — the attention stays open for the user",
         "omp" => {
-            "No key is sent — the `--config` overlay auto-allows or denies bash before a prompt; \
-             a `tools.approval` prompt does not appear in this table"
+            "`omp-guard.js` opens a `ctx.ui.confirm` rounded box (`backlot permission:`): `enter` \
+             confirms `❯ Yes`; `esc` cancels"
         }
         "pi" => {
             "`pi-guard.js` opens a `ctx.ui.confirm` selector (`backlot permission:`): `enter` \

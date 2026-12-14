@@ -71,3 +71,39 @@ fn pi_models_prices_loads_nonzero_entries_and_skips_zero_placeholders() {
     assert_eq!(map["pi/opendesign/deepseek-v4.1-flash-eco"], p);
     assert!(!map.contains_key("pi/ark-code-latest"));
 }
+
+#[test]
+fn omp_models_prices_parses_inline_and_block_yaml_and_skips_zeroes() {
+    let yaml = r#"
+providers:
+  cline-pass:
+    baseUrl: https://api.cline.bot/api/v1
+    models:
+      - id: cline-pass/deepseek-v4.1-flash-1017
+        cost:
+          input: 0.25
+          output: 1.0
+          cacheRead: 0.025
+          cacheWrite: 0.05
+  ark:
+    models:
+      - id: ark-code-latest
+        cost: {input: 0, output: 0, cacheRead: 0, cacheWrite: 0}
+      - id: deepseek-v4-flash
+        cost: {input: 0.4, output: 1.6, cacheRead: 0.04}
+"#;
+    let map = crate::config_prices::omp_models_prices(yaml);
+    let p = map["omp/cline-pass/deepseek-v4.1-flash-1017"];
+    assert_eq!(p.input, 0.25);
+    assert_eq!(p.output, 1.0);
+    assert_eq!(p.cache_read, Some(0.025));
+    assert_eq!(p.cache_write, Some(0.05));
+    assert_eq!(map["omp/cline-pass/cline-pass/deepseek-v4.1-flash-1017"], p);
+    let f = map["omp/deepseek-v4-flash"];
+    assert_eq!(f.input, 0.4);
+    assert_eq!(f.output, 1.6);
+    assert_eq!(f.cache_read, Some(0.04));
+    assert_eq!(f.cache_write, Some(0.04));
+    assert_eq!(map["omp/ark/deepseek-v4-flash"], f);
+    assert!(!map.contains_key("omp/ark-code-latest"));
+}

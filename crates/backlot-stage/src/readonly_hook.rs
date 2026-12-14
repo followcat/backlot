@@ -10,7 +10,7 @@ fn field<'a>(v: &'a serde_json::Value, key: &str) -> Option<&'a str> {
 }
 
 pub(crate) fn shell_command(runner: &str, payload: &serde_json::Value) -> Option<String> {
-    if runner == "pi" {
+    if matches!(runner, "pi" | "omp") {
         if let Some(tc) = payload.get("tool_call") {
             if field(tc, "name") != Some("run_commands") {
                 return None;
@@ -72,7 +72,7 @@ pub(crate) fn shell_command(runner: &str, payload: &serde_json::Value) -> Option
 fn allow_json(runner: &str, reason: &str) -> Option<String> {
     let value = match runner {
         "agy" => serde_json::json!({"decision":"allow"}),
-        "pi" => serde_json::json!({"cancel":false}),
+        "pi" | "omp" => serde_json::json!({"cancel":false}),
         "devin" => serde_json::json!({"decision":"approve","reason":reason}),
         "cursor" => {
             serde_json::json!({"permission":"allow","user_message":reason})

@@ -52,7 +52,7 @@ const PI_RUN_COMMANDS: &str = r#"if [ "$name" = run_commands ]; then
     first=$(printf '%s' "$list" | tr '\037' '\n' | head -n 1)
     if [ -n "$need_backlot" ]; then
         if bl=$(command -v backlot 2>/dev/null); then
-            out=$(printf '%s' "$input" | "$bl" hook pi --worktree "$worktree" --file "$signals"@@HOOK_FLAGS@@ 2>/dev/null)
+            out=$(printf '%s' "$input" | "$bl" hook @@RUNNER@@ --worktree "$worktree" --file "$signals"@@HOOK_FLAGS@@ 2>/dev/null)
             rc=$?
             if [ "$rc" -eq 0 ] && [ -n "$out" ]; then
                 verdict_line=$(printf '%s\n' "$out" | awk '@@VERDICT_AWK@@')
@@ -248,7 +248,7 @@ END {
 }
 "#;
 
-fn script_for(spec: &Spec<'_>, allow_editor: bool) -> String {
+fn script_for(runner: &str, spec: &Spec<'_>, allow_editor: bool) -> String {
     let base = if allow_editor {
         cline_script(spec)
     } else {
@@ -262,6 +262,7 @@ fn script_for(spec: &Spec<'_>, allow_editor: bool) -> String {
         .expect("cline_hook missing read_files branch");
     let hook_flags = if allow_editor { "" } else { " --readonly" };
     let pi_run = PI_RUN_COMMANDS
+        .replace("@@RUNNER@@", runner)
         .replace("@@SEGMENTS@@", SEGMENTS)
         .replace("@@HOOK_FLAGS@@", hook_flags)
         .replace("@@VERDICT_AWK@@", VERDICT_AWK);
@@ -270,10 +271,20 @@ fn script_for(spec: &Spec<'_>, allow_editor: bool) -> String {
 
 /// The `pi-hook.sh` script for an editing role.
 pub(super) fn script(spec: &Spec<'_>) -> String {
-    script_for(spec, true)
+    script_for("pi", spec, true)
 }
 
 /// The `pi-hook.sh` script for a read-only (`review` / `audit`) role.
 pub(super) fn script_readonly(spec: &Spec<'_>) -> String {
-    script_for(spec, false)
+    script_for("pi", spec, false)
+}
+
+/// The `omp-hook.sh` script for an editing role.
+pub(super) fn script_omp(spec: &Spec<'_>) -> String {
+    script_for("omp", spec, true)
+}
+
+/// The `omp-hook.sh` script for a read-only (`review` / `audit`) role.
+pub(super) fn script_omp_readonly(spec: &Spec<'_>) -> String {
+    script_for("omp", spec, false)
 }

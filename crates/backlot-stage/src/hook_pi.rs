@@ -67,6 +67,7 @@ fn has_readonly_flag(args: &[String]) -> bool {
 }
 
 fn allow_with_log(
+    runner: &str,
     args: &[String],
     cmd: &str,
     eff_cwd: &Path,
@@ -74,7 +75,7 @@ fn allow_with_log(
     stdout: &mut impl Write,
 ) -> ExitCode {
     if let Some(file) = file_arg(args) {
-        let auto_line = crate::readonly_hook::auto_line(cmd, eff_cwd, "pi", ts_ms);
+        let auto_line = crate::readonly_hook::auto_line(cmd, eff_cwd, runner, ts_ms);
         append(&file, &auto_line);
     }
     write_json(stdout, PI_ALLOW_JSON)
@@ -122,6 +123,7 @@ fn role_roots(
 
 #[allow(clippy::too_many_arguments)]
 fn try_shell_permit_allow(
+    runner: &str,
     cmd: &str,
     eff_cwd: &Path,
     args: &[String],
@@ -166,10 +168,12 @@ fn try_shell_permit_allow(
             },
         );
     }
-    Some(allow_with_log(args, cmd, eff_cwd, ts_ms, stdout))
+    Some(allow_with_log(runner, args, cmd, eff_cwd, ts_ms, stdout))
 }
 
+#[allow(clippy::too_many_arguments)]
 fn handle_role_mode(
+    runner: &str,
     cmd: &str,
     eff_cwd: &Path,
     hook_cwd: &crate::hook_cwd::HookCwd,
@@ -206,7 +210,8 @@ fn handle_role_mode(
             &format!("refused by backlot: shell command rejected ({err})"),
         );
     }
-    if let Some(reason) = crate::readonly_hook::pinned_cargo_refusal("pi", payload, hook_cwd, env) {
+    if let Some(reason) = crate::readonly_hook::pinned_cargo_refusal(runner, payload, hook_cwd, env)
+    {
         return deny(stdout, reason);
     }
     let role_str = info
@@ -236,12 +241,12 @@ fn handle_role_mode(
         && role_verified
         && crate::guard_shell::line_is_remote_only(cmd)
     {
-        return allow_with_log(args, cmd, eff_cwd, ts_ms, stdout);
+        return allow_with_log(runner, args, cmd, eff_cwd, ts_ms, stdout);
     }
     let bare_gt_amp_write = crate::hook_pi_deny_redirs::has_bare_gt_amp_file_target(cmd);
     if !bare_gt_amp_write
         && let Some((_json, auto_line)) =
-            crate::readonly_hook::decision_at("pi", payload, hook_cwd, env, ts_ms)
+            crate::readonly_hook::decision_at(runner, payload, hook_cwd, env, ts_ms)
     {
         if let Some(file) = file_arg(args) {
             append(&file, &auto_line);
@@ -257,9 +262,10 @@ fn handle_role_mode(
             info.is_audit,
         )
     {
-        return allow_with_log(args, cmd, eff_cwd, ts_ms, stdout);
+        return allow_with_log(runner, args, cmd, eff_cwd, ts_ms, stdout);
     }
     if let Some(code) = try_shell_permit_allow(
+        runner,
         cmd,
         eff_cwd,
         args,
@@ -299,7 +305,7 @@ fn handle_role_mode(
             &roots,
             home,
         ) {
-            return allow_with_log(args, cmd, eff_cwd, ts_ms, stdout);
+            return allow_with_log(runner, args, cmd, eff_cwd, ts_ms, stdout);
         }
     }
     ask(
@@ -312,6 +318,7 @@ fn handle_role_mode(
 }
 
 fn handle_standalone_mode(
+    runner: &str,
     cmd: &str,
     eff_cwd: &Path,
     args: &[String],
@@ -319,19 +326,22 @@ fn handle_standalone_mode(
     stdout: &mut impl Write,
 ) -> ExitCode {
     let Some(wt) = worktree_arg(args) else {
-        return deny(stdout, "pi hook requires --worktree outside a studio role");
+        return deny(
+            stdout,
+            &format!("{runner} hook requires --worktree outside a studio role"),
+        );
     };
     if wt.as_os_str().is_empty() || !wt.is_absolute() || wt.parent().is_none() {
         return deny(
             stdout,
-            "pi hook --worktree must be a non-root absolute path",
+            &format!("{runner} hook --worktree must be a non-root absolute path"),
         );
     }
     let canon_wt = crate::permit_cmd::deepest_canonical(&wt);
     if canon_wt.parent().is_none() {
         return deny(
             stdout,
-            "pi hook --worktree cannot resolve to filesystem root",
+            &format!("{runner} hook --worktree cannot resolve to filesystem root"),
         );
     }
     let verdict =
@@ -348,12 +358,13 @@ fn handle_standalone_mode(
     {
         return deny(stdout, &format!("refused by backlot: {reason}"));
     }
-    allow_with_log(args, cmd, eff_cwd, now_ms(), stdout)
+    allow_with_log(runner, args, cmd, eff_cwd, now_ms(), stdout)
 }
 
-/// Handle `backlot hook pi` / `backlot hook --runner pi`. Always fails closed
-/// with valid 3-verdict pi JSON (`allow` / `ask` with `cancel:true` / `deny`).
+/// Handle `backlot hook pi|omp` / `backlot hook --runner pi|omp`. Always fails
+/// closed with valid 3-verdict JSON (`allow` / `ask` with `cancel:true` / `deny`).
 pub(crate) fn handle_pi_pre_tool(
+    runner: &str,
     args: &[String],
     env: &crate::cli::Env,
     cwd: &Path,
@@ -362,24 +373,24 @@ pub(crate) fn handle_pi_pre_tool(
 ) -> ExitCode {
     let mut buf = Vec::new();
     if stdin.take(STDIN_CAP + 1).read_to_end(&mut buf).is_err() {
-        return deny(stdout, "failed to read pi hook payload");
+        return deny(stdout, &format!("failed to read {runner} hook payload"));
     }
     if buf.len() as u64 > STDIN_CAP {
-        return deny(stdout, "pi hook payload exceeds size limit");
+        return deny(stdout, &format!("{runner} hook payload exceeds size limit"));
     }
     let Ok(payload) = serde_json::from_slice::<serde_json::Value>(&buf) else {
-        return deny(stdout, "invalid pi hook JSON payload");
+        return deny(stdout, &format!("invalid {runner} hook JSON payload"));
     };
     let Some(cmd) =
-        crate::readonly_hook::shell_command("pi", &payload).filter(|s| !s.trim().is_empty())
+        crate::readonly_hook::shell_command(runner, &payload).filter(|s| !s.trim().is_empty())
     else {
         return deny(
             stdout,
-            "pi hook expected a single non-empty run_commands entry",
+            &format!("{runner} hook expected a single non-empty run_commands entry"),
         );
     };
     if cmd.contains('\0') {
-        return deny(stdout, "pi hook rejected embedded NUL byte");
+        return deny(stdout, &format!("{runner} hook rejected embedded NUL byte"));
     }
     let hook_cwd = crate::hook_cwd::effective_hook_cwd(&payload, cwd);
     let Some(eff_cwd) = hook_cwd.as_proven() else {
@@ -393,7 +404,9 @@ pub(crate) fn handle_pi_pre_tool(
         );
     }
     if in_role_env(env) {
-        return handle_role_mode(&cmd, eff_cwd, &hook_cwd, args, &payload, env, stdout);
+        return handle_role_mode(
+            runner, &cmd, eff_cwd, &hook_cwd, args, &payload, env, stdout,
+        );
     }
     if !role_env.is_empty() {
         return deny(
@@ -401,5 +414,5 @@ pub(crate) fn handle_pi_pre_tool(
             "refused by backlot: incomplete role environment for BACKLOT_ROLE",
         );
     }
-    handle_standalone_mode(&cmd, eff_cwd, args, env, stdout)
+    handle_standalone_mode(runner, &cmd, eff_cwd, args, env, stdout)
 }

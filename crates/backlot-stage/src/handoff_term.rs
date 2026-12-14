@@ -350,7 +350,10 @@ pub(crate) fn apply_handoff_isolation(
                 p.signals = cand_sig.clone();
                 sig_used = true;
             }
-            Prep::Omp(_) => {}
+            Prep::Omp(p) => {
+                redirect_hook_signals(&mut p.hook_content, &mut p.signals, &cand_sig);
+                sig_used = true;
+            }
             Prep::Cline(p) => {
                 redirect_hook_signals(&mut p.hook_content, &mut p.signals, &cand_sig);
                 sig_used = true;

@@ -90,7 +90,7 @@ fn rendered(role: &str, profile: &str, checks: &[CheckDecl]) -> Vec<(&'static st
         ("cline", cline::allow_commands_for(role, checks, readonly)),
         ("cursor", cursor.allow),
         ("cmd", cmd.allow),
-        ("omp", omp::allow_patterns(role, checks, readonly)),
+        ("omp", omp::allow_commands_for(role, checks, readonly)),
         ("pi", pi_hook::allow_commands_for(role, checks, readonly)),
         ("devin", devin.allow),
     ]
@@ -140,7 +140,7 @@ fn expected_core(
     checks: &[CheckDecl],
     readonly: bool,
 ) -> BTreeSet<String> {
-    if renderer == "pi" {
+    if matches!(renderer, "pi" | "omp") {
         return BTreeSet::new();
     }
     let mut set = BTreeSet::from(["backlot".to_string()]);
@@ -268,25 +268,25 @@ fn every_adapter_shares_the_unknown_profile_refusal() {
     }
 }
 
-/// omp's composed list has every command once (the former cline-plus-
-/// read-only double append is gone).
+/// omp's delegation invariant matches pi: non-hollywood roles emit no static
+/// shell allow prefixes in `omp-hook.sh` so every shell command delegates to
+/// `backlot hook omp`.
 #[test]
-fn omp_patterns_are_unique() {
+fn omp_delegates_non_hollywood_shell_to_hook() {
     let checks = [check()];
-    let patterns = omp::allow_patterns("actor-t1-c1", &checks, false);
-    let unique: BTreeSet<&String> = patterns.iter().collect();
-    assert_eq!(unique.len(), patterns.len(), "{patterns:?}");
-    assert_eq!(
-        patterns.iter().filter(|p| p.as_str() == "backlot*").count(),
-        1,
-        "{patterns:?}"
-    );
-    assert_eq!(
-        patterns
-            .iter()
-            .filter(|p| p.as_str() == "git status*")
-            .count(),
-        1,
-        "{patterns:?}"
-    );
+    for (role, profile) in [
+        ("actor-t1-c1", "readonly"),
+        ("actor-t1-c1", "standard"),
+        ("director", "standard"),
+        ("director", "readonly"),
+        ("producer", "standard"),
+    ] {
+        let rules = omp::allow_commands_for(role, &checks, profile == "readonly");
+        assert!(
+            rules.is_empty(),
+            "non-hollywood omp {role}/{profile} must not static-allow shell commands: {rules:?}"
+        );
+    }
+    let hw = omp::allow_commands_for("hollywood", &checks, false);
+    assert!(!hw.is_empty(), "hollywood retains its overseer allowlist");
 }

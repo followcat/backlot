@@ -268,7 +268,7 @@ pub fn prepare_with(driver: &dyn MachineDriver, prep: &PiPrep) -> Result<(), Str
 /// role's paths are machine paths, so the hub ledger is not inspected
 /// there. Every path still goes through the role's hook for its final
 /// verdict, and the guard keeps `.git` and secret paths shielded.
-fn guard_read_roots(ctx: &LaunchCtx<'_>) -> Vec<PathBuf> {
+pub(super) fn guard_read_roots(ctx: &LaunchCtx<'_>) -> Vec<PathBuf> {
     let studio = Path::new(ctx.studio_dir);
     let mut roots = vec![
         PathBuf::from(ctx.cwd),

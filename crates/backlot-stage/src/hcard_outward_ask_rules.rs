@@ -70,23 +70,14 @@ pub(super) fn is_pre_allowed(
     } else {
         &[]
     };
-    if matches!(runner, "cline" | "omp") {
-        let checks: Vec<CheckDecl> = if runner == "omp" {
-            role_checks
-                .iter()
-                .filter(|c| !c.run.contains('"'))
-                .cloned()
-                .collect()
-        } else {
-            role_checks.to_vec()
-        };
-        let mut allow = cline::allow_commands_for(&caller.role, &checks, ro);
-        if runner == "omp" {
-            allow.extend(WORKTREE_DIAGNOSTICS.iter().map(|s| (*s).to_string()));
-        }
+    if runner == "cline" {
+        let allow = cline::allow_commands_for(&caller.role, role_checks, ro);
         return single_seg_prefix_allows(cmd_line, &allow);
     }
-    let has_ro_hook = matches!(runner, "agy" | "pi" | "devin" | "cursor" | "claude" | "cmd");
+    let has_ro_hook = matches!(
+        runner,
+        "agy" | "pi" | "omp" | "devin" | "cursor" | "claude" | "cmd"
+    );
     let pinned =
         cargo::is_pinned_pre_allowed(cmd_line, request_cwd, ctx, caller, has_ro_hook, home);
     if (ro_cmd && has_ro_hook)
@@ -136,7 +127,7 @@ pub(super) fn is_pre_allowed(
 
 fn role_static_allows(runner: &str, role: &str, checks: &[CheckDecl], ro: bool) -> Vec<String> {
     match runner {
-        "pi" => pi_hook::allow_commands_for(role, checks, ro),
+        "pi" | "omp" => pi_hook::allow_commands_for(role, checks, ro),
         "devin" => vec!["backlot".into()],
         "claude" | "cursor" | "cmd" => {
             let mut v = vec!["backlot".into()];

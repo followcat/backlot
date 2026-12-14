@@ -1058,11 +1058,11 @@ fn machine_ask_run_diagnoses_runner_capability_and_permits() {
 
     for (runner, want) in [
         ("pi", "backlot approve"),
+        ("omp", "backlot approve"),
         ("claude", "backlot approve"),
         ("agy", "terminal"),
         ("opencode", "terminal"),
         ("cline", "backlot check-run"),
-        ("omp", "backlot check-run"),
     ] {
         let (work, menv) = setup_ask_run_machine_snap(
             &root,
@@ -1096,10 +1096,10 @@ fn machine_ask_run_diagnoses_runner_capability_and_permits() {
         .to_string();
         assert_eq!(
             quoted_check.contains("already allowed without a card"),
-            matches!(runner, "pi" | "claude"),
+            matches!(runner, "pi" | "omp" | "claude"),
             "{runner} quoted check: {quoted_check}"
         );
-        if matches!(runner, "pi" | "claude") {
+        if matches!(runner, "pi" | "omp" | "claude") {
             let extra = crate::hcard_outward::validate_ask_run_machine(
                 &menv,
                 Some(&work),
@@ -1124,7 +1124,7 @@ fn machine_ask_run_diagnoses_runner_capability_and_permits() {
         .to_string();
         assert_eq!(
             shell_permit.contains("already allowed without a card"),
-            matches!(runner, "pi" | "claude"),
+            matches!(runner, "pi" | "omp" | "claude"),
             "{runner} shell permit: {shell_permit}"
         );
     }

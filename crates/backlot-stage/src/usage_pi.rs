@@ -1,7 +1,8 @@
-//! Numeric per-turn usage reader for `pi` session JSONL files.
+//! Numeric per-turn usage reader for `pi` and `omp` session JSONL files.
 //!
-//! `pi` keeps per-role transcripts under `<studio>/roles/<role>/pi-sessions/*.jsonl`
-//! rather than under `$HOME` and uses `pi-signals.jsonl` instead of `signals.jsonl`.
+//! `pi` and `omp` keep per-role transcripts under
+//! `<studio>/roles/<role>/{pi,omp}-sessions/*.jsonl` rather than under `$HOME`
+//! and use `{pi,omp}-signals.jsonl` instead of `signals.jsonl`.
 //! Each `{"type":"message","message":{"role":"user",...}}` entry starts a turn;
 //! subsequent `{"role":"assistant","usage":{...}}` entries before the next user
 //! message belong to that turn. Only numeric usage fields, model ids and turn
@@ -19,6 +20,18 @@ use crate::usage_runner_readers::{parse_iso_utc_ms, safe_id};
 
 pub(crate) fn pi_sessions_dir(dir: &Path, role: &str) -> PathBuf {
     dir.join("roles").join(role).join("pi-sessions")
+}
+
+pub(crate) fn omp_sessions_dir(dir: &Path, role: &str) -> PathBuf {
+    dir.join("roles").join(role).join("omp-sessions")
+}
+
+pub(crate) fn sessions_dir_for(dir: &Path, role: &str, runner: &str) -> Option<PathBuf> {
+    match runner {
+        "pi" => Some(pi_sessions_dir(dir, role)),
+        "omp" => Some(omp_sessions_dir(dir, role)),
+        _ => None,
+    }
 }
 
 fn filename_matches_session(name: &str, session: &str) -> bool {
@@ -69,7 +82,7 @@ fn file_mtime_nanos(path: &Path) -> u128 {
         .map_or(0, |d| d.as_nanos())
 }
 
-fn find_session_file(sessions_dir: &Path, session: &str) -> Option<PathBuf> {
+pub(crate) fn find_session_file(sessions_dir: &Path, session: &str) -> Option<PathBuf> {
     if !safe_id(session) {
         return None;
     }
@@ -105,10 +118,16 @@ fn find_session_file(sessions_dir: &Path, session: &str) -> Option<PathBuf> {
         .max_by_key(|p| (file_mtime_nanos(p), p.file_name().map(|n| n.to_os_string())))
 }
 
-/// Fingerprint `(len, mtime)` of a `pi` session file so idle polling skips
-/// reparsing unchanged files while immediately noticing new turns.
-pub(crate) fn session_stamp(dir: &Path, role: &str, session: &str) -> Option<u64> {
-    let path = find_session_file(&pi_sessions_dir(dir, role), session)?;
+/// Fingerprint `(len, mtime)` of a `pi` or `omp` session file so idle polling
+/// skips reparsing unchanged files while immediately noticing new turns.
+pub(crate) fn session_stamp_for(
+    dir: &Path,
+    role: &str,
+    runner: &str,
+    session: &str,
+) -> Option<u64> {
+    let sessions_dir = sessions_dir_for(dir, role, runner)?;
+    let path = find_session_file(&sessions_dir, session)?;
     let meta = fs::metadata(&path).ok()?;
     let len = meta.len();
     if len == 0 {
@@ -131,6 +150,11 @@ pub(crate) fn session_stamp(dir: &Path, role: &str, session: &str) -> Option<u64
         }
     }
     Some(h)
+}
+
+#[cfg(test)]
+pub(crate) fn session_stamp(dir: &Path, role: &str, session: &str) -> Option<u64> {
+    session_stamp_for(dir, role, "pi", session)
 }
 
 #[derive(Default)]
@@ -218,6 +242,7 @@ fn parse_pi_session_file(
             Some("model_change") => {
                 if let Some(m) = v
                     .get("modelId")
+                    .or_else(|| v.get("model"))
                     .and_then(Value::as_str)
                     .filter(|s| !s.is_empty())
                 {
@@ -323,16 +348,20 @@ fn parse_pi_session_file(
     (!records.is_empty()).then_some(records)
 }
 
-/// Sync every turn of `session` from `<dir>/roles/<role>/pi-sessions/*.jsonl`
+/// Sync every turn of `session` from `<dir>/roles/<role>/{pi,omp}-sessions/*.jsonl`
 /// into `<dir>/roles/<role>/usage.jsonl`. Idempotent on `(ts_ms, session)`:
 /// unchanged turns are no-ops and growing turns upgrade atomically.
-pub(crate) fn sync_pi_session_usage(
+pub(crate) fn sync_session_usage(
     dir: &Path,
     role: &str,
+    runner: &str,
     session: &str,
     fallback_model: &str,
 ) -> bool {
-    let Some(path) = find_session_file(&pi_sessions_dir(dir, role), session) else {
+    let Some(sessions_dir) = sessions_dir_for(dir, role, runner) else {
+        return false;
+    };
+    let Some(path) = find_session_file(&sessions_dir, session) else {
         return false;
     };
     let Some(records) = parse_pi_session_file(&path, Some(session), fallback_model, false) else {
@@ -348,16 +377,22 @@ pub(crate) fn sync_pi_session_usage(
     ok
 }
 
-/// Read-only scan of every `pi` session file under `<dir>/roles/<role>/pi-sessions/`
-/// for `backlot metrics`, recovering historical `pi` turns that predate live capture.
-pub(crate) fn read_role_pi_records(
+#[cfg(test)]
+pub(crate) fn sync_pi_session_usage(
     dir: &Path,
     role: &str,
+    session: &str,
+    fallback_model: &str,
+) -> bool {
+    sync_session_usage(dir, role, "pi", session, fallback_model)
+}
+
+fn read_sessions_dir_records(
+    sessions_dir: &Path,
     since_ms: Option<u64>,
     fallback_model: &str,
 ) -> Vec<UsageRecord> {
-    let sessions_dir = pi_sessions_dir(dir, role);
-    let Ok(entries) = fs::read_dir(&sessions_dir) else {
+    let Ok(entries) = fs::read_dir(sessions_dir) else {
         return Vec::new();
     };
     let mut paths: Vec<PathBuf> = entries
@@ -383,4 +418,26 @@ pub(crate) fn read_role_pi_records(
         );
     }
     out
+}
+
+/// Read-only scan of every `pi` session file under `<dir>/roles/<role>/pi-sessions/`
+/// for `backlot metrics`, recovering historical `pi` turns that predate live capture.
+pub(crate) fn read_role_pi_records(
+    dir: &Path,
+    role: &str,
+    since_ms: Option<u64>,
+    fallback_model: &str,
+) -> Vec<UsageRecord> {
+    read_sessions_dir_records(&pi_sessions_dir(dir, role), since_ms, fallback_model)
+}
+
+/// Read-only scan of every `omp` session file under `<dir>/roles/<role>/omp-sessions/`
+/// for `backlot metrics`, recovering historical `omp` turns that predate live capture.
+pub(crate) fn read_role_omp_records(
+    dir: &Path,
+    role: &str,
+    since_ms: Option<u64>,
+    fallback_model: &str,
+) -> Vec<UsageRecord> {
+    read_sessions_dir_records(&omp_sessions_dir(dir, role), since_ms, fallback_model)
 }

@@ -123,8 +123,153 @@ pub(crate) fn pi_models_prices(
     out
 }
 
+/// Parse per-model prices published in omp's `models.yml`
+/// (`providers.<p>.models[].cost`), handling both inline flow maps
+/// (`cost: {input: 1, output: 2, cacheRead: 0.1, cacheWrite: 0.2}`) and
+/// nested YAML blocks. Zeroed placeholder entries (`input == 0 && output == 0`)
+/// are skipped so unpriced/free-tier catalog placeholders stay `None`.
+pub(crate) fn omp_models_prices(
+    text: &str,
+) -> BTreeMap<String, backlot_model::metrics::TokenPrice> {
+    let mut out = BTreeMap::new();
+    let mut in_providers = false;
+    let mut provider: Option<(usize, String)> = None;
+    let mut in_models_indent: Option<usize> = None;
+    let mut model_id: Option<String> = None;
+    let mut cost_block_indent: Option<usize> = None;
+    let mut cost_fields: BTreeMap<String, f64> = BTreeMap::new();
+
+    let flush_model = |out: &mut BTreeMap<String, backlot_model::metrics::TokenPrice>,
+                       provider: &Option<(usize, String)>,
+                       model_id: &mut Option<String>,
+                       cost_fields: &mut BTreeMap<String, f64>| {
+        if let (Some((_, prov)), Some(id)) = (provider.as_ref(), model_id.take()) {
+            let input = cost_fields.get("input").copied().unwrap_or(0.0);
+            let output = cost_fields.get("output").copied().unwrap_or(0.0);
+            if (input > 0.0 || output > 0.0) && input.is_finite() && output.is_finite() {
+                let cache_read = cost_fields.get("cacheRead").copied();
+                let cache_write = cost_fields.get("cacheWrite").copied().or(cache_read);
+                let price = backlot_model::metrics::TokenPrice {
+                    input,
+                    output,
+                    cache_read,
+                    cache_write,
+                };
+                out.entry(format!("omp/{id}")).or_insert(price);
+                out.entry(format!("omp/{prov}/{id}")).or_insert(price);
+            }
+        }
+        cost_fields.clear();
+    };
+
+    let parse_f64 = |raw: &str| -> Option<f64> {
+        let s = raw.trim().trim_matches(|c| c == '"' || c == '\'');
+        let n = s.parse::<f64>().ok()?;
+        (n.is_finite() && n >= 0.0).then_some(n)
+    };
+
+    fn strip_comment(line: &str) -> &str {
+        match line.find(" #") {
+            Some(idx) => &line[..idx],
+            None => line,
+        }
+    }
+
+    for raw_line in text.lines() {
+        let line = strip_comment(raw_line).trim_end();
+        let trimmed = line.trim_start();
+        if trimmed.is_empty() || trimmed.starts_with('#') {
+            continue;
+        }
+        let indent = line.len() - trimmed.len();
+        if indent == 0 {
+            flush_model(&mut out, &provider, &mut model_id, &mut cost_fields);
+            provider = None;
+            in_models_indent = None;
+            cost_block_indent = None;
+            in_providers = trimmed == "providers:";
+            continue;
+        }
+        if !in_providers {
+            continue;
+        }
+        if let Some(ci) = cost_block_indent {
+            if indent > ci {
+                if let Some((k, v)) = trimmed.split_once(':')
+                    && let Some(n) = parse_f64(v)
+                {
+                    cost_fields.insert(k.trim().to_string(), n);
+                }
+                continue;
+            } else {
+                cost_block_indent = None;
+            }
+        }
+        if let Some((p_indent, _)) = &provider
+            && indent <= *p_indent
+        {
+            flush_model(&mut out, &provider, &mut model_id, &mut cost_fields);
+            provider = None;
+            in_models_indent = None;
+        }
+        if provider.is_none() {
+            if let Some(name) = trimmed.strip_suffix(':')
+                && !name.is_empty()
+                && !name.starts_with('-')
+            {
+                provider = Some((indent, name.trim().to_string()));
+            }
+            continue;
+        }
+        if let Some(mi) = in_models_indent
+            && indent <= mi
+            && !trimmed.starts_with('-')
+        {
+            flush_model(&mut out, &provider, &mut model_id, &mut cost_fields);
+            in_models_indent = None;
+        }
+        if in_models_indent.is_none() {
+            if trimmed == "models:" {
+                in_models_indent = Some(indent);
+            }
+            continue;
+        }
+        let body = if let Some(rest) = trimmed.strip_prefix("- ") {
+            flush_model(&mut out, &provider, &mut model_id, &mut cost_fields);
+            rest.trim_start()
+        } else {
+            trimmed
+        };
+        if let Some(rest) = body.strip_prefix("id:") {
+            let id = rest
+                .trim()
+                .trim_matches(|c| c == '"' || c == '\'')
+                .to_string();
+            if !id.is_empty() {
+                model_id = Some(id);
+            }
+        } else if let Some(rest) = body.strip_prefix("cost:") {
+            let val = rest.trim();
+            if val.is_empty() {
+                cost_block_indent = Some(indent);
+            } else if let Some(inner) = val.strip_prefix('{').and_then(|s| s.strip_suffix('}')) {
+                for pair in inner.split(',') {
+                    if let Some((k, v)) = pair.split_once(':')
+                        && let Some(n) = parse_f64(v)
+                    {
+                        cost_fields.insert(k.trim().to_string(), n);
+                    }
+                }
+            }
+        }
+    }
+    flush_model(&mut out, &provider, &mut model_id, &mut cost_fields);
+    out
+}
+
 /// Load user-configured token prices, overlaid on any published `pi` catalog
-/// prices from `<HOME>/.pi/agent/models.json` (explicit `[prices]` always wins).
+/// prices from `<HOME>/.pi/agent/models.json` and `omp` catalog prices from
+/// `<HOME>/.omp/agent/models.yml` (explicit `[prices]` always wins).
 pub fn prices(
     env: &crate::cli::Env,
 ) -> Result<BTreeMap<String, backlot_model::metrics::TokenPrice>, crate::cli::Fail> {
@@ -134,6 +279,13 @@ pub fn prices(
         .and_then(|h| std::fs::read(std::path::Path::new(h).join(".pi/agent/models.json")).ok())
         .map(|bytes| pi_models_prices(&bytes))
         .unwrap_or_default();
+    if let Some(omp_text) = env.get("HOME").filter(|h| !h.is_empty()).and_then(|h| {
+        std::fs::read_to_string(std::path::Path::new(h).join(".omp/agent/models.yml")).ok()
+    }) {
+        for (k, v) in omp_models_prices(&omp_text) {
+            merged.entry(k).or_insert(v);
+        }
+    }
     let path = crate::config::config_path(&env.vars);
     let text = match std::fs::read_to_string(&path) {
         Ok(text) => text,

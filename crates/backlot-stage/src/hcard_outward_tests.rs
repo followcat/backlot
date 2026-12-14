@@ -225,7 +225,7 @@ fn unruled_allow_emits_three_way_runner_guidance() {
         }
     };
     chk(
-        &["pi", "claude"],
+        &["pi", "omp", "claude"],
         &["shell tool", "backlot approve"],
         "already allowed",
     );
@@ -239,7 +239,7 @@ fn unruled_allow_emits_three_way_runner_guidance() {
         "backlot tell director",
         "backlot ask --file",
     ];
-    chk(&["cline", "omp"], &cw, "already allowed");
+    chk(&["cline"], &cw, "already allowed");
 }
 
 #[test]
@@ -312,11 +312,11 @@ fn pre_allowed_rules_distinguish_pi_prompting_and_default_deny_runners() {
     let mut fx = Fixture::new(None);
     for (r, allow_sh, allow_ro) in [
         ("pi", true, true),
+        ("omp", true, true),
         ("claude", true, true),
         ("agy", false, true),
         ("opencode", false, false),
         ("cline", false, false),
-        ("omp", false, false),
     ] {
         fx.rebuild("pi", checks.clone());
         fx.cast("t1", "actor-a", r, "standard");
@@ -325,7 +325,7 @@ fn pre_allowed_rules_distinguish_pi_prompting_and_default_deny_runners() {
         assert_eq!(allows(&fx, &["sh", "-c", "pytest -q"]), allow_sh, "{r}");
         assert_eq!(allows(&fx, &["npm", "test"]), allow_sh, "{r}");
         assert_eq!(allows(&fx, &["rg", "needle"]), allow_ro, "{r}");
-        if matches!(r, "pi" | "claude") {
+        if matches!(r, "pi" | "omp" | "claude") {
             assert_prompt(&t1_err(&fx, &["sh", "-c", "pytest -q", "extra"]), r);
         }
         if matches!(r, "pi" | "claude" | "cline" | "omp") {

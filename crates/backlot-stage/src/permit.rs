@@ -82,6 +82,16 @@ pub fn prompt_block(runner: &str, screen: &str) -> Option<String> {
                 .join(" "),
         );
     }
+    if runner == "omp" {
+        let panel = crate::runners::work_omp::find_panel(&lines)?;
+        return Some(
+            lines[panel.start..=panel.end]
+                .join("\n")
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" "),
+        );
+    }
     let start = match runner {
         // From the last full-width `─` rule above `Do you want to
         // proceed?` to the end: the tool header, the description,

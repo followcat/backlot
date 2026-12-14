@@ -86,6 +86,9 @@ pub(crate) fn prompt_detail(runner: &str, screen: &str) -> Option<String> {
     if runner == "pi" {
         return pi_detail(&lines);
     }
+    if runner == "omp" {
+        return super::work_omp::detail(&lines);
+    }
     if runner == "cmd" {
         for phrase in [
             "needs to execute",

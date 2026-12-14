@@ -467,20 +467,22 @@ pub static OMP: RunnerCaps = RunnerCaps {
     model: Model::Flag("--model"),
     first_prompt: FirstPrompt::Positional,
     resume_keeps_prompt: true,
-    resume: Resume::Argv(&["--resume"]),
-    discovery: Discovery::Files,
+    resume: Resume::Argv(&["--resume", "--session-id"]),
+    discovery: Discovery::Argv,
     folder_trust: FolderTrust::NotApplicable,
     prompt_detection: PromptDetection {
-        block: false,
+        block: true,
         hook: false,
-        structured: false,
+        structured: true,
     },
-    approval_allow: None,
-    approval_deny: None,
-    status_source: StatusSource::ScreenOnly,
-    mid_turn_revision: true,
-    compaction: CompactionControl::None,
-    hooks: &[],
+    approval_allow: Some("enter"),
+    approval_deny: Some("esc"),
+    status_source: StatusSource::Native,
+    // Measured live on omp 19.4.7: OSC 7501 `activity.revision` bumps on state
+    // transitions (`idle`/`working`/`blocked`/`done`) and stays frozen during `working`.
+    mid_turn_revision: false,
+    compaction: CompactionControl::SettingsFile("omp-config.yml"),
+    hooks: &["tool_call", "tool_result", "user_bash"],
 };
 
 pub static AGY: RunnerCaps = RunnerCaps {
@@ -630,6 +632,7 @@ mod tests {
         assert!(!revision_stalls("agy"));
         assert!(!revision_stalls("cline"));
         assert!(!revision_stalls("fake"));
+        assert!(!revision_stalls("omp"));
         assert!(!revision_stalls("pi"));
         for r in ["claude", "codex", "devin", "opencode", "cursor", "cmd"] {
             assert!(revision_stalls(r), "{r}");

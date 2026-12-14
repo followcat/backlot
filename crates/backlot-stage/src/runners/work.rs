@@ -200,12 +200,9 @@ pub(crate) fn recognized_permission(runner: &str, screen: &str) -> bool {
         // theirs. Nothing is pressed either way (`permit`).
         "cline" => cline_approval(screen),
         "agy" => agy_trust_dialog(screen) || agy_command_picker(screen),
-        // omp's docked approval prompt. A denied bash command never
-        // reaches it — `bash.patterns` refuses it in the transcript
-        // (measured on 19.4.1) — so a prompt that does appear is a
-        // policy `prompt`, a restricted folder or a safety override,
-        // and the stage never answers it.
-        "omp" => omp_approval(screen),
+        // omp's `omp-guard.js` `ctx.ui.confirm` rounded box dialog, or a
+        // native `Allow tool:` approval box if shown.
+        "omp" => super::work_omp::omp_permission_dialog(screen) || omp_approval(screen),
         "pi" => super::work_pi::pi_permission_dialog(screen),
         _ => false,
     }

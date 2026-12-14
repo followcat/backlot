@@ -255,20 +255,23 @@ fn load_studio_signals(
             continue;
         }
         let role = entry.file_name().to_string_lossy().into_owned();
-        let main_sig = stream_signals_file(&path.join("signals.jsonl"), since_ms, true)?;
-        let pi_sig = stream_signals_file(&path.join("pi-signals.jsonl"), since_ms, true)?;
-        let merged = match (main_sig, pi_sig) {
-            (Some(mut a), Some(mut b)) => {
-                a.counts.tool_calls += b.counts.tool_calls;
-                a.counts.turns += b.counts.turns;
-                a.activity += b.activity;
-                a.samples.append(&mut b.samples);
-                a.samples.sort_by_key(|s| s.ts_ms);
-                Some(a)
+        let mut merged: Option<StreamedSignals> = None;
+        for fname in ["signals.jsonl", "pi-signals.jsonl", "omp-signals.jsonl"] {
+            if let Some(mut next) = stream_signals_file(&path.join(fname), since_ms, true)? {
+                match &mut merged {
+                    Some(acc) => {
+                        acc.counts.tool_calls += next.counts.tool_calls;
+                        acc.counts.turns += next.counts.turns;
+                        acc.activity += next.activity;
+                        acc.samples.append(&mut next.samples);
+                    }
+                    None => merged = Some(next),
+                }
             }
-            (Some(s), None) | (None, Some(s)) => Some(s),
-            (None, None) => None,
-        };
+        }
+        if let Some(acc) = &mut merged {
+            acc.samples.sort_by_key(|s| s.ts_ms);
+        }
         if let Some(streamed) = merged {
             roles.push(RoleSignalCounts {
                 role: role.clone(),
@@ -337,7 +340,15 @@ fn load_usage_lines(
             .map(|r| (r.ts_ms, r.session.clone()))
             .collect();
         let fallback_model = fallback_models.get(&role).map_or("", String::as_str);
-        for rec in crate::usage_pi::read_role_pi_records(dir, &role, since_ms, fallback_model) {
+        for rec in crate::usage_pi::read_role_pi_records(dir, &role, since_ms, fallback_model)
+            .into_iter()
+            .chain(crate::usage_pi::read_role_omp_records(
+                dir,
+                &role,
+                since_ms,
+                fallback_model,
+            ))
+        {
             if seen.insert((rec.ts_ms, rec.session.clone())) {
                 records.push(rec);
             }

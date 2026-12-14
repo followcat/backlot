@@ -17,6 +17,9 @@ pub(crate) fn read_turns(
     exec: &Exec,
     deadline: Instant,
 ) -> Option<(String, Vec<Turn>)> {
+    if matches!(target.runner, "pi" | "omp") {
+        return crate::transcript_ext::read_pi_or_omp(target.role_dir, target.runner, sid);
+    }
     let home = target.home?;
     match target.runner {
         "claude" => read_claude(home, target.cwd, sid, deadline),

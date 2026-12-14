@@ -33,6 +33,8 @@ mod normalise_strip;
 #[cfg(test)]
 mod normalise_strip_tests;
 pub mod omp;
+mod omp_guard;
+mod omp_guard_filter;
 pub mod opencode;
 pub mod pi;
 mod pi_guard;
@@ -45,6 +47,7 @@ pub(crate) mod prompt;
 pub(crate) mod resolve;
 pub(crate) mod splice;
 pub(crate) mod work;
+pub(crate) mod work_omp;
 pub(crate) mod work_pi;
 
 pub(crate) use normalise::normalise_screen;
@@ -668,10 +671,11 @@ pub fn apply_permits(
                 value.push_str(&format!(",Edit({path})"));
             }
         }
-        "cline" | "pi" => {
+        "cline" | "pi" | "omp" => {
             let hook_content = match (runner, launch.prep.as_mut()) {
                 ("cline", Some(Prep::Cline(prep))) => Some(&mut prep.hook_content),
                 ("pi", Some(Prep::Pi(prep))) if !prep.readonly => Some(&mut prep.hook_content),
+                ("omp", Some(Prep::Omp(prep))) if !prep.readonly => Some(&mut prep.hook_content),
                 _ => None,
             };
             if let Some(hook_content) = hook_content {

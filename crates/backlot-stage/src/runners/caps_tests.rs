@@ -23,8 +23,21 @@ fn prompt_screen(runner: &str) -> Option<&'static str> {
         // hand; the block is still mapped for the record.
         "cline" => "Cline needs permission\nApprove tool call?",
         "fake" => "fake-work: blocked",
-        // omp maps no prompt block: no approval key is ever sent.
-        "omp" => return None,
+        "omp" => {
+            return Some(concat!(
+                "╭─ backlot permission ────────────────────────────────────────╮\n",
+                "│                                                             │\n",
+                "│ backlot permission: git status                              │\n",
+                "│ Run this shell command?                                     │\n",
+                "│                                                             │\n",
+                "│  ❯ Yes                                                      │\n",
+                "│    No                                                       │\n",
+                "│                                                             │\n",
+                "│ ↑/↓ navigate  ⏎ select  ⎋ cancel                            │\n",
+                "│                                                             │\n",
+                "╰─────────────────────────────────────────────────────────────╯\n",
+            ));
+        }
         "pi" => {
             return Some(concat!(
                 "────────────────────────────────────────\n",
@@ -213,8 +226,12 @@ fn compaction_caps_and_doc_agree() {
         caps::PI.compaction,
         caps::CompactionControl::SettingsFile("settings.json")
     );
+    assert_eq!(
+        caps::OMP.compaction,
+        caps::CompactionControl::SettingsFile("omp-config.yml")
+    );
     for caps in caps::ALL {
-        let supported = matches!(caps.name, "claude" | "codex" | "agy" | "pi");
+        let supported = matches!(caps.name, "claude" | "codex" | "agy" | "pi" | "omp");
         assert_eq!(caps.supports_compaction(), supported, "{}", caps.name);
         if !supported {
             assert_eq!(

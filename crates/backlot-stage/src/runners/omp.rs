@@ -1,47 +1,33 @@
-//! oh-my-pi (omp) v19.4.1, measured 2026-12-03 on a ClinePass
-//! provider (`cline-pass/cline-pass/deepseek-v4.1-flash-1017`). The
-//! interactive TUI is bare `omp`; the first prompt is positional.
-//! `--config <file>` overlays a YAML config — the adapter writes one
-//! per role carrying the permission policy. `--session-dir <dir>`
-//! moves the session store, so each role gets its own tree and
-//! post-launch discovery is a scan of that tree alone.
+//! oh-my-pi (`omp` v19.4.7+): interactive TUI launched with a per-role
+//! `--config` overlay (`omp-config.yml`), private `--session-dir`
+//! (`omp-sessions`), isolated `PI_CODING_AGENT_DIR` (`omp-agent`), restricted
+//! `--tools`, and `--no-extensions -e <role_dir>/omp-guard.js`.
 //!
-//! The permission model (measured on 19.4.1 in the TUI): the overlay
-//! runs `approvalMode: yolo` and restricts bash with ordered
-//! `bash.patterns` — each allow rule is a `match`/`approval: allow`
-//! prefix glob, and a trailing `match: "*"`/`approval: deny` refuses
-//! everything else without a prompt. `always-ask` is NOT usable here:
-//! it prompts for every exec-tier tool the overlay did not name, and
-//! an unattended role then sits on the prompt. `eval` is denied on
-//! purpose — it spawns shells outside `bash.patterns` — and `ask` is
-//! denied because no one can answer it. A `readonly` role also denies
-//! the write tools (`write`, `edit`, `apply_patch`, `ast_edit`) and
-//! drops the actor's `git add`/`git commit` rules. The worktree is disposable
-//! and bash is the dangerous surface; path confinement of writes
-//! beyond the prompt's instruction is NOT yet enforced — a measured
-//! follow-up.
+//! Every role gets a pre-assigned session uuid (`--session-id` on fresh start,
+//! `--resume` on resume) read directly from argv, native OSC 7501 status
+//! (`terminal.programStatus: true`), and native token-threshold compaction
+//! (`compaction.thresholdTokens`).
 //!
-//! The id is omp's own: session files land as
-//! `<ts>_<uuid>.jsonl` directly under `--session-dir` (measured on
-//! 19.4.1; earlier trees nested them under a cwd slug). Discovery
-//! scans the role's tree recursively for the newest such file and
-//! takes the uuid. `--resume <uuid>` resumes and the positional
-//! prompt is submitted on resume too (a code word was recalled), so
-//! the stage carries the prompt on both fresh and resumed launches.
+//! Security & permissions: `omp-config.yml` sets `tools.approvalMode: yolo`
+//! with explicit denies for every disabled tool (plus `write`/`edit`/
+//! `apply_patch`/`ast_edit` on `readonly` roles), while `omp-guard.js` gates
+//! every active tool call synchronously through `omp-hook.sh` and 3-verdict
+//! `backlot hook omp` (`allow` / `ask` / `deny`, opening `ctx.ui.confirm` on
+//! `ask`), filters `grep`/`glob` `tool_result` trees fail-closed, disables
+//! interactive `!` (`user_bash`), and trips a loop breaker on 5 consecutive
+//! identical tool errors.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use backlot_model::ActorIdentity;
 use backlot_model::event::CheckDecl;
 
-use super::policy::RoleGrants;
 use super::profile::Profile;
-
 use super::{Launch, LaunchCtx, PlanError, Prep, Session};
 
-/// The omp model ids measured through the ClinePass provider. omp
-/// names a model `<provider>/<id>` and the provider's own model id is
-/// already `cline-pass/<model>`, so every id carries the prefix twice.
+/// Recommended omp model ids (ClinePass and Ark providers). Any valid
+/// `<provider>/<id>` model string is accepted at launch.
 pub const MODELS: &[&str] = &[
     "cline-pass/cline-pass/deepseek-v4.1-flash-1017",
     "cline-pass/cline-pass/deepseek-v4.1-flash",
@@ -90,120 +76,114 @@ pub fn thinking(effort: Option<&str>) -> Result<Option<&'static str>, PlanError>
     Ok(Some(mapped))
 }
 
-/// The bash allow rules a role may run, as omp pattern entries — the
-/// same semantic groups as the other renderers, in omp's `<cmd>*`
-/// prefix-glob form. Each rule becomes a `match` prefix; the trailing
-/// `*` deny is added by [`config_yaml`].
-pub fn allow_patterns(role: &str, checks: &[CheckDecl], readonly: bool) -> Vec<String> {
-    let profile = if readonly {
-        Profile::Readonly
+/// Static shell allow rules embedded in `omp-hook.sh`: only `hollywood` keeps
+/// its exact overseer list; every studio role returns empty so all shell
+/// commands delegate to `backlot hook omp` (matching `pi-hook.sh`).
+pub fn allow_commands_for(role: &str, checks: &[CheckDecl], readonly: bool) -> Vec<String> {
+    super::pi_hook::allow_commands_for(role, checks, readonly)
+}
+
+/// Built-in tools passed to `omp --tools`: strictly the guarded set handled by
+/// `omp-guard.js` (writable roles omit `eval`, `ask`, `task`, `debug`, `lsp`,
+/// `ast_edit`, `web_search`; `readonly` roles also omit `edit`, `write`).
+pub fn tools_csv(readonly: bool) -> &'static str {
+    if readonly {
+        "read,bash,grep,glob,todo"
     } else {
-        Profile::Standard
-    };
-    render_allow_patterns(&RoleGrants::for_role(role, checks, profile))
+        "read,edit,write,bash,grep,glob,todo"
+    }
 }
 
-pub(crate) fn render_allow_patterns(grants: &RoleGrants) -> Vec<String> {
-    let mut out: Vec<String> = Vec::new();
-    let mut add = |cmd: &str| {
-        if !cmd.is_empty() && !cmd.contains(['\'', '\n', '"']) {
-            let pat = format!("{cmd}*");
-            if !out.contains(&pat) {
-                out.push(pat);
-            }
-        }
-    };
-    if let Some(commands) = grants.hollywood {
-        for cmd in commands {
-            add(cmd);
-        }
-        return out;
-    }
-    if grants.backlot {
-        add("backlot");
-    }
-    for cmd in &grants.read_only {
-        add(cmd);
-    }
-    for cmd in &grants.actor_writes {
-        add(cmd);
-    }
-    if let Some(merge) = grants.director_merge {
-        add(merge);
-    }
-    for check in &grants.checks {
-        add(check);
-    }
-    // omp's standard and worktree profiles are identical, so the
-    // diagnostics are part of its single shape rather than a
-    // worktree-only group.
-    for cmd in grants.worktree_diagnostics {
-        add(cmd);
-    }
-    out
-}
-
-/// The per-role `--config` overlay: yolo for the non-shell tools,
-/// with a fail-closed bash allowlist (allows first, trailing
-/// catch-all deny — measured: a denied command is refused with
-/// `Blocked by bash pattern: *`, never a prompt). `eval` and `ask`
-/// are denied: `eval` can spawn a shell outside `bash.patterns`, and
-/// nobody can answer `ask` in an unattended role.
-pub fn config_yaml(role: &str, checks: &[CheckDecl], readonly: bool) -> String {
+/// The per-role `--config` overlay (`omp-config.yml`):
+/// - enables native OSC 7501 (`terminal.programStatus: true`),
+/// - configures native token-threshold compaction (`compaction.thresholdTokens`),
+/// - runs `tools.approvalMode: yolo` so `omp-guard.js` owns all bash/file
+///   allow/ask/deny decisions without duplicate prompts while denying every
+///   disabled tool (and write tools on `readonly` roles) as defense in depth,
+/// - disables background LLM/network/daemon overhead (`skills`, `lsp`, `mcp`,
+///   `composer.predictions`, `spelling.autocomplete`, `recap`, `ttsr`,
+///   `providers.cacheWarming`, auto-update, autoQA, telemetry, cross-instance
+///   tasks).
+pub fn config_yaml(readonly: bool, compact_tokens: u32) -> String {
     let denies = if readonly {
-        "    eval: deny\n    ask: deny\n    write: deny\n    edit: deny\n    apply_patch: deny\n    ast_edit: deny\n"
+        "    eval: deny\n    ask: deny\n    task: deny\n    debug: deny\n    lsp: deny\n    ast_edit: deny\n    web_search: deny\n    write: deny\n    edit: deny\n    apply_patch: deny\n"
     } else {
-        "    eval: deny\n    ask: deny\n"
+        "    eval: deny\n    ask: deny\n    task: deny\n    debug: deny\n    lsp: deny\n    ast_edit: deny\n    web_search: deny\n"
     };
-    let mut yaml = format!(
-        "tools:\n  approvalMode: yolo\n  approval:\n{denies}web_search:\n  enabled: false\nfetch:\n  enabled: false\nbash:\n  patterns:\n"
-    );
-    for pat in allow_patterns(role, checks, readonly) {
-        yaml.push_str(&format!("    - match: \"{pat}\"\n      approval: allow\n"));
-    }
-    yaml.push_str("    - match: \"*\"\n      approval: deny\n");
-    yaml
+    let compaction = if compact_tokens > 0 {
+        format!(
+            "compaction:\n  enabled: true\n  thresholdTokens: {compact_tokens}\n  midTurnEnabled: true\n  supersedeReads: true\n  dropUseless: true\n"
+        )
+    } else {
+        "compaction:\n  enabled: true\n  midTurnEnabled: true\n  supersedeReads: true\n  dropUseless: true\n"
+            .to_string()
+    };
+    format!(
+        "terminal:\n  programStatus: true\n\
+         {compaction}\
+         tools:\n  approvalMode: yolo\n  approval:\n{denies}\
+         web_search:\n  enabled: false\n\
+         fetch:\n  enabled: false\n\
+         lsp:\n  enabled: false\n\
+         mcp:\n  enableProjectConfig: false\n  shared: false\n\
+         skills:\n  enabled: false\n\
+         ttsr:\n  enabled: false\n\
+         startup:\n  quiet: true\n  checkUpdate: false\n  setupWizard: false\n  changelogMode: hidden\n\
+         update:\n  auto: false\n\
+         marketplace:\n  autoUpdate: off\n\
+         dev:\n  autoqa: false\n\
+         telemetry:\n  otlpExportEnabled: false\n\
+         composer:\n  predictions: false\n\
+         spelling:\n  autocomplete: off\n\
+         recap:\n  enabled: false\n\
+         providers:\n  cacheWarming: off\n\
+         task:\n  crossInstance: false\n  peerMessaging: false\n"
+    )
 }
 
-/// A role's private omp agent directory: omp's SQLite stores
-/// (`agent.db`, `history.db`, …) do not tolerate two live TUI sessions
-/// on one file — the second exits `SQLiteError: database is locked`
-/// (measured on 19.4.1) — so each role gets its own, with the user's
-/// shared `models.yml` symlinked in (it holds the provider key; one
-/// copy, mode 0600).
-#[derive(Debug, Clone, PartialEq)]
-pub struct OmpAgentDir {
-    /// `roles/<role>/omp-agent` — `PI_CODING_AGENT_DIR`.
-    pub dir: PathBuf,
-    /// `$HOME/.omp/agent/models.yml` — symlinked to `dir/models.yml`.
-    pub shared_models: PathBuf,
-}
-
-/// The per-launch filesystem work: the role's config overlay, its
-/// private session tree and its private agent directory.
-#[derive(Debug, Clone, PartialEq)]
+/// Everything the stage prepares in `roles/<role>/` before launching omp.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OmpPrep {
+    /// Whether this role runs under `readonly` (prevents `apply_permits`
+    /// from adding write path rules to `hook_content`).
+    pub readonly: bool,
     /// `roles/<role>/omp-config.yml` — written mode 0600.
     pub config: PathBuf,
     /// The overlay's bytes.
     pub config_content: String,
-    /// `roles/<role>/omp-sessions` — the `--session-dir` value.
+    /// `roles/<role>/omp-sessions` — the `--session-dir` value, mode 0700.
     pub sessions: PathBuf,
-    /// The private agent directory, when the stage knows the user's
-    /// home. `None` keeps omp's shared `~/.omp/agent` (machine roles).
-    pub agent: Option<OmpAgentDir>,
+    /// `roles/<role>/omp-agent` — isolated `PI_CODING_AGENT_DIR`, mode 0700.
+    /// Each role gets its own SQLite stores (`agent.db`, `history.db`) so
+    /// concurrent omp roles on hub or remote workers never hit
+    /// `SQLiteError: database is locked`.
+    pub agent_dir: PathBuf,
+    /// Explicit shared home from `stage_env["HOME"]`; `None` on a machine role
+    /// (or when unset) so [`prepare_with`] asks `driver.home_dir()` to link
+    /// `~/.omp/agent/models.yml` when present.
+    pub shared_home: Option<PathBuf>,
+    /// `<studio>/roles/<role>/omp-signals.jsonl` — written mode `0600`.
+    pub signals: PathBuf,
+    /// `<studio>/roles/<role>/omp-hook.sh` — written mode `0700`.
+    pub hook: PathBuf,
+    /// Shell hook script bytes (from `pi_hook::script_omp*`).
+    pub hook_content: String,
+    /// `<studio>/roles/<role>/omp-guard.js` — written mode `0600`.
+    pub guard: PathBuf,
+    /// Fail-closed ESM extension bytes (from `omp_guard::guard_script`).
+    pub guard_content: String,
 }
 
-/// Write the overlay and create the session tree before
-/// `terminal.run`. A failure is the caller's attention: without the
-/// overlay the role would run unguarded.
+/// Write the overlay, guard, hook, signals, session tree, and isolated agent
+/// directory before `terminal.run`. A failure is the caller's attention:
+/// without them the role would run unguarded.
 #[cfg(test)]
 pub(crate) fn prepare(prep: &OmpPrep) -> Result<bool, String> {
     prepare_with(&crate::driver::LocalDriver::new(), prep)
 }
 
-/// [`prepare`] through a driver, so a machine role's overlay and
-/// session tree land on the machine (B4 slice 4).
+/// [`prepare`] through a [`crate::driver::MachineDriver`], so hub and remote
+/// machine roles share the exact same isolated setup and file modes.
 pub(crate) fn prepare_with(
     driver: &dyn crate::driver::MachineDriver,
     prep: &OmpPrep,
@@ -215,20 +195,57 @@ pub(crate) fn prepare_with(
             .map_err(io("omp-config.yml dirs"))?;
     }
     driver
+        .create_dir_all(&prep.sessions)
+        .map_err(io("omp-sessions"))?;
+    driver
+        .set_dir_mode(&prep.sessions, 0o700)
+        .map_err(io("omp-sessions mode"))?;
+    driver
+        .create_dir_all(&prep.agent_dir)
+        .map_err(io("omp-agent"))?;
+    driver
+        .set_dir_mode(&prep.agent_dir, 0o700)
+        .map_err(io("omp-agent mode"))?;
+    if let Some(role_dir) = prep
+        .agent_dir
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+    {
+        let tmp_dir = role_dir.join("tmp");
+        driver.create_dir_all(&tmp_dir).map_err(io("omp tmp"))?;
+        driver
+            .set_dir_mode(&tmp_dir, 0o700)
+            .map_err(io("omp tmp mode"))?;
+    }
+    driver
+        .write_file_mode(
+            &prep.agent_dir.join("config.yml"),
+            b"setupVersion: 3\n",
+            0o600,
+        )
+        .map_err(io("omp-agent config.yml"))?;
+    let home = match &prep.shared_home {
+        Some(home) => Some(home.clone()),
+        None => driver.home_dir().ok(),
+    };
+    if let Some(home) = home {
+        let shared_models = home.join(".omp").join("agent").join("models.yml");
+        driver
+            .link_file_if_exists(&shared_models, &prep.agent_dir.join("models.yml"))
+            .map_err(io("omp-agent models.yml"))?;
+    }
+    driver
         .write_file_mode(&prep.config, prep.config_content.as_bytes(), 0o600)
         .map_err(io("omp-config.yml"))?;
     driver
-        .create_dir_all(&prep.sessions)
-        .map_err(io("omp-sessions"))?;
-    if let Some(agent) = &prep.agent {
-        driver.create_dir_all(&agent.dir).map_err(io("omp-agent"))?;
-        driver
-            .write_file_mode(&agent.dir.join("config.yml"), b"setupVersion: 3\n", 0o600)
-            .map_err(io("omp-agent config.yml"))?;
-        driver
-            .link_file(&agent.shared_models, &agent.dir.join("models.yml"))
-            .map_err(io("omp-agent models.yml"))?;
-    }
+        .write_file_mode(&prep.signals, b"", 0o600)
+        .map_err(io("omp-signals.jsonl"))?;
+    driver
+        .write_file_mode(&prep.hook, prep.hook_content.as_bytes(), 0o700)
+        .map_err(io("omp-hook.sh"))?;
+    driver
+        .write_file_mode(&prep.guard, prep.guard_content.as_bytes(), 0o600)
+        .map_err(io("omp-guard.js"))?;
     Ok(false)
 }
 
@@ -239,10 +256,9 @@ pub(crate) fn session_uuid(name: &str) -> Option<&str> {
     (!uuid.is_empty() && !uuid.contains('_')).then_some(uuid)
 }
 
-/// The session a fresh launch created: the newest `*_<uuid>.jsonl`
-/// anywhere under the role's private session tree, born at or after
-/// the launch, skipping ids another role claims. Recursive descent
-/// keeps the cwd-slug layout question out of the adapter.
+/// Fallback session discovery for legacy omp terminals without `--session-id`
+/// in argv: the newest `*_<uuid>.jsonl` anywhere under the role's private
+/// session tree, born at or after the launch, skipping ids another role claims.
 pub fn session_at(
     sessions_root: &Path,
     started_ms: u64,
@@ -294,42 +310,60 @@ pub fn plan(identity: &ActorIdentity, ctx: &LaunchCtx) -> Result<Launch, PlanErr
     let profile = Profile::parse(&identity.permission_profile)?;
     let readonly = profile.is_readonly();
     let thinking = thinking(identity.effort.as_deref())?;
+
     let role_dir = Path::new(ctx.studio_dir).join("roles").join(ctx.role);
     let config = role_dir.join("omp-config.yml");
     let sessions = role_dir.join("omp-sessions");
-    let mut env = std::collections::BTreeMap::new();
-    // omp's startup auth/model discovery hangs behind the inherited
-    // HTTP proxy (measured on 19.4.1: `discoverAuthStorage` for
-    // minutes; direct fetches work). Bypass it for every omp role.
-    // Inside an hc terminal the login keyring is locked and
-    // `Bun.secrets` opens a libsecret Prompt that nobody answers, so
-    // startup sits in `discoverAuthStorage` forever (measured: the
-    // session bus shows `/org/freedesktop/secrets/prompt/...` and no
-    // further work). An unreachable bus makes the credential store
-    // skip the vault and keep its rows plain, the same as a headless
-    // host; the provider key already lives in `models.yml`.
-    env.insert(
-        "DBUS_SESSION_BUS_ADDRESS".into(),
-        "unix:path=/nonexistent".into(),
-    );
-    let agent = if ctx.machine {
+    let agent_dir = role_dir.join("omp-agent");
+    let signals = role_dir.join("omp-signals.jsonl");
+    let hook = role_dir.join("omp-hook.sh");
+    let guard = role_dir.join("omp-guard.js");
+
+    let shared_home = if ctx.machine {
         None
     } else {
         ctx.stage_env
             .get("HOME")
             .filter(|home| !home.is_empty())
-            .map(|home| {
-                let dir = role_dir.join("omp-agent");
-                env.insert(
-                    "PI_CODING_AGENT_DIR".into(),
-                    dir.to_string_lossy().into_owned(),
-                );
-                OmpAgentDir {
-                    dir,
-                    shared_models: Path::new(home).join(".omp/agent/models.yml"),
-                }
-            })
+            .map(PathBuf::from)
     };
+
+    let allowed = allow_commands_for(ctx.role, ctx.checks, readonly);
+    let spec = super::cline_hook::Spec {
+        worktree: ctx.cwd,
+        signals: &signals,
+        allowed: &allowed,
+        role: ctx.role,
+    };
+    let hook_content = if readonly {
+        super::pi_hook::script_omp_readonly(&spec)
+    } else {
+        super::pi_hook::script_omp(&spec)
+    };
+    let read_roots = super::pi::guard_read_roots(ctx);
+    let guard_content = super::omp_guard::guard_script(&hook, Path::new(ctx.cwd), &read_roots);
+    let compact_tokens = super::compact_tokens_for(ctx);
+    let config_content = config_yaml(readonly, compact_tokens);
+
+    let mut env = BTreeMap::new();
+    // Inside an hc terminal the login keyring is locked and `Bun.secrets` opens
+    // a libsecret Prompt that nobody answers, so startup sits in
+    // `discoverAuthStorage` forever. An unreachable bus makes the credential
+    // store skip the vault and keep its rows plain; provider keys live in
+    // `models.yml` or env vars.
+    env.insert(
+        "DBUS_SESSION_BUS_ADDRESS".into(),
+        "unix:path=/nonexistent".into(),
+    );
+    env.insert(
+        "PI_CODING_AGENT_DIR".into(),
+        agent_dir.to_string_lossy().into_owned(),
+    );
+    env.insert(
+        "TMPDIR".into(),
+        role_dir.join("tmp").to_string_lossy().into_owned(),
+    );
+
     let mut argv: Vec<String> = vec![
         "omp".into(),
         "--model".into(),
@@ -342,22 +376,53 @@ pub fn plan(identity: &ActorIdentity, ctx: &LaunchCtx) -> Result<Launch, PlanErr
     if let Some(effort) = thinking {
         argv.extend(["--thinking".into(), effort.into()]);
     }
-    if let Some(id) = ctx.resume {
-        argv.extend(["--resume".into(), id.to_string()]);
+    let session_id = match ctx.resume {
+        Some(id) => {
+            argv.extend(["--resume".into(), id.to_string()]);
+            id.to_string()
+        }
+        None => {
+            let id = super::uuid_v4();
+            argv.extend(["--session-id".into(), id.clone()]);
+            id
+        }
+    };
+    argv.extend([
+        "--tools".into(),
+        tools_csv(readonly).into(),
+        "--no-extensions".into(),
+        "-e".into(),
+        guard.to_string_lossy().into_owned(),
+        "--no-skills".into(),
+        "--no-lsp".into(),
+        "--no-title".into(),
+        "--no-rules".into(),
+    ]);
+    if let Some(p) = ctx.prompt.filter(|p| !p.is_empty()) {
+        if p.starts_with(['@', '-']) {
+            argv.push(format!(" {p}"));
+        } else {
+            argv.push(p.into());
+        }
     }
-    if let Some(p) = ctx.prompt {
-        argv.push(p.into());
-    }
+
     Ok(Launch {
         argv,
         env,
-        session: Session::PostLaunch,
+        session: Session::Chosen(session_id),
         hooks: None,
         prep: Some(Prep::Omp(OmpPrep {
+            readonly,
             config,
-            config_content: config_yaml(ctx.role, ctx.checks, readonly),
+            config_content,
             sessions,
-            agent,
+            agent_dir,
+            shared_home,
+            signals,
+            hook,
+            hook_content,
+            guard,
+            guard_content,
         })),
     })
 }
