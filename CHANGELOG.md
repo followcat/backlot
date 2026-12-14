@@ -10,6 +10,24 @@ records backlot's own releases; for the hc-tui releases selectively merged in
 
 ## Unreleased
 
+## 0.6.61 — 2026-12-14
+
+### Security
+
+- Close shell lexer and wrapper bypasses across `guard_shell_lex`, `hook_pi_deny_redirs`, `readonly_cd_semi`, and `guard_shell`: fail closed on top-level ANSI-C quoting (`$'...'`), stop parsing `<(`/ `>(` inside double quotes, require raw redirection prefixes before swallowing `&`, harden `env`/`exec`/`eval`/`timeout`/`sshpass`/`nice`/privilege unwrapping, and run `check_segment_self_approval` after prefix/redirection stripping.
+- Harden read-only, `verify_allow`, and permit proofs: reject `printf -v`, check both POSIX logical (`cd -L`) and physical targets in `readonly_cmd`, validate `jq -f`, block symlink-following flags (`-L`/`-R`) and `find -- -link`, switch `verify_allow` to strict per-tool allowlists, resolve dangling symlinks in `permit`/`cursor`/`guard_git_env`, enforce full role `GitContext` in `permit_auto`, and verify cast membership in `guard_machine`.
+- Harden Git, SSH/remote, and outward rules: block `-c` shell aliases and `$`-positional alias bypasses, inspect local/worktree Git config with `--show-scope --includes` across includes/worktreeConfig/executable keys, refuse `--git-dir`/`--work-tree`/`--bare` on push and outward cards, block `git send-pack`/`http-push` and transport plumbing, reject `?`/`#` URL authority confusion and fix IPv6 parsing in `push_policy::remote_repo_key`, tighten `is_read_only_git_cmd` (`git config --`, `git grep -O`, `git reflog`), close SSH/rsync/sftp/ssh-copy-id/gh/npm/cargo/socat bypasses, and bound `GIT_CONFIG_COUNT`.
+- Harden Pi hook engine, runners, and CLI ancestry gates: close Python triple-quote `#` and `sed` `s///e`/`[...]` escapes, rewrite `role_vars_stable` with lexed mutating-builtin blocking, gate `line_is_remote_only` and `apply_permits` on writable verified non-audit roles, stop non-hollywood prefix short-circuiting in `pi-hook.sh`, drop `git merge` for readonly directors, track cwd/`cd` in `check_hard_deny`, strip/reject raw `\r` & C0/C1 controls in `pi-guard.js`, fail closed on `>1 MiB`/malformed `claude`/`cmd` `PreToolUse` stdin, run `ProcessAncestry` gates before `remote_doc_cli::route`, and make `studio prune` strictly user-only.
+- Harden outward card binding and execution: match `gh`'s real remote precedence (`gh-resolved`/`upstream`/`github`/`origin`) and pflag `-H`/`-B` parsing, bind all pushed refspecs and bulk ref snapshots in `outward_stale`, sanitize `person_exec_env` and remote outward env, verify remote canonical containment on machine studios, and enforce `validate_cast_readonly_roots` in `draft` and `hcard_new`.
+
+### Fixed
+
+- Fix `supervisor --fresh` restart infinite close/resume loop (`5489a0c5` merge conflict), non-fresh restart loop on sessionless roles, and `DesignNotSigned` deadlock on stage-spawned follow-ups during supervision skip.
+- Gate restart cap on actual executed restarts (`RoleState.restarts`), drop `restarts` from default `status --json`, preserve `RESTART_CAPPED` across `Live -> Lost`, check actor identity before resuming a recast role, restrict supervisor consult chaining to delivered consults, and prevent stale verdicts from resurrecting terminal tasks.
+- Reload state after delivery settlement and reconcile stops so same-tick stale drops and stopped-terminal deliveries cannot race; settle finished `outward_running` cards in two passes so Hollywood append failures cannot double-execute outward commands; preserve exit-0 completion during SIGTERM grace.
+- Spawn director follow-ups on `DisputeDecided::Overrule`, fix close-time usage double-counting and `cwd` fallback, avoid audit task ID collisions, count `RoleResumed` and machine `STOP:` in `refusal_help`, create `studios/` on staged `studio restore`, fix `--file -` in `stdin_stage`, compare GitHub repos case-insensitively, drop queue-time nudge deltas, retry `EEXIST`/`EINTR` in `fsutil`/`store`, and cache per-role `last_wake_seq`.
+- Harden `hc-tui` and `hc-proto`: validate live inventory and role ownership in `cast_activate` and click hits, hold owning `Arc<Document>` clones in `panel_summaries_cache` (eliminating pointer-reuse ABA), restrict `DirPrompt` classification to answerable permission prompts, fix Call Sheet `r`/`Enter` routing and `sheet_summary` machine lookup, preserve studio focus during restart churn, replace bounded `Watcher` command channel with lossless `AtomicU8` + `Notify`, and force `LC_ALL=C` for git branch probes.
+
 ## 0.6.60 — 2026-12-14
 
 ### Added
