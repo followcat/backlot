@@ -10,6 +10,12 @@ records backlot's own releases; for the hc-tui releases selectively merged in
 
 ## Unreleased
 
+## 0.6.64 — 2026-12-14
+
+### Fixed
+
+- Let a supervised delivery merge even when its readonly audit branch shares the same commit: the audit branch starts at the delivery end and carries no commits of its own, so the tip check refused the delivery merge itself. Naming the delivery branch now merges it; the audit branch, an unrelated alias at that tip, and a delivery still pending supervision keep refusing.
+
 ## 0.6.63 — 2026-12-14
 
 ### Added
