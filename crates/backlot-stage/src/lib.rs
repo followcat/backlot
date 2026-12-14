@@ -35,6 +35,8 @@ pub mod config;
 mod config_prices;
 #[cfg(test)]
 mod config_prices_tests;
+#[cfg(test)]
+mod context_rotate_tests;
 mod confirm;
 mod connerr;
 mod daemon;

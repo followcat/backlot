@@ -209,8 +209,12 @@ fn compaction_caps_and_doc_agree() {
         caps::AGY.compaction,
         caps::CompactionControl::EnvTokens("AGY_CLI_AUTO_COMPACT_OVERRIDE")
     );
+    assert_eq!(
+        caps::PI.compaction,
+        caps::CompactionControl::SettingsFile("settings.json")
+    );
     for caps in caps::ALL {
-        let supported = matches!(caps.name, "claude" | "codex" | "agy");
+        let supported = matches!(caps.name, "claude" | "codex" | "agy" | "pi");
         assert_eq!(caps.supports_compaction(), supported, "{}", caps.name);
         if !supported {
             assert_eq!(

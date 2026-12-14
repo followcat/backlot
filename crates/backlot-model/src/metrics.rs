@@ -92,6 +92,12 @@ pub struct RoleSignalSample {
 }
 
 #[derive(Deserialize)]
+struct ToolInputCmd<'a> {
+    #[serde(borrow, default)]
+    command: Option<Cow<'a, str>>,
+}
+
+#[derive(Deserialize)]
 struct SignalLine<'a> {
     #[serde(default)]
     ts_ms: u64,
@@ -103,6 +109,38 @@ struct SignalLine<'a> {
     invocation: Option<u64>,
     #[serde(default)]
     is_status: bool,
+    /// `pi-signals.jsonl` logs `tool_input.command` without pre-setting
+    /// `is_status`; infer `backlot status` calls when `is_status` is absent.
+    #[serde(default)]
+    tool_input: Option<ToolInputCmd<'a>>,
+}
+
+fn command_is_backlot_status(cmd: &str) -> bool {
+    let mut tokens = cmd.split_whitespace().peekable();
+    while let Some(tok) = tokens.peek() {
+        if tok.contains('=') && !tok.starts_with('-') {
+            tokens.next();
+        } else {
+            break;
+        }
+    }
+    let Some(prog) = tokens.next() else {
+        return false;
+    };
+    if prog.rsplit(['/', '\\']).next() != Some("backlot") {
+        return false;
+    }
+    while let Some(arg) = tokens.next() {
+        if arg == "status" {
+            return true;
+        }
+        if matches!(arg, "--studio" | "--session" | "--state-dir" | "-s") {
+            let _ = tokens.next();
+        } else if !arg.starts_with('-') {
+            return false;
+        }
+    }
+    false
 }
 
 fn parse_signal_line(line: &str, since_ms: Option<u64>) -> Option<SignalLine<'_>> {
@@ -120,7 +158,12 @@ pub fn parse_signal_sample(line: &str, since_ms: Option<u64>) -> Option<RoleSign
     let parsed = parse_signal_line(line, since_ms)?;
     let kind = match parsed.event.as_ref() {
         "PreToolUse" | "beforeShellExecution" => SignalSampleKind::ToolCall {
-            is_status: parsed.is_status,
+            is_status: parsed.is_status
+                || parsed
+                    .tool_input
+                    .as_ref()
+                    .and_then(|ti| ti.command.as_deref())
+                    .is_some_and(command_is_backlot_status),
         },
         "UserPromptSubmit" if parsed.invocation.is_none_or(|n| n == 0) => SignalSampleKind::Turn,
         "UserPromptSubmit" => SignalSampleKind::LlmCall,

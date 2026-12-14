@@ -36,10 +36,51 @@ pub const MODEL_NOT_SUPPORTED: &str = "model not supported";
 /// The cast effort is not one pi's `--thinking` takes.
 pub const EFFORT_NOT_SUPPORTED: &str = "effort not supported";
 
-/// Role `pi-agent/settings.json`: quiet startup, never trust project folders
-/// automatically (no compaction setting -> `CompactionControl::None`).
-pub(crate) const SETTINGS_JSON: &str =
-    "{\"quietStartup\":true,\"defaultProjectTrust\":\"never\"}\n";
+/// Minimum `compaction.reserveTokens` written to `pi-agent/settings.json`
+/// (matching pi's own `DEFAULT_COMPACTION_SETTINGS.reserveTokens`).
+const MIN_RESERVE_TOKENS: u64 = 16_384;
+/// Default `compaction.keepRecentTokens` when a model's context window is
+/// unknown or not larger than the target compaction threshold.
+const DEFAULT_KEEP_RECENT_TOKENS: u64 = 20_000;
+
+/// Look up `contextWindow` for `<provider>/<id>` in pi's `models.json`.
+pub(crate) fn lookup_context_window(models_json: &[u8], model: &str) -> Option<u64> {
+    let (provider, id) = model.split_once('/')?;
+    let root: serde_json::Value = serde_json::from_slice(models_json).ok()?;
+    let models = root
+        .get("providers")?
+        .get(provider)?
+        .get("models")?
+        .as_array()?;
+    models.iter().find_map(|entry| {
+        (entry.get("id").and_then(serde_json::Value::as_str) == Some(id))
+            .then(|| {
+                entry
+                    .get("contextWindow")
+                    .and_then(serde_json::Value::as_u64)
+            })
+            .flatten()
+    })
+}
+
+/// Build `pi-agent/settings.json`: quiet startup, never trust project folders
+/// automatically, and auto-compaction tuned so `shouldCompact(ctx, window)`
+/// (`ctx > window - reserveTokens`) triggers at `target_tokens` whenever
+/// `models.json` reports a larger `contextWindow` (such as 1M-token DeepSeek
+/// models where pi's 16k default reserve would let context grow to ~1M).
+pub(crate) fn settings_json(context_window: Option<u64>, target_tokens: u32) -> String {
+    let target = u64::from(target_tokens);
+    let (reserve_tokens, keep_recent_tokens) = match context_window {
+        Some(win) if win > target => (
+            (win - target).max(MIN_RESERVE_TOKENS),
+            (target / 5).clamp(16_000, 32_000).min(target / 2),
+        ),
+        _ => (MIN_RESERVE_TOKENS, DEFAULT_KEEP_RECENT_TOKENS),
+    };
+    format!(
+        "{{\"quietStartup\":true,\"defaultProjectTrust\":\"never\",\"compaction\":{{\"enabled\":true,\"reserveTokens\":{reserve_tokens},\"keepRecentTokens\":{keep_recent_tokens}}}}}\n"
+    )
+}
 
 fn is_provider_byte(b: u8) -> bool {
     b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-')
@@ -112,6 +153,11 @@ pub struct PiPrep {
     pub sessions_dir: PathBuf,
     /// Contents of `pi-agent/settings.json` — written mode `0600`.
     pub settings_content: String,
+    /// `<provider>/<id>` model string used to resolve `contextWindow` from
+    /// the target host's `~/.pi/agent/models.json` in [`prepare_with`].
+    pub model: String,
+    /// Target compaction threshold in tokens (`[compaction]` or role default).
+    pub compact_tokens: u32,
     /// `<studio>/roles/<role>/pi-signals.jsonl` — written mode `0600`.
     pub signals: PathBuf,
     /// `<studio>/roles/<role>/pi-hook.sh` — written mode `0700`.
@@ -186,10 +232,19 @@ pub fn prepare_with(driver: &dyn MachineDriver, prep: &PiPrep) -> Result<(), Str
         .link_file_if_exists(&shared_auth, &prep.agent_dir.join("auth.json"))
         .map_err(io("pi-agent auth.json"))?;
 
+    let settings_body = if prep.compact_tokens > 0 && !prep.model.is_empty() {
+        let win = driver
+            .read_file(&shared_models)
+            .ok()
+            .and_then(|text| lookup_context_window(text.as_bytes(), &prep.model));
+        settings_json(win, prep.compact_tokens)
+    } else {
+        prep.settings_content.clone()
+    };
     driver
         .write_file_mode(
             &prep.agent_dir.join("settings.json"),
-            prep.settings_content.as_bytes(),
+            settings_body.as_bytes(),
             0o600,
         )
         .map_err(io("pi-agent settings.json"))?;
@@ -329,6 +384,13 @@ pub fn plan(identity: &ActorIdentity, ctx: &LaunchCtx) -> Result<Launch, PlanErr
         role_dir.join("tmp").to_string_lossy().into_owned(),
     );
 
+    let compact_tokens = super::compact_tokens_for(ctx);
+    let context_window = shared_home
+        .as_ref()
+        .and_then(|home| std::fs::read(home.join(".pi/agent/models.json")).ok())
+        .and_then(|bytes| lookup_context_window(&bytes, &identity.model));
+    let settings_content = settings_json(context_window, compact_tokens);
+
     Ok(Launch {
         argv,
         env,
@@ -338,7 +400,9 @@ pub fn plan(identity: &ActorIdentity, ctx: &LaunchCtx) -> Result<Launch, PlanErr
             readonly,
             agent_dir,
             sessions_dir,
-            settings_content: SETTINGS_JSON.into(),
+            settings_content,
+            model: identity.model.clone(),
+            compact_tokens,
             signals,
             hook,
             hook_content,

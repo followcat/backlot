@@ -33,6 +33,8 @@ fn pi_launch(readonly: bool, signals: PathBuf, hook_content: String) -> Launch {
         agent_dir: PathBuf::from("/tmp/pi-agent"),
         sessions_dir: PathBuf::from("/tmp/pi-sessions"),
         settings_content: "{}".into(),
+        model: String::new(),
+        compact_tokens: 0,
         signals,
         hook: PathBuf::from("/tmp/pi-hook.sh"),
         hook_content,
@@ -450,7 +452,11 @@ fn m06_apply_permits_skips_readonly_for_all_runners() {
     let Prep::Cmd(p) = cmd.prep.unwrap() else {
         panic!()
     };
-    assert!(p.allow.is_empty(), "readonly cmd widened allow: {:?}", p.allow);
+    assert!(
+        p.allow.is_empty(),
+        "readonly cmd widened allow: {:?}",
+        p.allow
+    );
     assert!(
         p.additional_dirs.is_empty(),
         "readonly cmd widened additional_dirs: {:?}",

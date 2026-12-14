@@ -529,8 +529,8 @@ pub fn settle(
     }
 }
 
-/// Producer message seqs a small notice cannot join: already on the
-/// wire, or stale under the same drop decision the send sweep will use.
+/// Producer and director message seqs a small notice cannot join: already on
+/// the wire, or stale under the same drop decision the send sweep will use.
 pub(crate) fn producer_unjoinable(
     studio: &str,
     state: &StudioState,
@@ -538,7 +538,7 @@ pub(crate) fn producer_unjoinable(
     mut unjoinable: BTreeSet<u64>,
 ) -> BTreeSet<u64> {
     for m in &state.messages {
-        if m.to == "producer"
+        if matches!(m.to.as_str(), "producer" | "director")
             && !m.delivered
             && !m.dropped
             && crate::stale::drop_reason(studio, state, live, m).is_some()
@@ -738,11 +738,10 @@ impl Stage {
             .sending
             .borrow()
             .iter()
-            .filter(|(k, _)| k.0 == studio && k.1 == "producer")
+            .filter(|(k, _)| k.0 == studio && matches!(k.1.as_str(), "producer" | "director"))
             .flat_map(|(_, f)| f.seqs.iter().copied())
             .collect();
-        let producer_unjoinable =
-            producer_unjoinable(studio, state, live, producer_in_flight);
+        let producer_unjoinable = producer_unjoinable(studio, state, live, producer_in_flight);
         let inbox = crate::producer_inbox::select_with_unjoinable(
             state,
             dir,

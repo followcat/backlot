@@ -233,6 +233,14 @@ async fn pi_close_flush_works_without_home_or_signals_and_metrics_fallback_dedup
     );
 
     // Flush role 1 with HOME removed (pi sessions live under the studio dir).
+    write(
+        &studio_dir.join("roles/actor-t2-c1/pi-signals.jsonl"),
+        &jsonl(&[
+            json!({"ts_ms": 1_700_000_012_000_u64, "event": "PreToolUse", "decision": "allow", "tool_name": "read_files", "tool_input": {"path": "/tmp/a"}}),
+            json!({"ts_ms": 1_700_000_013_000_u64, "event": "PreToolUse", "decision": "allow", "tool_name": "run_commands", "tool_input": {"command": "backlot status --studio acme"}}),
+            json!({"ts_ms": 1_700_000_014_000_u64, "event": "PermitAutoAllow", "decision": "allow", "runner": "pi"}),
+        ]),
+    );
     let mut stage = crate::daemon_tests::stage().await;
     stage.env_vars.remove("HOME");
     let state = backlot_model::state::replay(&events);
@@ -264,5 +272,10 @@ async fn pi_close_flush_works_without_home_or_signals_and_metrics_fallback_dedup
     assert_eq!(build["turns"].as_u64(), Some(2));
     assert_eq!(build["roles_reporting"].as_u64(), Some(2));
     assert_eq!(build["roles_missing"].as_u64(), Some(0));
+    let calls = &v["studios"][0]["calls"]["build_actor"];
+    assert_eq!(calls["tool_calls"].as_u64(), Some(2));
+    let wakes = &v["studios"][0]["wakes"]["by_reason"]["dispatch_build"];
+    assert_eq!(wakes["tool_calls"].as_u64(), Some(2));
+    assert_eq!(wakes["status_tool_calls"].as_u64(), Some(1));
     assert!(!usage_path(&studio_dir, "actor-t2-c1").exists());
 }

@@ -349,6 +349,16 @@ pub fn owed(state: &StudioState, dir: &Path) -> Vec<Notice> {
         let Some(task) = backlot_model::state::actor_task(target) else {
             continue;
         };
+        // Skip copying consults that are already answered or belong to a
+        // terminal task — they carry no actionable context for the director.
+        let answered = backlot_model::wanted::consult_answered(state, m.seq);
+        let terminal = state
+            .tasks
+            .get(task)
+            .is_some_and(|t| t.status.is_terminal());
+        if answered || terminal {
+            continue;
+        }
         let file = m
             .file
             .as_deref()

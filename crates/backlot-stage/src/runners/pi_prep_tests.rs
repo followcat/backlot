@@ -83,7 +83,7 @@ fn prepare_writes_isolated_tree_links_shared_files_and_sets_modes() {
     assert!(!prep.agent_dir.join("auth.json").exists());
     assert_eq!(
         fs::read_to_string(prep.agent_dir.join("settings.json")).unwrap(),
-        "{\"quietStartup\":true,\"defaultProjectTrust\":\"never\"}\n"
+        "{\"quietStartup\":true,\"defaultProjectTrust\":\"never\",\"compaction\":{\"enabled\":true,\"reserveTokens\":16384,\"keepRecentTokens\":20000}}\n"
     );
     assert_eq!(fs::read_to_string(&prep.signals).unwrap(), "");
     assert!(

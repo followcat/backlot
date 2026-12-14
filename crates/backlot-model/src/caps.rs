@@ -184,6 +184,8 @@ pub enum CompactionControl {
     FlagTokens(&'static str),
     /// An environment variable carrying a window percentage (`CLAUDE_AUTOCOMPACT_PCT_OVERRIDE`).
     EnvPct(&'static str),
+    /// A per-role settings file carrying the computed compaction thresholds (`settings.json`).
+    SettingsFile(&'static str),
     /// No compaction control: setting `[compaction]` for this runner is a no-op.
     None,
 }
@@ -560,7 +562,7 @@ pub static PI: RunnerCaps = RunnerCaps {
     // Measured live on pi 1.8.0: OSC 7501 `activity.revision` bumps on state
     // transitions (`idle`/`working`/`done`) and stays frozen throughout `working`.
     mid_turn_revision: false,
-    compaction: CompactionControl::None,
+    compaction: CompactionControl::SettingsFile("settings.json"),
     hooks: &["tool_call", "tool_result", "user_bash"],
 };
 

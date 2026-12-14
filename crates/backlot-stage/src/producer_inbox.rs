@@ -15,6 +15,7 @@ use std::fs;
 use std::io;
 use std::path::Path;
 
+use backlot_model::event::Verdict;
 use backlot_model::state::{Message, StudioState, Task};
 
 use crate::notices::Notice;
@@ -133,18 +134,57 @@ pub(crate) struct Selection {
     pub(crate) terminal_release: Option<u64>,
 }
 
+/// Whether a producer `verdict` notice points at an intermediate
+/// `ChangesRequested` review that has already been superseded by a newer
+/// delivery, newer review, or terminal task status — obsolete noise that
+/// would otherwise bloat the producer's wake digest.
+fn superseded_cr_verdict(state: &StudioState, n: &Notice) -> bool {
+    if n.to != "producer" || n.label != "verdict" {
+        return false;
+    }
+    state.tasks.values().any(|t| {
+        t.reviews.iter().any(|r| {
+            r.seq == n.source_seq
+                && r.verdict == Verdict::ChangesRequested
+                && (t.status.is_terminal()
+                    || t.deliveries.iter().any(|d| d.seq > r.seq)
+                    || t.reviews.iter().any(|o| o.seq > r.seq))
+        })
+    })
+}
+
+/// Whether this generated notice is an FYI director notice (`consult-copy`)
+/// that should piggyback on a real director turn instead of buying its own wake.
+fn director_small_notice(n: &Notice) -> bool {
+    n.to == "director" && n.label == "consult-copy"
+}
+
+fn director_immediate_pending(state: &StudioState, unjoinable: &BTreeSet<u64>) -> bool {
+    state.messages.iter().any(|m| {
+        m.to == "director"
+            && !m.delivered
+            && !m.dropped
+            && !unjoinable.contains(&m.seq)
+            && m.purpose.as_deref() != Some("repo_note")
+            && crate::notices::label(m) != Some("consult-copy")
+    }) || state
+        .reports
+        .iter()
+        .any(|r| r.to == "director" && !r.delivered && !unjoinable.contains(&r.seq))
+}
+
 /// Split freshly owed notices into what may queue now and what stays
-/// logically held. Small notices queue only when an immediate producer
-/// turn already exists in the ledger or in this same notice batch, or
-/// when the build wave is terminal and its one routine batch has not
-/// been released. Later audit/check/supervision bookkeeping stays held
-/// for a real producer turn instead of buying extra routine wakes.
+/// logically held. Small producer notices queue only when an immediate
+/// producer turn already exists in the ledger or in this same notice batch,
+/// or when the build wave is terminal and its one routine batch has not
+/// been released. FYI `consult-copy` notices to the director never buy a
+/// standalone wake and ride the next real director turn instead.
 #[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn select(state: &StudioState, dir: &Path, owed: Vec<Notice>) -> Selection {
     select_with_unjoinable(state, dir, owed, &BTreeSet::new())
 }
 
-/// [`select`] with the producer's unjoinable seqs: sends already on the wire or stale
+/// [`select`] with unjoinable seqs: sends already on the wire or stale
 /// mail cannot be joined, so they are not a turn a small notice can ride.
 pub(crate) fn select_with_unjoinable(
     state: &StudioState,
@@ -154,25 +194,42 @@ pub(crate) fn select_with_unjoinable(
 ) -> Selection {
     let mut queue = Vec::new();
     let mut small = Vec::new();
+    let mut director_small = Vec::new();
     let mut immediate_in_batch = false;
+    let mut director_immediate_in_batch = false;
     for notice in owed {
+        if superseded_cr_verdict(state, &notice) {
+            continue;
+        }
         if small_notice(&notice) {
             small.push(notice);
+        } else if director_small_notice(&notice) {
+            director_small.push(notice);
         } else {
             immediate_in_batch |= notice.to == "producer";
+            director_immediate_in_batch |= notice.to == "director";
             queue.push(notice);
         }
     }
     small.sort_by_key(|n| n.source_seq);
+    director_small.sort_by_key(|n| n.source_seq);
+
+    let mut held = Vec::new();
+    if director_immediate_in_batch || director_immediate_pending(state, unjoinable) {
+        queue.extend(director_small);
+    } else {
+        held.extend(director_small);
+    }
 
     let close = terminal_close(state);
     let released = released_close(dir);
     let terminal_open = close.is_some_and(|c| released.is_none_or(|r| c > r));
     let release = immediate_in_batch || immediate_pending(state, unjoinable) || terminal_open;
     if !release {
+        held.extend(small);
         return Selection {
             queue,
-            held: small,
+            held,
             terminal_release: None,
         };
     }
@@ -182,7 +239,6 @@ pub(crate) fn select_with_unjoinable(
     // the first small notice later and buy the extra routine wake the
     // epoch rule exists to prevent.
     let terminal_release = close.filter(|c| released.is_none_or(|r| *c > r));
-    let held = Vec::new();
     queue.extend(small);
     Selection {
         queue,

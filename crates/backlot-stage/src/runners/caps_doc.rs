@@ -120,6 +120,7 @@ fn compaction_cell(compaction: CompactionControl) -> String {
             format!("env `{var}`")
         }
         CompactionControl::FlagTokens(flag) => format!("`{flag}<tokens>`"),
+        CompactionControl::SettingsFile(file) => format!("`{file}`"),
         CompactionControl::None => "no compaction control".to_string(),
     }
 }

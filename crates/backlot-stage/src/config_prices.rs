@@ -69,19 +69,82 @@ pub fn prices_in(
     Ok(out)
 }
 
-/// Load user-configured token prices, or an empty map when no user config exists.
+/// Parse per-model prices published in pi's `models.json` (`providers.<p>.models[].cost`).
+/// Zeroed placeholder entries (`input == 0 && output == 0`) are skipped so
+/// unpriced/free-tier catalog placeholders stay `None` rather than reporting `$0.00`.
+pub(crate) fn pi_models_prices(
+    bytes: &[u8],
+) -> BTreeMap<String, backlot_model::metrics::TokenPrice> {
+    let mut out = BTreeMap::new();
+    let Ok(root) = serde_json::from_slice::<serde_json::Value>(bytes) else {
+        return out;
+    };
+    let Some(providers) = root.get("providers").and_then(|v| v.as_object()) else {
+        return out;
+    };
+    let num = |obj: &serde_json::Map<String, serde_json::Value>, key: &str| -> Option<f64> {
+        let n = obj.get(key)?.as_f64()?;
+        (n.is_finite() && n >= 0.0).then_some(n)
+    };
+    for (provider, pval) in providers {
+        let Some(models) = pval.get("models").and_then(|v| v.as_array()) else {
+            continue;
+        };
+        for m in models {
+            let Some(id) = m
+                .get("id")
+                .and_then(|v| v.as_str())
+                .filter(|s| !s.is_empty())
+            else {
+                continue;
+            };
+            let Some(cost) = m.get("cost").and_then(|v| v.as_object()) else {
+                continue;
+            };
+            let input = num(cost, "input").unwrap_or(0.0);
+            let output = num(cost, "output").unwrap_or(0.0);
+            if input == 0.0 && output == 0.0 {
+                continue;
+            }
+            let cache_read = num(cost, "cacheRead");
+            let cache_write = num(cost, "cacheWrite").or(cache_read);
+            let price = backlot_model::metrics::TokenPrice {
+                input,
+                output,
+                cache_read,
+                cache_write,
+            };
+            // Register both `pi/<id>` (written by pi-sessions) and
+            // `pi/<provider>/<id>` (fallback cast model spelling).
+            out.entry(format!("pi/{id}")).or_insert(price);
+            out.entry(format!("pi/{provider}/{id}")).or_insert(price);
+        }
+    }
+    out
+}
+
+/// Load user-configured token prices, overlaid on any published `pi` catalog
+/// prices from `<HOME>/.pi/agent/models.json` (explicit `[prices]` always wins).
 pub fn prices(
     env: &crate::cli::Env,
 ) -> Result<BTreeMap<String, backlot_model::metrics::TokenPrice>, crate::cli::Fail> {
+    let mut merged = env
+        .get("HOME")
+        .filter(|h| !h.is_empty())
+        .and_then(|h| std::fs::read(std::path::Path::new(h).join(".pi/agent/models.json")).ok())
+        .map(|bytes| pi_models_prices(&bytes))
+        .unwrap_or_default();
     let path = crate::config::config_path(&env.vars);
     let text = match std::fs::read_to_string(&path) {
         Ok(text) => text,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(BTreeMap::new()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(merged),
         Err(e) => {
             return Err(crate::cli::Fail::refused(format!(
                 "read config failed: {e}"
             )));
         }
     };
-    prices_in(&text).map_err(crate::cli::Fail::refused)
+    let explicit = prices_in(&text).map_err(crate::cli::Fail::refused)?;
+    merged.extend(explicit);
+    Ok(merged)
 }

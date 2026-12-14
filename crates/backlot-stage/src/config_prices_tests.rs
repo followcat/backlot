@@ -45,3 +45,29 @@ fn malformed_price_config_reports_position_not_contents() {
     let err = prices_in("[prices.\"cmd/model\"]\ninput = \"private secret\"\n]").unwrap_err();
     assert!(!err.contains("private secret"));
 }
+
+#[test]
+fn pi_models_prices_loads_nonzero_entries_and_skips_zero_placeholders() {
+    let bytes = br#"{
+      "providers": {
+        "opendesign": {
+          "models": [
+            {"id": "deepseek-v4.1-flash-eco", "cost": {"input": 0.3, "output": 1.2, "cacheRead": 0.006, "cacheWrite": 0}}
+          ]
+        },
+        "ark": {
+          "models": [
+            {"id": "ark-code-latest", "cost": {"input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0}}
+          ]
+        }
+      }
+    }"#;
+    let map = crate::config_prices::pi_models_prices(bytes);
+    let p = map["pi/deepseek-v4.1-flash-eco"];
+    assert_eq!(p.input, 0.3);
+    assert_eq!(p.output, 1.2);
+    assert_eq!(p.cache_read, Some(0.006));
+    assert_eq!(p.cache_write, Some(0.0));
+    assert_eq!(map["pi/opendesign/deepseek-v4.1-flash-eco"], p);
+    assert!(!map.contains_key("pi/ark-code-latest"));
+}

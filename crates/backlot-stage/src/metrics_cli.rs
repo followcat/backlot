@@ -255,7 +255,21 @@ fn load_studio_signals(
             continue;
         }
         let role = entry.file_name().to_string_lossy().into_owned();
-        if let Some(streamed) = stream_signals_file(&path.join("signals.jsonl"), since_ms, true)? {
+        let main_sig = stream_signals_file(&path.join("signals.jsonl"), since_ms, true)?;
+        let pi_sig = stream_signals_file(&path.join("pi-signals.jsonl"), since_ms, true)?;
+        let merged = match (main_sig, pi_sig) {
+            (Some(mut a), Some(mut b)) => {
+                a.counts.tool_calls += b.counts.tool_calls;
+                a.counts.turns += b.counts.turns;
+                a.activity += b.activity;
+                a.samples.append(&mut b.samples);
+                a.samples.sort_by_key(|s| s.ts_ms);
+                Some(a)
+            }
+            (Some(s), None) | (None, Some(s)) => Some(s),
+            (None, None) => None,
+        };
+        if let Some(streamed) = merged {
             roles.push(RoleSignalCounts {
                 role: role.clone(),
                 tool_calls: streamed.counts.tool_calls,

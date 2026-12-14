@@ -222,3 +222,32 @@ fn an_existing_horizon_is_read_and_never_moved() {
         "the horizon moved"
     );
 }
+
+#[test]
+fn superseded_changes_requested_verdict_is_skipped_by_producer_inbox() {
+    let dir = TestDir::new("backlot-verdict-superseded-cr");
+    fresh_horizon(&dir);
+    let mut state = changes_state();
+    // Delivery 2 + Accepted review supersedes delivery 1's ChangesRequested (seq 6).
+    apply(
+        &mut state,
+        &ev(7, "actor-t1-c1", delivered("t1", 2, "b", 1)),
+    );
+    apply(
+        &mut state,
+        &ev(8, "director", reviewed("t1", 2, Verdict::Accepted, vec![])),
+    );
+    let owed = notices::owed(&state, dir.path());
+    let selected = crate::producer_inbox::select(&state, dir.path(), owed);
+    let verdicts: Vec<u64> = selected
+        .queue
+        .iter()
+        .filter(|n| n.label == "verdict" && n.to == "producer")
+        .map(|n| n.source_seq)
+        .collect();
+    assert_eq!(
+        verdicts,
+        vec![8],
+        "obsolete CR verdict 6 must not be queued: {selected:?}"
+    );
+}

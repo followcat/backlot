@@ -409,3 +409,47 @@ fn the_producer_digest_preserves_small_notice_arrival_order_and_sources() {
     );
     assert!(first < second && second < third, "{body}");
 }
+
+#[test]
+fn consult_copy_holds_without_real_director_turn_and_rides_when_owed() {
+    let dir = tmp();
+    let mut state = running_state();
+    let cc = Notice {
+        source_seq: 10,
+        to: "director".into(),
+        label: "consult-copy",
+        body: "consult copy".into(),
+    };
+    let held = select(&state, &dir, vec![cc.clone()]);
+    assert!(held.queue.is_empty(), "{held:?}");
+    assert_eq!(held.held.len(), 1);
+    assert_eq!(held.held[0].label, "consult-copy");
+
+    // A real director notice in the same batch carries the consult-copy with it.
+    let delivered = Notice {
+        source_seq: 11,
+        to: "director".into(),
+        label: "delivered",
+        body: "delivery".into(),
+    };
+    let riding = select(&state, &dir, vec![cc.clone(), delivered]);
+    assert!(riding.held.is_empty(), "{riding:?}");
+    assert_eq!(
+        riding.queue.iter().map(|n| n.label).collect::<Vec<_>>(),
+        vec!["delivered", "consult-copy"]
+    );
+
+    // An undelivered director message in the ledger also carries consult-copy,
+    // unless that message is already on the wire (in `unjoinable`).
+    state
+        .messages
+        .push(message(40, "director", Some("messages/40-note.md"), None));
+    let riding_pending = select(&state, &dir, vec![cc.clone()]);
+    assert_eq!(riding_pending.queue.len(), 1);
+    assert!(riding_pending.held.is_empty());
+
+    let unjoinable = std::collections::BTreeSet::from([40]);
+    let blocked = producer_inbox::select_with_unjoinable(&state, &dir, vec![cc], &unjoinable);
+    assert!(blocked.queue.is_empty(), "{blocked:?}");
+    assert_eq!(blocked.held.len(), 1);
+}

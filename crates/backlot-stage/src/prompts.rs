@@ -495,6 +495,10 @@ struct PromptParts {
     /// The actor orientation section rendered without approved-note content,
     /// so note edits stay hash-neutral while checks and fixed guidance do not.
     orientation_hash_input: String,
+    /// Compact continuation guidance when a writable build actor starts a fresh
+    /// session after one or more prior deliveries (`rework context reset` or
+    /// recast). `None` on an initial d1 start so d1 prompt hashes stay stable.
+    rework_continuation: Option<String>,
 }
 
 /// Build a prompt's pieces from its `view`.
@@ -575,6 +579,27 @@ fn prompt_parts(
         },
         None => None,
     };
+    let rework_continuation = if matches!(start.kind, RoleKind::Actor)
+        && !audit
+        && !readonly
+        && let Some(tid) = start.task.as_deref()
+        && let Some(task) = state.tasks.get(tid)
+        && !task.deliveries.is_empty()
+    {
+        let prior = task.deliveries.len();
+        let next_d = prior + 1;
+        let branch = fields.get("branch").map(String::as_str).unwrap_or("");
+        Some(format!(
+            "## Rework fresh session\n\n\
+             This session started fresh for delivery {next_d} on branch `{branch}` — \
+             your prior {prior} delivery commit(s) are already on disk (`git log -n 10 --oneline`).\n\
+             Act on the incoming `[backlot]` rework/supervision notice, fix only the open findings \
+             while keeping branch history linear (no `--amend` or rebase of delivered commits), \
+             and verify concrete evidence for every finding before calling `backlot deliver`.\n"
+        ))
+    } else {
+        None
+    };
     PromptParts {
         raw_template,
         active_template,
@@ -585,6 +610,7 @@ fn prompt_parts(
         house,
         canonical_work,
         orientation_hash_input,
+        rework_continuation,
     }
 }
 
@@ -594,6 +620,13 @@ impl PromptParts {
         let mut text = substitute(&self.active_template, &self.fields);
         if self.recast {
             text.push_str(&substitute(&self.active_recast, &self.fields));
+        }
+        if let Some(cont) = &self.rework_continuation {
+            if !text.ends_with('\n') {
+                text.push('\n');
+            }
+            text.push('\n');
+            text.push_str(cont);
         }
         text.push_str(self.mode);
         if let Some(house) = &self.house {
@@ -632,6 +665,9 @@ impl PromptParts {
             push_frame(&mut buf, "active_recast", active_recast.as_bytes());
         }
         push_frame(&mut buf, "mode", self.mode.as_bytes());
+        if let Some(cont) = &self.rework_continuation {
+            push_frame(&mut buf, "rework_continuation", cont.as_bytes());
+        }
         if let Some(house) = &self.house {
             push_frame(&mut buf, "house_rules", house.as_bytes());
         }

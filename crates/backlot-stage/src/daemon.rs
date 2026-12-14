@@ -1089,6 +1089,13 @@ impl Stage {
         } else {
             state
         };
+        let reloaded_after_rotate;
+        let state = if reconcile::context_rotate::pass(self, name, &dir, state, now_ms)? {
+            reloaded_after_rotate = load_studio(&dir)?;
+            &reloaded_after_rotate
+        } else {
+            state
+        };
         let view = reconcile::studio_view(name, &live.terms);
         self.record_role_cwd(name, state, &live.terms);
         let mut reconciled = false;

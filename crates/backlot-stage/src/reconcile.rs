@@ -13,6 +13,7 @@ use crate::reasons::RESTART_CAPPED;
 
 mod budget;
 mod consult;
+pub(crate) mod context_rotate;
 pub(crate) mod desired;
 mod finish;
 pub(crate) mod park;

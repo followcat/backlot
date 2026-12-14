@@ -415,7 +415,7 @@ pub(crate) fn effective_compact_tokens(
     match caps.compaction {
         CompactionControl::None => None,
         CompactionControl::EnvTokens(key) => env.get(key)?.parse().ok(),
-        CompactionControl::FlagTokens(_) => Some(ctx_tokens),
+        CompactionControl::FlagTokens(_) | CompactionControl::SettingsFile(_) => Some(ctx_tokens),
         CompactionControl::EnvPct(key) => {
             let pct = claude::compact_pct(&actor.model, ctx_tokens).to_string();
             (env.get(key) == Some(&pct)).then_some(ctx_tokens)

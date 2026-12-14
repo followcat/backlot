@@ -298,3 +298,87 @@ fn plan_embeds_the_studios_read_roots_in_the_guard() {
         );
     }
 }
+
+#[test]
+fn settings_json_computes_reserve_tokens_from_models_json_window() {
+    let models = br#"{
+      "providers": {
+        "opendesign": {
+          "models": [
+            {"id": "deepseek-v4.1-flash-eco", "contextWindow": 1050000}
+          ]
+        },
+        "ark": {
+          "models": [
+            {"id": "ark-code-latest", "contextWindow": 256000},
+            {"id": "small-128k", "contextWindow": 128000}
+          ]
+        }
+      }
+    }"#;
+    let win_ds = lookup_context_window(models, "opendesign/deepseek-v4.1-flash-eco");
+    assert_eq!(win_ds, Some(1_050_000));
+    let ds_json: serde_json::Value = serde_json::from_str(&settings_json(win_ds, 160_000)).unwrap();
+    assert_eq!(ds_json["compaction"]["enabled"], true);
+    assert_eq!(ds_json["compaction"]["reserveTokens"], 890_000);
+    assert_eq!(ds_json["compaction"]["keepRecentTokens"], 32_000);
+
+    let win_ark = lookup_context_window(models, "ark/ark-code-latest");
+    let ark_json: serde_json::Value =
+        serde_json::from_str(&settings_json(win_ark, 160_000)).unwrap();
+    assert_eq!(ark_json["compaction"]["reserveTokens"], 96_000);
+    assert_eq!(ark_json["compaction"]["keepRecentTokens"], 32_000);
+
+    // Unknown or smaller-than-target window keeps pi's safe 16_384 / 20_000 defaults.
+    let small_json: serde_json::Value =
+        serde_json::from_str(&settings_json(Some(128_000), 160_000)).unwrap();
+    assert_eq!(small_json["compaction"]["reserveTokens"], 16_384);
+    assert_eq!(small_json["compaction"]["keepRecentTokens"], 20_000);
+
+    let unknown_json: serde_json::Value =
+        serde_json::from_str(&settings_json(None, 160_000)).unwrap();
+    assert_eq!(unknown_json["compaction"]["reserveTokens"], 16_384);
+    assert_eq!(unknown_json["compaction"]["keepRecentTokens"], 20_000);
+}
+
+#[test]
+fn prepare_writes_compaction_settings_from_shared_models_json() {
+    let dir = TestDir::new("bl-pi-compaction-prep");
+    let home = dir.join("home");
+    let shared = home.join(".pi/agent");
+    std::fs::create_dir_all(&shared).unwrap();
+    std::fs::write(
+        shared.join("models.json"),
+        r#"{"providers":{"opendesign":{"models":[{"id":"deepseek-v4.1-flash-eco","contextWindow":1050000}]}}}"#,
+    )
+    .unwrap();
+    let studio = dir.join("studio");
+    let env = BTreeMap::from([("HOME".into(), home.to_string_lossy().into_owned())]);
+    let studio_s = studio.to_string_lossy().into_owned();
+    let cwd_s = dir.join("work").to_string_lossy().into_owned();
+    let ctx = LaunchCtx {
+        terminal: "bl-s-t1",
+        cwd: &cwd_s,
+        prompt: None,
+        resume: None,
+        studio_dir: &studio_s,
+        stage_env: &env,
+        role: "actor-t1-c1",
+        checks: &[],
+        answer_trust: true,
+        machine: false,
+        compact_tokens: Some(140_000),
+    };
+    let launch = plan(&pi_actor("worktree"), &ctx).unwrap();
+    let Some(Prep::Pi(prep)) = launch.prep else {
+        panic!("pi prep");
+    };
+    prepare(&prep).unwrap();
+    let written: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(prep.agent_dir.join("settings.json")).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(written["compaction"]["enabled"], true);
+    assert_eq!(written["compaction"]["reserveTokens"], 910_000);
+    assert_eq!(written["compaction"]["keepRecentTokens"], 28_000);
+}
