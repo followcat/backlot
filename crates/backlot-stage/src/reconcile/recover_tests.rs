@@ -448,3 +448,55 @@ fn a_terminal_up_without_a_session_stays_cannot_resume() {
     );
     assert!(start_for(&actions, "producer").is_none(), "{actions:?}");
 }
+
+/// L-03 regression: a role whose very first launch was refused never entered
+/// `state.roles`; once it is no longer wanted, reconcile clears its open
+/// launch-refusal attention with `no longer wanted`.
+#[test]
+fn never_started_role_clears_launch_refusal_when_no_longer_wanted() {
+    let mut events = studio();
+    events.push(ev(
+        3,
+        "producer",
+        EventKind::MessageQueued {
+            to: "writer".into(),
+            file: None,
+            purpose: Some("plan".into()),
+            source_seq: None,
+            about: None,
+            for_role: None,
+            prompt: None,
+        },
+    ));
+    events.push(attention(4, "writer", crate::reasons::LAUNCH_REFUSED));
+    events.push(attention(5, "writer", crate::reasons::PI_PREP_FAILED));
+    events.push(ev(
+        6,
+        "producer",
+        EventKind::MessageQueued {
+            to: "director".into(),
+            file: Some("messages/d.md".into()),
+            purpose: Some("dispatch".into()),
+            source_seq: None,
+            about: None,
+            for_role: None,
+            prompt: None,
+        },
+    ));
+    let state = log(events);
+    assert!(!state.roles.contains_key("writer"));
+    let actions = reconcile(STUDIO, &state, &live(&[]), 10_000);
+    let mut clears: Vec<(u64, &str)> = actions
+        .iter()
+        .filter_map(|a| match a {
+            Action::ClearAttention { target, reason } => Some((*target, reason.as_str())),
+            _ => None,
+        })
+        .collect();
+    clears.sort();
+    assert_eq!(
+        clears,
+        vec![(4, "no longer wanted"), (5, "no longer wanted")],
+        "{actions:?}"
+    );
+}

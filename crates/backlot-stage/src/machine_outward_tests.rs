@@ -175,6 +175,7 @@ fn setup_machine_repo(root: &Path) -> (PathBuf, PathBuf, PathBuf, PathBuf, Strin
 
 fn script_git_probes(core: &FakeHcCore, repo: &Path, work: &Path, bare: &Path, head: &str) {
     for (prefix, stdout, code) in [
+        (vec!["git", "config", "--show-scope"], "", 1),
         (vec!["git", "config", "--local"], "", 1),
         (vec!["git", "config", "--bool"], "", 1),
         (vec!["git", "config", "--get-all"], "", 1),

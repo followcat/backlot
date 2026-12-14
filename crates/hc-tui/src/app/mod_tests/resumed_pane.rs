@@ -330,3 +330,111 @@ async fn remembered_studio_member_follows_resumed_role() {
     assert_eq!(app.pane.target(), Some("t13"));
     assert_eq!(app.studio.focus, role_cursor("t13"));
 }
+
+/// M-22 (sibling fallback): when a role in `night-owl` vanishes from inventory
+/// during restart while `acme-shop`'s `t1` sits first in `panes`,
+/// `reconcile_published_view` falls back to another live member of `night-owl`
+/// instead of pulling `Studio::current` onto `acme-shop`.
+#[tokio::test]
+async fn reconcile_focus_missing_prefers_same_studio_member_over_global_pane() {
+    let mut app = studio_app();
+    let night_owl = StudioKey::local("night-owl");
+
+    // Give night-owl two live roles (`producer` on t7, `actor-bob` on t8) in
+    // separate workspaces alongside acme-shop's `t1` (first in panes).
+    let mut terms = base_terms();
+    terms.push(role_term("t8", "night-owl", "actor-bob", "live", None));
+    let two_role_doc = serde_json::json!({
+        "schema": "backlot/1", "updated_ms": 2,
+        "studios": [
+            {
+                "id": "acme-shop", "title": "Acme shop", "state": "live",
+                "requirement_version": 1, "mode": "standard",
+                "open_reviews": 0, "waiting": 0,
+                "roles": [role_entry("producer", "producer", Some("t1"), "live")]
+            },
+            {
+                "id": "night-owl", "title": "Night owl", "state": "live",
+                "requirement_version": 1, "mode": "standard",
+                "open_reviews": 0, "waiting": 0,
+                "roles": [
+                    role_entry("producer", "owl-producer", Some("t7"), "live"),
+                    role_entry("actor-bob", "bob", Some("t8"), "live")
+                ]
+            }
+        ]
+    });
+    publish(&mut app, 2, terms.clone(), 2, two_role_doc.clone());
+    app.focus_pane("t8".into());
+    assert_eq!(app.studio.current, Some(night_owl.clone()));
+    assert_eq!(app.focused.as_deref(), Some("t8"));
+
+    // t8 is removed from inventory before its replacement spawns.
+    terms.retain(|t| t.address != "t8");
+    let mut restarting_doc = two_role_doc;
+    restarting_doc["studios"][1]["roles"][1] = role_entry("actor-bob", "bob", Some("t8"), "lost");
+    publish(&mut app, 3, terms, 3, restarting_doc);
+
+    assert_eq!(
+        app.studio.current,
+        Some(night_owl),
+        "restart churn must not pull Studio::current onto acme-shop"
+    );
+    assert_eq!(
+        app.focused.as_deref(),
+        Some("t7"),
+        "focus must fall back to night-owl's surviving member t7, not acme-shop's t1"
+    );
+}
+
+/// M-22 (sole-member restart): when `night-owl`'s sole live role vanishes from
+/// inventory while restarting, `reconcile_published_view` preserves
+/// `Studio::current` and `focused_role` (showing the Rest card) instead of
+/// jumping to `acme-shop`, and retargets cleanly once the replacement lands.
+#[tokio::test]
+async fn reconcile_focus_missing_preserves_studio_and_retargets_when_sole_role_restarts() {
+    let mut app = studio_app();
+    let night_owl = StudioKey::local("night-owl");
+    app.focus_pane("t7".into());
+    assert_eq!(app.studio.current, Some(night_owl.clone()));
+    assert_eq!(app.focused.as_deref(), Some("t7"));
+
+    // Night-owl's sole live terminal `t7` disappears from inventory while restarting.
+    let mut without_t7 = base_terms();
+    without_t7.retain(|t| t.address != "t7");
+    let mut restarting = live_doc("t1", "t4", "t3");
+    restarting["studios"][1]["roles"][0] = role_entry("producer", "owl-producer", Some("t7"), "lost");
+    publish(&mut app, 2, without_t7.clone(), 2, restarting);
+
+    assert_eq!(
+        app.studio.current,
+        Some(night_owl.clone()),
+        "sole restarting role must not pull Studio::current onto acme-shop"
+    );
+    assert_ne!(
+        app.focused.as_deref(),
+        Some("t1"),
+        "must not jump to acme-shop's terminal"
+    );
+    assert_eq!(
+        app.studio_rest_active().map(|r| &r.key),
+        Some(&night_owl),
+        "shows Rest card for night-owl while reseating"
+    );
+
+    // Next publish: night-owl's restarted producer lands on `t17`.
+    let mut resumed_terms = without_t7;
+    resumed_terms.push(role_term("t17", "night-owl", "producer", "live", None));
+    let mut resumed_doc = live_doc("t1", "t4", "t3");
+    resumed_doc["studios"][1]["roles"][0] =
+        role_entry("producer", "owl-producer", Some("t17"), "live");
+    publish(&mut app, 3, resumed_terms, 3, resumed_doc);
+
+    assert_eq!(app.studio.current, Some(night_owl));
+    assert_eq!(app.focused.as_deref(), Some("t17"));
+    assert_eq!(app.pane.target(), Some("t17"));
+    assert!(
+        app.studio_rest_active().is_none(),
+        "Rest card clears once the resumed role lands"
+    );
+}

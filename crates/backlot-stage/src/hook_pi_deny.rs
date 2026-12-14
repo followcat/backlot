@@ -1,15 +1,16 @@
 //! Fail-closed command denial and exact `[[checks]]` matching for `pi` pre-tool hooks.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
-use crate::guard_shell_lex::{Heredoc, split_shell_segments_checked};
+use crate::guard_shell_lex::{Heredoc, SegSep, split_shell_segments_checked};
 use crate::hook_pi_deny_cmds::{
     check_backlot, check_compgen, check_declare, check_export, check_tmux, inline_interp_snippets,
     is_deliver_seg, seg_program_base, unwrap_cmd_index_with_subst,
 };
 use crate::hook_pi_deny_paths::{
-    DenyCtx, check_inline_code, check_state_target, check_token_paths, has_server_indicator,
-    quoted_deliver_heredoc, resolve_abs, role_vars_stable, seg_has_socket_hint,
+    DenyCtx, TrackedCwd, check_inline_code, check_state_target, check_token_paths, fold_lexical,
+    has_server_indicator, quoted_deliver_heredoc, resolve_abs, role_var_target, role_vars_stable,
+    seg_has_socket_hint,
 };
 use crate::hook_pi_deny_redirs::{
     is_dup_for_op, is_standalone_write_redir, preprocess_redirs, split_fd_op, split_redir,
@@ -59,10 +60,23 @@ pub(crate) fn check_hard_deny(
     work_area: Option<&Path>,
     state_dir: Option<&Path>,
 ) -> Result<(), &'static str> {
+    check_hard_deny_in_cwd(cmd, role, work_area, work_area, state_dir)
+}
+
+/// Fail-closed hard-deny classifier with an explicit starting working directory
+/// (`eff_cwd`), tracking `cd` transitions across segments so relative write
+/// redirections cannot target `state_dir`.
+pub(crate) fn check_hard_deny_in_cwd(
+    cmd: &str,
+    role: &str,
+    eff_cwd: Option<&Path>,
+    work_area: Option<&Path>,
+    state_dir: Option<&Path>,
+) -> Result<(), &'static str> {
     let home = std::env::var_os("HOME")
         .filter(|h| !h.is_empty())
         .map(std::path::PathBuf::from);
-    check_hard_deny_inner(cmd, role, work_area, state_dir, home.as_deref())
+    check_hard_deny_inner(cmd, role, eff_cwd, work_area, state_dir, home.as_deref())
 }
 
 #[cfg(test)]
@@ -73,12 +87,13 @@ pub(crate) fn check_hard_deny_with_home(
     state_dir: Option<&Path>,
     home: Option<&Path>,
 ) -> Result<(), &'static str> {
-    check_hard_deny_inner(cmd, role, work_area, state_dir, home)
+    check_hard_deny_inner(cmd, role, work_area, work_area, state_dir, home)
 }
 
 fn check_hard_deny_inner(
     cmd: &str,
     role: &str,
+    eff_cwd: Option<&Path>,
     work_area: Option<&Path>,
     state_dir: Option<&Path>,
     home: Option<&Path>,
@@ -97,7 +112,8 @@ fn check_hard_deny_inner(
         home,
         role_vars_stable: role_vars_stable(cmd),
     };
-    check_cmd(cmd, 0, &ctx, true)
+    let cwds = TrackedCwd::from_initial(eff_cwd.or(work_area));
+    check_cmd(cmd, 0, &ctx, true, &cwds)
 }
 
 fn check_cmd(
@@ -105,6 +121,7 @@ fn check_cmd(
     depth: usize,
     ctx: &DenyCtx<'_>,
     home_stable: bool,
+    initial_cwds: &TrackedCwd,
 ) -> Result<(), &'static str> {
     if depth > MAX_DEPTH {
         return Err("command nesting too deep");
@@ -113,6 +130,16 @@ fn check_cmd(
         return Ok(());
     }
     let home_stable = home_stable && crate::guard_synth::home_stable(cmd);
+    let child_ctx = DenyCtx {
+        role: ctx.role,
+        work_area: ctx.work_area,
+        canon_work: ctx.canon_work,
+        state_dir: ctx.state_dir,
+        canon_state: ctx.canon_state,
+        home: ctx.home,
+        role_vars_stable: ctx.role_vars_stable && role_vars_stable(cmd),
+    };
+    let ctx = &child_ctx;
     let preprocessed = preprocess_redirs(cmd).map_err(|e| {
         if e == "unparseable shell syntax" {
             "unparseable shell command"
@@ -129,27 +156,50 @@ fn check_cmd(
         if has_server_indicator(nest) {
             return Err("server socket or queue write");
         }
-        check_cmd(nest, depth + 1, ctx, home_stable)?;
+        check_cmd(nest, depth + 1, ctx, home_stable, initial_cwds)?;
     }
+    let mut cur_cwds = initial_cwds.clone();
+    let mut cwd_changed = false;
     for (idx, seg) in parsed.segments.iter().enumerate() {
         let subst = parsed.subst.get(idx).map_or(&[][..], Vec::as_slice);
         let plain = parsed.plain_assign.get(idx).map_or(&[][..], Vec::as_slice);
         let raw = parsed.raw.get(idx).map_or(&[][..], Vec::as_slice);
-        check_segment(seg, subst, plain, raw, depth, ctx, home_stable)?;
-    }
-    for h in &parsed.heredocs {
-        check_heredoc(
-            &parsed.segments,
-            &parsed.subst,
-            &parsed.plain_assign,
-            &parsed.raw,
-            &parsed.pipe_ids,
-            cmd,
-            h,
+        let piped = parsed.seps.get(idx) == Some(&SegSep::Pipe)
+            || (idx > 0 && parsed.seps.get(idx - 1) == Some(&SegSep::Pipe));
+        let exact_cd = !parsed.has_group && !piped && parsed.seps.get(idx) == Some(&SegSep::And);
+        if check_segment(
+            seg,
+            subst,
+            plain,
+            raw,
             depth,
             ctx,
             home_stable,
-        )?;
+            &mut cur_cwds,
+            exact_cd,
+        )? {
+            cwd_changed = true;
+        }
+        for h in parsed.heredocs.iter().filter(|h| h.seg_idx == idx) {
+            check_heredoc(
+                &parsed.segments,
+                &parsed.subst,
+                &parsed.plain_assign,
+                &parsed.raw,
+                &parsed.pipe_ids,
+                cmd,
+                h,
+                depth,
+                ctx,
+                home_stable,
+                &cur_cwds,
+            )?;
+        }
+    }
+    if cwd_changed {
+        for nest in &parsed.nested {
+            check_cmd(nest, depth + 1, ctx, home_stable, &cur_cwds)?;
+        }
     }
     Ok(())
 }
@@ -166,6 +216,7 @@ fn check_heredoc(
     depth: usize,
     ctx: &DenyCtx<'_>,
     home_stable: bool,
+    cwds: &TrackedCwd,
 ) -> Result<(), &'static str> {
     let mut is_deliver = false;
     for idx in h.seg_idx..segs.len() {
@@ -180,9 +231,9 @@ fn check_heredoc(
         };
         let prog = prog.as_str();
         if SHELLS.contains(&prog) || prog == "eval" {
-            check_cmd(&h.body, depth + 1, ctx, home_stable)?;
+            check_cmd(&h.body, depth + 1, ctx, home_stable, cwds)?;
         } else if INTERPRETERS.contains(&prog) || NET_TOOLS.contains(&prog) {
-            check_inline_code(&h.body, ctx)?;
+            check_inline_code(&h.body, ctx, cwds)?;
         } else if prog == "backlot" && is_deliver_seg(&segs[idx], subst, plain, raw) {
             is_deliver = true;
         }
@@ -194,6 +245,152 @@ fn check_heredoc(
     Ok(())
 }
 
+fn push_unique_dir(dirs: &mut Vec<PathBuf>, p: PathBuf) {
+    if !dirs.contains(&p) {
+        dirs.push(p);
+    }
+}
+
+fn resolve_cd_targets(
+    target: &str,
+    cwds: &TrackedCwd,
+    ctx: &DenyCtx<'_>,
+    home_stable: bool,
+) -> Option<Vec<PathBuf>> {
+    if target.is_empty() || target == "-" {
+        return None;
+    }
+    if let Some(private) = role_var_target(target, ctx) {
+        let mut out = Vec::new();
+        push_unique_dir(&mut out, fold_lexical(&private));
+        if let Ok(phys) = resolve_abs(&private) {
+            push_unique_dir(&mut out, phys);
+        }
+        return Some(out);
+    }
+    if target == "~" || target.starts_with("~/") {
+        if !home_stable {
+            return None;
+        }
+        let home = ctx
+            .home
+            .filter(|h| !h.as_os_str().is_empty() && h.is_absolute())?;
+        let joined = match target.strip_prefix("~/").map(|r| r.trim_start_matches('/')) {
+            Some(rest) if !rest.is_empty() => home.join(rest),
+            _ => home.to_path_buf(),
+        };
+        let mut out = Vec::new();
+        push_unique_dir(&mut out, fold_lexical(&joined));
+        if let Ok(phys) = resolve_abs(&joined) {
+            push_unique_dir(&mut out, phys);
+        }
+        return Some(out);
+    }
+    if target.starts_with('~') || target.contains(['$', '`', '*', '?', '[', '{', '}']) {
+        return None;
+    }
+    let p = Path::new(target);
+    if p.is_absolute() {
+        let mut out = Vec::new();
+        push_unique_dir(&mut out, fold_lexical(p));
+        if let Ok(phys) = resolve_abs(p) {
+            push_unique_dir(&mut out, phys);
+        }
+        return Some(out);
+    }
+    let bases: Vec<PathBuf> = match cwds {
+        TrackedCwd::Known(dirs) if !dirs.is_empty() => dirs.clone(),
+        TrackedCwd::Known(_) | TrackedCwd::Unknown => return None,
+        TrackedCwd::Ambient => vec![std::env::current_dir().ok()?],
+    };
+    let mut out = Vec::new();
+    for base in bases {
+        let joined = base.join(p);
+        push_unique_dir(&mut out, fold_lexical(&joined));
+        if let Ok(phys) = resolve_abs(&joined) {
+            push_unique_dir(&mut out, phys);
+        }
+    }
+    (!out.is_empty()).then_some(out)
+}
+
+fn advance_cwd(
+    cwds: &mut TrackedCwd,
+    base: &str,
+    args: &[String],
+    exact_cd: bool,
+    ctx: &DenyCtx<'_>,
+    home_stable: bool,
+) {
+    if base == "popd" {
+        *cwds = TrackedCwd::Unknown;
+        return;
+    }
+    let mut i = 0usize;
+    let mut after_dd = false;
+    let mut positionals: Vec<&str> = Vec::new();
+    while i < args.len() {
+        let a = args[i].as_str();
+        if !after_dd && a == "--" {
+            after_dd = true;
+        } else if !after_dd && a.starts_with('-') && a != "-" {
+            if base == "cd" && a[1..].chars().all(|c| matches!(c, 'L' | 'P' | 'e')) {
+                i += 1;
+                continue;
+            }
+            if base == "pushd" && a == "-n" {
+                i += 1;
+                continue;
+            }
+            *cwds = TrackedCwd::Unknown;
+            return;
+        } else if !after_dd && base == "pushd" && a.starts_with('+') {
+            *cwds = TrackedCwd::Unknown;
+            return;
+        } else {
+            positionals.push(a);
+        }
+        i += 1;
+    }
+    let resolved = match (base, positionals.as_slice()) {
+        ("cd", []) => resolve_cd_targets("~", cwds, ctx, home_stable),
+        ("cd" | "pushd", [target]) => resolve_cd_targets(target, cwds, ctx, home_stable),
+        _ => None,
+    };
+    let Some(next_dirs) = resolved else {
+        *cwds = TrackedCwd::Unknown;
+        return;
+    };
+    if exact_cd {
+        *cwds = if next_dirs.len() <= 8 {
+            TrackedCwd::Known(next_dirs)
+        } else {
+            TrackedCwd::Unknown
+        };
+        return;
+    }
+    let mut merged = match cwds {
+        TrackedCwd::Known(dirs) => dirs.clone(),
+        TrackedCwd::Ambient => match std::env::current_dir() {
+            Ok(d) => vec![d],
+            Err(_) => {
+                *cwds = TrackedCwd::Unknown;
+                return;
+            }
+        },
+        TrackedCwd::Unknown => return,
+    };
+    for d in next_dirs {
+        push_unique_dir(&mut merged, d);
+    }
+    *cwds = if merged.len() <= 8 {
+        TrackedCwd::Known(merged)
+    } else {
+        TrackedCwd::Unknown
+    };
+}
+
+#[allow(clippy::too_many_arguments)]
 fn check_segment(
     seg: &[String],
     subst: &[bool],
@@ -202,7 +399,9 @@ fn check_segment(
     depth: usize,
     ctx: &DenyCtx<'_>,
     home_stable: bool,
-) -> Result<(), &'static str> {
+    cwds: &mut TrackedCwd,
+    exact_cd: bool,
+) -> Result<bool, &'static str> {
     let mut prev_write_redir = false;
     for (i, tok) in seg.iter().enumerate() {
         if tok.contains("BACKLOT_") {
@@ -216,7 +415,7 @@ fn check_segment(
             return Err("server socket or queue access");
         }
         if prev_write_redir {
-            check_state_target(tok, ctx)?;
+            check_state_target(tok, ctx, cwds)?;
             prev_write_redir = false;
         }
         let raw_tok = raw.get(i).copied().unwrap_or(true);
@@ -232,14 +431,14 @@ fn check_segment(
         }
         if !raw_tok {
             // Quoted or escaped text is an argument, not an operator.
-            check_token_paths(tok, ctx)?;
+            check_token_paths(tok, ctx, cwds)?;
         } else if let Some((write, target)) = split_redir(tok) {
             if write {
-                check_state_target(target, ctx)?;
+                check_state_target(target, ctx, cwds)?;
             }
-            check_token_paths(target, ctx)?;
+            check_token_paths(target, ctx, cwds)?;
         } else {
-            check_token_paths(tok, ctx)?;
+            check_token_paths(tok, ctx, cwds)?;
         }
     }
     let (cmd, here_strings, cmd_subst, cmd_plain, _) =
@@ -249,7 +448,7 @@ fn check_segment(
             return Err("touches BACKLOT_* environment");
         }
         for w in hs.split_whitespace() {
-            check_token_paths(w, ctx)?;
+            check_token_paths(w, ctx, cwds)?;
         }
     }
     let idx = match unwrap_cmd_index_with_subst(&cmd, &cmd_subst)? {
@@ -264,7 +463,7 @@ fn check_segment(
                 None,
                 home_stable,
             )
-            .map_or(Ok(()), Err);
+            .map_or(Ok(false), Err);
         }
     };
     if let Some(rule) =
@@ -287,39 +486,50 @@ fn check_segment(
         "env" | "printenv" | "systemd-run" | "hc" | "sudo" | "su" | "doas" | "pkexec" => {
             Err("disallowed command")
         }
-        "export" => check_export(args),
-        "declare" | "typeset" => check_declare(args),
+        "export" => check_export(args).map(|()| false),
+        "declare" | "typeset" => check_declare(args).map(|()| false),
         "set" => (!args.is_empty())
-            .then_some(())
+            .then_some(false)
             .ok_or("bare set exposes environment"),
-        "compgen" => check_compgen(args),
-        "tmux" => check_tmux(args),
-        "eval" => {
-            check_cmd(&args.join(" "), depth + 1, ctx, home_stable)?;
-            for hs in &here_strings {
-                check_cmd(hs, depth + 1, ctx, home_stable)?;
-            }
-            Ok(())
+        "compgen" => check_compgen(args).map(|()| false),
+        "tmux" => check_tmux(args).map(|()| false),
+        "cd" | "pushd" | "popd" => {
+            advance_cwd(cwds, base, args, exact_cd && idx == 0, ctx, home_stable);
+            Ok(true)
         }
-        "backlot" => check_backlot(args, ctx.role),
-        p if SHELLS.contains(&p) => {
-            check_shell_args(p, args, depth, ctx, home_stable)?;
+        "eval" => {
+            let eval_args = match args.first().map(String::as_str) {
+                Some("--") => &args[1..],
+                Some(first) if first.starts_with('-') => {
+                    return Err("unparseable eval options");
+                }
+                _ => args,
+            };
+            check_cmd(&eval_args.join(" "), depth + 1, ctx, home_stable, cwds)?;
             for hs in &here_strings {
-                check_cmd(hs, depth + 1, ctx, home_stable)?;
+                check_cmd(hs, depth + 1, ctx, home_stable, cwds)?;
             }
-            Ok(())
+            Ok(false)
+        }
+        "backlot" => check_backlot(args).map(|()| false),
+        p if SHELLS.contains(&p) => {
+            check_shell_args(p, args, depth, ctx, home_stable, cwds)?;
+            for hs in &here_strings {
+                check_cmd(hs, depth + 1, ctx, home_stable, cwds)?;
+            }
+            Ok(false)
         }
         p if INTERPRETERS.contains(&p) => {
             if has_server_indicator(&args.join(" ")) {
                 return Err("server socket or queue write");
             }
             for snippet in inline_interp_snippets(args, p) {
-                check_inline_code(&snippet, ctx)?;
+                check_inline_code(&snippet, ctx, cwds)?;
             }
             for hs in &here_strings {
-                check_inline_code(hs, ctx)?;
+                check_inline_code(hs, ctx, cwds)?;
             }
-            Ok(())
+            Ok(false)
         }
         p if NET_TOOLS.contains(&p) => {
             if args.iter().any(|a| has_server_indicator(a)) || has_server_indicator(&args.join(" "))
@@ -327,11 +537,11 @@ fn check_segment(
                 return Err("server socket or queue access");
             }
             for hs in &here_strings {
-                check_inline_code(hs, ctx)?;
+                check_inline_code(hs, ctx, cwds)?;
             }
-            Ok(())
+            Ok(false)
         }
-        _ => Ok(()),
+        _ => Ok(false),
     }
 }
 
@@ -341,9 +551,10 @@ fn check_shell_args(
     depth: usize,
     ctx: &DenyCtx<'_>,
     home_stable: bool,
+    cwds: &TrackedCwd,
 ) -> Result<(), &'static str> {
     match inline_script(shell, args) {
-        ShellScript::Inline(script) => check_cmd(script, depth + 1, ctx, home_stable),
+        ShellScript::Inline(script) => check_cmd(script, depth + 1, ctx, home_stable, cwds),
         ShellScript::None => Ok(()),
         ShellScript::Unsupported => Err("unparseable shell options"),
     }

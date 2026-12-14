@@ -510,3 +510,67 @@ fn a_missing_dir_is_empty_and_an_unreadable_one_still_fails_the_strict_listing()
     assert!(studios_tolerant(&base).is_err());
     fs::set_permissions(&dir, fs::Permissions::from_mode(0o755)).unwrap();
 }
+
+/// L-04 regression: incremental `load_state` keeps its conservative cache
+/// fingerprint when a torn trailing line sits past `consumed`, so completing
+/// the torn line later reloads the new event cleanly.
+#[test]
+fn load_state_handles_torn_suffix_after_incremental_append() {
+    use std::io::Write;
+    let dir = tmp();
+    seed_studio(&dir);
+    let initial = load_state(&dir).unwrap();
+    assert_eq!(initial.last_seq, 1);
+
+    let path = dir.join("events.jsonl");
+    let e2 = NewEvent::new(
+        EventBy::role("producer"),
+        EventKind::MessageQueued {
+            to: "director".into(),
+            file: None,
+            purpose: None,
+            source_seq: None,
+            about: None,
+            for_role: None,
+            prompt: None,
+        },
+    )
+    .stamp(2, 20);
+    let e3 = NewEvent::new(
+        EventBy::role("producer"),
+        EventKind::MessageQueued {
+            to: "writer".into(),
+            file: None,
+            purpose: None,
+            source_seq: None,
+            about: None,
+            for_role: None,
+            prompt: None,
+        },
+    )
+    .stamp(3, 30);
+    let line2 = format!("{}\n", serde_json::to_string(&e2).unwrap());
+    let line3 = format!("{}\n", serde_json::to_string(&e3).unwrap());
+    let split = line3.len() / 2;
+
+    // Append complete line 2 plus first half of line 3 (torn suffix).
+    {
+        let mut f = fs::OpenOptions::new().append(true).open(&path).unwrap();
+        f.write_all(line2.as_bytes()).unwrap();
+        f.write_all(&line3.as_bytes()[..split]).unwrap();
+        f.sync_data().unwrap();
+    }
+    let mid = load_state(&dir).unwrap();
+    assert_eq!(mid.last_seq, 2);
+    assert_eq!(mid.messages.len(), 1);
+
+    // Finish line 3; next load must see seq 3.
+    {
+        let mut f = fs::OpenOptions::new().append(true).open(&path).unwrap();
+        f.write_all(&line3.as_bytes()[split..]).unwrap();
+        f.sync_data().unwrap();
+    }
+    let final_state = load_state(&dir).unwrap();
+    assert_eq!(final_state.last_seq, 3);
+    assert_eq!(final_state.messages.len(), 2);
+}

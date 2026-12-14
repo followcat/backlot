@@ -18,6 +18,39 @@ fn req_num(v: &Value, key: &str) -> Option<u64> {
     v.get(key).and_then(|n| n.as_u64())
 }
 
+fn parse_iso_utc_ms(s: &str) -> Option<u64> {
+    if let Some(ms) = crate::usage_agy::iso_to_ms(s) {
+        return Some(ms);
+    }
+    if let Some(stem) = s.strip_suffix("+00:00").or_else(|| s.strip_suffix('z')) {
+        return crate::usage_agy::iso_to_ms(&format!("{stem}Z"));
+    }
+    None
+}
+
+/// Extract a turn-stable Unix epoch millisecond timestamp from a transcript row,
+/// when present. Absent or unparseable timestamps return `None` without failing
+/// the usage read.
+fn row_ts_ms(v: &Value) -> Option<u64> {
+    for key in ["timestamp", "created_at", "createdAt"] {
+        if let Some(ts) = v.get(key).and_then(Value::as_str).and_then(parse_iso_utc_ms) {
+            return Some(ts);
+        }
+    }
+    for key in ["ts_ms", "timestamp_ms"] {
+        if let Some(ts) = v.get(key).and_then(Value::as_u64).filter(|&n| n > 0) {
+            return Some(ts);
+        }
+    }
+    None
+}
+
+fn bump_earliest(slot: &mut Option<u64>, ts: Option<u64>) {
+    if let Some(ts) = ts {
+        *slot = Some(slot.map_or(ts, |prev| prev.min(ts)));
+    }
+}
+
 fn safe_id(s: &str) -> bool {
     !s.is_empty()
         && s.bytes()
@@ -74,6 +107,7 @@ fn read_devin(home: &Path, session: &str) -> Option<TurnUsage> {
     let mut out = TurnUsage::default();
     let mut rows = 0usize;
     let mut incomplete = false;
+    let mut earliest: Option<u64> = None;
     for step in &steps[start..] {
         if step.get("source").and_then(|v| v.as_str()) != Some("agent") {
             continue;
@@ -82,6 +116,7 @@ fn read_devin(home: &Path, session: &str) -> Option<TurnUsage> {
             continue;
         };
         rows += 1;
+        bump_earliest(&mut earliest, row_ts_ms(step));
         let (Some(prompt), Some(completion)) = (
             req_num(metrics, "prompt_tokens"),
             req_num(metrics, "completion_tokens"),
@@ -139,6 +174,7 @@ fn read_devin(home: &Path, session: &str) -> Option<TurnUsage> {
         }
     }
     out.llm_calls = (rows > 0 && !incomplete).then_some(rows as u64);
+    out.turn_ts_ms = earliest;
     (rows > 0 && !incomplete).then_some(out)
 }
 
@@ -190,6 +226,7 @@ fn read_cmd(home: &Path, cwd: &str, session: &str) -> Option<TurnUsage> {
     let mut out = TurnUsage::default();
     let mut rows = 0usize;
     let mut incomplete = false;
+    let mut earliest: Option<u64> = None;
     for v in &lines[boundary + 1..] {
         if message_role(v) != Some("assistant") {
             continue;
@@ -198,6 +235,7 @@ fn read_cmd(home: &Path, cwd: &str, session: &str) -> Option<TurnUsage> {
             continue;
         };
         rows += 1;
+        bump_earliest(&mut earliest, row_ts_ms(v));
         let (Some(raw_input), Some(output), Some(cache_read), Some(cache_write)) = (
             req_num(usage, "inputTokens"),
             req_num(usage, "outputTokens"),
@@ -231,6 +269,7 @@ fn read_cmd(home: &Path, cwd: &str, session: &str) -> Option<TurnUsage> {
         }
     }
     out.llm_calls = (rows > 0 && !incomplete).then_some(rows as u64);
+    out.turn_ts_ms = earliest;
     (rows > 0 && !incomplete).then_some(out)
 }
 
@@ -297,6 +336,7 @@ fn read_claude_usage(home: &Path, cwd: &str, session: &str) -> Option<TurnUsage>
     let mut out = TurnUsage::default();
     let mut rows = 0usize;
     let mut incomplete = false;
+    let mut earliest: Option<u64> = None;
     let assistant_rows = lines[boundary + 1..]
         .iter()
         .filter(|v| message_role(v) == Some("assistant"));
@@ -308,6 +348,7 @@ fn read_claude_usage(home: &Path, cwd: &str, session: &str) -> Option<TurnUsage>
             continue;
         };
         rows += 1;
+        bump_earliest(&mut earliest, row_ts_ms(v));
         let (Some(input), Some(output), Some(cache_read), Some(cache_write)) = (
             req_num(usage, "input_tokens"),
             req_num(usage, "output_tokens"),
@@ -335,6 +376,7 @@ fn read_claude_usage(home: &Path, cwd: &str, session: &str) -> Option<TurnUsage>
         }
     }
     out.llm_calls = (rows > 0 && !incomplete).then_some(rows as u64);
+    out.turn_ts_ms = earliest;
     (rows > 0 && !incomplete).then_some(out)
 }
 
@@ -359,6 +401,7 @@ fn read_codex_usage(home: &Path, session: &str) -> Option<TurnUsage> {
     let mut out = TurnUsage::default();
     let mut rows = 0usize;
     let mut incomplete = false;
+    let mut earliest: Option<u64> = None;
     for v in &lines[boundary + 1..] {
         let Some(payload) = v.get("payload") else {
             continue;
@@ -376,6 +419,7 @@ fn read_codex_usage(home: &Path, session: &str) -> Option<TurnUsage> {
             continue;
         };
         rows += 1;
+        bump_earliest(&mut earliest, row_ts_ms(v));
         let (Some(raw_input), Some(output), Some(cache_read)) = (
             req_num(usage, "input_tokens"),
             req_num(usage, "output_tokens"),
@@ -399,5 +443,6 @@ fn read_codex_usage(home: &Path, session: &str) -> Option<TurnUsage> {
         );
     }
     out.llm_calls = (rows > 0 && !incomplete).then_some(rows as u64);
+    out.turn_ts_ms = earliest.or_else(|| row_ts_ms(&lines[boundary]));
     (rows > 0 && !incomplete).then_some(out)
 }

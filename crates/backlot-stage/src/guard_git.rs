@@ -1116,22 +1116,39 @@ fn has_git_path_redirect(parsed: &GitParsed) -> bool {
 /// The refusal rule for a blocked `-c` or `--config-env` override on a git
 /// invocation, if any. `core.hooksPath` counts for every command, while push
 /// keeps its broader full `-c`/`--config-env` refusal in
-/// `guard_git_push::classify_push`. `-c alias.*` stays allowed: `lookup_alias`
-/// reads it and the expanded command is classified on the next loop pass;
-/// `--config-env` cannot be read that way, so an `alias.*` key or a malformed
-/// entry fails closed outside push.
+/// `guard_git_push::classify_push`. Plain `-c alias.*` stays allowed so
+/// `lookup_alias` expands it and the expanded command is classified on the
+/// next loop pass, whereas `-c alias.*=!...` shell aliases and `--config-env`
+/// alias/blocked/malformed entries fail closed.
 fn blocked_config_override(parsed: &GitParsed) -> Option<String> {
     let is_push = parsed.subcmd.as_deref() == Some("push");
-    if let Some((key, _)) = parsed.c_configs.iter().find(|(k, _)| {
-        let lower = k.trim().to_ascii_lowercase();
-        lower == "core.hookspath"
-            || (!is_push && !lower.starts_with("alias.") && is_blocked_config_key(k))
-    }) {
-        return Some(if key.trim().eq_ignore_ascii_case("core.hooksPath") {
-            "git hooksPath tampered".into()
-        } else {
-            format!("git config override ({key})")
-        });
+    for (key, val) in &parsed.c_configs {
+        let lower = key.trim().to_ascii_lowercase();
+        if lower == "core.hookspath" {
+            return Some("git hooksPath tampered".into());
+        }
+        if !is_push {
+            if lower.starts_with("alias.") {
+                if val.trim_start().starts_with('!') {
+                    return Some(format!("git shell alias override (-c {key})"));
+                }
+                continue;
+            }
+            if is_blocked_config_key(key) {
+                return Some(format!("git config override ({key})"));
+            }
+            if !val.is_empty() {
+                let raw = format!("{key}={val}");
+                if let Some(hit) = crate::guard_git_env::blocked_config_entry_key(&raw) {
+                    if hit.eq_ignore_ascii_case("core.hooksPath") {
+                        return Some("git hooksPath tampered".into());
+                    }
+                    if !hit.to_ascii_lowercase().starts_with("alias.") {
+                        return Some(format!("git config override ({hit})"));
+                    }
+                }
+            }
+        }
     }
     for raw in &parsed.config_envs {
         // Git parses `--config-env=<name>=<envvar>` on the last `=`
@@ -1305,6 +1322,19 @@ pub(crate) fn classify_git(
             );
             return (verdict, with_git_prefix(&cur_args), eff);
         }
+        if crate::guard_git_parse::is_blocked_git_transport_cmd(&sub) {
+            return (
+                GuardVerdict::Refuse {
+                    command: raw_cmd,
+                    rule: with_alias(
+                        format!("git transport/plumbing command refused ({sub})"),
+                        via_alias.as_deref(),
+                    ),
+                },
+                with_git_prefix(&cur_args),
+                eff,
+            );
+        }
         if is_builtin_git_cmd(&sub) {
             if let Some(err) = ctx.snapshot_error
                 && !crate::guard_probes::is_read_only_git_cmd(&parsed)
@@ -1331,7 +1361,7 @@ pub(crate) fn classify_git(
                     eff,
                 );
             }
-            if let Some(audit_rule) = audit_integration_refusal(&sub, &parsed.sub_args, ctx) {
+            if let Some(audit_rule) = audit_integration_refusal(&sub, &parsed.sub_args, &eff, ctx) {
                 return (
                     GuardVerdict::Refuse {
                         command: raw_cmd,
@@ -1409,9 +1439,49 @@ pub(crate) fn classify_git(
     }
 }
 
+fn strip_rev_suffix(s: &str) -> &str {
+    let cut = s
+        .find(['^', '~', ':'])
+        .into_iter()
+        .chain(s.find("@{"))
+        .min();
+    match cut {
+        Some(idx) => &s[..idx],
+        None => s,
+    }
+}
+
+fn is_hex_oid(s: &str) -> bool {
+    s.len() >= 40 && s.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+fn resolve_commit_oid(rev: &str, eff_cwd: &Path, ctx: &GitContext<'_>) -> Option<String> {
+    let spec = format!("{rev}^{{commit}}");
+    let (0, out, _) = run_real_git(
+        &["rev-parse", "--verify", "--quiet", &spec],
+        eff_cwd,
+        ctx.env,
+        ctx.role_dir,
+    )?
+    else {
+        return None;
+    };
+    let oid = out.trim();
+    is_hex_oid(oid).then(|| oid.to_ascii_lowercase())
+}
+
+fn format_integration_refusal(task: &str, is_audit: bool) -> String {
+    if is_audit {
+        format!("audit/readonly task '{task}' cannot be merged or integrated")
+    } else {
+        format!("task '{task}' is pending supervision and cannot be merged or integrated yet")
+    }
+}
+
 fn audit_integration_refusal(
     sub: &str,
     sub_args: &[String],
+    eff_cwd: &Path,
     ctx: &GitContext<'_>,
 ) -> Option<String> {
     if !matches!(sub, "merge" | "rebase" | "cherry-pick") {
@@ -1424,35 +1494,85 @@ fn audit_integration_refusal(
         return None;
     }
     let prefix = format!("backlot/{studio}/");
+    let mut rev_parts: Vec<&str> = Vec::new();
     for arg in sub_args {
         if arg.starts_with('-') {
             continue;
         }
         for part in arg.split("..") {
-            let norm = part.trim_start_matches('.');
-            let stripped = norm
+            let norm = part.trim_start_matches(['.', '^']);
+            if norm.is_empty() {
+                continue;
+            }
+            rev_parts.push(norm);
+            let base = strip_rev_suffix(norm);
+            let stripped = base
                 .strip_prefix("refs/heads/")
+                .or_else(|| base.strip_prefix("heads/"))
                 .or_else(|| {
-                    norm.strip_prefix("refs/remotes/")
+                    base.strip_prefix("refs/remotes/")
+                        .or_else(|| base.strip_prefix("remotes/"))
                         .and_then(|s| s.split_once('/').map(|(_, r)| r))
                 })
-                .unwrap_or(norm);
+                .unwrap_or(base);
             let branch = stripped.strip_prefix("origin/").unwrap_or(stripped);
             if let Some(task) = branch.strip_prefix(&prefix) {
                 if ctx.audit_tasks.is_some_and(|s| s.contains(task)) {
-                    return Some(format!(
-                        "audit/readonly task '{task}' cannot be merged or integrated"
-                    ));
+                    return Some(format_integration_refusal(task, true));
                 }
                 if ctx
                     .pending_supervision_tasks
                     .is_some_and(|s| s.contains(task))
                 {
-                    return Some(format!(
-                        "task '{task}' is pending supervision and cannot be merged or integrated yet"
-                    ));
+                    return Some(format_integration_refusal(task, false));
                 }
             }
+        }
+    }
+    if rev_parts.is_empty() || (!eff_cwd.is_dir() && !crate::guard_git_env::has_git_override()) {
+        return None;
+    }
+    let head_oid = resolve_commit_oid("HEAD", eff_cwd, ctx);
+    let mut blocked_tips: Vec<(String, &str, bool)> = Vec::new();
+    let blocked_iter = ctx
+        .audit_tasks
+        .into_iter()
+        .flat_map(|s| s.iter().map(|t| (t.as_str(), true)))
+        .chain(
+            ctx.pending_supervision_tasks
+                .into_iter()
+                .flat_map(|s| s.iter().map(|t| (t.as_str(), false))),
+        );
+    for (task, is_audit) in blocked_iter {
+        let ref_name = format!("refs/heads/{prefix}{task}");
+        let Some(tip) = resolve_commit_oid(&ref_name, eff_cwd, ctx) else {
+            continue;
+        };
+        if head_oid.is_some()
+            && run_real_git(
+                &["merge-base", "--is-ancestor", &tip, "HEAD"],
+                eff_cwd,
+                ctx.env,
+                ctx.role_dir,
+            )
+            .is_some_and(|(code, _, _)| code == 0)
+        {
+            continue;
+        }
+        blocked_tips.push((tip, task, is_audit));
+    }
+    if blocked_tips.is_empty() {
+        return None;
+    }
+    for part in rev_parts {
+        if part == "HEAD" || part == "@" {
+            continue;
+        }
+        let Some(oid) = resolve_commit_oid(part, eff_cwd, ctx) else {
+            continue;
+        };
+        if let Some((_, task, is_audit)) = blocked_tips.iter().find(|(tip, _, _)| *tip == oid) {
+            return Some(format_integration_refusal(task, *is_audit));
         }
     }
     None
@@ -1479,8 +1599,21 @@ fn classify_shell_alias(
             eff_cwd.to_path_buf(),
         );
     }
+    if !sub_args.is_empty() && shell_body.contains('$') {
+        return (
+            GuardVerdict::Refuse {
+                command: raw_cmd.to_string(),
+                rule: with_alias(
+                    "shell git alias with positional arguments cannot be verified".into(),
+                    Some(alias_name),
+                ),
+            },
+            with_git_prefix(sub_args),
+            eff_cwd.to_path_buf(),
+        );
+    }
     let mut line = shell_body.to_string();
-    if !sub_args.is_empty() && !shell_body.contains('$') {
+    if !sub_args.is_empty() {
         let quoted: Vec<String> = sub_args
             .iter()
             .map(|a| format!("'{}'", a.replace('\'', "'\\''")))

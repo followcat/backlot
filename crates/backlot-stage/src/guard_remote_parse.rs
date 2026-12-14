@@ -73,6 +73,8 @@ fn scan_ssh_args(
                 out.refusal = Some("detaching from the role's tree");
             } else if c == 'F' && out.refusal.is_none() {
                 out.refusal = Some("ssh alternate config");
+            } else if c == 'I' && out.refusal.is_none() {
+                out.refusal = Some("ssh shared library provider");
             } else if matches!(c, 'V' | 'G' | 'Q') {
                 out.no_connection = true;
             }
@@ -141,9 +143,36 @@ fn check_ssh_option(raw: &str, out: &mut ParsedRemote) {
                 out.refusal = Some("ssh local command execution");
             }
         }
+        "hostname"
+        | "canonicaldomains"
+        | "canonicalizehostname"
+        | "canonicalizefallbacklocal"
+        | "canonicalizemaxdots"
+        | "canonicalizepermittedcnames"
+        | "match"
+        | "host" => {
+            if out.refusal.is_none() {
+                out.refusal = Some("ssh host redirection");
+            }
+        }
+        "pkcs11provider" | "securitykeyprovider" => {
+            if out.refusal.is_none() {
+                out.refusal = Some("ssh shared library provider");
+            }
+        }
+        "identityagent" => {
+            if out.refusal.is_none() {
+                out.refusal = Some("ssh identity agent override");
+            }
+        }
+        "remotecommand" => {
+            if out.refusal.is_none() {
+                out.refusal = Some("ssh remote command override");
+            }
+        }
         "controlmaster" => {
             let v = val.to_ascii_lowercase();
-            if matches!(v.as_str(), "yes" | "auto" | "autoask") && out.refusal.is_none() {
+            if matches!(v.as_str(), "yes" | "auto" | "autoask" | "ask") && out.refusal.is_none() {
                 out.refusal = Some("detaching from the role's tree");
             }
         }
@@ -186,6 +215,159 @@ fn add_jump_list(raw: &str, out: &mut ParsedRemote) {
             out.refusal = Some("malformed ssh jump host");
         }
     }
+}
+
+pub(super) fn parse_sftp(args: &[String]) -> ParsedRemote {
+    const BOOL_OPTS: &str = "46AaCfNpqrv";
+    const VAL_OPTS: &str = "BbcDFiJloPRSsX";
+    let mut out = ParsedRemote::new();
+    let mut i = 0;
+    let mut dest: Option<String> = None;
+    while i < args.len() {
+        let a = args[i].as_str();
+        if a == "--" {
+            dest = args.get(i + 1).cloned();
+            break;
+        }
+        if !a.starts_with('-') || a == "-" {
+            dest = Some(a.to_string());
+            break;
+        }
+        let mut chars = a[1..].chars();
+        let mut step = 1;
+        while let Some(c) = chars.next() {
+            if c == 'F' && out.refusal.is_none() {
+                out.refusal = Some("ssh alternate config");
+            } else if c == 'S' && out.refusal.is_none() {
+                out.refusal = Some("transport program override");
+            } else if c == 'D' && out.refusal.is_none() {
+                out.refusal = Some("sftp local server command");
+            }
+            if VAL_OPTS.contains(c) {
+                let tail = chars.as_str();
+                let val = if !tail.is_empty() {
+                    tail.to_string()
+                } else {
+                    step = 2;
+                    match args.get(i + 1) {
+                        Some(v) => v.clone(),
+                        None => {
+                            if out.refusal.is_none() {
+                                out.refusal = Some("malformed sftp option");
+                            }
+                            return out;
+                        }
+                    }
+                };
+                if c == 'o' {
+                    check_ssh_option(&val, &mut out);
+                } else if c == 'J' {
+                    add_jump_list(&val, &mut out);
+                }
+                break;
+            }
+            if !BOOL_OPTS.contains(c) && out.refusal.is_none() {
+                out.refusal = Some("unknown sftp option");
+            }
+        }
+        i += step;
+    }
+    let Some(dest) = dest else {
+        if out.refusal.is_none() && out.hosts.is_empty() {
+            out.no_connection = true;
+        }
+        return out;
+    };
+    match super::guard_remote::parse_operand_host(&dest, false) {
+        Ok(Some(host)) => {
+            out.hosts.insert(host);
+        }
+        Ok(None) => {
+            if let Some(host) = normalize_host(&dest) {
+                out.hosts.insert(host);
+            } else if out.refusal.is_none() {
+                out.refusal = Some("malformed sftp destination");
+            }
+        }
+        Err(r) => {
+            if out.refusal.is_none() {
+                out.refusal = Some(r);
+            }
+        }
+    }
+    out
+}
+
+pub(super) fn parse_ssh_copy_id(args: &[String]) -> ParsedRemote {
+    const BOOL_OPTS: &str = "fnsh?x";
+    const VAL_OPTS: &str = "Fopt";
+    let mut out = ParsedRemote::new();
+    let mut i = 0;
+    let mut dest: Option<String> = None;
+    while i < args.len() {
+        let a = args[i].as_str();
+        if a == "--" {
+            dest = args.get(i + 1).cloned();
+            break;
+        }
+        if !a.starts_with('-') || a == "-" {
+            dest = Some(a.to_string());
+            break;
+        }
+        let mut chars = a[1..].chars();
+        let mut step = 1;
+        while let Some(c) = chars.next() {
+            if c == 'F' && out.refusal.is_none() {
+                out.refusal = Some("ssh alternate config");
+            }
+            if c == 'i' {
+                if chars.as_str().is_empty()
+                    && i + 2 < args.len()
+                    && !args[i + 1].starts_with('-')
+                {
+                    step = 2;
+                }
+                continue;
+            }
+            if VAL_OPTS.contains(c) {
+                let tail = chars.as_str();
+                let val = if !tail.is_empty() {
+                    tail.to_string()
+                } else {
+                    step = 2;
+                    match args.get(i + 1) {
+                        Some(v) => v.clone(),
+                        None => {
+                            if out.refusal.is_none() {
+                                out.refusal = Some("malformed ssh-copy-id option");
+                            }
+                            return out;
+                        }
+                    }
+                };
+                if c == 'o' {
+                    check_ssh_option(&val, &mut out);
+                }
+                break;
+            }
+            if !BOOL_OPTS.contains(c) && out.refusal.is_none() {
+                out.refusal = Some("unknown ssh-copy-id option");
+            }
+        }
+        i += step;
+    }
+    let Some(dest) = dest else {
+        if out.refusal.is_none() && out.hosts.is_empty() {
+            out.no_connection = true;
+        }
+        return out;
+    };
+    if let Some(host) = normalize_host(&dest) {
+        out.hosts.insert(host);
+    } else if out.refusal.is_none() {
+        out.refusal = Some("malformed ssh-copy-id destination");
+    }
+    out
 }
 
 pub(super) fn parse_scp(args: &[String]) -> ParsedRemote {
@@ -378,8 +560,7 @@ fn check_rsync_rsh(cmd: &str, out: &mut ParsedRemote) {
         }
         return;
     };
-    let base = prog.rsplit('/').next().unwrap_or(prog.as_str());
-    if base != "ssh" {
+    if prog != "ssh" {
         if out.refusal.is_none() {
             out.refusal = Some("rsync custom rsh");
         }

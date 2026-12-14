@@ -1210,4 +1210,62 @@ fn remote_fast_path_requires_a_resolved_host_for_local_copies() {
         false,
         "granted host-a",
     );
+
+    // C-10: readonly, audit, and unverified roles must never auto-allow remote-only commands.
+    assert_verdict(
+        &invoke_pi(
+            &["pi", "--readonly"],
+            &env,
+            &work_t1,
+            &bash_payload(&work_t1, "ssh host-a uptime"),
+        ),
+        "deny",
+        true,
+        "readonly flag must not auto-allow granted remote",
+    );
+    let mut unverified_env = Env {
+        vars: env.vars.clone(),
+    };
+    unverified_env
+        .vars
+        .insert("BACKLOT_ROLE".into(), "actor-unknown".into());
+    fs::create_dir_all(sdir.join("roles/actor-unknown")).unwrap();
+    assert_verdict(
+        &invoke_pi(
+            &["pi"],
+            &unverified_env,
+            &work_t1,
+            &bash_payload(&work_t1, "ssh -V example.com"),
+        ),
+        "deny",
+        true,
+        "unverified role must not auto-allow remote-only",
+    );
+
+    // H-14: eff_cwd and cd tracking inside handle_pi_pre_tool deny state writes.
+    assert_verdict(
+        &invoke_pi(
+            &["pi"],
+            &env,
+            &sdir,
+            &bash_payload(&sdir, "echo forged > events.jsonl"),
+        ),
+        "deny",
+        true,
+        "eff_cwd at studio must deny events.jsonl write",
+    );
+    assert_verdict(
+        &invoke_pi(
+            &["pi"],
+            &env,
+            &work_t1,
+            &bash_payload(
+                &work_t1,
+                &format!("cd {} && echo forged > events.jsonl", sdir.display()),
+            ),
+        ),
+        "deny",
+        true,
+        "cd studio && echo forged > events.jsonl must deny",
+    );
 }

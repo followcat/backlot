@@ -474,14 +474,14 @@ impl StudioMenu {
     /// a live role at a user prompt is `Prompt`, at a director
     /// prompt `DirPrompt`, otherwise `Role`; closed/lost is `Closed`.
     pub(crate) fn role(key: &StudioKey, role: &RoleSummary, offline: bool) -> StudioMenu {
-        let role = MenuRole::from(role);
         let kind = match role.state.as_str() {
             "live" if role.attention_seq.is_some() && role.attention_user => MenuKind::Prompt,
-            "live" if role.attention_seq.is_some() => MenuKind::DirPrompt,
+            "live" if crate::studio::is_dir_prompt(role) => MenuKind::DirPrompt,
             "live" => MenuKind::Role,
             "standby" => MenuKind::Standby,
             _ => MenuKind::Closed,
         };
+        let role = MenuRole::from(role);
         StudioMenu {
             kind,
             studio: Some(key.clone()),

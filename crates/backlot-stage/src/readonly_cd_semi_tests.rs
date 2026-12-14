@@ -153,7 +153,7 @@ fn backlot_control_commands_stay_hard_denied_after_cd_semicolon() {
     let fx = fixture();
     let line = "cd sub; backlot card apply";
     no(&fx, line);
-    assert!(
+        assert!(
         crate::hook_pi_deny::check_hard_deny_with_home(
             line,
             "actor-t1-c1",
@@ -163,4 +163,19 @@ fn backlot_control_commands_stay_hard_denied_after_cd_semicolon() {
         )
         .is_err()
     );
+}
+
+#[test]
+fn batch3_cd_semi_ansi_c_quoted_amp_and_symlink_cd_refused() {
+    let fx = fixture();
+    assert!(crate::readonly_cd_semi::raw_separators(r#"cd sub; echo $'\'' ; ls # '"#).is_none());
+    no(&fx, r#"cd sub; echo $'\'' ; cat /etc/passwd # '"#);
+    no(&fx, "cd sub; echo '>'&cat /etc/passwd");
+    #[cfg(unix)]
+    {
+        let deep = fx.cwd.join("sub/deep");
+        std::os::unix::fs::symlink(&deep, fx.cwd.join("lnk")).unwrap();
+        no(&fx, "cd lnk; ls");
+        no(&fx, "cd lnk/../../../..; cat etc/passwd");
+    }
 }

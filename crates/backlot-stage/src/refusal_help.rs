@@ -120,8 +120,8 @@ pub(crate) fn append_loop_stop(reason: String, stop_rule: Option<&str>) -> Strin
     }
 }
 
-/// Compute the role's current turn sequence from `RoleStarted` or a
-/// delivered `MessageQueued`/`ReportSent` addressed to `role`. Defaults to `0`.
+/// Compute the role's current turn sequence from `RoleStarted`, `RoleResumed`,
+/// or a delivered `MessageQueued`/`ReportSent` addressed to `role`. Defaults to `0`.
 pub(crate) fn role_turn_seq(sdir: &Path, role: &str) -> u64 {
     let Ok((events, _)) = crate::store::load_events(sdir) else {
         return 0;
@@ -135,7 +135,9 @@ pub(crate) fn role_turn_seq(sdir: &Path, role: &str) -> u64 {
             {
                 queued.insert(ev.seq);
             }
-            EventKind::RoleStarted { role: r, .. } if r == role => {
+            EventKind::RoleStarted { role: r, .. } | EventKind::RoleResumed { role: r, .. }
+                if r == role =>
+            {
                 max_seq = max_seq.max(ev.seq);
             }
             EventKind::MessageDelivered { target } if queued.contains(target) => {

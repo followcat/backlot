@@ -11,16 +11,250 @@ fn squash(s: &str) -> String {
     s.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
+fn is_dashed_rule(line: &str) -> bool {
+    let t = line.trim();
+    t.chars().count() >= 4 && t.chars().all(|c| c == '╌')
+}
+
+/// Extract the exact command text shown inside a runner's live prompt block.
+fn prompt_command(runner: &str, screen: &str) -> Option<String> {
+    match runner {
+        "pi" | "cmd" => crate::runners::prompt_detail(runner, screen),
+        "claude" => {
+            let lines: Vec<&str> = screen.lines().collect();
+            let ask = lines
+                .iter()
+                .rposition(|l| l.trim_start().starts_with("❯ 1."))?;
+            let start = lines[..ask]
+                .iter()
+                .rposition(|l| crate::runners::work::is_full_width_rule(l))?;
+            let body = &lines[start + 1..ask];
+            let stop = body
+                .iter()
+                .position(|l| l.contains("Do you want to proceed?"))
+                .unwrap_or(body.len());
+            let head = &body[..stop];
+            let first_dash = head.iter().position(|l| is_dashed_rule(l))?;
+            let rel_second = head[first_dash + 1..]
+                .iter()
+                .position(|l| is_dashed_rule(l))?;
+            let cmd = squash(&head[first_dash + 1..first_dash + 1 + rel_second].join("\n"));
+            (!cmd.is_empty()).then_some(cmd)
+        }
+        "cursor" => {
+            let lines: Vec<&str> = screen.lines().collect();
+            let ask = lines
+                .iter()
+                .rposition(|l| l.trim_start().starts_with("→ "))?;
+            let start = lines[..ask]
+                .iter()
+                .rposition(|l| crate::runners::work::is_full_width_rule(l))?;
+            let q = lines[start + 1..ask]
+                .iter()
+                .rposition(|l| l.trim() == "Run this command?")?;
+            let body = &lines[start + 1..start + 1 + q];
+            let cmd_start = body.iter().position(|l| l.trim_start().starts_with('$'))?;
+            let mut joined = body[cmd_start..]
+                .iter()
+                .map(|l| l.trim())
+                .filter(|l| !l.is_empty())
+                .collect::<Vec<_>>()
+                .join(" ");
+            joined = joined.strip_prefix('$')?.trim().to_string();
+            // Cursor appends ` in <dir>` to the displayed command line.
+            if let Some((cmd, dir)) = joined.rsplit_once(" in ")
+                && !dir.contains(' ')
+            {
+                joined = cmd.trim().to_string();
+            }
+            (!joined.is_empty()).then_some(squash(&joined))
+        }
+        "devin" => {
+            let lines: Vec<&str> = screen.lines().collect();
+            let ask = crate::runners::prompt::phrase_line(&lines, "Approval required")?;
+            let start = lines[..ask]
+                .iter()
+                .rposition(|l| l.trim_start().starts_with('●'))?;
+            let body = &lines[start + 1..ask];
+            let cmd_lines: Vec<&str> = body
+                .iter()
+                .map(|l| l.trim().trim_start_matches('│').trim())
+                .filter(|l| !l.is_empty())
+                .collect();
+            let mut joined = cmd_lines.join(" ");
+            joined = joined.strip_prefix('$')?.trim().to_string();
+            (!joined.is_empty()).then_some(squash(&joined))
+        }
+        "fake" => {
+            let lines: Vec<&str> = screen.lines().collect();
+            let start = lines
+                .iter()
+                .rposition(|l| l.trim_end() == "fake-work: blocked")?;
+            let rest = &lines[start + 1..];
+            let cmd = rest
+                .iter()
+                .find_map(|l| l.trim().strip_prefix("fake-prompt:"))?
+                .trim();
+            (!cmd.is_empty()).then_some(squash(cmd))
+        }
+        "cline" => {
+            let lines: Vec<&str> = screen.lines().collect();
+            let start = crate::runners::prompt::phrase_line(&lines, "Cline needs permission")?;
+            let end = lines[start..]
+                .iter()
+                .position(|l| l.trim_start().starts_with("[y]"))
+                .map_or(lines.len(), |i| start + i);
+            let body = &lines[start + 1..end];
+            let cmd_start = body.iter().position(|l| l.trim_start().starts_with("$ "))?;
+            let joined = body[cmd_start..]
+                .iter()
+                .map(|l| l.trim())
+                .filter(|l| !l.is_empty())
+                .collect::<Vec<_>>()
+                .join(" ");
+            let cmd = joined.strip_prefix('$')?.trim();
+            (!cmd.is_empty()).then_some(squash(cmd))
+        }
+        "codex" => {
+            let detail = crate::runners::prompt_detail("codex", screen)?;
+            let (_, after) = detail.split_once('`')?;
+            let (cmd, _) = after.rsplit_once('`')?;
+            let cmd = squash(cmd);
+            (!cmd.is_empty()).then_some(cmd)
+        }
+        "agy" => {
+            let lines: Vec<&str> = screen.lines().collect();
+            let start =
+                crate::runners::prompt::phrase_line(&lines, "Requesting permission for:")?;
+            let end = lines[start + 1..]
+                .iter()
+                .position(|l| {
+                    let t = l.trim_start();
+                    t.starts_with("1.")
+                        || t.starts_with("> 1.")
+                        || t.starts_with("❯ 1.")
+                        || t == "Run this command?"
+                })
+                .map_or(lines.len(), |i| start + 1 + i);
+            let cmd = squash(&lines[start + 1..end].join("\n"));
+            (!cmd.is_empty()).then_some(cmd)
+        }
+        _ => None,
+    }
+}
+
 /// Whether a prompt's visible command is the same command the hook
-/// request named. Any mismatch — or a screen that names no command —
-/// stops auto-answering.
+/// request named. Uses structured command extraction inside the active
+/// prompt block so a compound command (`cargo test && rm -rf ~`) or
+/// prior scrollback can never match a shorter prefix command.
 pub(crate) fn screen_matches(runner: &str, screen: &str, command: &str) -> bool {
-    let Some(block) = crate::permit::prompt_block(runner, screen) else {
+    if crate::permit::prompt_block(runner, screen).is_none() {
         return false;
-    };
-    let block = format!(" {} ", squash(&block));
-    let command = format!(" {} ", squash(command));
-    block.contains(&command)
+    }
+    let want = squash(command);
+    if want.is_empty() {
+        return false;
+    }
+    prompt_command(runner, screen).is_some_and(|shown| squash(&shown) == want)
+}
+
+/// Build a full [`crate::guard::StudioGuardInfo`] for `role` from reduced studio
+/// state so `permit_auto` and `permit_cmd` enforce `work_area`, `readonly`,
+/// `audit_tasks`, `pending_supervision_tasks`, `permit_roots`, and `readonly_roots`
+/// identically to the live guard.
+pub(crate) fn role_guard_info(
+    state: &StudioState,
+    role: &str,
+    studio_dir: Option<&Path>,
+    env: &crate::cli::Env,
+) -> Option<crate::guard::StudioGuardInfo> {
+    let studio = state.studio.as_ref()?;
+    let resolved_dir: Option<PathBuf> = studio_dir
+        .map(Path::to_path_buf)
+        .or_else(|| studio.worker_dir.as_deref().map(PathBuf::from))
+        .or_else(|| {
+            let name = env
+                .get("BACKLOT_STUDIO")
+                .map(str::trim)
+                .filter(|s| !s.is_empty())?;
+            let candidate =
+                crate::store::studio_dir(&crate::store::root_dir(&env.vars), name);
+            candidate.join("events.jsonl").is_file().then_some(candidate)
+        });
+    let repo_root = PathBuf::from(&studio.repo);
+    let work_area = resolved_dir
+        .as_deref()
+        .map(|dir| crate::workareas::role_dir(dir, &studio.repo, role, studio.no_git))
+        .unwrap_or_else(|| repo_root.clone());
+    let role_dir = resolved_dir
+        .as_deref()
+        .map(|dir| dir.join("roles").join(role));
+    let audit_tasks: std::collections::BTreeSet<String> = state
+        .tasks
+        .values()
+        .filter(|t| t.is_readonly_or_audit())
+        .map(|t| t.id.clone())
+        .collect();
+    let pending_supervision_tasks: std::collections::BTreeSet<String> = state
+        .tasks
+        .values()
+        .filter(|t| t.status == backlot_model::TaskStatus::PendingSupervision)
+        .map(|t| t.id.clone())
+        .collect();
+    let raw_actor = state.role_actor(role);
+    let is_audit = backlot_model::state::actor_task(role)
+        .is_some_and(|t| audit_tasks.contains(t));
+    let readonly = is_audit
+        || raw_actor
+            .as_ref()
+            .is_some_and(|a| a.permission_profile == "readonly");
+    let actor = (role != backlot_model::hollywood::HOLLYWOOD)
+        .then_some(raw_actor)
+        .flatten();
+    let role_verified = actor.is_some();
+    let key = role_key(state, role);
+    let grants = grants_for(state, &key);
+    let permit_roots = grants
+        .iter()
+        .filter(|p| p.kind == PermitKind::Path)
+        .map(|p| PathBuf::from(&p.rule))
+        .collect();
+    let readonly_roots =
+        crate::guard::sanitize_readonly_roots(&studio.readonly_roots, resolved_dir.as_deref(), env);
+    let remote_role_key = backlot_model::permit::resolve_role_key(state, role);
+    let remote_hosts = remote_role_key
+        .as_deref()
+        .filter(|k| *k != "hollywood")
+        .map(|k| backlot_model::permit::remote_hosts_for(state, k))
+        .unwrap_or_default();
+    Some(crate::guard::StudioGuardInfo {
+        policy: studio.push.clone(),
+        role_dir,
+        work_area: Some(work_area),
+        repo_root: Some(repo_root),
+        members: studio.members.clone(),
+        readonly,
+        studio: resolved_dir
+            .as_deref()
+            .and_then(|d| d.file_name())
+            .and_then(|n| n.to_str())
+            .map(str::to_string),
+        audit_tasks,
+        pending_supervision_tasks,
+        permit_roots,
+        readonly_roots,
+        verify_auto_allow: studio.verify_auto_allow,
+        snapshot_error: None,
+        remote_role_key,
+        remote_hosts,
+        remote_declined: std::collections::BTreeSet::new(),
+        shell_permits: Vec::new(),
+        declared_checks: Vec::new(),
+        runner: actor.map(|a| a.runner),
+        role: role_verified.then(|| role.to_string()),
+        is_audit,
+        role_verified,
+    })
 }
 
 fn fixed_covers(rule: &str) -> bool {
@@ -28,7 +262,8 @@ fn fixed_covers(rule: &str) -> bool {
 }
 
 /// Whether the complete command is provably read-only for this studio
-/// role. Guard classification runs first, exactly as grant coverage does.
+/// role. Guard classification runs first with the role's full context,
+/// exactly as grant coverage does.
 pub(crate) fn readonly_shell(
     state: &StudioState,
     role: &str,
@@ -43,9 +278,16 @@ pub(crate) fn readonly_shell(
     let Some(cwd) = cwd else {
         return false;
     };
-    let area = crate::workareas::role_dir(dir, &studio.repo, role, studio.no_git);
+    let Some(info) = role_guard_info(state, role, Some(dir), env) else {
+        return false;
+    };
+    let area = info
+        .work_area
+        .clone()
+        .unwrap_or_else(|| crate::workareas::role_dir(dir, &studio.repo, role, studio.no_git));
+    let ctx = crate::guard_git::GitContext::from_info(&info, &info.policy, cwd, env);
     if !matches!(
-        crate::guard_shell::classify_command_line(command, &studio.push, cwd, env),
+        crate::guard_shell::classify_command_line_with_ctx(command, &ctx).verdict,
         crate::guard_rules::GuardVerdict::Allow
     ) {
         return false;
@@ -88,24 +330,177 @@ pub(crate) fn covering_edit_grant(
     Some(vec![grant.id.clone()])
 }
 
-/// Whether the edit target is visible in the prompt screen. The exact
-/// canonical rule or the prompt's original spelling both count; a screen
-/// naming neither is never auto-answered.
-pub(crate) fn edit_screen_matches(screen: &str, original: &str, rule: &str) -> bool {
-    screen.contains(original) || screen.contains(rule)
+fn is_path_word_char(c: char) -> bool {
+    c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '/' | '\\' | '~')
 }
 
-/// Shell coverage against an explicit grant set and guard context — the
-/// shared core used by studio roles and Hollywood.
-pub(crate) fn covering_shell_grants_in(
+/// Match `needle` inside `haystack` on strict path boundaries so `/work/a`
+/// never matches `/work/a.env` or `/work/ab` and `a.rs` never matches
+/// `/etc/a.rs`.
+fn path_bounded_contains(haystack: &str, needle: &str) -> bool {
+    if needle.is_empty() {
+        return false;
+    }
+    let mut start = 0usize;
+    while let Some(rel) = haystack[start..].find(needle) {
+        let idx = start + rel;
+        let end = idx + needle.len();
+        let prev = haystack[..idx].chars().next_back();
+        let next = haystack[end..].chars().next();
+        let left_ok = prev.is_none_or(|c| !is_path_word_char(c) && c != '.');
+        let right_ok = match next {
+            None => true,
+            Some('.') => haystack[end + 1..]
+                .chars()
+                .next()
+                .is_none_or(|c| c.is_whitespace() || matches!(c, ')' | '"' | '\'' | '`' | '?')),
+            Some(c) => !is_path_word_char(c),
+        };
+        if left_ok && right_ok {
+            return true;
+        }
+        start = idx + needle.chars().next().map_or(1, char::len_utf8);
+    }
+    false
+}
+
+/// Isolate the active prompt region from `screen` for edit-target verification,
+/// dropping prior scrollback above the live divider rule and diff body lines.
+fn active_edit_region(screen: &str) -> String {
+    let lines: Vec<&str> = screen.lines().collect();
+    let region_lines: Vec<&str> = if let Some(rule) = lines
+        .iter()
+        .rposition(|l| crate::runners::work::is_full_width_rule(l))
+    {
+        lines[rule + 1..].to_vec()
+    } else if let Some(block) = [
+        "claude", "cursor", "cmd", "codex", "devin", "cline", "agy", "pi", "fake",
+    ]
+    .into_iter()
+    .find_map(|r| crate::permit::prompt_block(r, screen))
+    {
+        return block;
+    } else {
+        lines
+    };
+    region_lines
+        .into_iter()
+        .filter(|l| {
+            let t = l.trim_start();
+            !t.starts_with("+ ") && !t.starts_with("- ")
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// Extract the live file target from a Cursor approval picker, scanning only
+/// the `in <path>` line immediately above `→` and `Add <Verb>(<path>) to
+/// allowlist` options strictly below `→` (never diff preview lines).
+fn cursor_live_file_target(screen: &str) -> Option<&str> {
+    let lines: Vec<&str> = screen.lines().collect();
+    let start = lines
+        .iter()
+        .rposition(|l| crate::runners::work::is_full_width_rule(l))
+        .map_or(0, |i| i + 1);
+    let region = &lines[start..];
+    let cur = region
+        .iter()
+        .rposition(|l| l.trim_start().starts_with("→ "))?;
+    const FILE_QS: &[&str] = &[
+        "Write to this file?",
+        "Write this file?",
+        "Read this file?",
+        "Delete this file?",
+        "Proceed with this edit?",
+    ];
+    let q = region[..cur]
+        .iter()
+        .rposition(|l| FILE_QS.contains(&l.trim()))?;
+    if cur - q > 4 {
+        return None;
+    }
+    let mut in_path: Option<&str> = None;
+    for l in &region[q + 1..cur] {
+        let t = l.trim();
+        if t.is_empty() {
+            continue;
+        }
+        let p = t.strip_prefix("in ")?;
+        if in_path.is_some() {
+            return None;
+        }
+        in_path = Some(p);
+    }
+    let mut add_path: Option<&str> = None;
+    for l in &region[cur + 1..] {
+        let t = l.trim();
+        if t.is_empty()
+            || crate::runners::work::is_full_width_rule(l)
+            || t.starts_with("←/→")
+        {
+            break;
+        }
+        let Some(rest) = t.strip_prefix("Add ") else {
+            continue;
+        };
+        let Some(open) = rest.find('(') else {
+            continue;
+        };
+        if !matches!(&rest[..open], "Write" | "Read" | "Delete" | "Edit" | "File") {
+            continue;
+        }
+        let after = &rest[open + 1..];
+        let Some(close) = after.rfind(") to allowlist") else {
+            continue;
+        };
+        let tail = &after[close + ") to allowlist".len()..];
+        if !matches!(tail, "" | "?" | "? (tab)" | " (tab)") {
+            continue;
+        }
+        if add_path.is_some() {
+            return None;
+        }
+        add_path = Some(&after[..close]);
+    }
+    let truncated = |p: &str| p.is_empty() || p.contains("...") || p.contains('…');
+    match (add_path, in_path) {
+        (Some(a), Some(i)) if !truncated(a) => {
+            if truncated(i) {
+                let suffix = i.trim_start_matches("...").trim_start_matches('…');
+                (!suffix.is_empty() && a.ends_with(suffix)).then_some(a)
+            } else {
+                (a == i).then_some(a)
+            }
+        }
+        (Some(a), None) if !truncated(a) => Some(a),
+        (None, Some(i)) if !truncated(i) => Some(i),
+        _ => None,
+    }
+}
+
+/// Whether the edit target is visible in the active prompt block (never
+/// prior scrollback or diff preview lines, and matched on strict path
+/// boundaries).
+pub(crate) fn edit_screen_matches(screen: &str, original: &str, rule: &str) -> bool {
+    if original.is_empty() && rule.is_empty() {
+        return false;
+    }
+    if crate::runners::work::cursor_approval_picker(screen) {
+        return cursor_live_file_target(screen).is_some_and(|target| {
+            (!original.is_empty() && target == original) || (!rule.is_empty() && target == rule)
+        });
+    }
+    let region = active_edit_region(screen);
+    path_bounded_contains(&region, original) || path_bounded_contains(&region, rule)
+}
+
+fn covering_shell_grants_with_ctx(
     grants: &[&backlot_model::event::PermitRecord],
     command: &str,
-    policy: &backlot_model::push_policy::PushPolicy,
-    cwd: &Path,
-    env: &crate::cli::Env,
+    ctx: &crate::guard_git::GitContext<'_>,
 ) -> Option<Vec<String>> {
     if !matches!(
-        crate::guard_shell::classify_command_line(command, policy, cwd, env),
+        crate::guard_shell::classify_command_line_with_ctx(command, ctx).verdict,
         crate::guard_rules::GuardVerdict::Allow
     ) {
         return None;
@@ -135,6 +530,19 @@ pub(crate) fn covering_shell_grants_in(
         }
     }
     Some(used)
+}
+
+/// Shell coverage against an explicit grant set and guard context — the
+/// shared core used by studio roles and Hollywood.
+pub(crate) fn covering_shell_grants_in(
+    grants: &[&backlot_model::event::PermitRecord],
+    command: &str,
+    policy: &backlot_model::push_policy::PushPolicy,
+    cwd: &Path,
+    env: &crate::cli::Env,
+) -> Option<Vec<String>> {
+    let ctx = crate::guard_git::GitContext::bare(policy, cwd, env);
+    covering_shell_grants_with_ctx(grants, command, &ctx)
 }
 
 #[cfg_attr(not(test), allow(dead_code))]
@@ -304,6 +712,7 @@ pub(crate) fn covering_compound_shell_grants_in(
 ) -> Option<Vec<String>> {
     let parsed = crate::guard_shell_lex::split_shell_segments_checked(command).ok()?;
     if parsed.backgrounded
+        || parsed.has_group
         || !parsed.nested.is_empty()
         || !parsed.heredocs.is_empty()
         || parsed.segments.is_empty()
@@ -337,7 +746,10 @@ pub(crate) fn covering_compound_shell_grants_in(
         if segment_pinned_cargo_allows(&seg_line, &pinned_ctx, env) {
             continue;
         }
-        let seg_ids = covering_shell_grants_in(grants, &seg_line, policy, cwd, env)?;
+        let mut seg_ctx = crate::guard_git::GitContext::bare(policy, cwd, env);
+        seg_ctx.work_area = work_area;
+        seg_ctx.readonly = readonly || is_audit;
+        let seg_ids = covering_shell_grants_with_ctx(grants, &seg_line, &seg_ctx)?;
         for id in seg_ids {
             if !used.iter().any(|existing| existing == &id) {
                 used.push(id);
@@ -349,23 +761,23 @@ pub(crate) fn covering_compound_shell_grants_in(
 
 /// The active grant ids covering every segment of `command`, or `None`
 /// when the command is once-only, partly uncovered, or a guard would
-/// not plainly allow it. Fixed read-only rules need no grant id.
+/// not plainly allow it under the role's full `GitContext`. Fixed
+/// read-only rules need no grant id.
 pub(crate) fn covering_shell_grants(
     state: &StudioState,
     role: &str,
     command: &str,
     env: &crate::cli::Env,
 ) -> Option<Vec<String>> {
-    let studio = state.studio.as_ref()?;
+    let info = role_guard_info(state, role, None, env)?;
+    let cwd = info
+        .work_area
+        .as_deref()
+        .or(info.repo_root.as_deref())?;
+    let ctx = crate::guard_git::GitContext::from_info(&info, &info.policy, cwd, env);
     let key = role_key(state, role);
     let grants = grants_for(state, &key);
-    covering_shell_grants_in(
-        &grants,
-        command,
-        &studio.push,
-        std::path::Path::new(&studio.repo),
-        env,
-    )
+    covering_shell_grants_with_ctx(&grants, command, &ctx)
 }
 
 /// The runner allow key for an auto-answer, through the same caps table

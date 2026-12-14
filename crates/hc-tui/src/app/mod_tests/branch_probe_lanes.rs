@@ -157,7 +157,7 @@ async fn under_remote_the_home_folder_is_probed() {
     let sent = execs(&mut recorded);
     assert_eq!(sent.len(), 1, "{sent:?}");
     assert_eq!(sent[0]["on"], Value::Null);
-    assert_eq!(sent[0]["argv"][2], HOME);
+    assert_eq!(sent[0]["argv"][4], HOME);
     serve.abort();
 }
 

@@ -10,9 +10,9 @@ pub(super) enum ShortKind {
 
 pub(super) const TAR_SHORTS: &str = "tvzjJZafC";
 const JQ_SHORTS: &str = "nRscrjaSCMeVhfL";
-const RG_SHORTS: &str = "efgtTmABCjErdMzsFivxUPSawLubhnN0opqHIclV.";
-const GREP_SHORTS: &str = "efmdDBACEFGPivwxzsvVbnHhoqaIrRLlcTZU0123456789";
-const FD_SHORTS: &str = "etEdSjcoHIusigFalLp01qhV";
+const RG_SHORTS: &str = "efgtTmABCjErdMzsFivxUPSawubhnN0opqHIclV.";
+const GREP_SHORTS: &str = "efmdDBACEFGPivwxzsvVbnHhoqaIrLlcTZU0123456789";
+const FD_SHORTS: &str = "etEdSjcoHIusigFalp01qhV";
 
 const LS_SHORTS: &str = "ITwClxmD1ognNbQqcuBStvXULHGaAfdhkirRsFpZV";
 const CAT_SHORTS: &str = "AbeEnstTuvhV";

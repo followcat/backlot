@@ -887,3 +887,25 @@ fn producer_and_writer_edit_only_their_private_dirs() {
         }
     }
 }
+
+#[test]
+fn h01_and_h12_hole3_blocks_hollywood_design_declare_plus_and_clustered_compgen() {
+    let dir = tmp("hole3-batch5");
+    for cmd in [
+        "backlot hollywood switch",
+        "backlot hollywood setup",
+        "backlot design sign",
+        "declare +x",
+        "typeset +x",
+        "declare +a",
+        "declare +r",
+        "declare +x FOO",
+        "compgen -aAexport",
+        "compgen -aAvariable",
+        "compgen -aA export",
+        "compgen -eAalias",
+    ] {
+        let (cancel, msg, _) = run_as(&dir, "actor-t1-c1", &commands(&[cmd]));
+        assert!(cancel, "hole3 must cancel `{cmd}` (msg={msg})");
+    }
+}

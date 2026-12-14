@@ -22,29 +22,38 @@ impl App {
         let machines = self.panel_summaries();
         let found = crate::panel::data::studio(&machines, studio)
             .and_then(|s| s.studio.roles.iter().find(|r| r.role == role));
+        let Some(r) = found else {
+            self.show_notice(
+                "Prompt already cleared",
+                &format!("{role} has no open prompt"),
+            );
+            return;
+        };
         // A runner that cannot answer sends nothing: the key records no
         // decision and the row already says to answer in the terminal.
-        if found.is_some_and(|r| !r.can_answer_prompt) {
+        if !r.can_answer_prompt {
             return;
         }
-        let owned = found.is_some_and(|r| r.attention_user);
-        if owned {
-            let detail = found.and_then(|r| {
-                r.attention_target
-                    .as_deref()
-                    .or(r.attention_detail.as_deref())
-            });
-            self.approval_open_studio(
-                studio,
-                role,
-                found.map(|r| r.name.as_str()).unwrap_or(role),
-                detail,
-                !allow,
-            );
-        } else {
+        let user_prompt = r.state == "live"
+            && (r.attention_user
+                || (crate::studio::glyphs::Person::of(r)
+                    == crate::studio::glyphs::Person::UserPrompt
+                    && r.attention_seq.is_some()));
+        if user_prompt {
+            let detail = r
+                .attention_target
+                .as_deref()
+                .or(r.attention_detail.as_deref());
+            self.approval_open_studio(studio, role, &r.name, detail, !allow);
+        } else if crate::studio::is_dir_prompt(r) {
             self.studio_dialog = Some(crate::studio_dialog::StudioDialog::dir_override(
                 studio, role, allow,
             ));
+        } else {
+            self.show_notice(
+                "Prompt already cleared",
+                &format!("{} has no open prompt", r.name),
+            );
         }
     }
 
@@ -303,7 +312,9 @@ impl App {
             (Some(Target::Role(studio, role)), KeyCode::Char('p')) => {
                 self.hollywood_peek(&studio, &role);
             }
-            (Some(Target::Role(studio, role)), KeyCode::Char('r')) => {
+            (Some(Target::Role(studio, role)), KeyCode::Char('r'))
+                if self.ask_target(&studio, &role).is_some() =>
+            {
                 self.hollywood_reply(&studio, &role, crate::hollywood::ReplyTargetKind::Ask);
             }
             (Some(Target::Role(studio, role)), KeyCode::Char('x')) => {

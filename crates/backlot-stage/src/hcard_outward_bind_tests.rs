@@ -362,3 +362,113 @@ fn gh_pr_create_without_a_repo_flag_binds_to_the_live_remote() {
     let err = execution_drift(&argv, &approved, &repo, &ctx).unwrap_err();
     assert!(err.contains("remote moved"), "{err}");
 }
+
+#[test]
+fn c14_gh_pr_create_without_repo_flag_follows_gh_precedence_and_fails_closed() {
+    let dir = TestDir::new("backlot-bind-c14-gh-prec");
+    let a = bare(dir.path(), "a.git");
+    let b = bare(dir.path(), "b.git");
+    let repo = repo_with_remote(dir.path(), &a);
+    let a_url = a.to_string_lossy().into_owned();
+    let b_url = b.to_string_lossy().into_owned();
+    let env = Env::default();
+    let policy = policy(&a_url);
+    let ctx = GitContext::bare(&policy, &repo, &env);
+    let argv = sv(&["gh", "pr", "create", "--title", "x"]);
+
+    assert_eq!(execution_drift(&argv, &a_url, &repo, &ctx), Ok(()));
+
+    // Adding an `upstream` remote pointing elsewhere changes what `gh` targets
+    // even when `origin` still points at the approved repo.
+    git(&repo, &["remote", "add", "upstream", &b_url]);
+    let err = execution_drift(&argv, &a_url, &repo, &ctx).unwrap_err();
+    assert!(err.contains("b.git"), "{err}");
+
+    // Marking `upstream` as `gh-resolved=other` and `origin` as `base` restores it.
+    git(&repo, &["config", "remote.upstream.gh-resolved", "other"]);
+    git(&repo, &["config", "remote.origin.gh-resolved", "base"]);
+    assert_eq!(execution_drift(&argv, &a_url, &repo, &ctx), Ok(()));
+
+    // A non-matching remote marked `gh-resolved=base` creates ambiguity -> fails closed.
+    git(&repo, &["remote", "add", "zzz", &b_url]);
+    git(&repo, &["config", "remote.zzz.gh-resolved", "base"]);
+    let err = execution_drift(&argv, &a_url, &repo, &ctx).unwrap_err();
+    assert!(err.contains("gh-resolved"), "{err}");
+
+    // Arbitrary `gh-resolved` value (e.g. `evil/repo`) fails closed.
+    git(&repo, &["remote", "remove", "zzz"]);
+    git(&repo, &["remote", "remove", "upstream"]);
+    git(&repo, &["config", "remote.origin.gh-resolved", "evil/repo"]);
+    let err = execution_drift(&argv, &a_url, &repo, &ctx).unwrap_err();
+    assert!(err.contains("gh-resolved"), "{err}");
+}
+
+#[test]
+fn h16_gh_pr_create_refuses_cross_fork_head_and_repeated_head_or_base_flags() {
+    let dir = TestDir::new("backlot-bind-h16");
+    let repo = repo_with_remote(dir.path(), &bare(dir.path(), "a.git"));
+    let approved = "https://github.com/Acme/Shop.git";
+    git(&repo, &["remote", "set-url", "origin", approved]);
+    let policy = policy(approved);
+    let env = Env::default();
+    let ctx = GitContext::bare(&policy, &repo, &env);
+
+    // Cross-fork `-H`/`--head` in every pflag shape is refused.
+    for argv in [
+        sv(&["gh", "pr", "create", "-H", "attacker:feat", "-t", "x"]),
+        sv(&["gh", "pr", "create", "-Hattacker:feat", "-t", "x"]),
+        sv(&["gh", "pr", "create", "-H=attacker:feat", "-t", "x"]),
+        sv(&["gh", "pr", "create", "-dHattacker:feat", "-t", "x"]),
+        sv(&["gh", "pr", "create", "--head=attacker:feat", "-t", "x"]),
+        sv(&["gh", "pr", "create", "-H", "a", "-H", "b", "-t", "x"]),
+        sv(&["gh", "pr", "create", "-B", "main", "-B", "dev", "-t", "x"]),
+    ] {
+        assert!(
+            execution_drift(&argv, approved, &repo, &ctx).is_err(),
+            "expected refusal for {}",
+            argv.join(" ")
+        );
+    }
+
+    // Same-owner head (case-insensitive) and `--title -H` value are allowed.
+    for argv in [
+        sv(&["gh", "pr", "create", "-H", "acme:feat", "-t", "x"]),
+        sv(&["gh", "pr", "create", "-H", "ACME:feat", "-B", "main", "-t", "x"]),
+        sv(&["gh", "pr", "create", "--title", "-H", "--body", "ok"]),
+    ] {
+        assert_eq!(
+            execution_drift(&argv, approved, &repo, &ctx),
+            Ok(()),
+            "expected Ok for {}",
+            argv.join(" ")
+        );
+    }
+}
+
+#[test]
+fn m10_mixed_case_github_repo_comparisons_match() {
+    let dir = TestDir::new("backlot-bind-m10-case");
+    let repo = repo_with_remote(dir.path(), &bare(dir.path(), "a.git"));
+    let approved = "https://github.com/Acme/Shop.git";
+    git(&repo, &["remote", "set-url", "origin", approved]);
+    let policy = policy(approved);
+    let env = Env::default();
+    let ctx = GitContext::bare(&policy, &repo, &env);
+
+    for repo_flag in ["Acme/Shop", "acme/shop", "ACME/SHOP"] {
+        let argv = sv(&["gh", "pr", "create", "-R", repo_flag, "-t", "x"]);
+        assert_eq!(
+            execution_drift(&argv, approved, &repo, &ctx),
+            Ok(()),
+            "case-insensitive -R {repo_flag} must match {approved}"
+        );
+    }
+
+    // Changing only case on origin's GitHub URL does not cause false drift.
+    git(
+        &repo,
+        &["remote", "set-url", "origin", "https://github.com/acme/shop.git"],
+    );
+    let no_flag = sv(&["gh", "pr", "create", "-t", "x"]);
+    assert_eq!(execution_drift(&no_flag, approved, &repo, &ctx), Ok(()));
+}

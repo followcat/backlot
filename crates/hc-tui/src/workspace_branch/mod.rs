@@ -20,10 +20,13 @@ use std::time::{Duration, Instant};
 pub(crate) const FALLBACK: Duration = Duration::from_secs(60);
 
 /// The one command the probe ever runs: read-only, nothing written to the
-/// checkout. It prints the checkout's top folder and the branch (`HEAD`
-/// when detached).
+/// checkout. Runs under `LC_ALL=C` so git's "not a git repository" stderr is
+/// never localized into a string `parse` treats as a transient error. It prints
+/// the checkout's top folder and the branch (`HEAD` when detached).
 pub(crate) fn argv(cwd: &str) -> Vec<String> {
     [
+        "env",
+        "LC_ALL=C",
         "git",
         "-C",
         cwd,
@@ -50,6 +53,9 @@ pub(crate) fn folder(term: &Terminal) -> Option<&str> {
 /// branch for a local terminal there (`folder_info`), so a home kept
 /// under Git (dotfiles) does not label every new shell with its branch.
 pub(crate) fn at_home(cwd: &str, home: &str) -> bool {
+    if cwd.is_empty() || home.is_empty() {
+        return false;
+    }
     cwd.trim_end_matches('/') == home.trim_end_matches('/')
 }
 

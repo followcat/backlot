@@ -376,6 +376,134 @@ pub(crate) fn check_path(
     check_resolved(&resolved, roots)
 }
 
+/// Lexically fold `.` and `..` without consulting the filesystem, matching
+/// POSIX `cd -L` logical pathname normalization.
+fn lexical_normalize(path: &Path) -> PathBuf {
+    let mut out = PathBuf::new();
+    for comp in path.components() {
+        match comp {
+            Component::Prefix(p) => out.push(p.as_os_str()),
+            Component::RootDir => out.push(Component::RootDir.as_os_str()),
+            Component::CurDir => {}
+            Component::ParentDir => {
+                if !matches!(out.components().next_back(), Some(Component::RootDir)) {
+                    out.pop();
+                }
+            }
+            Component::Normal(part) => out.push(part),
+        }
+    }
+    if out.as_os_str().is_empty() {
+        PathBuf::from("/")
+    } else {
+        out
+    }
+}
+
+/// Ensure walking `tail` from `base` traverses no symlink component.
+fn check_no_symlink_components(base: &Path, tail: &Path) -> Result<(), &'static str> {
+    let mut cur = base.to_path_buf();
+    for comp in tail.components() {
+        match comp {
+            Component::RootDir | Component::Prefix(_) | Component::CurDir => {}
+            Component::ParentDir => {
+                cur.pop();
+            }
+            Component::Normal(part) => {
+                cur.push(part);
+                match std::fs::symlink_metadata(&cur) {
+                    Ok(meta) if meta.file_type().is_symlink() => {
+                        return Err("cd cannot traverse a symlink");
+                    }
+                    Ok(_) => {}
+                    Err(err)
+                        if matches!(
+                            err.kind(),
+                            std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+                        ) => {}
+                    Err(_) => return Err("cd path metadata cannot be checked"),
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Resolve a `cd` target checking both POSIX logical (`cd -L`) and physical
+/// canonical semantics, rejecting symlink traversal or any divergence between
+/// logical and physical targets.
+pub(crate) fn resolve_cd_path(
+    target: &str,
+    cwd: &Path,
+    roots: &[PathBuf],
+    home: Option<&Path>,
+) -> Result<PathBuf, &'static str> {
+    check_path(target, cwd, roots, home)?;
+    let raw = expand_tilde(target, home)?;
+    let raw_joined = if raw.is_absolute() {
+        raw.clone()
+    } else {
+        cwd.join(&raw)
+    };
+    if !raw_joined.is_absolute() {
+        return Err("a relative cd target cannot be checked");
+    }
+    let physical = resolve_path(&raw_joined)?;
+    check_cwd(&physical, roots)?;
+
+    let logical_raw = lexical_normalize(&raw_joined);
+    let logical_raw_phys = resolve_path(&logical_raw)?;
+    check_cwd(&logical_raw_phys, roots)?;
+    if logical_raw_phys != physical {
+        return Err("cd logical target diverges from physical target");
+    }
+
+    if raw.is_absolute() {
+        let matched = roots.iter().find_map(|root| {
+            let root_norm = lexical_normalize(root);
+            let canon_root = canonical_root(root).ok()?;
+            if let Ok(tail) = logical_raw.strip_prefix(&canon_root) {
+                return Some((canon_root, tail.to_path_buf()));
+            }
+            if let Ok(tail) = logical_raw.strip_prefix(&root_norm) {
+                return Some((canon_root, tail.to_path_buf()));
+            }
+            None
+        });
+        let Some((canon_root, tail)) = matched else {
+            return Err("cd logical target is outside the role's roots");
+        };
+        check_no_symlink_components(&canon_root, &tail)?;
+        if canon_root.join(&tail) != physical {
+            return Err("cd logical target diverges from physical target");
+        }
+        let raw_matched = roots.iter().find_map(|root| {
+            let root_norm = lexical_normalize(root);
+            let canon_root = canonical_root(root).ok()?;
+            if let Ok(tail) = raw.strip_prefix(&canon_root) {
+                return Some((canon_root, tail.to_path_buf()));
+            }
+            if let Ok(tail) = raw.strip_prefix(&root_norm) {
+                return Some((canon_root, tail.to_path_buf()));
+            }
+            None
+        });
+        let Some((canon_root, raw_tail)) = raw_matched else {
+            return Err("cd target traverses outside the role's roots");
+        };
+        check_no_symlink_components(&canon_root, &raw_tail)?;
+    } else {
+        let phys_cwd = resolve_path(cwd)?;
+        check_no_symlink_components(&phys_cwd, &raw)?;
+        let logical_phys = lexical_normalize(&phys_cwd.join(&raw));
+        check_cwd(&logical_phys, roots)?;
+        if logical_phys != physical {
+            return Err("cd logical target diverges from physical target");
+        }
+    }
+    Ok(physical)
+}
+
 /// Whether a word is shaped like a path even in a position that may
 /// instead be a pattern, revision or operand.
 pub(crate) fn obvious_path(word: &str) -> bool {

@@ -23,7 +23,7 @@ pub(crate) fn role_cwd(cur: &Path, work_area: &Path) -> PathBuf {
     }
 }
 
-fn normalize_lexical(base: &Path, target: &Path) -> PathBuf {
+pub(crate) fn normalize_lexical(base: &Path, target: &Path) -> PathBuf {
     let abs = if target.is_absolute() {
         target.to_path_buf()
     } else {
@@ -62,8 +62,14 @@ pub(crate) fn resolve_request_cwd(
         })
         .unwrap_or_else(|| role_cwd.to_path_buf());
     let logical = normalize_lexical(role_cwd, &candidate);
-    let resolved = normalize_resolve(role_cwd, &logical);
-    let nwork = normalize_resolve(role_cwd, work_area);
+    let (resolved, nwork) = if has_git_override() {
+        (logical.clone(), normalize_lexical(role_cwd, work_area))
+    } else {
+        (
+            normalize_resolve(role_cwd, &logical),
+            normalize_resolve(role_cwd, work_area),
+        )
+    };
     if !path_inside(&resolved, &[nwork]) {
         return Err("outward cwd must stay inside the role work area".into());
     }
@@ -80,12 +86,133 @@ pub(crate) fn resolve_effective_cwd(
     effective: &Path,
     work_area: &Path,
 ) -> Result<PathBuf, String> {
-    let resolved = normalize_resolve(request_cwd, effective);
-    let nwork = normalize_resolve(request_cwd, work_area);
+    let (resolved, nwork) = if has_git_override() {
+        (
+            normalize_lexical(request_cwd, effective),
+            normalize_lexical(request_cwd, work_area),
+        )
+    } else {
+        (
+            normalize_resolve(request_cwd, effective),
+            normalize_resolve(request_cwd, work_area),
+        )
+    };
     if !path_inside(&resolved, &[nwork]) {
         return Err("outward target directory must stay inside the role work area".into());
     }
     Ok(resolved)
+}
+
+/// Refuse `git` global repository-relocation flags (`--git-dir`, `--work-tree`,
+/// `--bare`) on outward commands so inspection and execution always agree on
+/// the repository at the effective working directory.
+pub(crate) fn reject_git_repo_overrides(argv: &[String]) -> Result<(), String> {
+    let is_git = argv
+        .first()
+        .and_then(|a| Path::new(a).file_name())
+        .is_some_and(|n| n == "git");
+    if !is_git {
+        return Ok(());
+    }
+    let parsed = parse_git_invocation(&argv[1..]);
+    if !parsed.git_dir_flags.is_empty() {
+        return Err("outward git command cannot override --git-dir".into());
+    }
+    if !parsed.work_tree_flags.is_empty() {
+        return Err("outward git command cannot override --work-tree".into());
+    }
+    if parsed.bare_c_dirs.is_some() {
+        return Err("outward git command cannot use --bare".into());
+    }
+    Ok(())
+}
+
+fn remote_toplevel(dir: &Path, env: &Env, role_dir: Option<&Path>) -> Option<PathBuf> {
+    let (0, out, _) = run_real_git(&["rev-parse", "--show-toplevel"], dir, env, role_dir)? else {
+        return None;
+    };
+    let trimmed = out.trim();
+    let p = Path::new(trimmed);
+    if trimmed.is_empty() || !p.is_absolute() {
+        return None;
+    }
+    Some(normalize_lexical(p, p))
+}
+
+/// For machine studios (`has_git_override()`), verify canonical remote symlink
+/// containment via remote `git rev-parse --show-toplevel` instead of relying
+/// on hub-local `canonicalize()`.
+pub(crate) fn verify_remote_outward_containment(
+    cwd: &Path,
+    raw_eff: &Path,
+    work_area: &Path,
+    members: &[String],
+    env: &Env,
+    role_dir: Option<&Path>,
+) -> Result<(), String> {
+    if !has_git_override() {
+        return Ok(());
+    }
+    let norm_work = normalize_lexical(work_area, work_area);
+    let norm_cwd = normalize_lexical(work_area, cwd);
+    let norm_eff = normalize_lexical(cwd, raw_eff);
+    if !path_inside(&norm_cwd, std::slice::from_ref(&norm_work)) {
+        return Err("outward cwd outside role work area".into());
+    }
+    if !path_inside(&norm_eff, std::slice::from_ref(&norm_work)) {
+        return Err("outward target directory outside role work area".into());
+    }
+    let Some(eff_top) = remote_toplevel(raw_eff, env, role_dir) else {
+        return Err(format!(
+            "cannot resolve remote outward target directory '{}'",
+            raw_eff.display()
+        ));
+    };
+    if members.is_empty() {
+        let Some(work_top) = remote_toplevel(work_area, env, role_dir) else {
+            return Err(format!(
+                "cannot resolve remote role work area '{}'",
+                work_area.display()
+            ));
+        };
+        if !path_inside(&eff_top, std::slice::from_ref(&work_top)) {
+            return Err("outward target directory resolves outside the remote role work area".into());
+        }
+        if cwd != raw_eff {
+            let Some(cwd_top) = remote_toplevel(cwd, env, role_dir) else {
+                return Err(format!(
+                    "cannot resolve remote outward cwd '{}'",
+                    cwd.display()
+                ));
+            };
+            if !path_inside(&cwd_top, std::slice::from_ref(&work_top)) {
+                return Err("outward cwd resolves outside the remote role work area".into());
+            }
+        }
+        return Ok(());
+    }
+    let allowed_roots: Vec<PathBuf> = members
+        .iter()
+        .filter_map(|m| remote_toplevel(&work_area.join(member_leaf(m)), env, role_dir))
+        .collect();
+    if allowed_roots.is_empty() {
+        return Err("cannot resolve remote workspace members".into());
+    }
+    if !path_inside(&eff_top, &allowed_roots) {
+        return Err("outward target directory resolves outside the remote role work area".into());
+    }
+    if cwd != raw_eff && norm_cwd != norm_work {
+        let Some(cwd_top) = remote_toplevel(cwd, env, role_dir) else {
+            return Err(format!(
+                "cannot resolve remote outward cwd '{}'",
+                cwd.display()
+            ));
+        };
+        if !path_inside(&cwd_top, &allowed_roots) {
+            return Err("outward cwd resolves outside the remote role work area".into());
+        }
+    }
+    Ok(())
 }
 
 /// The directory the recorded argv itself selects: `git -C` flags apply in
@@ -193,3 +320,63 @@ fn looks_missing(stderr: &str) -> bool {
 #[cfg(test)]
 #[path = "hcard_outward_cwd_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+mod review_tests {
+    use std::path::Path;
+    use std::sync::Arc;
+
+    use crate::cli::Env;
+    use crate::guard_git_env::{GitExecFn, with_git_override};
+
+    use super::{reject_git_repo_overrides, verify_remote_outward_containment};
+
+    fn sv(items: &[&str]) -> Vec<String> {
+        items.iter().map(|s| (*s).to_string()).collect()
+    }
+
+    #[test]
+    fn c12_rejects_git_dir_work_tree_and_bare_overrides() {
+        assert!(reject_git_repo_overrides(&sv(&["git", "push", "origin", "main"])).is_ok());
+        assert!(reject_git_repo_overrides(&sv(&["gh", "pr", "create"])).is_ok());
+        for bad in [
+            sv(&["git", "--git-dir=./sub/.git", "push", "origin", "main"]),
+            sv(&["git", "--git-dir", "./sub/.git", "push", "origin", "main"]),
+            sv(&["git", "--work-tree=./sub", "push", "origin", "main"]),
+            sv(&["git", "--bare", "push", "origin", "main"]),
+        ] {
+            assert!(reject_git_repo_overrides(&bad).is_err(), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn m12_remote_containment_catches_remote_symlink_escape() {
+        let env = Env::default();
+        let work = Path::new("/remote-only-host/work/t1");
+        let escape = Path::new("/remote-only-host/work/t1/evil_link");
+        let valid_sub = Path::new("/remote-only-host/work/t1/crates/app");
+        let runner: Arc<GitExecFn> = Arc::new(|args: &[&str], cwd: &Path| {
+            if args == ["rev-parse", "--show-toplevel"] {
+                if cwd.to_string_lossy().contains("evil_link") {
+                    return Some((0, "/outside/evil-repo\n".into(), String::new()));
+                }
+                return Some((0, "/real/remote-only-host/work/t1\n".into(), String::new()));
+            }
+            None
+        });
+        with_git_override(runner, || {
+            assert!(
+                verify_remote_outward_containment(work, valid_sub, work, &[], &env, None).is_ok()
+            );
+            let err = verify_remote_outward_containment(work, escape, work, &[], &env, None)
+                .unwrap_err();
+            assert!(err.contains("outside the remote role work area"), "{err}");
+            let err_cwd = verify_remote_outward_containment(escape, work, work, &[], &env, None)
+                .unwrap_err();
+            assert!(
+                err_cwd.contains("outside the remote role work area"),
+                "{err_cwd}"
+            );
+        });
+    }
+}

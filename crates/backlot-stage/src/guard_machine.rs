@@ -270,7 +270,8 @@ pub(crate) fn load_machine_guard_info(env: &Env, role_dir: Option<PathBuf>) -> S
     let role_verified = work_area.is_some()
         && role_dir.is_some()
         && !role.is_empty()
-        && role != backlot_model::hollywood::HOLLYWOOD;
+        && role != backlot_model::hollywood::HOLLYWOOD
+        && snap.role_runners.contains_key(role);
     let runner = role_verified
         .then(|| snap.role_runners.get(role).cloned())
         .flatten();

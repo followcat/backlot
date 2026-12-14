@@ -231,3 +231,120 @@ fn a_queued_message_keeps_targeting_the_roles_terminal() {
         "the queued message addresses the role, and this is its terminal"
     );
 }
+
+/// H-19 regression: recasting a parked or held/reopened role must start fresh
+/// under the new runner identity instead of resuming the old runner's session.
+#[test]
+fn parked_or_held_role_recast_never_resumes_old_session() {
+    // 1. Parked -> Recast -> Unpark: must start fresh (`resume: None`).
+    let mut events = vec![ev(1, "user", studio_kind()), started(2, "director")];
+    events.push(ev(
+        3,
+        "user",
+        EventKind::StudioParked {
+            quiet_since_ms: None,
+            reason: Some("idle".into()),
+        },
+    ));
+    events.push(ev(
+        4,
+        "stage",
+        EventKind::RoleClosed {
+            role: "director".into(),
+            reason: Some(PARKED.into()),
+        },
+    ));
+    events.push(recast(5, "director"));
+    events.push(ev(
+        6,
+        "user",
+        EventKind::StudioUnparked {
+            cause: "manual".into(),
+            reason: Some("back".into()),
+        },
+    ));
+    let actions = reconcile(STUDIO, &replay(&events), &live(&[]), NOW);
+    let start = actions
+        .iter()
+        .find_map(|a| match a {
+            Action::Start(s) if s.role == "director" => Some(s),
+            _ => None,
+        })
+        .expect("unparked recast director starts");
+    assert_eq!(start.actor, newer("d"));
+    assert!(
+        start.resume.is_none(),
+        "recast of parked role must not resume old runner session: {start:?}"
+    );
+
+    // 2. Closed -> Reopen (held) -> Recast: must start fresh (`resume: None`).
+    let mut events = vec![
+        ev(1, "user", studio_kind()),
+        started(2, "director"),
+        ev(
+            3,
+            "stage",
+            EventKind::RoleClosed {
+                role: "director".into(),
+                reason: Some("no longer desired".into()),
+            },
+        ),
+        ev(
+            4,
+            "user",
+            EventKind::RoleReopen {
+                role: "director".into(),
+            },
+        ),
+        recast(5, "director"),
+    ];
+    let actions = reconcile(STUDIO, &replay(&events), &live(&[]), NOW);
+    let start = actions
+        .iter()
+        .find_map(|a| match a {
+            Action::Start(s) if s.role == "director" => Some(s),
+            _ => None,
+        })
+        .expect("reopened recast director starts");
+    assert_eq!(start.actor, newer("d"));
+    assert!(
+        start.resume.is_none(),
+        "recast of held/reopened role must not resume old runner session: {start:?}"
+    );
+
+    // 3. Live with pending (uncapped) restart + recast: recast wins unconditionally.
+    events.clear();
+    let events = vec![
+        ev(1, "user", studio_kind()),
+        started(2, "director"),
+        ev(
+            3,
+            "user",
+            EventKind::RoleRestart {
+                role: "director".into(),
+                fresh: false,
+                reason: None,
+            },
+        ),
+        recast(4, "director"),
+    ];
+    let state = replay(&events);
+    assert!(
+        state.roles["director"].restart.is_none(),
+        "RoleRecast clears any pending restart on the old identity"
+    );
+    let actions = reconcile(
+        STUDIO,
+        &state,
+        &live(&[("bl-acme-shop-director", "t7")]),
+        NOW,
+    );
+    assert!(
+        actions.iter().any(|a| matches!(
+            a,
+            Action::Stop { role, reason, close: true, .. }
+            if role == "director" && reason == "recast"
+        )),
+        "recast must stop with reason 'recast', not 'restarted': {actions:?}"
+    );
+}

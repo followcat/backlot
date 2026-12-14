@@ -31,6 +31,20 @@ pub(crate) fn classify_push(
         rule: with_alias(rule, via_alias),
     };
 
+    if !parsed.git_dir_flags.is_empty() {
+        return refuse("git dir override on push (--git-dir)".into());
+    }
+    if !parsed.work_tree_flags.is_empty() {
+        return refuse("git work-tree override on push (--work-tree)".into());
+    }
+    if parsed.bare_c_dirs.is_some() {
+        return refuse("git bare override on push (--bare)".into());
+    }
+    for var in ["GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR"] {
+        if ctx.env.get(var).is_some_and(|v| !v.trim().is_empty()) {
+            return refuse(format!("git repo override on push ({var})"));
+        }
+    }
     if let Err(rule) = verify_hook_integrity(eff_cwd, ctx.env, ctx.role_dir) {
         return refuse(rule);
     }
@@ -142,32 +156,23 @@ fn classify_refspec(
         return card(format!("glob refspec '{rs}'"));
     }
     if let Some((src, dst)) = rs.split_once(':') {
-        if dst.is_empty() {
+        if dst.is_empty() || dst.contains(':') {
             return card(format!("ambiguous ref '{rs}'"));
         }
-        if dst.starts_with("refs/tags/") {
+        let is_tag = is_local_tag(src, eff_cwd, ctx)
+            || src.starts_with("tags/")
+            || dst.starts_with("refs/tags/")
+            || dst.starts_with("tags/");
+        if is_tag && !dst.starts_with("refs/heads/") && !dst.starts_with("heads/") {
             return if ctx.policy.protect_tags {
                 card("tag push".into())
             } else {
                 GuardVerdict::Allow
             };
         }
-        if let Some(branch) = dst.strip_prefix("refs/heads/") {
-            return check_branch_protection(branch, remote, eff_cwd, ctx, card);
-        }
-        if dst.starts_with("refs/") {
-            return card(format!("non-branch ref '{dst}'"));
-        }
-        if is_local_tag(src, eff_cwd, ctx) {
-            return if ctx.policy.protect_tags {
-                card("tag push".into())
-            } else {
-                GuardVerdict::Allow
-            };
-        }
-        return check_branch_protection(dst, remote, eff_cwd, ctx, card);
+        return check_target_ref(dst, false, remote, eff_cwd, ctx, card);
     }
-    if rs == "HEAD" {
+    if rs == "HEAD" || rs == "@" {
         let Some(cur) = cur_branch else {
             return card("detached HEAD push".into());
         };
@@ -179,18 +184,8 @@ fn classify_refspec(
         };
         return check_target_ref(&dst, false, remote, eff_cwd, ctx, card);
     }
-    if is_local_tag(rs, eff_cwd, ctx) {
-        return if ctx.policy.protect_tags {
-            card("tag push".into())
-        } else {
-            GuardVerdict::Allow
-        };
-    }
-    if rs.starts_with("refs/") && !rs.starts_with("refs/heads/") {
-        return card(format!("non-branch ref '{rs}'"));
-    }
-    let branch = rs.strip_prefix("refs/heads/").unwrap_or(rs);
-    check_branch_protection(branch, remote, eff_cwd, ctx, card)
+    let is_tag = is_local_tag(rs, eff_cwd, ctx) || rs.starts_with("tags/");
+    check_target_ref(rs, is_tag, remote, eff_cwd, ctx, card)
 }
 
 fn check_target_ref(
@@ -204,18 +199,38 @@ fn check_target_ref(
     if dst.contains('*') {
         return card(format!("glob refspec '{dst}'"));
     }
-    if is_tag || dst.starts_with("refs/tags/") {
+    if dst.is_empty()
+        || dst.starts_with('/')
+        || dst.contains("..")
+        || dst.contains("@{")
+        || dst.contains('^')
+        || dst.contains('~')
+    {
+        return card(format!("ambiguous ref '{dst}'"));
+    }
+    if is_tag || dst.starts_with("refs/tags/") || dst.starts_with("tags/") {
         return if ctx.policy.protect_tags {
             card("tag push".into())
         } else {
             GuardVerdict::Allow
         };
     }
-    if dst.starts_with("refs/") && !dst.starts_with("refs/heads/") {
+    if let Some(branch) = dst
+        .strip_prefix("refs/heads/")
+        .or_else(|| dst.strip_prefix("heads/"))
+    {
+        if branch.is_empty() {
+            return card(format!("ambiguous ref '{dst}'"));
+        }
+        return check_branch_protection(branch, remote, eff_cwd, ctx, card);
+    }
+    if dst.starts_with("refs/") || dst.starts_with("remotes/") {
         return card(format!("non-branch ref '{dst}'"));
     }
-    let branch = dst.strip_prefix("refs/heads/").unwrap_or(dst);
-    check_branch_protection(branch, remote, eff_cwd, ctx, card)
+    if dst == "HEAD" || dst == "@" {
+        return card(format!("ambiguous ref '{dst}'"));
+    }
+    check_branch_protection(dst, remote, eff_cwd, ctx, card)
 }
 
 fn check_branch_protection(
@@ -275,11 +290,14 @@ pub(crate) fn classify_pre_push(
     if let Some(err) = ctx.snapshot_error {
         return refuse(err.to_string());
     }
+    if ctx.readonly {
+        return refuse("readonly role cannot run git writes".into());
+    }
     if remote_url.is_empty() || !url_matches_policy(remote_url, ctx.cwd, ctx) {
         return card(format!("unrecorded remote URL '{remote_url}'"));
     }
 
-    let zero_oid = "0".repeat(40);
+    let is_zero_oid = |oid: &str| oid.len() >= 40 && oid.bytes().all(|b| b == b'0');
     let mut first_card: Option<GuardVerdict> = None;
 
     for line in stdin.lines().map(str::trim).filter(|l| !l.is_empty()) {
@@ -289,10 +307,10 @@ pub(crate) fn classify_pre_push(
         }
         let (_local_ref, local_oid, remote_ref, remote_oid) =
             (parts[0], parts[1], parts[2], parts[3]);
-        if local_oid == zero_oid {
+        if is_zero_oid(local_oid) {
             return refuse("remote delete".into());
         }
-        if remote_oid != zero_oid {
+        if !is_zero_oid(remote_oid) {
             let ok = run_real_git(
                 &["merge-base", "--is-ancestor", remote_oid, local_oid],
                 ctx.cwd,

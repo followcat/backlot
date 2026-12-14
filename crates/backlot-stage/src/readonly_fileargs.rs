@@ -14,26 +14,33 @@ pub(super) fn check_find(
     roots: &[PathBuf],
     home: Option<&Path>,
 ) -> Result<(), &'static str> {
-    if args
-        .iter()
-        .any(|a| a == "-fls" || a.starts_with("-files0-from") || a.starts_with("--files0-from"))
-    {
-        return Err("find option writes a file or reads indirect paths");
+    if args.iter().any(|a| {
+        a == "-fls"
+            || a == "-follow"
+            || a.starts_with("-files0-from")
+            || a.starts_with("--files0-from")
+    }) {
+        return Err("find option writes a file, follows symlinks, or reads indirect paths");
     }
     let mut paths = Vec::new();
     let mut i = 0;
     // GNU find's global options precede the path list.
     while i < args.len() {
         match args[i].as_str() {
-            "-H" | "-L" | "-P" => i += 1,
+            "-H" | "-P" => i += 1,
+            "-L" => return Err("find -L follows symlinks out of roots"),
             "-D" if i + 1 < args.len() => i += 2,
             "-D" => return Err("find -D requires a debug mode"),
             a if a.starts_with("-O") => i += 1,
             _ => break,
         }
     }
-    if args.get(i).map(String::as_str) == Some("--") {
+    let after_dd = args.get(i).map(String::as_str) == Some("--");
+    if after_dd {
         i += 1;
+        if args.get(i).is_some_and(|a| a.starts_with('-')) {
+            return Err("find path starting with '-' after -- is not read-only checkable");
+        }
     }
     while i < args.len()
         && !args[i].starts_with('-')
@@ -123,6 +130,9 @@ pub(super) fn check_pattern_reader(
     roots: &[PathBuf],
     home: Option<&Path>,
 ) -> Result<(), &'static str> {
+    if prog == "grep" && scan.has_flag("--dereference-recursive") {
+        return Err("grep --dereference-recursive follows symlinks out of roots");
+    }
     let effective_cwd = if prog == "fd" {
         fd_base_dir(&scan, cwd, roots, home)?
     } else {

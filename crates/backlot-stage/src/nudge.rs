@@ -109,16 +109,8 @@ fn verdict_task(step: &Step) -> Option<&str> {
 /// delivery or audit-verdict step gets the directive form — name the task,
 /// keep working until the closing verb lands, do not end the turn on a
 /// progress line, and a block goes to the task's reviewer.
-#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn nudge_body(state: &StudioState, step: &Step) -> String {
-    nudge_body_in(state, None, step)
-}
-
-/// [`nudge_body`] with the studio dir the `## Studio delta` footer reads
-/// its previous wake from (S7-4a); `None` keeps the footer's reduced-state
-/// fallback.
-pub(crate) fn nudge_body_in(state: &StudioState, dir: Option<&Path>, step: &Step) -> String {
-    crate::wake_digest::attach_to(state, dir, &step.owner, nudge_body_text(state, step))
+    nudge_body_text(state, step)
 }
 
 fn nudge_body_text(state: &StudioState, step: &Step) -> String {
@@ -159,16 +151,8 @@ fn reviewer_of<'a>(state: &'a StudioState, task: &str) -> &'a str {
 /// The second nudge body: the same step, said as a directive — keep
 /// working until the delivery lands, do not end the turn on a
 /// progress line, and a block goes to the task's reviewer by name.
-#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn nudge_body_second(state: &StudioState, step: &Step) -> String {
-    nudge_body_second_in(state, None, step)
-}
-
-/// [`nudge_body_second`] with the studio dir the `## Studio delta` footer
-/// reads its previous wake from (S7-4a); `None` keeps the reduced-state
-/// fallback.
-pub(crate) fn nudge_body_second_in(state: &StudioState, dir: Option<&Path>, step: &Step) -> String {
-    crate::wake_digest::attach_to(state, dir, &step.owner, nudge_body_second_text(state, step))
+    nudge_body_second_text(state, step)
 }
 
 fn nudge_body_second_text(state: &StudioState, step: &Step) -> String {
@@ -498,7 +482,7 @@ impl Stage {
                         std::fs::create_dir_all(parent)
                             .map_err(|e| Fail::refused(format!("nudge file: {e}")))?;
                     }
-                    std::fs::write(&path, nudge_body_in(state, Some(dir), &step))
+                    std::fs::write(&path, nudge_body(state, &step))
                         .map_err(|e| Fail::refused(format!("nudge file: {e}")))?;
                     record(
                         dir,
@@ -524,7 +508,7 @@ impl Stage {
                         std::fs::create_dir_all(parent)
                             .map_err(|e| Fail::refused(format!("nudge file: {e}")))?;
                     }
-                    std::fs::write(&path, nudge_body_second_in(state, Some(dir), &step))
+                    std::fs::write(&path, nudge_body_second(state, &step))
                         .map_err(|e| Fail::refused(format!("nudge file: {e}")))?;
                     record(
                         dir,

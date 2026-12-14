@@ -16,14 +16,23 @@ fn is_consult(m: &Message) -> bool {
     m.to == "supervisor" && m.purpose.as_deref() == Some("consult")
 }
 
-/// The newest consult queued before the current owed one — the thread's
-/// previous turn, answered or not.
-fn previous_consult(state: &StudioState, current_seq: u64) -> Option<&Message> {
+/// The newest consult actually delivered to the supervisor's closed
+/// session (at or before `closed_ms`), ignoring undelivered or dropped
+/// consults. Picking the latest delivered consult across all tasks also
+/// ensures an intervening delivered consult for another task (or a
+/// task-less role) breaks the thread instead of chaining past it.
+fn previous_consult(state: &StudioState, current_seq: u64, closed_ms: u64) -> Option<&Message> {
     state
         .messages
         .iter()
-        .rev()
-        .find(|m| m.seq < current_seq && is_consult(m))
+        .filter(|m| {
+            m.seq != current_seq
+                && is_consult(m)
+                && m.delivered
+                && !m.dropped
+                && m.delivered_ms.is_some_and(|d| d <= closed_ms)
+        })
+        .max_by_key(|m| (m.delivered_ms.unwrap_or(0), m.seq))
 }
 
 /// The resume a closed supervisor's consult start carries: its recorded
@@ -48,7 +57,7 @@ pub fn resume(
         return None;
     }
     let current = owed_consults(state).into_iter().next_back()?;
-    let previous = previous_consult(state, current.seq)?;
+    let previous = previous_consult(state, current.seq, recorded.since_ms)?;
     let task = actor_task(consult_target(current))?;
     if actor_task(consult_target(previous)) != Some(task) {
         return None;

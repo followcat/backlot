@@ -28,16 +28,15 @@ pub(super) fn script_writes_or_execs(script: &str) -> bool {
             return true;
         }
         if *c == '/' {
-            // Substitution exec flag: `s/a/b/e` or `s/a/b/ge`.
+            // Substitution exec flag: `s/a/b/e`, `s/a/b/Ie`, `s/a/b/00000001e`, `s/a/b/ge `.
             let run: String = chars
                 .iter()
                 .skip(idx + 1)
-                .take(8)
-                .take_while(|f| "gimnp0123456789e".contains(**f))
+                .take_while(|f| "giImMnp0123456789e \t".contains(**f))
                 .copied()
                 .collect();
             let after = chars.get(idx + 1 + run.len()).copied();
-            if run.contains('e') && after.is_none_or(|n| matches!(n, ';' | '\n' | '}')) {
+            if run.contains('e') && after.is_none_or(|n| matches!(n, ';' | '\n' | '}' | '#')) {
                 return true;
             }
         }
@@ -105,14 +104,14 @@ fn read_targets(script: &str) -> Option<Vec<String>> {
                     'a' | 'i' | 'c' => skip_line(&chars, &mut i),
                     's' => {
                         let delim = delimiter(&chars, &mut i)?;
-                        parse_field(&chars, &mut i, delim)?;
-                        parse_field(&chars, &mut i, delim)?;
-                        skip_flags(&chars, &mut i);
+                        parse_field(&chars, &mut i, delim, true)?;
+                        parse_field(&chars, &mut i, delim, false)?;
+                        parse_s_flags(&chars, &mut i)?;
                     }
                     'y' => {
                         let delim = delimiter(&chars, &mut i)?;
-                        parse_field(&chars, &mut i, delim)?;
-                        parse_field(&chars, &mut i, delim)?;
+                        parse_field(&chars, &mut i, delim, false)?;
+                        parse_field(&chars, &mut i, delim, false)?;
                     }
                     'b' | 't' | 'T' | ':' | 'v' => skip_argument(&chars, &mut i),
                     'q' | 'Q' | 'l' => skip_optional_number(&chars, &mut i),
@@ -158,10 +157,18 @@ fn skip_optional_number(chars: &[char], i: &mut usize) {
     }
 }
 
-fn skip_flags(chars: &[char], i: &mut usize) {
-    while chars.get(*i).is_some_and(|c| c.is_ascii_alphanumeric()) {
-        *i += 1;
+/// Strict allowlist for `s` substitution flags regardless of delimiter, flag
+/// count, or surrounding blanks. Rejects `e`, `w`, `W`, and any unknown flag.
+fn parse_s_flags(chars: &[char], i: &mut usize) -> Option<()> {
+    while let Some(&c) = chars.get(*i) {
+        match c {
+            ';' | '\n' | '}' | '#' => return Some(()),
+            ' ' | '\t' => *i += 1,
+            'g' | 'i' | 'I' | 'm' | 'M' | 'p' | '0'..='9' => *i += 1,
+            _ => return None,
+        }
     }
+    Some(())
 }
 
 /// `[address[,address]][!]` before a command. `None` when the shape cannot be
@@ -204,7 +211,7 @@ fn parse_address(chars: &[char], i: &mut usize) -> Option<()> {
         }
         '/' => {
             *i += 1;
-            parse_field(chars, i, '/')?;
+            parse_field(chars, i, '/', true)?;
         }
         '\\' => {
             *i += 1;
@@ -213,7 +220,7 @@ fn parse_address(chars: &[char], i: &mut usize) -> Option<()> {
                 return None;
             }
             *i += 1;
-            parse_field(chars, i, delim)?;
+            parse_field(chars, i, delim, true)?;
         }
         _ => return None,
     }
@@ -235,8 +242,51 @@ fn delimiter(chars: &[char], i: &mut usize) -> Option<char> {
     Some(delim)
 }
 
+/// Consume one POSIX regex bracket expression `[...]` starting at `[`.
+/// Handles leading `^`, leading `]` / `^]`, and `[:class:]` / `[.coll.]` /
+/// `[=equiv=]` sub-expressions. Backslash inside `[...]` fails closed because
+/// GNU and POSIX sed disagree on its escaping semantics.
+fn parse_bracket_expr(chars: &[char], i: &mut usize) -> Option<()> {
+    *i += 1; // consume opening '['
+    if chars.get(*i) == Some(&'^') {
+        *i += 1;
+    }
+    if chars.get(*i) == Some(&']') {
+        *i += 1;
+    }
+    loop {
+        let &c = chars.get(*i)?;
+        if matches!(c, '\n' | '\\') {
+            return None;
+        }
+        if c == '['
+            && let Some(&tag) = chars.get(*i + 1)
+            && matches!(tag, ':' | '.' | '=')
+        {
+            *i += 2;
+            loop {
+                let &inner = chars.get(*i)?;
+                if matches!(inner, '\n' | '\\') {
+                    return None;
+                }
+                if inner == tag && chars.get(*i + 1) == Some(&']') {
+                    *i += 2;
+                    break;
+                }
+                *i += 1;
+            }
+            continue;
+        }
+        if c == ']' {
+            *i += 1;
+            return Some(());
+        }
+        *i += 1;
+    }
+}
+
 /// Consume one `s`/`y`/address field through its closing (unescaped) delimiter.
-fn parse_field(chars: &[char], i: &mut usize, delim: char) -> Option<()> {
+fn parse_field(chars: &[char], i: &mut usize, delim: char, is_regex: bool) -> Option<()> {
     let mut escaped = false;
     loop {
         let &c = chars.get(*i)?;
@@ -253,6 +303,10 @@ fn parse_field(chars: &[char], i: &mut usize, delim: char) -> Option<()> {
         if c == delim {
             *i += 1;
             return Some(());
+        }
+        if is_regex && c == '[' {
+            parse_bracket_expr(chars, i)?;
+            continue;
         }
         if c == '\n' {
             // A raw newline inside a field is not a shape this scanner proves.

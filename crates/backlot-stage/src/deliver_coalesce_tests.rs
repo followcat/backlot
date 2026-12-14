@@ -1293,3 +1293,365 @@ async fn tick_clears_coalesce_deadline_when_ledger_disappears_during_deliver() {
         "tick_at must drop deadlines when events.jsonl disappears during deliver"
     );
 }
+
+/// M-19 regression: a pre-queued nudge (written by `nudge::nudge_body`, with no
+/// stale queue-time delta embedded) coalesced with a later notice gets ONE
+/// fresh send-time `## Studio delta` reflecting events that landed after the
+/// nudge was queued.
+#[tokio::test]
+async fn coalesced_nudge_gets_fresh_send_time_studio_delta() {
+    let dir = tmp("nudge-fresh-delta");
+    let started_ms = crate::live::now_ms();
+    studio(&dir);
+    started(&dir, "writer", started_ms);
+    store::append(&dir, |_, _| {
+        Ok::<_, std::convert::Infallible>(Pending {
+            event: NewEvent::new(
+                EventBy::role("producer"),
+                EventKind::ReqVersion {
+                    version: 1,
+                    file: "req/v1.md".into(),
+                    summary: "v1".into(),
+                },
+            ),
+            files: Vec::new(),
+        })
+    })
+    .unwrap();
+    // Queue a `plan` request and mark it delivered so the writer owes a plan
+    // step and the nudge referencing `plan_seq` is not dropped as stale.
+    let plan = store::append(&dir, |_, _| {
+        Ok::<_, std::convert::Infallible>(Pending {
+            event: NewEvent::new(
+                EventBy::role("producer"),
+                EventKind::MessageQueued {
+                    to: "writer".into(),
+                    file: None,
+                    purpose: Some("plan".into()),
+                    source_seq: None,
+                    about: None,
+                    for_role: None,
+                    prompt: None,
+                },
+            ),
+            files: Vec::new(),
+        })
+    })
+    .unwrap();
+    store::append(&dir, move |_, _| {
+        Ok::<_, std::convert::Infallible>(Pending {
+            event: NewEvent::new(
+                EventBy::role("stage"),
+                EventKind::MessageDelivered { target: plan.seq },
+            ),
+            files: Vec::new(),
+        })
+    })
+    .unwrap();
+    let state_at_nudge = store::load_state(&dir).unwrap();
+    let step = backlot_model::steps::Step {
+        key: plan.seq,
+        owner: "writer".into(),
+        label: "plan".into(),
+        command: "backlot plan publish".into(),
+        since_ms: started_ms,
+    };
+    let nudge_text = crate::nudge::nudge_body(&state_at_nudge, &step);
+    assert!(!nudge_text.contains(HEADER_PREFIX), "{nudge_text}");
+    std::fs::create_dir_all(dir.join("messages")).unwrap();
+    std::fs::write(dir.join("messages/5-nudge.md"), &nudge_text).unwrap();
+    queue(
+        &dir,
+        "writer",
+        Some("messages/5-nudge.md"),
+        Some("nudge"),
+        started_ms,
+        Some(plan.seq),
+    );
+    // After the nudge is queued, a new task `t2` is created and another notice arrives.
+    store::append(&dir, |_, _| {
+        Ok::<_, std::convert::Infallible>(Pending {
+            event: NewEvent::new(
+                EventBy::role("director"),
+                backlot_model::testkit::task_created("t2", "new work", 1),
+            ),
+            files: Vec::new(),
+        })
+    })
+    .unwrap();
+    std::fs::write(dir.join("messages/7-extra.md"), "extra note\n").unwrap();
+    queue(
+        &dir,
+        "writer",
+        Some("messages/7-extra.md"),
+        None,
+        started_ms + 1_000,
+        None,
+    );
+
+    let fresh = store::load_state(&dir).unwrap();
+    let oldest = fresh
+        .messages
+        .iter()
+        .filter(|m| !m.delivered)
+        .map(|m| m.ts_ms)
+        .min()
+        .unwrap();
+    let (stage, sends) = stage_and_sends().await;
+    waiting(&stage, "writer", oldest);
+    let live = live_writer();
+    stage
+        .deliver("acme-shop", &dir, &fresh, &live, oldest + STAGE_COALESCE_MS)
+        .await
+        .unwrap();
+    settle_sends(&sends).await;
+
+    let top = fresh.messages.iter().map(|m| m.seq).max().unwrap();
+    let digest = std::fs::read_to_string(dir.join(format!("messages/digest-{top}.md"))).unwrap();
+    assert_eq!(digest.matches(HEADER_PREFIX).count(), 1, "{digest}");
+    assert!(
+        digest.contains("task t2"),
+        "fresh send-time delta must include events after nudge queue time: {digest}"
+    );
+}
+
+/// H-20 regression: when `collect_finished_deliveries` settles a delivery whose
+/// source attention is already resolved, `deliver` rebinds `state` to the
+/// post-settlement ledger so `stale::drop_reason` never tries to drop an
+/// already-delivered message (`Refusal::MessageDone`) and never re-sends it.
+#[tokio::test]
+async fn deliver_rebinds_state_after_collect_so_settled_stale_notice_does_not_fail() {
+    let dir = tmp("h20-collect-rebind");
+    let started_ms = crate::live::now_ms();
+    studio(&dir);
+    started(&dir, "director", started_ms);
+    // Raise and then clear an attention (so a notice referencing it is stale).
+    let attn = store::append(&dir, |_, _| {
+        Ok::<_, std::convert::Infallible>(Pending {
+            event: NewEvent::new(
+                EventBy::role("stage"),
+                EventKind::AttentionRaised {
+                    role: "producer".into(),
+                    reason: "stalled".into(),
+                    detail: "idle".into(),
+                    needs_user: false,
+                    account: None,
+                    reset_at_ms: None,
+                },
+            ),
+            files: Vec::new(),
+        })
+    })
+    .unwrap();
+    std::fs::create_dir_all(dir.join("messages")).unwrap();
+    std::fs::write(dir.join("messages/4-stalled.md"), "stalled\n").unwrap();
+    queue(
+        &dir,
+        "director",
+        Some("messages/4-stalled.md"),
+        None,
+        started_ms,
+        Some(attn.seq),
+    );
+    store::append(&dir, move |_, _| {
+        Ok::<_, std::convert::Infallible>(Pending {
+            event: NewEvent::new(
+                EventBy::role("stage"),
+                EventKind::AttentionCleared {
+                    target: attn.seq,
+                    reason: Some("resolved".into()),
+                },
+            ),
+            files: Vec::new(),
+        })
+    })
+    .unwrap();
+
+    let stale_snapshot = store::load_state(&dir).unwrap();
+    let msg_seq = stale_snapshot.messages.last().unwrap().seq;
+    let (stage, sends) = stage_and_sends().await;
+    waiting(&stage, "director", started_ms);
+    let live = vec![LiveTerminal {
+        name: crate::reconcile::terminal_name("acme-shop", "director").unwrap(),
+        address: "t1".into(),
+        ..Default::default()
+    }];
+    // Simulate a finished in-flight delivery for `msg_seq` ready to be collected.
+    let handle = tokio::spawn(async { Ok(json!({ "status": "working" })) });
+    tokio::task::yield_now().await;
+    while !handle.is_finished() {
+        tokio::time::sleep(std::time::Duration::from_millis(1)).await;
+    }
+    stage.sending.borrow_mut().insert(
+        ("acme-shop".into(), "director".into()),
+        crate::deliver::InFlight {
+            seqs: vec![msg_seq],
+            handle,
+        },
+    );
+
+    // Passing the pre-settlement `stale_snapshot`: before H-20, `deliver`
+    // collected `MessageDelivered(msg_seq)` and then tried to emit
+    // `MessageDropped(msg_seq)` against the stale snapshot -> `MessageDone`.
+    stage
+        .deliver(
+            "acme-shop",
+            &dir,
+            &stale_snapshot,
+            &live,
+            started_ms + STAGE_COALESCE_MS,
+        )
+        .await
+        .expect("deliver must not fail with Refusal::MessageDone after collecting");
+
+    let after = store::load_state(&dir).unwrap();
+    let m = after.messages.iter().find(|m| m.seq == msg_seq).unwrap();
+    assert!(m.delivered, "message must remain delivered");
+    assert!(!m.dropped, "delivered message must not be dropped");
+    assert!(sends.lock().unwrap().is_empty(), "must not re-send");
+}
+
+/// H-21 regression: when `reconcile` stops a live terminal (`Action::Stop`)
+/// during `studio_pass`, `deliver` in the same tick must not send queued mail
+/// to the stopped terminal.
+#[tokio::test]
+async fn studio_pass_does_not_deliver_to_terminal_stopped_in_same_tick() {
+    let root = tmp("h21-stop-no-deliver");
+    let sends = Arc::new(Mutex::new(Vec::<String>::new()));
+    let sends_srv = Arc::clone(&sends);
+    let (core_side, client_side) = tokio::io::duplex(64 * 1024);
+    tokio::spawn(async move {
+        let (read, mut write) = tokio::io::split(core_side);
+        let mut reader = Reader::new(read);
+        let hello = reader.read_line().await.unwrap().unwrap();
+        let req: Value = serde_json::from_slice(&hello).unwrap();
+        assert_eq!(req["method"], "hello");
+        write
+            .write_all(
+                serde_json::to_string(&json!({
+                    "jsonrpc": "2.0", "id": 0,
+                    "result": {
+                        "generation": 1, "version": "fake-core 0.0", "framed": true,
+                        "core": { "id": "core-fake-1", "name": "fake-core" },
+                        "methods": ["terminal.list", "terminal.send", "terminal.kill", "terminal.rm", "terminal.read", "doc.set"],
+                        "features": [],
+                    }
+                }))
+                .unwrap()
+                .as_bytes(),
+            )
+            .await
+            .unwrap();
+        write.write_all(b"\n").await.unwrap();
+        while let Ok(Some(frame)) = reader.read_frame().await {
+            if frame.channel != 0 || frame.kind != Kind::Data {
+                continue;
+            }
+            let req: Value = serde_json::from_slice(&frame.payload).unwrap();
+            let body = match req["method"].as_str().unwrap_or("") {
+                "terminal.send" => {
+                    sends_srv
+                        .lock()
+                        .unwrap()
+                        .push(req["params"]["text"].as_str().unwrap_or("").to_owned());
+                    json!({ "jsonrpc": "2.0", "id": req["id"], "result": { "status": "working" } })
+                }
+                "terminal.kill" | "terminal.rm" | "doc.set" => {
+                    json!({ "jsonrpc": "2.0", "id": req["id"], "result": {} })
+                }
+                "terminal.read" => {
+                    json!({ "jsonrpc": "2.0", "id": req["id"], "result": { "text": "", "complete": true, "how": "screen" } })
+                }
+                other => json!({
+                    "jsonrpc": "2.0", "id": req["id"],
+                    "error": { "code": -32000, "message": format!("{other} refused") }
+                }),
+            };
+            write
+                .write_all(&Frame::data(0, serde_json::to_vec(&body).unwrap()).encode())
+                .await
+                .unwrap();
+        }
+    });
+    let (read, write) = tokio::io::split(client_side);
+    let client = Client::open(Box::pin(read), Box::pin(write), None)
+        .await
+        .unwrap();
+    let mut stage = crate::daemon::Stage::for_test(client);
+    stage.base = root.to_path_buf();
+    stage.state_dir = root.to_string_lossy().into_owned();
+    let dir = store::studio_dir(&stage.base, "acme-shop");
+    let now = crate::live::now_ms();
+    studio(&dir);
+    started(&dir, "producer", now - 20_000);
+    started(&dir, "director", now - 20_000);
+    // Request a restart on `director` while a message is queued for it:
+    // `reconcile` emits `Action::Stop` for `director`, so `deliver` in the same
+    // tick must NOT send the queued message into the stopped terminal.
+    store::append(&dir, |_, _| {
+        Ok::<_, std::convert::Infallible>(Pending {
+            event: NewEvent::new(
+                EventBy::role("user"),
+                EventKind::RoleRestart {
+                    role: "director".into(),
+                    fresh: false,
+                    reason: Some("stuck".into()),
+                },
+            ),
+            files: Vec::new(),
+        })
+    })
+    .unwrap();
+    std::fs::create_dir_all(dir.join("messages")).unwrap();
+    std::fs::write(dir.join("messages/4-note.md"), "do not drop into dying pty\n").unwrap();
+    queue(
+        &dir,
+        "director",
+        Some("messages/4-note.md"),
+        None,
+        now - 10_000,
+        None,
+    );
+    waiting(&stage, "director", now - 10_000);
+    for role in ["producer", "director"] {
+        stage
+            .work_looked
+            .borrow_mut()
+            .insert(("acme-shop".into(), role.into()), now);
+    }
+
+    let make_term = |role: &str, addr: &str| {
+        let mut labels = std::collections::BTreeMap::new();
+        labels.insert("backlot.studio".into(), "acme-shop".into());
+        labels.insert("backlot.role".into(), role.into());
+        LiveTerminal {
+            name: crate::reconcile::terminal_name("acme-shop", role).unwrap(),
+            address: addr.into(),
+            labels,
+            ..Default::default()
+        }
+    };
+    let inv = crate::daemon::Inventory {
+        terms: vec![
+            make_term("producer", "t-prod"),
+            make_term("director", "t-dir"),
+        ],
+        finished: Vec::new(),
+        doing: std::collections::BTreeMap::new(),
+        machines: Vec::new(),
+    };
+
+    stage.tick_at(&inv, now).await.unwrap();
+    tokio::time::sleep(std::time::Duration::from_millis(30)).await;
+    assert!(
+        sends.lock().unwrap().is_empty(),
+        "must never deliver to a terminal stopped by reconcile in the same tick: {:?}",
+        sends.lock().unwrap()
+    );
+    let after = store::load_state(&dir).unwrap();
+    assert!(after.roles["director"].closed, "director must be closed");
+    assert!(
+        !after.messages.last().unwrap().delivered,
+        "message must remain undelivered instead of being lost to a dying terminal"
+    );
+}

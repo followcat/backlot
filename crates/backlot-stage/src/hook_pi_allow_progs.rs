@@ -12,9 +12,16 @@ pub(super) const ENV_SNIPPET_MARKERS: &[&str] = &[
     "os.environ",
     "os.getenv",
     "process.env",
+    "Deno.env",
+    "Bun.env",
     "ENV[",
     "ENV.",
     "%ENV",
+    "$ENV",
+    "$_ENV",
+    "$_SERVER",
+    "getenv",
+    "phpinfo",
     "/proc/",
 ];
 
@@ -74,11 +81,20 @@ fn explicit_paths(args: &[String], cwd: &Path, roots: &[PathBuf], ctx: &AllowCtx
             continue;
         }
         if let Some(cluster) = s.strip_prefix('-') {
-            // Attached values (`make -C<dir>`, `go -C<dir>`) name a
-            // directory the runner changes into; check it like a positional.
-            if let Some(off) = cluster.find('C') {
-                let value = &cluster[off + 1..];
-                if !value.is_empty() && explicit(value) && !inside_roots(value, cwd, roots, ctx) {
+            if let Some((_, value)) = cluster.split_once('=')
+                && explicit(value)
+                && !inside_roots(value, cwd, roots, ctx)
+            {
+                return false;
+            }
+            // Attached path-like values on any short flag (`git commit -q -F/etc/hostname`,
+            // `make -f/outside/Makefile`, `pytest -c/outside/pytest.ini`, `make -C<dir>`).
+            for (off, _) in cluster.char_indices().skip(1) {
+                if !cluster[..off].bytes().all(|b| b.is_ascii_alphanumeric()) {
+                    break;
+                }
+                let value = &cluster[off..];
+                if explicit(value) && !inside_roots(value, cwd, roots, ctx) {
                     return false;
                 }
             }
@@ -93,37 +109,6 @@ fn explicit_paths(args: &[String], cwd: &Path, roots: &[PathBuf], ctx: &AllowCtx
 
 pub(super) fn explicit_read_paths(args: &[String], cwd: &Path, ctx: &AllowCtx<'_>) -> bool {
     explicit_paths(args, cwd, &ctx.read_roots, ctx)
-}
-
-fn ps_exposes_env(args: &[String]) -> bool {
-    let mut expect_fmt = false;
-    for a in args {
-        let s = a.as_str();
-        if expect_fmt {
-            expect_fmt = false;
-            if s.to_ascii_lowercase().contains("env") {
-                return true;
-            }
-            continue;
-        }
-        if s == "--" {
-            break;
-        }
-        if matches!(s, "-o" | "--format" | "-O") {
-            expect_fmt = true;
-            continue;
-        }
-        if let Some((_, v)) = s.split_once('=')
-            && (s.starts_with("--format=") || s.starts_with("-o=") || s.starts_with("--sort="))
-            && v.to_ascii_lowercase().contains("env")
-        {
-            return true;
-        }
-        if !s.starts_with('-') && s.contains('e') {
-            return true;
-        }
-    }
-    false
 }
 
 fn check_git(args: &[String], cwd: &Path, ctx: &AllowCtx<'_>) -> bool {
@@ -167,20 +152,85 @@ pub(super) fn hardlink_requested(prog: &str, args: &[String]) -> bool {
     }
 }
 
-fn check_runner(prog: &str, args: &[String], cwd: &Path, ctx: &AllowCtx<'_>) -> bool {
-    if prog == "uv"
-        && args
-            .first()
-            .is_some_and(|a| matches!(a.as_str(), "tool" | "run"))
-    {
-        return false;
+/// Scan past optional `+toolchain` and global flags to find the `cargo`
+/// subcommand. Returns `Err(())` on `--config` overrides.
+fn cargo_subcommand(args: &[String]) -> Result<Option<&str>, ()> {
+    let mut i = usize::from(args.first().is_some_and(|a| a.starts_with('+')));
+    while let Some(a) = args.get(i).map(String::as_str) {
+        if a == "--" {
+            return Ok(None);
+        }
+        if a == "--config" || a.starts_with("--config=") {
+            return Err(());
+        }
+        if !a.starts_with('-') {
+            return Ok(Some(a));
+        }
+        if matches!(
+            a,
+            "-C" | "--color" | "-Z" | "--explain" | "--manifest-path" | "--target-dir"
+        ) {
+            i += 2;
+            continue;
+        }
+        if !a.starts_with("--") && a.len() > 1 {
+            let cluster = &a[1..];
+            if let Some(pos) = cluster.find(['C', 'Z'])
+                && pos + 1 == cluster.len()
+            {
+                i += 2;
+                continue;
+            }
+        }
+        i += 1;
     }
-    if prog == "cargo"
-        && args
-            .first()
-            .is_some_and(|a| matches!(a.as_str(), "install" | "publish"))
-    {
-        return false;
+    Ok(None)
+}
+
+/// Scan past global flags to find the `uv` subcommand. Returns `Err(())` on
+/// config/index override flags.
+fn uv_subcommand(args: &[String]) -> Result<Option<&str>, ()> {
+    let mut i = 0usize;
+    while let Some(a) = args.get(i).map(String::as_str) {
+        if a == "--" {
+            return Ok(None);
+        }
+        let flag = a.split_once('=').map_or(a, |(f, _)| f);
+        if matches!(
+            flag,
+            "--config-file" | "--index" | "--index-url" | "--default-index" | "--extra-index-url"
+        ) {
+            return Err(());
+        }
+        if !a.starts_with('-') {
+            return Ok(Some(a));
+        }
+        if matches!(
+            a,
+            "--directory" | "--project" | "--cache-dir" | "--python" | "-p" | "-C"
+        ) {
+            i += 2;
+            continue;
+        }
+        i += 1;
+    }
+    Ok(None)
+}
+
+fn check_runner(prog: &str, args: &[String], cwd: &Path, ctx: &AllowCtx<'_>) -> bool {
+    if prog == "uv" {
+        match uv_subcommand(args) {
+            Ok(Some("tool" | "run" | "publish")) | Err(()) => return false,
+            Ok(_) => {}
+        }
+    }
+    if prog == "cargo" {
+        match cargo_subcommand(args) {
+            Ok(Some("install" | "publish" | "yank" | "owner" | "login")) | Err(()) => {
+                return false;
+            }
+            Ok(_) => {}
+        }
     }
     if ctx.tier == RoleTier::Actor {
         explicit_read_paths(args, cwd, ctx)
@@ -300,50 +350,104 @@ pub(super) fn unwrap_uv_run<'a>(
             i += 2;
             continue;
         }
-        if let Some((flag, dir)) = arg.split_once('=')
-            && matches!(flag, "--directory" | "--project")
-        {
-            let next = resolve_under(dir, cwd, ctx)?;
-            if !ctx.write_roots.iter().any(|r| next.starts_with(r)) {
+        if let Some((flag, value)) = arg.split_once('=') {
+            if matches!(flag, "--directory" | "--project") {
+                let next = resolve_under(value, cwd, ctx)?;
+                if !ctx.write_roots.iter().any(|r| next.starts_with(r)) {
+                    return None;
+                }
+                if flag == "--directory" {
+                    *cwd = next;
+                }
+                i += 1;
+                continue;
+            }
+            if matches!(
+                flag,
+                "--extra" | "--group" | "--only-group" | "--no-group" | "--package" | "--python"
+            ) {
+                if value.is_empty() {
+                    return None;
+                }
+                if flag == "--python"
+                    && (value.starts_with(['/', '~'])
+                        || Path::new(value)
+                            .components()
+                            .any(|c| matches!(c, std::path::Component::ParentDir)))
+                    && !inside_roots(value, cwd, &ctx.read_roots, ctx)
+                {
+                    return None;
+                }
+                i += 1;
+                continue;
+            }
+            // Reject `--with=`, `--with-editable=`, `--index-url=`,
+            // `--default-index=`, `--extra-index-url=`, `--env-file=`,
+            // `--config-file=`, and any unknown `--flag=val`.
+            return None;
+        }
+        if matches!(
+            arg,
+            "--extra" | "--group" | "--only-group" | "--no-group" | "--package" | "--python" | "-p"
+        ) {
+            let value = tokens.get(i + 1)?;
+            if value.is_empty() || value.starts_with('-') {
                 return None;
             }
-            if flag == "--directory" {
-                *cwd = next;
+            if matches!(arg, "--python" | "-p")
+                && (value.starts_with(['/', '~'])
+                    || Path::new(value)
+                        .components()
+                        .any(|c| matches!(c, std::path::Component::ParentDir)))
+                && !inside_roots(value, cwd, &ctx.read_roots, ctx)
+            {
+                return None;
             }
-            i += 1;
+            i += 2;
             continue;
         }
         if matches!(
             arg,
-            "--with"
-                | "--with-editable"
-                | "--with-requirements"
-                | "--extra"
-                | "--group"
-                | "--python"
-                | "-p"
-                | "--env-file"
-                | "--package"
-                | "--index"
-                | "--index-url"
-                | "--extra-index-url"
-                | "-C"
+            "--frozen"
+                | "--locked"
+                | "--offline"
+                | "--no-sync"
+                | "--no-project"
+                | "--isolated"
+                | "--quiet"
+                | "-q"
+                | "--verbose"
+                | "-v"
+                | "--all-extras"
+                | "--no-default-groups"
+                | "--all-groups"
+                | "--no-dev"
+                | "--only-dev"
+                | "--no-editable"
+                | "--exact"
+                | "--active"
+                | "--no-active"
         ) {
-            tokens.get(i + 1)?;
-            i += 2;
+            i += 1;
             continue;
         }
-        i += 1;
+        // Reject `--with`, `--with-editable`, `--index-url`, `--default-index`,
+        // `--extra-index-url`, `--env-file`, `--config-file`, and unknown flags.
+        return None;
     }
-    Some(&tokens[i..])
+    let rest = &tokens[i..];
+    (!rest.is_empty()).then_some(rest)
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn check_known_program(
     prog: &str,
     args: &[String],
     io: &SegmentIo<'_>,
     depth: usize,
     cwd: &Path,
+    compound: bool,
+    has_tmpdir_assign: bool,
     ctx: &AllowCtx<'_>,
 ) -> bool {
     if NET_TOOLS.contains(&prog) || matches!(prog, "printenv" | "env") {
@@ -356,15 +460,20 @@ pub(super) fn check_known_program(
         return ctx.tier != RoleTier::Actor && super::readcheck::check_read_builtin(args);
     }
     if prog == "eval" {
+        let eval_args = match args.first().map(String::as_str) {
+            Some("--") => &args[1..],
+            Some(first) if first.starts_with('-') => return false,
+            _ => args,
+        };
         return ctx.tier == RoleTier::Actor
-            && super::cmd_safe(&args.join(" "), depth + 1, cwd, ctx)
+            && super::cmd_safe(&eval_args.join(" "), depth + 1, cwd, compound, ctx)
             && io.heredocs_are_quoted()
             && io
                 .code_bodies()
-                .all(|body| super::cmd_safe(body, depth + 1, cwd, ctx));
+                .all(|body| super::cmd_safe(body, depth + 1, cwd, compound, ctx));
     }
     if SHELLS.contains(&prog) {
-        return super::input::check_shell_invocation(args, io, depth, cwd, ctx);
+        return super::input::check_shell_invocation(prog, args, io, depth, cwd, compound, ctx);
     }
     if INTERPRETERS.contains(&prog) {
         return super::input::check_interpreter(prog, args, io, cwd, ctx);
@@ -372,11 +481,15 @@ pub(super) fn check_known_program(
     if prog == "dd" {
         return check_dd(args, cwd, ctx);
     }
-    if prog == "ps" {
-        return !ps_exposes_env(args);
-    }
     if prog == "mktemp" {
-        return mutate::check_mutating_operands("mktemp", args, cwd, ctx);
+        return mutate::check_mutating_operands(
+            "mktemp",
+            args,
+            cwd,
+            ctx,
+            compound,
+            has_tmpdir_assign,
+        );
     }
     if prog == "sed" {
         return sed::check_sed_inplace(args, cwd, ctx);
@@ -400,7 +513,7 @@ pub(super) fn check_known_program(
         return false;
     }
     if MUTATING_PROGS.contains(&prog) {
-        return mutate::check_mutating_operands(prog, args, cwd, ctx);
+        return mutate::check_mutating_operands(prog, args, cwd, ctx, compound, has_tmpdir_assign);
     }
     if crate::readonly_args::is_readonly_program(prog) {
         return read_program(prog, args, cwd, ctx);

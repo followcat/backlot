@@ -98,30 +98,63 @@ pub(crate) fn assignment(word: &str) -> bool {
         && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
 }
 
-fn redirection(word: &str) -> Option<bool> {
-    // `true` means benign for rule derivation: stderr discarded or one
-    // descriptor duplicated into another. Every other redirection is
-    // treated as once-only because a persistent prefix cannot bound it.
-    let w = word
-        .strip_prefix("2>")
-        .or_else(|| word.strip_prefix("1>"))
-        .unwrap_or(word);
-    if w == "/dev/null" || w.starts_with("&1") || w.starts_with("&2") || w.starts_with("&-") {
-        return Some(true);
-    }
-    if word.starts_with('>')
-        || word.starts_with('<')
-        || word.contains(">") && word.ends_with("/dev/null")
-    {
-        return Some(false);
-    }
-    if word.starts_with("2>&1") || word.starts_with("1>&2") || word.starts_with("2>/dev/null") {
-        return Some(true);
-    }
-    if word.starts_with("2>") || word.starts_with("1>") || word == ">" || word == "<" {
-        return Some(false);
-    }
-    None
+/// Exact long options known safe for GNU `tar` in `exec_action`.
+/// Any other `--*` option (including GNU long-option abbreviations such as
+/// `--checkpoint-act`, `--to-comm`, `--use-compress-prog`, `--rsh-c`,
+/// `--index-f`, `--files-f`, `--abso`, `--dire`) is rejected fail-closed.
+const TAR_SAFE_LONG: &[&str] = &[
+    "--create",
+    "--extract",
+    "--get",
+    "--append",
+    "--update",
+    "--list",
+    "--file",
+    "--directory",
+    "--verbose",
+    "--gzip",
+    "--gunzip",
+    "--bzip2",
+    "--xz",
+    "--zstd",
+    "--auto-compress",
+    "--exclude",
+    "--strip-components",
+    "--occurrence",
+    "--numeric-owner",
+    "--utc",
+    "--full-time",
+    "--show-transformed-names",
+    "--exclude-caches",
+    "--exclude-caches-all",
+    "--exclude-caches-under",
+    "--exclude-vcs",
+    "--exclude-vcs-ignores",
+    "--exclude-tag",
+    "--exclude-tag-all",
+    "--exclude-tag-under",
+    "--no-same-owner",
+    "--no-same-permissions",
+    "--preserve-permissions",
+    "--same-permissions",
+    "--keep-old-files",
+    "--overwrite",
+    "--help",
+    "--version",
+];
+
+fn is_benign_single_redir(word: &str) -> bool {
+    matches!(
+        word,
+        "2>/dev/null"
+            | "1>/dev/null"
+            | "2>&1"
+            | "1>&2"
+            | "2>&-"
+            | "1>&-"
+            | "2>&2"
+            | "1>&1"
+    )
 }
 
 fn short_cluster_has(arg: &str, flag: char) -> bool {
@@ -235,20 +268,17 @@ pub(crate) fn exec_action(prog: &str, args: &[String]) -> bool {
             args.first().is_some_and(|mode| {
                 !mode.starts_with('-') && (mode.contains('I') || mode.contains('F'))
             }) || args.iter().any(|a| {
-                a == "--to-command"
-                    || a.starts_with("--to-command=")
-                    || short_cluster_has(a, 'I')
-                    || a == "--use-compress-program"
-                    || a.starts_with("--use-compress-program=")
-                    || a == "--checkpoint-action"
-                    || a.starts_with("--checkpoint-action=")
+                short_cluster_has(a, 'I')
                     || short_cluster_has(a, 'F')
-                    || a == "--info-script"
-                    || a.starts_with("--info-script=")
-                    || a == "--new-volume-script"
-                    || a.starts_with("--new-volume-script=")
+                    || (a.starts_with("--") && a != "--" && {
+                        let flag = a.split_once('=').map_or(a.as_str(), |(f, _)| f);
+                        !TAR_SAFE_LONG.contains(&flag)
+                    })
             })
         }
+        "printf" => args
+            .first()
+            .is_some_and(|a| a.starts_with('-') && a != "--"),
         "sed" => sed_write_or_exec(args),
         "git" => args.iter().any(|a| {
             a == "--ext-diff"
@@ -377,7 +407,7 @@ fn outward(prog: &str, words: &[String]) -> bool {
         || prog == "rsync" && words.iter().skip(1).any(|a| a.contains(':'))
 }
 
-fn segment_rule(words: &[String]) -> Result<DerivedRule, String> {
+fn segment_rule(words: &[String], raw: &[bool]) -> Result<DerivedRule, String> {
     if words.is_empty() {
         return Err("an empty shell segment cannot be remembered".into());
     }
@@ -385,15 +415,39 @@ fn segment_rule(words: &[String]) -> Result<DerivedRule, String> {
         return Err("shell loops and conditionals run different commands each time".into());
     }
     let mut clean = Vec::new();
-    for w in words {
+    let mut i = 0usize;
+    while i < words.len() {
+        let w = words[i].as_str();
+        let is_raw = raw.get(i).copied().unwrap_or(true);
         if assignment(w) {
             return Err("environment assignments can change what the command runs as".into());
         }
-        match redirection(w) {
-            Some(true) => continue,
-            Some(false) => return Err("file redirection is outside a command-stem grant".into()),
-            None => clean.push(w.clone()),
+        if is_raw {
+            if matches!(w, "2>" | "1>")
+                && words.get(i + 1).map(String::as_str) == Some("/dev/null")
+            {
+                i += 2;
+                continue;
+            }
+            if matches!(w, "2>&" | "1>&")
+                && words.get(i + 1).is_some_and(|t| {
+                    raw.get(i + 1).copied().unwrap_or(true)
+                        && matches!(t.as_str(), "1" | "2" | "-")
+                })
+            {
+                i += 2;
+                continue;
+            }
+            if is_benign_single_redir(w) {
+                i += 1;
+                continue;
+            }
+            if w.contains('<') || w.contains('>') {
+                return Err("file redirection is outside a command-stem grant".into());
+            }
         }
+        clean.push(words[i].clone());
+        i += 1;
     }
     if clean.is_empty() {
         return Err("an empty shell segment cannot be remembered".into());
@@ -468,16 +522,24 @@ fn segment_rule(words: &[String]) -> Result<DerivedRule, String> {
 /// commands split on `;`, `&&`, `||` and pipes; every segment must yield
 /// a rule or the whole command is once-only.
 pub fn derive(command: &str) -> Derivation {
-    let parsed = match split_shell_segments_checked(command) {
+    let preprocessed = match crate::hook_pi_deny_redirs::preprocess_redirs(command) {
         Ok(p) => p,
         Err(e) => return once(format!("unparseable shell syntax: {e}")),
     };
+    let parsed = match split_shell_segments_checked(&preprocessed) {
+        Ok(p) => p,
+        Err(e) => return once(format!("unparseable shell syntax: {e}")),
+    };
+    if parsed.backgrounded || parsed.has_group {
+        return once("backgrounding and subshell grouping cannot be remembered");
+    }
     if !parsed.nested.is_empty() || !parsed.heredocs.is_empty() {
         return once("command substitution and heredocs run arbitrary code");
     }
     let mut rules = Vec::new();
-    for segment in &parsed.segments {
-        match segment_rule(segment) {
+    for (idx, segment) in parsed.segments.iter().enumerate() {
+        let raw = parsed.raw.get(idx).map_or(&[][..], Vec::as_slice);
+        match segment_rule(segment, raw) {
             Ok(r) => rules.push(r),
             Err(why) => return once(why),
         }

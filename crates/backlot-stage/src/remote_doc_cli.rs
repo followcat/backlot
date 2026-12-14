@@ -43,6 +43,7 @@ pub enum MappedCmd {
 fn read_text_source(source: &TextSource, stdin: Option<&str>) -> Result<String, Fail> {
     let body = match source {
         TextSource::Text(t) => t.clone(),
+        TextSource::File(p) if p == Path::new("-") => read_body(p, stdin, "--file")?,
         TextSource::File(p) => fs::read_to_string(p)
             .map_err(|e| Fail::usage(format!("file not found: {}: {e}", p.display())))?,
         TextSource::Stdin => match stdin {
@@ -310,6 +311,7 @@ pub(crate) fn route(
     stdin: Option<&str>,
     local_hostname: Option<&str>,
     current_user: Option<&str>,
+    ancestry: &crate::proc_guard::ProcessAncestry,
 ) -> Option<Result<String, Fail>> {
     if common.server.is_some() && (common.remote.is_some() || common.session.is_some()) {
         return Some(Err(Fail::usage(
@@ -342,6 +344,13 @@ pub(crate) fn route(
             common.session = Some(target.session);
         }
         return None;
+    }
+    if !matches!(
+        cmd,
+        Cmd::Card(crate::args::CardCmd::Show { .. }) | Cmd::StudioKind { .. }
+    ) && let Err(e) = ancestry.check_user_only("remote server commands are the user's call", common, env)
+    {
+        return Some(Err(e));
     }
     Some(run(common, cmd, &target, env, stdin))
 }

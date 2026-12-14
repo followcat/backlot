@@ -128,10 +128,7 @@ fn resolve_cd_target(
     if !anchored && std::env::var_os("CDPATH").is_some_and(|v| !v.is_empty()) {
         return Err("unanchored cd cannot be checked while CDPATH is set");
     }
-    crate::readonly_path::check_path(target, cwd, roots, home)?;
-    let next = crate::readonly_path::resolve_arg(target, cwd, home)?;
-    crate::readonly_path::check_cwd(&next, roots)?;
-    Ok(next)
+    crate::readonly_path::resolve_cd_path(target, cwd, roots, home)
 }
 
 /// Check the complete command line. `cwd` is the role's effective work

@@ -66,6 +66,7 @@ fn draw_cast(summary: &Summary, width: u16, height: u16) -> Buffer {
         remembered_target: None,
         active_chip: None,
         studio_chrome: false,
+        live_role_terminals: None,
     };
     let cfg = ClientShellConfig::from_config(
         &crate::config::Config::default(),
@@ -127,6 +128,7 @@ fn standby_writer_in_cast_shows_runner_model_without_plan_hint() {
         remembered_target: None,
         active_chip: None,
         studio_chrome: false,
+        live_role_terminals: None,
     };
     let rows_built = cast_rows(&view);
     assert!(rows_built.iter().all(|r| r.lines() == 2));

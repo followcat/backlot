@@ -1091,6 +1091,8 @@ impl Stage {
         };
         let view = reconcile::studio_view(name, &live.terms);
         self.record_role_cwd(name, state, &live.terms);
+        let mut reconciled = false;
+        let mut stopped_addrs: BTreeSet<String> = BTreeSet::new();
         for action in reconcile::reconcile(name, state, &view, now_ms) {
             if reconcile::park::defer_close(self, name, state, &action, now_ms) {
                 continue;
@@ -1100,6 +1102,12 @@ impl Stage {
             }
             self.act_at(name, &dir, state, &action, real_slot_free, blocked, now_ms)
                 .await?;
+            reconciled = true;
+            if let reconcile::Action::Stop { address, .. }
+            | reconcile::Action::DropTerminal { address, .. } = &action
+            {
+                stopped_addrs.insert(address.clone());
+            }
             if matches!(
                 action,
                 reconcile::Action::Lost { .. }
@@ -1124,6 +1132,7 @@ impl Stage {
                 match crate::role_consume::drain_studio(self, &mut docs, &dir, name, now_ms).await {
                     Ok(n) => {
                         if n > 0 {
+                            reconciled = true;
                             self.sync_guard_snapshot_at(name, &dir, false, now_ms).await;
                         }
                     }
@@ -1138,12 +1147,42 @@ impl Stage {
                 return Ok(false);
             }
         }
-        for action in reconcile::finish_sweep(name, state, &live.terms, &live.finished, now_ms) {
+        if !live_ledger() {
+            return Ok(false);
+        }
+        let reloaded_after_reconcile;
+        let state = if reconciled {
+            reloaded_after_reconcile = load_studio(&dir)?;
+            &reloaded_after_reconcile
+        } else {
+            state
+        };
+        let filtered_terms: Vec<reconcile::LiveTerminal>;
+        let live_terms: &[reconcile::LiveTerminal] = if stopped_addrs.is_empty() {
+            &live.terms
+        } else {
+            filtered_terms = live
+                .terms
+                .iter()
+                .filter(|t| !stopped_addrs.contains(&t.address))
+                .cloned()
+                .collect();
+            &filtered_terms
+        };
+        let mut sweep_acted = false;
+        let mut sweep_stopped: BTreeSet<String> = BTreeSet::new();
+        for action in reconcile::finish_sweep(name, state, live_terms, &live.finished, now_ms) {
             if !live_ledger() {
                 return Ok(false);
             }
             self.act_at(name, &dir, state, &action, real_slot_free, blocked, now_ms)
                 .await?;
+            sweep_acted = true;
+            if let reconcile::Action::Stop { address, .. }
+            | reconcile::Action::DropTerminal { address, .. } = &action
+            {
+                sweep_stopped.insert(address.clone());
+            }
             if self.is_machine_down(machine.as_deref()) {
                 self.sync_line_down_attention(&dir, state, machine.as_deref(), now_ms)?;
                 return Ok(false);
@@ -1152,11 +1191,29 @@ impl Stage {
         if !live_ledger() {
             return Ok(false);
         }
-        self.relabel(name, state, &live.terms).await?;
+        let reloaded_after_sweep;
+        let state = if sweep_acted {
+            reloaded_after_sweep = load_studio(&dir)?;
+            &reloaded_after_sweep
+        } else {
+            state
+        };
+        let sweep_filtered_terms: Vec<reconcile::LiveTerminal>;
+        let live_terms: &[reconcile::LiveTerminal] = if sweep_stopped.is_empty() {
+            live_terms
+        } else {
+            sweep_filtered_terms = live_terms
+                .iter()
+                .filter(|t| !sweep_stopped.contains(&t.address))
+                .cloned()
+                .collect();
+            &sweep_filtered_terms
+        };
+        self.relabel(name, state, live_terms).await?;
         if !live_ledger() {
             return Ok(false);
         }
-        self.watch(name, &dir, state, &live.terms, now_ms).await?;
+        self.watch(name, &dir, state, live_terms, now_ms).await?;
         if self.is_machine_down(machine.as_deref()) {
             self.sync_line_down_attention(&dir, state, machine.as_deref(), now_ms)?;
             return Ok(false);
@@ -1164,7 +1221,7 @@ impl Stage {
         if !live_ledger() {
             return Ok(false);
         }
-        self.deliver(name, &dir, state, &live.terms, now_ms).await?;
+        self.deliver(name, &dir, state, live_terms, now_ms).await?;
         if self.is_machine_down(machine.as_deref()) {
             self.sync_line_down_attention(&dir, state, machine.as_deref(), now_ms)?;
             return Ok(false);

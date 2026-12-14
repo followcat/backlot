@@ -113,14 +113,43 @@ fn classify_line_depth_state(
                             prev.iter().chain(hosts.iter()).cloned().collect();
                         *prev = merged.into_iter().collect();
                     }
+                    Some(GuardMatch {
+                        verdict: GuardVerdict::Card { .. },
+                        ..
+                    }) => {
+                        return Some(GuardMatch {
+                            verdict: GuardVerdict::Refuse {
+                                command: cap_command(line),
+                                rule: "mixed outward and remote actions on one line".into(),
+                            },
+                            argv: m.argv,
+                            spawn_cwd: m.spawn_cwd,
+                            effective_cwd: m.effective_cwd,
+                        });
+                    }
                     None => best_card = Some(m),
                     _ => {}
                 }
                 None
             }
             GuardVerdict::Card { .. } => {
-                if best_card.is_none() {
-                    best_card = Some(m);
+                match &best_card {
+                    Some(GuardMatch {
+                        verdict: GuardVerdict::RemoteCard { .. },
+                        ..
+                    }) => {
+                        return Some(GuardMatch {
+                            verdict: GuardVerdict::Refuse {
+                                command: cap_command(line),
+                                rule: "mixed outward and remote actions on one line".into(),
+                            },
+                            argv: m.argv,
+                            spawn_cwd: m.spawn_cwd,
+                            effective_cwd: m.effective_cwd,
+                        });
+                    }
+                    None => best_card = Some(m),
+                    _ => {}
                 }
                 None
             }
@@ -148,23 +177,31 @@ fn classify_line_depth_state(
             effective_cwd: eff_cwd,
         };
     }
-    for sub in &parsed.nested {
-        let mut sub_state = nested_base.clone();
-        let m = classify_line_depth_state(sub, depth + 1, &eff_cwd, ctx, &mut sub_state);
-        if let Some(refused) = consider(m) {
-            return refused;
-        }
-    }
+
+    let in_role =
+        ctx.role_dir.is_some() || ctx.env.get("BACKLOT_ROLE").is_some_and(|s| !s.is_empty());
+    let mut seg_cwds = Vec::with_capacity(parsed.segments.len());
+    let mut seg_states = Vec::with_capacity(parsed.segments.len());
 
     for (idx, seg) in parsed.segments.iter().enumerate() {
+        let seg_cwd = eff_cwd.clone();
+        seg_cwds.push(seg_cwd.clone());
+        for (ni, sub) in parsed.nested.iter().enumerate() {
+            if parsed.nested_seg_idx.get(ni).copied().unwrap_or(0) != idx {
+                continue;
+            }
+            let mut sub_state = state.clone();
+            sub_state.allow_role_scratch =
+                nested_base.allow_role_scratch && state.allow_role_scratch;
+            sub_state.allow_tmpdir = nested_base.allow_tmpdir && state.allow_tmpdir;
+            sub_state.home_stable = nested_base.home_stable && state.home_stable;
+            let m = classify_line_depth_state(sub, depth + 1, &seg_cwd, ctx, &mut sub_state);
+            if let Some(refused) = consider(m) {
+                return refused;
+            }
+        }
         if seg.iter().any(|t| t.contains("BACKLOT_")) {
             return refuse_seg(seg, "touches BACKLOT_* environment", &eff_cwd);
-        }
-        if ctx.role_dir.is_some() || ctx.env.get("BACKLOT_ROLE").is_some_and(|s| !s.is_empty()) {
-            let role = ctx.env.get("BACKLOT_ROLE").filter(|s| !s.is_empty());
-            if let Some(rule) = crate::proc_guard::check_segment_self_approval(seg, role) {
-                return refuse_seg(seg, &rule, &eff_cwd);
-            }
         }
         let subst = parsed.subst.get(idx).map_or(&[][..], Vec::as_slice);
         let plain = parsed.plain_assign.get(idx).map_or(&[][..], Vec::as_slice);
@@ -174,6 +211,25 @@ fn classify_line_depth_state(
                 Ok(layout) => layout,
                 Err(rule) => return refuse_seg(seg, rule, &eff_cwd),
             };
+        if in_role {
+            let role = ctx
+                .env
+                .get("BACKLOT_ROLE")
+                .filter(|s| !s.is_empty())
+                .or_else(|| {
+                    ctx.role_dir
+                        .and_then(|d| d.file_name())
+                        .and_then(|n| n.to_str())
+                        .filter(|s| !s.is_empty())
+                })
+                .or(Some("role"));
+            let noise = skip_prefix_noise(&cmd, &cmd_subst, &cmd_raw);
+            if let Some(rule) =
+                crate::proc_guard::check_segment_self_approval(&cmd[noise..], role)
+            {
+                return refuse_seg(seg, &rule, &eff_cwd);
+            }
+        }
         if let Some(code) = interpreter_code(&cmd, &cmd_subst, &cmd_raw)
             && interpreter_code_names_server(&code)
         {
@@ -205,12 +261,25 @@ fn classify_line_depth_state(
             ctx,
             state,
         );
+        seg_states.push(state.clone());
         if let Some(refused) = consider(m) {
             return refused;
         }
     }
 
+    for (ni, sub) in parsed.nested.iter().enumerate() {
+        if parsed.nested_seg_idx.get(ni).copied().unwrap_or(0) >= parsed.segments.len() {
+            let mut sub_state = nested_base.clone();
+            let m = classify_line_depth_state(sub, depth + 1, &eff_cwd, ctx, &mut sub_state);
+            if let Some(refused) = consider(m) {
+                return refused;
+            }
+        }
+    }
+
     for h in &parsed.heredocs {
+        let h_cwd = seg_cwds.get(h.seg_idx).unwrap_or(&eff_cwd);
+        let h_state = seg_states.get(h.seg_idx).unwrap_or(state);
         for idx in h.seg_idx..parsed.segments.len() {
             if parsed.pipe_ids[idx] != h.pipe_id {
                 break;
@@ -225,9 +294,9 @@ fn classify_line_depth_state(
                 raw,
                 h,
                 depth,
-                &eff_cwd,
+                h_cwd,
                 ctx,
-                state,
+                h_state,
             ) && let Some(refused) = consider(m)
             {
                 return refused;
@@ -250,8 +319,10 @@ pub(crate) enum Unwrapped {
 }
 
 /// Unwrap leading `NAME=VAL` assignments and wrapper programs (`env`,
-/// `sshpass`, `timeout`, `nohup`, `nice`, `command`, `exec`, `time`, and
-/// optionally `sudo`/`doas`).
+/// `sshpass`, `timeout`, `nohup`, `nice`, `command`, `exec`, `time`,
+/// `setsid`, `stdbuf`, and optionally `sudo`/`doas`/`pkexec`). Fails closed
+/// on `xargs`, `env -S`/`--split-string`, `env -C`/`--chdir`, and unknown
+/// wrapper options.
 pub(crate) fn unwrap_command(
     seg: &[String],
     reject_env_clear: bool,
@@ -274,29 +345,78 @@ pub(crate) fn unwrap_command(
                         i += 1;
                         break;
                     }
+                    if f == "-" {
+                        if reject_env_clear {
+                            return Err("environment clearing (env -)".into());
+                        }
+                        i += 1;
+                        continue;
+                    }
                     if is_env_assign(f) {
                         i += 1;
                         continue;
                     }
-                    if reject_env_clear
-                        && (f == "--ignore-environment"
-                            || (f.starts_with('-') && !f.starts_with("--") && f[1..].contains('i')))
-                    {
-                        return Err("environment clearing (env -i)".into());
+                    if !f.starts_with('-') {
+                        break;
                     }
-                    if matches!(
-                        f,
-                        "-u" | "--unset" | "-C" | "--chdir" | "-S" | "--split-string" | "--argv0"
-                    ) || env_short_option_trailing_arg_opt(f).is_some()
-                    {
-                        i += 2;
-                        continue;
+                    if f.starts_with("--") {
+                        if f == "--ignore-environment" {
+                            if reject_env_clear {
+                                return Err("environment clearing (env -i)".into());
+                            }
+                            i += 1;
+                            continue;
+                        }
+                        if f == "--split-string" || f.starts_with("--split-string=") {
+                            return Err("env --split-string is not allowed".into());
+                        }
+                        if f == "--chdir" || f.starts_with("--chdir=") {
+                            return Err("env --chdir is not allowed".into());
+                        }
+                        if matches!(f, "--unset" | "--argv0") {
+                            if i + 1 >= seg.len() {
+                                return Err("env option missing argument".into());
+                            }
+                            i += 2;
+                            continue;
+                        }
+                        if f.starts_with("--unset=")
+                            || f.starts_with("--argv0=")
+                            || matches!(f, "--null" | "--debug" | "--list-signal-handling")
+                            || f.starts_with("--block-signal")
+                            || f.starts_with("--default-signal")
+                            || f.starts_with("--ignore-signal")
+                        {
+                            i += 1;
+                            continue;
+                        }
+                        return Err("unsupported env option".into());
                     }
-                    if f.starts_with('-') {
-                        i += 1;
-                        continue;
+                    let mut chars = f[1..].chars().peekable();
+                    let mut took_next = false;
+                    while let Some(c) = chars.next() {
+                        match c {
+                            'i' => {
+                                if reject_env_clear {
+                                    return Err("environment clearing (env -i)".into());
+                                }
+                            }
+                            'S' => return Err("env -S is not allowed".into()),
+                            'C' => return Err("env -C is not allowed".into()),
+                            'u' => {
+                                if chars.peek().is_none() {
+                                    if i + 1 >= seg.len() {
+                                        return Err("env -u missing argument".into());
+                                    }
+                                    took_next = true;
+                                }
+                                break;
+                            }
+                            '0' | 'v' => {}
+                            _ => return Err("unsupported env option".into()),
+                        }
                     }
-                    break;
+                    i += if took_next { 2 } else { 1 };
                 }
             }
             "sshpass" => {
@@ -307,15 +427,30 @@ pub(crate) fn unwrap_command(
                         i += 1;
                         break;
                     }
-                    if matches!(f, "-p" | "-f" | "-d" | "-P") {
-                        i += 2;
-                        continue;
+                    if !f.starts_with('-') || f == "-" {
+                        break;
                     }
-                    if f.starts_with('-') {
-                        i += 1;
-                        continue;
+                    if f.starts_with("--") {
+                        return Err("unsupported sshpass option".into());
                     }
-                    break;
+                    let mut chars = f[1..].chars().peekable();
+                    let mut took_next = false;
+                    while let Some(c) = chars.next() {
+                        match c {
+                            'e' | 'v' => {}
+                            'p' | 'f' | 'd' | 'P' => {
+                                if chars.peek().is_none() {
+                                    if i + 1 >= seg.len() {
+                                        return Err("sshpass option missing argument".into());
+                                    }
+                                    took_next = true;
+                                }
+                                break;
+                            }
+                            _ => return Err("unsupported sshpass option".into()),
+                        }
+                    }
+                    i += if took_next { 2 } else { 1 };
                 }
             }
             "timeout" => {
@@ -326,15 +461,51 @@ pub(crate) fn unwrap_command(
                         i += 1;
                         break;
                     }
-                    if matches!(f, "-k" | "--kill-after" | "-s" | "--signal") {
-                        i += 2;
-                        continue;
+                    if !f.starts_with('-') || f == "-" {
+                        break;
                     }
-                    if f.starts_with('-') {
-                        i += 1;
-                        continue;
+                    if f.starts_with("--") {
+                        if matches!(
+                            f,
+                            "--preserve-status"
+                                | "--foreground"
+                                | "--verbose"
+                                | "--no-create-group"
+                        ) {
+                            i += 1;
+                            continue;
+                        }
+                        if matches!(f, "--kill-after" | "--signal") {
+                            if i + 1 >= seg.len() {
+                                return Err("timeout option missing argument".into());
+                            }
+                            i += 2;
+                            continue;
+                        }
+                        if f.starts_with("--kill-after=") || f.starts_with("--signal=") {
+                            i += 1;
+                            continue;
+                        }
+                        return Err("unsupported timeout option".into());
                     }
-                    break;
+                    let mut chars = f[1..].chars().peekable();
+                    let mut took_next = false;
+                    while let Some(c) = chars.next() {
+                        match c {
+                            'v' | 'f' | 'p' => {}
+                            'k' | 's' => {
+                                if chars.peek().is_none() {
+                                    if i + 1 >= seg.len() {
+                                        return Err("timeout option missing argument".into());
+                                    }
+                                    took_next = true;
+                                }
+                                break;
+                            }
+                            _ => return Err("unsupported timeout option".into()),
+                        }
+                    }
+                    i += if took_next { 2 } else { 1 };
                 }
                 if i < seg.len() {
                     // Skip the required <duration> operand before the wrapped command.
@@ -349,15 +520,43 @@ pub(crate) fn unwrap_command(
                         i += 1;
                         break;
                     }
-                    if matches!(f, "-n" | "--adjustment") {
-                        i += 2;
-                        continue;
+                    if !f.starts_with('-') || f == "-" {
+                        break;
                     }
-                    if f.starts_with('-') {
+                    if f.starts_with("--") {
+                        if f == "--adjustment" {
+                            if i + 1 >= seg.len() {
+                                return Err("nice --adjustment missing argument".into());
+                            }
+                            i += 2;
+                            continue;
+                        }
+                        if f.starts_with("--adjustment=") {
+                            i += 1;
+                            continue;
+                        }
+                        return Err("unsupported nice option".into());
+                    }
+                    // Legacy `-10` numeric niceness shorthand.
+                    if f[1..].bytes().all(|b| b.is_ascii_digit()) {
                         i += 1;
                         continue;
                     }
-                    break;
+                    let mut chars = f[1..].chars().peekable();
+                    let took_next = match chars.next() {
+                        Some('n') => {
+                            if chars.peek().is_none() {
+                                if i + 1 >= seg.len() {
+                                    return Err("nice -n missing argument".into());
+                                }
+                                true
+                            } else {
+                                false
+                            }
+                        }
+                        _ => return Err("unsupported nice option".into()),
+                    };
+                    i += if took_next { 2 } else { 1 };
                 }
             }
             "command" => {
@@ -368,37 +567,296 @@ pub(crate) fn unwrap_command(
                         i += 1;
                         break;
                     }
-                    if f.starts_with('-')
-                        && !f.starts_with("--")
-                        && (f.contains('v') || f.contains('V'))
-                    {
+                    if !f.starts_with('-') || f == "-" {
+                        break;
+                    }
+                    if f.starts_with("--") {
+                        return Err("unsupported command option".into());
+                    }
+                    if !f[1..].chars().all(|c| matches!(c, 'p' | 'v' | 'V')) {
+                        return Err("unsupported command option".into());
+                    }
+                    if f[1..].contains('v') || f[1..].contains('V') {
                         return Ok(Unwrapped::NonExecuting);
                     }
-                    if f.starts_with('-') {
+                    i += 1;
+                }
+            }
+            "exec" => {
+                i += 1;
+                while i < seg.len() {
+                    let f = seg[i].as_str();
+                    if f == "--" {
+                        i += 1;
+                        break;
+                    }
+                    if !f.starts_with('-') || f == "-" {
+                        break;
+                    }
+                    if f.starts_with("--") {
+                        return Err("unsupported exec option".into());
+                    }
+                    let mut chars = f[1..].chars().peekable();
+                    let mut took_next = false;
+                    while let Some(c) = chars.next() {
+                        match c {
+                            'c' => {
+                                if reject_env_clear {
+                                    return Err("environment clearing (exec -c)".into());
+                                }
+                            }
+                            'l' => {}
+                            'a' => {
+                                if chars.peek().is_none() {
+                                    if i + 1 >= seg.len() {
+                                        return Err("exec -a missing argument".into());
+                                    }
+                                    took_next = true;
+                                }
+                                break;
+                            }
+                            _ => return Err("unsupported exec option".into()),
+                        }
+                    }
+                    i += if took_next { 2 } else { 1 };
+                }
+            }
+            "nohup" => {
+                i += 1;
+                if let Some(f) = seg.get(i).map(String::as_str) {
+                    if f == "--" {
+                        i += 1;
+                    } else if f.starts_with('-') && f != "-" {
+                        return Err("unsupported nohup option".into());
+                    }
+                }
+            }
+            "time" => {
+                i += 1;
+                while i < seg.len() {
+                    let f = seg[i].as_str();
+                    if f == "--" {
+                        i += 1;
+                        break;
+                    }
+                    if f == "-p" {
                         i += 1;
                         continue;
+                    }
+                    if f.starts_with('-') && f != "-" {
+                        return Err("unsupported time option".into());
                     }
                     break;
                 }
             }
-            "nohup" | "exec" | "time" => {
+            "setsid" => {
                 i += 1;
-                while i < seg.len() && (seg[i] == "--" || seg[i] == "-p") {
-                    let stop = seg[i] == "--";
-                    i += 1;
-                    if stop {
+                while i < seg.len() {
+                    let f = seg[i].as_str();
+                    if f == "--" {
+                        i += 1;
                         break;
                     }
+                    if !f.starts_with('-') || f == "-" {
+                        break;
+                    }
+                    if f.starts_with("--") {
+                        if matches!(f, "--ctty" | "--fork" | "--wait") {
+                            i += 1;
+                            continue;
+                        }
+                        return Err("unsupported setsid option".into());
+                    }
+                    if !f[1..].chars().all(|c| matches!(c, 'c' | 'f' | 'w')) {
+                        return Err("unsupported setsid option".into());
+                    }
+                    i += 1;
                 }
             }
-            "sudo" | "doas" if include_privilege => {
+            "stdbuf" => {
                 i += 1;
-                while i < seg.len() && seg[i].starts_with('-') {
-                    if matches!(seg[i].as_str(), "-u" | "-g" | "-k") {
-                        i += 2;
-                    } else {
+                while i < seg.len() {
+                    let f = seg[i].as_str();
+                    if f == "--" {
                         i += 1;
+                        break;
                     }
+                    if !f.starts_with('-') || f == "-" {
+                        break;
+                    }
+                    if f.starts_with("--") {
+                        if matches!(f, "--input" | "--output" | "--error") {
+                            if i + 1 >= seg.len() {
+                                return Err("stdbuf option missing argument".into());
+                            }
+                            i += 2;
+                            continue;
+                        }
+                        if f.starts_with("--input=")
+                            || f.starts_with("--output=")
+                            || f.starts_with("--error=")
+                        {
+                            i += 1;
+                            continue;
+                        }
+                        return Err("unsupported stdbuf option".into());
+                    }
+                    let mut chars = f[1..].chars().peekable();
+                    let took_next = match chars.next() {
+                        Some('i' | 'o' | 'e') => {
+                            if chars.peek().is_none() {
+                                if i + 1 >= seg.len() {
+                                    return Err("stdbuf option missing argument".into());
+                                }
+                                true
+                            } else {
+                                false
+                            }
+                        }
+                        _ => return Err("unsupported stdbuf option".into()),
+                    };
+                    i += if took_next { 2 } else { 1 };
+                }
+            }
+            "xargs" => return Err("xargs cannot be statically verified".into()),
+            "sudo" if include_privilege => {
+                i += 1;
+                while i < seg.len() {
+                    let f = seg[i].as_str();
+                    if f == "--" {
+                        i += 1;
+                        break;
+                    }
+                    if is_env_assign(f) {
+                        i += 1;
+                        continue;
+                    }
+                    if !f.starts_with('-') || f == "-" {
+                        break;
+                    }
+                    if f.starts_with("--") {
+                        if matches!(
+                            f,
+                            "--user"
+                                | "--group"
+                                | "--other-user"
+                                | "--host"
+                                | "--prompt"
+                                | "--close-from"
+                                | "--command-timeout"
+                        ) {
+                            if i + 1 >= seg.len() {
+                                return Err("sudo option missing argument".into());
+                            }
+                            i += 2;
+                            continue;
+                        }
+                        if f.starts_with("--user=")
+                            || f.starts_with("--group=")
+                            || f.starts_with("--other-user=")
+                            || f.starts_with("--host=")
+                            || f.starts_with("--prompt=")
+                            || f.starts_with("--close-from=")
+                            || f.starts_with("--command-timeout=")
+                            || f.starts_with("--preserve-env=")
+                            || matches!(
+                                f,
+                                "--non-interactive"
+                                    | "--preserve-env"
+                                    | "--set-home"
+                                    | "--reset-timestamp"
+                                    | "--remove-timestamp"
+                                    | "--background"
+                                    | "--stdin"
+                                    | "--askpass"
+                                    | "--bell"
+                            )
+                        {
+                            i += 1;
+                            continue;
+                        }
+                        return Err("unsupported sudo option".into());
+                    }
+                    let mut chars = f[1..].chars().peekable();
+                    let mut took_next = false;
+                    while let Some(c) = chars.next() {
+                        match c {
+                            'n' | 'E' | 'H' | 'k' | 'K' | 'b' | 'S' | 'A' | 'B' | 'N' | 'P'
+                            | 'v' => {}
+                            'u' | 'g' | 'U' | 'h' | 'p' | 'C' | 'T' => {
+                                if chars.peek().is_none() {
+                                    if i + 1 >= seg.len() {
+                                        return Err("sudo option missing argument".into());
+                                    }
+                                    took_next = true;
+                                }
+                                break;
+                            }
+                            _ => return Err("unsupported sudo option".into()),
+                        }
+                    }
+                    i += if took_next { 2 } else { 1 };
+                }
+            }
+            "doas" if include_privilege => {
+                i += 1;
+                while i < seg.len() {
+                    let f = seg[i].as_str();
+                    if f == "--" {
+                        i += 1;
+                        break;
+                    }
+                    if !f.starts_with('-') || f == "-" {
+                        break;
+                    }
+                    if f.starts_with("--") {
+                        return Err("unsupported doas option".into());
+                    }
+                    let mut chars = f[1..].chars().peekable();
+                    let mut took_next = false;
+                    while let Some(c) = chars.next() {
+                        match c {
+                            'n' => {}
+                            'u' => {
+                                if chars.peek().is_none() {
+                                    if i + 1 >= seg.len() {
+                                        return Err("doas -u missing argument".into());
+                                    }
+                                    took_next = true;
+                                }
+                                break;
+                            }
+                            _ => return Err("unsupported doas option".into()),
+                        }
+                    }
+                    i += if took_next { 2 } else { 1 };
+                }
+            }
+            "pkexec" if include_privilege => {
+                i += 1;
+                while i < seg.len() {
+                    let f = seg[i].as_str();
+                    if f == "--" {
+                        i += 1;
+                        break;
+                    }
+                    if !f.starts_with('-') || f == "-" {
+                        break;
+                    }
+                    if f == "--user" {
+                        if i + 1 >= seg.len() {
+                            return Err("pkexec --user missing argument".into());
+                        }
+                        i += 2;
+                        continue;
+                    }
+                    if f.starts_with("--user=")
+                        || matches!(f, "--disable-internal-agent" | "--keep-cwd")
+                    {
+                        i += 1;
+                        continue;
+                    }
+                    return Err("unsupported pkexec option".into());
                 }
             }
             _ => return Ok(Unwrapped::Program(i)),
@@ -466,7 +924,7 @@ fn apply_post_unwrap_env_mutations(seg: &[String], prog_idx: usize, state: &mut 
 
 /// A keyword or `builtin` token that a wrapper unwrapped onto is still
 /// structure; unwrap past it and classify the command it runs.
-fn is_unwrap_noise_word(tok: &str) -> bool {
+pub(crate) fn is_unwrap_noise_word(tok: &str) -> bool {
     matches!(
         tok,
         "{" | "}"
@@ -602,7 +1060,7 @@ fn update_line_state_prefix(prefix: &[String], state: &mut LineEvalState) {
             in_env = false;
             continue;
         }
-        if tok == "--ignore-environment" || env_short_option_has_flag(tok, 'i') {
+        if tok == "-" || tok == "--ignore-environment" || env_short_option_has_flag(tok, 'i') {
             state.allow_role_scratch = false;
             state.allow_tmpdir = false;
         }
@@ -862,10 +1320,12 @@ fn eval_segment(
     ctx: &GitContext<'_>,
     state: &mut LineEvalState,
 ) -> GuardMatch {
+    let in_role =
+        ctx.role_dir.is_some() || ctx.env.get("BACKLOT_ROLE").is_some_and(|s| !s.is_empty());
     let mut start = 0usize;
     let i = loop {
         start += skip_prefix_noise(&seg[start..], &subst[start..], &raw[start..]);
-        match unwrap_command(&seg[start..], false, false) {
+        match unwrap_command(&seg[start..], in_role, true) {
             Ok(Unwrapped::Program(idx)) => {
                 let abs = start + idx;
                 update_line_state_prefix(&seg[..abs], state);
@@ -948,7 +1408,14 @@ fn eval_segment(
             if depth >= 4 {
                 refuse_seg(seg, "command nesting too deep", eff_cwd)
             } else {
-                classify_line_depth_state(&rest.join(" "), depth + 1, eff_cwd, ctx, state)
+                let eval_args = match rest.first().map(String::as_str) {
+                    Some("--") => &rest[1..],
+                    Some(flag) if flag.starts_with('-') && flag != "-" => {
+                        return refuse_seg(seg, "unsupported eval option", eff_cwd);
+                    }
+                    _ => rest,
+                };
+                classify_line_depth_state(&eval_args.join(" "), depth + 1, eff_cwd, ctx, state)
             }
         }
         "git" => {
@@ -1035,28 +1502,73 @@ fn is_env_assign(tok: &str) -> bool {
 
 /// Programs whose inline code or stdin can reach the server's socket.
 const INTERPRETERS: &[&str] = &[
-    "python", "python3", "node", "perl", "ruby", "deno", "bun", "php", "lua",
+    "python", "python3", "pypy", "pypy3", "node", "perl", "ruby", "deno", "bun", "php", "lua",
+    "luajit",
 ];
+
+fn is_interpreter(base: &str) -> bool {
+    if INTERPRETERS.contains(&base) {
+        return true;
+    }
+    for prefix in ["python", "pypy", "ruby", "perl", "php", "lua", "node"] {
+        if let Some(rest) = base.strip_prefix(prefix)
+            && !rest.is_empty()
+            && rest.as_bytes()[0].is_ascii_digit()
+            && rest.bytes().all(|b| b.is_ascii_digit() || b == b'.')
+        {
+            return true;
+        }
+    }
+    false
+}
 
 /// Shells whose `-c` script, stdin script and here-strings the guard inspects.
 const SHELLS: &[&str] = &["sh", "bash", "zsh", "dash", "ash", "ksh", "mksh"];
 
-/// True when `line` parses cleanly, every segment is a remote transport
-/// (`ssh`/`scp`/`rsync`) with at least one resolved remote host or
-/// directory setup (`cd`), and at least one transport segment is present.
-/// Host-less transports (`scp src dst`, `rsync -a src dst`, `ssh -V`) are
-/// local or no-connection work and never qualify.
+/// True when `line` parses cleanly, has no redirections/backgrounding/grouping,
+/// every segment is a remote transport (`ssh`/`scp`/`rsync`) with at least one
+/// resolved remote host or directory setup (`cd`), and at least one transport
+/// segment is present. Host-less transports (`scp src dst`, `rsync -a src dst`,
+/// `ssh -V`) are local or no-connection work and never qualify.
 pub(crate) fn line_is_remote_only(line: &str) -> bool {
-    let Ok(parsed) = split_shell_segments_checked(line) else {
+    let Ok(preprocessed) = preprocess_redirs(line) else {
         return false;
     };
-    if !parsed.nested.is_empty() || !parsed.heredocs.is_empty() || parsed.segments.is_empty() {
+    let Ok(parsed) = split_shell_segments_checked(&preprocessed) else {
+        return false;
+    };
+    if parsed.backgrounded
+        || parsed.has_group
+        || !parsed.nested.is_empty()
+        || !parsed.heredocs.is_empty()
+        || parsed.segments.is_empty()
+    {
         return false;
     }
     let mut saw_remote = false;
-    for seg in &parsed.segments {
+    for (seg_idx, seg) in parsed.segments.iter().enumerate() {
+        let subst = parsed.subst.get(seg_idx).map_or(&[][..], Vec::as_slice);
+        let plain = parsed
+            .plain_assign
+            .get(seg_idx)
+            .map_or(&[][..], Vec::as_slice);
+        let raw = parsed.raw.get(seg_idx).map_or(&[][..], Vec::as_slice);
+        let Ok((cmd, here_strings, _, _, _)) =
+            strip_segment_redirs_with_subst(seg, subst, plain, raw)
+        else {
+            return false;
+        };
+        if cmd.len() != seg.len()
+            || !here_strings.is_empty()
+            || seg
+                .iter()
+                .zip(raw.iter())
+                .any(|(t, &r)| r && (t.contains('<') || t.contains('>')))
+        {
+            return false;
+        }
         let Some(idx) = program_index(seg) else {
-            continue;
+            return false;
         };
         let base = seg[idx].rsplit('/').next().unwrap_or(seg[idx].as_str());
         if crate::guard_remote::is_remote_transport_program(base) {
@@ -1073,7 +1585,7 @@ pub(crate) fn line_is_remote_only(line: &str) -> bool {
 
 /// The index of a segment's program, past env assignments and wrappers.
 fn program_index(seg: &[String]) -> Option<usize> {
-    match unwrap_command(seg, false, false) {
+    match unwrap_command(seg, true, false) {
         Ok(Unwrapped::Program(i)) => (i < seg.len()).then_some(i),
         Ok(Unwrapped::NonExecuting) | Err(_) => None,
     }
@@ -1090,7 +1602,7 @@ fn program_index_after_noise(seg: &[String], subst: &[bool], raw: &[bool]) -> Op
         if start >= seg.len() {
             return None;
         }
-        match unwrap_command(&seg[start..], false, false) {
+        match unwrap_command(&seg[start..], false, true) {
             Ok(Unwrapped::Program(idx)) => {
                 let abs = start + idx;
                 if !subst.get(abs).copied().unwrap_or(false) && is_unwrap_noise_word(&seg[abs]) {
@@ -1132,7 +1644,7 @@ fn check_heredoc_target(
         strip_segment_redirs_with_subst(seg, subst, plain, raw).ok()?;
     let idx = program_index_after_noise(&cmd, &cmd_subst, &cmd_raw)?;
     let base = cmd[idx].rsplit('/').next().unwrap_or(&cmd[idx]);
-    if INTERPRETERS.contains(&base) {
+    if is_interpreter(base) {
         if heredoc.body.contains("BACKLOT_") {
             return Some(refuse_seg(seg, "touches BACKLOT_* environment", eff_cwd));
         }
@@ -1152,34 +1664,88 @@ fn check_heredoc_target(
     None
 }
 
-/// The code an interpreter segment runs inline (`-c`/`-e`/`--eval` or a here-string).
-/// Heredocs are scanned directly via `parsed.heredocs`.
+fn inline_short_flags(base: &str) -> &'static [char] {
+    if base.starts_with("python") || base.starts_with("pypy") {
+        &['c']
+    } else if base.starts_with("node") || base == "bun" {
+        &['e', 'p']
+    } else if base.starts_with("perl") {
+        &['e', 'E']
+    } else if base.starts_with("php") {
+        &['r', 'R', 'B', 'E']
+    } else if base.starts_with("ruby") || base.starts_with("lua") {
+        &['e']
+    } else {
+        &['c', 'e']
+    }
+}
+
+/// The code an interpreter segment runs inline (`-c`/`-e`/`-E`/`-p`/`-r`/`--eval`/`--print`
+/// or a here-string). Heredocs are scanned directly via `parsed.heredocs`.
 fn interpreter_code(seg: &[String], subst: &[bool], raw: &[bool]) -> Option<String> {
     let idx = program_index_after_noise(seg, subst, raw)?;
     let base = seg[idx].rsplit('/').next().unwrap_or(&seg[idx]);
-    if !INTERPRETERS.contains(&base) {
+    if !is_interpreter(base) {
         return None;
     }
+    let short_flags = inline_short_flags(base);
     let args = &seg[idx + 1..];
-    for (i, a) in args.iter().enumerate() {
-        if a == "--eval"
-            || a == "-c"
-            || a == "-e"
-            || (a.starts_with('-')
-                && !a.starts_with("--")
-                && (a[1..].contains('c') || a[1..].contains('e')))
+    let mut snippets = Vec::new();
+    let mut i = 0usize;
+    while i < args.len() {
+        let a = args[i].as_str();
+        if a == "--" {
+            break;
+        }
+        if base == "deno" && a == "eval" {
+            snippets.push(args[i + 1..].join(" "));
+            break;
+        }
+        if matches!(a, "--eval" | "--print") {
+            snippets.push(args[i + 1..].join(" "));
+            break;
+        }
+        if let Some(code) = a
+            .strip_prefix("--eval=")
+            .or_else(|| a.strip_prefix("--print="))
         {
-            return Some(args[i + 1..].join(" "));
+            snippets.push(code.to_owned());
+            if i + 1 < args.len() {
+                snippets.push(args[i + 1..].join(" "));
+            }
+            i += 1;
+            continue;
+        }
+        if a.starts_with('-') && !a.starts_with("--") && a.len() > 1 {
+            let mut matched = false;
+            for (off, ch) in a[1..].char_indices() {
+                if short_flags.contains(&ch) {
+                    let attached = &a[1 + off + ch.len_utf8()..];
+                    if !attached.is_empty() {
+                        snippets.push(attached.to_owned());
+                    }
+                    if i + 1 < args.len() {
+                        snippets.push(args[i + 1..].join(" "));
+                    }
+                    matched = true;
+                    break;
+                }
+            }
+            if matched {
+                break;
+            }
         }
         if let Some(code) = a.strip_prefix("<<<") {
-            return Some(if code.is_empty() {
+            snippets.push(if code.is_empty() {
                 args[i + 1..].join(" ")
             } else {
                 code.to_owned()
             });
+            break;
         }
+        i += 1;
     }
-    None
+    (!snippets.is_empty()).then(|| snippets.join("\n"))
 }
 
 /// A here-string fed to a shell or `eval` is an inline script; classify it as
@@ -1229,7 +1795,7 @@ fn interpreter_here_strings_name_server(
         return false;
     };
     let base = cmd[idx].rsplit('/').next().unwrap_or(&cmd[idx]);
-    INTERPRETERS.contains(&base)
+    is_interpreter(base)
         && here_strings
             .iter()
             .any(|code| interpreter_code_names_server(code))

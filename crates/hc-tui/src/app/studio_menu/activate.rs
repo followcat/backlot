@@ -19,7 +19,9 @@ impl App {
         seq: u64,
         attention_reason: Option<&str>,
     ) {
-        let body = if attention_reason.is_some_and(backlot_model::attention::is_prompt_reason) {
+        let base_reason =
+            attention_reason.map(|r| r.strip_suffix(" — needs the user").unwrap_or(r));
+        let body = if base_reason.is_some_and(backlot_model::attention::is_prompt_reason) {
             format!(
                 "drop {role_name}'s open prompt without answering it — the role keeps whatever it was doing. Clear #{seq}?"
             )

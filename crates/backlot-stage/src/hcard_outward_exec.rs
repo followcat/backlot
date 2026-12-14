@@ -23,10 +23,13 @@ use crate::guard_prep::{find_real_binary, studio_role_dir};
 use crate::guard_rules::{GuardVerdict, classify_with_context};
 use crate::hcard::Step;
 use crate::hcard_outward::{outward_stale, outward_work_roots};
-use crate::hcard_outward_cwd::{effective_from_argv, ensure_outward_repo};
+use crate::hcard_outward_cwd::{
+    effective_from_argv, ensure_outward_repo, normalize_lexical, reject_git_repo_overrides,
+    verify_remote_outward_containment,
+};
 use crate::hcard_outward_env::{
-    cap_tail, finish_reason, github_credential_fallback, person_exec_env, record_outward_completed,
-    stage_probe_env, write_outward_log,
+    cap_tail, finish_reason, git_outward_config_env, person_exec_env, record_outward_completed,
+    remote_outward_exec_env, stage_probe_env, try_record_outward_completed, write_outward_log,
 };
 use crate::hcard_outward_git::{is_gh_pr_merge, verify_local_git_clean};
 use crate::remote_git::ExecBridge;
@@ -56,7 +59,13 @@ struct RemoteOutwardChild {
 }
 
 impl RemoteOutwardChild {
-    fn spawn(machine: String, argv: Vec<String>, cwd: String, exec: ExecBridge) -> Self {
+    fn spawn(
+        machine: String,
+        argv: Vec<String>,
+        cwd: String,
+        env: BTreeMap<String, String>,
+        exec: ExecBridge,
+    ) -> Result<Self, String> {
         let result = Arc::new(Mutex::new(None));
         let timed_out_flag = Arc::new(AtomicBool::new(false));
         let slot = Arc::clone(&result);
@@ -64,17 +73,19 @@ impl RemoteOutwardChild {
         std::thread::Builder::new()
             .name("backlot-remote-outward".into())
             .spawn(move || {
-                let res = (exec)(ExecParams {
+                let params = ExecParams {
                     on: Some(machine),
                     argv,
                     cwd: Some(cwd),
-                    env: BTreeMap::from([("GIT_TERMINAL_PROMPT".into(), "0".into())]),
+                    env,
                     timeout: Some((OUTWARD_TIMEOUT_MS / 1000) as f64),
                     line: None,
                     input: None,
-                });
-                let poll_out = match res {
-                    Ok(exec_res) => {
+                };
+                let poll_out = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    (exec)(params)
+                })) {
+                    Ok(Ok(exec_res)) => {
                         if exec_res.timed_out {
                             to_flag.store(true, Ordering::Relaxed);
                         }
@@ -98,28 +109,32 @@ impl RemoteOutwardChild {
                             output,
                         }
                     }
-                    Err(e) => PollOut {
+                    Ok(Err(e)) => PollOut {
                         code: None,
                         output: format!("machine.exec: {}\n", e.line()).into_bytes(),
                     },
+                    Err(_) => PollOut {
+                        code: None,
+                        output: b"remote outward worker panicked\n".to_vec(),
+                    },
                 };
-                let mut guard = slot.lock().unwrap();
+                let mut guard = slot.lock().unwrap_or_else(|e| e.into_inner());
                 if guard.is_none() {
                     *guard = Some(poll_out);
                 }
             })
-            .ok();
-        Self {
+            .map_err(|e| format!("failed to spawn remote outward worker thread: {e}"))?;
+        Ok(Self {
             result,
             timed_out_flag,
             killed_by_stage: false,
-        }
+        })
     }
 }
 
 impl CheckChild for RemoteOutwardChild {
     fn poll(&mut self) -> Option<PollOut> {
-        let mut guard = self.result.lock().unwrap();
+        let mut guard = self.result.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(out) = guard.take() {
             return Some(out);
         }
@@ -190,6 +205,7 @@ fn prepare_outward_exec(
             )));
         }
     };
+    reject_git_repo_overrides(argv).map_err(PrepErr::Fail)?;
     let cfg = s
         .studio
         .as_ref()
@@ -209,18 +225,40 @@ fn prepare_outward_exec(
             "machine outward check requires machine.exec git runner".into(),
         ));
     }
-    let norm_work = normalize_resolve(cwd, &work_area);
-    let norm_cwd = normalize_resolve(cwd, cwd);
+    // Where the argv spawns and where its `-C` sends it stay distinct: the
+    // card runs its own argv once, and the target is resolved once here.
+    let raw_eff = effective_from_argv(argv, cwd);
+    let (norm_work, norm_cwd, norm_eff) = if cfg.machine.is_some() {
+        (
+            normalize_lexical(cwd, &work_area),
+            normalize_lexical(cwd, cwd),
+            normalize_lexical(cwd, &raw_eff),
+        )
+    } else {
+        (
+            normalize_resolve(cwd, &work_area),
+            normalize_resolve(cwd, cwd),
+            normalize_resolve(cwd, &raw_eff),
+        )
+    };
     if !path_inside(&norm_cwd, std::slice::from_ref(&norm_work)) {
         return Err(PrepErr::Fail("outward cwd outside role work area".into()));
     }
-    // Where the argv spawns and where its `-C` sends it stay distinct: the
-    // card runs its own argv once, and the target is resolved once here.
-    let norm_eff = normalize_resolve(cwd, &effective_from_argv(argv, cwd));
     if !path_inside(&norm_eff, std::slice::from_ref(&norm_work)) {
         return Err(PrepErr::Fail(
             "outward target directory outside role work area".into(),
         ));
+    }
+    if cfg.machine.is_some() {
+        verify_remote_outward_containment(
+            cwd,
+            &raw_eff,
+            &work_area,
+            &cfg.members,
+            &clean_probe,
+            None,
+        )
+        .map_err(PrepErr::Fail)?;
     }
     ensure_outward_repo(bin_name, &norm_eff, &cfg.members, &clean_probe, None)
         .map_err(PrepErr::Fail)?;
@@ -268,12 +306,14 @@ fn prepare_outward_exec(
         return Err(PrepErr::Stale(reason));
     }
 
+    let bound_host = backlot_model::push_policy::remote_repo_key(remote_url).map(|(h, _)| h);
+
     if let Some(machine) = cfg.machine.clone() {
         return Ok(PreparedExec {
             bin: PathBuf::from(bin_name),
             args: argv[1..].to_vec(),
             cwd: cwd.to_path_buf(),
-            env: vec![("GIT_TERMINAL_PROMPT".into(), "0".into())],
+            env: remote_outward_exec_env(bin_name, bound_host.as_deref()),
             source_seq: *source_seq,
             argv: std::iter::once(bin_name.to_string())
                 .chain(argv[1..].iter().cloned())
@@ -284,21 +324,24 @@ fn prepare_outward_exec(
     }
 
     let role_bin = studio_role_dir(&base.to_string_lossy(), studio, role).join("bin");
-    let clean_env = person_exec_env(stage_env, Some(&role_bin));
+    let mut clean_env = person_exec_env(stage_env, Some(&role_bin));
     let clean_path = clean_env
         .iter()
         .find(|(k, _)| k == "PATH")
-        .map(|(_, v)| v.as_str());
-    let real_bin = find_real_binary(bin_name, clean_path, Some(&role_bin))
+        .map(|(_, v)| v.clone());
+    let real_bin = find_real_binary(bin_name, clean_path.as_deref(), Some(&role_bin))
         .ok_or_else(|| PrepErr::Fail(format!("real '{bin_name}' binary not found on PATH")))?;
-    // A push card must not stop at an expired credential cache when the
-    // person's `gh` is logged in: that left them typing the push by hand.
-    let gh = (bin_name == "git")
-        .then(|| find_real_binary("gh", clean_path, Some(&role_bin)))
-        .flatten();
-    let mut clean_env = clean_env;
-    if let Some(gh) = gh {
-        clean_env.extend(github_credential_fallback(&gh));
+    if bin_name == "git" {
+        // A push card must not stop at an expired credential cache when the
+        // person's `gh` is logged in, and must disable local hook/fsmonitor
+        // execution in command scope without clobbering user `~/.gitconfig`.
+        let gh = find_real_binary("gh", clean_path.as_deref(), Some(&role_bin));
+        clean_env.extend(git_outward_config_env(gh.as_deref()));
+    } else if let Some(host) = bound_host.as_deref()
+        && !host.is_empty()
+        && host != "github.com"
+    {
+        clean_env.push(("GH_HOST".into(), host.to_string()));
     }
 
     Ok(PreparedExec {
@@ -367,12 +410,27 @@ impl Stage {
             }
         };
         if let Some(machine) = prep.remote_machine {
-            let child = RemoteOutwardChild::spawn(
+            let child = match RemoteOutwardChild::spawn(
                 machine,
                 prep.argv.clone(),
                 prep.cwd.to_string_lossy().into_owned(),
+                prep.env.into_iter().collect(),
                 self.exec_bridge.clone(),
-            );
+            ) {
+                Ok(c) => c,
+                Err(reason) => {
+                    record_outward_completed(
+                        sdir,
+                        card.seq,
+                        source_seq,
+                        OutwardOutcome::Failed,
+                        None,
+                        reason.clone(),
+                        None,
+                    );
+                    return Step::Fail(reason);
+                }
+            };
             let timed_out_flag = Some(Arc::clone(&child.timed_out_flag));
             self.outward_running.borrow_mut().insert(
                 card.seq,
@@ -531,22 +589,28 @@ impl Stage {
             // the Hollywood event that closes it.
             self.hrefresh(hdir);
         }
+        // Pass 1: persist logs and studio `outward.completed` for EVERY
+        // finished item before attempting Hollywood ledger appends, so an
+        // append failure on one card never drops other completions or lets a
+        // later tick re-spawn a command that already ran (`preflight_outward_done`
+        // reads `outward.completed`).
+        let mut settled = Vec::with_capacity(finished.len());
         for (run, out) in finished {
-            let outcome = if run.term_ms.is_some()
+            let timed_out = run.term_ms.is_some()
                 || run
                     .timed_out_flag
                     .as_ref()
-                    .is_some_and(|f| f.load(Ordering::Relaxed))
-            {
-                OutwardOutcome::TimedOut
-            } else if out.code == Some(0) {
+                    .is_some_and(|f| f.load(Ordering::Relaxed));
+            let outcome = if out.code == Some(0) {
                 OutwardOutcome::Succeeded
+            } else if timed_out {
+                OutwardOutcome::TimedOut
             } else {
                 OutwardOutcome::Failed
             };
             let log_file = write_outward_log(&run.sdir, run.card, &out.output);
             let tail = cap_tail(&out.output);
-            record_outward_completed(
+            if let Err(err) = try_record_outward_completed(
                 &run.sdir,
                 run.card,
                 run.source_seq,
@@ -554,7 +618,15 @@ impl Stage {
                 out.code,
                 tail.clone(),
                 log_file,
-            );
+            ) {
+                crate::stagelog::stage_log!("{err}");
+            }
+            settled.push((run, outcome, out.code, tail));
+        }
+        // Pass 2: close each finished Hollywood card independently; collect
+        // any error instead of aborting the loop on the first failure.
+        let mut first_err: Option<Fail> = None;
+        for (run, outcome, code, tail) in settled {
             let still_applied = self
                 .hstate
                 .borrow()
@@ -575,11 +647,22 @@ impl Stage {
                 },
                 _ => HollywoodKind::CardFailed {
                     card: run.card,
-                    reason: finish_reason(outcome, out.code, &tail),
+                    reason: finish_reason(outcome, code, &tail),
                 },
             };
-            self.happend(hdir, kind)?;
-            self.hrefresh(hdir);
+            match self.happend(hdir, kind) {
+                Ok(_) => self.hrefresh(hdir),
+                Err(e) => {
+                    crate::stagelog::stage_log!(
+                        "card c{} hollywood close failed: {e:?}",
+                        run.card
+                    );
+                    first_err.get_or_insert(e);
+                }
+            }
+        }
+        if let Some(err) = first_err {
+            return Err(err);
         }
         Ok(())
     }
@@ -641,5 +724,45 @@ impl Stage {
                 None,
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod review_tests {
+    use std::collections::BTreeMap;
+    use std::sync::Arc;
+    use std::time::{Duration, Instant};
+
+    use crate::checkrun::CheckChild;
+
+    use super::RemoteOutwardChild;
+
+    #[test]
+    fn m09_remote_outward_child_catches_worker_panic_without_poisoning() {
+        let panicking: crate::remote_git::ExecBridge = Arc::new(|_params| {
+            panic!("simulated remote bridge panic");
+        });
+        let mut child = RemoteOutwardChild::spawn(
+            "worker-a".into(),
+            vec!["git".into(), "push".into()],
+            "/work".into(),
+            BTreeMap::new(),
+            panicking,
+        )
+        .expect("worker thread spawns");
+        let start = Instant::now();
+        let out = loop {
+            if let Some(out) = child.poll() {
+                break out;
+            }
+            assert!(
+                start.elapsed() < Duration::from_secs(5),
+                "panicking worker never settled"
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        };
+        assert_eq!(out.code, None);
+        let text = String::from_utf8_lossy(&out.output);
+        assert!(text.contains("panicked"), "{text}");
     }
 }

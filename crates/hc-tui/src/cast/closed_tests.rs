@@ -121,6 +121,7 @@ fn cast_view(summary: &Summary, studio_chrome: bool) -> CastView<'_> {
         remembered_target: None,
         active_chip: None,
         studio_chrome,
+        live_role_terminals: None,
     }
 }
 

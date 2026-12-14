@@ -397,3 +397,148 @@ async fn actions_flush_usage_and_broken_transcripts_never_block_close() {
     assert!(records(&dir, "producer").is_empty());
     assert!(records(&dir, "supervisor").is_empty());
 }
+
+/// M-15 regression:
+/// 1) Non-agy transcripts carrying timestamps populate `turn_ts_ms`, so an idle
+///    resume (`RoleResumed` without a new turn -> close) never double-counts,
+///    while a genuine new turn with a newer timestamp still records.
+/// 2) Timestamp-less transcripts (e.g. `devin` without timestamps) also avoid
+///    double-counting across an idle resume.
+/// 3) When `role_cwd` has no entry, `flush_role_usage` falls back to `sig.cwd`
+///    and then to `workareas::role_dir`.
+#[tokio::test]
+async fn idle_resume_does_not_double_count_and_cwd_falls_back() {
+    let tmp = TestDir::new("usage-close-m15");
+    let (dir, home) = (tmp.path().join("studio"), tmp.path().join("home"));
+    fs::create_dir_all(&dir).unwrap();
+    let stage = local_stage(&home).await;
+
+    // 1. Timestamped Claude transcript with empty `role_cwd` -> falls back to
+    //    `workareas::role_dir` (no_git=true => cfg.repo) and populates `turn_ts_ms`.
+    let mut created = testkit::studio_kind();
+    let repo_dir = tmp.path().join("repo-root");
+    fs::create_dir_all(&repo_dir).unwrap();
+    if let EventKind::StudioCreated { repo, no_git, .. } = &mut created {
+        *repo = repo_dir.to_string_lossy().into_owned();
+        *no_git = true;
+    }
+    let cwd = repo_dir.to_string_lossy().into_owned();
+    let claude_slug = cwd.replace(['/', '.'], "-");
+    let claude_path = home
+        .join(".claude/projects")
+        .join(&claude_slug)
+        .join("s-claude.jsonl");
+    let turn1 = concat!(
+        "{\"type\":\"user\",\"timestamp\":\"2026-01-02T03:04:00Z\",\"message\":{\"role\":\"user\",\"content\":\"first\"}}\n",
+        "{\"type\":\"assistant\",\"timestamp\":\"2026-01-02T03:04:05Z\",\"message\":{\"id\":\"m1\",\"role\":\"assistant\",\"model\":\"model-a\",\"content\":[],\"usage\":{\"input_tokens\":50,\"output_tokens\":10,\"cache_read_input_tokens\":2,\"cache_creation_input_tokens\":1}}}\n"
+    );
+    write(&claude_path, turn1);
+
+    let mut claude_actor = testkit::actor("a");
+    claude_actor.runner = "claude".into();
+    claude_actor.model = "model-a".into();
+    let live_t1 = state_of(&[
+        evt(1, 1_000, "user", created.clone()),
+        started(2, 3_000, "producer", "claude", Some("s-claude")),
+    ]);
+    // Notice `stage.role_cwd` is empty — must still locate transcript via workareas::role_dir.
+    assert!(stage.flush_role_usage("acme", &dir, &live_t1, "producer", 8_000));
+    let rows = records(&dir, "producer");
+    assert_eq!(rows.len(), 1);
+    assert_eq!(
+        rows[0].ts_ms,
+        crate::usage_agy::iso_to_ms("2026-01-02T03:04:05Z").unwrap()
+    );
+
+    // Unpark (`RoleResumed`) without a new turn, then park/flush again -> still 1 record!
+    let resumed_idle = state_of(&[
+        evt(1, 1_000, "user", created.clone()),
+        started(2, 3_000, "producer", "claude", Some("s-claude")),
+        closed(3, 8_000, "producer"),
+        evt(
+            4,
+            20_000,
+            "stage",
+            EventKind::RoleResumed {
+                role: "producer".into(),
+                terminal: None,
+                actor: Some(claude_actor.clone()),
+                session_id: Some("s-claude".into()),
+                reason: Some("parked".into()),
+                prompt_hash: None,
+                prompt_bytes: None,
+                compact_tokens: None,
+                conversation_db_bytes: None,
+            },
+        ),
+    ]);
+    assert!(stage.flush_role_usage("acme", &dir, &resumed_idle, "producer", 30_000));
+    assert_eq!(
+        records(&dir, "producer").len(),
+        1,
+        "idle resume must not double-count turn 1"
+    );
+
+    // Now a genuine Turn 2 arrives with a newer timestamp -> records a 2nd row.
+    let turn2 = format!(
+        "{turn1}\
+         {{\"type\":\"user\",\"timestamp\":\"2026-01-02T03:06:00Z\",\"message\":{{\"role\":\"user\",\"content\":\"second\"}}}}\n\
+         {{\"type\":\"assistant\",\"timestamp\":\"2026-01-02T03:06:05Z\",\"message\":{{\"id\":\"m2\",\"role\":\"assistant\",\"model\":\"model-a\",\"content\":[],\"usage\":{{\"input_tokens\":60,\"output_tokens\":12,\"cache_read_input_tokens\":3,\"cache_creation_input_tokens\":1}}}}}}\n"
+    );
+    write(&claude_path, &turn2);
+    assert!(stage.flush_role_usage("acme", &dir, &resumed_idle, "producer", 40_000));
+    assert_eq!(records(&dir, "producer").len(), 2);
+
+    // 2. Timestamp-less devin transcript: idle resume also avoids double-counting.
+    write_devin(&home, "s-devin-idle");
+    let mut devin_actor = testkit::actor("a");
+    devin_actor.runner = "devin".into();
+    devin_actor.model = "model-a".into();
+    let devin_t1 = state_of(&[
+        evt(1, 1_000, "user", created.clone()),
+        started(2, 3_000, "writer", "devin", Some("s-devin-idle")),
+    ]);
+    assert!(stage.flush_role_usage("acme", &dir, &devin_t1, "writer", 8_000));
+    assert_eq!(records(&dir, "writer").len(), 1);
+    let devin_resumed = state_of(&[
+        evt(1, 1_000, "user", created),
+        started(2, 3_000, "writer", "devin", Some("s-devin-idle")),
+        closed(3, 8_000, "writer"),
+        evt(
+            4,
+            20_000,
+            "stage",
+            EventKind::RoleResumed {
+                role: "writer".into(),
+                terminal: None,
+                actor: Some(devin_actor),
+                session_id: Some("s-devin-idle".into()),
+                reason: Some("parked".into()),
+                prompt_hash: None,
+                prompt_bytes: None,
+                compact_tokens: None,
+                conversation_db_bytes: None,
+            },
+        ),
+    ]);
+    assert!(stage.flush_role_usage("acme", &dir, &devin_resumed, "writer", 30_000));
+    assert_eq!(
+        records(&dir, "writer").len(),
+        1,
+        "timestamp-less idle resume must not double-count"
+    );
+
+    // 3. `sig.cwd` fallback works for `cmd` even when `role_cwd` is empty.
+    let sig_cwd = "/home/user/sig-cwd-repo";
+    append_cmd_turn(&home, sig_cwd, "s-cmd-sig", 120);
+    write_signals(
+        &dir,
+        "director",
+        &format!(
+            "{{\"ts_ms\":4000,\"session_id\":\"s-cmd-sig\",\"event\":\"Stop\",\"cwd\":\"{sig_cwd}\"}}\n"
+        ),
+    );
+    let cmd_state = state_of(&[started(1, 3_000, "director", "cmd", Some("s-cmd-sig"))]);
+    assert!(stage.flush_role_usage("acme", &dir, &cmd_state, "director", 5_000));
+    assert_eq!(records(&dir, "director").len(), 1);
+}

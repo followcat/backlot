@@ -1215,3 +1215,117 @@ fn validate_refuses_mismatched_task_reviewed_supervised_flag() {
         .to_string();
     assert!(err_true.contains("supervised=false"), "{err_true}");
 }
+
+/// H-23 regression: abandoning or taking over a build task clears
+/// `pending_supervision`, `validate` refuses a stale `SupervisionVerdict`
+/// against a terminal build task, and replaying a historical stale verdict
+/// never resurrects the terminal build task.
+#[test]
+fn stale_supervision_verdict_cannot_resurrect_abandoned_or_taken_over_task() {
+    use crate::event::{TaskStateChange, Verdict};
+    use crate::state::TaskStatus;
+    use crate::supervise::AuditVerdict;
+    use crate::{EventBy, NewEvent};
+
+    for terminal in [TaskStateChange::Abandoned, TaskStateChange::TakenOver] {
+        let mut sup = tk::actor("sup");
+        sup.permission_profile = "readonly".into();
+        let mut evs = vec![
+            studio_created_with_supervisor(),
+            tk::ev(
+                2,
+                "producer",
+                EventKind::ReqVersion {
+                    version: 1,
+                    file: "req/v1.md".into(),
+                    summary: "v1".into(),
+                },
+            ),
+            tk::ev(3, "director", tk::task_created("t1", "feature", 1)),
+            tk::ev(4, "director", tk::cast("t1", "actor-a", "a")),
+            tk::ev(5, "actor-t1-c1", tk::delivered("t1", 1, "a", 1)),
+            tk::ev(
+                6,
+                "director",
+                EventKind::TaskReviewed {
+                    task: "t1".into(),
+                    delivery: 1,
+                    reviewer: "director".into(),
+                    verdict: Verdict::Accepted,
+                    conclusion: "looks good".into(),
+                    findings: Vec::new(),
+                    upstream_changes: Vec::new(),
+                    follow_ups: Vec::new(),
+                    supervised: true,
+                },
+            ),
+            tk::ev(7, "stage", tk::task_created("t2", "audit", 1)),
+            tk::ev(
+                8,
+                "stage",
+                EventKind::TaskCast {
+                    task: "t2".into(),
+                    candidate: "supervisor".into(),
+                    actor: sup,
+                    reason: "audit t1".into(),
+                    tier_override: false,
+                    priority: None,
+                },
+            ),
+            tk::ev(
+                9,
+                "stage",
+                EventKind::SupervisionStarted {
+                    task: "t1".into(),
+                    delivery: 1,
+                    review_seq: 6,
+                    audit_task: "t2".into(),
+                },
+            ),
+            tk::ev(
+                10,
+                "user",
+                EventKind::TaskState {
+                    task: "t1".into(),
+                    state: terminal,
+                    reason: "dropped".into(),
+                },
+            ),
+        ];
+        let state = replay(&evs);
+        let expected_status = match terminal {
+            TaskStateChange::Abandoned => TaskStatus::Abandoned,
+            TaskStateChange::TakenOver => TaskStatus::TakenOver,
+            _ => unreachable!(),
+        };
+        assert_eq!(state.tasks["t1"].status, expected_status);
+        assert!(
+            state.tasks["t1"].pending_supervision.is_none(),
+            "terminal state must clear pending_supervision"
+        );
+
+        let stale_verdict = EventKind::SupervisionVerdict {
+            task: "t2".into(),
+            verdict: AuditVerdict::Pass,
+            report: "reports/11-t2-verdict.md".into(),
+            findings: Vec::new(),
+            follow_ups: Vec::new(),
+            usage: None,
+        };
+        let err = crate::validate::validate(
+            &state,
+            &NewEvent::new(EventBy::role("actor-t2-c1"), stale_verdict.clone()),
+        )
+        .expect_err("stale verdict against terminal build task must be refused");
+        assert!(
+            err.to_string().contains("not pending supervision"),
+            "{err}"
+        );
+
+        // Even if a historical ledger already contains the stale verdict,
+        // `reduce_task` must never resurrect `t1` from its terminal status.
+        evs.push(tk::ev(11, "actor-t2-c1", stale_verdict));
+        let replayed = replay(&evs);
+        assert_eq!(replayed.tasks["t1"].status, expected_status);
+    }
+}

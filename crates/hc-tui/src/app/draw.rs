@@ -117,6 +117,22 @@ pub fn draw(app: &mut App, frame: &mut ratatui::Frame, _now: Instant) {
         )
     });
     if let Some(view) = cast.as_mut() {
+        view.live_role_terminals = Some(
+            view.studio
+                .map(|studio| {
+                    let key = studio.key();
+                    studio
+                        .studio
+                        .roles
+                        .iter()
+                        .filter_map(|role| {
+                            app.live_role_terminal(&key, role)
+                                .map(|addr| (role.role.clone(), addr))
+                        })
+                        .collect()
+                })
+                .unwrap_or_default(),
+        );
         view.studio_focused = studio_focused;
         view.region_focused = app.focus.workspace == crate::focus::WorkspaceRegion::Cast
             && app.focus.modals.is_empty();

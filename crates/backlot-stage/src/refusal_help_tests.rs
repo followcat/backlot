@@ -758,3 +758,117 @@ fn looping_attention_reraises_on_new_turn_diff_rule_and_over_10m_window() {
         4
     );
 }
+
+/// M-17 regression:
+/// 1) `role_turn_seq` advances on `RoleResumed` as well as `RoleStarted`, so a
+///    resumed session starts a fresh refusal turn count instead of triggering
+///    `STOP:` on its very first refusal.
+/// 2) Remote machine roles track local per-turn refusals and receive the N=3
+///    `STOP:` rule from `record_verdict_with_hosts_counted`.
+#[test]
+fn role_resumed_advances_turn_seq_and_machine_roles_get_loop_stop() {
+    let gs = setup_git_studio(CAST_TOML);
+    let (actor_env, _) = env_for(&gs, "actor-t1-c1", Some("t1"));
+    let outside = gs.scratch.files.join("outside-m17");
+    fs::create_dir_all(&outside).unwrap();
+    let out_s = outside.to_str().unwrap();
+
+    // Two refusals before resume.
+    for _ in 0..2 {
+        let (_, msg) = run_in(
+            &argv(&["git", "--", "-C", out_s, "status"]),
+            &actor_env,
+            &gs.work,
+            false,
+        );
+        assert!(!msg.unwrap().contains(STOP_MARKER));
+    }
+
+    // Resume the role: `role_turn_seq` must advance to the `RoleResumed` seq.
+    let resumed = append(&gs.sdir, |_, _| {
+        Ok::<_, std::convert::Infallible>(Pending {
+            event: NewEvent::new(
+                EventBy::role("stage"),
+                EventKind::RoleResumed {
+                    role: "actor-t1-c1".into(),
+                    terminal: Some("bl-acme-shop-t1".into()),
+                    actor: None,
+                    session_id: Some("sess-1".into()),
+                    reason: Some("recovered".into()),
+                    prompt_hash: None,
+                    prompt_bytes: None,
+                    compact_tokens: None,
+                    conversation_db_bytes: None,
+                },
+            ),
+            files: Vec::new(),
+        })
+    })
+    .unwrap();
+    assert_eq!(
+        crate::refusal_help::role_turn_seq(&gs.sdir, "actor-t1-c1"),
+        resumed.seq
+    );
+
+    // First refusal after resume must NOT fire N=3 STOP:.
+    let (_, msg_after_resume) = run_in(
+        &argv(&["git", "--", "-C", out_s, "status"]),
+        &actor_env,
+        &gs.work,
+        false,
+    );
+    assert!(
+        !msg_after_resume.unwrap().contains(STOP_MARKER),
+        "first refusal after RoleResumed must not inherit prior session's count"
+    );
+
+    // Machine role: 3rd matching refusal returns `Some(rule)` for the STOP: trailer
+    // even without a reachable hub.
+    let mbase = gs.scratch.dir.join("machine-m17");
+    fs::create_dir_all(&mbase).unwrap();
+    let mut mvars = std::collections::BTreeMap::new();
+    mvars.insert("BACKLOT_ROLE".into(), "actor-t1-c1".into());
+    mvars.insert("BACKLOT_ROLE_TOKEN".into(), "tok-m17".into());
+    mvars.insert(
+        "BACKLOT_MACHINE_BASE".into(),
+        mbase.to_string_lossy().into_owned(),
+    );
+    mvars.insert("HC_TERMINAL_ID".into(), "term-m17-1".into());
+    let menv = Env { vars: mvars };
+    let rule = Some("git path outside work area");
+    let args = vec!["git".into(), "-C".into(), out_s.into(), "status".into()];
+    let r1 = crate::guard::record_verdict_with_hosts_counted(
+        &menv,
+        &gs.work,
+        "git status",
+        &args,
+        rule,
+        RefusalDisposition::Refused,
+        &[],
+    );
+    assert!(!matches!(r1, Ok(Some(_))), "1st refusal must not STOP: {r1:?}");
+    let r2 = crate::guard::record_verdict_with_hosts_counted(
+        &menv,
+        &gs.work,
+        "git status",
+        &args,
+        rule,
+        RefusalDisposition::Refused,
+        &[],
+    );
+    assert!(!matches!(r2, Ok(Some(_))), "2nd refusal must not STOP: {r2:?}");
+    let r3 = crate::guard::record_verdict_with_hosts_counted(
+        &menv,
+        &gs.work,
+        "git status",
+        &args,
+        rule,
+        RefusalDisposition::Refused,
+        &[],
+    );
+    assert_eq!(
+        r3,
+        Ok(Some("git path outside work area".into())),
+        "3rd machine refusal must return stop_rule for STOP: trailer"
+    );
+}

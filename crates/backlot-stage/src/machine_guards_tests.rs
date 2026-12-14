@@ -1162,6 +1162,27 @@ async fn machine_guard_info_and_shell_permit_snapshot_sync_work_and_fail_closed(
     assert!(!bad.role_verified);
     assert!(bad.shell_permits.is_empty());
     assert!(bad.runner.is_none());
+
+    // M-04: an unknown BACKLOT_ROLE not in snap.role_runners must not become role_verified
+    // even though GuardSnapshot::work_area_for falls back to repo_root.
+    std::fs::write(mbase.join("guard.json"), serde_json::to_vec(&snap).unwrap()).unwrap();
+    let mut rogue_env = Env {
+        vars: env.vars.clone(),
+    };
+    rogue_env
+        .vars
+        .insert("BACKLOT_ROLE".into(), "rogue-uncast-role".into());
+    let rogue_rdir = mbase.join("roles/rogue-uncast-role");
+    std::fs::create_dir_all(&rogue_rdir).unwrap();
+    rogue_env.vars.insert(
+        "BACKLOT_ROLE_DIR".into(),
+        rogue_rdir.to_string_lossy().into_owned(),
+    );
+    let rogue_info = crate::guard::load_studio_guard_info(&rogue_env);
+    assert!(!rogue_info.role_verified, "unknown role must not verify");
+    assert!(rogue_info.role.is_none());
+    assert!(rogue_info.runner.is_none());
+    assert!(rogue_info.shell_permits.is_empty());
 }
 
 #[test]

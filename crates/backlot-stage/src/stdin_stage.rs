@@ -89,11 +89,11 @@ fn stdin_uses(cmd: &Cmd) -> Vec<&'static str> {
         | Cmd::TellHollywood { source, .. }
         | Cmd::ReqRevise { source, .. }
         | Cmd::Progress { source, .. }
-        | Cmd::Design(crate::args::DesignCmd::Note { source, .. })
-            if matches!(source, TextSource::Stdin) =>
-        {
-            uses.push("--stdin")
-        }
+        | Cmd::Design(crate::args::DesignCmd::Note { source, .. }) => match source {
+            TextSource::Stdin => uses.push("--stdin"),
+            TextSource::File(path) if is_dash(path) => uses.push("--file -"),
+            _ => {}
+        },
         _ => {}
     }
     uses
@@ -359,5 +359,77 @@ mod tests {
         assert_ne!(path, planted);
         assert_eq!(std::fs::read_to_string(&victim).unwrap(), "victim");
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "body");
+    }
+
+    #[test]
+    fn m11_dash_file_reads_stdin_for_message_commands() {
+        let cli_cases: &[&[&str]] = &[
+            &["tell", "producer", "--file", "-"],
+            &["req", "revise", "--file", "-", "--summary", "v1"],
+            &["progress", "--file", "-"],
+            &["design", "note", "--from", "user", "--file", "-"],
+        ];
+        let mut cmds: Vec<(String, Cmd)> = cli_cases
+            .iter()
+            .map(|raw| {
+                let argv: Vec<String> = raw.iter().map(|s| (*s).to_string()).collect();
+                let (_, cmd) = crate::args::parse(&argv)
+                    .unwrap_or_else(|e| panic!("parse {argv:?} failed: {e:?}"));
+                (argv.join(" "), cmd)
+            })
+            .collect();
+        cmds.push((
+            "tell hollywood (TextSource::File(\"-\"))".into(),
+            Cmd::TellHollywood {
+                source: TextSource::File(PathBuf::from("-")),
+                about: None,
+            },
+        ));
+        for (label, mut cmd) in cmds {
+            let _staged = materialize(&mut cmd, Some("hello from stdin\n"))
+                .unwrap_or_else(|e| panic!("materialize `{label}` failed: {e:?}"));
+            let staged_path = match &cmd {
+                Cmd::Tell {
+                    source: TextSource::File(p),
+                    ..
+                }
+                | Cmd::TellHollywood {
+                    source: TextSource::File(p),
+                    ..
+                }
+                | Cmd::ReqRevise {
+                    source: TextSource::File(p),
+                    ..
+                }
+                | Cmd::Progress {
+                    source: TextSource::File(p),
+                    ..
+                }
+                | Cmd::Design(crate::args::DesignCmd::Note {
+                    source: TextSource::File(p),
+                    ..
+                }) => p.clone(),
+                _ => panic!("expected staged file for `{label}`"),
+            };
+            assert_ne!(staged_path, std::path::Path::new("-"));
+            assert_eq!(
+                std::fs::read_to_string(&staged_path).unwrap(),
+                "hello from stdin\n"
+            );
+        }
+
+        // Whitespace-only stdin is still refused as empty body for `--file -`.
+        for raw in cli_cases {
+            let argv: Vec<String> = raw.iter().map(|s| (*s).to_string()).collect();
+            let (_, mut empty_cmd) = crate::args::parse(&argv).unwrap();
+            let err = match materialize(&mut empty_cmd, Some("   \n\t ")) {
+                Err(e) => e,
+                Ok(_) => panic!("expected empty error for {argv:?}"),
+            };
+            assert!(
+                err.message().contains("empty"),
+                "expected empty error for {argv:?}, got: {err:?}"
+            );
+        }
     }
 }

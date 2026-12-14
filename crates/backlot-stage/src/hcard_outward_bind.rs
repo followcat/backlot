@@ -8,12 +8,16 @@ use std::path::Path;
 use backlot_model::push_policy::remote_repo_key;
 
 use crate::guard_git::GitContext;
-use crate::guard_git_env::run_real_git;
 use crate::guard_git_parse::parse_git_invocation;
 use crate::guard_git_probe::{current_branch, resolve_default_remote, resolve_remote_push_urls};
 use crate::guard_git_push_opts::parse_push_args;
-use crate::hcard_outward_gh::{gh_pr_action, gh_repo_flag, gh_repo_key};
-use crate::hcard_outward_git::{flag_opt, is_gh_pr_create, is_gh_pr_merge};
+use crate::hcard_outward_gh::{
+    gh_base_flag, gh_head_flag, gh_repo_flag, gh_repo_key, normalize_gh_key, parse_gh_head,
+    policy_records_gh_repo,
+};
+use crate::hcard_outward_git::{
+    is_gh_pr_create, is_gh_pr_merge, resolve_gh_default_remote, resolve_remote_fetch_urls,
+};
 use crate::hcard_outward_merge::{merge_args, recorded_merge_remote};
 use crate::hcard_outward_url::{is_remote_name, operand_target, same_repo};
 
@@ -93,31 +97,6 @@ fn redacted(url: &str) -> String {
     backlot_model::redact::redact_command(url)
 }
 
-/// Every live fetch URL of a remote (`remote.<name>.url`); `None` when the
-/// remote is not configured or the query fails.
-fn resolve_remote_fetch_urls(
-    remote: &str,
-    eff_cwd: &Path,
-    ctx: &GitContext<'_>,
-) -> Option<Vec<String>> {
-    let (0, out, _) = run_real_git(
-        &["remote", "get-url", "--all", remote],
-        eff_cwd,
-        ctx.env,
-        ctx.role_dir,
-    )?
-    else {
-        return None;
-    };
-    Some(
-        out.lines()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(String::from)
-            .collect(),
-    )
-}
-
 fn drift(approved: &str, live: &str) -> String {
     format!(
         "remote moved: the card was approved for {}, but the command now targets {}; propose the card again",
@@ -132,17 +111,21 @@ fn gh_create_drift(
     eff_cwd: &Path,
     ctx: &GitContext<'_>,
 ) -> Result<(), String> {
+    if let Some(raw_head) = gh_head_flag(argv).map_err(|e| format!("{e}; the card is stale"))? {
+        parse_gh_head(&raw_head, approved_url).map_err(|e| format!("{e}; the card is stale"))?;
+    }
+    let _ = gh_base_flag(argv).map_err(|e| format!("{e}; the card is stale"))?;
     let flag = gh_repo_flag(argv).map_err(|e| format!("{e}; the card is stale"))?;
     if let Some(flag) = flag {
         let key = gh_repo_key(&flag)?;
-        if !ctx.policy.records_repo(&key.0, &key.1) {
+        if !policy_records_gh_repo(ctx.policy, &key) {
             return Err(format!(
                 "`-R {flag}` is not a recorded remote of this studio's repository; the card is stale"
             ));
         }
         // A target with no host/path key (a local path or `file://` URL) can
         // never be compared with `-R owner/repo`, so it cannot be verified.
-        let Some(approved) = remote_repo_key(approved_url) else {
+        let Some(approved) = remote_repo_key(approved_url).map(normalize_gh_key) else {
             return Err(format!(
                 "`-R {flag}` cannot be verified against {}, which is not a network repository; the card is stale",
                 redacted(approved_url)
@@ -156,14 +139,11 @@ fn gh_create_drift(
         }
         return Ok(());
     }
-    let end = gh_pr_action(argv).map_or(argv.len(), |(_, i)| i);
-    let explicit = flag_opt(&argv[end..], "-H", "--head")
-        .map(|h| h.rsplit_once(':').map_or(h.clone(), |(_, b)| b.to_string()));
-    let branch = explicit.or_else(|| current_branch(eff_cwd, ctx));
-    let remote = resolve_default_remote(eff_cwd, branch.as_deref(), ctx);
-    // Without `-R`, `gh pr create` reads the repository from the remote's
-    // live URLs: every push URL and every fetch URL must still name the
-    // approved repository, or the card is stale.
+    let remote =
+        resolve_gh_default_remote(eff_cwd, ctx).map_err(|e| format!("{e}; the card is stale"))?;
+    // Without `-R`, `gh pr create` reads the repository from `gh`'s resolved
+    // remote: every push URL and every fetch URL must still name the approved
+    // repository, or the card is stale.
     let push = match live_urls(&remote, eff_cwd, ctx) {
         LivePush::Urls(urls) => urls,
         LivePush::Stale(reason) => return Err(reason),

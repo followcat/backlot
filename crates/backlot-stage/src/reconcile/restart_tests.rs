@@ -41,7 +41,12 @@ fn started(seq: u64, role: &str, term: &str, sess: &str) -> Event {
         EventKind::RoleStarted {
             role: role.into(),
             terminal: Some(term.into()),
-            actor: Some(actor("a")),
+            actor: Some(actor(match role {
+                "producer" => "prod",
+                "director" => "dir",
+                "writer" => "wri",
+                _ => "a",
+            })),
             session_id: Some(sess.into()),
             reason: None,
             prompt_hash: None,
@@ -78,7 +83,12 @@ fn resumed(seq: u64, role: &str, term: &str, sess: &str) -> Event {
         EventKind::RoleResumed {
             role: role.into(),
             terminal: Some(term.into()),
-            actor: Some(actor("a")),
+            actor: Some(actor(match role {
+                "producer" => "prod",
+                "director" => "dir",
+                "writer" => "wri",
+                _ => "a",
+            })),
             session_id: Some(sess.into()),
             reason: Some(RESTARTED.into()),
             prompt_hash: None,
@@ -323,9 +333,7 @@ fn a_lost_restart_with_a_spent_budget_is_held() {
             Action::Attention { role, reason, detail }
             if role == "producer"
                 && reason == RESTART_CAPPED
-                // W0-R2 counts the pending request with the completed
-                // restarts, so three closes plus this one read as four.
-                && detail == "restarted 4 times in 10 minutes")),
+                && detail == "restarted 3 times in 10 minutes")),
         "{actions:?}"
     );
 }

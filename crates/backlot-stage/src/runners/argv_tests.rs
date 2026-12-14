@@ -235,7 +235,12 @@ fn claude_settings_file_is_hooks_only() {
             let hook = &entry["hooks"][0];
             assert_eq!(hook["type"], "command", "{event}");
             assert_eq!(hook["timeout"], 5, "{event}");
-            assert_eq!(hook["command"], h.command, "{event}");
+            let expected_cmd = if event == "PreToolUse" {
+                format!("{} --event PreToolUse", h.command)
+            } else {
+                h.command.clone()
+            };
+            assert_eq!(hook["command"], expected_cmd, "{event}");
         }
         assert!(
             h.command.contains(" hook --runner claude --file "),

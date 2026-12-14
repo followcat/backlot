@@ -476,7 +476,6 @@ fn shell_append_assign_env_split_bare_cd_and_gitfile_init_refusals() {
 
     for allow in [
         r#"FOO+=/tmp && git -C "$ROLE_SCRATCH_DIR/ok-after-other-append" init"#,
-        r#"env -C /tmp git -C "$ROLE_SCRATCH_DIR/ok-after-env-c" init"#,
         r#"mkdir -p "$ROLE_SCRATCH_DIR/pre-bare.git" && git init --bare "$ROLE_SCRATCH_DIR/pre-bare.git""#,
         r#"git -C "$ROLE_SCRATCH_DIR/does-not-exist" --git-dir="$ROLE_SCRATCH_DIR/valid.gf" status"#,
     ] {
@@ -503,6 +502,7 @@ fn shell_append_assign_env_split_bare_cd_and_gitfile_init_refusals() {
         r#"env --split-string='ROLE_SCRATCH_DIR=/etc' git -C "$ROLE_SCRATCH_DIR" status"#,
         r#"env -S 'ROLE_SCRATCH_DIR=/etc' echo $(git -C "$ROLE_SCRATCH_DIR" status)"#,
         r#"env -vS'ROLE_SCRATCH_DIR=/etc' git -C "$ROLE_SCRATCH_DIR" init"#,
+        r#"env -C /tmp git -C "$ROLE_SCRATCH_DIR/ok-after-env-c" init"#,
         r#"env -C /tmp -u ROLE_SCRATCH_DIR echo $(git -C "$ROLE_SCRATCH_DIR" status)"#,
         r#"env --chdir=/tmp -u TMPDIR git -C "$TMPDIR" init"#,
         // Bare `cd` / `cd -` / `cd -L` / `cd --` must reset eff_cwd away from scratch.
@@ -592,10 +592,157 @@ fn remote_only_lines_need_a_resolved_remote_host() {
         "cd /tmp && scp a.txt b.txt",
         "scp a.txt b.txt && ssh host-a uptime",
         "touch x",
+        "ssh host-a uptime > /tmp/out",
+        "ssh host-a uptime>/tmp/out",
+        "ssh host-a uptime 2>/dev/null > /tmp/out",
+        "ssh host-a uptime &",
+        "(ssh host-a uptime)",
+        "env -S 'rm -rf /tmp/x' && ssh host-a uptime",
+        "FOO=1>/tmp/out && ssh host-a uptime",
+        "FOO=1 && ssh host-a uptime",
+        "env -i ssh host-a uptime",
     ] {
         assert!(
             !crate::guard_shell::line_is_remote_only(deny),
             "must not be remote-only: `{deny}`"
+        );
+    }
+    // Quoted redirection inside a remote ssh command remains remote-only.
+    assert!(crate::guard_shell::line_is_remote_only(
+        "ssh host-a 'echo hi > /tmp/remote'"
+    ));
+}
+
+#[test]
+fn batch3_lexer_wrappers_self_approval_and_m02_regressions() {
+    let gs = crate::guard_git_tests::setup_git_studio(crate::cli_testkit::CAST_TOML);
+    let policy = crate::guard_git_tests::studio_policy(&gs.sdir);
+    let rscratch = gs.role_dir.join("scratch");
+    std::fs::create_dir_all(&rscratch).unwrap();
+    let ctx = crate::guard_git::GitContext {
+        role_dir: Some(&gs.role_dir),
+        work_area: Some(&gs.work),
+        repo_root: Some(&gs.repo),
+        ..crate::guard_git::GitContext::bare(&policy, &gs.work, &gs.env)
+    };
+
+    // C-01: ANSI-C $'...' fails closed top-level and inside $(...).
+    for line in [
+        r#"echo $'\'' ; git push --force origin main # '"#,
+        r#"echo $(echo $'\'' ; git push --force origin main # ')"#,
+    ] {
+        assert!(refused_command_line(line).is_some(), "C-01: `{line}`");
+    }
+
+    // C-02: "<(" inside double quotes is plain text, not process substitution.
+    assert_eq!(refused_command_line(r#"echo "<(""#), None);
+    for line in [
+        r#"echo "<(" ; git push --force origin main # ")""#,
+        r#"echo ">(" ; git push --force origin main # ")""#,
+    ] {
+        assert!(refused_command_line(line).is_some(), "C-02: `{line}`");
+    }
+
+    // C-03: '&' after quoted/escaped '>' splits as background separator.
+    assert_eq!(refused_command_line("echo ok 2>&1"), None);
+    for line in [
+        "echo '>'&git push --force origin main",
+        r#"echo ">"&git push --force origin main"#,
+        r"echo \>&git push --force origin main",
+    ] {
+        assert!(refused_command_line(line).is_some(), "C-03: `{line}`");
+    }
+
+    // C-05: wrappers (`env -S`/`-C`, `exec -a/-l/-c`, `eval --`, clustered
+    // `timeout`/`sshpass`/`nice`, `sudo`/`doas`/`pkexec`/`setsid`/`stdbuf`/`xargs`).
+    for line in [
+        "env -S 'git push origin main'",
+        "env --split-string='git push origin main'",
+        "env -vS'git push origin main'",
+        "env -C /outside /usr/bin/git status",
+        "env --chdir=/outside git status",
+        "env -C/outside git status",
+        "exec -a foo git push --force origin main",
+        "exec -l git push --force origin main",
+        "exec -c git push --force origin main",
+        "exec -x echo hi",
+        "nohup -x echo hi",
+        "time -x echo hi",
+        r#"eval -- "git push --force origin main""#,
+        r#"eval -x "echo hi""#,
+        "timeout -vk 1 5 git push --force origin main",
+        "timeout -vs 9 5 git push --force origin main",
+        "timeout -x 5 echo hi",
+        "sshpass -vp pass git push --force origin main",
+        "sshpass -x echo hi",
+        "nice -x echo hi",
+        "sudo git push --force origin main",
+        "sudo -u root git push --force origin main",
+        "sudo -k git push --force origin main",
+        "sudo -i",
+        "doas -u root git push --force origin main",
+        "pkexec --user root git push --force origin main",
+        "setsid -f git push --force origin main",
+        "stdbuf -oL git push --force origin main",
+        "echo push --force origin main | xargs git",
+    ] {
+        assert!(refused_command_line(line).is_some(), "C-05: `{line}`");
+    }
+    assert_eq!(refused_command_line("setsid -f sleep 30"), None);
+    assert_eq!(refused_command_line("stdbuf -oL cargo test"), None);
+
+    // H-08: self-approval checks run after redir/noise stripping and block env -i in roles.
+    for line in [
+        "</dev/null backlot card apply c1",
+        "{ backlot approve --person actor-t1-c1 --decision allow; }",
+        "</dev/null env -i backlot card apply c1",
+        "</dev/null env -i ls",
+        "time -p { backlot card apply c1; }",
+    ] {
+        let m = crate::guard_shell::classify_command_line_with_ctx(line, &ctx);
+        assert!(
+            matches!(m.verdict, GuardVerdict::Refuse { .. }),
+            "H-08 must refuse `{line}`, got {m:?}"
+        );
+    }
+
+    // M-02 (1): attached/variant interpreter inline code flags & versioned binaries.
+    for line in [
+        r#"python3 -c'import os; print(os.environ["HC_SOCKET"])'"#,
+        r#"python3.12 -Ic'import os; print(os.environ["HC_SOCKET"])'"#,
+        r#"node -e'fs.writeFileSync("plugin.backlot.req", "doc.set")'"#,
+        r#"node --eval='fs.writeFileSync("plugin.backlot.req", "doc.set")'"#,
+        r#"node -p 'process.env.HC_SOCKET'"#,
+        r#"node --print='process.env.HC_SOCKET'"#,
+        r#"perl -E 'open F, ">plugin.backlot.req"'"#,
+        r#"php -r 'file_put_contents("plugin.backlot.req", "doc.set");'"#,
+        r#"php -r'file_put_contents("plugin.backlot.req", "doc.set");'"#,
+    ] {
+        assert!(refused_command_line(line).is_some(), "M-02 interp: `{line}`");
+    }
+
+    // M-02 (2): nested substitutions and heredocs use their owning segment's eff_cwd.
+    for line in [
+        r#"cd /etc && echo $(git status) && cd "$ROLE_SCRATCH_DIR""#,
+        "cd /etc && sh <<'EOF'\ngit status\nEOF\ncd \"$ROLE_SCRATCH_DIR\"",
+    ] {
+        let m = crate::guard_shell::classify_command_line_with_ctx(line, &ctx);
+        assert!(
+            matches!(m.verdict, GuardVerdict::Refuse { .. }),
+            "M-02 cwd snapshot must refuse `{line}`, got {m:?}"
+        );
+    }
+
+    // M-02 (3): mixing Card and RemoteCard on one line fails closed instead of dropping one.
+    let env = Env::default();
+    for mixed in [
+        "gh pr create --title x && ssh host-a uptime",
+        "ssh host-a uptime && gh pr create --title x",
+    ] {
+        let v = classify_command_line(mixed, &policy, Path::new("."), &env);
+        assert!(
+            matches!(v, GuardVerdict::Refuse { .. }),
+            "M-02 mixed cards must refuse `{mixed}`, got {v:?}"
         );
     }
 }

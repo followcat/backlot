@@ -74,5 +74,5 @@ pub(super) fn check_director_git(args: &[String], cwd: &Path, ctx: &AllowCtx<'_>
             return false;
         }
     }
-    explicit_read_paths(args, cwd, ctx)
+    explicit_read_paths(&parsed.sub_args, &effective, ctx)
 }

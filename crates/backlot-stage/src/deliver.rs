@@ -655,6 +655,18 @@ impl Stage {
             self.clear_coalesce_deadlines(studio);
             return Ok(());
         }
+        // Rebind `state` itself whenever finished deliveries settled so
+        // every pass below (`route_prompts`, `close_stale`, `trouble`,
+        // `producer_inbox`, `house_rule`, `stale::drop_reason`, `nudge`,
+        // and `outbox_named`) sees the post-settlement ledger and never
+        // drops or re-sends an already-delivered message.
+        let after_send_settle;
+        let state = if collected {
+            after_send_settle = crate::daemon::load_studio(dir)?;
+            &after_send_settle
+        } else {
+            state
+        };
         // An actor's prompt waiting on a director who cannot answer is
         // the person's once the grace passes (field notes 1126 §5):
         // clear the director-owned attention and re-raise it
@@ -722,13 +734,6 @@ impl Stage {
             state
         };
 
-        let after_send_settle;
-        let inbox_state = if collected {
-            after_send_settle = crate::daemon::load_studio(dir)?;
-            &after_send_settle
-        } else {
-            state
-        };
         let producer_in_flight: BTreeSet<u64> = self
             .sending
             .borrow()
@@ -737,11 +742,11 @@ impl Stage {
             .flat_map(|(_, f)| f.seqs.iter().copied())
             .collect();
         let producer_unjoinable =
-            producer_unjoinable(studio, inbox_state, live, producer_in_flight);
+            producer_unjoinable(studio, state, live, producer_in_flight);
         let inbox = crate::producer_inbox::select_with_unjoinable(
-            inbox_state,
+            state,
             dir,
-            notices::owed(inbox_state, dir),
+            notices::owed(state, dir),
             &producer_unjoinable,
         );
         let terminal_release = inbox.terminal_release;

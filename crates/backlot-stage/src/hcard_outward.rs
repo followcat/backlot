@@ -16,16 +16,19 @@ use crate::guard_git_env::{
     has_git_override, machine_git_override, normalize_resolve, path_inside, run_real_git,
     with_git_override,
 };
+use crate::guard_git_parse::parse_git_invocation;
 use crate::guard_git_probe::resolve_default_remote;
 use crate::guard_rules::{GuardMatch, GuardVerdict, classify_with_context};
 use crate::hcard_outward_cwd::{
-    effective_from_argv, ensure_outward_repo, repo_label, resolve_effective_cwd,
-    resolve_request_cwd, role_cwd,
+    effective_from_argv, ensure_outward_repo, normalize_lexical, reject_git_repo_overrides,
+    repo_label, resolve_effective_cwd, resolve_request_cwd, role_cwd,
+    verify_remote_outward_containment,
 };
 use crate::hcard_outward_env::{record_outward_completed, stage_probe_env};
+use crate::hcard_outward_gh::{gh_base_flag, gh_head_flag, gh_repo_flag, parse_gh_head};
 use crate::hcard_outward_git::{
-    inspect_gh_pr, inspect_git_push, is_gh_pr_create, is_gh_pr_merge, verify_branch_on_remote,
-    verify_local_git_clean,
+    compute_git_push_binding, inspect_gh_pr, inspect_git_push, is_gh_pr_create, is_gh_pr_merge,
+    resolve_gh_default_remote, verify_branch_on_remote, verify_local_git_clean,
 };
 use crate::hcard_outward_merge::{merge_args, recorded_merge_remote};
 use crate::store::{self, HPending};
@@ -93,9 +96,20 @@ fn validate_ask_run_with_ctx(
     } = classify_with_context(&argv[0], &argv[1..], "", ctx);
     match verdict {
         GuardVerdict::Card { command, .. } => {
+            reject_git_repo_overrides(argv).map_err(Fail::refused)?;
             if let Some(work_area) = ctx.work_area {
                 let effective = resolve_effective_cwd(&request_cwd, &matched_cwd, work_area)
                     .map_err(Fail::refused)?;
+                let raw_eff = effective_from_argv(argv, &request_cwd);
+                verify_remote_outward_containment(
+                    &request_cwd,
+                    &raw_eff,
+                    work_area,
+                    ctx.members,
+                    ctx.env,
+                    ctx.role_dir,
+                )
+                .map_err(Fail::refused)?;
                 ensure_outward_repo(&argv[0], &effective, ctx.members, ctx.env, ctx.role_dir)
                     .map_err(Fail::refused)?;
             }
@@ -406,17 +420,25 @@ fn build_proposal(
     if req.argv.is_empty() {
         return Err("outward request has empty argv".into());
     }
+    reject_git_repo_overrides(&req.argv)?;
     let cfg = state.studio.as_ref().ok_or("no studio config")?;
     let (work_area, repo_root) = outward_work_roots(sdir, cfg, &req.role)?;
     let cwd = Path::new(&req.cwd);
-    if cfg.machine.is_none() && !cwd.is_dir() {
-        return Err(format!(
-            "outward request directory '{}' does not exist; re-run from an existing directory",
-            cwd.display()
-        ));
+    if cfg.machine.is_none() {
+        if !cwd.is_dir() {
+            return Err(format!(
+                "outward request directory '{}' does not exist; re-run from an existing directory",
+                cwd.display()
+            ));
+        }
+    } else if !has_git_override() {
+        return Err("machine outward check requires machine.exec git runner".into());
     }
-    let norm_cwd = normalize_resolve(cwd, cwd);
-    let norm_work = normalize_resolve(cwd, &work_area);
+    let (norm_cwd, norm_work) = if has_git_override() {
+        (normalize_lexical(cwd, cwd), normalize_lexical(cwd, &work_area))
+    } else {
+        (normalize_resolve(cwd, cwd), normalize_resolve(cwd, &work_area))
+    };
     if !path_inside(&norm_cwd, &[norm_work]) {
         return Err("outward cwd outside role work area".into());
     }
@@ -443,6 +465,8 @@ fn build_proposal(
         }
     };
     let eff_cwd = resolve_effective_cwd(cwd, &matched_cwd, &work_area)?;
+    let raw_eff = effective_from_argv(&req.argv, cwd);
+    verify_remote_outward_containment(cwd, &raw_eff, &work_area, &cfg.members, &clean, None)?;
     ensure_outward_repo(&req.argv[0], &eff_cwd, &cfg.members, &clean, None)?;
     if !is_gh_pr_merge(&req.argv) {
         verify_local_git_clean(&eff_cwd, &clean)?;
@@ -461,7 +485,7 @@ fn build_proposal(
     else {
         return Err(format!("cannot resolve HEAD in '{}'", eff_cwd.display()));
     };
-    let head_oid = head_out.trim().to_string();
+    let mut head_oid = head_out.trim().to_string();
 
     let (remote_url, remote_ref, remote_oid, commits, commits_total) = if is_gh_pr_create(&req.argv)
     {
@@ -479,7 +503,15 @@ fn build_proposal(
             0,
         )
     } else if req.argv[0].rsplit('/').next() == Some("git") {
-        inspect_git_push(&req.argv[1..], &eff_cwd, &ctx, &head_oid)?
+        let inspected = inspect_git_push(&req.argv[1..], &eff_cwd, &ctx, &head_oid)?;
+        head_oid = inspected.bound_oid;
+        (
+            inspected.remote_url,
+            inspected.remote_ref,
+            inspected.remote_oid,
+            inspected.commits,
+            inspected.commits_total,
+        )
     } else {
         return Err(format!("unsupported outward command '{}'", req.argv[0]));
     };
@@ -515,7 +547,8 @@ fn build_proposal(
     Ok((action, why, base))
 }
 
-/// Check git `HEAD` and `gh pr create` remote branch staleness at apply/execution time.
+/// Check git push refspecs / `HEAD` and `gh pr create` remote branch staleness
+/// at apply/execution time.
 pub(crate) fn outward_stale(
     action: &CardAction,
     base: &CardBase,
@@ -549,13 +582,81 @@ pub(crate) fn outward_stale(
     if is_gh_pr_merge(argv) {
         return None;
     }
-    // A PR names its head branch: the card holds while that branch
-    // still stands where it was proposed (`remote_oid`), wherever the
-    // proposing checkout has moved since.
-    let pr_names_head = is_gh_pr_create(argv) && head_oid != remote_oid;
+    if let Err(e) = reject_git_repo_overrides(argv) {
+        return Some(e);
+    }
     let cwd_p = Path::new(cwd);
     let eff_cwd = effective_from_argv(argv, cwd_p);
     let clean = stage_probe_env();
+
+    let parsed_git = argv
+        .first()
+        .and_then(|a| Path::new(a).file_name())
+        .is_some_and(|n| n == "git")
+        .then(|| parse_git_invocation(&argv[1..]));
+    if let Some(parsed) = parsed_git
+        && parsed.subcmd.as_deref() == Some("push")
+    {
+        // An argv the push parser refuses (force/delete/unknown options)
+        // defers to classification, which fails the card as `Failed`, not stale.
+        let Ok(pushed) = crate::guard_git_push_opts::parse_push_args(&parsed.sub_args) else {
+            return None;
+        };
+        if pushed
+            .positional
+            .iter()
+            .skip(1)
+            .any(|s| s.starts_with('+') || s.starts_with(':'))
+        {
+            return None;
+        }
+        let default_policy = backlot_model::event::PushPolicy::default();
+        let policy = studio
+            .and_then(|s| s.studio.as_ref())
+            .map_or(&default_policy, |c| &c.push);
+        let ctx = GitContext::bare(policy, &eff_cwd, &clean);
+        let (cur_bound, label) = match compute_git_push_binding(&argv[1..], &eff_cwd, &ctx) {
+            Ok(b) => b,
+            Err(e) => return Some(format!("cannot verify push refs ({e})")),
+        };
+        if cur_bound != *head_oid {
+            if head_oid.starts_with("specs:")
+                || head_oid.starts_with("refs:")
+                || cur_bound.starts_with("specs:")
+                || cur_bound.starts_with("refs:")
+            {
+                return Some(format!("{label} moved since proposal"));
+            }
+            let was: String = head_oid.chars().take(7).collect();
+            let now: String = cur_bound.chars().take(7).collect();
+            if label == "HEAD" {
+                return Some(format!("HEAD moved (was {was}, now {now})"));
+            }
+            return Some(format!("ref '{label}' moved (was {was}, now {now})"));
+        }
+        return None;
+    }
+
+    // A PR with an explicit `-H`/`--head` names its head branch directly: the
+    // card holds while that branch still stands where it was proposed
+    // (`remote_oid`), wherever the proposing checkout's `HEAD` moves since.
+    let pr_names_head = if is_gh_pr_create(argv) {
+        let raw_head = match gh_head_flag(argv) {
+            Ok(h) => h,
+            Err(e) => return Some(e),
+        };
+        if let Err(e) = gh_base_flag(argv) {
+            return Some(e);
+        }
+        if let Some(ref raw) = raw_head
+            && let Err(e) = parse_gh_head(raw, remote_url)
+        {
+            return Some(e);
+        }
+        raw_head.is_some()
+    } else {
+        false
+    };
     let cur_head = run_real_git(&["rev-parse", "HEAD"], &eff_cwd, &clean, None)
         .and_then(|(c, out, _)| (c == 0).then(|| out.trim().to_string()))
         .unwrap_or_default();
@@ -590,7 +691,23 @@ pub(crate) fn outward_stale(
             members: &cfg.members,
             ..GitContext::bare(&cfg.push, &eff_cwd, &clean)
         };
-        let remote_name = resolve_default_remote(&eff_cwd, Some(branch), &ctx);
+        let repo_flag = match gh_repo_flag(argv) {
+            Ok(f) => f,
+            Err(e) => return Some(e),
+        };
+        let remote_name = if repo_flag.is_some() {
+            resolve_default_remote(&eff_cwd, Some(branch), &ctx)
+        } else {
+            match resolve_gh_default_remote(&eff_cwd, &ctx) {
+                Ok(r) => r,
+                Err(e) => return Some(e),
+            }
+        };
+        if let Err(e) =
+            crate::hcard_outward_bind::execution_drift(argv, remote_url, &eff_cwd, &ctx)
+        {
+            return Some(e);
+        }
         let pinned = if pr_names_head { remote_oid } else { &cur_head };
         if let Err(e) = verify_branch_on_remote(
             &cfg.push,

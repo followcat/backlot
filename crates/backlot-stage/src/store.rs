@@ -414,23 +414,27 @@ fn ledger_tail_at(path: &Path, end: u64) -> io::Result<(u64, u64)> {
     Ok((tail_len, ledger_tail_hash(&bytes)))
 }
 
-fn ledger_mark_at(dir: &Path, end: u64) -> io::Result<Option<LedgerMark>> {
+fn ledger_mark_at(dir: &Path, end: u64) -> io::Result<Option<(LedgerMark, u64)>> {
     let path = dir.join("events.jsonl");
     match fs::metadata(&path) {
         Ok(meta) => {
-            if end > meta.len() {
+            let file_len = meta.len();
+            if end > file_len {
                 return Ok(None);
             }
             let (tail_len, tail_hash) = ledger_tail_at(&path, end)?;
-            Ok(Some(LedgerMark {
-                dev: meta.dev(),
-                ino: meta.ino(),
-                len: end,
-                mtime_ns: meta.mtime().max(0) * 1_000_000_000 + meta.mtime_nsec().max(0),
-                ctime_ns: meta.ctime().max(0) * 1_000_000_000 + meta.ctime_nsec().max(0),
-                tail_len,
-                tail_hash,
-            }))
+            Ok(Some((
+                LedgerMark {
+                    dev: meta.dev(),
+                    ino: meta.ino(),
+                    len: end,
+                    mtime_ns: meta.mtime().max(0) * 1_000_000_000 + meta.mtime_nsec().max(0),
+                    ctime_ns: meta.ctime().max(0) * 1_000_000_000 + meta.ctime_nsec().max(0),
+                    tail_len,
+                    tail_hash,
+                },
+                file_len,
+            )))
         }
         Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
         Err(e) => Err(e),
@@ -670,16 +674,13 @@ where
                     len: mark.len + consumed as u64,
                     ..mark
                 };
-                if let Some(fresh) = ledger_mark_at(dir, grown.len)? {
+                if let Some((fresh, file_len)) = ledger_mark_at(dir, grown.len)? {
                     // The reduced state covers `grown.len`; the fingerprint
                     // must describe exactly that prefix. For a newline-terminated
                     // append the file is that prefix; a torn suffix is not part
                     // of the mark, so keep the old conservative fingerprint then.
-                    if fresh.len == grown.len {
-                        grown = LedgerMark {
-                            len: grown.len,
-                            ..fresh
-                        };
+                    if file_len == grown.len {
+                        grown = fresh;
                     }
                 }
                 cache_reduced(dir, &state, grown, next_seq);
@@ -707,10 +708,12 @@ where
         parse_log_parts::<Ev>(&bytes, migrate).map_err(StoreError::Corrupt)?;
     let next_seq = events.iter().map(|e| e.seq()).max().unwrap_or(0) + 1;
     let state = reduce(&events);
-    let mark = ledger_mark_at(dir, consumed as u64)?.unwrap_or(LedgerMark {
-        len: consumed as u64,
-        ..current
-    });
+    let mark = ledger_mark_at(dir, consumed as u64)?
+        .map(|(m, _)| m)
+        .unwrap_or(LedgerMark {
+            len: consumed as u64,
+            ..current
+        });
     cache_reduced(dir, &state, mark, next_seq);
     ledger_perf_record(
         site,
@@ -761,11 +764,16 @@ pub(crate) fn take_lock(dir: &Path) -> io::Result<LockGuard> {
         .truncate(false)
         .open(dir.join("events.lock"))?;
     #[cfg(unix)]
-    {
+    loop {
         let rc = unsafe { libc::flock(f.as_raw_fd(), libc::LOCK_EX) };
-        if rc != 0 {
-            return Err(io::Error::last_os_error());
+        if rc == 0 {
+            break;
         }
+        let err = io::Error::last_os_error();
+        if err.kind() == io::ErrorKind::Interrupted {
+            continue;
+        }
+        return Err(err);
     }
     #[cfg(not(unix))]
     {
@@ -949,7 +957,9 @@ where
     }
     (ops.write_log)(&events_path, &buf)?;
     let committed_len = mark.len + buf.len() as u64;
-    let identity = ledger_mark_at(dir, committed_len)?.unwrap_or(mark);
+    let identity = ledger_mark_at(dir, committed_len)?
+        .map(|(m, _)| m)
+        .unwrap_or(mark);
     let committed = LedgerMark {
         len: committed_len,
         ..identity

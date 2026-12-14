@@ -42,16 +42,45 @@ fn tar_short_modes(cluster: &str) -> (bool, bool) {
     (creates, extracts)
 }
 
-/// `-P`/`--absolute-names` keeps absolute member names, and `-s`/`--transform`
-/// rewrites them; both can leave the proven extraction directory.
-fn unsafe_mode_word(word: &str) -> bool {
-    word.contains('P') || word.contains('s')
+/// Allowed single-character short flags that consume no operand.
+fn safe_short_bool(c: char) -> bool {
+    matches!(
+        c,
+        'c' | 'r' | 'u' | 'A' | 'x' | 't' | 'z' | 'j' | 'J' | 'a' | 'v' | 'p' | 'k' | 'm' | 'o'
+    )
 }
 
-fn unsafe_long_option(flag: &str) -> bool {
+/// Allowed old-style mode-word flags (first argument without leading `-`).
+/// Only `'f'` may consume a value here (at most once) so positional order
+/// cannot be shifted by extra value-taking letters.
+fn safe_old_style_word(word: &str) -> bool {
+    !word.is_empty()
+        && word.matches('f').count() <= 1
+        && word.chars().all(|c| c == 'f' || safe_short_bool(c))
+}
+
+/// Allowed exact boolean long options (no `=value`, no GNU abbreviations).
+fn safe_long_bool(flag: &str) -> bool {
     matches!(
         flag,
-        "--absolute-names" | "--transform" | "--xform" | "--substitute"
+        "--list"
+            | "--gzip"
+            | "--gunzip"
+            | "--ungzip"
+            | "--bzip2"
+            | "--xz"
+            | "--zstd"
+            | "--auto-compress"
+            | "--verbose"
+            | "--preserve-permissions"
+            | "--same-permissions"
+            | "--keep-old-files"
+            | "--overwrite"
+            | "--no-same-owner"
+            | "--no-same-permissions"
+            | "--one-file-system"
+            | "--numeric-owner"
+            | "--ignore-failed-read"
     )
 }
 
@@ -61,7 +90,7 @@ pub(super) fn check_tar(args: &[String], cwd: &Path, ctx: &AllowCtx<'_>) -> bool
     }
     let mut creates_archive = false;
     let mut extracts = false;
-    let mut archive: Option<&str> = None;
+    let mut archives: Vec<&str> = Vec::new();
     let mut target_dir: PathBuf = cwd.to_path_buf();
     let mut transitions: Vec<PathBuf> = Vec::new();
     let mut input_files: Vec<&str> = Vec::new();
@@ -77,7 +106,7 @@ pub(super) fn check_tar(args: &[String], cwd: &Path, ctx: &AllowCtx<'_>) -> bool
         }
         if !after_dd && i == 0 && !s.starts_with('-') {
             // Old-style mode word, e.g. `tar czf out.tar src`.
-            if unsafe_mode_word(s) {
+            if !safe_old_style_word(s) {
                 return false;
             }
             let (creates, extract) = tar_short_modes(s);
@@ -87,7 +116,7 @@ pub(super) fn check_tar(args: &[String], cwd: &Path, ctx: &AllowCtx<'_>) -> bool
                 let Some(value) = args.get(i + 1).map(String::as_str) else {
                     return false;
                 };
-                archive = Some(value);
+                archives.push(value);
                 i += 2;
                 continue;
             }
@@ -96,17 +125,24 @@ pub(super) fn check_tar(args: &[String], cwd: &Path, ctx: &AllowCtx<'_>) -> bool
         }
         if !after_dd && s.starts_with("--") {
             let (flag, attached) = s.split_once('=').map_or((s, None), |(f, v)| (f, Some(v)));
-            if unsafe_long_option(flag) {
-                return false;
-            }
             match flag {
-                "--create" | "--append" | "--update" | "--delete" => creates_archive = true,
-                "--extract" | "--get" => extracts = true,
+                "--create" | "--append" | "--update" | "--delete" => {
+                    if attached.is_some() {
+                        return false;
+                    }
+                    creates_archive = true;
+                }
+                "--extract" | "--get" => {
+                    if attached.is_some() {
+                        return false;
+                    }
+                    extracts = true;
+                }
                 "--file" => {
                     let Some(value) = option_value(attached, args, &mut i) else {
                         return false;
                     };
-                    archive = Some(value);
+                    archives.push(value);
                     continue;
                 }
                 "--directory" => {
@@ -127,14 +163,36 @@ pub(super) fn check_tar(args: &[String], cwd: &Path, ctx: &AllowCtx<'_>) -> bool
                     input_files.push(value);
                     continue;
                 }
-                _ => {}
+                "--strip-components" => {
+                    let Some(value) = option_value(attached, args, &mut i) else {
+                        return false;
+                    };
+                    if value.is_empty() || !value.bytes().all(|b| b.is_ascii_digit()) {
+                        return false;
+                    }
+                    continue;
+                }
+                "--exclude" => {
+                    let Some(value) = option_value(attached, args, &mut i) else {
+                        return false;
+                    };
+                    if value.is_empty() {
+                        return false;
+                    }
+                    continue;
+                }
+                _ if safe_long_bool(flag) && attached.is_none() => {}
+                // Reject unknown long options and GNU abbreviations (`--dire=`,
+                // `--abso`, `--checkpoint-act=exec`, `--to-comm=`, `--index-file=`,
+                // `--listed-incremental=`, `--add-file=`, etc.).
+                _ => return false,
             }
             i += 1;
             continue;
         }
         if !after_dd && s.starts_with('-') && s != "-" {
             let cluster = &s[1..];
-            if unsafe_mode_word(cluster) {
+            if cluster.is_empty() {
                 return false;
             }
             let (creates, extract) = tar_short_modes(cluster);
@@ -161,7 +219,7 @@ pub(super) fn check_tar(args: &[String], cwd: &Path, ctx: &AllowCtx<'_>) -> bool
                         let Some((value, step)) = short_value(rest, args, i) else {
                             return false;
                         };
-                        archive = Some(value);
+                        archives.push(value);
                         i += step;
                         consumed = true;
                         break;
@@ -175,7 +233,8 @@ pub(super) fn check_tar(args: &[String], cwd: &Path, ctx: &AllowCtx<'_>) -> bool
                         consumed = true;
                         break;
                     }
-                    _ => {}
+                    c if safe_short_bool(c) => {}
+                    _ => return false,
                 }
             }
             if consumed {
@@ -192,8 +251,9 @@ pub(super) fn check_tar(args: &[String], cwd: &Path, ctx: &AllowCtx<'_>) -> bool
     } else {
         &ctx.read_roots
     };
-    if let Some(archive) = archive
-        && !inside_roots(archive, cwd, archive_roots, ctx)
+    if !archives
+        .iter()
+        .all(|archive| inside_roots(archive, cwd, archive_roots, ctx))
     {
         return false;
     }

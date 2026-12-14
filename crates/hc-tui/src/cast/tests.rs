@@ -108,6 +108,7 @@ fn cast_view<'a>(
         remembered_target: None,
         active_chip: None,
         studio_chrome: false,
+        live_role_terminals: None,
     }
 }
 

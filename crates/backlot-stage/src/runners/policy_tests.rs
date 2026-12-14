@@ -131,24 +131,26 @@ fn semantic(renderer: &str, rules: &[String]) -> BTreeSet<String> {
 }
 
 /// The policy's core set for a renderer: its own omissions are the
-/// intentional runner differences (pi delegates the read-only set to
-/// `backlot hook pi`; devin's smart mode owns writes, merge and checks).
+/// intentional runner differences (pi delegates all non-hollywood shell
+/// commands to `backlot hook pi`; devin's smart mode owns writes, merge and
+/// checks).
 fn expected_core(
     renderer: &str,
     role: &str,
     checks: &[CheckDecl],
     readonly: bool,
 ) -> BTreeSet<String> {
-    let mut set = BTreeSet::from(["backlot".to_string()]);
-    if renderer != "pi" {
-        set.extend(super::native_read_only().map(str::to_string));
+    if renderer == "pi" {
+        return BTreeSet::new();
     }
+    let mut set = BTreeSet::from(["backlot".to_string()]);
+    set.extend(super::native_read_only().map(str::to_string));
     if renderer != "devin" {
         let is_actor = actor_task(role).is_some();
         if is_actor && !readonly {
             set.extend(["git add".to_string(), "git commit".to_string()]);
         }
-        if role == "director" {
+        if role == "director" && !readonly {
             set.insert("git merge".to_string());
         }
         if (is_actor || role == "director") && !readonly {
@@ -175,6 +177,7 @@ fn semantic_grants_match_across_renderers() {
         ("actor-t1-c1", "readonly"),
         ("producer", "standard"),
         ("director", "standard"),
+        ("director", "readonly"),
     ] {
         let rendered = rendered(role, profile, &checks);
         for (renderer, rules) in rendered {
@@ -199,25 +202,29 @@ fn hollywood_is_the_exact_overseer_set() {
     }
 }
 
-/// pi's read-only exception: its hook delegates read-only shell
-/// classification to `backlot hook pi`, so the static list is `backlot`
-/// alone for a readonly seat and never a declared check.
+/// pi's delegation invariant (H-01): non-hollywood roles emit no static shell
+/// allow prefixes in `pi-hook.sh` so every shell command delegates to
+/// `backlot hook pi`.
 #[test]
 fn pi_readonly_keeps_only_backlot() {
     let checks = [check()];
-    let rules = rendered("actor-t1-c1", "readonly", &checks)
-        .into_iter()
-        .find(|(renderer, _)| *renderer == "pi")
-        .map(|(_, rules)| rules)
-        .expect("pi renderer");
-    assert_eq!(
-        semantic("pi", &rules),
-        BTreeSet::from(["backlot".to_string()])
-    );
-    assert!(
-        !rules.iter().any(|rule| rule.contains(CHECK_RUN)),
-        "{rules:?}"
-    );
+    for (role, profile) in [
+        ("actor-t1-c1", "readonly"),
+        ("actor-t1-c1", "standard"),
+        ("director", "standard"),
+        ("director", "readonly"),
+        ("producer", "standard"),
+    ] {
+        let rules = rendered(role, profile, &checks)
+            .into_iter()
+            .find(|(renderer, _)| *renderer == "pi")
+            .map(|(_, rules)| rules)
+            .expect("pi renderer");
+        assert!(
+            semantic("pi", &rules).is_empty(),
+            "non-hollywood pi {role}/{profile} must not static-allow shell commands: {rules:?}"
+        );
+    }
 }
 
 /// The security boundary from the plan: a readonly/audit seat never gets

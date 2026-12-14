@@ -131,15 +131,11 @@ fn is_owner_repo(s: &str) -> bool {
 /// `owner/repo` of a github.com remote URL (https, scp-like or ssh form,
 /// `.git` optional), lowercased; `None` for any other host or shape.
 pub(crate) fn github_slug(url: &str) -> Option<String> {
-    let rest = url
-        .strip_prefix("https://")
-        .or_else(|| url.strip_prefix("ssh://"))
-        .map(|r| r.rsplit_once('@').map_or(r, |(_, h)| h))
-        .and_then(|r| r.strip_prefix("github.com/"))
-        .or_else(|| url.strip_prefix("git@github.com:"))?;
-    let rest = rest.trim_end_matches('/');
-    let rest = rest.strip_suffix(".git").unwrap_or(rest);
-    is_owner_repo(rest).then(|| rest.to_ascii_lowercase())
+    let (host, path) = backlot_model::push_policy::remote_repo_key(url)?;
+    if host != "github.com" {
+        return None;
+    }
+    is_owner_repo(&path).then(|| path.to_ascii_lowercase())
 }
 
 /// The recorded remote URL of the caller's repository that `repo` names.
@@ -163,3 +159,26 @@ pub(crate) fn recorded_merge_remote(
 #[cfg(test)]
 #[path = "hcard_outward_merge_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+mod review_tests {
+    use super::github_slug;
+
+    #[test]
+    fn c13_github_slug_rejects_authority_confusion_and_ipv6() {
+        for bad in [
+            "https://attacker.invalid?@github.com/acme/repo.git",
+            "https://attacker.invalid#@github.com/acme/repo.git",
+            "https://attacker.invalid\\@github.com/acme/repo.git",
+            "https://[::1]:8080/acme/repo.git",
+            "git@attacker.invalid?@github.com:acme/repo.git",
+            "https://github.com/acme/repo?foo=bar",
+        ] {
+            assert_eq!(github_slug(bad), None, "must reject {bad}");
+        }
+        assert_eq!(
+            github_slug("https://github.com/Acme/Repo.git").as_deref(),
+            Some("acme/repo")
+        );
+    }
+}

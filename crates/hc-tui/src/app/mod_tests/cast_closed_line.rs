@@ -334,3 +334,146 @@ async fn plain_mode_and_source_herdr_stay_unchanged_without_stale_attach() {
         "no attach on closed role in source=herdr"
     );
 }
+
+#[tokio::test]
+async fn cast_activate_and_hits_reject_missing_dead_and_reused_lost_or_parked_terminals() {
+    let mut app = app_with(&["t1"]);
+    app.set_plain(false);
+    app.area = (120, 36);
+    app.hollywood.mode = crate::hollywood::LayerMode::Hidden;
+    app.panel.mode = PanelMode::Closed;
+
+    // t1: live producer in acme-shop
+    let mut t1 = crate::sidebar::fixture::term("t1");
+    t1.labels.insert("backlot.studio".into(), "acme-shop".into());
+    t1.labels.insert("backlot.role".into(), "producer".into());
+    // t2: reused by backlot-stage (was historically actor-lost-reused's terminal)
+    let mut t2 = crate::sidebar::fixture::term("t2");
+    t2.name = Some("backlot-stage".into());
+    t2.labels.insert("backlot.role".into(), "stage".into());
+    // t3: reused by another studio's role (was historically actor-parked-reused's terminal)
+    let mut t3 = crate::sidebar::fixture::term("t3");
+    t3.labels.insert("backlot.studio".into(), "other-studio".into());
+    t3.labels.insert("backlot.role".into(), "producer".into());
+    // t4: legitimately still live and owned by acme-shop's lost actor-still-up
+    let mut t4 = crate::sidebar::fixture::term("t4");
+    t4.labels.insert("backlot.studio".into(), "acme-shop".into());
+    t4.labels
+        .insert("backlot.role".into(), "actor-still-up".into());
+    // t5: finished/exited terminal still in inventory
+    let mut t5 = crate::sidebar::fixture::term("t5");
+    t5.state = "finished".into();
+    t5.labels.insert("backlot.studio".into(), "acme-shop".into());
+    t5.labels
+        .insert("backlot.role".into(), "actor-finished".into());
+    // t6: popup terminal
+    let mut t6 = crate::sidebar::fixture::term("t6");
+    t6.labels
+        .insert(crate::app::popup::POPUP_LABEL.into(), "1".into());
+    t6.labels.insert("backlot.studio".into(), "acme-shop".into());
+    t6.labels.insert("backlot.role".into(), "actor-popup".into());
+
+    app.view
+        .inventory_mut()
+        .replace(2, vec![t1, t2, t3, t4, t5, t6]);
+
+    let doc = serde_json::json!({
+        "schema": "backlot/1",
+        "updated_ms": 1,
+        "studios": [{
+            "id": "acme-shop",
+            "title": "Acme shop",
+            "state": "live",
+            "requirement_version": 1,
+            "mode": "standard",
+            "open_reviews": 0,
+            "waiting": 0,
+            "roles": [
+                { "role": "producer", "name": "producer", "terminal": "t1", "state": "live", "work": "working" },
+                { "role": "actor-gone", "name": "gone", "terminal": "t99", "state": "lost" },
+                { "role": "actor-lost-reused", "name": "lost-reused", "terminal": "t2", "state": "lost" },
+                { "role": "actor-parked-reused", "name": "parked-reused", "terminal": "t3", "state": "parked" },
+                { "role": "actor-finished", "name": "finished", "terminal": "t5", "state": "lost" },
+                { "role": "actor-popup", "name": "popup", "terminal": "t6", "state": "live" },
+                { "role": "actor-still-up", "name": "still-up", "terminal": "t4", "state": "lost" }
+            ]
+        }]
+    });
+    app.view.documents_mut().insert(
+        doc_key(),
+        Document {
+            value: doc,
+            version: 1,
+            ..Document::default()
+        }
+        .into(),
+    );
+    app.focused = Some("t1".into());
+    app.reconcile_published_view();
+    draw_to(&mut app, 120, 36);
+
+    // Hit registration must include ONLY t1 (live producer) and t4 (verified lost role terminal).
+    let hit_terms: Vec<&str> = app
+        .hit_map
+        .agents
+        .iter()
+        .map(|(_, id)| id.as_str())
+        .collect();
+    assert!(hit_terms.contains(&"t1"), "{hit_terms:?}");
+    assert!(hit_terms.contains(&"t4"), "{hit_terms:?}");
+    for bad in ["t99", "t2", "t3", "t5", "t6"] {
+        assert!(
+            !hit_terms.contains(&bad),
+            "bad terminal {bad} leaked into cast hits: {hit_terms:?}"
+        );
+    }
+
+    // Pressing Enter in Cast on gone/reused/finished rows shows "Terminal unavailable"
+    // and keeps Cast focused without changing `app.focused`.
+    for bad_role in [
+        "actor-gone",
+        "actor-lost-reused",
+        "actor-parked-reused",
+        "actor-finished",
+        "actor-popup",
+    ] {
+        app.notice = None;
+        app.cast_focus_enter();
+        app.cast_focus = Some(CastTarget::Role {
+            studio: StudioKey::local("acme-shop"),
+            role: bad_role.into(),
+        });
+        key(&mut app, hc_vt::Key::Enter);
+        assert!(
+            app.cast_focused(),
+            "Enter on unavailable `{bad_role}` must keep Cast focused"
+        );
+        assert_eq!(
+            app.focused.as_deref(),
+            Some("t1"),
+            "Enter on unavailable `{bad_role}` must not focus stale/reused ID"
+        );
+        let notice = app
+            .notice
+            .as_ref()
+            .expect("expected Terminal unavailable notice");
+        assert_eq!(notice.title, "Terminal unavailable", "{bad_role}");
+    }
+
+    // Own-host pane is also rejected by `live_role_terminal`.
+    app.set_own_pane_id(Some("t4".into()));
+    app.cast_focus_enter();
+    app.cast_focus = Some(CastTarget::Role {
+        studio: StudioKey::local("acme-shop"),
+        role: "actor-still-up".into(),
+    });
+    key(&mut app, hc_vt::Key::Enter);
+    assert!(app.cast_focused());
+    assert_eq!(app.focused.as_deref(), Some("t1"));
+
+    // Clearing own_pane_id lets the verified live `lost` terminal t4 focus cleanly.
+    app.set_own_pane_id(None);
+    key(&mut app, hc_vt::Key::Enter);
+    assert!(!app.cast_focused(), "verified lost terminal leaves Cast");
+    assert_eq!(app.focused.as_deref(), Some("t4"));
+}

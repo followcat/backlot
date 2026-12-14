@@ -1,10 +1,10 @@
 //! The `## Studio delta (since #<prev_seq>)` footer a stage wake carries
 //! (S7-4a, Direction D): a compact orientation block so a role does not
-//! have to run `backlot status` on waking. It is appended to the pre-send
-//! delivery wrapper (`messages/wake-<seq>.md`), to merged digest bodies
-//! (`messages/digest-<top>.md`) and to nudge files when they are written —
-//! every archived `messages/<seq>-*.md` and `reports/<seq>-*.md` file stays
-//! byte-immutable after `message.queued`/`report.sent`.
+//! have to run `backlot status` on waking. It is appended at send time to
+//! the pre-send delivery wrapper (`messages/wake-<seq>.md`) and to merged
+//! digest bodies (`messages/digest-<top>.md`) — every archived
+//! `messages/<seq>-*.md`, `messages/<seq>-nudge.md` and `reports/<seq>-*.md`
+//! file stays byte-immutable after queuing.
 
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
@@ -21,11 +21,20 @@ pub(crate) const MAX_LINES: usize = 15;
 
 /// The highest seq at or before `state.last_seq` that woke `role`: a
 /// delivered message/report addressed to it, or its own start/resume.
-/// Falls back to the reduced state when there is no studio dir to read the
-/// ledger from (`None`) or it names nothing.
+/// Uses the replayed `StudioState.role_last_wake_seq` map when available
+/// to avoid re-reading `events.jsonl` on every wake; falls back to the
+/// ledger only when `state` was deserialized without replay, and to the
+/// reduced state's touch marks when `dir` is `None` (synthetic unit tests).
 pub(crate) fn prev_seq(state: &StudioState, dir: Option<&Path>, role: &str) -> u64 {
-    if let Some(seq) = dir.and_then(|dir| ledger_prev_seq(state, dir, role)) {
-        return seq;
+    if let Some(dir) = dir {
+        let replayed = !state.event_seqs.is_empty() || state.last_seq == 0;
+        if replayed {
+            if let Some(seq) = state.role_last_wake_seq.get(role).copied() {
+                return seq;
+            }
+        } else if let Some(seq) = ledger_prev_seq(state, dir, role) {
+            return seq;
+        }
     }
     state
         .role_stage_touch_seq

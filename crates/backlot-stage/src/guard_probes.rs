@@ -106,6 +106,166 @@ pub(crate) fn is_benign_rev_parse_probe(parsed: &GitParsed, ctx: &GitContext<'_>
     })
 }
 
+fn is_read_only_git_grep(args: &[String]) -> bool {
+    let mut i = 0usize;
+    while i < args.len() {
+        let a = args[i].as_str();
+        if a == "--" {
+            break;
+        }
+        if a.starts_with("--") {
+            let (flag, has_eq) = match a.split_once('=') {
+                Some((k, _)) => (k, true),
+                None => (a, false),
+            };
+            if "--open-files-in-pager".starts_with(flag) && flag.len() >= 4 {
+                return false;
+            }
+            if !has_eq
+                && matches!(
+                    flag,
+                    "--regexp"
+                        | "--file"
+                        | "--max-count"
+                        | "--max-depth"
+                        | "--threads"
+                        | "--after-context"
+                        | "--before-context"
+                        | "--context"
+                        | "--parent-basename"
+                )
+            {
+                i += 2;
+                continue;
+            }
+            i += 1;
+            continue;
+        }
+        if a.starts_with('-') && a != "-" {
+            let mut step = 1usize;
+            let mut chars = a[1..].chars();
+            while let Some(c) = chars.next() {
+                if c == 'O' {
+                    return false;
+                }
+                if matches!(c, 'e' | 'f' | 'm' | 'A' | 'B' | 'C') {
+                    if chars.as_str().is_empty() {
+                        step = 2;
+                    }
+                    break;
+                }
+            }
+            i += step;
+            continue;
+        }
+        i += 1;
+    }
+    true
+}
+
+fn is_read_only_git_config(args: &[String]) -> bool {
+    let mut read_mode = false;
+    let mut saw_subcmd = false;
+    let mut after_dd = false;
+    let mut pos_after_dd = 0usize;
+    let mut i = 0usize;
+    while i < args.len() {
+        let a = args[i].as_str();
+        if after_dd {
+            pos_after_dd += 1;
+            i += 1;
+            continue;
+        }
+        if a == "--" {
+            after_dd = true;
+            i += 1;
+            continue;
+        }
+        if a.starts_with("--") {
+            let (flag, has_eq) = match a.split_once('=') {
+                Some((k, _)) => (k, true),
+                None => (a, false),
+            };
+            match flag {
+                "--list" | "--get" | "--get-all" | "--get-regexp" | "--get-urlmatch" => {
+                    if has_eq {
+                        return false;
+                    }
+                    read_mode = true;
+                    i += 1;
+                }
+                "--file"
+                | "--add"
+                | "--unset"
+                | "--unset-all"
+                | "--replace-all"
+                | "--edit"
+                | "--rename-section"
+                | "--remove-section"
+                | "--comment" => return false,
+                "--type" | "--default" | "--value" | "--url" => {
+                    if has_eq {
+                        i += 1;
+                    } else {
+                        if args.get(i + 1).is_none() {
+                            return false;
+                        }
+                        i += 2;
+                    }
+                }
+                "--local"
+                | "--global"
+                | "--system"
+                | "--worktree"
+                | "--includes"
+                | "--no-includes"
+                | "--show-origin"
+                | "--show-scope"
+                | "--null"
+                | "--bool"
+                | "--int"
+                | "--bool-or-int"
+                | "--bool-or-str"
+                | "--path"
+                | "--expiry-date"
+                | "--no-type"
+                | "--name-only"
+                | "--fixed-value"
+                | "--all"
+                | "--regexp" => {
+                    i += 1;
+                }
+                _ => return false,
+            }
+            continue;
+        }
+        if a.starts_with('-') && a != "-" {
+            for c in a[1..].chars() {
+                match c {
+                    'l' => read_mode = true,
+                    'z' => {}
+                    _ => return false,
+                }
+            }
+            i += 1;
+            continue;
+        }
+        if !saw_subcmd && !read_mode {
+            saw_subcmd = true;
+            match a {
+                "list" | "get" => {
+                    read_mode = true;
+                }
+                "set" | "unset" | "rename-section" | "remove-section" | "edit" | "add"
+                | "replace-all" | "unset-all" => return false,
+                _ => {}
+            }
+        }
+        i += 1;
+    }
+    read_mode && pos_after_dd <= 1
+}
+
 /// Pure local read-only git subcommands allowed across a studio's own worktrees
 /// and bound repository directories.
 pub(crate) fn is_read_only_git_cmd(parsed: &GitParsed) -> bool {
@@ -120,10 +280,10 @@ pub(crate) fn is_read_only_git_cmd(parsed: &GitParsed) -> bool {
         Some(
             "status" | "log" | "show" | "diff" | "diff-index" | "diff-files" | "diff-tree"
             | "rev-parse" | "rev-list" | "ls-files" | "ls-tree" | "for-each-ref" | "show-ref"
-            | "merge-base" | "cat-file" | "describe" | "shortlog" | "blame" | "grep"
-            | "check-ignore" | "count-objects" | "name-rev" | "cherry" | "range-diff" | "version"
-            | "help",
+            | "merge-base" | "cat-file" | "describe" | "shortlog" | "blame" | "check-ignore"
+            | "count-objects" | "name-rev" | "cherry" | "range-diff" | "version" | "help",
         ) => true,
+        Some("grep") => is_read_only_git_grep(&parsed.sub_args),
         Some("branch") => is_read_only_git_branch(&parsed.sub_args),
         Some("symbolic-ref") => {
             crate::guard_git_parse::is_read_only_git_symbolic_ref(&parsed.sub_args)
@@ -142,30 +302,9 @@ pub(crate) fn is_read_only_git_cmd(parsed: &GitParsed) -> bool {
                 .iter()
                 .find(|a| !a.starts_with('-'))
                 .map(String::as_str);
-            !matches!(action, Some("expire" | "delete"))
+            matches!(action, None | Some("show" | "list" | "exists"))
         }
-        Some("config") => {
-            let is_read = parsed.sub_args.iter().any(|a| {
-                matches!(
-                    a.as_str(),
-                    "--get" | "--get-all" | "--get-regexp" | "--list" | "-l"
-                )
-            });
-            let is_write = parsed.sub_args.iter().any(|a| {
-                matches!(
-                    a.as_str(),
-                    "--add"
-                        | "--unset"
-                        | "--unset-all"
-                        | "--replace-all"
-                        | "--edit"
-                        | "-e"
-                        | "--rename-section"
-                        | "--remove-section"
-                )
-            });
-            is_read && !is_write
-        }
+        Some("config") => is_read_only_git_config(&parsed.sub_args),
         _ => false,
     }
 }
@@ -398,5 +537,90 @@ pub(crate) fn add_studio_read_roots(
         let nr = normalize_resolve(ctx.cwd, r);
         work_roots.push(nr.clone());
         git_roots.push(nr);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn ro_git(args: &[&str]) -> bool {
+        let owned: Vec<String> = args.iter().map(|s| (*s).to_string()).collect();
+        is_read_only_git_cmd(&parse_git_invocation(&owned))
+    }
+
+    #[test]
+    fn h04_config_grep_and_reflog_readonly_hardening() {
+        // git config writes / file overrides / post-`--` flag smuggling must return false.
+        for bad in [
+            &["config", "--local", "--", "core.k", "v", "-l"][..],
+            &["config", "-f", "/outside/file", "-l"][..],
+            &["config", "-f/outside/file", "-l"][..],
+            &["config", "-lf", "/outside/file"][..],
+            &["config", "--file", "/outside/file", "--list"][..],
+            &["config", "--file=/outside/file", "--list"][..],
+            &["config", "set", "core.k", "v"][..],
+            &["config", "unset", "core.k"][..],
+            &["config", "rename-section", "a", "b"][..],
+            &["config", "remove-section", "a"][..],
+            &["config", "edit"][..],
+            &["config", "--get", "--", "core.k", "v"][..],
+            &["config", "--default", "-l", "core.k", "v"][..],
+            &["config", "core.k", "v"][..],
+        ] {
+            assert!(!ro_git(bad), "H-04 config must reject {bad:?}");
+        }
+        for good in [
+            &["config", "-l"][..],
+            &["config", "--local", "--list"][..],
+            &["config", "--get", "user.name"][..],
+            &["config", "--get-all", "remote.origin.url"][..],
+            &["config", "--get-regexp", "^remote\\."][..],
+            &["config", "--get-urlmatch", "http.sslVerify", "https://x"][..],
+            &["config", "list"][..],
+            &["config", "get", "user.name"][..],
+            &["config", "--local", "--get", "--", "user.name"][..],
+        ] {
+            assert!(ro_git(good), "H-04 config must allow {good:?}");
+        }
+
+        // git grep `-O` / `--open-files-in-pager` (and abbreviations) must return false.
+        for bad in [
+            &["grep", "-O", "echo PWN", "foo"][..],
+            &["grep", "-Oecho PWN", "foo"][..],
+            &["grep", "-nOecho", "foo"][..],
+            &["grep", "--open-files-in-pager", "foo"][..],
+            &["grep", "--open-files-in-pager=sh", "foo"][..],
+            &["grep", "--open=sh", "foo"][..],
+            &["grep", "-e", "--", "-Oecho", "foo"][..],
+        ] {
+            assert!(!ro_git(bad), "H-04 grep must reject {bad:?}");
+        }
+        for good in [
+            &["grep", "base"][..],
+            &["grep", "-n", "-e", "foo", "--", "-O"][..],
+            &["grep", "--or", "-e", "a", "-e", "b"][..],
+            &["grep", "-eO", "Cargo.toml"][..],
+        ] {
+            assert!(ro_git(good), "H-04 grep must allow {good:?}");
+        }
+
+        // git reflog allowlist: only bare, show, list, exists.
+        for bad in [
+            &["reflog", "drop"][..],
+            &["reflog", "expire", "--all"][..],
+            &["reflog", "delete", "HEAD@{1}"][..],
+            &["reflog", "write"][..],
+        ] {
+            assert!(!ro_git(bad), "H-04 reflog must reject {bad:?}");
+        }
+        for good in [
+            &["reflog"][..],
+            &["reflog", "show", "--format=%H", "HEAD"][..],
+            &["reflog", "list"][..],
+            &["reflog", "exists", "HEAD"][..],
+        ] {
+            assert!(ro_git(good), "H-04 reflog must allow {good:?}");
+        }
     }
 }

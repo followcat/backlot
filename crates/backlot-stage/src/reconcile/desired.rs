@@ -24,8 +24,18 @@ fn kind_of(role_key: &str) -> RoleKind {
 /// The resume a recorded role's start carries: a held person comes
 /// back into the session it closed with (`reopened`); a `role.restart`
 /// resumes the recorded session (`restarted`) unless it asked for a
-/// fresh one. `None` is a fresh start.
-fn resume_of(r: &backlot_model::state::RoleState) -> Option<Resume> {
+/// fresh one. A recast (a recorded identity different from `wanted`)
+/// never resumes the old runner's session. `None` is a fresh start.
+fn resume_of(
+    r: &backlot_model::state::RoleState,
+    wanted: &backlot_model::event::ActorIdentity,
+) -> Option<Resume> {
+    if r.actor
+        .as_ref()
+        .is_some_and(|old| !backlot_model::recast::same_identity(old, wanted))
+    {
+        return None;
+    }
     if let Some(req) = &r.restart {
         if req.fresh {
             return None;
@@ -66,7 +76,7 @@ pub fn desired(studio: &str, state: &StudioState, now_ms: u64) -> Vec<Start> {
         .filter_map(|w| {
             let terminal = terminal_name(studio, &w.role)?;
             let r = state.roles.get(&w.role);
-            let mut resume = r.and_then(resume_of);
+            let mut resume = r.and_then(|r| resume_of(r, &w.actor));
             // A released writer comes back to its recorded session on a
             // replan while the wanted identity is still the one that
             // recorded it; a recast changes that identity, so the new
@@ -92,10 +102,13 @@ pub fn desired(studio: &str, state: &StudioState, now_ms: u64) -> Vec<Start> {
             // A released supervisor starts fresh for every consult
             // unless the consult continues the same task's thread
             // inside the window; `consult::resume` owns that rule.
+            // An unconsumed `role.restart` owns the next start, so a
+            // `--fresh` restart must not inherit the abandoned session.
             if resume.is_none()
                 && w.role == "supervisor"
                 && let Some(recorded) = r
                 && recorded.lifecycle() == backlot_model::state::RoleLifecycle::Closed
+                && recorded.restart.is_none()
             {
                 resume = consult::resume(state, recorded, &w.actor, now_ms);
             }

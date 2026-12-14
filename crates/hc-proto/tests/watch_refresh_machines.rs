@@ -282,3 +282,83 @@ async fn refresh_machines_is_noop_when_machines_feature_is_disabled() {
     watcher.stop();
     fake.abort();
 }
+
+#[tokio::test]
+async fn refresh_is_not_dropped_behind_burst_of_refresh_machines() {
+    let (watcher, accepted) = watcher(vec!["hc-tui".into()]);
+    let sub_online = Arc::new(Notify::new());
+    let doc_version = Arc::new(AtomicUsize::new(1));
+    let doc_calls = Arc::new(AtomicUsize::new(0));
+    let list_calls = Arc::new(AtomicUsize::new(0));
+
+    let fake = {
+        let sub_online = Arc::clone(&sub_online);
+        let doc_version = Arc::clone(&doc_version);
+        let doc_calls = Arc::clone(&doc_calls);
+        let list_calls = Arc::clone(&list_calls);
+        spawn_fake(accepted, move |core, framed| {
+            let sub_online = Arc::clone(&sub_online);
+            let doc_version = Arc::clone(&doc_version);
+            let doc_calls = Arc::clone(&doc_calls);
+            let list_calls = Arc::clone(&list_calls);
+            Box::pin(async move {
+                if framed {
+                    sub_online.notified().await;
+                    serve_rpc(core, METHODS, move |req| match req["method"].as_str() {
+                        Some("machine.list") => {
+                            list_calls.fetch_add(1, Ordering::SeqCst);
+                            Some(Ok(json!({"machines": []})))
+                        }
+                        Some("doc.get") => {
+                            doc_calls.fetch_add(1, Ordering::SeqCst);
+                            let ver = doc_version.load(Ordering::SeqCst);
+                            Some(Ok(json!({"value": {"v": ver}, "version": ver})))
+                        }
+                        _ => Some(Ok(Value::Null)),
+                    })
+                    .await;
+                } else {
+                    let mut core = core;
+                    serve_subscribe(&mut core, METHODS, json!({"seq": 1, "terminals": []})).await;
+                    std::future::pending::<()>().await;
+                }
+            })
+        })
+    };
+
+    await_view(&watcher, |v| matches!(v.link, Link::Online)).await;
+    sub_online.notify_one();
+
+    await_view(&watcher, |v| {
+        matches!(v.rpc, Link::Online)
+            && v.documents.len() == 1
+            && v.documents.values().all(|d| !d.fetching && d.version == 1)
+    })
+    .await;
+
+    let docs_before = doc_calls.load(Ordering::SeqCst);
+    let lists_before = list_calls.load(Ordering::SeqCst);
+    doc_version.store(2, Ordering::SeqCst);
+
+    // Synchronously burst far more than the old 4-slot channel before calling `refresh()`.
+    for _ in 0..16 {
+        watcher.refresh_machines();
+    }
+    watcher.refresh();
+
+    let updated = await_view(&watcher, |v| {
+        v.documents.values().any(|d| !d.fetching && d.version == 2)
+    })
+    .await;
+    assert!(
+        updated.documents.values().all(|d| d.version == 2),
+        "refresh() must survive a preceding burst of refresh_machines()"
+    );
+    assert!(doc_calls.load(Ordering::SeqCst) > docs_before);
+    assert!(list_calls.load(Ordering::SeqCst) > lists_before);
+
+    timeout(DEADLINE, watcher.close())
+        .await
+        .expect("graceful close must complete");
+    fake.abort();
+}

@@ -220,21 +220,20 @@ pub(crate) fn record_audit_fallback(dir: &Path, acceptance_rel: &str, fallbacks:
     let _ = fs::write(&path, updated);
 }
 
-fn start_audit(
-    dir: &Path,
-    state: &StudioState,
-    target_id: &str,
-    pending: &PendingSupervision,
-    audit_id_hint: usize,
-) -> Result<bool, Fail> {
-    let Some(target) = state.tasks.get(target_id) else {
-        return Ok(false);
-    };
-    let audit_id_preview = format!("t{}", audit_id_hint + 1);
-    let body = format_audit_acceptance(dir, state, target, pending, &audit_id_preview);
-    let temp = TempAcceptanceFile::write(&body)?;
+fn next_audit_id(state: &StudioState) -> String {
+    let mut n = state.tasks.len() + 1;
+    loop {
+        let candidate = format!("t{n}");
+        if !state.tasks.contains_key(&candidate) {
+            return candidate;
+        }
+        n += 1;
+    }
+}
 
+fn start_audit(dir: &Path, target_id: &str) -> Result<bool, Fail> {
     let target_owned = target_id.to_string();
+    let mut keep: Option<TempAcceptanceFile> = None;
     let events = store::append_many(dir, |live, first_seq| {
         let Some(sup) = live
             .studio
@@ -252,13 +251,16 @@ fn start_audit(
         if bt.status != TaskStatus::PendingSupervision || live_pending.audit_task.is_some() {
             return Ok(Vec::new());
         }
-        let audit_id = format!("t{}", live.tasks.len() + 1);
+        let audit_id = next_audit_id(live);
+        let body = format_audit_acceptance(dir, live, bt, live_pending, &audit_id);
+        let temp = TempAcceptanceFile::write(&body)?;
         let dest = format!("plan/{first_seq}-{audit_id}-acceptance.md");
         let pf = PendingFile {
             src: temp.path.clone(),
             dest: dest.clone(),
             append: None,
         };
+        keep = Some(temp);
         let sup_actor = audit_actor(live, sup.actor());
 
         Ok(vec![
@@ -333,7 +335,6 @@ pub(crate) fn pass_with_state(dir: &Path, state: &StudioState, _now_ms: u64) -> 
         .as_ref()
         .and_then(|s| s.roles.supervisor.as_ref())
         .is_some();
-    let task_count = state.tasks.len();
     let pending_tasks: Vec<(String, PendingSupervision)> = state
         .tasks
         .iter()
@@ -360,11 +361,35 @@ pub(crate) fn pass_with_state(dir: &Path, state: &StudioState, _now_ms: u64) -> 
             .is_some_and(|s| s.design_gate == DesignGate::Required)
             && state.design_phase() != DesignPhase::Signed);
     let mut changed = false;
+    // Handle per-task refusals without aborting the entire studio pass so
+    // one refused supervision step cannot freeze reconcile/deliver for the
+    // whole studio.
+    let apply_step = |step: &str, target_id: &str, res: Result<bool, Fail>, changed: &mut bool| {
+        match res {
+            Ok(did_change) => {
+                if did_change {
+                    *changed = true;
+                }
+                Ok(())
+            }
+            Err(err @ (Fail::Core(_) | Fail::Unavailable(_))) => Err(err),
+            Err(err) => {
+                crate::stagelog::stage_log!(
+                    "supervisor review {step} for task {target_id} refused: {}",
+                    err.message()
+                );
+                Ok(())
+            }
+        }
+    };
     for (target_id, pending) in pending_tasks {
         if !has_supervisor {
-            if skip_removed_supervisor(dir, &target_id)? {
-                changed = true;
-            }
+            apply_step(
+                "skip_removed_supervisor",
+                &target_id,
+                skip_removed_supervisor(dir, &target_id),
+                &mut changed,
+            )?;
             continue;
         }
         match &pending.audit_task {
@@ -372,24 +397,29 @@ pub(crate) fn pass_with_state(dir: &Path, state: &StudioState, _now_ms: u64) -> 
                 if cast_blocked {
                     continue;
                 }
-                // Reload latest task count if earlier iterations created tasks.
-                let cur_state = if changed {
-                    store::load_state(dir).unwrap_or_else(|_| state.clone())
-                } else {
-                    state.clone()
-                };
-                if start_audit(dir, &cur_state, &target_id, &pending, task_count)? {
-                    changed = true;
-                }
+                apply_step(
+                    "start_audit",
+                    &target_id,
+                    start_audit(dir, &target_id),
+                    &mut changed,
+                )?;
             }
             Some(audit_id) => {
                 if let Some(at) = state.tasks.get(audit_id) {
                     if matches!(at.status, TaskStatus::Abandoned | TaskStatus::TakenOver) {
-                        if skip_abandoned_audit(dir, &target_id, audit_id)? {
-                            changed = true;
-                        }
-                    } else if !cast_blocked && handle_audit_failure(dir, &target_id, audit_id)? {
-                        changed = true;
+                        apply_step(
+                            "skip_abandoned_audit",
+                            &target_id,
+                            skip_abandoned_audit(dir, &target_id, audit_id),
+                            &mut changed,
+                        )?;
+                    } else if !cast_blocked {
+                        apply_step(
+                            "handle_audit_failure",
+                            &target_id,
+                            handle_audit_failure(dir, &target_id, audit_id),
+                            &mut changed,
+                        )?;
                     }
                 }
             }

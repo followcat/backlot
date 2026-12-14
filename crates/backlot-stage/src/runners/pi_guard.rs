@@ -211,9 +211,8 @@ export default function (pi) {
     return realPath;
   }
 
-  function resolveCandidates(raw, cwd) {
-    if (typeof raw !== "string" || raw.length === 0 || raw.includes("\0")) return null;
-    let s = raw.replace(UNICODE_SPACES, " ");
+  function resolveSingleCandidate(cand, base) {
+    let s = cand;
     if (s.startsWith("@")) s = s.slice(1);
     if (s.length === 0 || s.includes("\0")) return null;
     if (s.startsWith("file://")) {
@@ -227,8 +226,7 @@ export default function (pi) {
     } else if (s.startsWith("~")) {
       return null;
     }
-    if (raw.includes("..") || s.includes("..")) return null;
-    const base = typeof cwd === "string" && cwd.length > 0 ? cwd : WORKTREE_PATH;
+    if (cand.includes("..") || s.includes("..")) return null;
     const lexical = path.resolve(base, s);
     if (lexical.split("/").includes("..")) return null;
     const real = resolveRealWithSymlinks(lexical);
@@ -238,6 +236,44 @@ export default function (pi) {
       mapped: remapUnderWorktree(real),
       lexicalMapped: remapUnderWorktree(lexical),
     };
+  }
+
+  function resolveCandidates(raw, cwd) {
+    if (typeof raw !== "string" || raw.length === 0 || raw.includes("\0")) return null;
+    if (raw.includes("..")) return null;
+    const base = typeof cwd === "string" && cwd.length > 0 ? cwd : WORKTREE_PATH;
+    const norm = raw.replace(UNICODE_SPACES, " ");
+    const normCand = resolveSingleCandidate(norm, base);
+    if (!normCand) return null;
+    const items = [normCand];
+    if (raw !== norm) {
+      const litCand = resolveSingleCandidate(raw, base);
+      if (!litCand) return null;
+      items.push(litCand);
+    }
+    return {
+      lexical: normCand.lexical,
+      real: normCand.real,
+      mapped: normCand.mapped,
+      lexicalMapped: normCand.lexicalMapped,
+      items,
+    };
+  }
+
+  function anyGitCandidate(c) {
+    return c.items.some((x) => isGitPath(x.lexical) || isGitPath(x.mapped) || isGitPath(x.real));
+  }
+
+  function allReadPaths(c) {
+    return c.items.flatMap((x) => [x.lexical, x.mapped, x.real]);
+  }
+
+  function allLexRealPaths(c) {
+    return c.items.flatMap((x) => [x.lexical, x.real]);
+  }
+
+  function allEditPaths(c) {
+    return c.items.flatMap((x) => [x.lexicalMapped, x.mapped]);
   }
 
   function hasForbiddenGlobPrefix(s) {
@@ -254,21 +290,32 @@ export default function (pi) {
     if (allowNegation && pat.startsWith("!")) pat = pat.slice(1);
     if (pat.length === 0 || hasForbiddenGlobPrefix(pat)) return deny();
     if (globHasDisallowedSegment(pat)) return deny();
-    const expanded = expandBraces(pat);
-    if (!expanded) return deny();
+    const patterns = [pat];
+    if (rawGlob !== pat) {
+      let litPat = rawGlob;
+      if (allowNegation && litPat.startsWith("!")) litPat = litPat.slice(1);
+      if (litPat.length === 0 || hasForbiddenGlobPrefix(litPat) || globHasDisallowedSegment(litPat)) {
+        return deny();
+      }
+      patterns.push(litPat);
+    }
     const toCheck = [];
-    for (const item of expanded) {
-      if (item.length === 0) continue;
-      if (hasForbiddenGlobPrefix(item) || globHasDisallowedSegment(item)) return deny();
-      const variants = [item];
-      const trimmed = item.replace(/\*+$/, "");
-      if (trimmed.length > 0 && trimmed !== item) variants.push(trimmed);
-      for (const v of variants) {
-        const c = resolveCandidates(v, baseDir);
-        if (!c || isGitPath(c.lexical) || isGitPath(c.mapped) || isGitPath(c.real)) {
-          return deny();
+    for (const p of patterns) {
+      const expanded = expandBraces(p);
+      if (!expanded) return deny();
+      for (const item of expanded) {
+        if (item.length === 0) continue;
+        if (hasForbiddenGlobPrefix(item) || globHasDisallowedSegment(item)) return deny();
+        const variants = [item];
+        const trimmed = item.replace(/\*+$/, "");
+        if (trimmed.length > 0 && trimmed !== item) variants.push(trimmed);
+        for (const v of variants) {
+          const c = resolveCandidates(v, baseDir);
+          if (!c || anyGitCandidate(c)) {
+            return deny();
+          }
+          toCheck.push(...allReadPaths(c));
         }
-        toCheck.push(c.lexical, c.mapped, c.real);
       }
     }
     return checkPaths(toCheck, "read_files");
@@ -279,21 +326,23 @@ export default function (pi) {
       return { blocked: deny(), dir: null };
     }
     const c = resolveCandidates(rawPath === undefined ? "." : rawPath, baseDir);
-    if (!c || isGitPath(c.lexical) || isGitPath(c.mapped) || isGitPath(c.real)) {
+    if (!c || anyGitCandidate(c)) {
       return { blocked: deny(), dir: null };
     }
-    let isFile = false;
-    if (allowFileOutsideWorktree) {
-      try {
-        isFile = fs.statSync(c.real).isFile();
-      } catch {
-        isFile = false;
+    for (const item of c.items) {
+      let isFile = false;
+      if (allowFileOutsideWorktree) {
+        try {
+          isFile = fs.statSync(item.real).isFile();
+        } catch {
+          isFile = false;
+        }
+      }
+      if (!isFile && !isUnderAnyRoot(item.real, READ_ROOTS_REAL)) {
+        return { blocked: deny(), dir: null };
       }
     }
-    if (!isFile && !isUnderAnyRoot(c.real, READ_ROOTS_REAL)) {
-      return { blocked: deny(), dir: null };
-    }
-    const r = checkPaths([c.lexical, c.mapped, c.real], "read_files");
+    const r = checkPaths(allReadPaths(c), "read_files");
     if (r) return { blocked: r, dir: null };
     return { blocked: null, dir: c };
   }
@@ -318,15 +367,15 @@ export default function (pi) {
         case "read": {
           const c = resolveCandidates(input.path, cwd);
           if (!c) return deny();
-          return checkPaths([c.lexical, c.mapped, c.real], "read_files");
+          return checkPaths(allReadPaths(c), "read_files");
         }
         case "edit":
         case "write": {
           const c = resolveCandidates(input.path, cwd);
           if (!c) return deny();
-          const r = checkPaths([c.lexical, c.real], "read_files");
+          const r = checkPaths(allLexRealPaths(c), "read_files");
           if (r) return r;
-          return checkPaths([c.lexicalMapped, c.mapped], "editor");
+          return checkPaths(allEditPaths(c), "editor");
         }
         case "ls": {
           const t = resolveSafeTarget(input.path, cwd, false);

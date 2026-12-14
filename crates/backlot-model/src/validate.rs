@@ -996,10 +996,32 @@ pub fn validate(state: &StudioState, new: &NewEvent) -> Result<(), Refusal> {
             task,
             requirement_version,
             dependencies,
+            follow_up_for,
             ..
         } => {
             let studio = require_studio(state)?;
-            crate::design_validate::require_signed(studio, state)?;
+            // Stage-spawned auto follow-ups pin to their accepted parent task's
+            // requirement version (already signed when the parent ran) and must
+            // not deadlock when a newer requirement version is unsigned.
+            let version_signed = state.design.as_ref().is_some_and(|d| {
+                d.version == *requirement_version
+                    && d.phase == crate::design::DesignPhase::Signed
+            }) || state
+                .design_history
+                .get(requirement_version)
+                .is_some_and(|d| d.phase == crate::design::DesignPhase::Signed);
+            let parent_matches = follow_up_for.as_deref().is_some_and(|parent_id| {
+                state
+                    .tasks
+                    .get(parent_id)
+                    .is_some_and(|parent| parent.requirement_version == *requirement_version)
+            });
+            let exempt_auto_followup = new.by.role == "stage"
+                && follow_up_for.is_some()
+                && (version_signed || parent_matches);
+            if !exempt_auto_followup {
+                crate::design_validate::require_signed(studio, state)?;
+            }
             if state.tasks.contains_key(task) {
                 return Err(Refusal::TaskExists(task.clone()));
             }
@@ -1504,6 +1526,25 @@ pub fn validate(state: &StudioState, new: &NewEvent) -> Result<(), Refusal> {
                     status: at.status,
                 });
             }
+            let bt = require_task(state, &target.task)?;
+            if bt.status != TaskStatus::PendingSupervision {
+                return Err(Refusal::SupervisionRefused(format!(
+                    "task '{}' is not pending supervision (status: {})",
+                    target.task,
+                    crate::hollywood::status_str(bt.status)
+                )));
+            }
+            if bt
+                .pending_supervision
+                .as_ref()
+                .and_then(|p| p.audit_task.as_deref())
+                != Some(task.as_str())
+            {
+                return Err(Refusal::SupervisionRefused(format!(
+                    "task '{}' is not currently audited by '{task}'",
+                    target.task
+                )));
+            }
             if report.trim().is_empty() {
                 return Err(Refusal::SupervisionRefused(format!(
                     "audit verdict report is empty; {AUDIT_PASS_REPORT_GUIDANCE}"
@@ -1526,7 +1567,6 @@ pub fn validate(state: &StudioState, new: &NewEvent) -> Result<(), Refusal> {
                         "follow-ups are only valid on a passing (pass) audit verdict; got {verdict}"
                     )));
                 }
-                let bt = require_task(state, &target.task)?;
                 crate::follow_up::validate(studio, bt, target.delivery, follow_ups)?;
             }
             Ok(())

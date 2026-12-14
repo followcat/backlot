@@ -63,7 +63,6 @@ const FORBIDDEN_WORDS: &[&str] = &[
     "object",
     "super",
     "hasattr",
-    "input",
     "main",
     "remote_exec",
     "class",
@@ -172,6 +171,37 @@ const FORBIDDEN_WORDS: &[&str] = &[
     "paramiko",
     "pty",
     "resource",
+    "posix",
+    "nt",
+    "execv",
+    "execl",
+    "execvp",
+    "execvpe",
+    "execlp",
+    "execlpe",
+    "execle",
+    "posix_spawn",
+    "posix_spawnp",
+    "spawnl",
+    "spawnv",
+    "runpy",
+    "gc",
+    "pdb",
+    "code",
+    "codeop",
+    "glob",
+    "ssl",
+    "webbrowser",
+    "mmap",
+    "signal",
+    "fcntl",
+    "tty",
+    "termios",
+    "readline",
+    "rlcompleter",
+    "antigravity",
+    "turtle",
+    "tkinter",
 ];
 
 fn words(snippet: &str) -> impl Iterator<Item = &str> {
@@ -200,7 +230,7 @@ fn module_is_safe(module: &str, cwd: &Path) -> bool {
         return false;
     }
     let Ok(entries) = cwd.read_dir() else {
-        return true;
+        return false;
     };
     !entries.flatten().any(|entry| {
         let name = entry.file_name().to_string_lossy().into_owned();
@@ -277,10 +307,64 @@ fn from_import_is_safe(rest: &str, cwd: &Path) -> bool {
     true
 }
 
-fn sys_usage_is_safe(snippet: &str) -> bool {
-    for line in snippet.split(['\n', '\r', ';']) {
-        let line = line.trim();
-        if line.is_empty() || line.starts_with('#') || is_import_line(line) {
+fn split_python_statements(snippet: &str) -> Option<Vec<(bool, String)>> {
+    if snippet.contains("\"\"\"") || snippet.contains("'''") {
+        return None;
+    }
+    let normalized = snippet.replace("\r\n", "\n");
+    let mut stmts = Vec::new();
+    for phys in normalized.split(['\n', '\r']) {
+        let indented = phys.starts_with([' ', '\t']);
+        let mut quote: Option<char> = None;
+        let mut escaped = false;
+        let mut cur = String::new();
+        for c in phys.chars() {
+            if let Some(q) = quote {
+                if escaped {
+                    escaped = false;
+                    cur.push(c);
+                } else if c == '\\' {
+                    escaped = true;
+                    cur.push(c);
+                } else if c == q {
+                    quote = None;
+                    cur.push(c);
+                } else {
+                    cur.push(c);
+                }
+            } else {
+                match c {
+                    '\\' => return None,
+                    '#' => break,
+                    '\'' | '"' => {
+                        quote = Some(c);
+                        cur.push(c);
+                    }
+                    ';' => {
+                        let trimmed = cur.trim();
+                        if !trimmed.is_empty() {
+                            stmts.push((indented, trimmed.to_string()));
+                        }
+                        cur.clear();
+                    }
+                    _ => cur.push(c),
+                }
+            }
+        }
+        if quote.is_some() || escaped {
+            return None;
+        }
+        let trimmed = cur.trim();
+        if !trimmed.is_empty() {
+            stmts.push((indented, trimmed.to_string()));
+        }
+    }
+    Some(stmts)
+}
+
+fn sys_usage_is_safe(stmts: &[(bool, String)]) -> bool {
+    for (indented, line) in stmts {
+        if !indented && is_import_line(line) {
             continue;
         }
         for (start, _) in line.match_indices("sys") {
@@ -319,27 +403,25 @@ fn is_import_line(line: &str) -> bool {
     })
 }
 
-fn imports_are_safe(snippet: &str, cwd: &Path) -> bool {
-    for line in snippet.split(['\n', '\r', ';']) {
-        let line = line.trim();
-        if line.is_empty() || line.starts_with('#') {
-            continue;
-        }
-        if let Some(rest) = line.strip_prefix("import")
-            && rest.chars().next().is_some_and(char::is_whitespace)
-        {
-            if !import_list_is_safe(rest, cwd) {
-                return false;
+fn imports_are_safe(stmts: &[(bool, String)], cwd: &Path) -> bool {
+    for (indented, line) in stmts {
+        if !indented {
+            if let Some(rest) = line.strip_prefix("import")
+                && rest.chars().next().is_some_and(char::is_whitespace)
+            {
+                if !import_list_is_safe(rest, cwd) {
+                    return false;
+                }
+                continue;
             }
-            continue;
-        }
-        if let Some(rest) = line.strip_prefix("from")
-            && rest.chars().next().is_some_and(char::is_whitespace)
-        {
-            if !from_import_is_safe(rest, cwd) {
-                return false;
+            if let Some(rest) = line.strip_prefix("from")
+                && rest.chars().next().is_some_and(char::is_whitespace)
+            {
+                if !from_import_is_safe(rest, cwd) {
+                    return false;
+                }
+                continue;
             }
-            continue;
         }
         if has_word(line, "import") || has_word(line, "from") {
             return false;
@@ -378,10 +460,13 @@ pub(super) fn readonly_snippet(snippet: &str, cwd: &Path) -> bool {
             return false;
         }
     }
-    if !sys_usage_is_safe(snippet) {
+    let Some(stmts) = split_python_statements(snippet) else {
+        return false;
+    };
+    if !sys_usage_is_safe(&stmts) {
         return false;
     }
-    imports_are_safe(snippet, cwd)
+    imports_are_safe(&stmts, cwd)
 }
 
 #[cfg(test)]

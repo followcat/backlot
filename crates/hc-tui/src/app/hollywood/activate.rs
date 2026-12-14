@@ -56,7 +56,7 @@ impl App {
     /// a prompt or ready row focuses its terminal, a stage-down row
     /// restarts the stage, a card row is its detail view, the input
     /// line opens for editing.
-    pub(super) fn hollywood_activate(&mut self) {
+    pub(in crate::app) fn hollywood_activate(&mut self) {
         let targets = self.hollywood_targets();
         let index = self.hollywood_selected_index(&targets);
         match targets.get(index).cloned() {
@@ -71,12 +71,17 @@ impl App {
             }
             Some(Target::Role(studio, role)) => {
                 let machines = self.panel_summaries();
-                let ask = machines
-                    .iter()
-                    .flat_map(|m| m.summary.studios.iter())
-                    .find(|s| s.id == studio.id && s.machine == studio.machine)
+                let ask = crate::panel::data::studio(&machines, &studio)
+                    .filter(|s| {
+                        s.studio.roles.iter().any(|r| {
+                            r.role == role
+                                && crate::studio::glyphs::Person::of(r)
+                                    == crate::studio::glyphs::Person::Asks
+                        })
+                    })
                     .and_then(|s| {
-                        s.exchange
+                        s.studio
+                            .exchange
                             .iter()
                             .filter(|e| e.ask && e.who == role)
                             .max_by_key(|e| e.seq)

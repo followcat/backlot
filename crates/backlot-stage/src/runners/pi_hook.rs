@@ -42,7 +42,7 @@ const PI_RUN_COMMANDS: &str = r#"if [ "$name" = run_commands ]; then
             hole3_blocked "$seg" && { bad=$seg; continue; }
             args_leak "$seg" && { bad=$seg; continue; }
             saw=1
-            if rule_allowed "$seg"; then :; else need_backlot=1; fi
+            if [ "$role" = hollywood ] && rule_allowed "$seg"; then :; else need_backlot=1; fi
         done
     done
     set +f
@@ -82,8 +82,10 @@ fi
 
 "#;
 
-/// Allowed shell rule prefixes for `pi-hook.sh`: omits `native_read_only()`
-/// because read-only shell commands are classified by `backlot hook pi`.
+/// Allowed shell rule prefixes for `pi-hook.sh`: only `hollywood` keeps its
+/// exact overseer allowlist in `pi-hook.sh`; every other role delegates all
+/// `run_commands` to `backlot hook pi` so `--readonly`, exact `[[checks]]`,
+/// `pinned_cargo_refusal`, and read-root checks always run.
 pub(crate) fn allow_commands_for(role: &str, checks: &[CheckDecl], readonly: bool) -> Vec<String> {
     let profile = if readonly {
         Profile::Readonly
@@ -93,29 +95,14 @@ pub(crate) fn allow_commands_for(role: &str, checks: &[CheckDecl], readonly: boo
     render_allow_commands(&RoleGrants::for_role(role, checks, profile))
 }
 
-/// Render the grants as the bare strings `pi-hook.sh` embeds. The
-/// shared read-only set is deliberately absent: read-only shell
-/// commands are classified by `backlot hook pi` instead.
+/// Render the grants as the bare strings `pi-hook.sh` embeds. Non-hollywood
+/// roles return an empty list so `pi-hook.sh` never short-circuits via prefix
+/// matching and always delegates to `backlot hook pi`.
 pub(crate) fn render_allow_commands(grants: &RoleGrants) -> Vec<String> {
     if let Some(commands) = grants.hollywood {
         return commands.iter().map(|c| (*c).to_string()).collect();
     }
-    let mut cmds: Vec<String> = Vec::new();
-    if grants.backlot {
-        cmds.push("backlot".to_string());
-    }
-    for cmd in &grants.actor_writes {
-        cmds.push(cmd.to_string());
-    }
-    if let Some(merge) = grants.director_merge {
-        cmds.push(merge.to_string());
-    }
-    for check in &grants.checks {
-        if !check.trim().is_empty() && !check.contains(['\'', '"', '\n', '\r']) {
-            cmds.push(check.clone());
-        }
-    }
-    cmds
+    Vec::new()
 }
 
 const VERDICT_AWK: &str = r#"

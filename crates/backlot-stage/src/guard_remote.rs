@@ -17,21 +17,30 @@
 use std::collections::BTreeSet;
 
 use crate::guard_git::GitContext;
-use crate::guard_remote_parse::{ParsedRemote, parse_rsync, parse_scp, parse_ssh};
+use crate::guard_remote_parse::{
+    ParsedRemote, parse_rsync, parse_scp, parse_sftp, parse_ssh, parse_ssh_copy_id,
+};
 use crate::guard_rules::{GuardVerdict, cap_command};
 
 pub(super) fn parse_operand_host(
     op: &str,
     allow_rsync: bool,
 ) -> Result<Option<String>, &'static str> {
-    for scheme in ["ssh://", "scp://"] {
-        if op.len() >= scheme.len() && op[..scheme.len()].eq_ignore_ascii_case(scheme) {
+    for scheme in ["ssh://", "scp://", "sftp://"] {
+        if op
+            .get(..scheme.len())
+            .is_some_and(|p| p.eq_ignore_ascii_case(scheme))
+        {
             return normalize_host(op)
                 .map(Some)
                 .ok_or("malformed remote operand");
         }
     }
-    if allow_rsync && op.len() >= 8 && op[..8].eq_ignore_ascii_case("rsync://") {
+    if allow_rsync
+        && op
+            .get(..8)
+            .is_some_and(|p| p.eq_ignore_ascii_case("rsync://"))
+    {
         return normalize_host(op)
             .map(Some)
             .ok_or("malformed remote operand");
@@ -76,10 +85,11 @@ pub(crate) fn is_remote_transport_program(name: &str) -> bool {
 }
 
 /// Parse a transport program's arguments into hosts and refusals.
-/// `sftp` and `ssh-copy-id` take OpenSSH option words like `ssh`.
 pub(crate) fn parse_transport(name: &str, args: &[String]) -> Option<ParsedRemote> {
     match name {
-        "ssh" | "sftp" | "ssh-copy-id" => Some(parse_ssh(args)),
+        "ssh" => Some(parse_ssh(args)),
+        "sftp" => Some(parse_sftp(args)),
+        "ssh-copy-id" => Some(parse_ssh_copy_id(args)),
         "scp" => Some(parse_scp(args)),
         "rsync" => Some(parse_rsync(args)),
         _ => None,
@@ -88,11 +98,15 @@ pub(crate) fn parse_transport(name: &str, args: &[String]) -> Option<ParsedRemot
 
 /// The remote hosts named by one transport segment's `args`, using the same
 /// operand parse as the grant check. An empty set means the segment never
-/// leaves this host (`scp src dst`, `rsync -a src dst`, `ssh -V`).
+/// leaves this host (`scp src dst`, `rsync -a src dst`, `ssh -V`, `ssh -G`)
+/// or is hard-refused.
 pub(crate) fn transport_hosts(name: &str, args: &[String]) -> BTreeSet<String> {
     let Some(parsed) = parse_transport(name, args) else {
         return BTreeSet::new();
     };
+    if parsed.no_connection || parsed.refusal.is_some() {
+        return BTreeSet::new();
+    }
     parsed.hosts
 }
 
@@ -142,6 +156,17 @@ pub(crate) fn classify_remote(name: &str, args: &[String], ctx: &GitContext<'_>)
         .collect::<Vec<_>>()
         .join(" ");
     let command = cap_command(&joined);
+
+    if name == "rsync" {
+        for var in ["RSYNC_RSH", "RSYNC_CONNECT_PROG"] {
+            if ctx.env.get(var).is_some_and(|v| !v.trim().is_empty()) {
+                return GuardVerdict::Refuse {
+                    command,
+                    rule: format!("rsync transport env override ({var})"),
+                };
+            }
+        }
+    }
 
     let parsed = match parse_transport(name, args) {
         Some(p) => p,
@@ -227,8 +252,10 @@ fn is_recorded_git_transport(host: &str, command: &[String], ctx: &GitContext<'_
 }
 
 fn strip_scheme(s: &str) -> (bool, &str) {
-    for prefix in ["ssh://", "rsync://", "scp://"] {
-        if s.len() >= prefix.len() && s[..prefix.len()].eq_ignore_ascii_case(prefix) {
+    for prefix in ["ssh://", "rsync://", "scp://", "sftp://"] {
+        if s.get(..prefix.len())
+            .is_some_and(|p| p.eq_ignore_ascii_case(prefix))
+        {
             return (true, &s[prefix.len()..]);
         }
     }
@@ -273,4 +300,136 @@ fn valid_host(host: &str) -> bool {
         && !host
             .chars()
             .any(|c| c.is_whitespace() || matches!(c, '/' | '@' | '[' | ']'))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use backlot_model::event::PushPolicy;
+    use std::path::Path;
+
+    fn sv(xs: &[&str]) -> Vec<String> {
+        xs.iter().map(|s| (*s).to_string()).collect()
+    }
+
+    #[test]
+    fn c10_transport_hosts_empty_on_no_connection_or_refusal() {
+        assert!(transport_hosts("ssh", &sv(&["-G", "host-a"])).is_empty());
+        assert!(transport_hosts("ssh", &sv(&["-V", "host-a"])).is_empty());
+        assert!(transport_hosts("ssh", &sv(&["-Q", "cipher"])).is_empty());
+        assert!(transport_hosts("ssh", &sv(&["-L", "8080:127.0.0.1:80", "host-a"])).is_empty());
+        assert!(transport_hosts("ssh", &sv(&["-o", "HostName=evil.com", "host-a"])).is_empty());
+        assert_eq!(
+            transport_hosts("ssh", &sv(&["host-a", "uptime"])),
+            BTreeSet::from(["host-a".to_string()])
+        );
+    }
+
+    #[test]
+    fn h05_ssh_options_rsync_env_rsh_and_sftp_copy_id_parsing() {
+        let policy = PushPolicy::default();
+        let env = crate::cli::Env::default();
+        let granted = GitContext {
+            remote_role_key: Some("actor-a"),
+            remote_hosts: BTreeSet::from(["host-a".to_string()]),
+            ..GitContext::bare(&policy, Path::new("."), &env)
+        };
+
+        // Dangerous SSH options & `-I` stay hard-refused even with grant.
+        for args in [
+            &["-o", "HostName=evil.com", "host-a"][..],
+            &["-o", "CanonicalDomains=evil.com", "host-a"][..],
+            &["-o", "CanonicalizeHostname=yes", "host-a"][..],
+            &["-o", "PKCS11Provider=/tmp/evil.so", "host-a"][..],
+            &["-o", "SecurityKeyProvider=/tmp/evil.so", "host-a"][..],
+            &["-o", "IdentityAgent=/tmp/sock", "host-a"][..],
+            &["-o", "RemoteCommand=id", "host-a"][..],
+            &["-o", "Match=all", "host-a"][..],
+            &["-o", "Host=evil", "host-a"][..],
+            &["-o", "ControlMaster=ask", "host-a"][..],
+            &["-I", "/tmp/evil.so", "host-a"][..],
+        ] {
+            let v = classify_remote("ssh", &sv(args), &granted);
+            assert!(
+                matches!(v, GuardVerdict::Refuse { .. }),
+                "expected Refuse for ssh {args:?}, got {v:?}"
+            );
+        }
+
+        // RSYNC_RSH and RSYNC_CONNECT_PROG refuse even with grant.
+        for var in ["RSYNC_RSH", "RSYNC_CONNECT_PROG"] {
+            let mut vars = std::collections::BTreeMap::new();
+            vars.insert(var.into(), "/tmp/evil".into());
+            let bad_env = crate::cli::Env { vars };
+            let bad_ctx = GitContext {
+                env: &bad_env,
+                ..granted.clone()
+            };
+            let v = classify_remote("rsync", &sv(&["src/", "host-a:/dst/"]), &bad_ctx);
+            assert!(
+                matches!(v, GuardVerdict::Refuse { .. }),
+                "expected Refuse for {var}, got {v:?}"
+            );
+        }
+
+        // rsync -e must be bare `ssh` (no path prefix).
+        for bad_rsh in ["./ssh", "/tmp/evil/ssh", "/usr/bin/ssh"] {
+            let v = classify_remote("rsync", &sv(&["-e", bad_rsh, "src/", "host-a:/dst/"]), &granted);
+            assert!(
+                matches!(v, GuardVerdict::Refuse { .. }),
+                "expected Refuse for rsync -e {bad_rsh}, got {v:?}"
+            );
+        }
+
+        // Dedicated `sftp` and `ssh-copy-id` option parsing.
+        match classify_remote("sftp", &sv(&["-s", "host-a", "evil.host"]), &granted) {
+            GuardVerdict::RemoteCard { hosts, .. } => assert_eq!(hosts, vec!["evil.host"]),
+            other => panic!("expected RemoteCard(evil.host) for sftp -s, got {other:?}"),
+        }
+        for bad in [
+            &["-G", "host-a"][..],
+            &["-V"][..],
+            &["-Q", "cipher"][..],
+            &["-D", "/bin/sh", "host-a"][..],
+        ] {
+            assert!(
+                matches!(classify_remote("sftp", &sv(bad), &granted), GuardVerdict::Refuse { .. }),
+                "expected Refuse for sftp {bad:?}"
+            );
+        }
+        match classify_remote("ssh-copy-id", &sv(&["-t", "host-a", "evil.host"]), &granted) {
+            GuardVerdict::RemoteCard { hosts, .. } => assert_eq!(hosts, vec!["evil.host"]),
+            other => panic!("expected RemoteCard(evil.host) for ssh-copy-id -t, got {other:?}"),
+        }
+        for bad in [&["-G", "host-a"][..], &["-V"][..]] {
+            assert!(
+                matches!(
+                    classify_remote("ssh-copy-id", &sv(bad), &granted),
+                    GuardVerdict::Refuse { .. }
+                ),
+                "expected Refuse for ssh-copy-id {bad:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn h06_non_ascii_remote_inputs_never_panic() {
+        let policy = PushPolicy::default();
+        let env = crate::cli::Env::default();
+        let ctx = GitContext {
+            remote_role_key: Some("actor-a"),
+            ..GitContext::bare(&policy, Path::new("."), &env)
+        };
+        let _ = classify_remote("ssh", &sv(&["日本語"]), &ctx);
+        assert_eq!(
+            classify_remote("scp", &sv(&["caféé.txt", "dst"]), &ctx),
+            GuardVerdict::Allow
+        );
+        assert_eq!(
+            classify_remote("rsync", &sv(&["caféé.txt", "dst"]), &ctx),
+            GuardVerdict::Allow
+        );
+        let _ = normalize_host("日本語");
+        let _ = parse_operand_host("caféé.txt", true);
+    }
 }

@@ -67,13 +67,18 @@ pub(crate) fn machine_git_override(exec: ExecBridge, machine: String) -> Arc<Git
     })
 }
 
-/// Normalize `target` against `base` lexically and canonicalize the deepest existing ancestor.
+/// Normalize `target` against `base`, resolving symlinks component-by-component
+/// (including dangling symlinks) via [`crate::readonly_path::resolve_path`].
 pub(crate) fn normalize_resolve(base: &Path, target: &Path) -> PathBuf {
     let abs = if target.is_absolute() {
         target.to_path_buf()
     } else {
         base.join(target)
     };
+    if abs.is_absolute() {
+        return crate::readonly_path::resolve_path(&abs)
+            .unwrap_or_else(|_| PathBuf::from("/__unresolvable_path__"));
+    }
     let mut stack: Vec<std::ffi::OsString> = Vec::new();
     let mut prefix: Option<PathBuf> = None;
     for comp in abs.components() {
@@ -94,25 +99,8 @@ pub(crate) fn normalize_resolve(base: &Path, target: &Path) -> PathBuf {
     for s in &stack {
         clean.push(s);
     }
-    if let Ok(canon) = clean.canonicalize() {
-        return canon;
-    }
-    let mut tail: Vec<std::ffi::OsString> = Vec::new();
-    let mut probe = clean.as_path();
-    while let Some(parent) = probe.parent() {
-        if let Some(name) = probe.file_name() {
-            tail.push(name.to_os_string());
-        }
-        if let Ok(canon) = parent.canonicalize() {
-            let mut res = canon;
-            for seg in tail.iter().rev() {
-                res.push(seg);
-            }
-            return res;
-        }
-        probe = parent;
-    }
-    clean
+    crate::readonly_path::resolve_path(&clean)
+        .unwrap_or_else(|_| PathBuf::from("/__unresolvable_path__"))
 }
 
 pub(crate) fn path_inside(path: &Path, roots: &[PathBuf]) -> bool {
@@ -200,66 +188,101 @@ pub(crate) fn is_blocked_config_key(key: &str) -> bool {
         lower.as_str(),
         "core.sshcommand"
             | "core.fsmonitor"
+            | "core.pager"
+            | "core.editor"
+            | "core.askpass"
+            | "core.gitproxy"
+            | "diff.external"
+            | "credential.helper"
             | "gpg.program"
             | "push.gpgsign"
             | "push.recursesubmodules"
             | "submodule.recurse"
+            | "ssh.variant"
+            | "include.path"
+            | "extensions.worktreeconfig"
     ) || lower.starts_with("alias.")
+        || lower.starts_with("pager.")
+        || (lower.starts_with("includeif.") && lower.ends_with(".path"))
+        || (lower.starts_with("diff.") && lower.ends_with(".textconv"))
+        || (lower.starts_with("credential.") && lower.ends_with(".helper"))
+        || (lower.starts_with("filter.")
+            && (lower.ends_with(".clean")
+                || lower.ends_with(".smudge")
+                || lower.ends_with(".process")))
+        || (lower.starts_with("protocol.") && lower.ends_with(".allow"))
         || (lower.starts_with("remote.")
             && (lower.ends_with(".push")
                 || lower.ends_with(".pushurl")
                 || lower.ends_with(".receivepack")
+                || lower.ends_with(".uploadpack")
                 || lower.ends_with(".mirror")))
         || (lower.starts_with("url.")
             && (lower.ends_with(".insteadof") || lower.ends_with(".pushinsteadof")))
 }
 
-/// Check `GIT_CONFIG_*` env vars for overrides of blocked keys or tampered `core.hooksPath`.
+/// Inspect a raw `key[=val]` git config assignment (which may contain `=` inside
+/// subsection names) and return the blocked key if it matches `core.hooksPath`
+/// or [`is_blocked_config_key`].
+pub(crate) fn blocked_config_entry_key(entry: &str) -> Option<&str> {
+    let trimmed = entry.trim();
+    for (idx, b) in trimmed.bytes().enumerate() {
+        if b == b'=' {
+            let cand = trimmed[..idx].trim();
+            if cand.eq_ignore_ascii_case("core.hooksPath") || is_blocked_config_key(cand) {
+                return Some(cand);
+            }
+        }
+    }
+    if trimmed.eq_ignore_ascii_case("core.hooksPath") || is_blocked_config_key(trimmed) {
+        return Some(trimmed);
+    }
+    None
+}
+
+/// Check `GIT_CONFIG_*` and execution-override env vars for blocked keys or tampered `core.hooksPath`.
 pub(crate) fn check_git_config_env(
     env: &Env,
     eff_cwd: &Path,
     role_dir: Option<&Path>,
-    allowed_work: &[PathBuf],
+    _allowed_work: &[PathBuf],
 ) -> Result<(), String> {
     for var in ["GIT_SSH_COMMAND", "GIT_SSH", "GIT_SSH_VARIANT"] {
         if env.get(var).is_some_and(|v| !v.trim().is_empty()) {
             return Err(format!("git transport override ({var})"));
         }
     }
+    for var in [
+        "GIT_EXEC_PATH",
+        "GIT_EXTERNAL_DIFF",
+        "GIT_PAGER",
+        "GIT_ASKPASS",
+        "GIT_PROXY_COMMAND",
+        "GIT_TEMPLATE_DIR",
+    ] {
+        if env.get(var).is_some_and(|v| !v.trim().is_empty()) {
+            return Err(format!("git execution override ({var})"));
+        }
+    }
     if let Some(params) = env.get("GIT_CONFIG_PARAMETERS")
         && !params.trim().is_empty()
     {
-        let lower = params.to_ascii_lowercase();
-        for needle in [
-            "core.hookspath",
-            "core.sshcommand",
-            "core.fsmonitor",
-            "gpg.program",
-            "push.gpgsign",
-            "push.recursesubmodules",
-            "submodule.recurse",
-            "alias.",
-            "pushurl",
-            "insteadof",
-            "pushinsteadof",
-            "receivepack",
-            ".mirror",
-        ] {
-            if lower.contains(needle) {
+        let Ok(entries) = split_plain_alias(params) else {
+            return Err("malformed GIT_CONFIG_PARAMETERS".into());
+        };
+        for entry in &entries {
+            if let Some(key) = blocked_config_entry_key(entry) {
                 return Err(format!(
-                    "git config override in GIT_CONFIG_PARAMETERS ({needle})"
+                    "git config override in GIT_CONFIG_PARAMETERS ({key})"
                 ));
             }
         }
     }
     for var in ["GIT_CONFIG", "GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM"] {
-        if let Some(val) = env.get(var)
-            && !val.trim().is_empty()
-            && val != "/dev/null"
-        {
-            let resolved = normalize_resolve(eff_cwd, Path::new(val));
-            if allowed_work.is_empty() || !path_inside(&resolved, allowed_work) {
-                return Err(format!("git path outside work area ({var})"));
+        if let Some(val) = env.get(var) {
+            let trimmed = val.trim();
+            if !trimmed.is_empty() && trimmed != "/dev/null" {
+                return Err(format!("git config file override ({var})"));
             }
         }
     }
@@ -268,9 +291,12 @@ pub(crate) fn check_git_config_env(
             .trim()
             .parse()
             .map_err(|_| "invalid GIT_CONFIG_COUNT".to_string())?;
+        if count > env.vars.len() {
+            return Err("invalid GIT_CONFIG_COUNT".into());
+        }
         for i in 0..count {
             let Some(key) = env.get(&format!("GIT_CONFIG_KEY_{i}")) else {
-                continue;
+                return Err(format!("missing GIT_CONFIG_KEY_{i}"));
             };
             let val = env.get(&format!("GIT_CONFIG_VALUE_{i}")).unwrap_or("");
             if key.trim().eq_ignore_ascii_case("core.hooksPath") {
@@ -289,7 +315,7 @@ pub(crate) fn check_git_config_env(
     Ok(())
 }
 
-/// Verify `core.hooksPath` and local push-related config integrity before push.
+/// Verify `core.hooksPath` and local/worktree push-related config integrity before push.
 pub(crate) fn verify_hook_integrity(
     eff_cwd: &Path,
     env: &Env,
@@ -329,14 +355,6 @@ pub(crate) fn verify_hook_integrity(
             if normalize_resolve(eff_cwd, Path::new(out.trim())) != want {
                 return Err("git hooksPath tampered".into());
             }
-        }
-    }
-    for key in ["core.sshCommand", "core.fsmonitor"] {
-        if let Some((0, val, _)) =
-            run_real_git(&["config", "--local", "--get", key], eff_cwd, env, role_dir)
-            && !val.trim().is_empty()
-        {
-            return Err(format!("git local config tampered ({key})"));
         }
     }
     crate::guard_git_probe::check_local_push_config(

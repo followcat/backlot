@@ -488,3 +488,40 @@ fs.writeFileSync(process.env.DRIVER_OUT, JSON.stringify({{ allowed, blocked }}))
         assert_verdicts(&res);
     }
 }
+
+#[test]
+fn l01_guard_checks_both_literal_unicode_space_path_and_normalized_path() {
+    let dir = TestDir::new("bl-pi-guard-unicode-space");
+    let wt = dir.join("work");
+    let outside = dir.join("outside");
+    fs::create_dir_all(&wt).unwrap();
+    fs::create_dir_all(&outside).unwrap();
+    fs::write(outside.join("secret.txt"), "top-secret\n").unwrap();
+    fs::write(wt.join(".env"), "TOKEN=secret\n").unwrap();
+    fs::write(wt.join("ok\u{00A0}file.txt"), "safe\n").unwrap();
+    symlink(outside.join("secret.txt"), wt.join("bad\u{00A0}link")).unwrap();
+    symlink(wt.join(".env"), wt.join("bad\u{00A0}env")).unwrap();
+    symlink(&outside, wt.join("bad\u{00A0}dir")).unwrap();
+
+    let (guard, _) = write_guard(&dir, &wt, &wt);
+    let body = format!(
+        r#"const ctx = {{ cwd: {:?}, abort() {{}} }};
+const call = (toolName, input) => h.tool_call({{ toolName, input }}, ctx);
+const allowed = [
+  call("read", {{ path: "ok\u00a0file.txt" }}),
+  call("write", {{ path: "ok\u00a0file.txt", content: "ok" }}),
+];
+const blocked = [
+  call("read", {{ path: "bad\u00a0env" }}),
+  call("write", {{ path: "bad\u00a0link", content: "pwn" }}),
+  call("edit", {{ path: "bad\u00a0link", oldText: "a", newText: "b" }}),
+  call("ls", {{ path: "bad\u00a0dir" }}),
+  call("find", {{ path: "bad\u00a0dir", pattern: "*" }}),
+  call("grep", {{ path: "bad\u00a0dir", pattern: "secret" }}),
+];
+fs.writeFileSync(process.env.DRIVER_OUT, JSON.stringify({{ allowed, blocked }}));"#,
+        wt.to_string_lossy()
+    );
+    let (_, res) = run_loaded_guard(&dir, &guard, &body, &[]);
+    assert_verdicts(&res);
+}

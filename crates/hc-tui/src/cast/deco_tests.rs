@@ -80,6 +80,7 @@ fn cast_view<'a>(summary: &'a Summary, focused: Option<&'a str>) -> CastView<'a>
         remembered_target: None,
         active_chip: None,
         studio_chrome: true,
+        live_role_terminals: None,
     }
 }
 

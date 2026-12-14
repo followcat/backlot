@@ -105,6 +105,7 @@ impl App {
         // Resolve it before the single finalizing refresh below; the
         // provisional `project` runs through the incremental cache so an
         // unchanged endpoint never re-reads its structure.
+        let mut preserve_studio_rest: Option<crate::studio::StudioKey> = None;
         if self.mode == Mode::Normal && self.focus_missing() {
             let provisional = (!self
                 .project_cache
@@ -117,30 +118,65 @@ impl App {
                 Some(p) => &p.snapshot.panes,
                 None => &self.projection.snapshot.panes,
             };
-            // S1: the fallback never lands on the stage log — its keys
-            // are dropped, so it cannot be where input belongs.
-            let fallback = panes
-                .iter()
-                .find(|p| {
-                    previous_tab.as_ref() == Some(&p.tab_id)
-                        && !self.is_own_pane(&p.pane_id)
-                        && !self.is_stage_terminal(&p.pane_id)
-                })
-                .or_else(|| {
-                    panes.iter().find(|p| {
-                        previous_workspace.as_ref() == Some(&p.workspace_id)
+            let machines = self.panel_summaries_shared();
+            // When the missing terminal belonged to `self.studio.current`,
+            // prefer another live member of that studio first; if no other
+            // member is live while the studio still exists (e.g. restarting,
+            // seating, or parked), preserve `studio.current` / `focused_role`
+            // and show the studio-at-rest card instead of jumping to another
+            // studio.
+            if let Some(cur) = self.missing_focus_studio(&machines)
+                && let Some(studio_ref) = crate::panel::data::studio(&machines, &cur)
+            {
+                if let Some(member) = self.studio_live_fallback_pane(&cur, &studio_ref, panes) {
+                    if Some(member.as_str()) != self.focused.as_deref() {
+                        self.focused = Some(member);
+                    }
+                } else {
+                    preserve_studio_rest = Some(cur);
+                }
+            } else {
+                // S1: the fallback never lands on the stage log — its keys
+                // are dropped, so it cannot be where input belongs.
+                let fallback = panes
+                    .iter()
+                    .find(|p| {
+                        previous_tab.as_ref() == Some(&p.tab_id)
                             && !self.is_own_pane(&p.pane_id)
                             && !self.is_stage_terminal(&p.pane_id)
                     })
-                })
-                .or_else(|| {
-                    panes.iter().find(|p| {
-                        !self.is_own_pane(&p.pane_id) && !self.is_stage_terminal(&p.pane_id)
+                    .map(|p| p.pane_id.clone())
+                    .or_else(|| {
+                        panes
+                            .iter()
+                            .find(|p| {
+                                previous_workspace.as_ref() == Some(&p.workspace_id)
+                                    && !self.is_own_pane(&p.pane_id)
+                                    && !self.is_stage_terminal(&p.pane_id)
+                            })
+                            .map(|p| p.pane_id.clone())
                     })
-                })
-                .map(|p| p.pane_id.clone());
-            if fallback != self.focused {
-                self.focused = fallback;
+                    .or_else(|| {
+                        (!self.plain && self.studio.active)
+                            .then(|| self.studio.current.as_ref())
+                            .flatten()
+                            .and_then(|cur| {
+                                let studio_ref = crate::panel::data::studio(&machines, cur)?;
+                                self.studio_live_fallback_pane(cur, &studio_ref, panes)
+                            })
+                    })
+                    .or_else(|| {
+                        panes
+                            .iter()
+                            .find(|p| {
+                                !self.is_own_pane(&p.pane_id)
+                                    && !self.is_stage_terminal(&p.pane_id)
+                            })
+                            .map(|p| p.pane_id.clone())
+                    });
+                if fallback != self.focused {
+                    self.focused = fallback;
+                }
             }
         }
         // Probe bookkeeping precedes the reprojection so a fingerprint
@@ -148,6 +184,12 @@ impl App {
         self.tick_waiting(self.now());
         self.tick_branch(self.now());
         self.refresh_projection();
+        if let Some(cur) = preserve_studio_rest
+            && self.studio_rest.as_ref().is_none_or(|r| r.key != cur)
+        {
+            let machines = self.panel_summaries_shared();
+            self.show_studio_rest_with(&cur, &machines);
+        }
         // U6c: the publish decides which machines want a version
         // probe — doc answers, reconnects and the 6h throttle all
         // live in `machine_versions`.
@@ -197,6 +239,87 @@ impl App {
         self.sync_hollywood_reply_target();
         self.hollywood_keep_waiting_selection();
         self.reap_exited();
+    }
+
+    /// If the missing `self.focused` belonged to `self.studio.current`, return
+    /// that studio key so fallback stays inside it instead of jumping studios.
+    fn missing_focus_studio(
+        &self,
+        machines: &[crate::panel::data::MachineSummary],
+    ) -> Option<crate::studio::StudioKey> {
+        if self.plain || !self.studio.active {
+            return None;
+        }
+        let focused = self.focused.as_deref()?;
+        let cur = self.studio.current.as_ref()?;
+        if self.studio.focused_role_studio(focused) == Some(cur) {
+            return Some(cur.clone());
+        }
+        if matches!(
+            &self.studio.focus,
+            Some(crate::studio::StudioFocus::Role(k, t)) if k == cur && t == focused
+        ) {
+            return Some(cur.clone());
+        }
+        if let Some(rest) = self.studio_rest.as_ref()
+            && &rest.key == cur
+            && rest.covered.as_deref() == Some(focused)
+        {
+            return Some(cur.clone());
+        }
+        if crate::panel::data::studio(machines, cur).is_some_and(|s| {
+            s.studio
+                .roles
+                .iter()
+                .any(|r| r.terminal.as_deref() == Some(focused))
+        }) {
+            return Some(cur.clone());
+        }
+        None
+    }
+
+    /// Pick a surviving live member of `key` present in `panes` (remembered
+    /// member, producer, cast order, then live studio shells).
+    fn studio_live_fallback_pane(
+        &self,
+        key: &crate::studio::StudioKey,
+        studio: &crate::panel::data::StudioRef<'_>,
+        panes: &[crate::chrome::snapshot::ClientShellPane],
+    ) -> Option<String> {
+        let usable = |addr: &str| {
+            !self.is_own_pane(addr)
+                && !self.is_stage_terminal(addr)
+                && panes.iter().any(|p| p.pane_id == addr)
+        };
+        let remembered = self.studio.remembered.get(key).and_then(|member| {
+            studio
+                .studio
+                .roles
+                .iter()
+                .find(|r| &r.role == member)
+                .and_then(crate::studio::live_terminal)
+                .filter(|t| usable(t))
+                .map(str::to_owned)
+        });
+        remembered
+            .or_else(|| {
+                studio
+                    .studio
+                    .roles
+                    .iter()
+                    .find(|r| r.role == "producer")
+                    .and_then(crate::studio::live_terminal)
+                    .filter(|t| usable(t))
+                    .map(str::to_owned)
+            })
+            .or_else(|| {
+                crate::studio::cast_order(studio.studio)
+                    .into_iter()
+                    .filter_map(crate::studio::live_terminal)
+                    .find(|t| usable(t))
+                    .map(str::to_owned)
+            })
+            .or_else(|| self.studio_shells_live(key).into_iter().find(|t| usable(t)))
     }
 
     /// `self.focused` fell out of the publish's projected panes — gone
