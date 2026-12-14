@@ -5,17 +5,18 @@ use std::path::Path;
 use crate::guard_shell_lex::{Heredoc, split_shell_segments_checked};
 use crate::hook_pi_deny_cmds::{
     check_backlot, check_compgen, check_declare, check_export, check_tmux, inline_interp_snippets,
-    is_deliver_seg, seg_program_base, unwrap_cmd_index,
+    is_deliver_seg, seg_program_base, unwrap_cmd_index_with_subst,
 };
 use crate::hook_pi_deny_paths::{
     DenyCtx, check_inline_code, check_state_target, check_token_paths, has_server_indicator,
-    is_env_assign, quoted_deliver_heredoc, resolve_abs, role_vars_stable, seg_has_socket_hint,
+    quoted_deliver_heredoc, resolve_abs, role_vars_stable, seg_has_socket_hint,
 };
 use crate::hook_pi_deny_redirs::{
-    is_fd_dup_target, is_standalone_write_redir, preprocess_redirs, split_fd_op, split_redir,
-    strip_segment_redirs,
+    is_dup_for_op, is_standalone_write_redir, preprocess_redirs, split_fd_op, split_redir,
+    strip_segment_redirs_with_subst,
 };
 use crate::permit::is_actor;
+use crate::shell_cli::{ShellScript, inline_script};
 
 const MAX_DEPTH: usize = 6;
 const SHELLS: &[&str] = &["sh", "bash", "zsh", "dash", "ash", "ksh", "mksh"];
@@ -96,16 +97,22 @@ fn check_hard_deny_inner(
         home,
         role_vars_stable: role_vars_stable(cmd),
     };
-    check_cmd(cmd, 0, &ctx)
+    check_cmd(cmd, 0, &ctx, true)
 }
 
-fn check_cmd(cmd: &str, depth: usize, ctx: &DenyCtx<'_>) -> Result<(), &'static str> {
+fn check_cmd(
+    cmd: &str,
+    depth: usize,
+    ctx: &DenyCtx<'_>,
+    home_stable: bool,
+) -> Result<(), &'static str> {
     if depth > MAX_DEPTH {
         return Err("command nesting too deep");
     }
     if cmd.trim().is_empty() {
         return Ok(());
     }
+    let home_stable = home_stable && crate::guard_synth::home_stable(cmd);
     let preprocessed = preprocess_redirs(cmd).map_err(|e| {
         if e == "unparseable shell syntax" {
             "unparseable shell command"
@@ -122,39 +129,61 @@ fn check_cmd(cmd: &str, depth: usize, ctx: &DenyCtx<'_>) -> Result<(), &'static 
         if has_server_indicator(nest) {
             return Err("server socket or queue write");
         }
-        check_cmd(nest, depth + 1, ctx)?;
+        check_cmd(nest, depth + 1, ctx, home_stable)?;
     }
-    for seg in &parsed.segments {
-        check_segment(seg, depth, ctx)?;
+    for (idx, seg) in parsed.segments.iter().enumerate() {
+        let subst = parsed.subst.get(idx).map_or(&[][..], Vec::as_slice);
+        let plain = parsed.plain_assign.get(idx).map_or(&[][..], Vec::as_slice);
+        let raw = parsed.raw.get(idx).map_or(&[][..], Vec::as_slice);
+        check_segment(seg, subst, plain, raw, depth, ctx, home_stable)?;
     }
     for h in &parsed.heredocs {
-        check_heredoc(&parsed.segments, &parsed.pipe_ids, cmd, h, depth, ctx)?;
+        check_heredoc(
+            &parsed.segments,
+            &parsed.subst,
+            &parsed.plain_assign,
+            &parsed.raw,
+            &parsed.pipe_ids,
+            cmd,
+            h,
+            depth,
+            ctx,
+            home_stable,
+        )?;
     }
     Ok(())
 }
 
+#[allow(clippy::too_many_arguments)]
 fn check_heredoc(
     segs: &[Vec<String>],
+    substs: &[Vec<bool>],
+    plains: &[Vec<bool>],
+    raws: &[Vec<bool>],
     pipe_ids: &[usize],
     raw_cmd: &str,
     h: &Heredoc,
     depth: usize,
     ctx: &DenyCtx<'_>,
+    home_stable: bool,
 ) -> Result<(), &'static str> {
     let mut is_deliver = false;
     for idx in h.seg_idx..segs.len() {
         if pipe_ids[idx] != h.pipe_id {
             break;
         }
-        let Some(prog) = seg_program_base(&segs[idx]) else {
+        let subst = substs.get(idx).map_or(&[][..], Vec::as_slice);
+        let plain = plains.get(idx).map_or(&[][..], Vec::as_slice);
+        let raw = raws.get(idx).map_or(&[][..], Vec::as_slice);
+        let Some(prog) = seg_program_base(&segs[idx], subst, plain, raw) else {
             continue;
         };
         let prog = prog.as_str();
         if SHELLS.contains(&prog) || prog == "eval" {
-            check_cmd(&h.body, depth + 1, ctx)?;
+            check_cmd(&h.body, depth + 1, ctx, home_stable)?;
         } else if INTERPRETERS.contains(&prog) || NET_TOOLS.contains(&prog) {
             check_inline_code(&h.body, ctx)?;
-        } else if prog == "backlot" && is_deliver_seg(&segs[idx]) {
+        } else if prog == "backlot" && is_deliver_seg(&segs[idx], subst, plain, raw) {
             is_deliver = true;
         }
     }
@@ -165,7 +194,15 @@ fn check_heredoc(
     Ok(())
 }
 
-fn check_segment(seg: &[String], depth: usize, ctx: &DenyCtx<'_>) -> Result<(), &'static str> {
+fn check_segment(
+    seg: &[String],
+    subst: &[bool],
+    plain: &[bool],
+    raw: &[bool],
+    depth: usize,
+    ctx: &DenyCtx<'_>,
+    home_stable: bool,
+) -> Result<(), &'static str> {
     let mut prev_write_redir = false;
     for (i, tok) in seg.iter().enumerate() {
         if tok.contains("BACKLOT_") {
@@ -182,13 +219,21 @@ fn check_segment(seg: &[String], depth: usize, ctx: &DenyCtx<'_>) -> Result<(), 
             check_state_target(tok, ctx)?;
             prev_write_redir = false;
         }
-        let non_dup_gt_amp = split_fd_op(tok).1 == ">&"
-            && seg.get(i + 1).is_some_and(|next| !is_fd_dup_target(next));
-        if is_standalone_write_redir(tok) || non_dup_gt_amp {
+        let raw_tok = raw.get(i).copied().unwrap_or(true);
+        let (fd, op) = split_fd_op(tok);
+        let non_dup_gt_amp = raw_tok
+            && op == ">&"
+            && seg.get(i + 1).is_some_and(|next| {
+                !is_dup_for_op(fd, op, next, raw.get(i + 1).copied().unwrap_or(true))
+            });
+        if raw_tok && (is_standalone_write_redir(tok) || non_dup_gt_amp) {
             prev_write_redir = true;
             continue;
         }
-        if let Some((write, target)) = split_redir(tok) {
+        if !raw_tok {
+            // Quoted or escaped text is an argument, not an operator.
+            check_token_paths(tok, ctx)?;
+        } else if let Some((write, target)) = split_redir(tok) {
             if write {
                 check_state_target(target, ctx)?;
             }
@@ -197,7 +242,8 @@ fn check_segment(seg: &[String], depth: usize, ctx: &DenyCtx<'_>) -> Result<(), 
             check_token_paths(tok, ctx)?;
         }
     }
-    let (cmd, here_strings) = strip_segment_redirs(seg)?;
+    let (cmd, here_strings, cmd_subst, cmd_plain, _) =
+        strip_segment_redirs_with_subst(seg, subst, plain, raw)?;
     for hs in &here_strings {
         if hs.contains("BACKLOT_") {
             return Err("touches BACKLOT_* environment");
@@ -206,15 +252,37 @@ fn check_segment(seg: &[String], depth: usize, ctx: &DenyCtx<'_>) -> Result<(), 
             check_token_paths(w, ctx)?;
         }
     }
-    if cmd.iter().all(|t| is_env_assign(t)) {
-        return Ok(());
-    }
-    let Some(idx) = unwrap_cmd_index(&cmd)? else {
-        return Ok(());
+    let idx = match unwrap_cmd_index_with_subst(&cmd, &cmd_subst)? {
+        Some(idx) => idx,
+        None => {
+            // No program word: a wrapper whose only operand is a substitution
+            // can still expand into the command the wrapper runs.
+            return crate::guard_synth::prefix_rule(
+                &cmd,
+                &cmd_subst,
+                &cmd_plain,
+                None,
+                home_stable,
+            )
+            .map_or(Ok(()), Err);
+        }
     };
+    if let Some(rule) =
+        crate::guard_synth::prefix_rule(&cmd, &cmd_subst, &cmd_plain, Some(idx), home_stable)
+    {
+        // A variable, substitution or glob in the prefix can become the
+        // program or a wrapper operand after this layer lexed the line. An
+        // expanded `$HOME/` directory prefix keeps a literal base name.
+        return Err(rule);
+    }
     let prog = &cmd[idx];
     let base = prog.rsplit('/').next().unwrap_or(prog);
     let args = &cmd[idx + 1..];
+    if base == "tmux" && subst.iter().any(|&s| s) {
+        // tmux expands its arguments after the guard saw the lexed tokens, so
+        // an expanded segment can smuggle a `;` sequence or a `#(` format.
+        return Err("tmux shell expansion");
+    }
     match base {
         "env" | "printenv" | "systemd-run" | "hc" | "sudo" | "su" | "doas" | "pkexec" => {
             Err("disallowed command")
@@ -227,17 +295,17 @@ fn check_segment(seg: &[String], depth: usize, ctx: &DenyCtx<'_>) -> Result<(), 
         "compgen" => check_compgen(args),
         "tmux" => check_tmux(args),
         "eval" => {
-            check_cmd(&args.join(" "), depth + 1, ctx)?;
+            check_cmd(&args.join(" "), depth + 1, ctx, home_stable)?;
             for hs in &here_strings {
-                check_cmd(hs, depth + 1, ctx)?;
+                check_cmd(hs, depth + 1, ctx, home_stable)?;
             }
             Ok(())
         }
         "backlot" => check_backlot(args, ctx.role),
         p if SHELLS.contains(&p) => {
-            check_shell_args(args, depth, ctx)?;
+            check_shell_args(p, args, depth, ctx, home_stable)?;
             for hs in &here_strings {
-                check_cmd(hs, depth + 1, ctx)?;
+                check_cmd(hs, depth + 1, ctx, home_stable)?;
             }
             Ok(())
         }
@@ -267,43 +335,18 @@ fn check_segment(seg: &[String], depth: usize, ctx: &DenyCtx<'_>) -> Result<(), 
     }
 }
 
-fn check_shell_args(args: &[String], depth: usize, ctx: &DenyCtx<'_>) -> Result<(), &'static str> {
-    let (mut i, mut saw_c, mut end_flags) = (0usize, false, false);
-    while i < args.len() {
-        let a = args[i].as_str();
-        if !end_flags && a == "--" {
-            if !saw_c {
-                break;
-            }
-            end_flags = true;
-            i += 1;
-            continue;
-        }
-        if !end_flags
-            && !a.starts_with("--")
-            && (a.starts_with('-') || a.starts_with('+'))
-            && a.len() > 1
-        {
-            let mut consume_opt = false;
-            for (idx, ch) in a[1..].char_indices() {
-                if matches!(ch, 'o' | 'O') {
-                    consume_opt = a[1 + idx + 1..].is_empty();
-                    break;
-                }
-                if a.starts_with('-') && ch == 'c' {
-                    saw_c = true;
-                }
-            }
-            i += if consume_opt { 2 } else { 1 };
-            continue;
-        }
-        if saw_c && (end_flags || (!a.starts_with('-') && !a.starts_with('+'))) {
-            check_cmd(a, depth + 1, ctx)?;
-            break;
-        }
-        i += 1;
+fn check_shell_args(
+    shell: &str,
+    args: &[String],
+    depth: usize,
+    ctx: &DenyCtx<'_>,
+    home_stable: bool,
+) -> Result<(), &'static str> {
+    match inline_script(shell, args) {
+        ShellScript::Inline(script) => check_cmd(script, depth + 1, ctx, home_stable),
+        ShellScript::None => Ok(()),
+        ShellScript::Unsupported => Err("unparseable shell options"),
     }
-    Ok(())
 }
 
 fn read_balanced_brace_subst(

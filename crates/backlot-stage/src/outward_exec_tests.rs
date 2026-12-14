@@ -26,7 +26,7 @@ use crate::guard::{apply_env, prepare_role};
 use crate::notices;
 use crate::store::{self, HPending};
 
-async fn dummy_stage(base: &Path) -> Stage {
+pub(crate) async fn dummy_stage(base: &Path) -> Stage {
     let (core_side, client_side) = tokio::io::duplex(64 * 1024);
     tokio::spawn(async move {
         let (read, mut write) = tokio::io::split(core_side);
@@ -58,7 +58,7 @@ async fn dummy_stage(base: &Path) -> Stage {
     stage
 }
 
-fn setup_studio() -> (
+pub(crate) fn setup_studio() -> (
     crate::cli_testkit::Scratch,
     Env,
     Env,

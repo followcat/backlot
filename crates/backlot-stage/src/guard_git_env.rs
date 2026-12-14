@@ -155,14 +155,24 @@ pub(crate) fn git_probe_env(env: &Env, role_dir: Option<&Path>) -> BTreeMap<Stri
 }
 
 /// Run real `git` in `cwd` using `env_map` (ignoring PATH shims).
+///
+/// Fails closed when `cwd` is missing: a probe never falls back to the
+/// guard's own directory, which would answer for the stage's repository
+/// instead of the requested target.
 pub(crate) fn run_real_git(
     args: &[&str],
     cwd: &Path,
     env: &Env,
     role_dir: Option<&Path>,
 ) -> Option<(i32, String, String)> {
+    // A machine studio probes its remote checkout through the override; its
+    // path need not exist on the hub. Local probes fail closed on a missing
+    // cwd instead of answering for the guard's own directory.
     if let Some(runner) = GIT_OVERRIDE.with(|cell| cell.borrow().clone()) {
         return runner(args, cwd);
+    }
+    if !cwd.is_dir() {
+        return None;
     }
     let shim_bin = role_dir.map(|r| r.join("bin"));
     let proc_path = std::env::var("PATH").ok();
@@ -170,10 +180,9 @@ pub(crate) fn run_real_git(
         .or_else(|| find_real_binary("git", proc_path.as_deref(), shim_bin.as_deref()))
         .unwrap_or_else(|| PathBuf::from("git"));
     let probe_env = git_probe_env(env, role_dir);
-    let run_dir = if cwd.is_dir() { cwd } else { Path::new(".") };
     let out = Command::new(bin)
         .args(args)
-        .current_dir(run_dir)
+        .current_dir(cwd)
         .env_clear()
         .envs(&probe_env)
         .output()
@@ -212,6 +221,11 @@ pub(crate) fn check_git_config_env(
     role_dir: Option<&Path>,
     allowed_work: &[PathBuf],
 ) -> Result<(), String> {
+    for var in ["GIT_SSH_COMMAND", "GIT_SSH", "GIT_SSH_VARIANT"] {
+        if env.get(var).is_some_and(|v| !v.trim().is_empty()) {
+            return Err(format!("git transport override ({var})"));
+        }
+    }
     if let Some(params) = env.get("GIT_CONFIG_PARAMETERS")
         && !params.trim().is_empty()
     {

@@ -79,6 +79,8 @@ mod guard_rules;
 mod guard_shell;
 mod guard_shell_lex;
 mod guard_snapshot_sync;
+mod guard_synth;
+mod guard_tmux;
 mod guide;
 mod handoff;
 mod handoff_commit;
@@ -90,11 +92,14 @@ mod hcard;
 mod hcard_cast;
 mod hcard_new;
 mod hcard_outward;
+mod hcard_outward_bind;
 mod hcard_outward_cwd;
 mod hcard_outward_env;
 mod hcard_outward_exec;
+mod hcard_outward_gh;
 mod hcard_outward_git;
 mod hcard_outward_merge;
+mod hcard_outward_url;
 mod hcard_remote;
 mod hcard_snapshot;
 mod hcoach;
@@ -106,6 +111,7 @@ mod hlife;
 mod hnotice;
 mod hnotice_stale;
 pub mod hook;
+mod hook_cwd;
 mod hook_pi;
 // Wave 1 helpers read by unit tests now and wired into hooks in Wave 2.
 #[cfg_attr(not(test), allow(dead_code))]
@@ -194,6 +200,8 @@ mod queue_status;
 mod range;
 mod ratelimit;
 mod readonly_args;
+mod readonly_args_backlot;
+pub(crate) mod readonly_cd_semi;
 pub(crate) mod readonly_cmd;
 mod readonly_fileargs;
 mod readonly_flags;
@@ -235,6 +243,7 @@ pub mod server_lock;
 mod server_mode;
 mod server_service;
 mod service;
+mod shell_cli;
 mod shutdown_signal;
 pub mod signals;
 mod signin;
@@ -461,6 +470,14 @@ mod guard_remote_tests;
 #[cfg(test)]
 mod guard_tests;
 #[cfg(test)]
+mod guard_tmux_expansion_tests;
+#[cfg(test)]
+mod guard_tmux_probe_tests;
+#[cfg(test)]
+mod guard_tmux_shell_bypass_tests;
+#[cfg(test)]
+mod guard_tmux_tests;
+#[cfg(test)]
 mod guide_tests;
 #[cfg(test)]
 mod machine_backlot_tests;
@@ -503,6 +520,16 @@ mod hook_pi_deny_rework_tests;
 mod hook_pi_deny_t39_tests;
 #[cfg(test)]
 mod hook_pi_deny_tests;
+#[cfg(test)]
+mod hook_pi_fixed_role_audit_tests;
+#[cfg(test)]
+mod hook_pi_fixed_role_d11_tests;
+#[cfg(test)]
+mod hook_pi_fixed_role_d7_tests;
+#[cfg(test)]
+mod hook_pi_fixed_role_d8_tests;
+#[cfg(test)]
+mod hook_pi_fixed_role_tests;
 #[cfg(test)]
 mod hook_pi_tests;
 #[cfg(test)]
@@ -552,6 +579,8 @@ mod notices_tests;
 #[cfg(test)]
 mod nudge_tests;
 #[cfg(test)]
+mod outward_cancel_tests;
+#[cfg(test)]
 mod outward_card_tests;
 #[cfg(test)]
 mod outward_exec_tests;
@@ -591,6 +620,10 @@ mod range_cmd_tests;
 mod range_tests;
 #[cfg(test)]
 mod readonly_audit_tests;
+#[cfg(test)]
+mod readonly_backlot_tests;
+#[cfg(test)]
+mod readonly_cd_semi_tests;
 #[cfg(test)]
 mod readonly_cmd_tests;
 #[cfg(test)]
@@ -669,6 +702,8 @@ mod server_mode_tests;
 #[cfg(test)]
 mod server_service_tests;
 
+#[cfg(test)]
+mod shell_cli_tests;
 #[cfg(test)]
 mod signals_tests;
 #[cfg(test)]

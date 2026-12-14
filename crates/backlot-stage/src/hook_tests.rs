@@ -485,15 +485,115 @@ fn a_secret_readonly_shape_gets_no_hook_allow() {
 
 #[test]
 fn a_readonly_hook_needs_the_payload_cwd_inside_the_roots() {
-    for payload in [
-        json!({"hook_event_name":"PreToolUse","tool_input":{"command":"ls"}}),
-        json!({"hook_event_name":"PreToolUse","cwd":"/","tool_input":{"command":"ls"}}),
-    ] {
-        let (_dir, signals, out) = hook_roundtrip("claude", payload);
-        assert!(out.is_empty(), "{out}");
+    // No payload cwd and no `.agents/hooks.json` launcher: fail closed.
+    for runner in ["claude", "cmd"] {
+        let (_dir, signals, out) = hook_roundtrip(
+            runner,
+            json!({"hook_event_name":"PreToolUse","tool_input":{"command":"ls"}}),
+        );
+        assert!(
+            out.contains("permissionDecision\":\"deny"),
+            "{runner}: {out}"
+        );
+        assert!(
+            out.contains("does not prove a working directory"),
+            "{runner}: {out}"
+        );
         let text = std::fs::read_to_string(signals).unwrap();
-        assert!(!text.contains("PermitAutoAllow"), "{text}");
+        assert!(!text.contains("PermitAutoAllow"), "{runner}: {text}");
     }
+
+    // A relative tool-call cwd with no session cwd cannot be resolved either.
+    let (_dir, _signals, out) = hook_roundtrip(
+        "claude",
+        json!({"hook_event_name":"PreToolUse","tool_input":{"cwd":"sub","command":"ls"}}),
+    );
+    assert!(out.contains("permissionDecision\":\"deny"), "{out}");
+    assert!(out.contains("does not prove a working directory"), "{out}");
+
+    // A proven cwd outside the roots gets no hook allow either.
+    let (_dir, signals, out) = hook_roundtrip(
+        "claude",
+        json!({"hook_event_name":"PreToolUse","cwd":"/","tool_input":{"command":"ls"}}),
+    );
+    assert!(out.is_empty(), "{out}");
+    let text = std::fs::read_to_string(signals).unwrap();
+    assert!(!text.contains("PermitAutoAllow"), "{text}");
+}
+
+#[test]
+fn a_hook_launched_from_the_project_agents_dir_proves_the_parent_cwd() {
+    let (_dir, env, work, signals) = role_fixture();
+    let agents = work.join(".agents");
+    std::fs::create_dir_all(&agents).unwrap();
+    std::fs::write(agents.join("hooks.json"), "{}").unwrap();
+    let argv = vec![
+        "--runner".into(),
+        "claude".into(),
+        "--file".into(),
+        signals.to_string_lossy().into_owned(),
+    ];
+    let payload = json!({
+        "hook_event_name": "PreToolUse",
+        "tool_input": {"command": "ls"},
+    })
+    .to_string();
+    let mut out = Vec::new();
+    let code = crate::hook::run_io_env(
+        &argv,
+        &env,
+        &agents,
+        std::time::Duration::from_millis(1500),
+        &mut payload.as_bytes(),
+        &mut out,
+    );
+    assert_eq!(code, ExitCode::SUCCESS);
+    let out: Value = serde_json::from_str(String::from_utf8(out).unwrap().trim()).unwrap();
+    assert_eq!(out["hookSpecificOutput"]["permissionDecision"], "allow");
+    assert!(
+        out["hookSpecificOutput"]["permissionDecisionReason"]
+            .as_str()
+            .unwrap()
+            .contains("provably read-only command"),
+        "{out}"
+    );
+    let auto = lines(&signals).pop().expect("auto-allow line");
+    assert_eq!(auto["event"], "PermitAutoAllow", "{auto}");
+    assert_eq!(auto["cwd"], work.to_string_lossy().as_ref(), "{auto}");
+}
+
+#[test]
+fn agy_and_cline_pre_tool_fail_closed_without_a_proven_cwd() {
+    let (_dir, _signals, out) = hook_roundtrip(
+        "agy",
+        json!({
+            "hookEventName": "PreToolUse",
+            "toolCall": {"name": "run_command", "args": {"CommandLine": "ls"}},
+        }),
+    );
+    let agy: Value = serde_json::from_str(out.trim()).unwrap();
+    assert_eq!(agy["decision"], "deny", "{agy}");
+    assert!(
+        agy["reason"]
+            .as_str()
+            .unwrap()
+            .contains("does not prove a working directory"),
+        "{agy}"
+    );
+
+    let (_dir, _signals, out) = hook_roundtrip(
+        "cline",
+        json!({"tool_call": {"name": "run_commands", "input": {"commands": ["ls"]}}}),
+    );
+    let cline: Value = serde_json::from_str(out.trim()).unwrap();
+    assert_eq!(cline["cancel"], true, "{cline}");
+    assert!(
+        cline["errorMessage"]
+            .as_str()
+            .unwrap()
+            .contains("does not prove a working directory"),
+        "{cline}"
+    );
 }
 
 #[test]

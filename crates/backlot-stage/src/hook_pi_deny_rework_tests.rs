@@ -373,24 +373,25 @@ fn check_hard_deny_handles_attached_and_bundled_shell_options() {
     let (_dir, work, state, _outside) = setup_dirs("shell-opt-flags");
     let deny = [
         "sh -onoclobber -c 'env'",
-        "bash +onoclobber -c 'env'",
         "bash -Onocaseglob -c 'env'",
-        "bash +Onocaseglob -c 'env'",
-        "bash -O nocaseglob -c 'env'",
         "sh -o c -c 'env'",
-        "bash -euo noclobber -c 'env'",
         "bash -eonoclobber -c 'env'",
         "sh -ce 'env'",
         "sh -co noclobber 'env'",
         "sh -c -- 'env'",
+        // Attached/clustered option names are ambiguous and can hide `-c`.
+        "bash -Onocaseglob -c 'pytest -q'",
+        "bash -Onocaseglob",
+        "sh -oc errexit 'pytest -q'",
+        "bash -Oc extglob 'pytest -q'",
     ];
     for cmd in deny {
         assert_deny(cmd, true, &work, &state);
     }
     for cmd in [
-        "sh -onoclobber -c 'pytest -q'",
-        "bash -Onocaseglob -c 'pytest -q'",
-        "bash -Onocaseglob",
+        "sh -o noclobber -c 'pytest -q'",
+        "bash -O nocaseglob -c 'pytest -q'",
+        "bash -O nocaseglob",
         "bash -- -c 'env'",
     ] {
         assert_deny(cmd, false, &work, &state);

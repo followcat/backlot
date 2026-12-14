@@ -270,3 +270,100 @@ fn ask_run_cwd_outside_the_role_work_area_is_refused() {
     );
     assert!(msg.contains("inside the role work area"), "{msg}");
 }
+
+/// A guard refusal of `git -C <member> push` records the directory the
+/// command would spawn in, and the card runs that argv once: the relative
+/// `-C member` is applied at execution only, never again at proposal.
+#[test]
+fn guard_refused_git_c_card_keeps_spawn_and_target_apart() {
+    let (scratch, role_env, user_env, work, _alpha_bare, beta_bare, sdir) = setup_workspace();
+    let beta = work.join("beta");
+    fs::write(beta.join("f"), "beta feature\n").unwrap();
+    git(&beta, &["add", "."]);
+    git(&beta, &["commit", "-m", "beta feature"]);
+    git(&beta, &["branch", "topic"]);
+    let beta_head = git(&beta, &["rev-parse", "HEAD"]);
+
+    let args: Vec<String> = ["git", "--", "-C", "beta", "push", "origin", "topic:main"]
+        .into_iter()
+        .map(String::from)
+        .collect();
+    let (code, msg) = crate::guard::run_in_with_stdin(&args, &role_env, &work, false, "");
+    assert_eq!(code, std::process::ExitCode::from(126));
+    assert!(
+        msg.as_deref()
+            .is_some_and(|m| m.contains("sent to the person as a card")),
+        "{msg:?}"
+    );
+    let (events, _) = store::load_events(&sdir).unwrap();
+    let spawn_recorded = events
+        .iter()
+        .rev()
+        .find_map(|e| match &e.kind {
+            EventKind::RoleRefused { cwd, .. } => Some(cwd.clone()),
+            _ => None,
+        })
+        .expect("a role.refused event");
+    assert_eq!(
+        spawn_recorded,
+        work.to_string_lossy().into_owned(),
+        "role.refused.cwd is where the command spawns, not the `-C` target"
+    );
+
+    let hdir = store::hollywood_dir(&scratch.dir);
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let stage = rt.block_on(dummy_stage(&scratch.dir));
+    stage.propose_outward(&hdir).unwrap();
+    let hstate = store::load_hstate(&hdir).unwrap();
+    let card = hstate.cards.get(&1).expect("an outward card for beta");
+    let backlot_model::hollywood::CardAction::Outward {
+        argv, cwd, repo, ..
+    } = &card.action
+    else {
+        panic!("expected an outward card: {:?}", card.action);
+    };
+    assert_eq!(argv.join(" "), "git -C beta push origin topic:main");
+    assert_eq!(cwd, &work.to_string_lossy().into_owned());
+    assert_eq!(
+        repo,
+        &beta.to_string_lossy().into_owned(),
+        "the card target is resolved once, not <work>/beta/beta"
+    );
+    let backlot_model::hollywood::CardBase::GitHead { head_oid, .. } = &card.base else {
+        panic!("expected a git-head base: {:?}", card.base);
+    };
+    assert_eq!(head_oid, &beta_head);
+
+    let show = ok(&user_env, "card show c1");
+    assert!(
+        show.contains(&format!("directory: {}", work.display())),
+        "{show}"
+    );
+    assert!(
+        show.contains(&format!("target: {}", beta.display())),
+        "the card shows the resolved target: {show}"
+    );
+
+    ok(&user_env, "card apply c1");
+    drive_outward(&stage, &hdir);
+    assert_eq!(
+        git(&beta_bare, &["rev-parse", "refs/heads/main"]),
+        beta_head,
+        "beta remote received the card's push"
+    );
+
+    let sstate = store::load_state(&sdir).unwrap();
+    let owed = crate::notices::owed(&sstate, &sdir);
+    assert!(
+        owed.iter().any(|n| {
+            n.to == "actor-t1-c1"
+                && n.label == "outward"
+                && n.body.contains(&format!("Directory: `{}`", work.display()))
+                && n.body.contains(&format!("Target: `{}`", beta.display()))
+        }),
+        "the completion notice names both directories: {owed:?}"
+    );
+}

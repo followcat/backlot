@@ -1,4 +1,5 @@
-//! Remote transport normalization and guard classification (`ssh`, `scp`, `rsync`).
+//! Remote transport normalization and guard classification (`ssh`, `sftp`,
+//! `ssh-copy-id`, `scp`, `rsync`).
 //!
 //! Enforces the 5-step decision order across both shims and `PreToolUse` hooks:
 //! 1. No-connection invocations (`ssh -V|-G|-Q`, local `scp`/`rsync`) -> `Allow`.
@@ -71,18 +72,26 @@ pub(super) fn record_operand(op: &str, allow_rsync: bool, out: &mut ParsedRemote
 
 /// Whether `name` (basename) is one of the remote transport programs.
 pub(crate) fn is_remote_transport_program(name: &str) -> bool {
-    matches!(name, "ssh" | "scp" | "rsync")
+    matches!(name, "ssh" | "sftp" | "ssh-copy-id" | "scp" | "rsync")
+}
+
+/// Parse a transport program's arguments into hosts and refusals.
+/// `sftp` and `ssh-copy-id` take OpenSSH option words like `ssh`.
+pub(crate) fn parse_transport(name: &str, args: &[String]) -> Option<ParsedRemote> {
+    match name {
+        "ssh" | "sftp" | "ssh-copy-id" => Some(parse_ssh(args)),
+        "scp" => Some(parse_scp(args)),
+        "rsync" => Some(parse_rsync(args)),
+        _ => None,
+    }
 }
 
 /// The remote hosts named by one transport segment's `args`, using the same
 /// operand parse as the grant check. An empty set means the segment never
 /// leaves this host (`scp src dst`, `rsync -a src dst`, `ssh -V`).
 pub(crate) fn transport_hosts(name: &str, args: &[String]) -> BTreeSet<String> {
-    let parsed = match name {
-        "ssh" => parse_ssh(args),
-        "scp" => parse_scp(args),
-        "rsync" => parse_rsync(args),
-        _ => return BTreeSet::new(),
+    let Some(parsed) = parse_transport(name, args) else {
+        return BTreeSet::new();
     };
     parsed.hosts
 }
@@ -134,11 +143,9 @@ pub(crate) fn classify_remote(name: &str, args: &[String], ctx: &GitContext<'_>)
         .join(" ");
     let command = cap_command(&joined);
 
-    let parsed = match name {
-        "ssh" => parse_ssh(args),
-        "scp" => parse_scp(args),
-        "rsync" => parse_rsync(args),
-        _ => return GuardVerdict::Allow,
+    let parsed = match parse_transport(name, args) {
+        Some(p) => p,
+        None => return GuardVerdict::Allow,
     };
 
     if parsed.no_connection && parsed.refusal.is_none() {

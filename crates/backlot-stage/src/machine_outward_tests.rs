@@ -656,11 +656,17 @@ fn machine_ask_remote_grants_and_refreshes_snapshot() {
         "--runner".into(),
         "claude".into(),
     ];
-    let hook_payload = br#"{"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"ssh ops@deploy.example.com uptime"}}"#;
+    let hook_payload = serde_json::json!({
+        "hook_event_name": "PreToolUse",
+        "tool_name": "Bash",
+        "tool_input": {"command": "ssh ops@deploy.example.com uptime"},
+        "cwd": work,
+    })
+    .to_string();
 
     // Before approval, hook denies ssh ops@deploy.example.com with a remote-card hint.
     let mut before_out = Vec::new();
-    let mut before_in: &[u8] = hook_payload;
+    let mut before_in: &[u8] = hook_payload.as_bytes();
     let before_code = crate::hook::run_io_env(
         &hook_args,
         &menv,
@@ -753,7 +759,7 @@ fn machine_ask_remote_grants_and_refreshes_snapshot() {
 
     std::fs::write(mbase.join("guard.json"), &write.body).unwrap();
     let mut after_out = Vec::new();
-    let mut after_in: &[u8] = hook_payload;
+    let mut after_in: &[u8] = hook_payload.as_bytes();
     let after_code = crate::hook::run_io_env(
         &hook_args,
         &menv,
@@ -843,6 +849,103 @@ async fn a_machine_actor_delivers_through_the_role_wire_without_stalling() {
             .any(|p| p.on.as_deref() == Some("host-b")
                 && p.argv.iter().any(|a| a == "--is-inside-work-tree")),
         "the work-area probe ran on the machine"
+    );
+}
+
+/// The machine's real git runs on the test's repos: a push card whose
+/// remote URL moved after proposal stales at apply and never pushes.
+#[test]
+fn machine_push_card_stales_when_the_remote_url_moves() {
+    let root = tmp("remote-drift");
+    let (sdir, mbase, work, bare, _head, user_env) = setup_machine_repo(&root);
+    let hdir = hollywood_dir(&root);
+    let core = FakeHcCore::spawn(root.join("hc.sock"), "core-a");
+    core.set_exec_handler(std::sync::Arc::new(|p: &hc_proto::exec::ExecParams| {
+        if p.on.as_deref() != Some("host-b") || p.argv.first().map(String::as_str) != Some("git") {
+            return None;
+        }
+        let out = std::process::Command::new("git")
+            .args(&p.argv[1..])
+            .current_dir(p.cwd.as_deref()?)
+            .output()
+            .ok()?;
+        Some(Ok(hc_proto::exec::ExecResult {
+            stdout: hc_proto::base64::encode(&out.stdout),
+            stderr: hc_proto::base64::encode(&out.stderr),
+            code: out.status.code(),
+            signal: None,
+            timed_out: false,
+            truncated: false,
+            ms: 1,
+        }))
+    }));
+
+    append(&sdir, |_, _| {
+        Ok::<_, std::convert::Infallible>(Pending {
+            event: NewEvent::new(
+                EventBy::role("actor-t1-c1"),
+                EventKind::OutwardRequested {
+                    role: "actor-t1-c1".into(),
+                    task: Some("t1".into()),
+                    command: "git push origin HEAD:main".into(),
+                    cwd: work.to_string_lossy().into_owned(),
+                    argv: vec![
+                        "git".into(),
+                        "push".into(),
+                        "origin".into(),
+                        "HEAD:main".into(),
+                    ],
+                    why: Some("release".into()),
+                    hosts: Vec::new(),
+                },
+            ),
+            files: Vec::new(),
+        })
+    })
+    .unwrap();
+
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let stage = rt.block_on(stage_on(&core, &root, &sdir));
+    rt.block_on(stage.propose_outward_async(&hdir)).unwrap();
+    let hstate = load_hstate(&hdir).unwrap();
+    let card = hstate.cards.get(&1).expect("a push card");
+    let backlot_model::hollywood::CardAction::Outward { remote_url, .. } = &card.action else {
+        panic!("expected an outward card: {:?}", card.action);
+    };
+    assert_eq!(remote_url, &bare.to_string_lossy().into_owned());
+
+    let other = root.join("other.git");
+    std::fs::create_dir_all(&other).unwrap();
+    git(&other, &["init", "--bare", "-b", "main"]);
+    git(
+        &mbase.join("repo"),
+        &["remote", "set-url", "origin", other.to_str().unwrap()],
+    );
+
+    ok(&user_env, "card apply c1");
+    let start = Instant::now();
+    while start.elapsed() < Duration::from_secs(10) {
+        rt.block_on(stage.hcards_async(&hdir)).unwrap();
+        if load_hstate(&hdir).unwrap().cards[&1].state != CardState::Applied {
+            break;
+        }
+        rt.block_on(async {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        });
+    }
+    assert_eq!(
+        load_hstate(&hdir).unwrap().cards[&1].state,
+        CardState::Stale,
+        "the moved remote stales the machine card"
+    );
+    assert!(
+        core.execs()
+            .into_iter()
+            .all(|e| !e.argv.starts_with(&["git".into(), "push".into()])),
+        "a stale card never executes git push"
     );
 }
 

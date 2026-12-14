@@ -18,19 +18,17 @@ use crate::guard_git_push_opts::parse_push_args;
 use crate::hcard_outward_env::stage_probe_env;
 
 pub(crate) fn is_gh_pr_merge(argv: &[String]) -> bool {
-    argv.first()
-        .and_then(|s| Path::new(s).file_name()?.to_str())
-        == Some("gh")
-        && argv.get(1).map(String::as_str) == Some("pr")
-        && argv.get(2).map(String::as_str) == Some("merge")
+    matches!(
+        crate::hcard_outward_gh::gh_pr_action(argv),
+        Some(("merge", _))
+    )
 }
 
 pub(crate) fn is_gh_pr_create(argv: &[String]) -> bool {
-    argv.first()
-        .and_then(|s| Path::new(s).file_name()?.to_str())
-        == Some("gh")
-        && argv.get(1).map(String::as_str) == Some("pr")
-        && argv.get(2).map(String::as_str) == Some("create")
+    matches!(
+        crate::hcard_outward_gh::gh_pr_action(argv),
+        Some(("create", _))
+    )
 }
 
 pub(crate) fn verify_local_git_clean(cwd: &Path, env: &Env) -> Result<(), String> {
@@ -46,7 +44,7 @@ pub(crate) fn verify_local_git_clean(cwd: &Path, env: &Env) -> Result<(), String
     Ok(())
 }
 
-fn flag_opt(args: &[String], short: &str, long: &str) -> Option<String> {
+pub(crate) fn flag_opt(args: &[String], short: &str, long: &str) -> Option<String> {
     let eq = format!("{long}=");
     let mut i = 0;
     while i < args.len() {
@@ -69,7 +67,9 @@ pub(crate) fn inspect_gh_pr(
     cfg: &StudioConfig,
     head_oid: &str,
 ) -> Result<(String, String, String, Vec<String>, u32), String> {
-    let args = argv.get(3..).unwrap_or(&[]);
+    let args = argv
+        .get(crate::hcard_outward_gh::gh_pr_action(argv).map_or(3, |(_, end)| end)..)
+        .unwrap_or(&[]);
     let explicit_head = flag_opt(args, "-H", "--head")
         .map(|h| h.rsplit_once(':').map(|(_, b)| b.to_string()).unwrap_or(h));
     let named = explicit_head.is_some();
@@ -89,6 +89,9 @@ pub(crate) fn inspect_gh_pr(
         .find(|u| url_matches_policy(u, cwd, ctx))
         .cloned()
         .ok_or_else(|| format!("remote '{remote_name}' URL is not recorded in studio policy"))?;
+    if let Some(flag) = crate::hcard_outward_gh::gh_repo_flag(argv)? {
+        crate::hcard_outward_gh::verify_gh_repo_flag(&flag, &matched_url, &cfg.push)?;
+    }
     let head_oid = if named {
         named_head_oid(cwd, ctx.env, &remote_name, &matched_url, &head_branch)?
     } else {
@@ -218,15 +221,19 @@ pub(crate) fn inspect_git_push(
     let repo_flag = pushed.repo_flag;
     let pos = pushed.positional;
     let cur = current_branch(cwd, ctx);
-    let remote = pos
-        .first()
-        .cloned()
-        .or(repo_flag)
-        .unwrap_or_else(|| resolve_default_remote(cwd, cur.as_deref(), ctx));
-    let remote_url = resolve_remote_push_urls(&remote, cwd, ctx)
-        .and_then(|u| u.into_iter().next())
+    // A positional <repository> word takes precedence over `--repo` exactly
+    // as `git push` does, so the remaining positionals are refspecs. A
+    // `--repo` only names the target when no positional repository is given.
+    let (remote, spec_from) = match pos.first() {
+        Some(first) => (first.clone(), 1),
+        None => (
+            repo_flag.unwrap_or_else(|| resolve_default_remote(cwd, cur.as_deref(), ctx)),
+            0,
+        ),
+    };
+    let remote_url = crate::hcard_outward_bind::push_target_url(Some(&remote), cwd, ctx)
         .unwrap_or_else(|| remote.clone());
-    let first_spec = pos.get(1).map(String::as_str);
+    let first_spec = pos.get(spec_from).map(String::as_str);
     let (src_spec, dst_ref) = match first_spec {
         Some(rs) if rs.contains(':') => {
             let (s, d) = rs.split_once(':').unwrap();

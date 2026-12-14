@@ -76,6 +76,9 @@ fn classification_table_before_and_after_grants() {
         ("scp f alice@host-a:/x", "host-a"),
         ("scp -P 2 host-a:/a .", "host-a"),
         ("rsync -av d/ host-a:/x", "host-a"),
+        ("sftp host-a", "host-a"),
+        ("sftp alice@host-a:dir", "host-a"),
+        ("ssh-copy-id alice@host-a", "host-a"),
         ("rsync host-a::mod/ d", "host-a"),
         ("rsync rsync://host-a/m d", "host-a"),
         ("rsync -e 'ssh -p 2' d host-a:/x", "host-a"),
@@ -126,6 +129,12 @@ fn dangerous_options_stay_hard_refused_even_with_grant() {
         "ssh -o KnownHostsCommand=/bin/true host-a id",
         "ssh -o ControlMaster=yes host-a id",
         "ssh -o 'ControlPersist 10m' host-a id",
+        "ssh -o ControlMaster=auto host-a id",
+        "ssh -M host-a id",
+        "ssh -S /tmp/s host-a id",
+        "ssh -o ControlPath=/tmp/s host-a id",
+        "ssh -o ForkAfterAuthentication=yes host-a id",
+        "ssh -o 'ForkAfterAuthentication yes' host-a id",
         "ssh -o Include=/tmp/extra.conf host-a id",
         "ssh -o LocalForward='8080 localhost:80' host-a id",
         "ssh -o RemoteForward=9000:localhost:90 host-a id",
@@ -134,6 +143,7 @@ fn dangerous_options_stay_hard_refused_even_with_grant() {
         "ssh -o TunnelDevice=0:0 host-a id",
         "ssh -o StreamLocalBindUnlink=yes host-a id",
         "scp -F /tmp/ssh_cfg f host-a:/x",
+        "scp -S /tmp/x f host-a:/x",
         "scp -o ProxyCommand=nc f host-a:/x",
         "rsync -e 'ssh -R 1:x:2' d host-a:/x",
         "rsync -e 'sh -c id' d host-a:/x",
@@ -142,6 +152,15 @@ fn dangerous_options_stay_hard_refused_even_with_grant() {
         assert!(
             matches!(v, GuardVerdict::Refuse { .. }),
             "expected hard Refuse with grant for `{cmd}`, got {v:?}"
+        );
+    }
+
+    // `ssh -V` stays a no-connection query, and a local scp stays local.
+    for cmd in ["ssh -V", "scp a.txt b.txt"] {
+        assert_eq!(
+            classify_command_line_with_ctx(cmd, &granted).verdict,
+            GuardVerdict::Allow,
+            "`{cmd}` must stay allowed"
         );
     }
 

@@ -17,12 +17,19 @@ pub(crate) enum GuardVerdict {
     Refuse { command: String, rule: String },
 }
 
-/// Full guard classification match including normalized `argv` and `cwd`.
+/// Full guard classification match including normalized `argv`, the
+/// directory the command spawns in, and the directory it targets.
 #[derive(Debug, Clone)]
 pub(crate) struct GuardMatch {
     pub verdict: GuardVerdict,
     pub argv: Vec<String>,
-    pub cwd: PathBuf,
+    /// Where the command runs: the hook or shim directory after any shell
+    /// `cd`, before any `git -C`.
+    pub spawn_cwd: PathBuf,
+    /// The directory the command targets, after `git -C` too. It stays
+    /// separate from [`Self::spawn_cwd`] so a relative `-C repo` is never
+    /// applied twice by a later card proposal or execution.
+    pub effective_cwd: PathBuf,
 }
 
 /// Classify `(name, args)` using `PushPolicy`, `cwd`, and `env`.
@@ -51,7 +58,8 @@ pub(crate) fn classify_with_context(
         return GuardMatch {
             verdict,
             argv,
-            cwd: eff_cwd,
+            spawn_cwd: ctx.cwd.to_path_buf(),
+            effective_cwd: eff_cwd,
         };
     }
     if name == "git-push" {
@@ -62,7 +70,8 @@ pub(crate) fn classify_with_context(
         return GuardMatch {
             verdict: classify_pre_push(args, stdin, ctx),
             argv,
-            cwd: ctx.cwd.to_path_buf(),
+            spawn_cwd: ctx.cwd.to_path_buf(),
+            effective_cwd: ctx.cwd.to_path_buf(),
         };
     }
     let mut argv = Vec::with_capacity(args.len() + 1);
@@ -72,7 +81,8 @@ pub(crate) fn classify_with_context(
         return GuardMatch {
             verdict: crate::guard_remote::classify_remote(name, args, ctx),
             argv,
-            cwd: ctx.cwd.to_path_buf(),
+            spawn_cwd: ctx.cwd.to_path_buf(),
+            effective_cwd: ctx.cwd.to_path_buf(),
         };
     }
     let verdict = match (classify_non_git(name, args), ctx.snapshot_error) {
@@ -85,7 +95,8 @@ pub(crate) fn classify_with_context(
     GuardMatch {
         verdict,
         argv,
-        cwd: ctx.cwd.to_path_buf(),
+        spawn_cwd: ctx.cwd.to_path_buf(),
+        effective_cwd: ctx.cwd.to_path_buf(),
     }
 }
 
@@ -240,9 +251,11 @@ fn classify_non_git(name: &str, args: &[String]) -> GuardVerdict {
         "socat" | "nc" | "ncat" => (names_server_socket(args) || talks_to_a_unix_socket(args))
             .then_some(("server socket", false)),
         "systemd-run" => Some(("detaching from the role's tree", false)),
-        "tmux" => is_tmux_detached(args).then_some(("detaching from the role's tree", false)),
+        "tmux" => crate::guard_tmux::refusal(args).map(|rule| (rule, false)),
         "backlot" => backlot_person_only_rule(args).map(|r| (r, false)),
-        "npm" => is_npm_refused(args).then_some(("publish", false)),
+        "npm" | "pnpm" | "yarn" | "bun" => {
+            is_package_publish_refused(name, args).then_some(("publish", false))
+        }
         "cargo" => is_cargo_refused(args).then_some(("publish", false)),
         _ => None,
     };
@@ -346,20 +359,6 @@ fn talks_to_a_unix_socket(args: &[String]) -> bool {
     })
 }
 
-/// `tmux new -d` / `tmux new-session -d` detach from the role's tree.
-fn is_tmux_detached(args: &[String]) -> bool {
-    const VALUE_FLAGS: &[&str] = &["-L", "-S", "-f", "-c", "-T"];
-    let Some((idx, sub)) = next_positional(args, VALUE_FLAGS) else {
-        return false;
-    };
-    if !matches!(sub, "new" | "new-session") {
-        return false;
-    }
-    args[idx + 1..].iter().any(|a| {
-        a == "--detached" || (a.starts_with('-') && !a.starts_with("--") && a[1..].contains('d'))
-    })
-}
-
 /// `backlot server run|start|stop|adopt|service` and `backlot machine install` are the person's.
 fn backlot_person_only_rule(args: &[String]) -> Option<&'static str> {
     const VALUE_FLAGS: &[&str] = &[
@@ -381,20 +380,38 @@ fn backlot_person_only_rule(args: &[String]) -> Option<&'static str> {
     }
 }
 
-fn is_npm_refused(args: &[String]) -> bool {
+fn is_package_publish_refused(name: &str, args: &[String]) -> bool {
     const VALUE_FLAGS: &[&str] = &[
         "-C",
         "--prefix",
+        "--cwd",
+        "--dir",
+        "--filter",
+        "-F",
         "--userconfig",
         "--cache",
+        "--cache-folder",
         "--registry",
         "--access",
         "--workspace",
         "-w",
         "--tag",
         "--otp",
+        "--config",
+        "--network-timeout",
+        "--mutex",
     ];
-    next_positional(args, VALUE_FLAGS).is_some_and(|(_, sub)| sub == "publish")
+    let Some((idx, sub)) = next_positional(args, VALUE_FLAGS) else {
+        return false;
+    };
+    if sub == "publish" {
+        return true;
+    }
+    // Yarn Berry publishes through `yarn npm publish`; the two-level form is
+    // Yarn's alone, so flags before `npm` or `publish` are still skipped.
+    name == "yarn"
+        && sub == "npm"
+        && next_positional(&args[idx + 1..], VALUE_FLAGS).is_some_and(|(_, word)| word == "publish")
 }
 
 fn is_cargo_refused(args: &[String]) -> bool {

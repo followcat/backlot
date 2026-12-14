@@ -908,6 +908,13 @@ pub fn owed(state: &StudioState, dir: &Path) -> Vec<Notice> {
             }
         };
         let mut body = format!("# outward command {status}\n\nCommand: `{}`\n", req.command);
+        let (spawn, target) =
+            crate::hcard_outward_cwd::spawn_and_target(Path::new(&req.cwd), &req.argv);
+        body.push_str(&format!(
+            "Directory: `{}`\nTarget: `{}`\n",
+            spawn.display(),
+            target.display()
+        ));
         if c.card != 0 {
             body.push_str(&format!("Card: c{}\n", c.card));
         }

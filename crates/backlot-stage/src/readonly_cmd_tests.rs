@@ -465,6 +465,62 @@ fn setup_verify_studio(
 }
 
 #[test]
+fn hook_cwd_prefers_tool_call_and_resolves_relative_against_session() {
+    let (s, env, _sdir, work) = setup_verify_studio(None, false);
+    let pkg = work.join("pkg");
+    fs::create_dir_all(&pkg).unwrap();
+    let outside = s.dir.join("outside");
+    fs::create_dir_all(&outside).unwrap();
+
+    let auto_cwd = |payload: &serde_json::Value| -> String {
+        let (_, sig) = crate::readonly_hook::decision("claude", payload, &env, 1)
+            .unwrap_or_else(|| panic!("expected read-only allow: {payload}"));
+        let line: serde_json::Value = serde_json::from_str(sig.trim()).unwrap();
+        line["cwd"].as_str().unwrap().to_string()
+    };
+
+    // An absolute tool-call cwd wins over the session cwd.
+    let mut payload = claude_payload(&work, "ls");
+    payload["tool_input"]["cwd"] = serde_json::json!(pkg);
+    assert_eq!(auto_cwd(&payload), pkg.to_string_lossy().as_ref());
+
+    // A relative tool-call cwd resolves against the session cwd.
+    let mut payload = claude_payload(&work, "ls");
+    payload["tool_input"]["cwd"] = serde_json::json!("pkg");
+    assert_eq!(auto_cwd(&payload), pkg.to_string_lossy().as_ref());
+
+    // A tool-call cwd outside the roots cannot be auto-allowed.
+    let mut payload = claude_payload(&work, "ls");
+    payload["tool_input"]["cwd"] = serde_json::json!(outside);
+    assert!(
+        crate::readonly_hook::decision("claude", &payload, &env, 1).is_none(),
+        "outside cwd must not auto-allow"
+    );
+
+    // A relative tool-call cwd without a session cwd is unproven.
+    let mut payload = claude_payload(&work, "ls");
+    payload["tool_input"]["cwd"] = serde_json::json!("pkg");
+    payload.as_object_mut().unwrap().remove("cwd");
+    assert!(
+        crate::readonly_hook::decision("claude", &payload, &env, 1).is_none(),
+        "a relative cwd alone must not auto-allow"
+    );
+
+    // An unproven cwd can never become a read-only allow.
+    assert!(
+        crate::readonly_hook::decision_at(
+            "claude",
+            &claude_payload(&work, "ls"),
+            &crate::hook_cwd::HookCwd::Unproven,
+            &env,
+            1,
+        )
+        .is_none(),
+        "unproven cwd must not auto-allow"
+    );
+}
+
+#[test]
 fn verify_allow_is_off_by_default_and_fail_closed_on_ledger_errors() {
     for setting in [None, Some(false)] {
         let (_s, env, _sdir, work) = setup_verify_studio(setting, false);
