@@ -1269,3 +1269,71 @@ fn remote_fast_path_requires_a_resolved_host_for_local_copies() {
         "cd studio && echo forged > events.jsonl must deny",
     );
 }
+
+#[test]
+fn p0_1_protocol_verbs_uv_pins_and_safe_git_env_auto_allow_on_pi() {
+    let (_s, env, sdir, work_t1) = setup_v2_hub(&[(
+        "pytest-cov",
+        "uv run --with lightgbm==4.7.0 --with scikit-learn==1.6.1 pytest --cov=finfake",
+    )]);
+    let t2 = sdir.join("work/t2");
+    fs::create_dir_all(work_t1.join("tests")).unwrap();
+    let own_studio = env.get("BACKLOT_STUDIO").unwrap().to_string();
+
+    // Writable actor: routine backlot protocol verbs + own studio + uv_pins + GIT_OPTIONAL_LOCKS=0.
+    for cmd in [
+        "backlot progress \"phase 1 -> phase 2\"",
+        "backlot deliver --report - <<'EOF'\n# Summary\nA -> B\nEOF",
+        "backlot deliver --help",
+        "backlot tell director --file \"$ROLE_SCRATCH_DIR/note.md\"",
+        &format!("backlot status --studio {own_studio}"),
+        "backlot design show --json",
+        "uv run --with lightgbm==4.7.0 --with scikit-learn==1.6.1 pytest tests/test_a.py -q",
+        "uv run --frozen --with lightgbm==4.7.0 pytest tests/test_a.py | tail -n 20",
+        "GIT_OPTIONAL_LOCKS=0 git status",
+    ] {
+        let out = invoke_pi(&["pi"], &env, &work_t1, &bash_payload(&work_t1, cmd));
+        assert_verdict(&out, "allow", false, cmd);
+    }
+
+    // Cross-studio, undeclared --with, and person-only verbs never auto-allow.
+    for (cmd, want) in [
+        ("backlot status --studio other", "ask"),
+        (
+            "uv run --with requests==2.32.0 pytest tests/test_a.py",
+            "ask",
+        ),
+        ("backlot approve actor-t1-c1 allow", "deny"),
+        ("backlot design sign", "deny"),
+        ("backlot studio finish --reason done", "ask"),
+    ] {
+        let out = invoke_pi(&["pi"], &env, &work_t1, &bash_payload(&work_t1, cmd));
+        assert_verdict(&out, want, true, cmd);
+    }
+
+    // Readonly audit task (t2): verdict/progress/help/own-studio status allow; deliver/uv --with deny.
+    let mut ro_env = Env {
+        vars: env.vars.clone(),
+    };
+    ro_env
+        .vars
+        .insert("BACKLOT_ROLE".into(), "actor-t2-c1".into());
+    for cmd in [
+        "backlot verdict --help",
+        "backlot verdict --task t2 --verdict pass --report - <<'EOF'\nA -> B\nEOF",
+        "backlot progress \"audit -> verdict\"",
+        &format!("backlot status --studio {own_studio}"),
+        "GIT_OPTIONAL_LOCKS=0 git status",
+    ] {
+        let out = invoke_pi(&["pi", "--readonly"], &ro_env, &t2, &bash_payload(&t2, cmd));
+        assert_verdict(&out, "allow", false, &format!("readonly {cmd}"));
+    }
+    for cmd in [
+        "backlot deliver --report -",
+        "uv run --with lightgbm==4.7.0 pytest tests/test_a.py",
+        "backlot status --studio other",
+    ] {
+        let out = invoke_pi(&["pi", "--readonly"], &ro_env, &t2, &bash_payload(&t2, cmd));
+        assert_verdict(&out, "deny", true, &format!("readonly {cmd}"));
+    }
+}

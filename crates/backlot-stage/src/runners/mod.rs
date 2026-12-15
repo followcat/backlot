@@ -9,6 +9,7 @@ pub mod agy;
 #[cfg(test)]
 pub(crate) mod caps_doc;
 pub(crate) mod cargo_pins;
+pub(crate) mod uv_pins;
 pub mod claude;
 pub mod cline;
 #[cfg(test)]

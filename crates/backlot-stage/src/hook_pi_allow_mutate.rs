@@ -192,7 +192,10 @@ fn actor_short_flag(prog: &str, c: char) -> bool {
         "ln" => matches!(c, 's' | 'f' | 'i' | 'n' | 'v' | 'T' | 't'),
         "chmod" => matches!(c, 'c' | 'f' | 'v' | 'R'),
         "chown" | "chgrp" => matches!(c, 'c' | 'f' | 'v' | 'R' | 'h' | 'H' | 'L' | 'P'),
-        "install" => matches!(c, 'd' | 'D' | 'p' | 'v' | 'C' | 'm' | 'o' | 'g' | 't' | 'T' | 'S'),
+        "install" => matches!(
+            c,
+            'd' | 'D' | 'p' | 'v' | 'C' | 'm' | 'o' | 'g' | 't' | 'T' | 'S'
+        ),
         "truncate" => matches!(c, 'c' | 'o' | 's' | 'r'),
         "shred" => matches!(c, 'f' | 'n' | 's' | 'u' | 'v' | 'x' | 'z'),
         "tee" => matches!(c, 'a' | 'i' | 'p'),
@@ -227,7 +230,10 @@ fn actor_short_flag(prog: &str, c: char) -> bool {
 fn actor_long_flag(prog: &str, flag: &str) -> bool {
     match prog {
         "mkdir" | "touch" | "rm" | "mktemp" => fixed_long_flag(prog, flag),
-        "rmdir" => matches!(flag, "--parents" | "--ignore-fail-on-non-empty" | "--verbose"),
+        "rmdir" => matches!(
+            flag,
+            "--parents" | "--ignore-fail-on-non-empty" | "--verbose"
+        ),
         "cp" => {
             fixed_long_flag(prog, flag)
                 || matches!(
@@ -289,7 +295,10 @@ fn actor_long_flag(prog: &str, flag: &str) -> bool {
                 | "--no-target-directory"
                 | "--suffix"
         ),
-        "truncate" => matches!(flag, "--no-create" | "--io-blocks" | "--size" | "--reference"),
+        "truncate" => matches!(
+            flag,
+            "--no-create" | "--io-blocks" | "--size" | "--reference"
+        ),
         "shred" => matches!(
             flag,
             "--force" | "--iterations" | "--size" | "--remove" | "--verbose" | "--exact" | "--zero"

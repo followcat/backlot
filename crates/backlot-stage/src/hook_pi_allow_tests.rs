@@ -525,9 +525,7 @@ fn batch5_sed_ps_shell_mutate_ln_archive_uv_cargo_and_mktemp() {
     fs::create_dir_all(&sub).unwrap();
 
     // C-06: quote-spliced printf -v fails closed in auto-allow too.
-    f.assert_ask(
-        "printf -v 'T''MPDIR' '\\57etc\\57shado\\167' && cat $TMPDIR",
-    );
+    f.assert_ask("printf -v 'T''MPDIR' '\\57etc\\57shado\\167' && cat $TMPDIR");
 
     // C-09: sed s///e variants and bracket expression desync must ask.
     for bad_sed in [
@@ -648,7 +646,10 @@ fn batch5_sed_ps_shell_mutate_ln_archive_uv_cargo_and_mktemp() {
             &sub,
             &integration,
             Some(&f.work),
-            &format!("git -C {} commit -F ../../outside.txt", integration.display()),
+            &format!(
+                "git -C {} commit -F ../../outside.txt",
+                integration.display()
+            ),
         ),
         "director git must check explicit paths against post -C effective cwd"
     );
@@ -657,14 +658,7 @@ fn batch5_sed_ps_shell_mutate_ln_archive_uv_cargo_and_mktemp() {
     f.assert_ask("TMPDIR=/tmp mktemp");
     f.assert_ask("TMPDIR=/tmp mktemp -d");
     assert!(
-        !should_auto_allow_actor_cmd(
-            "mktemp",
-            &f.work,
-            &f.work,
-            None,
-            &read_roots,
-            Some(&f.home),
-        ),
+        !should_auto_allow_actor_cmd("mktemp", &f.work, &f.work, None, &read_roots, Some(&f.home),),
         "bare mktemp without role_dir must ask"
     );
     f.assert_allow("mktemp");

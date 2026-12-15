@@ -116,6 +116,7 @@ pub(super) fn check_backlot(
         "msg" => check_msg(&args[1..]),
         "house-rule" => check_house_rule(&args[1..]),
         "repo-note" => check_repo_note(&args[1..], cwd, roots, home),
+        "design" => check_design(&args[1..]),
         _ => Err("backlot subcommand is not read-only"),
     }
 }
@@ -327,6 +328,30 @@ fn check_repo_note(
             continue;
         }
         return Err("repo-note show accepts --member/--repo only");
+    }
+    Ok(())
+}
+
+/// `design show [--json]`
+fn check_design(args: &[String]) -> Result<(), &'static str> {
+    if is_standalone_help(args) {
+        return Ok(());
+    }
+    let Some(sub) = args.first().map(String::as_str) else {
+        return Err("missing design subcommand");
+    };
+    if sub != "show" {
+        return Err("design subcommand is not read-only");
+    }
+    let rest = &args[1..];
+    if is_standalone_help(rest) {
+        return Ok(());
+    }
+    let mut p = Parser::new(rest);
+    while let Some(arg) = p.next() {
+        if arg != "--json" {
+            return Err("design show accepts --json only");
+        }
     }
     Ok(())
 }

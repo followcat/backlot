@@ -32,6 +32,11 @@ fn is_readonly_rule(rule: &str) -> bool {
     base.starts_with("readonly ") || base.starts_with("audit/readonly task '")
 }
 
+fn is_git_outside_work_area_rule(rule: &str) -> bool {
+    let base = rule.split(" via alias '").next().unwrap_or(rule);
+    base == "git path outside work area"
+}
+
 fn scratch_hint(role_dir: Option<&Path>) -> String {
     match role_dir {
         Some(rd) => format!(
@@ -65,6 +70,12 @@ fn local_refusal_message(
         format!("- {}", scratch_hint(role_dir)),
         "- run declared test subsets with `backlot check-run <name> -- <subset>`".to_string(),
     ];
+    if is_git_outside_work_area_rule(rule) {
+        lines.push(
+            "- inspect other branches/commits from your own worktree with `git show <sha>`, `git diff <a..b>`, or `git log backlot/<studio>/<task>` (do not pass `git -C` to another role's worktree)"
+                .to_string(),
+        );
+    }
     if is_readonly_rule(rule) {
         lines.push(format!("- {}", check_logs_hint(studio_dir)));
     }
@@ -188,5 +199,19 @@ mod tests {
         ] {
             assert!(!is_local_containment_or_readonly_rule(Some(r)), "{r}");
         }
+    }
+
+    #[test]
+    fn git_outside_work_area_refusal_suggests_own_worktree_git_commands() {
+        let msg = super::format_guard_refusal(
+            "git -C /work/other log",
+            "git path outside work area",
+            None,
+            None,
+            None,
+        );
+        assert!(msg.contains("git show <sha>"), "{msg}");
+        assert!(msg.contains("git diff <a..b>"), "{msg}");
+        assert!(msg.contains("do not pass `git -C`"), "{msg}");
     }
 }

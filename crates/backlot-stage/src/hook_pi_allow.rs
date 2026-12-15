@@ -8,6 +8,7 @@
 //! explicit reads escaping the allowed roots continue to fall back to the
 //! interactive `ask` prompt. Unknown programs never auto-allow.
 
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use crate::guard_shell_lex::{SegSep, split_shell_segments_checked};
@@ -70,6 +71,9 @@ pub(super) struct AllowCtx<'a> {
     /// The command line never reassigns or unsets `ROLE_SCRATCH_DIR` /
     /// `TMPDIR`, so their expansion names the same paths the shell will use.
     pub(super) role_vars_stable: bool,
+    /// Exact `--with` package specs explicitly declared in the studio's
+    /// `[[checks]]` (`uv run --with <spec> ...`), allowed for actor/director.
+    pub(super) declared_uv_with: BTreeSet<String>,
 }
 
 pub(super) struct SegmentIo<'a> {
@@ -124,6 +128,7 @@ pub(super) fn should_auto_allow_actor_cmd(
         role_dir,
         read_roots_raw,
         home,
+        &[],
     )
 }
 
@@ -142,6 +147,31 @@ pub(super) fn should_auto_allow_role_cmd(
     read_roots_raw: &[PathBuf],
     home: Option<&Path>,
 ) -> bool {
+    should_auto_allow_role_cmd_with_checks(
+        cmd,
+        eff_cwd,
+        work_area,
+        repo_root,
+        role,
+        role_dir,
+        read_roots_raw,
+        home,
+        &[],
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn should_auto_allow_role_cmd_with_checks(
+    cmd: &str,
+    eff_cwd: &Path,
+    work_area: &Path,
+    repo_root: Option<&Path>,
+    role: &str,
+    role_dir: Option<&Path>,
+    read_roots_raw: &[PathBuf],
+    home: Option<&Path>,
+    declared_checks: &[String],
+) -> bool {
     let Some(tier) = role_tier(role) else {
         return false;
     };
@@ -154,6 +184,7 @@ pub(super) fn should_auto_allow_role_cmd(
         role_dir,
         read_roots_raw,
         home,
+        declared_checks,
     )
 }
 
@@ -167,6 +198,7 @@ fn should_auto_allow_tiered(
     role_dir: Option<&Path>,
     read_roots_raw: &[PathBuf],
     home: Option<&Path>,
+    declared_checks: &[String],
 ) -> bool {
     let canon_work = deepest_canonical(work_area);
     let canon_cwd = deepest_canonical(eff_cwd);
@@ -227,6 +259,7 @@ fn should_auto_allow_tiered(
         home,
         tier,
         role_vars_stable: crate::hook_pi_deny_paths::role_vars_stable(cmd),
+        declared_uv_with: crate::runners::uv_pins::declared_with_specs(declared_checks),
     };
     cmd_safe(cmd, 0, &canon_cwd, false, &ctx)
 }
@@ -394,6 +427,7 @@ fn cmd_safe(
             home: ctx.home,
             tier: ctx.tier,
             role_vars_stable: false,
+            declared_uv_with: ctx.declared_uv_with.clone(),
         };
         &downgraded
     } else {

@@ -329,7 +329,19 @@ const VITEST_BUILTIN_REPORTERS: &[&str] = &[
     "hanging-process",
 ];
 
-const GO_TEST_BOOLS: &[&str] = &["-v", "-race", "-short", "-cover", "-json", "-failfast", "-fullpath", "-benchmem", "-a", "-n", "-x"];
+const GO_TEST_BOOLS: &[&str] = &[
+    "-v",
+    "-race",
+    "-short",
+    "-cover",
+    "-json",
+    "-failfast",
+    "-fullpath",
+    "-benchmem",
+    "-a",
+    "-n",
+    "-x",
+];
 const GO_TEST_VALS: &[&str] = &[
     "-count",
     "-run",
@@ -884,7 +896,10 @@ fn check_post_dd(
                 *i += 1;
                 return true;
             }
-            if matches!(tok, "-l" | "--files-with-diff" | "-v" | "--verbose" | "-q" | "--quiet") {
+            if matches!(
+                tok,
+                "-l" | "--files-with-diff" | "-v" | "--verbose" | "-q" | "--quiet"
+            ) {
                 *i += 1;
                 return true;
             }
@@ -910,7 +925,13 @@ fn check_post_dd(
         Tool::Cargo(CargoCmd::Clippy) => {
             if matches!(
                 tok,
-                "-D" | "-W" | "-A" | "-F" | "--deny" | "--warn" | "--allow" | "--forbid"
+                "-D" | "-W"
+                    | "-A"
+                    | "-F"
+                    | "--deny"
+                    | "--warn"
+                    | "--allow"
+                    | "--forbid"
                     | "--cap-lints"
             ) {
                 if args.get(*i + 1).is_some_and(|v| is_lint_name(v)) {
@@ -920,7 +941,10 @@ fn check_post_dd(
                 return false;
             }
             if let Some((k, v)) = tok.split_once('=')
-                && matches!(k, "--deny" | "--warn" | "--allow" | "--forbid" | "--cap-lints")
+                && matches!(
+                    k,
+                    "--deny" | "--warn" | "--allow" | "--forbid" | "--cap-lints"
+                )
                 && is_lint_name(v)
             {
                 *i += 1;
@@ -998,7 +1022,10 @@ fn ro_bad(tool: Tool, h: &str) -> bool {
             | (Tool::Ruff(false), "--fix-only" | "--add-noqa")
             | (
                 Tool::Cargo(_),
-                "--fix" | "--allow-dirty" | "--allow-staged" | "--fix-allow-dirty"
+                "--fix"
+                    | "--allow-dirty"
+                    | "--allow-staged"
+                    | "--fix-allow-dirty"
                     | "--fix-allow-staged"
             )
             | (Tool::Eslint, "--fix" | "--fix-dry-run" | "--fix-type")

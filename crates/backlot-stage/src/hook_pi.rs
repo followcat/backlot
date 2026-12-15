@@ -280,14 +280,25 @@ fn handle_role_mode(
     ) {
         return code;
     }
-    // A readonly or audit role must still be able to record its protocol
-    // calls: an audit that cannot submit its verdict cannot finish. The
-    // helper accepts exactly one `backlot <verb>` segment (a narrow verb
-    // allowlist, optional leading `cd`, optional `echo |`) and refuses any
-    // file write, second command or substitution.
-    if (effective_ro || info.is_audit)
-        && role_verified
-        && crate::readonly_cmd::backlot_protocol_verb(cmd).is_some()
+    // Verified studio roles must be able to run their own `backlot` protocol
+    // commands without interactive prompts: readonly/audit roles keep a narrow
+    // verdict/message/read surface, while writable studio roles get routine
+    // protocol verbs (never person-only admin/approval verbs, cross-studio
+    // flags, file-write redirects, chained commands, or substitutions).
+    let own_studio = env
+        .get("BACKLOT_STUDIO")
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    if role_verified
+        && role_str != backlot_model::hollywood::HOLLYWOOD
+        && crate::readonly_cmd::backlot_role_protocol_verb(
+            cmd,
+            role_str,
+            effective_ro,
+            info.is_audit,
+            own_studio,
+        )
+        .is_some()
     {
         return allow_with_log(runner, args, cmd, eff_cwd, ts_ms, stdout);
     }
@@ -306,7 +317,7 @@ fn handle_role_mode(
         let fallback_role_dir = state_dir.as_deref().map(|s| s.join("roles").join(role_str));
         let rdir = info.role_dir.as_deref().or(fallback_role_dir.as_deref());
         let home = env.get("HOME").filter(|h| !h.is_empty()).map(Path::new);
-        if allow::should_auto_allow_role_cmd(
+        if allow::should_auto_allow_role_cmd_with_checks(
             cmd,
             eff_cwd,
             work_area,
@@ -315,6 +326,7 @@ fn handle_role_mode(
             rdir,
             &roots,
             home,
+            &info.declared_checks,
         ) {
             return allow_with_log(runner, args, cmd, eff_cwd, ts_ms, stdout);
         }

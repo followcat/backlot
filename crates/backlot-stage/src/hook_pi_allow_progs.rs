@@ -381,10 +381,29 @@ pub(super) fn unwrap_uv_run<'a>(
                 i += 1;
                 continue;
             }
-            // Reject `--with=`, `--with-editable=`, `--index-url=`,
+            if flag == "--with" {
+                if !matches!(ctx.tier, RoleTier::Actor | RoleTier::Director)
+                    || !ctx.declared_uv_with.contains(value)
+                {
+                    return None;
+                }
+                i += 1;
+                continue;
+            }
+            // Reject undeclared `--with=`, `--with-editable=`, `--index-url=`,
             // `--default-index=`, `--extra-index-url=`, `--env-file=`,
             // `--config-file=`, and any unknown `--flag=val`.
             return None;
+        }
+        if arg == "--with" {
+            let value = tokens.get(i + 1)?;
+            if !matches!(ctx.tier, RoleTier::Actor | RoleTier::Director)
+                || !ctx.declared_uv_with.contains(value)
+            {
+                return None;
+            }
+            i += 2;
+            continue;
         }
         if matches!(
             arg,

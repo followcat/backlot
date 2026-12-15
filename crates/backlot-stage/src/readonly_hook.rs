@@ -252,6 +252,25 @@ pub(crate) fn decision_at(
             auto_line_reason(&command, cwd, runner, ts_ms, reason),
         ));
     }
+    if !info.readonly
+        && !info.is_audit
+        && info.role_verified
+        && (is_actor_role(env) || env.get("BACKLOT_ROLE") == Some("director"))
+        && crate::runners::cargo_pins::inside_work_area(cwd, &work_area)
+        && crate::runners::uv_pins::is_pinned_command(
+            &command,
+            &info.declared_checks,
+            cwd,
+            &work_area,
+            home.as_deref(),
+        )
+    {
+        let reason = "studio-pinned uv command";
+        return Some((
+            allow_json(runner, reason)?,
+            auto_line_reason(&command, cwd, runner, ts_ms, reason),
+        ));
+    }
     let repo = info.repo_root.unwrap_or_else(|| PathBuf::from(&studio_dir));
     let mut roots = crate::readonly_cmd::roots(&studio_dir, &repo, &role_dir, &work_area);
     for r in info.permit_roots.iter().chain(info.readonly_roots.iter()) {
