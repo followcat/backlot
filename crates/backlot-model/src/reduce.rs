@@ -1097,13 +1097,37 @@ pub fn apply(state: &mut StudioState, event: &Event) {
                     runner: runner.clone(),
                     seq,
                     ts_ms: ts,
+                    max_uses: None,
+                    retry_after_fix: false,
+                    evidence_run: false,
+                    uses_consumed: 0,
                 },
             );
+        }
+        EventKind::PermitConstraints {
+            id,
+            max_uses,
+            retry_after_fix,
+            evidence_run,
+            initial_uses,
+        } => {
+            if let Some(p) = state.permits.get_mut(id) {
+                p.max_uses = *max_uses;
+                p.retry_after_fix = *retry_after_fix;
+                p.evidence_run = *evidence_run;
+                p.uses_consumed = *initial_uses;
+            }
         }
         EventKind::PermitRevoked { id, .. } => {
             state.permits.remove(id);
         }
-        EventKind::PermitUsed { .. } => {}
+        EventKind::PermitUsed { grants, .. } => {
+            for id in grants {
+                if let Some(p) = state.permits.get_mut(id) {
+                    p.uses_consumed = p.uses_consumed.saturating_add(1);
+                }
+            }
+        }
         EventKind::RoleApproval { role, decision } => {
             close_prompt_advice(state, seq, ts, role, None);
             state.approvals.push(ApprovalRecord {

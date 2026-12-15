@@ -156,17 +156,58 @@ fn try_shell_permit_allow(
         home,
         env,
     )?;
-    if !crate::guard_machine::is_machine_role(env)
-        && let Some((sdir, role_key)) = crate::guard::studio_role_from_env(env)
+    let any_gated = used_grants.iter().any(|id| {
+        info.shell_permits
+            .iter()
+            .find(|p| p.id == *id)
+            .is_some_and(PermitRecord::is_counted_or_gated)
+    });
+    if crate::guard_machine::is_machine_role(env) {
+        // Counted / fix-gated permits must be enforced against the authoritative
+        // hub ledger; fail closed instead of silently bypassing counters offline.
+        if any_gated {
+            return None;
+        }
+        return Some(allow_with_log(runner, args, cmd, eff_cwd, ts_ms, stdout));
+    }
+    if let Some((sdir, role_key)) = crate::guard::studio_role_from_env(env)
         && sdir.join("events.jsonl").is_file()
     {
-        let _ = crate::act::record(
+        if any_gated {
+            let Ok(state) = crate::store::load_state(&sdir) else {
+                return Some(deny(
+                    stdout,
+                    "refused by backlot: unable to load studio state to verify counted/retry-gated permit",
+                ));
+            };
+            if let Err(reason) = crate::permit_auto::check_permit_gates(
+                &sdir,
+                &state,
+                &role_key,
+                &used_grants,
+                info.work_area.as_deref(),
+            ) {
+                return Some(deny(stdout, &format!("refused by backlot: {reason}")));
+            }
+        }
+        let rec = crate::act::record(
             &sdir,
             EventKind::PermitUsed {
                 grants: used_grants,
                 role: role_key,
             },
         );
+        if any_gated && let Err(err) = rec {
+            return Some(deny(
+                stdout,
+                &format!("refused by backlot: {}", err.message()),
+            ));
+        }
+    } else if any_gated {
+        return Some(deny(
+            stdout,
+            "refused by backlot: counted/retry-gated permit requires a studio ledger",
+        ));
     }
     Some(allow_with_log(runner, args, cmd, eff_cwd, ts_ms, stdout))
 }

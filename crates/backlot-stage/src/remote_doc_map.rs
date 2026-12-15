@@ -96,8 +96,18 @@ pub(super) fn map(
             person,
             decision,
             scope,
+            max_uses,
+            retry_after_fix,
+            evidence_run,
         } => {
-            let (person, decision, scope) = (person.clone(), *decision, *scope);
+            let (person, decision, scope, max_uses, retry_after_fix, evidence_run) = (
+                person.clone(),
+                *decision,
+                *scope,
+                *max_uses,
+                *retry_after_fix,
+                *evidence_run,
+            );
             let scope = match scope {
                 crate::args::ApprovalScope::Once => "once",
                 crate::args::ApprovalScope::Role => "role",
@@ -110,6 +120,9 @@ pub(super) fn map(
                     person,
                     decision,
                     scope,
+                    max_uses,
+                    retry_after_fix,
+                    evidence_run,
                 }));
             }
             with_studio(common, env, move |studio| ReqAction::Approve {
@@ -117,6 +130,9 @@ pub(super) fn map(
                 person,
                 decision,
                 scope,
+                max_uses,
+                retry_after_fix,
+                evidence_run,
             })
         }
         Cmd::Permit(crate::args::PermitCmd::List { role, .. }) => {

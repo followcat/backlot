@@ -1510,6 +1510,21 @@ pub enum EventKind {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         note: Option<String>,
     },
+    /// Usage cap and fix-gated retry rules attached to an existing `permit.granted`.
+    #[serde(rename = "permit.constraints")]
+    PermitConstraints {
+        id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        max_uses: Option<u32>,
+        #[serde(default, skip_serializing_if = "is_false")]
+        retry_after_fix: bool,
+        #[serde(default, skip_serializing_if = "is_false")]
+        evidence_run: bool,
+        /// Invocations already consumed at grant time (e.g. `1` when granting
+        /// alongside a live `role.approval` that executes attempt 1 now).
+        #[serde(default, skip_serializing_if = "crate::permit::is_zero_u32")]
+        initial_uses: u32,
+    },
     /// `target` is the seq of the event being corrected; `set` holds
     /// the changed fields. The earlier event stays in the log.
     #[serde(rename = "correction")]
@@ -1632,6 +1647,7 @@ impl EventKind {
             EventKind::DeliveryEvidence { .. } => "delivery.evidence",
             EventKind::EvidencePreflightPassed { .. } => "evidence.preflight_passed",
             EventKind::EvidenceRunRecorded { .. } => "evidence.run_recorded",
+            EventKind::PermitConstraints { .. } => "permit.constraints",
             EventKind::Correction { .. } => "correction",
             EventKind::Unknown { .. } => "unknown",
         }

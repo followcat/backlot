@@ -590,6 +590,10 @@ pub(crate) fn approve(common: &mut Common, it: &mut It) -> Result<(Common, Cmd),
     let mut person = None;
     let mut decision = None;
     let mut scope = crate::args::ApprovalScope::Once;
+    let mut scope_explicit = false;
+    let mut max_uses: Option<u32> = None;
+    let mut retry_after_fix = false;
+    let mut evidence_run = false;
     while let Some(arg) = it.next() {
         if arg == "-h" || arg == "--help" {
             return Ok((std::mem::take(common), Cmd::Help(U_APPROVE)));
@@ -620,6 +624,7 @@ pub(crate) fn approve(common: &mut Common, it: &mut It) -> Result<(Common, Cmd),
                         U_APPROVE,
                     )
                 })?;
+                scope_explicit = true;
             }
             _ if eq(&arg, "--scope").is_some() => {
                 let v = eq(&arg, "--scope").unwrap_or_default();
@@ -629,8 +634,43 @@ pub(crate) fn approve(common: &mut Common, it: &mut It) -> Result<(Common, Cmd),
                         U_APPROVE,
                     )
                 })?;
+                scope_explicit = true;
             }
+            "--uses" => {
+                let v = it.value("--uses", U_APPROVE)?;
+                let n = v.parse::<u32>().ok().filter(|&n| n >= 1).ok_or_else(|| {
+                    usage(format!("bad --uses '{v}', want integer >= 1"), U_APPROVE)
+                })?;
+                max_uses = Some(n);
+            }
+            _ if eq(&arg, "--uses").is_some() => {
+                let v = eq(&arg, "--uses").unwrap_or_default();
+                let n = v.parse::<u32>().ok().filter(|&n| n >= 1).ok_or_else(|| {
+                    usage(format!("bad --uses '{v}', want integer >= 1"), U_APPROVE)
+                })?;
+                max_uses = Some(n);
+            }
+            "--retry-after-fix" => retry_after_fix = true,
+            "--evidence" => evidence_run = true,
             _ => return Err(usage(format!("unexpected argument '{arg}'"), U_APPROVE)),
+        }
+    }
+    let has_constraints = max_uses.is_some() || retry_after_fix || evidence_run;
+    if retry_after_fix && max_uses != Some(2) {
+        return Err(usage("--retry-after-fix requires --uses 2", U_APPROVE));
+    }
+    if has_constraints {
+        if scope_explicit && scope == crate::args::ApprovalScope::Once {
+            return Err(usage(
+                "--uses/--retry-after-fix/--evidence cannot combine with --scope once",
+                U_APPROVE,
+            ));
+        }
+        if !scope_explicit {
+            scope = crate::args::ApprovalScope::Role;
+        }
+        if retry_after_fix && scope != crate::args::ApprovalScope::Role {
+            return Err(usage("--retry-after-fix requires --scope role", U_APPROVE));
         }
     }
     Ok((
@@ -639,6 +679,9 @@ pub(crate) fn approve(common: &mut Common, it: &mut It) -> Result<(Common, Cmd),
             person: person.ok_or_else(|| usage("missing --person", U_APPROVE))?,
             decision: decision.ok_or_else(|| usage("missing --decision", U_APPROVE))?,
             scope,
+            max_uses,
+            retry_after_fix,
+            evidence_run,
         },
     ))
 }
@@ -940,12 +983,15 @@ pub(crate) fn permit_list(common: &mut Common, it: &mut It) -> Result<(Common, C
     ))
 }
 
-/// `permit grant --person <role> --path <abs-path> --reason <r>` — the
-/// person hands one role a checkout outside its ordinary work area.
+/// `permit grant --person <role> (--path <abs-path> | --shell <cmd> [--uses <n>] [--retry-after-fix] [--evidence]) --reason <r>`.
 pub(crate) fn permit_grant(common: &mut Common, it: &mut It) -> Result<(Common, Cmd), Fail> {
     let mut person = None;
     let mut path = None;
+    let mut shell = None;
     let mut reason = None;
+    let mut max_uses: Option<u32> = None;
+    let mut retry_after_fix = false;
+    let mut evidence_run = false;
     while let Some(arg) = it.next() {
         if arg == "-h" || arg == "--help" {
             return Ok((
@@ -959,10 +1005,34 @@ pub(crate) fn permit_grant(common: &mut Common, it: &mut It) -> Result<(Common, 
         match arg.as_str() {
             "--person" => person = Some(it.value("--person", crate::args_usage::U_PERMIT)?),
             "--path" => path = Some(it.value("--path", crate::args_usage::U_PERMIT)?),
+            "--shell" => shell = Some(it.value("--shell", crate::args_usage::U_PERMIT)?),
             "--reason" => reason = Some(it.value("--reason", crate::args_usage::U_PERMIT)?),
+            "--uses" => {
+                let v = it.value("--uses", crate::args_usage::U_PERMIT)?;
+                let n = v.parse::<u32>().ok().filter(|&n| n >= 1).ok_or_else(|| {
+                    usage(
+                        format!("bad --uses '{v}', want integer >= 1"),
+                        crate::args_usage::U_PERMIT,
+                    )
+                })?;
+                max_uses = Some(n);
+            }
+            "--retry-after-fix" => retry_after_fix = true,
+            "--evidence" => evidence_run = true,
             _ if eq(&arg, "--person").is_some() => person = eq(&arg, "--person").map(String::from),
             _ if eq(&arg, "--path").is_some() => path = eq(&arg, "--path").map(String::from),
+            _ if eq(&arg, "--shell").is_some() => shell = eq(&arg, "--shell").map(String::from),
             _ if eq(&arg, "--reason").is_some() => reason = eq(&arg, "--reason").map(String::from),
+            _ if eq(&arg, "--uses").is_some() => {
+                let v = eq(&arg, "--uses").unwrap_or_default();
+                let n = v.parse::<u32>().ok().filter(|&n| n >= 1).ok_or_else(|| {
+                    usage(
+                        format!("bad --uses '{v}', want integer >= 1"),
+                        crate::args_usage::U_PERMIT,
+                    )
+                })?;
+                max_uses = Some(n);
+            }
             _ => {
                 return Err(usage(
                     format!("unexpected argument '{arg}'"),
@@ -971,12 +1041,40 @@ pub(crate) fn permit_grant(common: &mut Common, it: &mut It) -> Result<(Common, 
             }
         }
     }
+    if path.is_some() && shell.is_some() {
+        return Err(usage(
+            "pick either --path or --shell, not both",
+            crate::args_usage::U_PERMIT,
+        ));
+    }
+    if path.is_none() && shell.is_none() {
+        return Err(usage(
+            "missing --path or --shell",
+            crate::args_usage::U_PERMIT,
+        ));
+    }
+    if shell.is_none() && (max_uses.is_some() || retry_after_fix || evidence_run) {
+        return Err(usage(
+            "--uses/--retry-after-fix/--evidence apply only with --shell",
+            crate::args_usage::U_PERMIT,
+        ));
+    }
+    if retry_after_fix && max_uses != Some(2) {
+        return Err(usage(
+            "--retry-after-fix requires --uses 2",
+            crate::args_usage::U_PERMIT,
+        ));
+    }
     Ok((
         std::mem::take(common),
         Cmd::Permit(crate::args::PermitCmd::Grant {
             person: person.ok_or_else(|| usage("missing --person", crate::args_usage::U_PERMIT))?,
-            path: path.ok_or_else(|| usage("missing --path", crate::args_usage::U_PERMIT))?,
+            path,
+            shell,
             reason: reason.ok_or_else(|| usage("missing --reason", crate::args_usage::U_PERMIT))?,
+            max_uses,
+            retry_after_fix,
+            evidence_run,
         }),
     ))
 }

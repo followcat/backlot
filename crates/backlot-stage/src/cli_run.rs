@@ -139,6 +139,9 @@ pub(crate) fn run_stdin_with_host_ancestry(
         ref person,
         decision,
         scope,
+        max_uses,
+        retry_after_fix,
+        evidence_run,
     } = cmd
     {
         if scope != crate::args::ApprovalScope::Once
@@ -151,8 +154,13 @@ pub(crate) fn run_stdin_with_host_ancestry(
                 &base,
                 &crate::cli::studio_name(&common, env)?,
             )?;
+            let opts = crate::permit_cmd::PermitOptions {
+                max_uses,
+                retry_after_fix,
+                evidence_run,
+            };
             return crate::permit_cmd::approve_scoped_with_ancestry(
-                &common, env, &resolved, person, decision, scope, ancestry,
+                &common, env, &resolved, person, decision, scope, opts, ancestry,
             );
         }
 

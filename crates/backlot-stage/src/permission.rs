@@ -98,12 +98,21 @@ impl Stage {
                                 ) {
                                     (Vec::new(), command)
                                 } else {
-                                    (
-                                        crate::permit_auto::covering_shell_grants(
-                                            state, role, &command, &env,
-                                        )?,
-                                        String::new(),
+                                    let ids = crate::permit_auto::covering_shell_grants(
+                                        state, role, &command, &env,
+                                    )?;
+                                    if crate::permit_auto::check_permit_gates(
+                                        dir,
+                                        state,
+                                        role,
+                                        &ids,
+                                        Some(&area),
                                     )
+                                    .is_err()
+                                    {
+                                        return None;
+                                    }
+                                    (ids, String::new())
                                 }
                             }
                             crate::permit_cmd::Target::Edit(path) => {

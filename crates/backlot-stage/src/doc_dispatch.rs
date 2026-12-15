@@ -64,6 +64,9 @@ pub(crate) fn dispatch_action(base: &Path, env: &Env, action: ReqAction) -> Resu
             person,
             decision,
             scope,
+            max_uses,
+            retry_after_fix,
+            evidence_run,
         } => {
             let scope = crate::args::ApprovalScope::parse(&scope)
                 .ok_or_else(|| Fail::usage("want once|role|studio"))?;
@@ -100,6 +103,9 @@ pub(crate) fn dispatch_action(base: &Path, env: &Env, action: ReqAction) -> Resu
                             person: person.clone(),
                             decision,
                             scope,
+                            max_uses: None,
+                            retry_after_fix: false,
+                            evidence_run: false,
                         },
                         env,
                         base,
@@ -108,8 +114,13 @@ pub(crate) fn dispatch_action(base: &Path, env: &Env, action: ReqAction) -> Resu
                         crate::store::append(&crate::store::studio_dir(base, &studio), built)?;
                     format!("approved (seq {})", event.seq)
                 } else {
-                    crate::permit_cmd::approve_scoped_caller(
-                        base, env, &caller, &person, decision, scope,
+                    let opts = crate::permit_cmd::PermitOptions {
+                        max_uses,
+                        retry_after_fix,
+                        evidence_run,
+                    };
+                    crate::permit_cmd::approve_scoped_caller_with_options(
+                        base, env, &caller, &person, decision, scope, opts,
                     )?
                     .trim_end()
                     .to_string()

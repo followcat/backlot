@@ -96,7 +96,10 @@ pub fn check(state: &StudioState, new: &NewEvent) -> Result<(), Refusal> {
             )),
         };
     }
-    if let EventKind::PermitGranted { .. } | EventKind::PermitRevoked { .. } = &new.kind {
+    if let EventKind::PermitGranted { .. }
+    | EventKind::PermitConstraints { .. }
+    | EventKind::PermitRevoked { .. } = &new.kind
+    {
         return if role == "user" {
             Ok(())
         } else {
@@ -479,7 +482,9 @@ fn who_can(kind: &EventKind) -> &'static str {
         | EventKind::SupervisionRetry { .. }
         | EventKind::SupervisionSkipped { .. } => "the stage",
         EventKind::AskAcknowledged { .. } => "the user",
-        EventKind::PermitGranted { .. } | EventKind::PermitRevoked { .. } => "the user",
+        EventKind::PermitGranted { .. }
+        | EventKind::PermitConstraints { .. }
+        | EventKind::PermitRevoked { .. } => "the user",
         EventKind::RoleApproval { .. } => "the user",
         EventKind::PermitUsed { .. } => "the stage",
         EventKind::RoleReopen { .. }

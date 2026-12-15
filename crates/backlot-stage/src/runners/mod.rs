@@ -575,17 +575,29 @@ pub fn apply_permits(
 ) {
     let rules: Vec<&str> = permits
         .iter()
-        .filter(|p| p.kind == backlot_model::event::PermitKind::Shell)
+        .filter(|p| {
+            p.kind == backlot_model::event::PermitKind::Shell
+                && !p.is_counted_or_gated()
+                && !p.is_exhausted()
+        })
         .map(|p| p.rule.as_str())
         .collect();
     let edits: Vec<&str> = permits
         .iter()
-        .filter(|p| p.kind == backlot_model::event::PermitKind::Edit)
+        .filter(|p| {
+            p.kind == backlot_model::event::PermitKind::Edit
+                && !p.is_counted_or_gated()
+                && !p.is_exhausted()
+        })
         .map(|p| p.rule.as_str())
         .collect();
     let paths: Vec<&str> = permits
         .iter()
-        .filter(|p| p.kind == backlot_model::event::PermitKind::Path)
+        .filter(|p| {
+            p.kind == backlot_model::event::PermitKind::Path
+                && !p.is_counted_or_gated()
+                && !p.is_exhausted()
+        })
         .map(|p| p.rule.as_str())
         .collect();
     if rules.is_empty() && edits.is_empty() && paths.is_empty() {

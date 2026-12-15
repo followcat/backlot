@@ -918,6 +918,24 @@ pub fn confirm(event: &backlot_model::Event) -> String {
             outcome,
             ..
         } => format!(" {task} v{requirement_version} {run_id}#{attempt} ({outcome})"),
+        EventKind::PermitConstraints {
+            id,
+            max_uses,
+            retry_after_fix,
+            evidence_run,
+            ..
+        } => format!(
+            " {id} max_uses={}{}{}",
+            max_uses
+                .map(|m| m.to_string())
+                .unwrap_or_else(|| "none".into()),
+            if *retry_after_fix {
+                " retry-after-fix"
+            } else {
+                ""
+            },
+            if *evidence_run { " evidence" } else { "" }
+        ),
         EventKind::Correction { target, .. } => format!(" on event {target}"),
         EventKind::DesignOpened {
             version,

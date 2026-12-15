@@ -475,6 +475,10 @@ pub fn apply(state: &mut HollywoodState, e: &HollywoodEvent) {
                     runner: runner.clone(),
                     seq: e.seq,
                     ts_ms: e.ts_ms,
+                    max_uses: None,
+                    retry_after_fix: false,
+                    evidence_run: false,
+                    uses_consumed: 0,
                 },
             );
         }

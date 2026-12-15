@@ -40,6 +40,14 @@ pub struct GuardShellPermit {
     pub rule: String,
     #[serde(default, skip_serializing_if = "crate::event::is_false")]
     pub outward: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_uses: Option<u32>,
+    #[serde(default, skip_serializing_if = "crate::event::is_false")]
+    pub retry_after_fix: bool,
+    #[serde(default, skip_serializing_if = "crate::event::is_false")]
+    pub evidence_run: bool,
+    #[serde(default, skip_serializing_if = "crate::permit::is_zero_u32")]
+    pub uses_consumed: u32,
 }
 
 impl GuardShellPermit {
@@ -56,6 +64,10 @@ impl GuardShellPermit {
             runner: String::new(),
             seq: 0,
             ts_ms: 0,
+            max_uses: self.max_uses,
+            retry_after_fix: self.retry_after_fix,
+            evidence_run: self.evidence_run,
+            uses_consumed: self.uses_consumed,
         }
     }
 }
@@ -193,6 +205,9 @@ impl GuardSnapshot {
         let (mut path_permits, mut remote_permits, mut shell_permits) =
             (Vec::new(), Vec::new(), Vec::new());
         for p in state.permits.values() {
+            if p.is_exhausted() {
+                continue;
+            }
             match p.kind {
                 PermitKind::Path => path_permits.push(GuardPathPermit {
                     scope: p.scope,
@@ -223,6 +238,10 @@ impl GuardSnapshot {
                         role: p.role.clone(),
                         rule: p.rule.clone(),
                         outward: p.outward,
+                        max_uses: p.max_uses,
+                        retry_after_fix: p.retry_after_fix,
+                        evidence_run: p.evidence_run,
+                        uses_consumed: p.uses_consumed,
                     });
                 }
                 _ => {}

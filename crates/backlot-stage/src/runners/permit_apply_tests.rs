@@ -24,6 +24,10 @@ fn permit(kind: PermitKind, rule: &str) -> PermitRecord {
         runner: "fake".into(),
         seq: 2,
         ts_ms: 1,
+        max_uses: None,
+        retry_after_fix: false,
+        evidence_run: false,
+        uses_consumed: 0,
     }
 }
 

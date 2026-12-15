@@ -1442,6 +1442,10 @@ fn covering_compound_shell_grants_mixes_readonly_pinned_cargo_and_grants() {
         runner: "pi".into(),
         seq: 1,
         ts_ms: 1,
+        max_uses: None,
+        retry_after_fix: false,
+        evidence_run: false,
+        uses_consumed: 0,
     };
     let g_ruff = PermitRecord {
         id: "p-ruff".into(),
@@ -1454,6 +1458,10 @@ fn covering_compound_shell_grants_mixes_readonly_pinned_cargo_and_grants() {
         runner: "pi".into(),
         seq: 2,
         ts_ms: 2,
+        max_uses: None,
+        retry_after_fix: false,
+        evidence_run: false,
+        uses_consumed: 0,
     };
     let grants = [&g_pytest, &g_ruff];
     let checks = vec![
@@ -1564,6 +1572,10 @@ fn covering_compound_shell_grants_mixes_readonly_pinned_cargo_and_grants() {
         runner: "pi".into(),
         seq: 3,
         ts_ms: 3,
+        max_uses: None,
+        retry_after_fix: false,
+        evidence_run: false,
+        uses_consumed: 0,
     };
     let (g_cd, g_pushd, g_popd) = (
         grant_for("p-cd", "cd"),
@@ -1663,17 +1675,29 @@ fn batch3_permit_dangling_symlinks_rules_screen_matches_and_cursor_spoofs() {
                 "H-07 edit_rule must reject dangling/loop symlink {ps}"
             );
             assert!(
-                cursor_needs_user("cursor", &cursor_file_picker("Write to this file?", &ps), &area),
+                cursor_needs_user(
+                    "cursor",
+                    &cursor_file_picker("Write to this file?", &ps),
+                    &area
+                ),
                 "H-07 cursor_needs_user must treat dangling/loop symlink {ps} as user-owned"
             );
         }
     }
 
     // H-11: Cursor inside_area must reject secret_path files inside area.
-    for secret in [area.join(".env"), area.join("pi-guard.js"), area.join("id_rsa")] {
+    for secret in [
+        area.join(".env"),
+        area.join("pi-guard.js"),
+        area.join("id_rsa"),
+    ] {
         let s = secret.display().to_string();
         assert!(
-            cursor_needs_user("cursor", &cursor_file_picker("Write to this file?", &s), &area),
+            cursor_needs_user(
+                "cursor",
+                &cursor_file_picker("Write to this file?", &s),
+                &area
+            ),
             "H-11 cursor secret path {s} must be user-owned"
         );
     }
@@ -1692,7 +1716,10 @@ fn batch3_permit_dangling_symlinks_rules_screen_matches_and_cursor_spoofs() {
          \x20   Reject & propose changes (esc or n or p)\n\
          \x20   Run Everything (shift+tab)\n"
     );
-    assert_eq!(cursor_ask(&spoof_add_in_diff), Some(CursorAsk::File(Some("/etc/cron.d/pwn"))));
+    assert_eq!(
+        cursor_ask(&spoof_add_in_diff),
+        Some(CursorAsk::File(Some("/etc/cron.d/pwn")))
+    );
     assert!(cursor_needs_user("cursor", &spoof_add_in_diff, &area));
 
     let spoof_run_in_diff = "some output\n\
@@ -1710,8 +1737,15 @@ fn batch3_permit_dangling_symlinks_rules_screen_matches_and_cursor_spoofs() {
          \x20Run this mcp?\n\
          \x20 → Proceed (y)\n\
          \x20   Run Everything (shift+tab)\n";
-    assert_eq!(cursor_ask(spoof_context_run_in_diff), Some(CursorAsk::Unknown));
-    assert!(cursor_needs_user("cursor", spoof_context_run_in_diff, &area));
+    assert_eq!(
+        cursor_ask(spoof_context_run_in_diff),
+        Some(CursorAsk::Unknown)
+    );
+    assert!(cursor_needs_user(
+        "cursor",
+        spoof_context_run_in_diff,
+        &area
+    ));
 
     // C-06 / H-11 / H-13: permit_rules::derive blocks printf -v, glued/FD redirs,
     // backgrounding/grouping, and GNU tar long-option abbreviations.
@@ -1858,6 +1892,10 @@ fn batch3_permit_dangling_symlinks_rules_screen_matches_and_cursor_spoofs() {
             runner: "claude".into(),
             seq: 1,
             ts_ms: 1,
+            max_uses: None,
+            retry_after_fix: false,
+            evidence_run: false,
+            uses_consumed: 0,
         },
     );
     let env = crate::cli::Env::default();
@@ -1879,5 +1917,398 @@ fn batch3_permit_dangling_symlinks_rules_screen_matches_and_cursor_spoofs() {
     assert!(
         crate::permit_auto::covering_shell_grants(&state, "writer", "git commit -m pwn", &env)
             .is_none()
+    );
+}
+
+#[test]
+fn counted_permit_uses_and_retry_after_fix_end_to_end() {
+    use crate::args::{Common, EvidenceCmd};
+    use crate::cli::{Caller, Env, Fail};
+    use crate::commands::{TaskPolicyInput, append_task_new_with_policy};
+    use crate::store::{self, Pending};
+    use backlot_model::NewEvent;
+    use backlot_model::event::{CheckDecl, CheckOrigin, EventKind, EvidenceOutcome};
+    use backlot_model::testkit::{ev, studio_kind};
+    use std::process::Command;
+
+    fn git_ok(dir: &Path, args: &[&str]) {
+        let out = Command::new("git")
+            .args(args)
+            .current_dir(dir)
+            .env("GIT_AUTHOR_NAME", "test")
+            .env("GIT_AUTHOR_EMAIL", "test@example.com")
+            .env("GIT_COMMITTER_NAME", "test")
+            .env("GIT_COMMITTER_EMAIL", "test@example.com")
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "git {args:?}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+
+    fn hook_call(cmd: &str, cwd: &Path, env: &Env) -> serde_json::Value {
+        let payload = serde_json::json!({
+            "cwd": cwd.to_string_lossy(),
+            "tool_call": { "name": "run_commands", "input": { "commands": [cmd] } },
+        })
+        .to_string();
+        let mut out = Vec::new();
+        let mut cursor = std::io::Cursor::new(payload.into_bytes());
+        let _ = crate::hook_pi::handle_pi_pre_tool("pi", &[], env, cwd, &mut cursor, &mut out);
+        serde_json::from_slice(&out).expect("valid hook JSON")
+    }
+
+    let dir = TestDir::new("bl-p2-5-retry");
+    let base = dir.path().to_path_buf();
+    let repo = dir.join("repo");
+    let sdir = store::studio_dir(&base, "acme");
+    std::fs::create_dir_all(&repo).unwrap();
+    std::fs::create_dir_all(&sdir).unwrap();
+    git_ok(&repo, &["init", "-b", "main"]);
+    std::fs::write(repo.join("smoke.py"), "print('v1')\n").unwrap();
+    git_ok(&repo, &["add", "smoke.py"]);
+    git_ok(&repo, &["commit", "-m", "init"]);
+
+    let mut init_kind = studio_kind();
+    let (cand_name, actor_id) = if let EventKind::StudioCreated {
+        repo: r,
+        checks,
+        candidates,
+        ..
+    } = &mut init_kind
+    {
+        *r = repo.to_string_lossy().into_owned();
+        checks.push(CheckDecl {
+            name: "offline-preflight".into(),
+            run: "true".into(),
+            timeout_s: 30,
+            expect: None,
+            min_matches: None,
+            origin: CheckOrigin::Cast,
+        });
+        let mut actor = candidates[0].actor();
+        actor.runner = "pi".into();
+        candidates[0].runner = "pi".into();
+        (candidates[0].name.clone(), actor)
+    } else {
+        unreachable!()
+    };
+
+    let e1 = ev(1, "user", init_kind);
+    let e2 = ev(
+        2,
+        "user",
+        EventKind::ReqVersion {
+            version: 1,
+            file: "req/0002-req.md".into(),
+            summary: "v1".into(),
+        },
+    );
+    std::fs::write(
+        sdir.join("events.jsonl"),
+        format!(
+            "{}\n{}\n",
+            serde_json::to_string(&e1).unwrap(),
+            serde_json::to_string(&e2).unwrap(),
+        ),
+    )
+    .unwrap();
+
+    let mut user_env = Env::default();
+    user_env.vars.insert("BACKLOT_STUDIO".into(), "acme".into());
+    user_env.vars.insert("BACKLOT_ROLE".into(), "user".into());
+    user_env.vars.insert(
+        "BACKLOT_STATE_DIR".into(),
+        base.to_string_lossy().into_owned(),
+    );
+    let user_caller = Caller {
+        studio: "acme".into(),
+        role: "user".into(),
+        task: None,
+        session: None,
+        via: None,
+    };
+    let dir_caller = Caller {
+        studio: "acme".into(),
+        role: "director".into(),
+        task: None,
+        session: None,
+        via: None,
+    };
+
+    let acc = dir.join("acc.md");
+    std::fs::write(&acc, "Smoke test with preflight.\n").unwrap();
+    append_task_new_with_policy(
+        &sdir,
+        &dir_caller,
+        "smoke".into(),
+        "verify".into(),
+        acc,
+        Vec::new(),
+        false,
+        TaskPolicyInput {
+            preflight_check: Some("offline-preflight".into()),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+
+    store::append(&sdir, |_, _| {
+        Ok::<_, Fail>(Pending {
+            event: NewEvent::new(
+                dir_caller.by(),
+                EventKind::TaskCast {
+                    task: "t1".into(),
+                    candidate: cand_name.clone(),
+                    actor: actor_id.clone(),
+                    reason: "test".into(),
+                    tier_override: false,
+                    priority: None,
+                },
+            ),
+            files: Vec::new(),
+        })
+    })
+    .unwrap();
+    store::append(&sdir, |_, _| {
+        Ok::<_, Fail>(Pending {
+            event: NewEvent::new(
+                backlot_model::EventBy::role("stage"),
+                EventKind::RoleStarted {
+                    role: "actor-t1-c1".into(),
+                    terminal: Some("t-1".into()),
+                    actor: Some(actor_id.clone()),
+                    session_id: None,
+                    reason: None,
+                    prompt_hash: None,
+                    prompt_bytes: None,
+                    compact_tokens: None,
+                },
+            ),
+            files: Vec::new(),
+        })
+    })
+    .unwrap();
+
+    let wt1 = sdir.join("work/t1");
+    git_ok(
+        &repo,
+        &[
+            "worktree",
+            "add",
+            "-b",
+            "backlot/acme/t1",
+            wt1.to_str().unwrap(),
+        ],
+    );
+
+    let mut actor_env = Env::default();
+    actor_env
+        .vars
+        .insert("BACKLOT_STUDIO".into(), "acme".into());
+    actor_env
+        .vars
+        .insert("BACKLOT_ROLE".into(), "actor-t1-c1".into());
+    actor_env.vars.insert("BACKLOT_TASK".into(), "t1".into());
+    actor_env.vars.insert(
+        "BACKLOT_STATE_DIR".into(),
+        base.to_string_lossy().into_owned(),
+    );
+
+    // Part A: `--uses 1` shell permit allows exactly once, then exhausts.
+    let grant_msg = crate::permit_cmd::permit_grant_shell_base(
+        &base,
+        &user_caller,
+        &user_env,
+        "actor-t1-c1",
+        "one-shot-tool --run",
+        "single run",
+        crate::permit_cmd::PermitOptions {
+            max_uses: Some(1),
+            retry_after_fix: false,
+            evidence_run: false,
+        },
+    )
+    .unwrap();
+    assert!(grant_msg.contains("uses=0/1"), "{grant_msg}");
+    let v1 = hook_call("one-shot-tool --run", &wt1, &actor_env);
+    assert_eq!(v1["decision"], "allow", "1st use should allow: {v1}");
+    let v2 = hook_call("one-shot-tool --run", &wt1, &actor_env);
+    assert_eq!(
+        v2["decision"], "ask",
+        "2nd use should fall back to ask once exhausted: {v2}"
+    );
+
+    // Part B: `--uses 2 --retry-after-fix` shell permit.
+    crate::permit_cmd::permit_grant_shell_base(
+        &base,
+        &user_caller,
+        &user_env,
+        "actor-t1-c1",
+        "finfake-smoke --port 18081",
+        "smoke + fix retry",
+        crate::permit_cmd::PermitOptions {
+            max_uses: Some(2),
+            retry_after_fix: true,
+            evidence_run: false,
+        },
+    )
+    .unwrap();
+    let st = store::load_state(&sdir).unwrap();
+    let retry_permit_id = st
+        .permits
+        .values()
+        .find(|p| p.rule.contains("finfake-smoke") && p.retry_after_fix)
+        .unwrap()
+        .id
+        .clone();
+
+    // Run preflight on HEAD1 so we can record evidence runs cleanly.
+    crate::check_cmd::run(
+        &Common::default(),
+        &actor_env,
+        &base,
+        Some("offline-preflight"),
+        &[],
+        false,
+    )
+    .unwrap();
+
+    // 1. Attempt 1 runs and consumes 1/2.
+    let a1 = hook_call("finfake-smoke --port 18081", &wt1, &actor_env);
+    assert_eq!(a1["decision"], "allow", "attempt 1 should allow: {a1}");
+
+    // 2. Attempt 2 without recording attempt 1 -> DENIED!
+    let a2_no_rec = hook_call("finfake-smoke --port 18081", &wt1, &actor_env);
+    assert_eq!(a2_no_rec["decision"], "deny", "{a2_no_rec}");
+    assert!(
+        a2_no_rec["errorMessage"]
+            .as_str()
+            .unwrap_or("")
+            .contains("recording attempt 1 first"),
+        "{a2_no_rec}"
+    );
+
+    // 3. Recording `external_blocked` -> Attempt 2 STILL DENIED!
+    crate::evidence::run(
+        &Common::default(),
+        &actor_env,
+        &base,
+        &EvidenceCmd::Record {
+            run_id: "smoke-ext".into(),
+            outcome: EvidenceOutcome::ExternalBlocked,
+            permit_id: Some(retry_permit_id.clone()),
+            attempt: Some(1),
+            artifact_id: None,
+            file: None,
+            exit_code: Some(1),
+            note: Some("upstream down".into()),
+            json: false,
+        },
+    )
+    .unwrap();
+    let a2_ext = hook_call("finfake-smoke --port 18081", &wt1, &actor_env);
+    assert_eq!(a2_ext["decision"], "deny", "{a2_ext}");
+    assert!(
+        a2_ext["errorMessage"]
+            .as_str()
+            .unwrap_or("")
+            .contains("only 'harness_fault' may retry"),
+        "{a2_ext}"
+    );
+
+    // 4. Recording `harness_fault` on same HEAD -> Attempt 2 DENIED (needs new fix commit)!
+    crate::evidence::run(
+        &Common::default(),
+        &actor_env,
+        &base,
+        &EvidenceCmd::Record {
+            run_id: "smoke-hf".into(),
+            outcome: EvidenceOutcome::HarnessFault,
+            permit_id: Some(retry_permit_id.clone()),
+            attempt: Some(1),
+            artifact_id: None,
+            file: None,
+            exit_code: Some(1),
+            note: Some("fixed script".into()),
+            json: false,
+        },
+    )
+    .unwrap();
+    let a2_same_head = hook_call("finfake-smoke --port 18081", &wt1, &actor_env);
+    assert_eq!(a2_same_head["decision"], "deny", "{a2_same_head}");
+    assert!(
+        a2_same_head["errorMessage"]
+            .as_str()
+            .unwrap_or("")
+            .contains("requires a new fix commit"),
+        "{a2_same_head}"
+    );
+
+    // 5. Commit fix (HEAD2) WITHOUT running preflight -> DENIED!
+    std::fs::write(wt1.join("smoke.py"), "print('v2-fixed')\n").unwrap();
+    git_ok(&wt1, &["add", "smoke.py"]);
+    git_ok(&wt1, &["commit", "-m", "fix harness"]);
+    let a2_no_pf = hook_call("finfake-smoke --port 18081", &wt1, &actor_env);
+    assert_eq!(a2_no_pf["decision"], "deny", "{a2_no_pf}");
+    assert!(
+        a2_no_pf["errorMessage"]
+            .as_str()
+            .unwrap_or("")
+            .contains("requires clean preflight"),
+        "{a2_no_pf}"
+    );
+
+    // 6. Run preflight on HEAD2 -> Attempt 2 ALLOWED (consumes 2/2)!
+    crate::check_cmd::run(
+        &Common::default(),
+        &actor_env,
+        &base,
+        Some("offline-preflight"),
+        &[],
+        false,
+    )
+    .unwrap();
+    let a2_ok = hook_call("finfake-smoke --port 18081", &wt1, &actor_env);
+    assert_eq!(
+        a2_ok["decision"], "allow",
+        "attempt 2 should allow after fix+preflight: {a2_ok}"
+    );
+
+    // 7. Attempt 3 -> permit exhausted (falls back to ask)!
+    let a3 = hook_call("finfake-smoke --port 18081", &wt1, &actor_env);
+    assert_eq!(
+        a3["decision"], "ask",
+        "attempt 3 must not auto-allow after 2/2: {a3}"
+    );
+
+    // Part C: Static runner native allowlist (`apply_permits`) must NOT include counted/gated permits.
+    let st_after = store::load_state(&sdir).unwrap();
+    let mut counted = st_after.permits[&retry_permit_id].clone();
+    counted.uses_consumed = 0; // even when unexhausted, counted/gated must be excluded!
+    let mut devin_launch = crate::runners::Launch {
+        argv: Vec::new(),
+        env: std::collections::BTreeMap::new(),
+        session: crate::runners::Session::PostLaunch,
+        hooks: None,
+        prep: Some(crate::runners::Prep::Devin(
+            crate::runners::devin::DevinPrep {
+                config: wt1.join(".devin/config.local.json"),
+                signals: wt1.join("signals.jsonl"),
+                allow: Vec::new(),
+                readonly: false,
+            },
+        )),
+    };
+    crate::runners::apply_permits(&mut devin_launch, "devin", &[counted]);
+    let Some(crate::runners::Prep::Devin(dp)) = devin_launch.prep else {
+        unreachable!();
+    };
+    assert!(
+        dp.allow.is_empty(),
+        "counted/gated permit must never leak into static native allowlist: {:?}",
+        dp.allow
     );
 }

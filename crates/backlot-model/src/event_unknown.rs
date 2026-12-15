@@ -77,6 +77,7 @@ pub const KNOWN_EVENT_KINDS: &[&str] = &[
     "delivery.evidence",
     "evidence.preflight_passed",
     "evidence.run_recorded",
+    "permit.constraints",
     "correction",
 ];
 

@@ -869,6 +869,53 @@ pub fn validate(state: &StudioState, new: &NewEvent) -> Result<(), Refusal> {
             }
             Ok(())
         }
+        EventKind::PermitConstraints {
+            id,
+            max_uses,
+            retry_after_fix,
+            evidence_run,
+            initial_uses,
+        } => {
+            require_studio(state)?;
+            let Some(p) = state.permits.get(id) else {
+                return Err(Refusal::InvalidPermit(format!("no active permit '{id}'")));
+            };
+            if *max_uses == Some(0) {
+                return Err(Refusal::InvalidPermit(
+                    "permit max_uses must be at least 1".into(),
+                ));
+            }
+            if let Some(m) = *max_uses
+                && *initial_uses > m
+            {
+                return Err(Refusal::InvalidPermit(
+                    "permit initial_uses cannot exceed max_uses".into(),
+                ));
+            }
+            if *retry_after_fix {
+                if *max_uses != Some(2) {
+                    return Err(Refusal::InvalidPermit(
+                        "retry_after_fix requires max_uses == 2".into(),
+                    ));
+                }
+                if p.kind != crate::event::PermitKind::Shell {
+                    return Err(Refusal::InvalidPermit(
+                        "retry_after_fix applies only to shell permits".into(),
+                    ));
+                }
+                if p.scope != crate::event::PermitScope::Role {
+                    return Err(Refusal::InvalidPermit(
+                        "retry_after_fix requires role scope".into(),
+                    ));
+                }
+            }
+            if *evidence_run && p.kind != crate::event::PermitKind::Shell {
+                return Err(Refusal::InvalidPermit(
+                    "evidence_run applies only to shell permits".into(),
+                ));
+            }
+            Ok(())
+        }
         EventKind::PermitRevoked { id, .. } => {
             require_studio(state)?;
             if state.permits.contains_key(id) {
@@ -888,13 +935,19 @@ pub fn validate(state: &StudioState, new: &NewEvent) -> Result<(), Refusal> {
             if !state.roles.contains_key(role) {
                 return Err(Refusal::InvalidPermit("a permit use names no role".into()));
             }
-            if grants.iter().all(|id| state.permits.contains_key(id)) {
-                Ok(())
-            } else {
-                Err(Refusal::InvalidPermit(
-                    "a permit use names a missing grant".into(),
-                ))
+            for id in grants {
+                let Some(p) = state.permits.get(id) else {
+                    return Err(Refusal::InvalidPermit(
+                        "a permit use names a missing grant".into(),
+                    ));
+                };
+                if p.is_exhausted() {
+                    return Err(Refusal::InvalidPermit(format!(
+                        "permit '{id}' has no uses remaining"
+                    )));
+                }
             }
+            Ok(())
         }
         // An approval answers an open `permission prompt` attention —
         // refusing without one keeps the stage from answering a prompt

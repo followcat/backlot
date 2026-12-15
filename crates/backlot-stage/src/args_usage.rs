@@ -27,8 +27,7 @@ pub(crate) const U_REOPEN: &str = "usage: backlot reopen --person <role key>";
 pub(crate) const U_CLOSE: &str = "usage: backlot close --person <role key>\n  close releases a held person (reopen's undo). The producer, director and writer\n  are fixed seats: restart one, or finish the studio.";
 pub(crate) const U_RESTART: &str = "usage: backlot restart --person <role key> [--fresh] [--reason <r>]\n  restart stops the person's terminal and launches it again under the same\n  identity. It resumes the recorded session when the runner supports resume by\n  id; --fresh starts a new session with the role's prompt.";
 pub(crate) const U_RECAST: &str = "usage: backlot recast --person producer|director|writer | actor-<task>-c<n>\n       --runner <r> --model <m> [--effort <e>]\n       [--permission-profile standard|worktree|readonly] [--reason <r>] [--studio <s>]\n  A fixed role swaps the agent that plays it; an actor key swaps the actor on its\n  task (its newest cast's key). Either way the terminal name and the work area\n  stay, the conversation is new, and the task's deliveries and budget stay.";
-pub(crate) const U_APPROVE: &str =
-    "usage: backlot approve --person <role key> --decision allow|deny [--scope once|role|studio]";
+pub(crate) const U_APPROVE: &str = "usage: backlot approve --person <role key> --decision allow|deny [--scope once|role|studio] [--uses <n>] [--retry-after-fix] [--evidence]";
 pub(crate) const U_ATTENTION: &str = "usage: backlot attention clear <seq>";
 pub(crate) const U_DELIVER: &str = "usage: backlot deliver [--commits A..B] --report <f|-> [--check name=pass|fail...] [--evidence <path>...]\n       [--tokens-in <n>] [--tokens-out <n>] [--cache-read-tokens <n>] [--cost-usd <d>]";
 pub(crate) const U_VERDICT: &str = "usage: backlot verdict [--task <id>] --verdict pass|changes-requested --report <f|-> [--findings <file.json>] [--follow-ups <file.json>]\n       [--tokens-in <n>] [--tokens-out <n>] [--cache-read-tokens <n>] [--cost-usd <d>]";
@@ -60,7 +59,7 @@ pub(crate) const U_REPOS: &str = "usage: backlot repos [--json] [--from <dir>] [
 pub(crate) const U_DESIGN: &str = "usage: backlot design open [--req <v>] [--suggest-skip [--reason <r>]]\n       backlot design write --slot <proposal|buildability|summary> --file <p> [--refs <seq>[,<seq>...]] [--question <json|@file>...] [--questions-file <p>] [--checks-file <toml>]\n       backlot design supplement --file <p> --refs <seq>[,<seq>...]\n       backlot design note --from user (--text <t> | --file <p> | --stdin)\n       backlot design next\n       backlot design sign [--skip [--reason <r>]] [--note <t>] [--no-checks] [--as user]\n       backlot design show [--version <n>] [--round <r>] [--json]";
 
 /// `permit` — remembered grants.
-pub const U_PERMIT: &str = "usage: backlot permit grant --person <role> --path <abs-path> --reason <r> | backlot permit list [--role <role>] [--json] | backlot permit log --role <role> [--json] | backlot permit revoke --id <id>";
+pub const U_PERMIT: &str = "usage: backlot permit grant --person <role> (--path <abs-path> | --shell <cmd> [--uses <n>] [--retry-after-fix] [--evidence]) --reason <r> | backlot permit list [--role <role>] [--json] | backlot permit log --role <role> [--json] | backlot permit revoke --id <id>";
 
 /// `artifact` — immutable read-only studio artifacts.
 pub const U_ARTIFACT: &str = "usage: backlot artifact freeze --file <path> --kind input|evidence [--name <label>] [--note <text>] [--json]\n       backlot artifact list [--json]\n       backlot artifact path <id>\n       backlot artifact verify [<id>] [--json]";

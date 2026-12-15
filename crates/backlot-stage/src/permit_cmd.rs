@@ -260,9 +260,24 @@ fn grantable_rules(
     }
 }
 
+/// Optional counted-use and fix-gated retry constraints for a shell permit.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct PermitOptions {
+    pub(crate) max_uses: Option<u32>,
+    pub(crate) retry_after_fix: bool,
+    pub(crate) evidence_run: bool,
+}
+
+impl PermitOptions {
+    pub(crate) fn is_empty(&self) -> bool {
+        self.max_uses.is_none() && !self.retry_after_fix && !self.evidence_run
+    }
+}
+
 /// `approve --scope role|studio`: append the grants and the approval in
 /// one locked batch. The grant seqs are deterministic (`p<seq>`), and
 /// fixed read-only coverage is not duplicated into the ledger.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn approve_scoped_with_ancestry(
     common: &Common,
     env: &Env,
@@ -270,16 +285,18 @@ pub(crate) fn approve_scoped_with_ancestry(
     person: &str,
     decision: ApprovalDecision,
     scope: ApprovalScope,
+    options: PermitOptions,
     ancestry: &crate::proc_guard::ProcessAncestry,
 ) -> Result<String, Fail> {
     ancestry.check_cli_gate(crate::proc_guard::CliVerb::Approve { person }, common, env)?;
     let caller = crate::cli::caller(common, env, false)?;
-    approve_scoped_caller(base, env, &caller, person, decision, scope)
+    approve_scoped_caller_with_options(base, env, &caller, person, decision, scope, options)
 }
 
 /// Scoped approval for an already validated user caller — shared by the
 /// local CLI and the server queue. Only the person answers a prompt, so
 /// this refuses every other caller, exactly like the once-only path.
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn approve_scoped_caller(
     base: &Path,
     env: &Env,
@@ -288,9 +305,36 @@ pub(crate) fn approve_scoped_caller(
     decision: ApprovalDecision,
     scope: ApprovalScope,
 ) -> Result<String, Fail> {
+    approve_scoped_caller_with_options(
+        base,
+        env,
+        caller,
+        person,
+        decision,
+        scope,
+        PermitOptions::default(),
+    )
+}
+
+/// Scoped approval with optional `--uses` / `--retry-after-fix` / `--evidence` constraints.
+pub(crate) fn approve_scoped_caller_with_options(
+    base: &Path,
+    env: &Env,
+    caller: &crate::cli::Caller,
+    person: &str,
+    decision: ApprovalDecision,
+    scope: ApprovalScope,
+    options: PermitOptions,
+) -> Result<String, Fail> {
     crate::commands::approval_gate(caller)?;
     if decision != ApprovalDecision::Allow {
         return Err(Fail::refused("only an allow decision can be remembered"));
+    }
+    if options.retry_after_fix && options.max_uses != Some(2) {
+        return Err(Fail::usage("--retry-after-fix requires --uses 2"));
+    }
+    if options.retry_after_fix && scope != ApprovalScope::Role {
+        return Err(Fail::refused("--retry-after-fix requires --scope role"));
     }
     let dir = store::studio_dir(base, &caller.studio);
     let by = EventBy {
@@ -313,6 +357,11 @@ pub(crate) fn approve_scoped_caller(
             Fail::refused("the saved prompt names no command or edit path, so it is once-only")
         })?;
         let rules = grantable_rules(&target, state, env, &dir, person)?;
+        if !options.is_empty() && rules.iter().any(|(kind, _, _)| *kind != PermitKind::Shell) {
+            return Err(Fail::refused(
+                "--uses/--retry-after-fix/--evidence apply only to shell permits",
+            ));
+        }
         if rules.is_empty() {
             let approval = pending(
                 EventKind::RoleApproval {
@@ -331,10 +380,11 @@ pub(crate) fn approve_scoped_caller(
         let key = role_key(state, person);
         let role = (scope == ApprovalScope::Role).then_some(key);
         let mut out = Vec::new();
-        for (i, (kind, rule, outward)) in rules.iter().enumerate() {
+        for (kind, rule, outward) in &rules {
+            let grant_id = format!("p{}", next_seq + out.len() as u64);
             out.push(pending(
                 EventKind::PermitGranted {
-                    id: format!("p{}", next_seq + i as u64),
+                    id: grant_id.clone(),
                     scope: match scope {
                         ApprovalScope::Role => PermitScope::Role,
                         ApprovalScope::Studio => PermitScope::Studio,
@@ -349,6 +399,20 @@ pub(crate) fn approve_scoped_caller(
                 },
                 &by,
             ));
+            if !options.is_empty() {
+                // Live prompt approval immediately runs attempt 1 via RoleApproval,
+                // so initial_uses = 1 accounts for that execution right away.
+                out.push(pending(
+                    EventKind::PermitConstraints {
+                        id: grant_id,
+                        max_uses: options.max_uses,
+                        retry_after_fix: options.retry_after_fix,
+                        evidence_run: options.evidence_run,
+                        initial_uses: 1,
+                    },
+                    &by,
+                ));
+            }
         }
         out.push(pending(
             EventKind::RoleApproval {
@@ -391,6 +455,11 @@ fn permit_json(state: &StudioState, role: Option<&str>) -> serde_json::Value {
                 "runner": p.runner,
                 "seq": p.seq,
                 "ts_ms": p.ts_ms,
+                "max_uses": p.max_uses,
+                "uses_consumed": p.uses_consumed,
+                "retry_after_fix": p.retry_after_fix,
+                "evidence_run": p.evidence_run,
+                "exhausted": p.is_exhausted(),
             })
         })
         .collect();
@@ -583,6 +652,106 @@ pub(crate) fn permit_grant_base(
     ))
 }
 
+/// Pre-grant one role a narrow (optionally counted / fix-gated) shell permit
+/// before it hits a live prompt (`initial_uses: 0`).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn permit_grant_shell_base(
+    base: &Path,
+    caller: &crate::cli::Caller,
+    env: &Env,
+    person: &str,
+    command: &str,
+    reason: &str,
+    options: PermitOptions,
+) -> Result<String, Fail> {
+    if caller.role != "user" {
+        return Err(Fail::refused("permit administration is the user's"));
+    }
+    if person.trim().is_empty() || command.trim().is_empty() || reason.trim().is_empty() {
+        return Err(Fail::usage(
+            "permit grant --shell needs --person, --shell and --reason",
+        ));
+    }
+    if options.retry_after_fix && options.max_uses != Some(2) {
+        return Err(Fail::usage("--retry-after-fix requires --uses 2"));
+    }
+    let dir = store::studio_dir(base, &caller.studio);
+    let by = EventBy {
+        role: caller.role.clone(),
+        session: caller.session.clone(),
+        via: caller.via.clone(),
+    };
+    let mut granted_ids = Vec::new();
+    store::append_many(&dir, |state, next_seq| {
+        if !state.roles.contains_key(person) && backlot_model::state::actor_task(person).is_none() {
+            return Err(Fail::refused(format!("no role '{person}'")));
+        }
+        let rules = grantable_rules(
+            &Target::Shell(command.to_string()),
+            state,
+            env,
+            &dir,
+            person,
+        )?;
+        if rules.is_empty() {
+            return Err(Fail::refused(
+                "fixed read-only permissions already cover this command",
+            ));
+        }
+        let key = role_key(state, person);
+        let mut out = Vec::new();
+        for (kind, rule, outward) in &rules {
+            let id = format!("p{}", next_seq + out.len() as u64);
+            granted_ids.push(id.clone());
+            out.push(pending(
+                EventKind::PermitGranted {
+                    id: id.clone(),
+                    scope: PermitScope::Role,
+                    role: Some(key.clone()),
+                    permit_kind: *kind,
+                    rule: rule.clone(),
+                    outward: *outward,
+                    from: 0,
+                    runner: "manual".into(),
+                },
+                &by,
+            ));
+            if !options.is_empty() {
+                out.push(pending(
+                    EventKind::PermitConstraints {
+                        id,
+                        max_uses: options.max_uses,
+                        retry_after_fix: options.retry_after_fix,
+                        evidence_run: options.evidence_run,
+                        initial_uses: 0,
+                    },
+                    &by,
+                ));
+            }
+        }
+        Ok(out)
+    })?;
+    let mut flags = Vec::new();
+    if let Some(m) = options.max_uses {
+        flags.push(format!("uses=0/{m}"));
+    }
+    if options.retry_after_fix {
+        flags.push("retry-after-fix".into());
+    }
+    if options.evidence_run {
+        flags.push("evidence".into());
+    }
+    let suffix = if flags.is_empty() {
+        String::new()
+    } else {
+        format!(" [{}]", flags.join(", "))
+    };
+    Ok(format!(
+        "granted shell permit {} for {person}{suffix}: {command} ({reason})\n",
+        granted_ids.join(",")
+    ))
+}
+
 /// `permit list` / `permit revoke`.
 pub(crate) fn permit_with_ancestry(
     common: &Common,
@@ -601,8 +770,28 @@ pub(crate) fn permit_with_ancestry(
         PermitCmd::Grant {
             person,
             path,
+            shell,
             reason,
-        } => permit_grant_base(base, &caller, env, person, path, reason),
+            max_uses,
+            retry_after_fix,
+            evidence_run,
+        } => match (path.as_deref(), shell.as_deref()) {
+            (Some(p), None) => permit_grant_base(base, &caller, env, person, p, reason),
+            (None, Some(s)) => permit_grant_shell_base(
+                base,
+                &caller,
+                env,
+                person,
+                s,
+                reason,
+                PermitOptions {
+                    max_uses: *max_uses,
+                    retry_after_fix: *retry_after_fix,
+                    evidence_run: *evidence_run,
+                },
+            ),
+            _ => Err(Fail::usage("pick either --path or --shell")),
+        },
         PermitCmd::List { role, json } => {
             let value = permit_list_base(base, &caller, role.as_deref())?;
             if *json {
@@ -620,14 +809,34 @@ pub(crate) fn permit_with_ancestry(
                     } else {
                         ""
                     };
+                    let mut tags = Vec::new();
+                    if let Some(m) = row["max_uses"].as_u64() {
+                        let used = row["uses_consumed"].as_u64().unwrap_or(0);
+                        tags.push(format!("uses={used}/{m}"));
+                    }
+                    if row["retry_after_fix"].as_bool() == Some(true) {
+                        tags.push("retry-after-fix".into());
+                    }
+                    if row["evidence_run"].as_bool() == Some(true) {
+                        tags.push("evidence".into());
+                    }
+                    if row["exhausted"].as_bool() == Some(true) {
+                        tags.push("exhausted".into());
+                    }
+                    let tag_str = if tags.is_empty() {
+                        String::new()
+                    } else {
+                        format!(" [{}]", tags.join(", "))
+                    };
                     out.push_str(&format!(
-                        "{} {} {} {:?} {:?}{} (from attention {})\n",
+                        "{} {} {} {:?} {:?}{}{} (from attention {})\n",
                         row["id"].as_str().unwrap_or_default(),
                         scope,
                         who,
                         row["kind"].as_str().unwrap_or_default(),
                         row["rule"].as_str().unwrap_or_default(),
                         outward,
+                        tag_str,
                         row["from"].as_u64().unwrap_or_default(),
                     ));
                 }

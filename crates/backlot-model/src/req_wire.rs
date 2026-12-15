@@ -259,6 +259,12 @@ pub enum ReqAction {
         decision: crate::event::ApprovalDecision,
         #[serde(default = "approval_scope_once")]
         scope: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        max_uses: Option<u32>,
+        #[serde(default, skip_serializing_if = "crate::event::is_false")]
+        retry_after_fix: bool,
+        #[serde(default, skip_serializing_if = "crate::event::is_false")]
+        evidence_run: bool,
     },
     /// `permit list` through the server.
     PermitList {

@@ -391,6 +391,10 @@ fn snapshot_validate_rejects_invalid_shell_permits() {
         role: role.map(String::from),
         rule: rule.into(),
         outward: false,
+        max_uses: None,
+        retry_after_fix: false,
+        evidence_run: false,
+        uses_consumed: 0,
     };
 
     for bad in [

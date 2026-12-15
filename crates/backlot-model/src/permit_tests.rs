@@ -234,3 +234,114 @@ fn remote_grants_are_role_scoped_only_and_follow_candidate_key() {
     assert!(crate::permit::remote_hosts_for(&granted, "actor-a").contains("host-a"));
     assert!(crate::permit::remote_hosts_for(&granted, "producer").is_empty());
 }
+
+#[test]
+fn counted_permit_constraints_validate_track_uses_and_exhaust() {
+    let state = state_with(
+        &crate::testkit::base_events(),
+        vec![
+            ("director", cast("t1", "actor-a", "a")),
+            (
+                "stage",
+                EventKind::RoleStarted {
+                    role: "actor-t1-c1".into(),
+                    terminal: Some("term-1".into()),
+                    actor: Some(crate::event::ActorIdentity {
+                        runner: "pi".into(),
+                        model: "m".into(),
+                        effort: None,
+                        permission_profile: "worktree".into(),
+                        runner_version: None,
+                    }),
+                    session_id: None,
+                    reason: None,
+                    prompt_hash: None,
+                    prompt_bytes: None,
+                    compact_tokens: None,
+                },
+            ),
+            (
+                "user",
+                EventKind::PermitGranted {
+                    id: "p10".into(),
+                    scope: PermitScope::Role,
+                    role: Some("actor-a".into()),
+                    permit_kind: PermitKind::Shell,
+                    rule: "python3 smoke.py".into(),
+                    outward: false,
+                    from: 5,
+                    runner: "pi".into(),
+                },
+            ),
+        ],
+    );
+    // max_uses == 0 is refused; retry_after_fix without max_uses == 2 is refused.
+    assert!(
+        validate(
+            &state,
+            &new_ev(
+                "user",
+                EventKind::PermitConstraints {
+                    id: "p10".into(),
+                    max_uses: Some(0),
+                    retry_after_fix: false,
+                    evidence_run: false,
+                    initial_uses: 0,
+                }
+            )
+        )
+        .is_err()
+    );
+    assert!(
+        validate(
+            &state,
+            &new_ev(
+                "user",
+                EventKind::PermitConstraints {
+                    id: "p10".into(),
+                    max_uses: Some(3),
+                    retry_after_fix: true,
+                    evidence_run: false,
+                    initial_uses: 0,
+                }
+            )
+        )
+        .is_err()
+    );
+    // Valid max_uses = 2 + retry_after_fix.
+    let c_ev = EventKind::PermitConstraints {
+        id: "p10".into(),
+        max_uses: Some(2),
+        retry_after_fix: true,
+        evidence_run: true,
+        initial_uses: 0,
+    };
+    validate(&state, &new_ev("user", c_ev.clone())).unwrap();
+    let mut s = state.clone();
+    crate::reduce::apply(&mut s, &new_ev("user", c_ev).stamp(20, 20_000));
+    assert_eq!(s.permits["p10"].uses_remaining(), Some(2));
+    assert!(!s.permits["p10"].is_exhausted());
+
+    // Use 1 & Use 2 succeed; Use 3 is refused as exhausted and grants_for excludes p10.
+    let use_ev = EventKind::PermitUsed {
+        grants: vec!["p10".into()],
+        role: "actor-t1-c1".into(),
+    };
+    validate(&s, &new_ev("stage", use_ev.clone())).unwrap();
+    crate::reduce::apply(&mut s, &new_ev("stage", use_ev.clone()).stamp(21, 21_000));
+    assert_eq!(s.permits["p10"].uses_consumed, 1);
+    assert_eq!(s.permits["p10"].uses_remaining(), Some(1));
+    assert_eq!(crate::permit::grants_for(&s, "actor-a").len(), 1);
+
+    validate(&s, &new_ev("stage", use_ev.clone())).unwrap();
+    crate::reduce::apply(&mut s, &new_ev("stage", use_ev.clone()).stamp(22, 22_000));
+    assert_eq!(s.permits["p10"].uses_consumed, 2);
+    assert!(s.permits["p10"].is_exhausted());
+    assert!(crate::permit::grants_for(&s, "actor-a").is_empty());
+
+    let err = validate(&s, &new_ev("stage", use_ev)).unwrap_err();
+    assert!(
+        err.to_string().contains("no uses remaining"),
+        "expected exhausted refusal, got {err}"
+    );
+}

@@ -204,6 +204,10 @@ fn apply_permits_patches_worktree_pi_hook_and_skips_readonly() {
         runner: "pi".into(),
         seq: 1,
         ts_ms: 1,
+        max_uses: None,
+        retry_after_fix: false,
+        evidence_run: false,
+        uses_consumed: 0,
     }];
 
     let mut wt = plan(&pi_actor("worktree"), &hub_ctx(&env, None, None)).unwrap();

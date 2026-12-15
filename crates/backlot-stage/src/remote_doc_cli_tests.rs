@@ -466,6 +466,9 @@ fn approve_and_permit_verbs_map_to_server_actions() {
             person: "actor-alice".into(),
             decision: backlot_model::event::ApprovalDecision::Allow,
             scope: "role".into(),
+            max_uses: None,
+            retry_after_fix: false,
+            evidence_run: false,
         }
     );
     assert_eq!(
@@ -475,6 +478,9 @@ fn approve_and_permit_verbs_map_to_server_actions() {
             person: "hollywood".into(),
             decision: backlot_model::event::ApprovalDecision::Allow,
             scope: "role".into(),
+            max_uses: None,
+            retry_after_fix: false,
+            evidence_run: false,
         }
     );
     assert_eq!(

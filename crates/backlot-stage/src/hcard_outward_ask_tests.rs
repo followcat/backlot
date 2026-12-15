@@ -174,6 +174,10 @@ fn permit(id: &str, rule: &str) -> PermitRecord {
         runner: "test".into(),
         seq: 10,
         ts_ms: 1000,
+        max_uses: None,
+        retry_after_fix: false,
+        evidence_run: false,
+        uses_consumed: 0,
     }
 }
 

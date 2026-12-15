@@ -105,8 +105,12 @@ pub enum EvidenceCmd {
 pub enum PermitCmd {
     Grant {
         person: String,
-        path: String,
+        path: Option<String>,
+        shell: Option<String>,
         reason: String,
+        max_uses: Option<u32>,
+        retry_after_fix: bool,
+        evidence_run: bool,
     },
     List {
         role: Option<String>,
@@ -330,6 +334,9 @@ pub enum Cmd {
         person: String,
         decision: ApprovalDecision,
         scope: ApprovalScope,
+        max_uses: Option<u32>,
+        retry_after_fix: bool,
+        evidence_run: bool,
     },
     /// `permit list|revoke`: inspect or withdraw remembered grants.
     Permit(PermitCmd),

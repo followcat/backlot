@@ -528,6 +528,7 @@ fn covering_shell_grants_with_ctx(
         }
         let grant = grants.iter().find(|g| {
             g.kind == PermitKind::Shell
+                && !g.is_exhausted()
                 && (g.rule == segment.rule
                     || g.rule == crate::permit_cmd::strip_git_location(&segment.rule))
         })?;
@@ -763,6 +764,99 @@ pub(crate) fn covering_compound_shell_grants_in(
         }
     }
     (!used.is_empty()).then_some(used)
+}
+
+/// Enforce usage limits, live-evidence readiness (`evidence_run`), and
+/// fix-gated retry (`retry_after_fix`) before allowing a matched permit set.
+pub(crate) fn check_permit_gates(
+    dir: &Path,
+    state: &StudioState,
+    role: &str,
+    grant_ids: &[String],
+    work_area_override: Option<&Path>,
+) -> Result<(), String> {
+    let Some(cfg) = state.studio.as_ref() else {
+        return Err("no studio recorded yet".into());
+    };
+    for id in grant_ids {
+        let Some(permit) = state.permits.get(id) else {
+            return Err(format!("permit '{id}' is no longer active"));
+        };
+        if permit.is_exhausted() {
+            return Err(format!(
+                "permit '{id}' exhausted ({}/{} uses consumed)",
+                permit.uses_consumed,
+                permit.max_uses.unwrap_or(0)
+            ));
+        }
+        if permit.evidence_run {
+            let task_id = backlot_model::state::actor_task(role)
+                .ok_or_else(|| format!("evidence permit '{id}' requires an actor task role"))?;
+            crate::evidence::check_ready_for_evidence(dir, state, task_id, role, true)
+                .map_err(|e| e.message().to_string())?;
+        }
+        if permit.retry_after_fix && permit.uses_consumed >= 1 {
+            let task_id = backlot_model::state::actor_task(role).ok_or_else(|| {
+                format!("retry-after-fix permit '{id}' requires an actor task role")
+            })?;
+            let task = state
+                .tasks
+                .get(task_id)
+                .ok_or_else(|| format!("unknown task '{task_id}' for permit '{id}'"))?;
+            let Some(prev) = state.latest_evidence_run_for_permit(&permit.id) else {
+                return Err(format!(
+                    "retry-after-fix permit '{id}' requires recording attempt 1 first (`backlot evidence record --task {task_id} --run-id <id> --permit {id} --outcome harness_fault`)"
+                ));
+            };
+            if prev.outcome != backlot_model::event::EvidenceOutcome::HarnessFault {
+                return Err(format!(
+                    "retry-after-fix permit '{id}' refuses retry after attempt 1 outcome '{}' (only 'harness_fault' may retry)",
+                    prev.outcome
+                ));
+            }
+            let req_v = task.requirement_version;
+            if let Some(budget) = cfg.evidence_budget_per_req {
+                let used = state.evidence_runs_used(req_v);
+                if used >= budget {
+                    crate::evidence::raise_budget_exhausted_attention(
+                        dir, role, req_v, used, budget,
+                    );
+                    return Err(format!(
+                        "evidence budget exhausted for req v{req_v} ({used}/{budget} live evidence runs used)"
+                    ));
+                }
+            }
+            if !cfg.no_git {
+                let wt = work_area_override
+                    .map(Path::to_path_buf)
+                    .unwrap_or_else(|| {
+                        crate::workareas::role_dir(dir, &cfg.repo, role, cfg.no_git)
+                    });
+                let (clean, head) = crate::evidence::worktree_clean_head(&wt)
+                    .map_err(|e| e.message().to_string())?;
+                if !clean {
+                    return Err(format!(
+                        "retry-after-fix permit '{id}' requires a clean worktree with a committed fix"
+                    ));
+                }
+                if head == prev.head_commit {
+                    let short = &head[..head.len().min(12)];
+                    return Err(format!(
+                        "retry-after-fix permit '{id}' requires a new fix commit (HEAD is still {short})"
+                    ));
+                }
+                if let Some(check_name) = task.preflight_check.as_deref()
+                    && !state.has_preflight_for_head(task_id, check_name, &head)
+                {
+                    let short = &head[..head.len().min(12)];
+                    return Err(format!(
+                        "retry-after-fix permit '{id}' requires clean preflight '{check_name}' on fix commit {short}; run `backlot check-run {check_name}` first"
+                    ));
+                }
+            }
+        }
+    }
+    Ok(())
 }
 
 /// The active grant ids covering every segment of `command`, or `None`
