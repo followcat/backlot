@@ -566,6 +566,7 @@ fn parse_backlot_protocol_call(
 /// behind a leading `cd <dir> &&`, or fed by `echo ... |`. Heredoc stdin and a
 /// `<` redirect are allowed (the body is data); an unquoted `>` file write, a
 /// second command, a substitution or a background job refuse the whole line.
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn backlot_protocol_verb(line: &str) -> Option<String> {
     const VERBS: &[&str] = &[
         "verdict", "block", "progress", "tell", "report", "msg", "ask",

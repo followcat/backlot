@@ -43,6 +43,8 @@ pub(crate) const COMMANDS: &[&str] = &[
     "review",
     "correct",
     "check-run",
+    "artifact",
+    "evidence",
     "status",
     "records",
     "metrics",

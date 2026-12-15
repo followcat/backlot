@@ -136,6 +136,7 @@ pub(super) fn should_auto_allow_actor_cmd(
 /// `producer`/`writer` keep the host main repo read-only and may write only
 /// their own `roles/<role>/{scratch,tmp}`; `director` may also write its
 /// isolated worktree; `actor-*` keep the original worktree rule.
+#[cfg_attr(not(test), allow(dead_code))]
 #[allow(clippy::too_many_arguments)]
 pub(super) fn should_auto_allow_role_cmd(
     cmd: &str,
