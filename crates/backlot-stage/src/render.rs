@@ -901,6 +901,23 @@ pub fn confirm(event: &backlot_model::Event) -> String {
             evidence_artifacts.len(),
             evidence_paths.len()
         ),
+        EventKind::EvidencePreflightPassed {
+            task,
+            check_name,
+            head_commit,
+            ..
+        } => {
+            let short = &head_commit[..head_commit.len().min(12)];
+            format!(" {task} {check_name} @{short}")
+        }
+        EventKind::EvidenceRunRecorded {
+            task,
+            requirement_version,
+            run_id,
+            attempt,
+            outcome,
+            ..
+        } => format!(" {task} v{requirement_version} {run_id}#{attempt} ({outcome})"),
         EventKind::Correction { target, .. } => format!(" on event {target}"),
         EventKind::DesignOpened {
             version,

@@ -70,6 +70,7 @@ impl AttentionClass {
             | "work area failed"
             | "machine backlot mismatch"
             | "over budget"
+            | crate::event::EVIDENCE_BUDGET_EXHAUSTED
             | "owed"
             | "restart capped"
             | "auth error" => AttentionClass::NeedsYou,

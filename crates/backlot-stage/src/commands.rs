@@ -1529,6 +1529,7 @@ pub fn build(caller: &Caller, cmd: Cmd, env: &Env, base: &Path) -> Result<Pendin
             why,
             cwd,
             command,
+            ..
         } => {
             let role = caller.role.clone();
             let task = caller.task.clone();
@@ -2076,6 +2077,7 @@ pub fn build(caller: &Caller, cmd: Cmd, env: &Env, base: &Path) -> Result<Pendin
         Cmd::ReportShow { .. } => Err(Fail::refused("report show appends nothing")),
         Cmd::MsgShow { .. } => Err(Fail::refused("msg show appends nothing")),
         Cmd::Artifact(_) => Err(Fail::refused("artifact command runs via cli_run")),
+        Cmd::Evidence(_) => Err(Fail::refused("evidence command runs via cli_run")),
         Cmd::Progress { source, kind } => {
             let text = read_progress_source(&source)?;
             let role = caller.role.clone();

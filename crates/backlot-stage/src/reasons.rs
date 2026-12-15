@@ -29,7 +29,8 @@ pub(crate) use crate::watch::{SESSION_NOT_FOUND, TRUST_REFUSED};
 pub use backlot_model::event::SUPERVISION_SKIPPED;
 #[cfg(test)]
 pub use backlot_model::event::{
-    CANNOT_RESUME, LOOPING, NO_PROGRESS, OUTWARD_ACTION, PERMISSION_PROMPT, QUESTION, STALLED,
+    CANNOT_RESUME, EVIDENCE_BUDGET_EXHAUSTED, LOOPING, NO_PROGRESS, OUTWARD_ACTION,
+    PERMISSION_PROMPT, QUESTION, STALLED,
 };
 
 /// `terminal.run` refused the role's launch; the stage retries it.
@@ -105,6 +106,7 @@ pub const ALL: &[&str] = &[
     EFFORT_NOT_SUPPORTED,
     OWED,
     OVER_BUDGET,
+    EVIDENCE_BUDGET_EXHAUSTED,
     crate::ratelimit::RATE_LIMITED,
     crate::ratelimit::AGENT_ERROR,
     crate::connerr::CONNECTION_ERROR,

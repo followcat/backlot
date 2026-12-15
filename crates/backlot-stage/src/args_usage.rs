@@ -12,7 +12,7 @@ pub(crate) const U_PLAN: &str =
 pub(crate) const U_DISPATCH: &str = "usage: backlot dispatch --file <f>";
 pub(crate) const U_REPORT: &str = "usage: backlot report --node <n> --file <f>\n       backlot report show --studio <s> --file <relpath>";
 pub(crate) const U_ASK: &str = "usage: backlot ask --file <f>
-       backlot ask acknowledged --person <role> --target <seq>\n       backlot ask --run [--cwd <dir>] [--why <text>] (-- <prog> <args...> | \"<cmd>\")\n       backlot ask --remote <host>[,<host>] [--why <text>]
+       backlot ask acknowledged --person <role> --target <seq>\n       backlot ask --run [--evidence] [--cwd <dir>] [--why <text>] (-- <prog> <args...> | \"<cmd>\")\n       backlot ask --remote <host>[,<host>] [--why <text>]
        backlot ask --prompt <role> --advise allow|deny --why <text>";
 pub(crate) const U_TELL: &str = "usage: backlot tell <role> (--file <f> | --text <msg> | --stdin) [--ask | --note]\n       backlot tell hollywood (\"<text>\" | --text <msg> | --stdin) [--about <studio>]";
 pub(crate) const U_DECIDE: &str = "usage: backlot decide --id AD-<n> --file <path> [--supersedes AD-<m>] [--notify <roles>|active-actors]";
@@ -64,6 +64,9 @@ pub const U_PERMIT: &str = "usage: backlot permit grant --person <role> --path <
 
 /// `artifact` — immutable read-only studio artifacts.
 pub const U_ARTIFACT: &str = "usage: backlot artifact freeze --file <path> --kind input|evidence [--name <label>] [--note <text>] [--json]\n       backlot artifact list [--json]\n       backlot artifact path <id>\n       backlot artifact verify [<id>] [--json]";
+
+/// `evidence` — HEAD-pinned preflight readiness check and requirement-level evidence run accounting.
+pub const U_EVIDENCE: &str = "usage: backlot evidence check [--task <id>] [--json]\n       backlot evidence record [--task <id>] --run-id <id> --outcome pass|harness_fault|external_blocked|domain_fail [--permit <id>] [--attempt <n>] [--artifact <id> | --file <path>] [--exit-code <n>] [--note <text>] [--json]\n       backlot evidence status [--json]";
 
 /// `check-run` — run declared `[[checks]]` in the caller's work area.
 pub(crate) const U_CHECK_RUN: &str = "usage: backlot check-run [<name>] [--verbose] [-- <subset_args>...]\n\nRun the studio's declared [[checks]] (all in declared order, or one named check\noptionally narrowed with POSIX-quoted subset arguments after `--`) in your current\nwork area. On PASS prints one line with the saved log path and line count; on\nFAIL prints a <= 25-line excerpt with the log path last. --verbose prints the\ndetailed report (up to 6 KB per check). Records nothing in events.jsonl.\nArbitrary commands without a check name (-- <cmd>) are not supported.";

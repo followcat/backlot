@@ -719,7 +719,7 @@ pub enum RoleAction {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         hosts: Vec<String>,
     },
-    /// `ask --run [--why <why>] [--cwd <dir>] -- <argv…>`.
+    /// `ask --run [--evidence] [--why <why>] [--cwd <dir>] -- <argv…>`.
     AskRun {
         argv: Vec<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -728,6 +728,8 @@ pub enum RoleAction {
         cwd: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         command: Option<String>,
+        #[serde(default, skip_serializing_if = "crate::event::is_false")]
+        evidence: bool,
     },
     /// `ask --prompt <role> --advise allow|deny --why <why>`.
     AskPrompt {
@@ -945,6 +947,7 @@ mod tests {
                 why: Some("ship feature".into()),
                 cwd: Some("/m/work/t1".into()),
                 command: Some("git push origin HEAD:main".into()),
+                evidence: false,
             },
             RoleAction::AskPrompt {
                 role: "actor-t1-c1".into(),

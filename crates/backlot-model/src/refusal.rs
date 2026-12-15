@@ -311,6 +311,14 @@ pub enum Refusal {
     InvalidArtifact(String),
     /// Invalid `protected_paths` / `protect_paths` entry.
     InvalidProtectedPath(String),
+    /// Requirement-level live evidence run budget reached (`evidence_budget_per_req`).
+    EvidenceBudgetExhausted {
+        requirement_version: u32,
+        used: u32,
+        budget: u32,
+    },
+    /// Task requires a clean `HEAD`-pinned offline preflight pass before live evidence runs.
+    EvidencePreflightRequired(String),
     /// Ledger contains records from a newer backlot (`EventKind::Unknown`).
     NewerRecords(Vec<String>),
     /// `backlot halt` on a studio that is already halted.
@@ -648,7 +656,16 @@ impl fmt::Display for Refusal {
             | Refusal::InvalidPermit(msg)
             | Refusal::InvalidCoach(msg)
             | Refusal::InvalidArtifact(msg)
-            | Refusal::InvalidProtectedPath(msg) => f.write_str(msg),
+            | Refusal::InvalidProtectedPath(msg)
+            | Refusal::EvidencePreflightRequired(msg) => f.write_str(msg),
+            Refusal::EvidenceBudgetExhausted {
+                requirement_version,
+                used,
+                budget,
+            } => write!(
+                f,
+                "evidence budget exhausted for req v{requirement_version} ({used}/{budget} live evidence runs used; bump req.version to rebaseline or close out without a new live run)"
+            ),
             Refusal::DesignWrongVersion { current, got } => write!(
                 f,
                 "current requirement version is v{current}, got design event for v{got}"

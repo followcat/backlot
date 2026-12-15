@@ -1452,6 +1452,56 @@ pub fn apply(state: &mut StudioState, event: &Event) {
                 t.last_ts_ms = ts;
             }
         }
+        EventKind::EvidencePreflightPassed {
+            task,
+            check_name,
+            head_commit,
+            log_path,
+        } => {
+            state.evidence_preflights.push(EvidencePreflightRecord {
+                task: task.clone(),
+                check_name: check_name.clone(),
+                head_commit: head_commit.clone(),
+                log_path: log_path.clone(),
+                by: event.by.role.clone(),
+                seq,
+                ts_ms: ts,
+            });
+            if let Some(t) = state.tasks.get_mut(task) {
+                t.last_ts_ms = ts;
+            }
+        }
+        EventKind::EvidenceRunRecorded {
+            task,
+            requirement_version,
+            run_id,
+            permit_id,
+            attempt,
+            head_commit,
+            outcome,
+            artifact_id,
+            exit_code,
+            note,
+        } => {
+            state.evidence_runs.push(EvidenceRunRecord {
+                task: task.clone(),
+                requirement_version: *requirement_version,
+                run_id: run_id.clone(),
+                permit_id: permit_id.clone(),
+                attempt: *attempt,
+                head_commit: head_commit.clone(),
+                outcome: *outcome,
+                artifact_id: artifact_id.clone(),
+                exit_code: *exit_code,
+                note: note.clone(),
+                by: event.by.role.clone(),
+                seq,
+                ts_ms: ts,
+            });
+            if let Some(t) = state.tasks.get_mut(task) {
+                t.last_ts_ms = ts;
+            }
+        }
         EventKind::Unknown { .. } => {}
     }
 }

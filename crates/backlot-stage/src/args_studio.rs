@@ -1441,6 +1441,7 @@ pub(crate) fn ask(common: &mut Common, it: &mut It) -> Result<(Common, Cmd), Fai
     }
     let mut file = None;
     let mut run = false;
+    let mut evidence = false;
     let mut remote: Option<String> = None;
     let mut prompt = None;
     let mut advise = None;
@@ -1481,6 +1482,7 @@ pub(crate) fn ask(common: &mut Common, it: &mut It) -> Result<(Common, Cmd), Fai
             "--file" => file = Some(PathBuf::from(it.value("--file", U_ASK)?)),
             _ if eq(&arg, "--file").is_some() => file = eq(&arg, "--file").map(PathBuf::from),
             "--run" => run = true,
+            "--evidence" => evidence = true,
             "--prompt" => prompt = Some(it.value("--prompt", U_ASK)?),
             _ if eq(&arg, "--prompt").is_some() => prompt = eq(&arg, "--prompt").map(String::from),
             "--advise" => advise = Some(it.value("--advise", U_ASK)?),
@@ -1516,6 +1518,9 @@ pub(crate) fn ask(common: &mut Common, it: &mut It) -> Result<(Common, Cmd), Fai
     }
     if cwd.is_some() && !run {
         return Err(usage("--cwd needs --run", U_ASK));
+    }
+    if evidence && !run {
+        return Err(usage("--evidence needs --run", U_ASK));
     }
     if let Some(role) = prompt {
         let advise = advise.ok_or_else(|| usage("missing --advise", U_ASK))?;
@@ -1577,6 +1582,7 @@ pub(crate) fn ask(common: &mut Common, it: &mut It) -> Result<(Common, Cmd), Fai
             why,
             cwd,
             command: None,
+            evidence,
         },
     ))
 }

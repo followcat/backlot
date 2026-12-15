@@ -311,6 +311,8 @@ pub const LOOPING: &str = "looping";
 /// The informational `attention` reason raised when an audit task is
 /// abandoned or fails twice so accept completes without blocking.
 pub const SUPERVISION_SKIPPED: &str = "supervision skipped";
+/// Requirement-level live evidence run budget (`evidence_budget_per_req`) reached.
+pub const EVIDENCE_BUDGET_EXHAUSTED: &str = "evidence budget exhausted";
 
 /// The `attention` reason a coding actor raises after `2 * stall_limit_s`
 /// of active `Running` time with no work-area file or commit change (Rule B).
@@ -583,6 +585,41 @@ impl std::str::FromStr for EvidencePolicy {
             "vcs" => Ok(EvidencePolicy::Vcs),
             "artifact" => Ok(EvidencePolicy::Artifact),
             _ => Err("want none|vcs|artifact"),
+        }
+    }
+}
+
+/// Structured outcome of a recorded live evidence run (`evidence.run_recorded`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EvidenceOutcome {
+    Pass,
+    HarnessFault,
+    ExternalBlocked,
+    DomainFail,
+}
+
+impl std::fmt::Display for EvidenceOutcome {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            EvidenceOutcome::Pass => f.write_str("pass"),
+            EvidenceOutcome::HarnessFault => f.write_str("harness-fault"),
+            EvidenceOutcome::ExternalBlocked => f.write_str("external-blocked"),
+            EvidenceOutcome::DomainFail => f.write_str("domain-fail"),
+        }
+    }
+}
+
+impl std::str::FromStr for EvidenceOutcome {
+    type Err = &'static str;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        match s {
+            "pass" => Ok(EvidenceOutcome::Pass),
+            "harness-fault" | "harness_fault" => Ok(EvidenceOutcome::HarnessFault),
+            "external-blocked" | "external_blocked" => Ok(EvidenceOutcome::ExternalBlocked),
+            "domain-fail" | "domain_fail" => Ok(EvidenceOutcome::DomainFail),
+            _ => Err("want pass|harness-fault|external-blocked|domain-fail"),
         }
     }
 }
@@ -1446,6 +1483,33 @@ pub enum EventKind {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         evidence_paths: Vec<String>,
     },
+    /// Offline preflight check passed on a clean worktree pinned to `head_commit`.
+    #[serde(rename = "evidence.preflight_passed")]
+    EvidencePreflightPassed {
+        task: String,
+        check_name: String,
+        head_commit: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        log_path: Option<String>,
+    },
+    /// One consumed live evidence run attempt for `(task, requirement_version)`.
+    #[serde(rename = "evidence.run_recorded")]
+    EvidenceRunRecorded {
+        task: String,
+        requirement_version: u32,
+        run_id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        permit_id: Option<String>,
+        attempt: u32,
+        head_commit: String,
+        outcome: EvidenceOutcome,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        artifact_id: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        exit_code: Option<i32>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        note: Option<String>,
+    },
     /// `target` is the seq of the event being corrected; `set` holds
     /// the changed fields. The earlier event stays in the log.
     #[serde(rename = "correction")]
@@ -1566,6 +1630,8 @@ impl EventKind {
             EventKind::StudioPolicy { .. } => "studio.policy",
             EventKind::TaskPolicy { .. } => "task.policy",
             EventKind::DeliveryEvidence { .. } => "delivery.evidence",
+            EventKind::EvidencePreflightPassed { .. } => "evidence.preflight_passed",
+            EventKind::EvidenceRunRecorded { .. } => "evidence.run_recorded",
             EventKind::Correction { .. } => "correction",
             EventKind::Unknown { .. } => "unknown",
         }

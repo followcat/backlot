@@ -71,6 +71,12 @@ pub const KNOWN_EVENT_KINDS: &[&str] = &[
     "design.opened",
     "design.entry",
     "design.signed",
+    "artifact.frozen",
+    "studio.policy",
+    "task.policy",
+    "delivery.evidence",
+    "evidence.preflight_passed",
+    "evidence.run_recorded",
     "correction",
 ];
 

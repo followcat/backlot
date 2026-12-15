@@ -185,7 +185,6 @@ pub(crate) fn resolve_artifact<'a>(
 
 /// Verify that every required artifact id/name exists in the ledger and its
 /// on-disk file under `<studio>/artifacts/` matches the recorded SHA-256 and size.
-#[allow(dead_code)]
 pub(crate) fn verify_artifact_ids(
     dir: &Path,
     state: &StudioState,

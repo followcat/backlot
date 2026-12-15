@@ -182,7 +182,13 @@ pub fn check(state: &StudioState, new: &NewEvent) -> Result<(), Refusal> {
             {
                 Ok(())
             }
-            EventKind::DeliveryEvidence { task, .. } if task == own => Ok(()),
+            EventKind::DeliveryEvidence { task, .. }
+            | EventKind::EvidencePreflightPassed { task, .. }
+            | EventKind::EvidenceRunRecorded { task, .. }
+                if task == own =>
+            {
+                Ok(())
+            }
             EventKind::RoleProgress {
                 role: target, task, ..
             } if target == role && task.as_deref().is_none_or(|t| t == own) => Ok(()),
@@ -544,5 +550,8 @@ fn who_can(kind: &EventKind) -> &'static str {
             "the user, hollywood, or the stage"
         }
         EventKind::ArtifactFrozen { .. } => "a studio role, the user, or the stage",
+        EventKind::EvidencePreflightPassed { .. } | EventKind::EvidenceRunRecorded { .. } => {
+            "the task's actor, the director, the producer, the user, or the stage"
+        }
     }
 }

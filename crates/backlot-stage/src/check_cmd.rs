@@ -167,7 +167,40 @@ pub(crate) fn run(
             .map_err(|e| Fail::refused(format!("write check log {}: {e}", log_path.display())))?;
         rotate_logs(&log_dir, prefix, KEEP_LOGS)?;
 
-        blocks.push(if verbose {
+        let mut preflight_note = String::new();
+        if passed
+            && subset.is_empty()
+            && let Some(task_id) = backlot_model::state::actor_task(&role)
+            && state
+                .tasks
+                .get(task_id)
+                .and_then(|t| t.preflight_check.as_deref())
+                == Some(check.name.as_str())
+        {
+            match crate::evidence::worktree_clean_head(&work_area) {
+                Ok((true, head)) => {
+                    let short = &head[..head.len().min(12)];
+                    crate::evidence::record_preflight_pass(
+                        &dir,
+                        &caller,
+                        task_id,
+                        &check.name,
+                        &head,
+                        Some(log_path.display().to_string()),
+                    )?;
+                    preflight_note = format!("\npreflight pinned at {short}");
+                }
+                Ok((false, _)) => {
+                    preflight_note =
+                        "\npreflight NOT pinned: worktree has uncommitted changes (commit and re-run)".to_string();
+                }
+                Err(e) => {
+                    preflight_note = format!("\npreflight NOT pinned: {}", e.message());
+                }
+            }
+        }
+
+        let mut rendered_block = if verbose {
             format_verbose(
                 &check.name,
                 &status_label,
@@ -188,7 +221,11 @@ pub(crate) fn run(
                 expect_failed.as_deref(),
                 &raw_output,
             )
-        });
+        };
+        if !preflight_note.is_empty() {
+            rendered_block.push_str(&preflight_note);
+        }
+        blocks.push(rendered_block);
     }
 
     let separator = if verbose { "\n\n" } else { "\n" };

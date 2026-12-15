@@ -602,6 +602,7 @@ pub(crate) fn backlot_role_protocol_verb(
             "repo-note" => matches!(action.as_deref(), None | Some("show" | "list")),
             "design" => matches!(action.as_deref(), None | Some("show")),
             "artifact" => matches!(action.as_deref(), None | Some("list" | "path" | "verify")),
+            "evidence" => matches!(action.as_deref(), None | Some("status" | "check")),
             _ => false,
         };
         return allowed.then_some(verb);

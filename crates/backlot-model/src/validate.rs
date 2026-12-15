@@ -1053,6 +1053,78 @@ pub fn validate(state: &StudioState, new: &NewEvent) -> Result<(), Refusal> {
             }
             Ok(())
         }
+        EventKind::EvidencePreflightPassed {
+            task,
+            check_name,
+            head_commit,
+            ..
+        } => {
+            let cfg = require_studio(state)?;
+            require_task(state, task)?;
+            if check_name.trim().is_empty() || !cfg.checks.iter().any(|c| c.name == *check_name) {
+                return Err(Refusal::UnknownCheck {
+                    name: check_name.clone(),
+                });
+            }
+            if head_commit.len() < 7 || !head_commit.bytes().all(|b| b.is_ascii_hexdigit()) {
+                return Err(Refusal::EvidencePreflightRequired(format!(
+                    "invalid preflight head_commit '{head_commit}'"
+                )));
+            }
+            Ok(())
+        }
+        EventKind::EvidenceRunRecorded {
+            task,
+            requirement_version,
+            run_id,
+            attempt,
+            head_commit,
+            artifact_id,
+            ..
+        } => {
+            let cfg = require_studio(state)?;
+            let t = require_task(state, task)?;
+            if run_id.trim().is_empty() {
+                return Err(Refusal::InvalidOutward(
+                    "evidence run_id must not be empty".into(),
+                ));
+            }
+            if *attempt == 0 {
+                return Err(Refusal::InvalidOutward(
+                    "evidence run attempt must be >= 1".into(),
+                ));
+            }
+            if head_commit.len() < 7 || !head_commit.bytes().all(|b| b.is_ascii_hexdigit()) {
+                return Err(Refusal::InvalidOutward(format!(
+                    "invalid evidence head_commit '{head_commit}'"
+                )));
+            }
+            if let Some(art_id) = artifact_id
+                && !state.artifacts.contains_key(art_id)
+            {
+                return Err(Refusal::InvalidArtifact(format!(
+                    "evidence run artifact '{art_id}' is not frozen in this studio"
+                )));
+            }
+            if let Some(budget) = cfg.evidence_budget_per_req {
+                let used = state.evidence_runs_used(*requirement_version);
+                if used >= budget {
+                    return Err(Refusal::EvidenceBudgetExhausted {
+                        requirement_version: *requirement_version,
+                        used,
+                        budget,
+                    });
+                }
+            }
+            if let Some(check_name) = t.preflight_check.as_deref()
+                && !state.has_preflight_for_head(task, check_name, head_commit)
+            {
+                return Err(Refusal::EvidencePreflightRequired(format!(
+                    "task '{task}' requires clean HEAD-pinned preflight '{check_name}' at commit {head_commit} before recording an evidence run"
+                )));
+            }
+            Ok(())
+        }
         EventKind::StudioFinished { .. } => {
             require_studio(state)?;
             if state.finished.is_some() {

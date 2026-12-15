@@ -732,10 +732,22 @@ pub(crate) fn exec_event(
         }
     }
     if let Cmd::AskRun {
-        argv, cwd, command, ..
+        argv,
+        cwd,
+        command,
+        evidence,
+        ..
     } = &mut cmd
     {
         let state = load(&dir)?;
+        if *evidence {
+            let task_id = caller
+                .task
+                .clone()
+                .or_else(|| backlot_model::state::actor_task(&caller.role).map(str::to_string))
+                .ok_or_else(|| Fail::usage("--evidence requires --task (or an actor role)"))?;
+            crate::evidence::check_ready_for_evidence(&dir, &state, &task_id, &caller.role, true)?;
+        }
         let (cmd_text, eff_cwd) =
             commands::validate_ask_run(&dir, &state, &caller, env, cwd.as_deref(), argv)?;
         *cwd = Some(eff_cwd);

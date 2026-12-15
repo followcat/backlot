@@ -583,10 +583,25 @@ pub async fn execute_action(
             why,
             cwd,
             command: _,
+            evidence,
         } => {
             caller.task = request_task(role, None, env);
             let state = crate::cli::load(dir)?;
             let machine = state.studio.as_ref().and_then(|s| s.machine.clone());
+            if evidence && machine.is_none() {
+                let task_id = caller
+                    .task
+                    .clone()
+                    .or_else(|| backlot_model::state::actor_task(&caller.role).map(str::to_string))
+                    .ok_or_else(|| Fail::usage("--evidence requires --task (or an actor role)"))?;
+                crate::evidence::check_ready_for_evidence(
+                    dir,
+                    &state,
+                    &task_id,
+                    &caller.role,
+                    true,
+                )?;
+            }
             let (cmd_text, eff_cwd) = match machine {
                 Some(m) => {
                     let dir_in = dir.to_path_buf();
@@ -632,6 +647,7 @@ pub async fn execute_action(
                     why,
                     cwd: Some(eff_cwd),
                     command: Some(cmd_text),
+                    evidence,
                 },
             )
         }

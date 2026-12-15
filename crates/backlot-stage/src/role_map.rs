@@ -215,11 +215,13 @@ pub fn to_action(cmd: &Cmd, task: Option<String>) -> Result<RoleAction, Fail> {
             why,
             cwd,
             command,
+            evidence,
         } => RoleAction::AskRun {
             argv: argv.clone(),
             why: why.clone(),
             cwd: cwd.as_ref().map(|p| p.to_string_lossy().into_owned()),
             command: command.clone(),
+            evidence: *evidence,
         },
         Cmd::AskRemote { hosts, why } => RoleAction::AskRemote {
             hosts: hosts.clone(),

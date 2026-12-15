@@ -61,6 +61,7 @@ mod doc_dispatch_studio;
 pub(crate) mod doc_req;
 mod draft;
 mod driver;
+mod evidence;
 mod exchange_read;
 mod exec_bridge;
 mod follow_up_spawn;

@@ -118,6 +118,7 @@ pub(super) fn check_backlot(
         "repo-note" => check_repo_note(&args[1..], cwd, roots, home),
         "design" => check_design(&args[1..]),
         "artifact" => check_artifact(&args[1..]),
+        "evidence" => check_evidence(&args[1..]),
         _ => Err("backlot subcommand is not read-only"),
     }
 }
@@ -417,5 +418,52 @@ fn check_artifact(args: &[String]) -> Result<(), &'static str> {
             Ok(())
         }
         _ => Err("artifact subcommand is not read-only"),
+    }
+}
+
+/// `evidence status [--json] | check [--task <id>] [--json]`
+fn check_evidence(args: &[String]) -> Result<(), &'static str> {
+    if is_standalone_help(args) {
+        return Ok(());
+    }
+    let Some(sub) = args.first().map(String::as_str) else {
+        return Err("missing evidence subcommand");
+    };
+    let rest = &args[1..];
+    match sub {
+        "status" => {
+            if is_standalone_help(rest) {
+                return Ok(());
+            }
+            let mut p = Parser::new(rest);
+            while let Some(arg) = p.next() {
+                if arg != "--json" {
+                    return Err("evidence status accepts --json only");
+                }
+            }
+            Ok(())
+        }
+        "check" => {
+            if is_standalone_help(rest) {
+                return Ok(());
+            }
+            let mut p = Parser::new(rest);
+            while let Some(arg) = p.next() {
+                if arg == "--json" {
+                    continue;
+                }
+                if arg == "--task" {
+                    p.value("--task")?;
+                    continue;
+                }
+                if let Some(value) = attached(arg, "--task") {
+                    check_value(value)?;
+                    continue;
+                }
+                return Err("evidence check accepts --task and --json only");
+            }
+            Ok(())
+        }
+        _ => Err("evidence subcommand is not read-only"),
     }
 }

@@ -81,6 +81,27 @@ pub enum ArtifactCmd {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub enum EvidenceCmd {
+    Check {
+        json: bool,
+    },
+    Record {
+        run_id: String,
+        outcome: backlot_model::event::EvidenceOutcome,
+        permit_id: Option<String>,
+        attempt: Option<u32>,
+        artifact_id: Option<String>,
+        file: Option<PathBuf>,
+        exit_code: Option<i32>,
+        note: Option<String>,
+        json: bool,
+    },
+    Status {
+        json: bool,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PermitCmd {
     Grant {
         person: String,
@@ -196,6 +217,7 @@ pub enum Cmd {
         why: Option<String>,
         cwd: Option<PathBuf>,
         command: Option<String>,
+        evidence: bool,
     },
     AskRemote {
         hosts: Vec<String>,
@@ -536,6 +558,8 @@ pub enum Cmd {
     Card(CardCmd),
     /// `backlot design open|write|supplement|note|next|sign|show` — opening design discussion.
     Design(DesignCmd),
+    /// `backlot evidence check|record|status` — HEAD-pinned preflight and evidence budget accounting.
+    Evidence(EvidenceCmd),
     /// `backlot server run|start|stop|adopt|service` — single-server mode (B3).
     Server(ServerCmd),
 }
@@ -982,6 +1006,7 @@ pub fn parse(args: &[String]) -> Result<(Common, Cmd), Fail> {
         "repos" => args_studio::repos(&mut common, &mut it),
         "check-run" => crate::args_studio_check::check_run(&mut common, &mut it),
         "artifact" => crate::artifact::parse_args(&mut common, &mut it),
+        "evidence" => crate::evidence::parse_args(&mut common, &mut it),
         other => Err(usage(format!("unknown command '{other}'"), U_STATUS)),
     }
 }

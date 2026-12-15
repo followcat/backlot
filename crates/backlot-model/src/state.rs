@@ -150,6 +150,41 @@ pub struct ArtifactRecord {
     pub ts_ms: u64,
 }
 
+/// Offline preflight pass pinned to one clean `head_commit`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EvidencePreflightRecord {
+    pub task: String,
+    pub check_name: String,
+    pub head_commit: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub log_path: Option<String>,
+    pub by: String,
+    pub seq: u64,
+    pub ts_ms: u64,
+}
+
+/// One consumed live evidence run attempt recorded in `evidence.run_recorded`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EvidenceRunRecord {
+    pub task: String,
+    pub requirement_version: u32,
+    pub run_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub permit_id: Option<String>,
+    pub attempt: u32,
+    pub head_commit: String,
+    pub outcome: EvidenceOutcome,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub artifact_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exit_code: Option<i32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+    pub by: String,
+    pub seq: u64,
+    pub ts_ms: u64,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ReqRecord {
     pub version: u32,
@@ -1040,6 +1075,12 @@ pub struct StudioState {
     /// Frozen immutable studio artifacts (`artifact.frozen`), keyed by id.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub artifacts: BTreeMap<String, ArtifactRecord>,
+    /// Offline preflight passes pinned to clean `head_commit`s (`evidence.preflight_passed`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub evidence_preflights: Vec<EvidencePreflightRecord>,
+    /// Consumed live evidence runs (`evidence.run_recorded`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub evidence_runs: Vec<EvidenceRunRecord>,
     /// Every known event `seq` seen in this ledger, rebuilt on replay.
     #[serde(skip)]
     pub event_seqs: std::collections::BTreeSet<u64>,
@@ -1321,6 +1362,40 @@ impl StudioState {
             return Some(c.actor.clone());
         }
         self.roles.get(role).and_then(|r| r.actor.clone())
+    }
+
+    /// Number of recorded live evidence runs consumed under `requirement_version`.
+    pub fn evidence_runs_used(&self, requirement_version: u32) -> u32 {
+        self.evidence_runs
+            .iter()
+            .filter(|r| r.requirement_version == requirement_version)
+            .count() as u32
+    }
+
+    /// Remaining live evidence run budget for `requirement_version`, or `None` when unlimited.
+    pub fn evidence_budget_remaining(&self, requirement_version: u32) -> Option<u32> {
+        let cap = self.studio.as_ref()?.evidence_budget_per_req?;
+        Some(cap.saturating_sub(self.evidence_runs_used(requirement_version)))
+    }
+
+    /// Whether `requirement_version` has exhausted `evidence_budget_per_req`.
+    pub fn evidence_budget_exhausted(&self, requirement_version: u32) -> bool {
+        self.evidence_budget_remaining(requirement_version) == Some(0)
+    }
+
+    /// Whether `task` has a clean `HEAD`-pinned preflight pass for `(check_name, head_commit)`.
+    pub fn has_preflight_for_head(&self, task: &str, check_name: &str, head_commit: &str) -> bool {
+        self.evidence_preflights
+            .iter()
+            .any(|p| p.task == task && p.check_name == check_name && p.head_commit == head_commit)
+    }
+
+    /// Most recent recorded evidence run referencing `permit_id`.
+    pub fn latest_evidence_run_for_permit(&self, permit_id: &str) -> Option<&EvidenceRunRecord> {
+        self.evidence_runs
+            .iter()
+            .rev()
+            .find(|r| r.permit_id.as_deref() == Some(permit_id))
     }
 }
 
