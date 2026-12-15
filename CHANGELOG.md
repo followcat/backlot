@@ -10,6 +10,19 @@ records backlot's own releases; for the hc-tui releases selectively merged in
 
 ## Unreleased
 
+## 0.6.66 — 2026-12-15
+
+### Added
+
+- **Immutable studio artifact store & ephemeral-path acceptance lint**: `backlot artifact freeze|list|path|verify` freezes inputs and evidence into `<studio>/artifacts/` (`0444`, SHA-256 verified, `artifact.frozen`), and `task new` / `plan publish --kind acceptance` reject volatile paths (`work/t<N>/...`, `/tmp/...`, `roles/<role>/{scratch,tmp}/...`, `$ROLE_SCRATCH_DIR/...`) up front.
+- **Evidence no-delete guard & delivery persistence gate**: studio `protected_paths` (`studio.policy`) and per-task `--protect-path` / `--evidence-policy none|vcs|artifact` (`task.policy`, `delivery.evidence`) block destructive shell, git, and editor overwrites/deletes across `<studio>/artifacts/` and protected paths while keeping reads, appends, and new files allowed; `backlot deliver --evidence <path>...` verifies VCS tree membership or auto-freezes evidence artifacts.
+- **`HEAD`-pinned offline preflight & requirement-level evidence budget**: `backlot evidence check|record|status`, `backlot ask --run --evidence`, `evidence_budget_per_req`, and automatic `HEAD`-pinned `evidence.preflight_passed` recording on clean `backlot check-run <preflight>` runs; reaching the budget raises `evidence budget exhausted` (`needs you`) and blocks further live evidence runs until `req.version` advances.
+- **Counted shell permits & fix-gated retry**: `backlot approve` and `backlot permit grant --shell` accept `--uses <N>`, `--retry-after-fix` (with `--uses 2` on role shell permits), and `--evidence` (`permit.constraints`). Attempt 2 mechanically requires an attempt-1 `harness_fault` record, a newer clean git `HEAD`, and a fresh preflight pass on that `HEAD`; counted/gated permits never leak into static runner allowlists.
+
+### Fixed
+
+- **Guard permission-prompt noise & refusal guidance**: auto-allow `uv run --with <spec>` pins declared in `[[checks]]` across pi and non-pi hooks, strip benign read-only env prefixes (`GIT_OPTIONAL_LOCKS=0`, `PYTHONDONTWRITEBYTECODE=1`, etc.), allow verified studio role protocol commands (`backlot_role_protocol_verb`, `design show`) with strict redirection/cross-studio hardening, and include `git show`/`git diff`/`git log` guidance on `git path outside work area` refusals.
+
 ## 0.6.65 — 2026-12-15
 
 ### Fixed
