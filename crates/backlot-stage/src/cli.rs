@@ -896,8 +896,12 @@ pub(crate) fn exec_event(
             acceptance_file,
             depends_on,
             supervised,
+            protect_paths,
+            evidence_policy,
+            preflight_check,
+            required_artifacts,
         } => {
-            let events = commands::append_task_new(
+            let events = commands::append_task_new_with_policy(
                 &dir,
                 &caller,
                 title,
@@ -905,7 +909,25 @@ pub(crate) fn exec_event(
                 acceptance_file,
                 depends_on,
                 supervised,
+                commands::TaskPolicyInput {
+                    protect_paths,
+                    evidence_policy,
+                    preflight_check,
+                    required_artifacts,
+                },
             )?;
+            let lines: Vec<String> = events.iter().map(render::confirm).collect();
+            Some(lines.join("\n"))
+        }
+        Cmd::Deliver {
+            commits,
+            report,
+            checks,
+            usage,
+            evidence,
+        } => {
+            let events =
+                commands::append_deliver(&dir, &caller, commits, report, checks, usage, evidence)?;
             let lines: Vec<String> = events.iter().map(render::confirm).collect();
             Some(lines.join("\n"))
         }
@@ -951,6 +973,18 @@ pub(crate) fn exec_event(
         }
         other => {
             let is_finish = matches!(other, Cmd::StudioFinish { .. });
+            let studio_new_policy = if let Cmd::StudioNew {
+                cast_file: Some(ref cf),
+                ..
+            } = other
+            {
+                commands::read_cast(cf).ok().and_then(|c| {
+                    (!c.protected_paths.is_empty() || c.evidence_budget_per_req.is_some())
+                        .then_some((c.protected_paths, c.evidence_budget_per_req))
+                })
+            } else {
+                None
+            };
             let (built, mut guard) = match other {
                 c @ Cmd::StudioNew { .. } => commands::build_studio_new(&caller, c, env, base)?,
                 other => (commands::build(&caller, other, env, base)?, None),
@@ -963,6 +997,21 @@ pub(crate) fn exec_event(
                 }
                 Ok(pending)
             })?;
+            if let Some((protected_paths, evidence_budget_per_req)) = studio_new_policy {
+                let by = caller.by();
+                let _ = store::append(&dir, |_, _| {
+                    Ok::<_, Fail>(store::Pending {
+                        event: backlot_model::NewEvent::new(
+                            by.clone(),
+                            backlot_model::event::EventKind::StudioPolicy {
+                                protected_paths: protected_paths.clone(),
+                                evidence_budget_per_req,
+                            },
+                        ),
+                        files: Vec::new(),
+                    })
+                })?;
+            }
             if let Some(g) = guard.as_mut() {
                 g.commit();
             }

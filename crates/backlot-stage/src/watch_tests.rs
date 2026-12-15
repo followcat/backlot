@@ -49,6 +49,8 @@ fn studio(repo: &str) -> StudioState {
             check_timeout_s: None,
             verify_auto_allow: false,
             readonly_roots: Vec::new(),
+            protected_paths: Vec::new(),
+            evidence_budget_per_req: None,
             limits: Default::default(),
             max_actors: backlot_model::event::default_max_actors(),
             push: Default::default(),

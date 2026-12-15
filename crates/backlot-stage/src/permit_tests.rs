@@ -1832,6 +1832,8 @@ fn batch3_permit_dangling_symlinks_rules_screen_matches_and_cursor_spoofs() {
             check_timeout_s: None,
             verify_auto_allow: false,
             readonly_roots: Vec::new(),
+            protected_paths: Vec::new(),
+            evidence_budget_per_req: None,
             limits: Default::default(),
             max_actors: 4,
             push: Default::default(),

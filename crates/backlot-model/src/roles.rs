@@ -132,7 +132,10 @@ pub fn check(state: &StudioState, new: &NewEvent) -> Result<(), Refusal> {
     // Changing the studio's cast after creation is the person's alone:
     // a card's execution appends `studio.cast` under `by: user` too, so
     // no role terminal can change the roles, candidates or limits.
-    if let EventKind::StudioCast { .. } = &new.kind {
+    if matches!(
+        &new.kind,
+        EventKind::StudioCast { .. } | EventKind::StudioPolicy { .. }
+    ) {
         return if role == "user" {
             Ok(())
         } else {
@@ -179,6 +182,7 @@ pub fn check(state: &StudioState, new: &NewEvent) -> Result<(), Refusal> {
             {
                 Ok(())
             }
+            EventKind::DeliveryEvidence { task, .. } if task == own => Ok(()),
             EventKind::RoleProgress {
                 role: target, task, ..
             } if target == role && task.as_deref().is_none_or(|t| t == own) => Ok(()),
@@ -242,7 +246,10 @@ pub fn check(state: &StudioState, new: &NewEvent) -> Result<(), Refusal> {
     }
     // Task tiering is creation/casting metadata: the same people who
     // may create and cast a task, and never the stage automation.
-    if let EventKind::TaskTier { .. } = &new.kind {
+    if matches!(
+        &new.kind,
+        EventKind::TaskTier { .. } | EventKind::TaskPolicy { .. }
+    ) {
         return if matches!(role, "user" | "producer" | "director") {
             Ok(())
         } else {
@@ -291,8 +298,9 @@ pub fn check(state: &StudioState, new: &NewEvent) -> Result<(), Refusal> {
             Err(cannot(role, "the user"))
         };
     }
-    if let EventKind::TaskDelivered { task, .. } | EventKind::SupervisionVerdict { task, .. } =
-        &new.kind
+    if let EventKind::TaskDelivered { task, .. }
+    | EventKind::DeliveryEvidence { task, .. }
+    | EventKind::SupervisionVerdict { task, .. } = &new.kind
     {
         return may_deliver(state, role, task);
     }
@@ -442,6 +450,7 @@ fn who_can(kind: &EventKind) -> &'static str {
     match kind {
         EventKind::StudioCreated { .. }
         | EventKind::StudioCast { .. }
+        | EventKind::StudioPolicy { .. }
         | EventKind::StudioMemberAdded { .. }
         | EventKind::StudioConverted { .. }
         | EventKind::StudioDeleted { .. } => "the user",
@@ -474,15 +483,16 @@ fn who_can(kind: &EventKind) -> &'static str {
         EventKind::RoleRecast { .. } => "the user",
         EventKind::ReqVersion { .. } => "the producer or the user",
         EventKind::PlanPublished { .. } => "the writer",
-        EventKind::TaskDelivered { .. } | EventKind::SupervisionVerdict { .. } => {
-            "the task's current actor or the user"
-        }
+        EventKind::TaskDelivered { .. }
+        | EventKind::DeliveryEvidence { .. }
+        | EventKind::SupervisionVerdict { .. } => "the task's current actor or the user",
         EventKind::TaskState {
             state: TaskStateChange::Blocked,
             ..
         } => "the task's own actor or a person",
         EventKind::TaskCreated { .. }
         | EventKind::TaskTier { .. }
+        | EventKind::TaskPolicy { .. }
         | EventKind::TaskCast { .. }
         | EventKind::TaskState { .. }
         | EventKind::TaskReviewed { .. }

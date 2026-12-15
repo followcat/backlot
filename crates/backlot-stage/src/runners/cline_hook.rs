@@ -114,6 +114,22 @@ const EDITOR_BRANCH: &str = r#"if [ "$name" = editor ]; then
         */.git|*/.git/*|*/.cline|*/.cline/*|*/.pi|*/.pi/*|*/pi-agent|*/pi-agent/*|*/.omp|*/.omp/*|*/omp-agent|*/omp-agent/*|*/pi-guard.js|*/pi-hook.sh|*/omp-guard.js|*/omp-hook.sh|*/omp-config.yml) deny "$name" path "$path" ;;
     esac
     secret_path "$path" && deny "$name" path "$path"
+    if [ -n "${BACKLOT_ROLE:-}" ]; then
+        check_prot=0
+        case "/$ep" in
+            */artifacts|*/artifacts/*) check_prot=1 ;;
+        esac
+        [ -e "$path" ] && check_prot=1
+        if [ "$check_prot" = 1 ]; then
+            if bl=$(command -v backlot 2>/dev/null); then
+                out=$(printf '%s' "$input" | "$bl" hook pi --worktree "$worktree" 2>/dev/null)
+                case "$out" in
+                    *'"cancel":false'*) ;;
+                    *) deny "$name" path "$path" ;;
+                esac
+            fi
+        fi
+    fi
     allow "$name" path "$path"
 fi
 

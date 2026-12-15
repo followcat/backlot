@@ -415,6 +415,16 @@ fn fields(old: &CastSettings, new: &CastSettings) -> Vec<ValueRow> {
         list(&new.readonly_roots),
     );
     row(
+        "protected_paths",
+        list(&old.protected_paths),
+        list(&new.protected_paths),
+    );
+    let ev_budget = |s: &CastSettings| match s.evidence_budget_per_req {
+        Some(v) => v.to_string(),
+        None => "none".into(),
+    };
+    row("evidence_budget_per_req", ev_budget(old), ev_budget(new));
+    row(
         "max_actors",
         old.max_actors.to_string(),
         new.max_actors.to_string(),

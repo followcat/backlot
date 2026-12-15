@@ -872,6 +872,35 @@ pub fn confirm(event: &backlot_model::Event) -> String {
         EventKind::ReportSent { node, to, .. } => format!(" {node} → {to}"),
         EventKind::StudioDeleted { archive } => format!(" → {archive}"),
         EventKind::ArtifactFrozen { id, kind, file, .. } => format!(" {id} ({kind}) → {file}"),
+        EventKind::StudioPolicy {
+            protected_paths,
+            evidence_budget_per_req,
+        } => format!(
+            " protected={} budget={}",
+            protected_paths.len(),
+            evidence_budget_per_req
+                .map(|b| b.to_string())
+                .unwrap_or_else(|| "none".into())
+        ),
+        EventKind::TaskPolicy {
+            task,
+            protect_paths,
+            evidence_policy,
+            ..
+        } => format!(
+            " {task} protect={} evidence={evidence_policy}",
+            protect_paths.len()
+        ),
+        EventKind::DeliveryEvidence {
+            task,
+            delivery,
+            evidence_artifacts,
+            evidence_paths,
+        } => format!(
+            " {task} d{delivery} artifacts={} paths={}",
+            evidence_artifacts.len(),
+            evidence_paths.len()
+        ),
         EventKind::Correction { target, .. } => format!(" on event {target}"),
         EventKind::DesignOpened {
             version,

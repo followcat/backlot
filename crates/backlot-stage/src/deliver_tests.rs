@@ -419,6 +419,10 @@ fn task(id: &str) -> Task {
         supervision_events: Vec::new(),
         disputed_audits: Default::default(),
         audit_verdicts: Vec::new(),
+        protect_paths: Vec::new(),
+        evidence_policy: backlot_model::event::EvidencePolicy::None,
+        preflight_check: None,
+        required_artifacts: Vec::new(),
     }
 }
 
@@ -453,6 +457,8 @@ fn notices_are_owed_once_per_source_event() {
         usage: None,
         by: "actor-t1-c1".into(),
         candidate: Some("alice".into()),
+        evidence_artifacts: Vec::new(),
+        evidence_paths: Vec::new(),
         seq: 9,
         ts_ms: 0,
     });
@@ -569,6 +575,8 @@ fn a_producer_cast_routes_the_delivery_notice() {
         usage: None,
         by: "actor-t1-c1".into(),
         candidate: Some("alice".into()),
+        evidence_artifacts: Vec::new(),
+        evidence_paths: Vec::new(),
         seq: 9,
         ts_ms: 0,
     });

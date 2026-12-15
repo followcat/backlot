@@ -1520,6 +1520,8 @@ fn summary_exposes_current_requirement_file_when_present() {
         check_timeout_s: None,
         verify_auto_allow: false,
         readonly_roots: Vec::new(),
+        protected_paths: Vec::new(),
+        evidence_budget_per_req: None,
         limits: BTreeMap::new(),
         compaction: BTreeMap::new(),
         park_after_s: crate::park::default_park_after_s(),

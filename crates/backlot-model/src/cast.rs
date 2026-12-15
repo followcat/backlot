@@ -83,6 +83,12 @@ pub struct CastSettings {
     /// Optional external directories declared as read-only reference roots.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub readonly_roots: Vec<String>,
+    /// Optional repo-relative globs protected against agent deletion/overwrite.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub protected_paths: Vec<String>,
+    /// Optional per-requirement cap on live evidence runs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub evidence_budget_per_req: Option<u32>,
 }
 
 /// Minimum allowed value for `check_timeout_s` (1 second).
@@ -285,6 +291,8 @@ impl CastSettings {
             check_timeout_s: cfg.check_timeout_s,
             verify_auto_allow: cfg.verify_auto_allow,
             readonly_roots: cfg.readonly_roots.clone(),
+            protected_paths: cfg.protected_paths.clone(),
+            evidence_budget_per_req: cfg.evidence_budget_per_req,
         })
     }
 
@@ -329,6 +337,8 @@ impl CastSettings {
             && self.check_timeout_s == other.check_timeout_s
             && self.verify_auto_allow == other.verify_auto_allow
             && self.readonly_roots == other.readonly_roots
+            && self.protected_paths == other.protected_paths
+            && self.evidence_budget_per_req == other.evidence_budget_per_req
     }
 
     /// The `studio.cast` event that records these settings, with the
@@ -422,6 +432,7 @@ pub fn check_runnable(state: &StudioState, new: &CastSettings) -> Result<(), Ref
         });
     }
     validate_readonly_roots(&new.readonly_roots)?;
+    crate::protected_paths::validate_protected_paths(&new.protected_paths)?;
     // A studio with no actor slot can never cast: the cap is a real
     // number like every other cast value.
     if new.max_actors < 1 {

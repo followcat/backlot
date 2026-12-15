@@ -47,6 +47,7 @@ pub mod metrics;
 pub mod park;
 pub mod permit;
 pub mod progress;
+pub mod protected_paths;
 pub mod push_policy;
 pub mod recast;
 pub mod records;

@@ -221,6 +221,14 @@ pub(crate) fn role_guard_info(
         .collect();
     let readonly_roots =
         crate::guard::sanitize_readonly_roots(&studio.readonly_roots, resolved_dir.as_deref(), env);
+    let mut protected_set: std::collections::BTreeSet<String> =
+        studio.protected_paths.iter().cloned().collect();
+    for t in state.tasks.values() {
+        if !t.status.is_terminal() {
+            protected_set.extend(t.protect_paths.iter().cloned());
+        }
+    }
+    let protected_paths: Vec<String> = protected_set.into_iter().collect();
     let remote_role_key = backlot_model::permit::resolve_role_key(state, role);
     let remote_hosts = remote_role_key
         .as_deref()
@@ -243,6 +251,7 @@ pub(crate) fn role_guard_info(
         pending_supervision_tasks,
         permit_roots,
         readonly_roots,
+        protected_paths,
         verify_auto_allow: studio.verify_auto_allow,
         snapshot_error: None,
         remote_role_key,

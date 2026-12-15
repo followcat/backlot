@@ -766,6 +766,7 @@ async fn deliver(
             report,
             checks,
             usage,
+            evidence: Vec::new(),
         },
         env,
         &stage.base,

@@ -118,6 +118,8 @@ pub(crate) fn read_preserving(
         check_timeout_s: file.check_timeout_s,
         verify_auto_allow: file.verify_auto_allow,
         readonly_roots: file.readonly_roots,
+        protected_paths: file.protected_paths,
+        evidence_budget_per_req: file.evidence_budget_per_req,
     })
 }
 
@@ -224,17 +226,36 @@ pub(crate) fn record(
     let checked = base.to_path_buf();
     let env_vars = env.vars.clone();
     let removing_supervisor = old.roles.supervisor.is_some() && next.roles.supervisor.is_none();
-    let event = store::append(dir, |state, _| {
+    let policy_changed = old.protected_paths != next.protected_paths
+        || old.evidence_budget_per_req != next.evidence_budget_per_req;
+    let events = store::append_many(dir, |state, _| {
         let env = Env {
             vars: env_vars.clone(),
         };
         check_runnable(&checked, &env, state, &next)?;
-        Ok(store::Pending {
+        let mut out = vec![store::Pending {
             event: backlot_model::NewEvent::new(by.clone(), next.event_kind(card.clone())),
             files: Vec::new(),
-        })
+        }];
+        if policy_changed {
+            out.push(store::Pending {
+                event: backlot_model::NewEvent::new(
+                    by.clone(),
+                    backlot_model::event::EventKind::StudioPolicy {
+                        protected_paths: next.protected_paths.clone(),
+                        evidence_budget_per_req: next.evidence_budget_per_req,
+                    },
+                ),
+                files: Vec::new(),
+            });
+        }
+        Ok(out)
     })
     .map_err(crate::cli::Fail::from)?;
+    let event = events
+        .into_iter()
+        .next()
+        .ok_or_else(|| crate::cli::Fail::refused("missing studio.cast event"))?;
     if removing_supervisor {
         // Removal closes every consult still owed. The closure is
         // itself a source-linked `consult-answer`, so the wanted set

@@ -86,6 +86,10 @@ fn state_with_task() -> StudioState {
             supervision_events: Vec::new(),
             disputed_audits: Default::default(),
             audit_verdicts: Vec::new(),
+            protect_paths: Vec::new(),
+            evidence_policy: backlot_model::event::EvidencePolicy::None,
+            preflight_check: None,
+            required_artifacts: Vec::new(),
         },
     );
     state
@@ -117,6 +121,8 @@ fn studio_config(checks: Vec<CheckDecl>) -> StudioConfig {
         check_timeout_s: None,
         verify_auto_allow: false,
         readonly_roots: Vec::new(),
+        protected_paths: Vec::new(),
+        evidence_budget_per_req: None,
         limits: BTreeMap::new(),
         max_actors: backlot_model::event::default_max_actors(),
         push: Default::default(),

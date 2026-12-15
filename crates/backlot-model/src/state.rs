@@ -77,6 +77,12 @@ pub struct StudioConfig {
     /// Optional external directories declared as read-only reference roots.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub readonly_roots: Vec<String>,
+    /// Optional repo-relative globs protected against agent deletion/overwrite.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub protected_paths: Vec<String>,
+    /// Optional per-requirement cap on live evidence runs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub evidence_budget_per_req: Option<u32>,
     /// The machine the studio's roles run on (B4). `None` — the default
     /// and every ledger written before B4 — is the hub. A named machine
     /// launches its role terminals there and addresses them
@@ -201,6 +207,12 @@ pub struct DeliveryRecord {
     pub by: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub candidate: Option<String>,
+    /// Frozen artifact ids persisted with this delivery (`delivery.evidence`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub evidence_artifacts: Vec<String>,
+    /// Evidence paths verified/persisted with this delivery (`delivery.evidence`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub evidence_paths: Vec<String>,
     pub seq: u64,
     pub ts_ms: u64,
 }
@@ -441,6 +453,18 @@ pub struct Task {
     /// Delivered verdicts recorded when this task is a supervision audit task.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub audit_verdicts: Vec<AuditReportRecord>,
+    /// Per-task repo-relative globs protected against agent deletion/overwrite.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub protect_paths: Vec<String>,
+    /// Delivery evidence persistence gate (`none`, `vcs`, or `artifact`).
+    #[serde(default, skip_serializing_if = "EvidencePolicy::is_none")]
+    pub evidence_policy: EvidencePolicy,
+    /// Optional declared check name that must pass on clean `HEAD` before evidence runs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preflight_check: Option<String>,
+    /// Frozen studio artifact ids/names required before evidence runs.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub required_artifacts: Vec<String>,
 }
 
 impl Task {

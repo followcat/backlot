@@ -275,6 +275,15 @@ pub fn validate(state: &StudioState, new: &NewEvent) -> Result<(), Refusal> {
                     check_timeout_s: *check_timeout_s,
                     verify_auto_allow: *verify_auto_allow,
                     readonly_roots: readonly_roots.clone(),
+                    protected_paths: state
+                        .studio
+                        .as_ref()
+                        .map(|s| s.protected_paths.clone())
+                        .unwrap_or_default(),
+                    evidence_budget_per_req: state
+                        .studio
+                        .as_ref()
+                        .and_then(|s| s.evidence_budget_per_req),
                 },
             )
         }
@@ -973,6 +982,74 @@ pub fn validate(state: &StudioState, new: &NewEvent) -> Result<(), Refusal> {
                 && !state.tasks.contains_key(t)
             {
                 return Err(Refusal::NoTask(t.clone()));
+            }
+            Ok(())
+        }
+        EventKind::StudioPolicy {
+            protected_paths,
+            evidence_budget_per_req,
+        } => {
+            require_studio(state)?;
+            crate::protected_paths::validate_protected_paths(protected_paths)?;
+            if *evidence_budget_per_req == Some(0) {
+                return Err(Refusal::InvalidOutward(
+                    "evidence_budget_per_req must be >= 1 when set".into(),
+                ));
+            }
+            Ok(())
+        }
+        EventKind::TaskPolicy {
+            task,
+            protect_paths,
+            preflight_check,
+            required_artifacts,
+            ..
+        } => {
+            let cfg = require_studio(state)?;
+            require_task(state, task)?;
+            crate::protected_paths::validate_protected_paths(protect_paths)?;
+            if let Some(check_name) = preflight_check {
+                if check_name.trim().is_empty() || !cfg.checks.iter().any(|c| c.name == *check_name)
+                {
+                    return Err(Refusal::UnknownCheck {
+                        name: check_name.clone(),
+                    });
+                }
+            }
+            for art in required_artifacts {
+                let exists = state.artifacts.contains_key(art)
+                    || state
+                        .artifacts
+                        .values()
+                        .any(|a| a.name.as_deref() == Some(art.as_str()));
+                if !exists {
+                    return Err(Refusal::InvalidArtifact(format!(
+                        "required artifact '{art}' is not frozen in this studio"
+                    )));
+                }
+            }
+            Ok(())
+        }
+        EventKind::DeliveryEvidence {
+            task,
+            delivery,
+            evidence_artifacts,
+            ..
+        } => {
+            require_studio(state)?;
+            let t = require_task(state, task)?;
+            if !t.deliveries.iter().any(|d| d.n == *delivery) {
+                return Err(Refusal::NoDelivery {
+                    task: task.clone(),
+                    delivery: *delivery,
+                });
+            }
+            for id in evidence_artifacts {
+                if !state.artifacts.contains_key(id) {
+                    return Err(Refusal::InvalidArtifact(format!(
+                        "delivery evidence artifact '{id}' is not frozen in this studio"
+                    )));
+                }
             }
             Ok(())
         }

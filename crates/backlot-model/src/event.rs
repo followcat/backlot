@@ -548,6 +548,45 @@ impl std::fmt::Display for ArtifactKind {
     }
 }
 
+/// Persistence requirement for delivery evidence (`--evidence-policy`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EvidencePolicy {
+    #[default]
+    None,
+    Vcs,
+    Artifact,
+}
+
+impl EvidencePolicy {
+    pub fn is_none(&self) -> bool {
+        *self == EvidencePolicy::None
+    }
+}
+
+impl std::fmt::Display for EvidencePolicy {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            EvidencePolicy::None => f.write_str("none"),
+            EvidencePolicy::Vcs => f.write_str("vcs"),
+            EvidencePolicy::Artifact => f.write_str("artifact"),
+        }
+    }
+}
+
+impl std::str::FromStr for EvidencePolicy {
+    type Err = &'static str;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        match s {
+            "none" => Ok(EvidencePolicy::None),
+            "vcs" => Ok(EvidencePolicy::Vcs),
+            "artifact" => Ok(EvidencePolicy::Artifact),
+            _ => Err("want none|vcs|artifact"),
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind")]
 pub enum EventKind {
@@ -1375,6 +1414,38 @@ pub enum EventKind {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         note: Option<String>,
     },
+    /// Studio-wide evidence protection paths and per-requirement evidence run budget.
+    #[serde(rename = "studio.policy")]
+    StudioPolicy {
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        protected_paths: Vec<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        evidence_budget_per_req: Option<u32>,
+    },
+    /// Per-task evidence protection paths, delivery persistence policy,
+    /// preflight check binding, and required frozen input artifacts.
+    #[serde(rename = "task.policy")]
+    TaskPolicy {
+        task: String,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        protect_paths: Vec<String>,
+        #[serde(default, skip_serializing_if = "EvidencePolicy::is_none")]
+        evidence_policy: EvidencePolicy,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        preflight_check: Option<String>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        required_artifacts: Vec<String>,
+    },
+    /// Evidence artifacts / VCS paths persisted alongside a delivery.
+    #[serde(rename = "delivery.evidence")]
+    DeliveryEvidence {
+        task: String,
+        delivery: u32,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        evidence_artifacts: Vec<String>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        evidence_paths: Vec<String>,
+    },
     /// `target` is the seq of the event being corrected; `set` holds
     /// the changed fields. The earlier event stays in the log.
     #[serde(rename = "correction")]
@@ -1492,6 +1563,9 @@ impl EventKind {
             EventKind::StudioParked { .. } => "studio.parked",
             EventKind::StudioUnparked { .. } => "studio.unparked",
             EventKind::ArtifactFrozen { .. } => "artifact.frozen",
+            EventKind::StudioPolicy { .. } => "studio.policy",
+            EventKind::TaskPolicy { .. } => "task.policy",
+            EventKind::DeliveryEvidence { .. } => "delivery.evidence",
             EventKind::Correction { .. } => "correction",
             EventKind::Unknown { .. } => "unknown",
         }

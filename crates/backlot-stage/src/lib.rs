@@ -194,6 +194,7 @@ mod proc_guard_detach_tests;
 #[cfg(test)]
 mod proc_guard_tests;
 mod producer_inbox;
+mod protected_guard;
 mod prompts;
 mod prune;
 mod prune_paths;

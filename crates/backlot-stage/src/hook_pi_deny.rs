@@ -73,10 +73,31 @@ pub(crate) fn check_hard_deny_in_cwd(
     work_area: Option<&Path>,
     state_dir: Option<&Path>,
 ) -> Result<(), &'static str> {
+    check_hard_deny_in_cwd_with_protected(cmd, role, eff_cwd, work_area, state_dir, &[])
+}
+
+/// Fail-closed hard-deny classifier with explicit `protected_paths` globs
+/// enforced alongside studio-state and frozen-artifact immutability.
+pub(crate) fn check_hard_deny_in_cwd_with_protected(
+    cmd: &str,
+    role: &str,
+    eff_cwd: Option<&Path>,
+    work_area: Option<&Path>,
+    state_dir: Option<&Path>,
+    protected_paths: &[String],
+) -> Result<(), &'static str> {
     let home = std::env::var_os("HOME")
         .filter(|h| !h.is_empty())
         .map(std::path::PathBuf::from);
-    check_hard_deny_inner(cmd, role, eff_cwd, work_area, state_dir, home.as_deref())
+    check_hard_deny_inner(
+        cmd,
+        role,
+        eff_cwd,
+        work_area,
+        state_dir,
+        home.as_deref(),
+        protected_paths,
+    )
 }
 
 #[cfg(test)]
@@ -87,7 +108,7 @@ pub(crate) fn check_hard_deny_with_home(
     state_dir: Option<&Path>,
     home: Option<&Path>,
 ) -> Result<(), &'static str> {
-    check_hard_deny_inner(cmd, role, work_area, work_area, state_dir, home)
+    check_hard_deny_inner(cmd, role, work_area, work_area, state_dir, home, &[])
 }
 
 fn check_hard_deny_inner(
@@ -97,6 +118,7 @@ fn check_hard_deny_inner(
     work_area: Option<&Path>,
     state_dir: Option<&Path>,
     home: Option<&Path>,
+    protected_paths: &[String],
 ) -> Result<(), &'static str> {
     if cmd.contains('\0') {
         return Err("command contains NUL byte");
@@ -111,6 +133,7 @@ fn check_hard_deny_inner(
         canon_state: cs.as_deref(),
         home,
         role_vars_stable: role_vars_stable(cmd),
+        protected_paths,
     };
     let cwds = TrackedCwd::from_initial(eff_cwd.or(work_area));
     check_cmd(cmd, 0, &ctx, true, &cwds)
@@ -138,6 +161,7 @@ fn check_cmd(
         canon_state: ctx.canon_state,
         home: ctx.home,
         role_vars_stable: ctx.role_vars_stable && role_vars_stable(cmd),
+        protected_paths: ctx.protected_paths,
     };
     let ctx = &child_ctx;
     let preprocessed = preprocess_redirs(cmd).map_err(|e| {
@@ -440,6 +464,28 @@ fn check_segment(
         } else {
             check_token_paths(tok, ctx, cwds)?;
         }
+    }
+    {
+        let resolved_cwds: Vec<PathBuf> = match cwds {
+            TrackedCwd::Known(dirs) => dirs.clone(),
+            TrackedCwd::Ambient => ctx
+                .work_area
+                .map(|w| vec![w.to_path_buf()])
+                .or_else(|| std::env::current_dir().ok().map(|d| vec![d]))
+                .unwrap_or_default(),
+            TrackedCwd::Unknown => ctx
+                .work_area
+                .map(|w| vec![w.to_path_buf()])
+                .unwrap_or_default(),
+        };
+        crate::protected_guard::check_protected_command_segment(
+            seg,
+            raw,
+            &resolved_cwds,
+            ctx.work_area,
+            ctx.state_dir,
+            ctx.protected_paths,
+        )?;
     }
     let (cmd, here_strings, cmd_subst, cmd_plain, _) =
         strip_segment_redirs_with_subst(seg, subst, plain, raw)?;

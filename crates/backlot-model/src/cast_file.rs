@@ -30,6 +30,12 @@ pub fn to_toml(s: &CastSettings) -> String {
     if !s.readonly_roots.is_empty() {
         let _ = writeln!(out, "readonly_roots = {}", array(&s.readonly_roots));
     }
+    if !s.protected_paths.is_empty() {
+        let _ = writeln!(out, "protected_paths = {}", array(&s.protected_paths));
+    }
+    if let Some(budget) = s.evidence_budget_per_req {
+        let _ = writeln!(out, "evidence_budget_per_req = {budget}");
+    }
     if !s.check_env.is_empty() {
         let _ = writeln!(out, "check_env = {}", array(&s.check_env));
     }

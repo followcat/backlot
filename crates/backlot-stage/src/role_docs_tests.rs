@@ -255,6 +255,7 @@ async fn a_role_token_deliver_posts_one_request_and_the_hub_appends_via_doc() {
         report,
         checks: Vec::new(),
         usage: None,
+        evidence: Vec::new(),
     };
     let action = to_action(&cmd, None).unwrap();
 
@@ -505,6 +506,7 @@ fn a_body_over_256k_is_refused_on_the_role_side_and_no_document_is_written() {
         report,
         checks: Vec::new(),
         usage: None,
+        evidence: Vec::new(),
     };
     let err = to_action(&cmd, None).unwrap_err();
     assert!(
@@ -656,6 +658,7 @@ async fn the_token_never_appears_in_the_ledger_or_any_document() {
             report,
             checks: Vec::new(),
             usage: None,
+            evidence: Vec::new(),
         },
         None,
     )
@@ -1800,6 +1803,7 @@ async fn role_docs_is_0600_and_neither_token_nor_k_leaks_anywhere() {
             report,
             checks: Vec::new(),
             usage: None,
+            evidence: Vec::new(),
         },
         None,
     )

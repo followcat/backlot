@@ -190,6 +190,7 @@ fn sample_info(role: &str, role_verified: bool, checks: Vec<&str>) -> StudioGuar
         pending_supervision_tasks: BTreeSet::new(),
         permit_roots: Vec::new(),
         readonly_roots: Vec::new(),
+        protected_paths: Vec::new(),
         verify_auto_allow: false,
         snapshot_error: None,
         remote_role_key: None,

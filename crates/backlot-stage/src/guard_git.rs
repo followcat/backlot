@@ -34,6 +34,7 @@ pub(crate) struct GitContext<'a> {
     pub pending_supervision_tasks: Option<&'a std::collections::BTreeSet<String>>,
     pub permit_roots: &'a [PathBuf],
     pub readonly_roots: &'a [PathBuf],
+    pub protected_paths: &'a [String],
     pub snapshot_error: Option<&'a str>,
     pub remote_role_key: Option<&'a str>,
     pub remote_hosts: std::collections::BTreeSet<String>,
@@ -56,6 +57,7 @@ impl<'a> GitContext<'a> {
             pending_supervision_tasks: None,
             permit_roots: &[],
             readonly_roots: &[],
+            protected_paths: &[],
             snapshot_error: None,
             remote_role_key: None,
             remote_hosts: std::collections::BTreeSet::new(),
@@ -83,6 +85,7 @@ impl<'a> GitContext<'a> {
             pending_supervision_tasks: Some(&info.pending_supervision_tasks),
             permit_roots: &info.permit_roots,
             readonly_roots: &info.readonly_roots,
+            protected_paths: &info.protected_paths,
             snapshot_error: info.snapshot_error.as_deref(),
             remote_role_key: info.remote_role_key.as_deref(),
             remote_hosts: info.remote_hosts.clone(),
@@ -1289,6 +1292,22 @@ pub(crate) fn classify_git(
         let Some(sub) = parsed.subcmd.clone() else {
             return (GuardVerdict::Allow, with_git_prefix(&cur_args), eff);
         };
+        if let Err(rule) = crate::protected_guard::check_git_protected_args(
+            &sub,
+            &parsed.sub_args,
+            &eff,
+            ctx.work_area,
+            ctx.protected_paths,
+        ) {
+            return (
+                GuardVerdict::Refuse {
+                    command: raw_cmd,
+                    rule: with_alias(rule.into(), via_alias.as_deref()),
+                },
+                with_git_prefix(&cur_args),
+                eff,
+            );
+        }
         if sub == "push" {
             if let Some(err) = ctx.snapshot_error {
                 return (

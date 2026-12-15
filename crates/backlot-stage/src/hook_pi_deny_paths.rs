@@ -17,6 +17,7 @@ pub(super) struct DenyCtx<'a> {
     /// shell expand a different path than this check, so expansion is
     /// then refused and the write stays denied (fail-closed).
     pub role_vars_stable: bool,
+    pub protected_paths: &'a [String],
 }
 
 #[derive(Clone, Debug)]

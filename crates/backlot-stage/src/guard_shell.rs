@@ -224,10 +224,24 @@ fn classify_line_depth_state(
                 })
                 .or(Some("role"));
             let noise = skip_prefix_noise(&cmd, &cmd_subst, &cmd_raw);
-            if let Some(rule) =
-                crate::proc_guard::check_segment_self_approval(&cmd[noise..], role)
+            if let Some(rule) = crate::proc_guard::check_segment_self_approval(&cmd[noise..], role)
             {
                 return refuse_seg(seg, &rule, &eff_cwd);
+            }
+        }
+        {
+            let state_dir = ctx
+                .role_dir
+                .and_then(|rd| rd.parent().and_then(|p| p.parent()));
+            if let Err(rule) = crate::protected_guard::check_protected_command_segment(
+                seg,
+                raw,
+                std::slice::from_ref(&eff_cwd),
+                ctx.work_area,
+                state_dir,
+                ctx.protected_paths,
+            ) {
+                return refuse_seg(seg, rule, &eff_cwd);
             }
         }
         if let Some(code) = interpreter_code(&cmd, &cmd_subst, &cmd_raw)

@@ -110,6 +110,9 @@ pub struct GuardSnapshot {
     /// Declared external directories allowed for read-only access only.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub readonly_roots: Vec<String>,
+    /// Repo-relative globs protected against agent deletion/overwrite.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub protected_paths: Vec<String>,
 }
 
 impl GuardSnapshot {
@@ -230,6 +233,14 @@ impl GuardSnapshot {
         shell_permits.sort();
         shell_permits.dedup();
 
+        let mut protected_set: BTreeSet<String> = cfg.protected_paths.iter().cloned().collect();
+        for t in state.tasks.values() {
+            if !t.status.is_terminal() {
+                protected_set.extend(t.protect_paths.iter().cloned());
+            }
+        }
+        let protected_paths: Vec<String> = protected_set.into_iter().collect();
+
         Some(Self {
             schema: GUARD_SNAPSHOT_SCHEMA,
             seq: state.last_seq,
@@ -250,6 +261,7 @@ impl GuardSnapshot {
             declared_checks,
             verify_auto_allow: cfg.verify_auto_allow,
             readonly_roots: cfg.readonly_roots.clone(),
+            protected_paths,
         })
     }
 
@@ -273,6 +285,7 @@ impl GuardSnapshot {
             && self.declared_checks == other.declared_checks
             && self.verify_auto_allow == other.verify_auto_allow
             && self.readonly_roots == other.readonly_roots
+            && self.protected_paths == other.protected_paths
     }
 
     /// Validate schema, studio identity and ledger `seq`.
@@ -314,6 +327,9 @@ impl GuardSnapshot {
         }
         if let Err(e) = crate::cast::validate_readonly_roots(&self.readonly_roots) {
             return Err(format!("guard snapshot has invalid readonly_roots: {e}"));
+        }
+        if let Err(e) = crate::protected_paths::validate_protected_paths(&self.protected_paths) {
+            return Err(format!("guard snapshot has invalid protected_paths: {e}"));
         }
         Ok(())
     }

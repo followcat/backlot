@@ -16,6 +16,10 @@ pub(crate) fn task_new(common: &mut Common, it: &mut It) -> Result<(Common, Cmd)
     let mut acceptance = None;
     let mut deps = Vec::new();
     let mut supervised = false;
+    let mut protect_paths = Vec::new();
+    let mut evidence_policy = backlot_model::event::EvidencePolicy::None;
+    let mut preflight_check = None;
+    let mut required_artifacts = Vec::new();
     while let Some(arg) = it.next() {
         if arg == "-h" || arg == "--help" {
             return Ok((std::mem::take(common), Cmd::Help(U_TASK)));
@@ -39,6 +43,38 @@ pub(crate) fn task_new(common: &mut Common, it: &mut It) -> Result<(Common, Cmd)
                 deps.push(eq(&arg, "--depends-on").unwrap().to_string())
             }
             "--supervised" => supervised = true,
+            "--protect-path" => protect_paths.push(it.value("--protect-path", U_TASK)?),
+            _ if eq(&arg, "--protect-path").is_some() => {
+                protect_paths.push(eq(&arg, "--protect-path").unwrap().to_string())
+            }
+            "--evidence-policy" => {
+                let raw = it.value("--evidence-policy", U_TASK)?;
+                evidence_policy = raw.parse().map_err(|_| {
+                    usage(
+                        format!("bad --evidence-policy '{raw}', want none|vcs|artifact"),
+                        U_TASK,
+                    )
+                })?;
+            }
+            _ if eq(&arg, "--evidence-policy").is_some() => {
+                let raw = eq(&arg, "--evidence-policy").unwrap();
+                evidence_policy = raw.parse().map_err(|_| {
+                    usage(
+                        format!("bad --evidence-policy '{raw}', want none|vcs|artifact"),
+                        U_TASK,
+                    )
+                })?;
+            }
+            "--preflight" => preflight_check = Some(it.value("--preflight", U_TASK)?),
+            _ if eq(&arg, "--preflight").is_some() => {
+                preflight_check = eq(&arg, "--preflight").map(String::from)
+            }
+            "--require-artifact" => {
+                required_artifacts.push(it.value("--require-artifact", U_TASK)?)
+            }
+            _ if eq(&arg, "--require-artifact").is_some() => {
+                required_artifacts.push(eq(&arg, "--require-artifact").unwrap().to_string())
+            }
             "--readonly" => {
                 return Err(usage(
                     "--readonly is set when casting: backlot cast … --readonly (task new --kind audit makes the audit task)",
@@ -63,6 +99,10 @@ pub(crate) fn task_new(common: &mut Common, it: &mut It) -> Result<(Common, Cmd)
                 .ok_or_else(|| usage("missing --acceptance-file", U_TASK))?,
             depends_on: deps,
             supervised,
+            protect_paths,
+            evidence_policy,
+            preflight_check,
+            required_artifacts,
         },
     ))
 }
@@ -496,6 +536,7 @@ pub(crate) fn deliver(common: &mut Common, it: &mut It) -> Result<(Common, Cmd),
     let mut report = None;
     let mut checks = Vec::new();
     let mut use_report = backlot_model::event::Usage::default();
+    let mut evidence = Vec::new();
     while let Some(arg) = it.next() {
         if arg == "-h" || arg == "--help" {
             return Ok((std::mem::take(common), Cmd::Help(U_DELIVER)));
@@ -513,6 +554,10 @@ pub(crate) fn deliver(common: &mut Common, it: &mut It) -> Result<(Common, Cmd),
             "--check" => checks.push(parse_check(&it.value("--check", U_DELIVER)?, U_DELIVER)?),
             _ if eq(&arg, "--check").is_some() => {
                 checks.push(parse_check(eq(&arg, "--check").unwrap(), U_DELIVER)?)
+            }
+            "--evidence" => evidence.push(PathBuf::from(it.value("--evidence", U_DELIVER)?)),
+            _ if eq(&arg, "--evidence").is_some() => {
+                evidence.push(PathBuf::from(eq(&arg, "--evidence").unwrap()))
             }
             _ if usage_flag(it, &arg, "--tokens-in", &mut use_report.input_tokens)? => {}
             _ if usage_flag(it, &arg, "--tokens-out", &mut use_report.output_tokens)? => {}
@@ -533,6 +578,7 @@ pub(crate) fn deliver(common: &mut Common, it: &mut It) -> Result<(Common, Cmd),
             report: report.ok_or_else(|| usage("missing --report", U_DELIVER))?,
             checks,
             usage: (!use_report.is_empty()).then_some(use_report),
+            evidence,
         },
     ))
 }

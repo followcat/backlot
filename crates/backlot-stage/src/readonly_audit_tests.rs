@@ -385,6 +385,8 @@ fn mk_task(id: &str, kind: &str, acc: &str, actor: ActorIdentity, report: Option
                 usage: None,
                 by: "actor-t1-c1".into(),
                 candidate: Some("a".into()),
+                evidence_artifacts: Vec::new(),
+                evidence_paths: Vec::new(),
                 ts_ms: 2,
             })
             .into_iter()
@@ -408,6 +410,10 @@ fn mk_task(id: &str, kind: &str, acc: &str, actor: ActorIdentity, report: Option
         supervision_events: Vec::new(),
         disputed_audits: Default::default(),
         audit_verdicts: Vec::new(),
+        protect_paths: Vec::new(),
+        evidence_policy: backlot_model::event::EvidencePolicy::None,
+        preflight_check: None,
+        required_artifacts: Vec::new(),
     }
 }
 
@@ -441,6 +447,8 @@ fn audit_start_prompt_clean_context_and_role_instructions() {
             check_timeout_s: None,
             verify_auto_allow: false,
             readonly_roots: Vec::new(),
+            protected_paths: Vec::new(),
+            evidence_budget_per_req: None,
             limits: BTreeMap::new(),
             max_actors: 4,
             push: Default::default(),

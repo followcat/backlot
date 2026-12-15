@@ -994,6 +994,8 @@ fn machine_actor_allows_worktree_writes_and_readonly_roots_while_keeping_ext_ro_
                     ext_ro.to_string_lossy().into_owned(),
                     symlink_to_ssh.to_string_lossy().into_owned(),
                 ],
+                protected_paths: Vec::new(),
+                evidence_budget_per_req: None,
                 limits: Default::default(),
                 max_actors: backlot_model::event::default_max_actors(),
                 push: Default::default(),

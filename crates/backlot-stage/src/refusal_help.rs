@@ -25,6 +25,8 @@ pub(crate) fn is_local_containment_or_readonly_rule(rule: Option<&str>) -> bool 
         || base == "git hooksPath tampered"
         || base.starts_with("unknown git global option (")
         || base == "server socket or queue write"
+        || base == crate::protected_guard::PROTECTED_EVIDENCE_RULE
+        || base == crate::protected_guard::FROZEN_ARTIFACT_RULE
 }
 
 fn is_readonly_rule(rule: &str) -> bool {

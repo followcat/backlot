@@ -243,6 +243,10 @@ pub enum Cmd {
         acceptance_file: PathBuf,
         depends_on: Vec<String>,
         supervised: bool,
+        protect_paths: Vec<String>,
+        evidence_policy: backlot_model::event::EvidencePolicy,
+        preflight_check: Option<String>,
+        required_artifacts: Vec<String>,
     },
     TaskSupervise,
     TaskState {
@@ -415,6 +419,9 @@ pub enum Cmd {
         /// Runner-reported token/cost figures (P4a) — `None` when
         /// no `--tokens-*`/`--cost-usd` flag came in.
         usage: Option<backlot_model::event::Usage>,
+        /// Evidence files/directories to verify in git (`vcs`) or freeze into
+        /// `<studio>/artifacts/` (`artifact`).
+        evidence: Vec<PathBuf>,
     },
     Block {
         reason: String,

@@ -162,6 +162,8 @@ pub fn apply(state: &mut StudioState, event: &Event) {
                 check_timeout_s: *check_timeout_s,
                 verify_auto_allow: *verify_auto_allow,
                 readonly_roots: readonly_roots.clone(),
+                protected_paths: Vec::new(),
+                evidence_budget_per_req: None,
                 machine: machine.clone(),
                 worker_dir: None,
             });
@@ -605,6 +607,10 @@ pub fn apply(state: &mut StudioState, event: &Event) {
                     supervision_events: Vec::new(),
                     disputed_audits: std::collections::BTreeSet::new(),
                     audit_verdicts: Vec::new(),
+                    protect_paths: Vec::new(),
+                    evidence_policy: EvidencePolicy::None,
+                    preflight_check: None,
+                    required_artifacts: Vec::new(),
                 },
             );
             state
@@ -683,6 +689,8 @@ pub fn apply(state: &mut StudioState, event: &Event) {
                     usage: usage.clone(),
                     by: event.by.role.clone(),
                     candidate: t.cast.as_ref().map(|c| c.candidate.clone()),
+                    evidence_artifacts: Vec::new(),
+                    evidence_paths: Vec::new(),
                     seq,
                     ts_ms: ts,
                 });
@@ -1404,6 +1412,45 @@ pub fn apply(state: &mut StudioState, event: &Event) {
                 },
             );
             state.targets.insert(seq, SeqTarget::Studio);
+        }
+        EventKind::StudioPolicy {
+            protected_paths,
+            evidence_budget_per_req,
+        } => {
+            if let Some(cfg) = state.studio.as_mut() {
+                cfg.protected_paths = protected_paths.clone();
+                cfg.evidence_budget_per_req = *evidence_budget_per_req;
+            }
+            state.targets.insert(seq, SeqTarget::Studio);
+        }
+        EventKind::TaskPolicy {
+            task,
+            protect_paths,
+            evidence_policy,
+            preflight_check,
+            required_artifacts,
+        } => {
+            if let Some(t) = state.tasks.get_mut(task) {
+                t.protect_paths = protect_paths.clone();
+                t.evidence_policy = *evidence_policy;
+                t.preflight_check = preflight_check.clone();
+                t.required_artifacts = required_artifacts.clone();
+                t.last_ts_ms = ts;
+            }
+        }
+        EventKind::DeliveryEvidence {
+            task,
+            delivery,
+            evidence_artifacts,
+            evidence_paths,
+        } => {
+            if let Some(t) = state.tasks.get_mut(task)
+                && let Some(d) = t.deliveries.iter_mut().find(|d| d.n == *delivery)
+            {
+                d.evidence_artifacts = evidence_artifacts.clone();
+                d.evidence_paths = evidence_paths.clone();
+                t.last_ts_ms = ts;
+            }
         }
         EventKind::Unknown { .. } => {}
     }

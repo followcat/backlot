@@ -177,6 +177,7 @@ pub fn to_action(cmd: &Cmd, task: Option<String>) -> Result<RoleAction, Fail> {
             report,
             checks,
             usage,
+            ..
         } => RoleAction::Deliver {
             task,
             commits: commits.clone(),
@@ -292,6 +293,7 @@ pub fn to_action(cmd: &Cmd, task: Option<String>) -> Result<RoleAction, Fail> {
             acceptance_file,
             depends_on,
             supervised,
+            ..
         } => RoleAction::TaskNew {
             title: title.clone(),
             task_kind: task_kind.clone(),

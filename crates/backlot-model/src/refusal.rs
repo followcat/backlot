@@ -309,6 +309,8 @@ pub enum Refusal {
     InvalidPermit(String),
     /// Invalid immutable studio artifact payload or target.
     InvalidArtifact(String),
+    /// Invalid `protected_paths` / `protect_paths` entry.
+    InvalidProtectedPath(String),
     /// Ledger contains records from a newer backlot (`EventKind::Unknown`).
     NewerRecords(Vec<String>),
     /// `backlot halt` on a studio that is already halted.
@@ -645,7 +647,8 @@ impl fmt::Display for Refusal {
             | Refusal::InvalidDecision(msg)
             | Refusal::InvalidPermit(msg)
             | Refusal::InvalidCoach(msg)
-            | Refusal::InvalidArtifact(msg) => f.write_str(msg),
+            | Refusal::InvalidArtifact(msg)
+            | Refusal::InvalidProtectedPath(msg) => f.write_str(msg),
             Refusal::DesignWrongVersion { current, got } => write!(
                 f,
                 "current requirement version is v{current}, got design event for v{got}"

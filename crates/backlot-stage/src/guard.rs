@@ -105,6 +105,7 @@ pub(crate) struct StudioGuardInfo {
     pub pending_supervision_tasks: std::collections::BTreeSet<String>,
     pub permit_roots: Vec<PathBuf>,
     pub readonly_roots: Vec<PathBuf>,
+    pub protected_paths: Vec<String>,
     pub verify_auto_allow: bool,
     pub snapshot_error: Option<String>,
     pub remote_role_key: Option<String>,
@@ -142,6 +143,7 @@ fn empty_guard_info(
         pending_supervision_tasks: std::collections::BTreeSet::new(),
         permit_roots: Vec::new(),
         readonly_roots: Vec::new(),
+        protected_paths: Vec::new(),
         verify_auto_allow: false,
         snapshot_error: None,
         remote_role_key: None,
@@ -211,6 +213,14 @@ pub(crate) fn load_studio_guard_info(env: &Env) -> StudioGuardInfo {
         .map(|p| PathBuf::from(&p.rule))
         .collect();
     let readonly_roots = sanitize_readonly_roots(&cfg.readonly_roots, Some(&sdir), env);
+    let mut protected_set: std::collections::BTreeSet<String> =
+        cfg.protected_paths.iter().cloned().collect();
+    for t in state.tasks.values() {
+        if !t.status.is_terminal() {
+            protected_set.extend(t.protect_paths.iter().cloned());
+        }
+    }
+    let protected_paths: Vec<String> = protected_set.into_iter().collect();
     let shell_permits = if role_verified {
         grants
             .into_iter()
@@ -251,6 +261,7 @@ pub(crate) fn load_studio_guard_info(env: &Env) -> StudioGuardInfo {
         pending_supervision_tasks,
         permit_roots,
         readonly_roots,
+        protected_paths,
         verify_auto_allow: cfg.verify_auto_allow,
         snapshot_error: None,
         remote_role_key,

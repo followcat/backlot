@@ -116,6 +116,10 @@ fn audit_state() -> StudioState {
             supervision_events: Vec::new(),
             disputed_audits: Default::default(),
             audit_verdicts: Vec::new(),
+            protect_paths: Vec::new(),
+            evidence_policy: backlot_model::event::EvidencePolicy::None,
+            preflight_check: None,
+            required_artifacts: Vec::new(),
         },
     );
     state

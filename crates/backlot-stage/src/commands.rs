@@ -152,6 +152,10 @@ pub(crate) struct CastFile {
     pub(crate) verify_auto_allow: bool,
     #[serde(default)]
     pub(crate) readonly_roots: Vec<String>,
+    #[serde(default)]
+    pub(crate) protected_paths: Vec<String>,
+    #[serde(default)]
+    pub(crate) evidence_budget_per_req: Option<u32>,
 }
 
 /// Read and validate a `--cast` file — the same checks `studio new`
@@ -283,6 +287,11 @@ pub(crate) fn read_cast(path: &Path) -> Result<CastFile, Fail> {
         .collect::<Result<Vec<_>, _>>()?;
     backlot_model::cast::validate_readonly_roots(&cast.readonly_roots)
         .map_err(|e| Fail::usage(e.to_string()))?;
+    backlot_model::protected_paths::validate_protected_paths(&cast.protected_paths)
+        .map_err(|e| Fail::usage(e.to_string()))?;
+    if cast.evidence_budget_per_req == Some(0) {
+        return Err(Fail::usage("evidence_budget_per_req must be at least 1"));
+    }
     // A zero cap seats nobody — a runner is either limited by a real
     // number or absent and unlimited.
     if let Some((runner, _)) = cast.limits.iter().find(|(_, cap)| **cap == 0) {
@@ -865,8 +874,26 @@ fn lint_acceptance_file(path: &Path) -> Result<(), Fail> {
     Ok(())
 }
 
-/// Atomically append `task.created` (and `task.supervised` when `--supervised`
-/// is set) for local CLI and machine-role execution.
+/// Optional task-level policy flags recorded via `task.policy` alongside `task.created`.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct TaskPolicyInput {
+    pub(crate) protect_paths: Vec<String>,
+    pub(crate) evidence_policy: backlot_model::event::EvidencePolicy,
+    pub(crate) preflight_check: Option<String>,
+    pub(crate) required_artifacts: Vec<String>,
+}
+
+impl TaskPolicyInput {
+    pub(crate) fn is_empty(&self) -> bool {
+        self.protect_paths.is_empty()
+            && self.evidence_policy.is_none()
+            && self.preflight_check.is_none()
+            && self.required_artifacts.is_empty()
+    }
+}
+
+/// Atomically append `task.created` (and `task.supervised` / `task.policy`
+/// when requested) for local CLI and machine-role execution.
 pub(crate) fn append_task_new(
     dir: &Path,
     caller: &Caller,
@@ -876,8 +903,33 @@ pub(crate) fn append_task_new(
     depends_on: Vec<String>,
     supervised: bool,
 ) -> Result<Vec<backlot_model::event::Event>, Fail> {
+    append_task_new_with_policy(
+        dir,
+        caller,
+        title,
+        task_kind,
+        acceptance_file,
+        depends_on,
+        supervised,
+        TaskPolicyInput::default(),
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn append_task_new_with_policy(
+    dir: &Path,
+    caller: &Caller,
+    title: String,
+    task_kind: String,
+    acceptance_file: PathBuf,
+    depends_on: Vec<String>,
+    supervised: bool,
+    policy: TaskPolicyInput,
+) -> Result<Vec<backlot_model::event::Event>, Fail> {
     must_exist(&acceptance_file, "--acceptance-file")?;
     lint_acceptance_file(&acceptance_file)?;
+    backlot_model::protected_paths::validate_protected_paths(&policy.protect_paths)
+        .map_err(|e| Fail::usage(e.to_string()))?;
     let by = caller.by();
     store::append_many(dir, move |state, seq| {
         let id = format!("t{}", state.tasks.len() + 1);
@@ -902,7 +954,20 @@ pub(crate) fn append_task_new(
         )];
         if supervised {
             out.push(pending(
-                EventKind::TaskSupervised { task: id },
+                EventKind::TaskSupervised { task: id.clone() },
+                by.clone(),
+                Vec::new(),
+            ));
+        }
+        if !policy.is_empty() {
+            out.push(pending(
+                EventKind::TaskPolicy {
+                    task: id,
+                    protect_paths: policy.protect_paths,
+                    evidence_policy: policy.evidence_policy,
+                    preflight_check: policy.preflight_check,
+                    required_artifacts: policy.required_artifacts,
+                },
                 by,
                 Vec::new(),
             ));
@@ -910,6 +975,221 @@ pub(crate) fn append_task_new(
         Ok(out)
     })
     .map_err(Fail::from)
+}
+
+/// Verify `--evidence` paths against the task's `evidence_policy` (`vcs` or
+/// `artifact`) and atomically append `task.delivered` + optional `delivery.evidence`.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn append_deliver(
+    dir: &Path,
+    caller: &Caller,
+    commits: Option<String>,
+    report: PathBuf,
+    checks: Vec<Check>,
+    usage: Option<backlot_model::event::Usage>,
+    evidence: Vec<PathBuf>,
+) -> Result<Vec<backlot_model::event::Event>, Fail> {
+    use backlot_model::event::{ArtifactKind, EvidencePolicy};
+
+    must_exist(&report, "--report")?;
+    let task = caller.task.clone().unwrap_or_default();
+    let state = crate::cli::load(dir)?;
+    let t = state
+        .tasks
+        .get(&task)
+        .ok_or_else(|| Fail::refused(format!("no task '{task}'")))?;
+    let cfg = state
+        .studio
+        .as_ref()
+        .ok_or_else(|| Fail::refused("no studio"))?;
+    let policy = t.evidence_policy;
+    if policy != EvidencePolicy::None && evidence.is_empty() {
+        return Err(Fail::refused(format!(
+            "task '{task}' requires --evidence <path> (evidence_policy={policy})"
+        )));
+    }
+
+    let work_area = crate::workareas::role_dir(dir, &cfg.repo, &caller.role, cfg.no_git);
+    let canon_work = crate::permit_cmd::deepest_canonical(&work_area);
+    let mut evidence_paths = Vec::new();
+    let mut evidence_artifacts = Vec::new();
+
+    if !evidence.is_empty() {
+        let tip = commits
+            .as_deref()
+            .and_then(|spec| {
+                let s = spec.trim();
+                if s.is_empty() {
+                    None
+                } else {
+                    Some(s.rsplit("..").next().unwrap_or(s).trim().to_string())
+                }
+            })
+            .unwrap_or_else(|| "HEAD".to_string());
+
+        for raw in &evidence {
+            let abs = if raw.is_absolute() {
+                raw.clone()
+            } else if work_area.join(raw).exists() {
+                work_area.join(raw)
+            } else {
+                raw.clone()
+            };
+            if !abs.exists() {
+                return Err(Fail::refused(format!(
+                    "evidence path '{}' does not exist",
+                    raw.display()
+                )));
+            }
+            let canon_abs = crate::permit_cmd::deepest_canonical(&abs);
+            let rel_str = canon_abs
+                .strip_prefix(&canon_work)
+                .ok()
+                .map(|r| backlot_model::protected_paths::normalize_rel_path(&r.to_string_lossy()))
+                .unwrap_or_else(|| {
+                    backlot_model::protected_paths::normalize_rel_path(&raw.to_string_lossy())
+                });
+
+            match policy {
+                EvidencePolicy::Vcs => {
+                    if cfg.no_git {
+                        return Err(Fail::refused(
+                            "evidence_policy=vcs cannot be verified in a no-git studio",
+                        ));
+                    }
+                    if !canon_abs.starts_with(&canon_work) || rel_str.is_empty() {
+                        return Err(Fail::refused(format!(
+                            "evidence path '{}' must live inside the task worktree for evidence_policy=vcs",
+                            raw.display()
+                        )));
+                    }
+                    let wt_str = work_area.to_string_lossy();
+                    let committed = if abs.is_dir() {
+                        let out = crate::gitcmd::real_git(
+                            &["ls-tree", "-r", "--name-only", &tip, "--", &rel_str],
+                            &wt_str,
+                        );
+                        out.code == 0 && !out.stdout.trim().is_empty()
+                    } else {
+                        let spec = format!("{tip}:{rel_str}");
+                        let out = crate::gitcmd::real_git(&["cat-file", "-e", &spec], &wt_str);
+                        out.code == 0
+                    };
+                    if !committed {
+                        return Err(Fail::refused(format!(
+                            "evidence path '{rel_str}' is not committed in git at '{tip}'; commit it before delivering"
+                        )));
+                    }
+                    evidence_paths.push(rel_str);
+                }
+                EvidencePolicy::Artifact => {
+                    if abs.is_dir() {
+                        let mut files = Vec::new();
+                        collect_regular_files(&abs, &mut files)?;
+                        files.sort();
+                        if files.is_empty() {
+                            return Err(Fail::refused(format!(
+                                "evidence directory '{}' contains no files to freeze",
+                                raw.display()
+                            )));
+                        }
+                        for f in files {
+                            let rec = crate::artifact::freeze_file_into_studio(
+                                dir,
+                                caller,
+                                &f,
+                                ArtifactKind::Evidence,
+                                None,
+                                Some(task.clone()),
+                                Some(format!("delivery evidence for {task}")),
+                            )?;
+                            evidence_artifacts.push(rec.id);
+                        }
+                    } else {
+                        let rec = crate::artifact::freeze_file_into_studio(
+                            dir,
+                            caller,
+                            &abs,
+                            ArtifactKind::Evidence,
+                            None,
+                            Some(task.clone()),
+                            Some(format!("delivery evidence for {task}")),
+                        )?;
+                        evidence_artifacts.push(rec.id);
+                    }
+                    evidence_paths.push(rel_str);
+                }
+                EvidencePolicy::None => {
+                    evidence_paths.push(rel_str);
+                }
+            }
+        }
+    }
+
+    let by = caller.by();
+    store::append_many(dir, move |state, seq| {
+        let t = state
+            .tasks
+            .get(&task)
+            .ok_or_else(|| Fail::refused(format!("no task '{task}'")))?;
+        let cast = t
+            .cast
+            .clone()
+            .ok_or_else(|| Fail::refused(format!("task '{task}' has no cast")))?;
+        let delivery_n = t.deliveries.len() as u32 + 1;
+        let mut pf = copy_to(
+            "reports",
+            seq,
+            &report,
+            Some(&format!("{task}-d{delivery_n}")),
+        );
+        pf.append = crate::checks::failing_section(state);
+        let mut out = vec![pending(
+            EventKind::TaskDelivered {
+                task: task.clone(),
+                delivery: delivery_n,
+                actor: cast.actor,
+                commits: commits.unwrap_or_default(),
+                report: pf.dest.clone(),
+                requirement_version: t.requirement_version,
+                checks,
+                usage,
+            },
+            by.clone(),
+            vec![pf],
+        )];
+        if !evidence_artifacts.is_empty() || !evidence_paths.is_empty() {
+            out.push(pending(
+                EventKind::DeliveryEvidence {
+                    task,
+                    delivery: delivery_n,
+                    evidence_artifacts,
+                    evidence_paths,
+                },
+                by,
+                Vec::new(),
+            ));
+        }
+        Ok(out)
+    })
+    .map_err(Fail::from)
+}
+
+fn collect_regular_files(dir: &Path, out: &mut Vec<PathBuf>) -> Result<(), Fail> {
+    let entries = fs::read_dir(dir)
+        .map_err(|e| Fail::refused(format!("read_dir '{}': {e}", dir.display())))?;
+    for entry in entries {
+        let entry = entry.map_err(|e| Fail::refused(format!("read_dir entry: {e}")))?;
+        let p = entry.path();
+        let meta = fs::metadata(&p)
+            .map_err(|e| Fail::refused(format!("metadata '{}': {e}", p.display())))?;
+        if meta.is_dir() {
+            collect_regular_files(&p, out)?;
+        } else if meta.is_file() {
+            out.push(p);
+        }
+    }
+    Ok(())
 }
 
 /// Read `--follow-ups`: a non-empty JSON array of `FollowUpSpec`s. An explicit
@@ -1332,6 +1612,7 @@ pub fn build(caller: &Caller, cmd: Cmd, env: &Env, base: &Path) -> Result<Pendin
             acceptance_file,
             depends_on,
             supervised,
+            ..
         } => {
             if supervised {
                 return Err(Fail::refused(
@@ -1668,6 +1949,7 @@ pub fn build(caller: &Caller, cmd: Cmd, env: &Env, base: &Path) -> Result<Pendin
             report,
             checks,
             usage,
+            ..
         } => {
             must_exist(&report, "--report")?;
             let task = caller.task.clone().unwrap_or_default();

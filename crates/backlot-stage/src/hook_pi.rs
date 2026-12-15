@@ -224,12 +224,13 @@ fn handle_role_mode(
         })
         .unwrap_or("");
     let state_dir = role_state_dir(env, &info);
-    if let Err(reason) = crate::hook_pi_deny::check_hard_deny_in_cwd(
+    if let Err(reason) = crate::hook_pi_deny::check_hard_deny_in_cwd_with_protected(
         cmd,
         role_str,
         Some(eff_cwd),
         info.work_area.as_deref(),
         state_dir.as_deref(),
+        &info.protected_paths,
     ) {
         return deny(stdout, reason);
     }
@@ -404,6 +405,48 @@ pub(crate) fn handle_pi_pre_tool(
     let Ok(payload) = serde_json::from_slice::<serde_json::Value>(&buf) else {
         return deny(stdout, &format!("invalid {runner} hook JSON payload"));
     };
+    // Handle `editor` tool protected-path checks when invoked from `pi-hook.sh`
+    // / `omp-hook.sh` / `cline_hook` for an existing file or studio artifact.
+    if payload
+        .get("tool_call")
+        .and_then(|tc| tc.get("name"))
+        .and_then(|n| n.as_str())
+        == Some("editor")
+    {
+        let Some(raw_path) = payload
+            .get("tool_call")
+            .and_then(|tc| tc.get("input"))
+            .and_then(|i| i.get("path"))
+            .and_then(|p| p.as_str())
+            .filter(|s| !s.is_empty() && !s.contains('\0'))
+        else {
+            return deny(stdout, &format!("{runner} hook expected an editor path"));
+        };
+        let hook_cwd = crate::hook_cwd::effective_hook_cwd(&payload, cwd);
+        let Some(eff_cwd) = hook_cwd.as_proven() else {
+            return deny(stdout, crate::hook_cwd::CWD_UNPROVEN_REASON);
+        };
+        if in_role_env(env) {
+            let info = crate::guard::load_studio_guard_info(env);
+            if let Some(err) = info.snapshot_error.as_deref() {
+                return deny(
+                    stdout,
+                    &format!("refused by backlot ({err}): blocked until guard snapshot is valid"),
+                );
+            }
+            let state_dir = role_state_dir(env, &info);
+            if let Err(reason) = crate::protected_guard::check_editor_path(
+                raw_path,
+                eff_cwd,
+                info.work_area.as_deref(),
+                state_dir.as_deref(),
+                &info.protected_paths,
+            ) {
+                return deny(stdout, &format!("refused by backlot: {reason}"));
+            }
+        }
+        return write_json(stdout, PI_ALLOW_JSON);
+    }
     let Some(cmd) =
         crate::readonly_hook::shell_command(runner, &payload).filter(|s| !s.trim().is_empty())
     else {
