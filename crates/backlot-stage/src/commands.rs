@@ -849,6 +849,22 @@ pub(crate) fn build_studio_new(
     Ok((builder, guard))
 }
 
+fn lint_acceptance_file(path: &Path) -> Result<(), Fail> {
+    let text = fs::read_to_string(path).map_err(|e| {
+        Fail::usage(format!(
+            "cannot read acceptance file '{}': {e}",
+            path.display()
+        ))
+    })?;
+    let violations = backlot_model::acceptance_lint::lint_acceptance_text(&text);
+    if !violations.is_empty() {
+        return Err(Fail::refused(
+            backlot_model::acceptance_lint::format_lint_error(&violations),
+        ));
+    }
+    Ok(())
+}
+
 /// Atomically append `task.created` (and `task.supervised` when `--supervised`
 /// is set) for local CLI and machine-role execution.
 pub(crate) fn append_task_new(
@@ -861,6 +877,7 @@ pub(crate) fn append_task_new(
     supervised: bool,
 ) -> Result<Vec<backlot_model::event::Event>, Fail> {
     must_exist(&acceptance_file, "--acceptance-file")?;
+    lint_acceptance_file(&acceptance_file)?;
     let by = caller.by();
     store::append_many(dir, move |state, seq| {
         let id = format!("t{}", state.tasks.len() + 1);
@@ -1178,6 +1195,9 @@ pub fn build(caller: &Caller, cmd: Cmd, env: &Env, base: &Path) -> Result<Pendin
         })),
         Cmd::PlanPublish { plan_kind, file } => {
             must_exist(&file, "--file")?;
+            if plan_kind == PlanKind::Acceptance {
+                lint_acceptance_file(&file)?;
+            }
             let kind = match plan_kind {
                 PlanKind::Plan => "plan",
                 PlanKind::Acceptance => "acceptance",
@@ -1319,6 +1339,7 @@ pub fn build(caller: &Caller, cmd: Cmd, env: &Env, base: &Path) -> Result<Pendin
                 ));
             }
             must_exist(&acceptance_file, "--acceptance-file")?;
+            lint_acceptance_file(&acceptance_file)?;
             Ok(Box::new(move |state, seq| {
                 let id = format!("t{}", state.tasks.len() + 1);
                 let pf = copy_to(
@@ -1772,6 +1793,7 @@ pub fn build(caller: &Caller, cmd: Cmd, env: &Env, base: &Path) -> Result<Pendin
         // and the append path never sees them (R24).
         Cmd::ReportShow { .. } => Err(Fail::refused("report show appends nothing")),
         Cmd::MsgShow { .. } => Err(Fail::refused("msg show appends nothing")),
+        Cmd::Artifact(_) => Err(Fail::refused("artifact command runs via cli_run")),
         Cmd::Progress { source, kind } => {
             let text = read_progress_source(&source)?;
             let role = caller.role.clone();

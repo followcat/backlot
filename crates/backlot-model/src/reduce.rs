@@ -23,7 +23,10 @@ fn bump_stage_touch(state: &mut StudioState, role: &str, seq: u64) {
 }
 
 fn bump_role_wake(state: &mut StudioState, role: &str, seq: u64) {
-    let entry = state.role_last_wake_seq.entry(role.to_string()).or_insert(0);
+    let entry = state
+        .role_last_wake_seq
+        .entry(role.to_string())
+        .or_insert(0);
     *entry = (*entry).max(seq);
 }
 
@@ -1372,6 +1375,34 @@ pub fn apply(state: &mut StudioState, event: &Event) {
         }
         EventKind::StudioUnparked { cause, .. } => {
             close_park(state, seq, &event.by.role, ts, cause);
+            state.targets.insert(seq, SeqTarget::Studio);
+        }
+        EventKind::ArtifactFrozen {
+            id,
+            sha256,
+            file,
+            kind,
+            name,
+            source_task,
+            size_bytes,
+            note,
+        } => {
+            state.artifacts.insert(
+                id.clone(),
+                ArtifactRecord {
+                    id: id.clone(),
+                    sha256: sha256.clone(),
+                    file: file.clone(),
+                    kind: *kind,
+                    name: name.clone(),
+                    source_task: source_task.clone(),
+                    size_bytes: *size_bytes,
+                    note: note.clone(),
+                    by: event.by.role.clone(),
+                    seq,
+                    ts_ms: ts,
+                },
+            );
             state.targets.insert(seq, SeqTarget::Studio);
         }
         EventKind::Unknown { .. } => {}

@@ -18,6 +18,7 @@ mod args_studio;
 mod args_studio_check;
 mod args_task;
 mod args_usage;
+mod artifact;
 mod ask_answer;
 pub(crate) mod catalog_doc;
 mod check_cmd;

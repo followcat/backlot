@@ -117,6 +117,7 @@ pub(super) fn check_backlot(
         "house-rule" => check_house_rule(&args[1..]),
         "repo-note" => check_repo_note(&args[1..], cwd, roots, home),
         "design" => check_design(&args[1..]),
+        "artifact" => check_artifact(&args[1..]),
         _ => Err("backlot subcommand is not read-only"),
     }
 }
@@ -354,4 +355,67 @@ fn check_design(args: &[String]) -> Result<(), &'static str> {
         }
     }
     Ok(())
+}
+
+/// `artifact list [--json] | path <id> | verify [<id>] [--json]`
+fn check_artifact(args: &[String]) -> Result<(), &'static str> {
+    if is_standalone_help(args) {
+        return Ok(());
+    }
+    let Some(sub) = args.first().map(String::as_str) else {
+        return Err("missing artifact subcommand");
+    };
+    let rest = &args[1..];
+    match sub {
+        "list" => {
+            if is_standalone_help(rest) {
+                return Ok(());
+            }
+            let mut p = Parser::new(rest);
+            while let Some(arg) = p.next() {
+                if arg != "--json" {
+                    return Err("artifact list accepts --json only");
+                }
+            }
+            Ok(())
+        }
+        "path" => {
+            if is_standalone_help(rest) {
+                return Ok(());
+            }
+            let mut p = Parser::new(rest);
+            let mut id = false;
+            while let Some(arg) = p.next() {
+                if !arg.starts_with('-') && !arg.is_empty() && !id {
+                    id = true;
+                    continue;
+                }
+                return Err("artifact path accepts one <id> only");
+            }
+            if id {
+                Ok(())
+            } else {
+                Err("artifact path needs an <id>")
+            }
+        }
+        "verify" => {
+            if is_standalone_help(rest) {
+                return Ok(());
+            }
+            let mut p = Parser::new(rest);
+            let mut id = false;
+            while let Some(arg) = p.next() {
+                if arg == "--json" {
+                    continue;
+                }
+                if !arg.starts_with('-') && !arg.is_empty() && !id {
+                    id = true;
+                    continue;
+                }
+                return Err("artifact verify accepts at most one <id> and --json only");
+            }
+            Ok(())
+        }
+        _ => Err("artifact subcommand is not read-only"),
+    }
 }

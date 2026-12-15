@@ -178,6 +178,12 @@ pub(crate) fn run_stdin_with_host_ancestry(
         let resolved = crate::cli::resolve_base(env, &common, &base, &studio)?;
         return crate::permit_cmd::permit_with_ancestry(&common, env, &resolved, pc, ancestry);
     }
+    if let Cmd::Artifact(ref ac) = cmd {
+        let base = base(env, &common)?;
+        let studio = crate::cli::studio_name(&common, env)?;
+        let resolved = crate::cli::resolve_base(env, &common, &base, &studio)?;
+        return crate::artifact::run(&common, env, &resolved, ac);
+    }
     match cmd {
         // The stage connects itself; no ledger command needs it here.
         Cmd::StageStart => {

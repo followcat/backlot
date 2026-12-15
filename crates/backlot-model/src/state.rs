@@ -125,6 +125,25 @@ impl TaskStatus {
     }
 }
 
+/// Frozen immutable studio artifact recorded by `artifact.frozen`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ArtifactRecord {
+    pub id: String,
+    pub sha256: String,
+    pub file: String,
+    pub kind: ArtifactKind,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_task: Option<String>,
+    pub size_bytes: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+    pub by: String,
+    pub seq: u64,
+    pub ts_ms: u64,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ReqRecord {
     pub version: u32,
@@ -994,6 +1013,9 @@ pub struct StudioState {
     /// Chronological park/unpark episodes for metrics and audit.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub parks: Vec<crate::park::ParkEpisode>,
+    /// Frozen immutable studio artifacts (`artifact.frozen`), keyed by id.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub artifacts: BTreeMap<String, ArtifactRecord>,
     /// Every known event `seq` seen in this ledger, rebuilt on replay.
     #[serde(skip)]
     pub event_seqs: std::collections::BTreeSet<u64>,

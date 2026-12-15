@@ -929,6 +929,53 @@ pub fn validate(state: &StudioState, new: &NewEvent) -> Result<(), Refusal> {
             }
             Ok(())
         }
+        EventKind::ArtifactFrozen {
+            id,
+            sha256,
+            file,
+            source_task,
+            ..
+        } => {
+            require_studio(state)?;
+            if id.trim().is_empty()
+                || !id
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+            {
+                return Err(Refusal::InvalidArtifact(format!(
+                    "artifact id '{id}' must be non-empty ASCII slug"
+                )));
+            }
+            if state.artifacts.contains_key(id) {
+                return Err(Refusal::InvalidArtifact(format!(
+                    "artifact '{id}' is already frozen"
+                )));
+            }
+            if sha256.len() != 64
+                || !sha256
+                    .bytes()
+                    .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+            {
+                return Err(Refusal::InvalidArtifact(format!(
+                    "artifact '{id}' sha256 must be 64 lowercase hex characters"
+                )));
+            }
+            if !file.starts_with("artifacts/")
+                || file.contains("..")
+                || file.contains('\\')
+                || file.len() <= "artifacts/".len()
+            {
+                return Err(Refusal::InvalidArtifact(format!(
+                    "artifact '{id}' file '{file}' must live under artifacts/"
+                )));
+            }
+            if let Some(t) = source_task
+                && !state.tasks.contains_key(t)
+            {
+                return Err(Refusal::NoTask(t.clone()));
+            }
+            Ok(())
+        }
         EventKind::StudioFinished { .. } => {
             require_studio(state)?;
             if state.finished.is_some() {
@@ -1004,8 +1051,7 @@ pub fn validate(state: &StudioState, new: &NewEvent) -> Result<(), Refusal> {
             // requirement version (already signed when the parent ran) and must
             // not deadlock when a newer requirement version is unsigned.
             let version_signed = state.design.as_ref().is_some_and(|d| {
-                d.version == *requirement_version
-                    && d.phase == crate::design::DesignPhase::Signed
+                d.version == *requirement_version && d.phase == crate::design::DesignPhase::Signed
             }) || state
                 .design_history
                 .get(requirement_version)

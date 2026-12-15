@@ -871,6 +871,7 @@ pub fn confirm(event: &backlot_model::Event) -> String {
         },
         EventKind::ReportSent { node, to, .. } => format!(" {node} → {to}"),
         EventKind::StudioDeleted { archive } => format!(" → {archive}"),
+        EventKind::ArtifactFrozen { id, kind, file, .. } => format!(" {id} ({kind}) → {file}"),
         EventKind::Correction { target, .. } => format!(" on event {target}"),
         EventKind::DesignOpened {
             version,

@@ -62,5 +62,8 @@ pub(crate) const U_DESIGN: &str = "usage: backlot design open [--req <v>] [--sug
 /// `permit` — remembered grants.
 pub const U_PERMIT: &str = "usage: backlot permit grant --person <role> --path <abs-path> --reason <r> | backlot permit list [--role <role>] [--json] | backlot permit log --role <role> [--json] | backlot permit revoke --id <id>";
 
+/// `artifact` — immutable read-only studio artifacts.
+pub const U_ARTIFACT: &str = "usage: backlot artifact freeze --file <path> --kind input|evidence [--name <label>] [--note <text>] [--json]\n       backlot artifact list [--json]\n       backlot artifact path <id>\n       backlot artifact verify [<id>] [--json]";
+
 /// `check-run` — run declared `[[checks]]` in the caller's work area.
 pub(crate) const U_CHECK_RUN: &str = "usage: backlot check-run [<name>] [--verbose] [-- <subset_args>...]\n\nRun the studio's declared [[checks]] (all in declared order, or one named check\noptionally narrowed with POSIX-quoted subset arguments after `--`) in your current\nwork area. On PASS prints one line with the saved log path and line count; on\nFAIL prints a <= 25-line excerpt with the log path last. --verbose prints the\ndetailed report (up to 6 KB per check). Records nothing in events.jsonl.\nArbitrary commands without a check name (-- <cmd>) are not supported.";

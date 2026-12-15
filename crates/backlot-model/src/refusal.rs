@@ -307,6 +307,8 @@ pub enum Refusal {
     InvalidDecision(String),
     /// Invalid remembered-permission payload or target.
     InvalidPermit(String),
+    /// Invalid immutable studio artifact payload or target.
+    InvalidArtifact(String),
     /// Ledger contains records from a newer backlot (`EventKind::Unknown`).
     NewerRecords(Vec<String>),
     /// `backlot halt` on a studio that is already halted.
@@ -642,7 +644,8 @@ impl fmt::Display for Refusal {
             | Refusal::InvalidDesign(msg)
             | Refusal::InvalidDecision(msg)
             | Refusal::InvalidPermit(msg)
-            | Refusal::InvalidCoach(msg) => f.write_str(msg),
+            | Refusal::InvalidCoach(msg)
+            | Refusal::InvalidArtifact(msg) => f.write_str(msg),
             Refusal::DesignWrongVersion { current, got } => write!(
                 f,
                 "current requirement version is v{current}, got design event for v{got}"

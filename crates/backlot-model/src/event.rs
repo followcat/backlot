@@ -532,6 +532,22 @@ pub struct UpstreamChange {
 
 /// The event body. `kind` is the serde tag, so payload fields that the
 /// ledger calls "kind" are spelled `plan_kind` / `task_kind`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ArtifactKind {
+    Input,
+    Evidence,
+}
+
+impl std::fmt::Display for ArtifactKind {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            ArtifactKind::Input => f.write_str("input"),
+            ArtifactKind::Evidence => f.write_str("evidence"),
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind")]
 pub enum EventKind {
@@ -1343,6 +1359,22 @@ pub enum EventKind {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         reason: Option<String>,
     },
+    /// Freeze an immutable read-only file into `<studio>/artifacts/` (`0444`).
+    #[serde(rename = "artifact.frozen")]
+    ArtifactFrozen {
+        id: String,
+        sha256: String,
+        file: String,
+        #[serde(rename = "artifact_kind")]
+        kind: ArtifactKind,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        name: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        source_task: Option<String>,
+        size_bytes: u64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        note: Option<String>,
+    },
     /// `target` is the seq of the event being corrected; `set` holds
     /// the changed fields. The earlier event stays in the log.
     #[serde(rename = "correction")]
@@ -1459,6 +1491,7 @@ impl EventKind {
             EventKind::StudioUnheld { .. } => "studio.unheld",
             EventKind::StudioParked { .. } => "studio.parked",
             EventKind::StudioUnparked { .. } => "studio.unparked",
+            EventKind::ArtifactFrozen { .. } => "artifact.frozen",
             EventKind::Correction { .. } => "correction",
             EventKind::Unknown { .. } => "unknown",
         }

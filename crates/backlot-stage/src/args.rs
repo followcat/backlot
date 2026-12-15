@@ -60,6 +60,27 @@ impl ApprovalScope {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ArtifactCmd {
+    Freeze {
+        file: PathBuf,
+        kind: backlot_model::event::ArtifactKind,
+        name: Option<String>,
+        note: Option<String>,
+        json: bool,
+    },
+    List {
+        json: bool,
+    },
+    Path {
+        id: String,
+    },
+    Verify {
+        id: Option<String>,
+        json: bool,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PermitCmd {
     Grant {
         person: String,
@@ -286,6 +307,8 @@ pub enum Cmd {
     },
     /// `permit list|revoke`: inspect or withdraw remembered grants.
     Permit(PermitCmd),
+    /// `artifact freeze|list|path|verify`: immutable read-only studio artifacts.
+    Artifact(ArtifactCmd),
     AttentionClear {
         target: u64,
     },
@@ -951,6 +974,7 @@ pub fn parse(args: &[String]) -> Result<(Common, Cmd), Fail> {
         "runners" => args_studio::runners(&mut common, &mut it),
         "repos" => args_studio::repos(&mut common, &mut it),
         "check-run" => crate::args_studio_check::check_run(&mut common, &mut it),
+        "artifact" => crate::artifact::parse_args(&mut common, &mut it),
         other => Err(usage(format!("unknown command '{other}'"), U_STATUS)),
     }
 }

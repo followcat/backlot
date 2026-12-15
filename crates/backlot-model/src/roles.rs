@@ -174,6 +174,11 @@ pub fn check(state: &StudioState, new: &NewEvent) -> Result<(), Refusal> {
             EventKind::RoleRefused { .. }
             | EventKind::OutwardRequested { .. }
             | EventKind::StudioHalted { .. } => Ok(()),
+            EventKind::ArtifactFrozen { source_task, .. }
+                if source_task.as_deref().is_none_or(|t| t == own) =>
+            {
+                Ok(())
+            }
             EventKind::RoleProgress {
                 role: target, task, ..
             } if target == role && task.as_deref().is_none_or(|t| t == own) => Ok(()),
@@ -209,6 +214,7 @@ pub fn check(state: &StudioState, new: &NewEvent) -> Result<(), Refusal> {
     if role == "writer" {
         let ok = match &new.kind {
             EventKind::PlanPublished { .. }
+            | EventKind::ArtifactFrozen { .. }
             | EventKind::RoleRefused { .. }
             | EventKind::OutwardRequested { .. }
             | EventKind::StudioHalted { .. } => true,
@@ -527,5 +533,6 @@ fn who_can(kind: &EventKind) -> &'static str {
         EventKind::StudioParked { .. } | EventKind::StudioUnparked { .. } => {
             "the user, hollywood, or the stage"
         }
+        EventKind::ArtifactFrozen { .. } => "a studio role, the user, or the stage",
     }
 }
